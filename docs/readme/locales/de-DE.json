@@ -88,7 +88,7 @@
         "**Lautstärke für jede Weiterleitung getrennt speichern.** Auf der Arbeitsfläche wechseln Sie den Hauptausgang durch Ziehen der durchgezogenen Linie. Mit + fügen Sie eine Weiterleitung hinzu. SonicRoute speichert Lautstärke, Stummschaltung und Lautstärkeobergrenze für jede Kombination aus App und Ausgabegerät. Klicken Sie mit der rechten Maustaste auf den Lautstärkeregler der Weiterleitung, um die Obergrenze von 1 % bis 300 % einzustellen.",
         "**Die Lautstärke einzelner Apps regeln.** Im Schnellpanel sehen Sie an den Pegelanzeigen, welche Apps gerade Ton ausgeben. Jede App hat einen eigenen Lautstärkeregler. Mit dem Mausrad über dem Symbol im Infobereich ändern Sie die Lautstärke der aktuellen App. Per Tastenkürzel können Sie alle Mikrofone stummschalten und die Stummschaltung wieder aufheben.",
         "**Wiederkehrende Aufgaben automatisieren.** Für Regeln stehen {triggerCount} Auslöser und {actionCount} Aktionen zur Verfügung. Beim Start eines Spiels kann eine Regel zum Headset wechseln und den Sprachchat öffnen. Gespeicherte Regeln lassen sich mit `sr` auch im Terminal oder aus einem Skript ausführen.",
-        "**Android verbinden oder AirPlay empfangen (Full).** Koppeln Sie die SonicRoute-App im selben lokalen Netzwerk und bestätigen Sie den achtstelligen Code, wenn er auf beiden Geräten übereinstimmt. Danach können Sie Audio in beide Richtungen übertragen und die freigegebene Bildschirmansicht des Smartphones am PC ansehen. Für einen eigenständigen virtuellen Bildschirm mit Eingabesteuerung, Dateiübertragung und Zwischenablagesynchronisierung verwenden Sie eine ADB-Verbindung. Full kann auch AirPlay-Audio und Bildschirmspiegelungen von Apple-Geräten empfangen."
+        "**Android verbinden oder AirPlay empfangen (Full).** Auch ohne installierte Smartphone-App verbindet sich Full direkt über autorisiertes USB- oder drahtloses Debugging (ADB) für Smartphone-Audio, eigenständige virtuelle Bildschirme mit Eingabesteuerung, Dateiübertragung und Zwischenablagesynchronisierung. Optional lässt sich im selben lokalen Netzwerk die SonicRoute Android-App per achtstelligem Code ohne Debugging koppeln, um Audio in beide Richtungen zu übertragen und den freigegebenen Bildschirm anzusehen. Zudem arbeitet die Android-App eigenständig auf dem Telefon und weist Apps gezielt Ausgabegeräte zu (für Drittanbieter-Apps mit Shizuku oder Root). Full empfängt außerdem AirPlay-Audio und Bildschirmspiegelungen von Apple-Geräten."
     ],
     "developmentTitle": "In Entwicklung für die Full-Edition",
     "developmentNotes": [],
@@ -108,11 +108,12 @@
         "Lassen Sie beim Spielstart das Headset auswählen, die Lautstärke auf 40 % setzen und den Sprachchat starten. Eine zweite Regel schaltet bei Spielende auf die Lautsprecher zurück.",
         "Mit Strg+Umschalt+N schalten Sie standardmäßig alle Mikrofone stumm oder wieder ein. Die Bildschirmanzeige zeigt den neuen Zustand.",
         "Leiten Sie Spiel und Sprachchat auf getrennte physische oder virtuelle Ausgabegeräte. Wählen Sie in OBS die Ausgabe, die aufgezeichnet werden soll.",
-        "Hören Sie den Ton des Smartphones am PC oder sehen Sie dort den freigegebenen Bildschirm. Wenn Sie eine Android-App in einem eigenen virtuellen Bildschirm mit Maus und Tastatur bedienen möchten, verbinden Sie das Smartphone mit Full über ADB."
+        "Verbinden Sie das Smartphone auch ohne App direkt über ADB mit Full, um Audio zu übertragen, Dateien zu teilen oder Android-Apps in einem eigenen virtuellen Bildschirm per Maus und Gamepad zu steuern. Optional koppeln Sie die SonicRoute Android-App im lokalen Netzwerk – auf dem Smartphone kann sie zudem eigenständig die Wiedergabeausgabe einzelner Apps festlegen."
     ],
     "editionStore": "Microsoft Store",
     "androidReleases": "Releases der Android-App",
     "androidInstall": "Installationsanleitung",
+    "androidNote": "**SonicRoute Android-App (optional).** Für die Verbindung zwischen PC und Android ist keine App-Installation nötig – Windows Full verbindet sich auch direkt über USB- oder drahtloses Debugging (ADB). Wenn Sie die App installieren, koppelt sie ohne Debugging im lokalen Netzwerk und lässt sich zudem eigenständig auf dem Smartphone nutzen, um einzelnen Apps ein Wiedergabegerät zuzuweisen (für Drittanbieter-Apps sind Shizuku oder Root erforderlich).",
     "commandSnippetComment": "Automatisierungsregel ausführen (SonicRoute muss bereits laufen)",
     "faqQuickTitle": "Häufige Fragen",
     "faqQuestions": [

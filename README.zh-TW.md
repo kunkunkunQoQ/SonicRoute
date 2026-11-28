@@ -41,7 +41,7 @@ v2.00 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接
 | ⚡ Lite（僅電腦音訊） | [`SonicRoute-v2.00-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-v2.00-Lite-x64.exe)<br>[`SonicRoute-v2.00-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-v2.00-Lite-arm64.exe) | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | 由 Microsoft Store 獨立提供安裝與更新。上架版本請見商店頁面。 |
 
-📱 [Android App 下載頁](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [安裝說明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
+📱 **SonicRoute Android App（可選）。** 連接電腦不強制安裝手機端 App，Windows Full 可直接透過 USB 或無線偵錯（ADB）互連；安裝後除了區域網路免偵錯配對外，也能在手機上獨立為各個應用程式指定播放裝置（切換第三方應用程式需 Shizuku 或 Root 權限）。 [Android App 下載頁](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [安裝說明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
 > 桌面版支援 Windows 10 2004（組建 19041）以上及 Windows 11。若要擷取個別處理程序的音訊並轉送到其他裝置，需使用 Windows 組建 20348 以上。
@@ -60,7 +60,7 @@ v2.00 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接
 - **分別儲存各路轉送的音量設定。** 在畫布上拖曳實線可切換主要輸出，按「+」可加入轉送。音量、靜音狀態與音量上限會依應用程式和輸出裝置分別儲存。在該路轉送的音量滑桿上按一下滑鼠右鍵，即可將上限設為 1% 至 300%。
 - **查看並調整各個程式的音量。** 快速面板的音量表會顯示哪些程式正在發出聲音。拖曳滑桿可分別調整音量，在系統匣圖示上捲動滑鼠滾輪可調整目前程式的音量。用全域快速鍵即可一次將所有麥克風靜音或解除靜音。
 - **讓例行操作自動執行。** 使用 6 種觸發條件和 39 種動作組合規則，例如啟動遊戲時切換到耳機並調整音量。也可在命令列用 `sr` 執行已儲存的規則。
-- **在電腦上使用 Android 與 AirPlay（Full）。** 在同一個區域網路與 SonicRoute Android App 核對八位數字後，即可雙向傳輸音訊，並觀看經手機授權的投放畫面。透過 ADB 可操作獨立應用程式虛擬螢幕、傳送輸入、傳輸檔案及同步剪貼簿。電腦也能接收 Apple 裝置的 AirPlay 音訊和螢幕鏡像。
+- **連接 Android 或接收 AirPlay（Full）。** 無須強制安裝手機端 App，Full 可直接透過已授權的 USB 或無線偵錯（ADB）接管手機音訊、開啟獨立應用程式虛擬螢幕、傳輸檔案與同步剪貼簿；也能搭配可選的 SonicRoute Android App 在同一個區域網路核對八位數字配對，雙向傳輸音訊或觀看經手機授權的投放畫面。這款 App 還可在手機上獨立使用，依應用程式切換播放裝置（需 Shizuku 或 Root 權限）。Full 同時可接收 Apple 裝置的 AirPlay 音訊和螢幕鏡像。
 
 ## 🎮 日常使用情境
 
@@ -73,7 +73,7 @@ v2.00 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接
 | ⚡ **每次開啟遊戲都要重新選擇耳機** | 新增一條遊戲啟動規則，依序切換到耳機、將音量設為 40%，再啟動語音通話軟體。另設一條規則，在遊戲結束時切回喇叭。 |
 | 🎙️ **暫時離席，或有不想讓通話對方聽見的談話** | 使用預設快速鍵 Ctrl+Shift+N，將麥克風一併靜音或解除靜音。啟用螢幕提示（OSD）即可確認狀態。 |
 | 📹 **用 OBS 直播遊戲或錄製教學影片** | 將要錄製的應用程式指定到專用的實體或虛擬輸出裝置，再讓 OBS 擷取該裝置。私人通話與通知音可使用其他輸出。 |
-| 📱 **在電腦上聽手機音訊或操作手機應用程式** | 在同一個區域網路與手機上的 SonicRoute App 核對八位數字後，即可在電腦聽手機音訊、將電腦音訊送到手機，或觀看經手機授權的投放畫面。若要用滑鼠或遊戲控制器操作獨立的手機應用程式虛擬螢幕，請使用 ADB。 |
+| 📱 **在電腦上聽手機音訊或操作手機應用程式** | 無須安裝手機端 App，Full 可直接透過 ADB 接管手機音訊、傳輸檔案，或在獨立虛擬螢幕中以滑鼠或遊戲控制器操作手機應用程式；也可與可選的 SonicRoute Android App 在同一個區域網路配對，雙向傳輸音訊並觀看投放畫面。需要時，Android App 也能在手機上獨立為各個應用程式指定播放裝置。 |
 
 ### ⚡ 從命令列執行自動化規則
 
@@ -108,7 +108,7 @@ Full 和 Lite 可攜版已內含 .NET 10 Native AOT 執行階段，無須另行�
 
 Full 和 Lite 改用內含執行階段的 .NET 10 Native AOT 單一執行檔。新的「應用程式」畫布同時顯示播放、錄音與轉送連線，可拖曳實線切換主要輸出，也可新增轉送。同一應用程式與輸出裝置重新連線時，可還原該路轉送的音量、靜音狀態與音量上限。上限可設為 1% 至 300%。
 
-Full 可在同一個區域網路與 SonicRoute Android App 核對八位數字後配對，雙向傳輸音訊，並觀看經手機授權的投放畫面。透過 ADB 可操作獨立虛擬螢幕、傳輸檔案及同步剪貼簿。Full 也支援接收 AirPlay。詳見 [版本紀錄](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
+Full 連接 Android 不強制安裝手機端 App：直接透過已授權的 USB 或無線 ADB 即可傳輸音訊、操作獨立虛擬螢幕、傳輸檔案與同步剪貼簿。安裝可選的 SonicRoute Android App 後，除了在同一個區域網路核對八位數字配對進行雙向傳聲與觀看授權畫面外，還可在手機上獨立為各個應用程式設定播放裝置（切換第三方應用程式需 Shizuku 或 Root 權限）。Full 也支援接收 AirPlay。詳見 [版本紀錄](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
 
 <details>
 <summary>v1.36</summary>

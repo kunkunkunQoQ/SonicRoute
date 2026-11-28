@@ -41,7 +41,7 @@ v2.00 comes in two portable editions. Choose **Full** for Windows audio, Android
 | ⚡ Lite (PC audio) | [`SonicRoute-v2.00-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-v2.00-Lite-x64.exe)<br>[`SonicRoute-v2.00-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-v2.00-Lite-arm64.exe) | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Install and update through the Microsoft Store. See the Store listing for the available version. |
 
-📱 [Android app releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installation instructions](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
+📱 **SonicRoute Android app (optional).** You don’t need to install a phone app to connect Android to your PC—Windows Full works directly over USB or wireless debugging (ADB). Installing the app adds debugging-free local network pairing and also lets you use it standalone on Android 10+ to set playback outputs per app (routing third-party apps requires Shizuku or direct Root). [Android app releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installation instructions](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
 > The desktop app runs on Windows 10 version 2004 (build 19041) or later, including Windows 11. Capturing a single app’s audio to forward it to additional outputs requires Windows build 20348 or later.
@@ -60,7 +60,7 @@ v2.00 comes in two portable editions. Choose **Full** for Windows audio, Android
 - **Save volume settings for each forwarded output.** On the Apps canvas, drag the solid line to change the primary output or click + to add a forwarded output. SonicRoute saves the volume, mute state and volume limit for each combination of app and output device. Right-click a forwarded output’s volume slider to set its limit from 1% to 300%.
 - **See what’s playing and adjust its volume.** Live level meters show which apps are playing, each with its own volume slider. Scroll over the tray icon to adjust the current app’s volume, or use a hotkey to mute and unmute your microphones.
 - **Automate routine changes.** Choose one of 6 triggers and build a sequence from 39 available actions. When a game starts, a rule can switch to your headset and open voice chat. You can also run a saved rule from a terminal or script with `sr`.
-- **Connect Android or receive AirPlay (Full).** On the same local network, pair with the SonicRoute Android app by comparing an eight-digit code. Send audio in either direction and view a screen shared with the phone’s permission. Use ADB for an independent virtual display with input controls, file transfers and clipboard sync. Full also receives AirPlay audio and screen mirroring from Apple devices.
+- **Connect Android or receive AirPlay (Full).** No phone app installation is required: Windows Full connects directly over authorized USB or wireless ADB for phone audio, interactive app virtual displays, input control, file transfers, and clipboard sync. You can also pair with the optional SonicRoute Android app over your local network using an eight-digit code for two-way audio and view-only screen sharing. On its own, the Android app also lets you set a playback device per app on the phone (third-party apps require Shizuku or Root). Full also receives AirPlay audio and screen mirroring from Apple devices.
 
 ## 🎮 Everyday uses
 
@@ -73,7 +73,7 @@ For example, one rule can switch to your headset and open voice chat when you la
 | ⚡ **Switch to a headset when a game starts** | Create a rule that switches to the headset, sets the volume to 40% and opens voice chat when the game starts. Use an exit rule to switch back to the speakers. |
 | 🎙️ **Step away from a call or speak privately** | The default shortcut, Ctrl+Shift+N, toggles mute for all microphones. Enable the persistent on-screen indicator to see when they’re muted. |
 | 📹 **Stream with OBS or record a tutorial** | Send the apps you want to record to a separate physical or virtual output, then select that output in your recording software. Leave chats and notifications on another output. |
-| 📱 **Listen to a phone or use its apps on your PC** | Pair with the SonicRoute app on the same network by comparing an eight-digit code. Play phone audio on your PC, send PC audio to the phone, or view a screen shared with the phone’s permission. Use ADB to control an Android app in its own virtual display with a mouse or gamepad. |
+| 📱 **Listen to a phone or use its apps on your PC** | Connect directly over ADB—no phone app required—to route phone audio, transfer files, or control an Android app in its own virtual display with a mouse or gamepad. Or pair over your local network with the optional SonicRoute Android app for two-way audio and shared screen viewing; the Android app also runs standalone to choose playback outputs per app on the phone. |
 
 ### ⚡ Run an automation rule from the command line
 
@@ -108,7 +108,7 @@ In Full, connect the phone over ADB and open its audio settings. The default lat
 
 Full and Lite move to self-contained .NET 10 Native AOT executables. The new Apps canvas shows playback, recording and forwarding routes together. Drag the solid line to switch the primary output, or click **+** to add a forwarded output. When the same app and output reconnect, SonicRoute can restore the volume, mute state and volume limit. The limit is adjustable from 1% to 300%.
 
-Full pairs with the SonicRoute Android app over the local network by comparing an eight-digit code. Once paired, you can send audio in either direction and view a screen shared with the phone’s permission. Use ADB for an interactive virtual display, file transfer and clipboard sync. Full also receives AirPlay. See [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
+Full does not require installing a phone app to connect Android: authorized USB or wireless ADB directly provides audio routing, an interactive virtual display, file transfer and clipboard sync. With the optional SonicRoute Android app, you can pair over the local network using an eight-digit code for two-way audio and view-only screen sharing, or use it standalone on the phone to assign playback devices per app (third-party apps require Shizuku or Root). Full also receives AirPlay. See [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
 
 <details>
 <summary>v1.36</summary>

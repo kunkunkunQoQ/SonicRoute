@@ -482,7 +482,7 @@ function Get-OrGenerateChangelog {
     [void]$sb.AppendLine("| **更新清单** | [``SonicRoute-update.json``]($downloadUrl/SonicRoute-update.json) | 便携更新按版型、运行时和架构选包。 |")
     [void]$sb.AppendLine("| **校验散列** | [``SHA256SUMS.txt``]($downloadUrl/SHA256SUMS.txt) | 便携包与更新清单的 SHA-256 校验值。 |")
     if ($supportsAndroidPairing) {
-        [void]$sb.AppendLine("| **SonicRoute Android App** | [Android 发行页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) / [获取与安装](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install) | 手机端单独分发。当前获取方式见 Android 项目的安装说明。 |")
+        [void]$sb.AppendLine("| **SonicRoute Android App** | [Android 发行页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) / [获取与安装](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install) | 可选（Android 10+）。不装 App 也可通过 ADB 与电脑互联；安装后可局域网免调试配对，也可在手机上独立为应用设置播放设备（切换第三方应用需 Shizuku 或 Root）。 |")
     }
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("桌面版需要 Windows 10 2004（内部版本 19041）或更高版本，含 Windows 11。SHA-256 用于完整性校验，不是独立发布者数字签名。")

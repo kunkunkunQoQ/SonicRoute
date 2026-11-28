@@ -88,7 +88,7 @@
         "**按转发输出保存音量设置。** 画布上可拖动实线切换主输出，点「+」添加转发。音量、静音状态和音量上限按应用与输出设备分别保存。右键单击该路转发的音量滑块，可将上限设为 1%–300%。",
         "**查看和调节应用音量。** 快速面板的电平表会显示哪些应用正在发声。拖动滑块可单独调节应用音量，也可在托盘图标上滚动滚轮调节当前应用。用全局快捷键可将所有麦克风静音或恢复。",
         "**让常用操作自动执行。** 从 {triggerCount} 种触发条件和 {actionCount} 种操作中组合规则，例如在游戏启动时切换到耳机并调节音量。也可用 `sr` 从命令行执行已保存的规则。",
-        "**在电脑上使用 Android 和 AirPlay（Full）。** 在同一局域网内与 SonicRoute Android App 核对八位数字后，可双向传输声音，并查看经手机授权的投屏。通过 ADB 可操作独立的应用虚拟屏、发送输入、传输文件和同步剪贴板。电脑也能接收 Apple 设备的 AirPlay 音频与屏幕镜像。"
+        "**连接 Android 或接收 AirPlay（Full）。** 无需强制安装手机端 App，Full 可直接通过已授权的 USB 或无线调试（ADB）实现手机音频接管、独立应用虚拟屏、文件传输与剪贴板同步；也可搭配可选的 SonicRoute Android App 在同一局域网核对八位数字配对，双向传声或查看经手机授权的投屏。该 App 还能在手机上独立使用，按应用切换播放设备（需 Shizuku 或 Root 权限）。Full 同时支持接收 Apple 设备的 AirPlay 音频和屏幕镜像。"
     ],
     "developmentTitle": "Full 开发版中的功能",
     "developmentNotes": [],
@@ -108,11 +108,12 @@
         "为游戏启动设置一条规则：切换到耳机、将音量设为 40%、打开语音软件。再为游戏退出设置一条切回音箱的规则。",
         "默认按 Ctrl+Shift+N 可将所有麦克风静音，再按一次恢复。开启常驻屏幕提示后，静音期间可随时查看状态。",
         "将游戏和聊天分配给不同的物理或虚拟输出设备，再在 OBS 中选择要录制的音频源。",
-        "在同一局域网与手机上的 SonicRoute App 核对八位数字，就可以在电脑上听手机声音、把电脑声音送到手机，或查看经手机授权的投屏。想用鼠标或手柄操作独立的手机应用虚拟屏时，请使用 ADB。"
+        "无需安装手机端 App，Full 可直接通过 ADB 接管手机声音、传输文件，或在独立虚拟屏中用鼠标、手柄操作手机应用；也可与可选的 SonicRoute Android App 在同一局域网配对双向传声和看画面。需要时，Android App 还能在手机上独立为各个应用设置播放设备。"
     ],
     "editionStore": "Microsoft Store",
     "androidReleases": "Android App 下载页",
     "androidInstall": "安装说明",
+    "androidNote": "**SonicRoute Android App（可选）。** 连接电脑不强制安装手机端 App，Windows Full 可直接通过 USB 或无线调试（ADB）互联；安装后除局域网免调试配对外，也可在手机上独立为应用设置播放设备（切换第三方应用需 Shizuku 或 Root 权限）。",
     "commandSnippetComment": "触发指定自动化规则（需 SonicRoute 正在运行）",
     "faqQuickTitle": "常见问题",
     "faqQuestions": [

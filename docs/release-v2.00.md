@@ -9,8 +9,8 @@
 - 🪟 **原生桌面与便携单文件**。Full 和 Lite 改用 .NET 10 Native AOT，x64 和 ARM64 EXE 自带 .NET 运行时。ARM64 为实验版。
 - 🎛️ **应用路由画布与快速面板**。拖动画布实线切换应用主输出，点「+」添加转发。在快速面板展开想要捕获的应用，按住 `Ctrl` 单击另一个播放设备即可转发声音，也可以在同一行选择录音输入。
 - 🔊 **每路转发分别保存音量、静音和音量上限**。右键该路的音量滑块可将上限设为 **1%–300%**，默认 100%。同一应用重新连接同一输出设备时会恢复设置。
-- 📱 **SonicRoute Android App 互联（仅 Full）**。手机与电脑在同一局域网核对八位数字完成配对，可双向传输声音，并查看手机授权共享的画面。
-- 🎬 **ADB 与 AirPlay（仅 Full）**。ADB 提供可操作的独立应用虚拟屏、文件传输和文字剪贴板同步。AirPlay 可接收兼容 Apple 设备的音频和屏幕镜像。
+- 📱 **SonicRoute Android App（可选互联与手机独立分流）**。连接电脑不强制安装手机端 App。安装后可在同一局域网核对八位数字与 Full 配对，双向传输声音并查看授权画面；不连电脑也可在手机上独立为应用设置播放设备，或同时在两个设备播放（切换第三方应用需 Shizuku 或 Root 权限）。
+- 🎬 **免装 App 的 ADB 互联与 AirPlay（仅 Full）**。无需安装手机端 App，直接通过已授权的 USB 或无线调试即可在电脑与手机互联，支持手机音频接管、可操作的独立应用虚拟屏、文件传输与文字剪贴板同步。AirPlay 可接收兼容 Apple 设备的音频和屏幕镜像。
 
 ---
 
@@ -23,8 +23,8 @@
 
 ### 2. Full · Android App、ADB 与 AirPlay
 
-- **SonicRoute Android App**。电脑与手机接入同一局域网，在 Windows 的「设备 → 连接设备 → Android」选择附近手机，核对两端显示的八位数字。配对后可在电脑播放手机音频、将电脑声音送到手机，以及查看经手机系统授权共享的画面。App 投屏供查看。
-- **ADB 调试连接**。通过已授权的 USB 或无线调试，可在电脑上使用鼠标键盘操作独立的应用虚拟屏，也可传输文件和同步文字剪贴板。已保存无线调试连接的后台发现使用 Windows DNS 服务。
+- **SonicRoute Android App（可选，支持手机独立使用）**。App 支持在手机上独立使用（Android 10 及以上）：在「声音」页配合 Shizuku 或直接 Root 音频路由权限，可单独为第三方应用指定扬声器、蓝牙耳机或有线/USB 等播放设备，也可在系统和应用允许时同时输出到第二个设备。配合 Windows Full 使用时，无需开启调试，在同一局域网选择附近手机并核对两端八位数字即可双向传声，或查看经手机系统授权共享的画面（App 投屏供查看）。
+- **ADB 调试连接（无需安装手机端 App）**。不强制安装 SonicRoute Android App，直接通过已授权的 USB 或无线调试即可让手机与 Full 互联，支持手机音视频接管、用鼠标键盘操作独立的应用虚拟屏、传输文件和同步文字剪贴板。已保存无线调试连接的后台发现使用 Windows DNS 服务。同时连接 App 与 ADB 时可关联到同一设备档案。
 - **AirPlay 接收**。接收兼容 Apple 设备的音频和屏幕镜像。[设备互联操作](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94)
 - **外部音源转发**。来自 Android 或 AirPlay 的音频也可单独控制各附加转发输出的音量、静音和上限。恢复设置需要稳定的来源和目标标识。仅能通过名称识别的 AirPlay 发送端，其设置只在当次会话生效。
 
@@ -52,8 +52,8 @@
 
 ### Full
 
-- **SonicRoute Android app.** Pair on the same local network by comparing the eight-digit code shown on both devices. Send audio in either direction and view the phone screen once the user grants Android’s system permission. The shared screen is view-only. [Android releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Get and install the app](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
-- **ADB debugging.** Use authorized USB or wireless debugging for interactive app virtual displays, input controls, file transfers and text clipboard sync. Background discovery of saved wireless debugging connections uses Windows DNS.
+- **SonicRoute Android app (optional for PC, also works standalone).** Installing the phone app is not required to connect Android to Windows Full, which also connects directly over ADB. When installed on Android 10+, the companion works standalone on the phone to assign a playback device (speaker, Bluetooth headphones, or wired/USB audio) per app or play to a second device simultaneously when supported (third-party app routing requires Shizuku or direct Root). Paired with Windows Full over the same LAN via an eight-digit code, it provides two-way audio and view-only screen sharing after system consent without enabling debugging. [Android releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Get and install the app](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
+- **ADB debugging (no phone app required).** Connect directly to Windows Full over authorized USB or wireless debugging without installing any phone app. Supports Android audio routing/capture, interactive app virtual displays, input controls, file transfers, and text clipboard sync. Background discovery of saved wireless debugging connections uses Windows DNS.
 - **AirPlay.** Receive audio and screen mirroring from compatible Apple devices. [Device connection guide](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94)
 - **Forwarded audio from external sources.** Android and AirPlay audio also support independent volume, mute and limit controls on additional forwarded outputs. Restoring these settings requires stable source and output identities. AirPlay senders identified only by name keep their settings for the current session.
 
@@ -73,7 +73,7 @@
 
 ## 📦 资产下载与校验
 
-按下表选择 Windows 版型和处理器架构即可下载，也可在本页的 **Assets（附件）** 中找到相同文件。手机端使用单独的 Android App 下载页。
+按下表选择 Windows 版型和处理器架构即可下载，也可在本页的 **Assets（附件）** 中找到相同文件。连接 Android 手机不强制安装手机端 App（Full 可直接通过 ADB 互联）；如需局域网免调试配对或在手机上独立设置应用播放设备，可另外获取 SonicRoute Android App。
 
 | 版本 | 下载 | 说明 |
 | --- | --- | --- |
@@ -82,7 +82,7 @@
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | 两个版型分别通过 Microsoft Store 安装和更新。在架版本见各自的商店页面 |
 | 📋 **更新清单** | [`SonicRoute-update.json`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-update.json) | Protocol 2 便携更新按版型、运行时和架构选包 |
 | 🔒 **校验散列** | [`SHA256SUMS.txt`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SHA256SUMS.txt) | 便携包与更新清单的 SHA-256 校验值 |
-| 📱 **SonicRoute Android App** | [Android App 下载页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) / [安装说明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install) | Android 10 及以上。APK 将列在安卓发行页，当前可按安装说明从源码构建 |
+| 📱 **SonicRoute Android App** | [Android App 下载页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) / [安装说明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install) | 可选（Android 10+）。已提供正式 APK；不装 App 也可通过 ADB 与电脑互联，安装后除局域网配对外，也可在手机端独立为应用设置播放设备（切换第三方应用需 Shizuku 或 Root） |
 
 桌面版需要 Windows 10 2004（内部版本 19041）或更高版本，含 Windows 11。将选中应用的音频捕获并转发到其他本机输出需要 Windows 内部版本 20348 或更高。
 

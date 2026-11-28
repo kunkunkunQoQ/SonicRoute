@@ -41,7 +41,7 @@ v2.00 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **
 | ⚡ Lite(PC 오디오 전용) | [`SonicRoute-v2.00-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-v2.00-Lite-x64.exe)<br>[`SonicRoute-v2.00-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.00/SonicRoute-v2.00-Lite-arm64.exe) | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Microsoft Store 버전은 스토어에서 별도로 배포하고 업데이트합니다. 제공 중인 버전은 스토어에서 확인하세요. |
 
-📱 [Android 앱 릴리스](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [설치 안내](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
+📱 **SonicRoute Android 앱(선택 사항).** PC와 연결할 때 휴대폰 앱을 반드시 설치할 필요는 없습니다. Windows Full은 USB 또는 무선 디버깅(ADB)으로 바로 연결할 수 있습니다. 앱을 설치하면 디버깅 없이 같은 로컬 네트워크에서 페어링할 수 있을 뿐 아니라, 휴대폰에서 단독으로 앱별 재생 출력 장치를 지정할 수도 있습니다(서드파티 앱 전환에는 Shizuku 또는 Root 권한 필요). [Android 앱 릴리스](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [설치 안내](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
 > 기본 지원 범위는 Windows 10 버전 2004 이상입니다. 앱의 소리를 프로세스 단위로 캡처해 추가 출력 장치로 보내려면 Windows 빌드 20348 이상이 필요합니다.
@@ -60,7 +60,7 @@ v2.00 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **
 - **전달 출력마다 음량 설정을 저장하세요.** 캔버스에서는 실선을 끌어 기본 출력을 바꾸거나 ‘+’로 전달 출력을 추가할 수 있습니다. 음량, 음소거 상태, 음량 상한은 앱과 출력 장치의 조합별로 저장됩니다. 각 전달 출력의 음량 슬라이더를 마우스 오른쪽 버튼으로 클릭하면 상한을 1%에서 300%까지 설정할 수 있습니다.
 - **앱별 볼륨을 바로 조절하세요.** 빠른 패널의 레벨 미터로 소리가 나는 앱을 확인하고 슬라이더로 볼륨을 조절하세요. 알림 영역의 SonicRoute 아이콘 위에서 휠을 굴리면 현재 앱의 볼륨이 바뀝니다. 전역 단축키로 모든 마이크의 음소거를 한꺼번에 켜거나 끌 수도 있습니다.
 - **자주 쓰는 작업을 규칙으로 만드세요.** 실행 조건 6가지와 작업 39가지를 조합해 장치를 바꾸거나 볼륨을 조절하거나 프로그램을 실행할 수 있습니다. 명령줄에서도 `sr`로 저장한 규칙을 실행할 수 있습니다.
-- **Android 연동 및 AirPlay 수신(Full).** 같은 로컬 네트워크에서 양쪽에 표시된 8자리 숫자를 확인해 SonicRoute 앱과 페어링하세요. 휴대폰과 PC 사이에서 양방향으로 소리를 보내고, 휴대폰에서 공유한 화면을 PC에서 볼 수 있습니다. 독립 가상 화면에서 앱을 조작하거나 파일을 주고받고 텍스트 클립보드를 동기화하려면 ADB로 연결하세요. Apple 기기의 AirPlay 오디오와 화면 미러링도 받을 수 있습니다.
+- **Android 연동 및 AirPlay 수신(Full).** 휴대폰 앱을 설치하지 않아도 승인된 USB 또는 무선 ADB만으로 오디오 전송, 독립 가상 화면에서의 앱 조작, 파일 전송, 텍스트 클립보드 동기화를 바로 사용할 수 있습니다. 선택 사항인 SonicRoute Android 앱을 설치하면 같은 로컬 네트워크에서 8자리 숫자를 확인해 디버깅 없이 페어링하고 양방향 오디오와 공유 화면을 이용할 수 있으며, PC 없이 휴대폰에서 앱별 출력 장치를 직접 바꿀 수도 있습니다(서드파티 앱은 Shizuku 또는 Root 필요). Apple 기기의 AirPlay 오디오와 화면 미러링도 수신합니다.
 
 ## 🎮 활용 예시
 
@@ -73,7 +73,7 @@ v2.00 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **
 | ⚡ **게임을 시작할 때마다 출력 장치를 바꿀 때** | 게임을 시작하면 헤드셋으로 전환하고 볼륨을 40%로 맞춘 다음 음성 채팅 앱을 실행하도록 규칙을 만드세요. 게임이 종료되면 스피커로 복귀하는 규칙을 별도로 설정합니다. |
 | 🎙️ **잠시 자리를 비우거나 마이크를 꺼야 할 때** | 기본 단축키 Ctrl+Shift+N으로 마이크를 한꺼번에 음소거하거나 음소거를 해제합니다. 화면 표시(OSD)를 켜면 음소거 상태를 확인할 수 있습니다. |
 | 📹 **OBS로 게임을 방송하거나 설명 영상을 녹화할 때** | 녹화할 앱에는 전용 출력 장치나 가상 오디오 장치를 지정하고 OBS에서 그 장치의 소리를 캡처합니다. 개인 통화와 알림 소리는 다른 출력 장치로 보냅니다. |
-| 📱 **PC에서 휴대폰 소리를 듣거나 앱을 조작할 때** | Full에서 휴대폰의 SonicRoute 앱과 페어링하면 휴대폰 소리를 PC 헤드폰으로 듣거나 공유 화면을 볼 수 있습니다. PC에서 Android 게임을 조작하려면 ADB로 연결한 뒤 독립 가상 화면에서 앱을 여세요. 게임패드 입력은 가상 화면 창에 포커스가 있을 때만 전달됩니다. |
+| 📱 **PC에서 휴대폰 소리를 듣거나 앱을 조작할 때** | 앱 설치 없이 ADB만으로 Full과 바로 연결해 휴대폰 소리를 듣거나 파일을 주고받고, 독립 가상 화면에서 마우스나 게임패드로 앱을 조작할 수 있습니다. 필요에 따라 SonicRoute Android 앱을 설치해 같은 네트워크에서 페어링할 수 있으며, 앱 단독으로 휴대폰 앱별 재생 출력 장치를 설정하는 것도 가능합니다. |
 
 ### ⚡ 명령줄에서 자동화 규칙 실행
 
@@ -108,7 +108,7 @@ Full에서 ADB로 연결한 휴대폰의 장치 설정을 여세요. 기본 지�
 
 Full과 Lite는 .NET 10 Native AOT로 전환했으며 런타임을 포함한 단일 EXE로 실행됩니다. 앱 페이지의 캔버스에서 실선은 Windows가 직접 재생하는 출력을 나타냅니다. 「＋」로 전달 출력을 추가할 수 있습니다. 같은 앱을 같은 출력 장치에 다시 연결하면 해당 경로의 음량, 음소거 상태, 음량 상한을 복원할 수 있습니다. 상한은 1%에서 300%까지 설정할 수 있습니다.
 
-Full의 장치 페이지에서 같은 로컬 네트워크에 연결된 SonicRoute 앱과 양쪽의 8자리 숫자를 확인해 페어링하면, PC와 휴대폰 간 양방향 오디오와 화면 공유를 이용할 수 있습니다. ADB 연결은 독립 가상 화면과 입력, 파일 전송 및 클립보드 동기화를 지원합니다. AirPlay 오디오와 화면 미러링도 수신할 수 있습니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)에서 확인하세요.
+Full은 스마트폰 앱을 꼭 설치하지 않아도 승인된 USB 또는 무선 ADB만으로 Android와 연결해 오디오, 독립 가상 화면, 파일 전송, 클립보드 동기화를 사용할 수 있습니다. 선택 사항인 SonicRoute Android 앱을 설치하면 같은 로컬 네트워크에서 8자리 숫자를 확인해 양방향 오디오와 화면 공유를 이용할 수 있을 뿐 아니라, 휴대폰에서 단독으로 앱별 재생 출력 장치도 설정할 수 있습니다(서드파티 앱 전환에는 Shizuku 또는 Root 필요). AirPlay 오디오와 화면 미러링도 수신합니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)에서 확인하세요.
 
 <details>
 <summary>v1.36</summary>

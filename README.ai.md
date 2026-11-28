@@ -43,7 +43,7 @@ FEATURE_STATUS_MATRIX:
     - "Redesigned Apps workspace (AppsPageView.Canvas + AppsCanvasEngine + OutputConnectionPopupWindow): per-app node/wire routing canvas, partitioned collision-free layout, solid native / dashed forward / emerald mic wires, saved per-output volume, mute and volume ceiling (1%–300%), and bounded AppCanvasLayouts persistence."
     - "Adaptive UiDockRail for Apps and Devices with floating search/filter/refresh tools."
     - "Unified Devices tab (MainNavTab.Devices / PhoneDevicePageView) combining Android Configure/Connect and AirPlay receiver settings."
-    - "Native Full pairs with a nearby Android companion using an eight-digit comparison code. A trusted phone or PC can start and stop sound sharing in either direction and request a view of the phone screen. The quick panel displays icons for active phone media sessions."
+    - "Native Full connects to Android via authorized USB or wireless ADB without requiring a companion app, and also pairs optionally with a nearby Android companion using an eight-digit comparison code. A trusted phone or PC can start and stop sound sharing in either direction and request a view of the phone screen. The quick panel displays icons for active phone media sessions."
     - "The Android device page offers one SmartVolume switch for sound received from all companion apps. It defaults off. USB and wireless ADB offer per-app SmartVolume, draggable pinned apps, file transfer, clipboard sync and audio/video encoder settings."
     - "Windows UI Automation exposes the quick panel controls for pinning, devices, mute and opening the main window. The Full connection page supports keyboard focus and protects pairing codes from accessibility readback. Settings displays third-party notices for the installed edition offline."
     - "Device notifications refresh the Windows audio cache on a background thread. Closing the connection page cancels its pending discovery requests. Pairing, permission and connection prompts cover all nine interface languages."
@@ -73,7 +73,7 @@ FEATURE_STATUS_MATRIX:
 
 ## 3. Architecture, Tech Stack & Editions
 
-The Android companion (API 29+, target 35) ships a signed APK and SHA-256 checksums in its own repository. Moving from an early debug build to the signed release requires uninstalling the debug build, which clears its local pairings and settings. [Android v1.0 APK and checksums](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.0) · [Installation guide](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
+The Android companion (API 29+, target 35) is optional for PC connections (Windows Full connects over USB or wireless ADB without requiring a companion APK) and also runs standalone on-device to route individual phone apps to chosen playback outputs (speaker, Bluetooth, wired/USB) or dual outputs using Shizuku or direct Root. It ships a signed APK and SHA-256 checksums in its own repository. Moving from an early debug build to the signed release requires uninstalling the debug build, which clears its local pairings and settings. [Android v1.0 APK and checksums](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.0) · [Installation guide](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 Current Android development takes place in the companion repository. The desktop tree retains the original source snapshot under `SonicRoute app/`. [Android source](https://github.com/kunkunkunQoQ/SonicRoute-App) · [Android project README](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md) · [Windows connection guide](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94)
 
@@ -189,7 +189,8 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
       - "AndroidConnectionManager enforces identity fingerprint / serial / transport disambiguation so USB and Wi-Fi aliases never collide or silently merge unverified endpoints."
 
   ANDROID_APP_SRAP:
-    intent: "Native Full connection to the companion Android app on the same LAN"
+    intent: "Optional LAN companion connection for Native Full, plus standalone per-app playback routing on Android"
+    standalone: "Optional for PC connections (ADB requires no companion APK). Runs standalone on Android 10+ to switch per-app playback outputs or play to a second device simultaneously (third-party app routing requires Shizuku or direct Root)."
     source: ["docs/sonicroute-windows-android.md", "Native/Product/Views/PhoneDevicePageView.App.cs", "Native/Product/Views/PhonePreview.SharingRequests.cs", "SonicRoute.AndroidAudio/SrapClient.Nearby.cs", "SonicRoute.AndroidAudio/SrapOperationAdapter.cs", "SonicRoute.AndroidAudio/SrapPcListening.cs", "SonicRoute.AndroidAudio/SrapPcmCapture.cs", "SonicRoute.AndroidAudio/SrapPcmOutput.cs", "SonicRoute.AndroidAudio/SrapScreenViewer.cs", "SonicRoute.AndroidAudio/SrapSession.Alias.cs"]
     pairing: "Open pairing on the phone Computer tab, select the nearby phone in Windows Devices, then compare and confirm the eight digits on both devices. Discovery uses _sonicroute._tcp. Mutual TLS authenticates saved identities after a network change. Revoking trust ends automatic reconnect."
     operations: "From the device row or the phone notification, listen to PC audio, play phone audio on the PC, or share the phone screen. Android requests projection consent and requires an explicit audio source when its scope is unknown. Screen sharing opens a view-only window. An active ADB connection provides independent virtual display and input."

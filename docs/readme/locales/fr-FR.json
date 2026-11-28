@@ -88,7 +88,7 @@
         "**Mémorisez les réglages de volume de chaque sortie redirigée.** Sur le canevas, faites glisser le trait plein pour changer la sortie principale ou cliquez sur « + » pour ajouter un relais. SonicRoute mémorise le volume, l’état de sourdine et la limite de volume pour chaque combinaison d’application et de périphérique de sortie. Faites un clic droit sur le curseur de volume du relais pour régler sa limite de 1 % à 300 %.",
         "**Réglez le volume de chaque application.** Les indicateurs de niveau du panneau rapide montrent quelles applications émettent du son. Chacune a son propre curseur de volume. Utilisez la molette sur l’icône de notification pour régler l’application ciblée. Un raccourci clavier permet de couper puis de réactiver tous les micros.",
         "**Automatisez les réglages courants.** Vous disposez de {triggerCount} déclencheurs et de {actionCount} actions pour créer vos règles. À l’ouverture d’un jeu, une règle peut sélectionner le casque et lancer votre application de discussion vocale. La commande `sr` permet aussi d’exécuter une règle depuis un terminal ou un script.",
-        "**Connectez un téléphone Android ou recevez des contenus AirPlay (Full).** Associez l’application SonicRoute sur le même réseau local et confirmez que le code à huit chiffres est identique sur les deux appareils. Vous pouvez transmettre le son dans les deux sens et regarder l’écran partagé du téléphone sur le PC. Une connexion ADB permet d’ouvrir un écran virtuel indépendant avec contrôle des entrées, de transférer des fichiers et de synchroniser le presse-papiers. Full reçoit aussi le son et la recopie d’écran AirPlay des appareils Apple."
+        "**Connectez Android ou recevez des contenus AirPlay (Full).** Sans même installer d’application sur le téléphone, Full se relie directement en débogage USB ou sans fil (ADB) pour l’audio, l’écran virtuel indépendant avec contrôle des entrées, le transfert de fichiers et la synchronisation du presse-papiers. Vous pouvez aussi associer sur le réseau local l’application Android SonicRoute (facultative) à l’aide d’un code à huit chiffres pour transférer le son dans les deux sens et afficher l’écran partagé. Employée seule sur le téléphone, l’application Android permet également de définir le périphérique de lecture de chaque application (avec Shizuku ou Root pour les applications tierces). Full reçoit aussi l’audio et la recopie d’écran AirPlay des appareils Apple."
     ],
     "developmentTitle": "En développement pour l’édition Full",
     "developmentNotes": [],
@@ -108,11 +108,12 @@
         "À l’ouverture du jeu, une règle peut sélectionner le casque, régler le volume à 40 % et lancer la discussion vocale. Une seconde règle rétablit les enceintes à la fermeture du jeu.",
         "Par défaut, Ctrl+Maj+N coupe ou réactive tous les micros. L’indicateur à l’écran permet d’en vérifier l’état.",
         "Envoyez le jeu et la discussion vocale vers des sorties physiques ou virtuelles distinctes. Dans OBS, choisissez la sortie à enregistrer.",
-        "Écoutez le son du téléphone sur le PC ou affichez-y l’écran partagé. Pour utiliser une application Android à la souris et au clavier dans un écran virtuel indépendant, reliez le téléphone à Full par ADB."
+        "Reliez le téléphone à Full directement en ADB, sans installer d’application mobile, pour diffuser son son, transférer des fichiers ou piloter une application Android à la souris ou à la manette dans un écran virtuel indépendant. Vous pouvez aussi associer l’application Android SonicRoute sur le réseau local ; autonome, elle permet aussi de choisir la sortie audio de chaque application directement sur le téléphone."
     ],
     "editionStore": "Microsoft Store",
     "androidReleases": "Versions de l’application Android",
     "androidInstall": "Instructions d’installation",
+    "androidNote": "**Application Android SonicRoute (facultative).** Aucune application mobile n’est requise pour relier votre téléphone au PC : Windows Full se connecte aussi directement par débogage USB ou sans fil (ADB). Si vous l’installez, elle s’associe sur le réseau local sans débogage et s’utilise également de façon autonome sur le téléphone pour choisir le périphérique de lecture de chaque application (Shizuku ou Root requis pour les applications tierces).",
     "commandSnippetComment": "Exécuter une règle d’automatisation (SonicRoute doit déjà être ouvert)",
     "faqQuickTitle": "Questions fréquentes",
     "faqQuestions": [
