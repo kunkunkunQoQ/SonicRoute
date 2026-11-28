@@ -54,7 +54,7 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (실험적) · 인터페이스 9개
 
 ## 🚀 다운로드 및 시작하기
 
-**현재 릴리스: [v1.30](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v1.30)** · 2026-11-04 · [릴리스 노트(중국어 간체)](docs/release-v1.30.md)
+**현재 릴리스: [v1.30](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v1.30)** · 2026-11-04 · [릴리스 노트(중국어 간체)](../../release-v1.30.md)
 
 Android 휴대폰 오디오 및 가상 디스플레이 기능이 필요하면 **Full x64**, PC 오디오 기능만 사용하면 **Lite x64**, .NET Framework 4.8 환경은 **Legacy x64**를 선택하세요. ARM64 버전은 실험용입니다. 휴대폰 통합은 Full에만 포함됩니다. Store 패키지는 Full을 기반으로 빌드되며, 현재 제공 버전은 Store 페이지를 기준으로 합니다. 아래 링크는 v1.30용입니다.
 

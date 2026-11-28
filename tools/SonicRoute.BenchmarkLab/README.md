@@ -6,7 +6,7 @@
 
 ## 1.2 新增
 
-最终细化版：专项默认每侧 5 轮 × 30 秒、预热 5 秒；全量默认 7 轮 × 60 秒、预热 5 秒；轻量为 1 轮 × 3 秒、预热 2 秒。可用 --warmup / --rounds / --duration 覆盖并记录协议。历史基线默认 7 天有效且同名不可覆盖。AI 先读 [BENCHMARK_POLICY.md](BENCHMARK_POLICY.md) 固定计划，报告的推荐协议完成度与统计判定分别查看。
+最终细化版：专项默认每侧 5 轮 × 30 秒、预热 5 秒；全量默认 7 轮 × 60 秒、预热 5 秒；轻量为 1 轮 × 3 秒、预热 2 秒。可用 --warmup / --rounds / --duration 覆盖并记录协议。历史基线默认 7 天有效且同名不可覆盖。报告分别显示推荐协议完成度与统计判定。
 
 性能观察室新增可点击场景总览、协议完成度、逐轮 CPU 分布 / 中位数 / 极差 / CV，以及置信区间对照门限图；旧报告缺区间时明确显示缺失，单轮不作区间推断。
 
@@ -18,8 +18,8 @@
 - 同一场景的 A/B 相邻测量，逐轮交换顺序；资源均值按实际采样时间加权，采样延迟可追查。统计区间额外保存结构化方法、标准误、自由度和门限。
 - Schema 3 历史基线绑定有效时长、预热、间隔、场景与 generic 参数；旧基线可读，跨协议不判通过。SonicRoute 多文件包也复核相邻 DLL。
 - **成品报告**：compare 和 run 均生成自带数据的离线 `report.html`，无需联网或网页服务；finalize 后 AI 总结与测量数据一同展示。AI 直接写 `ai-review.json`，用户打开成品报告 URL 阅读。
-- 测试规范、产物位置与清理规范分别见 [TESTING.md](TESTING.md)、[ARTIFACTS.md](ARTIFACTS.md)、[CLEANUP.md](CLEANUP.md)；升级设计见 [UPGRADE-v1.2.md](UPGRADE-v1.2.md)。
-- **AI 执行规范**：[AI_TESTING.md](AI_TESTING.md) 是 AI 的选择与执行入口，包含产品各功能专项索引。工具验证支持 `-Mode Targeted|Light|Full`；性能测量支持 `--mode targeted|light|full`，两者分别留证。
+- 测量与验证方法见 [TESTING.md](TESTING.md)；1.2 功能范围见 [UPGRADE-v1.2.md](UPGRADE-v1.2.md)。
+- 自检支持 `-Mode Targeted|Light|Full`；性能测量支持 `--mode targeted|light|full`，两者分别留证。
 
 ## 本次修正
 

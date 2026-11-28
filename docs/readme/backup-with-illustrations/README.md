@@ -54,7 +54,7 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（实验） · 九种语言 · MIT 
 
 ## 🚀 下载与开始使用
 
-**当前正式版：[v1.30](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v1.30)** · 2026-11-04 · [更新说明](docs/release-v1.30.md)
+**当前正式版：[v1.30](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v1.30)** · 2026-11-04 · [更新说明](../../release-v1.30.md)
 
 需要可选 Android 手机音频与虚拟屏幕功能时选择 **Full x64**；只使用电脑音频功能可选 **Lite x64**；受限环境可选依赖系统 .NET Framework 4.8 的 **Legacy x64**。ARM64 版本为实验性。Full 包含可选手机集成，Lite 与 Legacy 不含手机功能。商店包以 Full 为构建来源，当前在架版本以 Store 页面为准。下方直链对应 v1.30。
 

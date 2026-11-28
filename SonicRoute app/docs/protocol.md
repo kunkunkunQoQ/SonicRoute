@@ -4,7 +4,7 @@
 
 SRAP 1.0 定义帧头、控制信封、音频作用域、能力词表和 App 局域网连接。[黄金样本](protocol-fixtures/srap-v1.txt)覆盖正常帧及边界。[双通道协议](srap-adb-alias-stage2b.md)定义 App 与 ADB 档案绑定和启用条件。文件和屏幕分别使用经能力协商的[文件传输扩展](files-transport.md)和[屏幕共享扩展](screen-transport.md)。
 
-Codex 根据 Gemini 提交的跨端需求审查并维护本规范。接口变更需核对旧版本、共享设备档案、功能能力和现有 ADB 行为，并把决策与互操作结果写入 [开发交接](../HANDOFF.md#后续分工与跨端交接)。
+协议变更应同步修订版本兼容说明和黄金样本，并记录跨平台互操作验证结果。
 
 ## 共同的业务端口
 

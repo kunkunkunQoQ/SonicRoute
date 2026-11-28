@@ -1,0 +1,121 @@
+# ===== 编译产物 =====
+bin/
+obj/
+
+# ===== 发布产物（解压即用包，不纳入源码仓库）=====
+dist/
+*.zip
+
+# ===== Visual Studio 用户设置 =====
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# ===== 构建/调试临时文件 =====
+*.pdb
+*.cache
+*.log
+TestResults/
+
+# 临时附件
+_attach_tmp.bin
+屏幕截图 *.png
+
+# 根目录截图（已归档到 docs/images）
+/快速面板.png
+/默认调节的应用设置.png
+/多种快捷键.png
+/快捷键.png
+/设置.png
+
+# ===== 源码归档（本地备份，不入仓库）=====
+/SonicRoute源码/
+
+# Release 临时 JSON
+/rel*.json
+.preview/
+# 本地保留、不上传 GitHub 的多余文件
+/tools/local/
+/maintenance/
+/LOCAL_WORKSPACE.md
+/benchmarks/
+/build-artifacts/
+/Probe/
+/SonicRoute.Selftest/
+/WpfUiSkeleton/
+/docs/*
+!/docs/LICENSING.md
+!/docs/automation-command-line.md
+!/docs/automation-convenience.md
+!/docs/theme-settings.md
+!/docs/release-*.md
+!/docs/readme/
+!/docs/images/
+/docs/images/*
+!/docs/images/*.png
+!/docs/images/*.gif
+/背景/
+/主题.png
+/图标.png
+
+# wiki 子仓库（独立 git 仓库，勿提交）
+SonicRoute.wiki/
+
+# 本地协作规范与交接记录
+/AI_CONTEXT.md
+/AGENTS.md
+
+# 本地配置编辑器（单文件 HTML 工具，不推送 GitHub）
+/config-editor/
+
+# 本地试验版、备份和工作材料
+/试验版/
+/archive/
+/.workbuddy-ai/
+/动画/
+
+/docs/images/mascot-footer.png
+/docs/images/mascot-headphones.png
+/docs/images/mascot-welcome.png
+/docs/images/theme-settings.png
+
+# 本地 AI 交接、审计和工作记录（不进入公开源码树）
+/HANDOFF.md
+/NATIVE-AOT-HANDOFF.md
+/Native/Product/Parity/
+/SonicRoute app/docs/codex-*.md
+/SonicRoute app/docs/verified-handoff-*.md
+/SonicRoute app/docs/windows-android-audit.md
+/packaging/ARCHITECTURE-REVIEW-*.md
+/packaging/DEVELOPMENT-HANDOFF.md
+/packaging/MEMORY-PLAN.md
+/packaging/WORKLOG.md
+/tools/SonicRoute.BenchmarkLab/AGENTS.md
+/tools/SonicRoute.BenchmarkLab/AI_TESTING.md
+/tools/SonicRoute.BenchmarkLab/ARTIFACTS.md
+/tools/SonicRoute.BenchmarkLab/BENCHMARK_POLICY.md
+/tools/SonicRoute.BenchmarkLab/CLEANUP.md
+
+# Debug / temporary output and local machine configuration
+*.dmp
+*.mdmp
+*.etl
+*.trace
+*.diag
+*.tmp
+*.bak
+*.orig
+*.swp
+Thumbs.db
+.DS_Store
+**/.gradle/
+SonicRoute app/local.properties
+.env
+.env.*
+!.env.example
+*.pfx
+*.p12
+*.jks
+*.keystore

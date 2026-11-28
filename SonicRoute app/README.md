@@ -2,7 +2,7 @@
 
 安卓端后续源码、安装说明和协议文档已迁至 [SonicRoute-App](https://github.com/kunkunkunQoQ/SonicRoute-App)。此目录保留双端工程最初合入时的源码。
 
-本版可独立管理手机音频，也可通过已配对的局域网电脑使用音频、媒体、文件和屏幕共享。实现、实机验收范围和已知限制见[双端交接与续测说明](docs/verified-handoff-20261128.md)。
+本版可独立管理手机音频，也可通过已配对的局域网电脑使用音频、媒体、文件和屏幕共享。架构与连接协议见下方文档。
 
 ## 早期版本沿革
 
@@ -28,13 +28,14 @@ macOS/Linux 使用 `./gradlew`。Shizuku 需测试者单独安装并启动。所
 
 ## 文档
 
-- [Windows 源码审查与功能映射](docs/windows-android-audit.md)
 - [架构与原生 UI](docs/architecture.md)
 - [协议和接口规范（SRAP v1.0）](docs/protocol.md)
 - [SRAP v1.0 黄金测试样本](docs/protocol-fixtures/srap-v1.txt)
+- [文件传输协议](docs/files-transport.md)
+- [媒体传输协议](docs/media-transport.md)
+- [屏幕共享协议](docs/screen-transport.md)
+- [剪贴板协议](docs/srap-clipboard.md)
+- [App 与 ADB 双通道绑定](docs/srap-adb-alias-stage2b.md)
 - [权限能力矩阵](docs/permissions.md)
 - [构建与运行依赖](docs/dependencies.md)
 - [分阶段开发和验收](docs/roadmap.md)
-- [本版开发交接](docs/verified-handoff-20261128.md)
-- [Codex 阶段 1 接收回执](docs/codex-windows-stage1-response.md)
-- [Codex 阶段 2A 联调与阶段 2B 配合清单](docs/codex-handoff-stage2a.md)

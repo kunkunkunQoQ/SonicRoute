@@ -123,7 +123,7 @@ try {
         if (Test-Path -LiteralPath $delivery) { throw "Delivery directory exists; refusing overwrite: $delivery" }
         New-Item -ItemType Directory -Path $delivery, (Join-Path $delivery 'Viewer') | Out-Null
         foreach ($file in 'SonicRoute.BenchmarkLab.exe', 'SonicRoute.BenchmarkLab.dll', 'SonicRoute.BenchmarkLab.deps.json', 'SonicRoute.BenchmarkLab.runtimeconfig.json') { Copy-Item -LiteralPath (Join-Path ([IO.Path]::GetDirectoryName($tool)) $file) -Destination $delivery }
-        foreach ($file in 'README.md', 'AGENTS.md', 'AI_TESTING.md', 'BENCHMARK_POLICY.md', 'TESTING.md', 'ARTIFACTS.md', 'CLEANUP.md', 'UPGRADE-v1.2.md') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $delivery }
+        foreach ($file in 'README.md', 'TESTING.md', 'UPGRADE-v1.2.md') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot $file) -Destination $delivery }
         foreach ($file in 'index.html', 'style.css', 'data.js', 'app.js', 'icons.js', 'workspace.js') { Copy-Item -LiteralPath (Join-Path $PSScriptRoot "Viewer\$file") -Destination (Join-Path $delivery 'Viewer') }
         $manifest = @(Get-ChildItem -LiteralPath $delivery -File -Recurse | ForEach-Object { @{ Path = [IO.Path]::GetRelativePath($delivery, $_.FullName); Bytes = $_.Length; SHA256 = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash } })
         $manifest | ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $evidence 'delivery-manifest.json') -Encoding utf8

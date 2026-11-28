@@ -75,7 +75,7 @@ FEATURE_STATUS_MATRIX:
 
 The Android companion (API 29+, target 35) ships a signed APK and SHA-256 checksums in its own repository. Moving from an early debug build to the signed release requires uninstalling the debug build, which clears its local pairings and settings. [Android v1.0 APK and checksums](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.0) · [Installation guide](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
-Current Android development takes place in the companion repository. The desktop tree retains the original source snapshot under `SonicRoute app/`. [Android source](https://github.com/kunkunkunQoQ/SonicRoute-App) · [Windows connection guide](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94) · [Device verification record](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/docs/verified-handoff-20261128.md)
+Current Android development takes place in the companion repository. The desktop tree retains the original source snapshot under `SonicRoute app/`. [Android source](https://github.com/kunkunkunQoQ/SonicRoute-App) · [Android project README](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md) · [Windows connection guide](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94)
 
 ### 3.1 Solution & Project Topology
 

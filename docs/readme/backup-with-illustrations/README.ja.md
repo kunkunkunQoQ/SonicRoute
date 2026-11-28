@@ -54,7 +54,7 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（実験的） · 9 種類の UI �
 
 ## 🚀 ダウンロードと使い始め方
 
-**現在のリリース：[v1.30](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v1.30)** · 2026-11-04 · [リリースノート（簡体字中国語）](docs/release-v1.30.md)
+**現在のリリース：[v1.30](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v1.30)** · 2026-11-04 · [リリースノート（簡体字中国語）](../../release-v1.30.md)
 
 Androidスマートフォンの音声・仮想ディスプレイ機能を使う場合は **Full x64**、PCの音声機能のみなら **Lite x64**、.NET Framework 4.8を利用する環境では **Legacy x64** を選択してください。ARM64版は実験的です。スマートフォン連携はFullのみです。Store版はFullを基に構築されますが、現在配信中の版はStoreページでご確認ください。以下は v1.30 のリンクです。
 
