@@ -52,6 +52,12 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
     private long previousPtsUs;
     private long nextPtsUs;
 
+    private static final class CaptureSilencedException extends IOException {
+        CaptureSilencedException() {
+            super("Android silenced the playback capture client");
+        }
+    }
+
     public PlaybackAudioCapture(AudioSourceMode sourceMode, boolean keepPlayingOnDevice, boolean prMixMode) {
         this.sourceMode = sourceMode;
         this.keepPlayingOnDevice = keepPlayingOnDevice;
@@ -116,32 +122,66 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
         previousPtsUs = 0;
         nextPtsUs = 0;
 
-        String stage = sourceMode.isPlayback() ? "AudioPolicy setup" : "AudioRecord creation";
-        boolean started = false;
         try {
-            recorder = sourceMode.isPlayback() ? createPlaybackPolicyRecorder() : createDirectRecorder();
-            if (recorder == null || recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                throw new IOException("AudioRecord was not initialized");
+            startRecorder(sourceMode.isPlayback() ? createPlaybackPolicyRecorder() : createDirectRecorder());
+            if (sourceMode.isPlayback()) {
+                ServerLog.i("SR_COMPAT audio policy_capture");
             }
-            stage = "AudioRecord.startRecording";
-            recorder.startRecording();
-            if (recorder.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
-                throw new IOException("AudioRecord did not enter the recording state");
+        } catch (Exception | LinkageError primaryError) {
+            stop();
+            if (!(primaryError instanceof CaptureSilencedException) && canUseSystemSubmix()) {
+                try {
+                    startRecorder(createSystemSubmix());
+                    ServerLog.i("SR_COMPAT audio system_submix");
+                    return;
+                } catch (Exception | LinkageError fallbackError) {
+                    stop();
+                    primaryError.addSuppressed(fallbackError);
+                }
             }
-            if (sourceMode.isPlayback() && isCaptureSilenced(recorder)) {
-                throw new IOException("Android silenced the recording client; check ROM capture restrictions and device lock state");
+            Throwable cause = primaryError instanceof InvocationTargetException ? primaryError.getCause() : primaryError;
+            if (primaryError instanceof CaptureSilencedException) {
+                ServerLog.i("SR_COMPAT audio capture_silenced");
+            } else if (cause instanceof SecurityException || primaryError instanceof PolicyDeniedException) {
+                ServerLog.i("SR_COMPAT audio permission_denied");
+            } else {
+                ServerLog.i("SR_COMPAT audio capture_unavailable");
             }
-            started = true;
-        } catch (Exception | LinkageError error) {
-            if (error instanceof IOException) {
-                throw (IOException) error;
-            }
-            throw captureFailure(stage, error);
-        } finally {
-            if (!started) {
-                stop();
-            }
+            throw captureFailure("AudioRecord startup", primaryError);
         }
+    }
+
+    private void startRecorder(AudioRecord record) throws IOException {
+        recorder = record;
+        if (record == null || record.getState() != AudioRecord.STATE_INITIALIZED) {
+            throw new IOException("AudioRecord was not initialized");
+        }
+        record.startRecording();
+        if (record.getRecordingState() != AudioRecord.RECORDSTATE_RECORDING) {
+            throw new IOException("AudioRecord did not enter the recording state");
+        }
+        if (sourceMode.isPlayback() && isCaptureSilenced(record)) {
+            throw new CaptureSilencedException();
+        }
+    }
+
+    private boolean canUseSystemSubmix() {
+        // This source redirects eligible playback for the whole device. UID and duplication must retain their policy.
+        return sourceMode == AudioSourceMode.OUTPUT && !keepPlayingOnDevice && !strictNoGlobal && targetUids.length == 0
+                && ShellContext.get().checkSelfPermission(android.Manifest.permission.CAPTURE_AUDIO_OUTPUT)
+                        == PackageManager.PERMISSION_GRANTED
+                && ShellContext.get().checkSelfPermission(android.Manifest.permission.RECORD_AUDIO)
+                        == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @SuppressWarnings("MissingPermission")
+    private static AudioRecord createSystemSubmix() throws IOException {
+        int minSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_MASK, ENCODING);
+        if (minSize <= 0) {
+            throw new IOException("Android rejected the PCM format for the system submix");
+        }
+        return new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.REMOTE_SUBMIX)
+                .setAudioFormat(createPcmFormat()).setBufferSizeInBytes(Math.max(minSize * 2, 4096)).build();
     }
 
     private static boolean isCaptureSilenced(AudioRecord record) {
@@ -248,12 +288,6 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
             ServerLog.i("Audio capture global playback mode (dup=" + keepPlayingOnDevice + ")");
         }
 
-        // Must be configured before build() so calls/voice streams stay eligible when permitted.
-        try {
-            ruleBuilderClass.getMethod("voiceCommunicationCaptureAllowed", boolean.class).invoke(ruleBuilder, true);
-        } catch (NoSuchMethodException ignored) {
-        }
-
         Object mixingRule = ruleBuilderClass.getMethod("build").invoke(ruleBuilder);
 
         Class<?> mixClass = Class.forName("android.media.audiopolicy.AudioMix");
@@ -307,13 +341,19 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
                 unregisterPolicy = null; // Registration was rejected.
                 if (ShellContext.get().checkSelfPermission("android.permission.MODIFY_AUDIO_ROUTING")
                         != PackageManager.PERMISSION_GRANTED) {
-                    throw new IOException("AudioPolicy registration rejected by system (status " + status
+                    throw new PolicyDeniedException("AudioPolicy registration rejected by system (status " + status
                             + "); this ROM does not grant MODIFY_AUDIO_ROUTING to the shell");
                 }
                 throw new IOException("AudioPolicy registration failed with status " + status);
             }
         } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             throw captureFailure("AudioPolicy registration", error);
+        }
+    }
+
+    private static final class PolicyDeniedException extends IOException {
+        PolicyDeniedException(String message) {
+            super(message);
         }
     }
 

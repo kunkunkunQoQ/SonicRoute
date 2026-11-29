@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "Kompatibilitätsprotokoll exportieren",
+  "Phone.CompatibilityExported": "Kompatibilitätsprotokoll gespeichert",
+  "Phone.InputPermissionDenied": "Android hat die Fernsteuerung verweigert. Prüfen Sie die Debugging-Berechtigungen auf dem Telefon.",
+  "Phone.Err.AudioCapturePermissionDenied": "Android hat die ADB-Audioaufnahme verweigert. Versuchen Sie die Audiofreigabe in der SonicRoute-App auf dem Telefon.",
+  "Phone.Err.AudioCaptureSilenced": "Android hat die Audioaufnahme pausiert. Entsperren Sie das Telefon und prüfen Sie die Aufnahmeberechtigungen.",
   "Window.ExpandNavigation": "Navigation ausklappen",
   "Window.CollapseNavigation": "Navigation einklappen",
   "Window.DragToMove": "Zum Verschieben des Fensters ziehen",

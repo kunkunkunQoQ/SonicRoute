@@ -289,9 +289,8 @@ public final class AudioOutputBridge {
                     if (device.getId() == expected.getId()) followsSystem = true;
             } catch (RuntimeException ignored) { }
         }
-        AudioTrack track = new AudioTrack.Builder()
+        AudioTrack.Builder builder = new AudioTrack.Builder()
             .setSessionId(sessionId)
-            .setPerformanceMode(followsSystem ? AudioTrack.PERFORMANCE_MODE_NONE : AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
             .setAudioAttributes(attributes)
             .setAudioFormat(new AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -299,8 +298,26 @@ public final class AudioOutputBridge {
                 .setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                 .build())
             .setBufferSizeInBytes(bufferBytes)
-            .setTransferMode(AudioTrack.MODE_STREAM)
-            .build();
+            .setTransferMode(AudioTrack.MODE_STREAM);
+        AudioTrack track = null;
+        if (!followsSystem) {
+            try {
+                track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY).build();
+            } catch (IllegalArgumentException | IllegalStateException | UnsupportedOperationException ignored) {
+                // Some outputs accept a normal AudioTrack but reject the low-latency flag.
+            }
+            if (track != null && track.getState() != AudioTrack.STATE_INITIALIZED) {
+                track.release();
+                track = null;
+            }
+        }
+        if (track == null) {
+            track = builder.setPerformanceMode(AudioTrack.PERFORMANCE_MODE_NONE).build();
+            if (track.getState() != AudioTrack.STATE_INITIALIZED) {
+                track.release();
+                throw new IllegalStateException("Android did not initialize the output track");
+            }
+        }
         prepareStartThreshold(track);
         track.setVolume(0f);
         // Pinning an already-default speaker can repeatedly invalidate other media tracks on MIUI.

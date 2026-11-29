@@ -4,6 +4,7 @@ package org.sonicroute.android.control;
 import android.content.Intent;
 import android.net.LocalSocket;
 import android.os.SystemClock;
+import android.util.SparseLongArray;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
@@ -44,6 +45,8 @@ public final class InputController {
 
     private final KeyCharacterMap charMap = KeyCharacterMap.load(KeyCharacterMap.VIRTUAL_KEYBOARD);
     private final PointersState pointers = new PointersState();
+    private final PointersState mousePointers = new PointersState();
+    private final SparseLongArray pressedKeys = new SparseLongArray();
     private final MotionEvent.PointerProperties[] pointerProps = new MotionEvent.PointerProperties[PointersState.MAX_POINTERS];
     private final MotionEvent.PointerCoords[] pointerCoords = new MotionEvent.PointerCoords[PointersState.MAX_POINTERS];
     private final UnicodeBroker unicodeBroker = new UnicodeBroker();
@@ -56,6 +59,9 @@ public final class InputController {
     private volatile Runnable syncFrameRequester;
     private Closeable clipboardListenerHandle;
     private long lastTouchDownMs;
+    private long lastMouseDownMs;
+    private int inputWidth;
+    private int inputHeight;
     private volatile boolean stopped;
     private Thread thread;
 
@@ -131,7 +137,11 @@ public final class InputController {
             }
             while (!stopped) {
                 ClientMessage msg = reader.read();
-                dispatch(msg);
+                try {
+                    dispatch(msg);
+                } catch (RuntimeException | LinkageError operationError) {
+                    ServerLog.w("Control operation " + msg.type + " failed: " + operationError.getClass().getSimpleName());
+                }
             }
         } catch (EOFException eof) {
             // Normal socket close by host.
@@ -142,7 +152,13 @@ public final class InputController {
         } catch (Throwable error) {
             ServerLog.e("Control loop failed", error);
         } finally {
-            gamepadController.releaseAll(actionDisplayId());
+            int target = actionDisplayId();
+            cancelPointers(target);
+            for (int i = 0; i < pressedKeys.size(); ++i) {
+                AndroidSystemPlatform.injectKeyEvent(KeyEvent.ACTION_UP, pressedKeys.keyAt(i), 0, 0,
+                        InputDevice.SOURCE_KEYBOARD, target, AndroidSystemPlatform.INJECT_MODE_ASYNC, pressedKeys.valueAt(i));
+            }
+            gamepadController.releaseAll(target);
             unicodeBroker.close();
             senderExecutor.shutdownNow();
             appLaunchExecutor.shutdownNow();
@@ -155,9 +171,7 @@ public final class InputController {
     private void dispatch(ClientMessage msg) {
         switch (msg.type) {
             case ControlProtocol.TYPE_INJECT_KEYCODE:
-                AndroidSystemPlatform.injectKeyEvent(
-                        msg.action, msg.keycode, msg.repeat, msg.metaState,
-                        actionDisplayId(), AndroidSystemPlatform.INJECT_MODE_ASYNC);
+                injectKey(msg);
                 break;
             case ControlProtocol.TYPE_INJECT_TEXT:
                 injectText(msg.text);
@@ -215,6 +229,7 @@ public final class InputController {
                 break;
             case ControlProtocol.TYPE_RESIZE_DISPLAY:
                 if (captureSource instanceof VirtualDisplaySource) {
+                    cancelPointers(actionDisplayId());
                     ((VirtualDisplaySource) captureSource).requestResize(msg.width, msg.height);
                 }
                 break;
@@ -223,6 +238,22 @@ public final class InputController {
                 break;
             default:
                 break;
+        }
+    }
+
+    private void injectKey(ClientMessage msg) {
+        if (msg.action != KeyEvent.ACTION_DOWN && msg.action != KeyEvent.ACTION_UP) {
+            return;
+        }
+        long downTime = pressedKeys.get(msg.keycode, SystemClock.uptimeMillis());
+        int source = KeyEvent.isGamepadButton(msg.keycode)
+                ? InputDevice.SOURCE_GAMEPAD | InputDevice.SOURCE_KEYBOARD : InputDevice.SOURCE_KEYBOARD;
+        boolean accepted = AndroidSystemPlatform.injectKeyEvent(msg.action, msg.keycode, msg.repeat, msg.metaState,
+                source, actionDisplayId(), AndroidSystemPlatform.INJECT_MODE_ASYNC, downTime);
+        if (msg.action == KeyEvent.ACTION_UP) {
+            pressedKeys.delete(msg.keycode);
+        } else if (accepted) {
+            pressedKeys.put(msg.keycode, downTime);
         }
     }
 
@@ -279,23 +310,36 @@ public final class InputController {
     }
 
     private void injectTouch(ClientMessage msg) {
+        int target = actionDisplayId();
+        if (msg.action == MotionEvent.ACTION_CANCEL || inputWidth != msg.screenWidth || inputHeight != msg.screenHeight) {
+            cancelPointers(target);
+            inputWidth = msg.screenWidth;
+            inputHeight = msg.screenHeight;
+        }
+        if (msg.action == MotionEvent.ACTION_CANCEL) {
+            return;
+        }
         Point mapped = mapCoordinates(msg.x, msg.y, msg.screenWidth, msg.screenHeight);
         if (mapped == null) {
+            cancelPointers(target);
             return;
         }
 
-        int pointerIndex = pointers.getPointerIndex(msg.pointerId);
+        boolean mouse = msg.pointerId == POINTER_ID_MOUSE;
+        PointersState state = mouse ? mousePointers : pointers;
+        int action = msg.action;
+        int pointerIndex = state.getPointerIndex(msg.pointerId,
+                action == MotionEvent.ACTION_DOWN || mouse && action == MotionEvent.ACTION_HOVER_MOVE);
         if (pointerIndex < 0) {
             return;
         }
-        PointersState.Pointer pointer = pointers.get(pointerIndex);
+        PointersState.Pointer pointer = state.get(pointerIndex);
         pointer.setPoint(mapped);
         pointer.setPressure(msg.pressure);
 
-        int action = msg.action;
         int source;
         int toolType;
-        if (msg.pointerId == POINTER_ID_MOUSE) {
+        if (mouse) {
             source = InputDevice.SOURCE_MOUSE;
             toolType = MotionEvent.TOOL_TYPE_MOUSE;
             pointer.setUp(msg.buttons == 0);
@@ -305,11 +349,15 @@ public final class InputController {
             pointer.setUp(action == MotionEvent.ACTION_UP);
         }
 
-        int pointerCount = pointers.populateArrays(pointerProps, pointerCoords, toolType);
+        int pointerCount = state.populateArrays(pointerProps, pointerCoords, toolType);
         long now = SystemClock.uptimeMillis();
         if (pointerCount == 1) {
-            if (action == MotionEvent.ACTION_DOWN) {
-                lastTouchDownMs = now;
+            if (action == MotionEvent.ACTION_DOWN && (!mouse || msg.actionButton == msg.buttons)) {
+                if (mouse) {
+                    lastMouseDownMs = now;
+                } else {
+                    lastTouchDownMs = now;
+                }
             }
         } else {
             if (action == MotionEvent.ACTION_UP) {
@@ -319,35 +367,35 @@ public final class InputController {
             }
         }
 
-        int target = actionDisplayId();
+        long downTime = mouse ? lastMouseDownMs : lastTouchDownMs;
+        if (downTime == 0 || action == MotionEvent.ACTION_HOVER_MOVE) {
+            downTime = now;
+        }
         if (source == InputDevice.SOURCE_MOUSE) {
             if (action == MotionEvent.ACTION_DOWN) {
                 if (msg.actionButton == msg.buttons) {
                     MotionEvent down = MotionEvent.obtain(
-                            lastTouchDownMs, now, MotionEvent.ACTION_DOWN, pointerCount, pointerProps, pointerCoords,
+                            downTime, now, MotionEvent.ACTION_DOWN, pointerCount, pointerProps, pointerCoords,
                             0, msg.buttons, 1f, 1f, 0, 0, source, 0);
                     if (!injectMotionEvent(down, target)) {
+                        state.clear();
                         return;
                     }
                 }
                 MotionEvent press = MotionEvent.obtain(
-                        lastTouchDownMs, now, MotionEvent.ACTION_BUTTON_PRESS, pointerCount, pointerProps, pointerCoords,
+                        downTime, now, MotionEvent.ACTION_BUTTON_PRESS, pointerCount, pointerProps, pointerCoords,
                         0, msg.buttons, 1f, 1f, 0, 0, source, 0);
-                AndroidSystemPlatform.setActionButton(press, msg.actionButton);
-                injectMotionEvent(press, target);
+                injectMouseButtonEvent(press, msg.actionButton, target);
                 return;
             }
             if (action == MotionEvent.ACTION_UP) {
                 MotionEvent release = MotionEvent.obtain(
-                        lastTouchDownMs, now, MotionEvent.ACTION_BUTTON_RELEASE, pointerCount, pointerProps, pointerCoords,
+                        downTime, now, MotionEvent.ACTION_BUTTON_RELEASE, pointerCount, pointerProps, pointerCoords,
                         0, msg.buttons, 1f, 1f, 0, 0, source, 0);
-                AndroidSystemPlatform.setActionButton(release, msg.actionButton);
-                if (!injectMotionEvent(release, target)) {
-                    return;
-                }
+                injectMouseButtonEvent(release, msg.actionButton, target);
                 if (msg.buttons == 0) {
                     MotionEvent up = MotionEvent.obtain(
-                            lastTouchDownMs, now, MotionEvent.ACTION_UP, pointerCount, pointerProps, pointerCoords,
+                            downTime, now, MotionEvent.ACTION_UP, pointerCount, pointerProps, pointerCoords,
                             0, msg.buttons, 1f, 1f, 0, 0, source, 0);
                     injectMotionEvent(up, target);
                 }
@@ -356,9 +404,35 @@ public final class InputController {
         }
 
         MotionEvent event = MotionEvent.obtain(
-                lastTouchDownMs, now, action, pointerCount, pointerProps, pointerCoords,
+                downTime, now, action, pointerCount, pointerProps, pointerCoords,
                 0, msg.buttons, 1f, 1f, 0, 0, source, 0);
-        injectMotionEvent(event, target);
+        if (!injectMotionEvent(event, target) && action == MotionEvent.ACTION_DOWN) {
+            state.clear();
+        }
+    }
+
+    private static void injectMouseButtonEvent(MotionEvent event, int button, int displayId) {
+        if (AndroidSystemPlatform.setActionButton(event, button)) {
+            injectMotionEvent(event, displayId);
+        } else {
+            event.recycle();
+        }
+    }
+
+    private void cancelPointers(int target) {
+        cancelPointerState(pointers, InputDevice.SOURCE_TOUCHSCREEN, MotionEvent.TOOL_TYPE_FINGER, lastTouchDownMs, target);
+        cancelPointerState(mousePointers, InputDevice.SOURCE_MOUSE, MotionEvent.TOOL_TYPE_MOUSE, lastMouseDownMs, target);
+        lastTouchDownMs = 0;
+        lastMouseDownMs = 0;
+    }
+
+    private void cancelPointerState(PointersState state, int source, int tool, long downTime, int target) {
+        int count = state.populateArrays(pointerProps, pointerCoords, tool);
+        state.clear();
+        if (count > 0 && downTime > 0) {
+            injectMotionEvent(MotionEvent.obtain(downTime, SystemClock.uptimeMillis(), MotionEvent.ACTION_CANCEL,
+                    count, pointerProps, pointerCoords, 0, 0, 1f, 1f, 0, 0, source, 0), target);
+        }
     }
 
     private void injectScroll(ClientMessage msg) {
@@ -397,8 +471,7 @@ public final class InputController {
         if (captureSource == null) {
             return null;
         }
-        return Geometry.mapClientPoint(
-                x, y, screenW, screenH, captureSource.getVideoSize(), captureSource.getDisplaySize());
+        return captureSource.mapInput(x, y, screenW, screenH);
     }
 
     private void backOrScreenOn(int action) {
@@ -494,7 +567,7 @@ public final class InputController {
     }
 
     private int actionDisplayId() {
-        if (captureSource != null && captureSource.getDisplayId() >= 0) {
+        if (captureSource != null) {
             return captureSource.getDisplayId();
         }
         return options.getDisplayId() >= 0 ? options.getDisplayId() : 0;

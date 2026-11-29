@@ -14,7 +14,7 @@ SCHEMA_SPEC:
   process_loopback_min_os: "Windows build 20348 or later for VAD\\Process_Loopback"
   android_min_os_capture: "The ADB capture helper requires Android 11 (API 30+). The companion app supports Android 10 (API 29+) and uses Android projection consent and the source app capture policy."
   version: "v2.00 (2.00.0.0)"
-  source_version: "v2.00 (2.00.0.0)"
+  source_version: "v2.01 (2.01.0.0)"
   published_desktop_release: "v2.00"
   published_desktop_date: "2026-11-28"
   wpf_baseline_tag: "v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a)"

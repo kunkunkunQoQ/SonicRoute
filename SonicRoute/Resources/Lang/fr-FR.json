@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "Exporter le journal de compatibilité",
+  "Phone.CompatibilityExported": "Journal de compatibilité enregistré",
+  "Phone.InputPermissionDenied": "Android a refusé le contrôle à distance. Vérifiez les autorisations de débogage sur le téléphone.",
+  "Phone.Err.AudioCapturePermissionDenied": "Android a refusé la capture audio via ADB. Vous pouvez autoriser le partage audio dans l’application SonicRoute sur le téléphone.",
+  "Phone.Err.AudioCaptureSilenced": "Android a mis la capture audio en pause. Déverrouillez le téléphone et vérifiez les autorisations de capture.",
   "Window.ExpandNavigation": "Développer la navigation",
   "Window.CollapseNavigation": "Réduire la navigation",
   "Window.DragToMove": "Faire glisser pour déplacer la fenêtre",

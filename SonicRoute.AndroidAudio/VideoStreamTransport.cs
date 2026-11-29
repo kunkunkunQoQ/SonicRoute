@@ -94,7 +94,6 @@ public sealed class DelegateVideoStreamTransport(VideoStreamTransportFactory fac
 /// <summary>Video transport: pushes the SonicRoute server jar if needed, launches app_process via IAdbTransport, and opens direct localabstract streams.</summary>
 public sealed class AdbVideoStreamTransport : IVideoStreamTransport
 {
-    private const string RemoteVideoServerPath = "/data/local/tmp/sonicroute-video-server.jar";
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(false);
     private readonly AdbClient _adb;
     private readonly Func<CancellationToken, Task<string>> _localServerPathProvider;
@@ -141,7 +140,9 @@ public sealed class AdbVideoStreamTransport : IVideoStreamTransport
             AdbClient.ValidatePackage(request.App.Package);
 
         string localServerPath = await _localServerPathProvider(cancellationToken).ConfigureAwait(false);
-        await EnsureRemoteServerAsync(request.Device.CommandTarget, localServerPath, cancellationToken).ConfigureAwait(false);
+        if (!File.Exists(localServerPath))
+            throw AndroidError.WithCode(new FileNotFoundException("缺少手机视频服务组件。", localServerPath), AndroidErrorCode.MissingDisplayRuntime);
+        string remoteServerPath = await _adb.EnsureHelperJarAsync(request.Device.CommandTarget, localServerPath, cancellationToken).ConfigureAwait(false);
 
         string serial = request.Device.CommandTarget;
         string scid = request.Scid;
@@ -160,17 +161,20 @@ public sealed class AdbVideoStreamTransport : IVideoStreamTransport
         void EmitLog(string line)
         {
             if (line.Length > 2048) line = line[..2048];
+            AndroidCompatibilityLog.RecordHelper(request.Device, line);
+            Action<string>? handler;
             lock (logLock)
             {
                 if (recentLogs.Count >= 32) recentLogs.Dequeue();
                 recentLogs.Enqueue(line);
+                handler = logHandler;
             }
-            logHandler?.Invoke(line);
+            handler?.Invoke(line);
         }
 
         try
         {
-            string cmd = BuildServerShellCommand(RemoteVideoServerPath, request);
+            string cmd = BuildServerShellCommand(remoteServerPath, request);
             server = await _adb.OpenShellAsync(serial, cmd, redirectInput: false, cancellationToken).ConfigureAwait(false);
 
             async Task ReadStreamLogsAsync(Stream source)
@@ -285,6 +289,7 @@ public sealed class AdbVideoStreamTransport : IVideoStreamTransport
                 serverLifetimeCts.Dispose();
             }
 
+            AndroidCompatibilityLog.Record(request.Device, "display", "connected");
             return new VideoStreamSession(
                 videoStream,
                 controlStream,
@@ -294,32 +299,21 @@ public sealed class AdbVideoStreamTransport : IVideoStreamTransport
         }
         catch
         {
+            AndroidCompatibilityLog.Record(request.Device, "display", "open_failed");
             if (controlStream != null) { try { await controlStream.DisposeAsync().ConfigureAwait(false); } catch { } }
             if (videoStream != null) { try { await videoStream.DisposeAsync().ConfigureAwait(false); } catch { } }
             serverLifetimeCts.Cancel();
             if (server != null)
             {
-                try { if (!server.HasExited) server.Kill(); } catch { }
+                using var cleanup = new CancellationTokenSource(TimeSpan.FromSeconds(2));
+                int pid = Volatile.Read(ref remoteServerPid);
+                if (pid > 0 && !server.HasExited)
+                    await _adb.TerminateRemoteProcessAsync(serial, pid.ToString(CultureInfo.InvariantCulture),
+                        command => IsOwnedServerCommand(command, scid), null, cleanup.Token).ConfigureAwait(false);
                 try { await server.DisposeAsync().ConfigureAwait(false); } catch { }
             }
             serverLifetimeCts.Dispose();
             throw;
-        }
-    }
-
-    private async Task EnsureRemoteServerAsync(string serial, string localPath, CancellationToken token)
-    {
-        var info = new FileInfo(localPath);
-        if (!info.Exists)
-            throw AndroidError.WithCode(new FileNotFoundException("缺少手机视频服务组件。", localPath), AndroidErrorCode.MissingDisplayRuntime);
-
-        string check = await _adb.RunAsync(token, "-s", serial, "shell",
-            $"ls -l {RemoteVideoServerPath} 2>/dev/null || echo MISSING").ConfigureAwait(false);
-        string expectedLen = info.Length.ToString(CultureInfo.InvariantCulture);
-        if (check.Contains("MISSING", StringComparison.Ordinal) || !Regex.IsMatch(check, $@"\b{expectedLen}\b"))
-        {
-            await _adb.RunAsync(token, "-s", serial, "push", localPath, RemoteVideoServerPath).ConfigureAwait(false);
-            await _adb.RunAsync(token, "-s", serial, "shell", "chmod", "0644", RemoteVideoServerPath).ConfigureAwait(false);
         }
     }
 

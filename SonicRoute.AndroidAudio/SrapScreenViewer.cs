@@ -190,7 +190,10 @@ internal sealed class SrapScreenViewer(SrapSession session, string title, string
                     using var fallback = new CancellationTokenSource(TimeSpan.FromSeconds(1));
                     if (!session.Token.IsCancellationRequested && Volatile.Read(ref remoteEnded) == 0)
                         try { await session.StopTrackAsync(id, fallback.Token).ConfigureAwait(false); }
-                        catch (Exception) { session.Dispose(); }
+                        catch (Exception fallbackError) when (fallbackError is IOException or OperationCanceledException or ObjectDisposedException or ChannelClosedException)
+                        {
+                            System.Diagnostics.Trace.WriteLine("SRAP screen stop: " + fallbackError.GetType().Name);
+                        }
                 }
             }
             session.StreamEvent -= OnStreamEvent;

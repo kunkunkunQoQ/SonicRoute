@@ -22,6 +22,7 @@ public final class PhysicalScreenSource extends VideoCaptureSource {
     private Size videoSize;
     private MirrorHandle mirrorHandle;
     private Closeable changeListener;
+    private boolean closed;
 
     public PhysicalScreenSource(int displayId, int maxSize) {
         this.displayId = displayId;
@@ -54,6 +55,8 @@ public final class PhysicalScreenSource extends VideoCaptureSource {
         } catch (Exception error) {
             throw new IOException("Failed to create mirror virtual display", error);
         }
+        // A display event can arrive while MediaCodec is starting.
+        onDisplayChanged();
     }
 
     @Override
@@ -70,7 +73,7 @@ public final class PhysicalScreenSource extends VideoCaptureSource {
         if (changeListener != null) {
             try {
                 changeListener.close();
-            } catch (IOException ignored) {
+            } catch (IOException | RuntimeException ignored) {
             }
             changeListener = null;
         }
@@ -101,12 +104,19 @@ public final class PhysicalScreenSource extends VideoCaptureSource {
         DisplayInfo latest = AndroidDisplayPlatform.getDisplayInfo(displayId);
         boolean changed;
         synchronized (this) {
-            Size oldSize = displayInfo != null ? displayInfo.getSize() : null;
-            Size newSize = latest != null ? latest.getSize() : null;
-            changed = newSize == null || !newSize.equals(oldSize);
+            if (displayInfo == null) {
+                return;
+            }
+            closed = latest == null;
+            changed = closed || !displayInfo.hasSameProjection(latest);
         }
         if (changed) {
             requestReset();
         }
+    }
+
+    @Override
+    public synchronized boolean isClosed() {
+        return closed;
     }
 }

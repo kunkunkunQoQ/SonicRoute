@@ -5,6 +5,8 @@ import android.media.MediaCodec;
 import android.view.Surface;
 import java.io.IOException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import org.sonicroute.android.model.Geometry;
+import org.sonicroute.android.model.Geometry.Point;
 import org.sonicroute.android.model.Geometry.Size;
 
 /**
@@ -62,6 +64,10 @@ public abstract class VideoCaptureSource {
     public abstract Size getDisplaySize();
 
     public abstract int getDisplayId();
+
+    public synchronized Point mapInput(int x, int y, int width, int height) {
+        return isClosed() ? null : Geometry.mapClientPoint(x, y, width, height, getVideoSize(), getDisplaySize());
+    }
 
     public abstract boolean setMaxSize(int newMaxSize);
 

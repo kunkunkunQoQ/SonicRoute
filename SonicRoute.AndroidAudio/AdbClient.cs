@@ -49,11 +49,16 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
 
     internal async Task<string> EnsureCatalogJarAsync(string commandTarget, CancellationToken token)
     {
+        ValidateCatalog();
+        return await EnsureHelperJarAsync(commandTarget, CatalogFile, token).ConfigureAwait(false);
+    }
+
+    internal async Task<string> EnsureHelperJarAsync(string commandTarget, string localPath, CancellationToken token)
+    {
         if (string.IsNullOrEmpty(commandTarget))
             throw new ArgumentException("Target device is required.", nameof(commandTarget));
         token.ThrowIfCancellationRequested();
-        ValidateCatalog();
-        var info = new FileInfo(CatalogFile);
+        var info = new FileInfo(localPath);
         if (!info.Exists || info.Length == 0)
             throw AndroidError.WithCode(new InvalidDataException("手机目录服务组件缺失或损坏，请重新下载完整版本。"), AndroidErrorCode.ServerVerifyFailed);
 

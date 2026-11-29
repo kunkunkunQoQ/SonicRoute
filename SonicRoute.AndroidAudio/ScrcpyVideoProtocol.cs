@@ -135,6 +135,7 @@ public static class ScrcpyControlMessageWriter
     public const byte MotionActionDown = 0;
     public const byte MotionActionUp = 1;
     public const byte MotionActionMove = 2;
+    public const byte MotionActionCancel = 3;
     public const byte MotionActionHoverMove = 7;
 
     public const int ButtonPrimary = 1;

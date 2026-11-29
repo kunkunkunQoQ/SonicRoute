@@ -17,12 +17,12 @@ public interface IVirtualDisplayClient : IAsyncDisposable
 
 public sealed class AndroidVirtualDisplayManager : IAsyncDisposable
 {
-    private sealed class Entry(IVirtualDisplayClient client, AndroidDevice device, AndroidApp app)
+    private sealed class Entry(IVirtualDisplayClient client, AndroidDevice device, AndroidApp app, CancellationToken attachment)
     {
         internal readonly IVirtualDisplayClient Client = client;
         internal readonly AndroidDevice Device = device;
         internal readonly AndroidApp App = app;
-        internal readonly CancellationTokenSource Lifetime = new();
+        internal readonly CancellationTokenSource Lifetime = CancellationTokenSource.CreateLinkedTokenSource(attachment);
         internal readonly TaskCompletionSource<IVirtualDisplayClient> Ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
         internal readonly TaskCompletionSource Closed = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -45,18 +45,30 @@ public sealed class AndroidVirtualDisplayManager : IAsyncDisposable
         _factory = factory; _closeTimeout = closeTimeout;
     }
 
-    public Task<IVirtualDisplayClient> OpenAsync(AndroidDevice device, AndroidApp app, int x, int y)
+    public Task<IVirtualDisplayClient> OpenAsync(AndroidDevice device, AndroidApp app, int x, int y) =>
+        OpenAsync(device, app, x, y, default);
+
+    internal Task<IVirtualDisplayClient> OpenAsync(AndroidDevice device, AndroidApp app, int x, int y, CancellationToken attachment)
     {
         if (device.IsApp) throw new SrapException("unsupported");
-        Entry entry;
+        attachment.ThrowIfCancellationRequested();
         string id = AndroidDeviceIdentity.Key(device) + ":" + app.Package;
+        Entry entry;
+        Entry? stale;
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_entries.TryGetValue(id, out var existing)) return existing.Ready.Task;
-            entry = new Entry(_factory(), device, app);
-            _entries.Add(id, entry);
+            _entries.TryGetValue(id, out stale);
+            if (stale != null && !stale.Lifetime.IsCancellationRequested
+                && AndroidDeviceIdentity.SameTransport(stale.Device, device) && stale.Device.ConnectionTarget == device.ConnectionTarget)
+            {
+                return stale.Ready.Task;
+            }
+            entry = new Entry(_factory(), device, app, attachment);
+            _entries[id] = entry;
+            if (stale != null) _retiring.Add(stale);
         }
+        if (stale != null) _ = CancelEntries([stale]);
         _ = RunAsync(id, entry, device, app, x, y);
         return entry.Ready.Task;
     }

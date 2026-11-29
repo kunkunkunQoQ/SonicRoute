@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "Export compatibility log",
+  "Phone.CompatibilityExported": "Compatibility log saved",
+  "Phone.InputPermissionDenied": "Android denied input control. Check debugging permissions on the phone.",
+  "Phone.Err.AudioCapturePermissionDenied": "Android denied ADB audio capture. You can try authorizing playback sharing in the SonicRoute phone app.",
+  "Phone.Err.AudioCaptureSilenced": "Android paused audio capture. Unlock the phone and check its capture permissions.",
   "Window.ExpandNavigation": "Expand navigation",
   "Window.CollapseNavigation": "Collapse navigation",
   "Window.DragToMove": "Drag to move the window",

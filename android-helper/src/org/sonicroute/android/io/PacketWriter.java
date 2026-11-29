@@ -69,12 +69,12 @@ public final class PacketWriter {
         writeFully(fd, buf);
     }
 
-    public void writeAudioHeader() throws IOException {
+    public void writeAudioHeader(int activeCodecId) throws IOException {
         if (!sendCodecMeta) {
             return;
         }
         ByteBuffer buf = ByteBuffer.allocate(4);
-        buf.putInt(codecId);
+        buf.putInt(activeCodecId);
         buf.flip();
         writeFully(fd, buf);
     }

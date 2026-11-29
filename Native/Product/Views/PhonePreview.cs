@@ -795,7 +795,7 @@ internal sealed partial class PhonePreview : IDisposable
             if (!Connections.IsCurrent(device))
                 throw ConnectionError(Connections.Get(device).State, AndroidErrorCode.DisplayPhoneNotConnected);
         }
-        display = await Displays.OpenAsync(device, app, clampedX, clampedY).ConfigureAwait(false);
+        display = await Displays.OpenAsync(device, app, clampedX, clampedY, Connections.OperationToken(device)).ConfigureAwait(false);
         display.Activate();
 
         DisplaySessionWatch watch;
@@ -815,9 +815,24 @@ internal sealed partial class PhonePreview : IDisposable
 
     private async Task WatchDisplayAsync(IVirtualDisplayClient display, DisplaySessionWatch watch)
     {
+        var interactive = display as InProcessVirtualDisplayClient;
+        void InputDenied() => owner.PostContinuation(() =>
+        {
+            if (closed == 0 && interactive?.InputPermissionDenied == true && owner is ApplicationHost host)
+                host.NotifyAndroidInputDenied();
+        });
+        if (interactive != null)
+        {
+            interactive.InputDenied += InputDenied;
+            if (interactive.InputPermissionDenied) InputDenied();
+        }
         try { await watch.WatchAsync().ConfigureAwait(false); }
         catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.Display", error); }
-        finally { lock (displayWatches) displayWatches.Remove(display); }
+        finally
+        {
+            if (interactive != null) interactive.InputDenied -= InputDenied;
+            lock (displayWatches) displayWatches.Remove(display);
+        }
     }
 
     internal async Task ReturnAndroidToPhoneAsync(AndroidDevice device, string package)
@@ -1096,6 +1111,13 @@ internal sealed partial class PhonePreview : IDisposable
 
 internal sealed partial class ApplicationHost
 {
+    internal void NotifyAndroidInputDenied()
+    {
+        string message = L10n.T("Phone.InputPermissionDenied");
+        if (panelView?.IsVisible == true) panelView.ShowDeviceError(message);
+        else if (mainView?.IsVisible == true) mainView.ShowNotice(message);
+    }
+
     private PhonePreview? phone;
     private AndroidAudioSettingsStore? externalAudioSettings;
     private AndroidAudioSettingsStore ExternalAudioSettings => externalAudioSettings ??=

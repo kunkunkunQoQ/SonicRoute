@@ -80,12 +80,31 @@ public final class OpusAudioRunner {
             return;
         }
 
+        MediaCodec codec = null;
         try {
-            writer.writeAudioHeader();
-            if ("raw".equalsIgnoreCase(codecName)) {
+            if (!"raw".equalsIgnoreCase(codecName)) {
+                try {
+                    codec = openOpus(explicitEncoder);
+                } catch (IOException | RuntimeException | LinkageError unavailable) {
+                    if (explicitEncoder != null) {
+                        try {
+                            codec = openOpus(null);
+                        } catch (IOException | RuntimeException | LinkageError ignored) {
+                        }
+                    }
+                    if (codec == null) {
+                        ServerLog.i("SR_COMPAT audio raw_pcm");
+                    }
+                }
+            }
+            if (stopped) {
+                return;
+            }
+            writer.writeAudioHeader(codec == null ? PacketWriter.CODEC_ID_RAW : PacketWriter.CODEC_ID_OPUS);
+            if (codec == null) {
                 streamRawPcm();
             } else {
-                streamOpus();
+                streamOpus(codec);
             }
         } catch (IOException error) {
             if (!stopped) {
@@ -95,6 +114,7 @@ public final class OpusAudioRunner {
             ServerLog.e("Audio encoder failed", error);
         } finally {
             capture.stop();
+            releaseCodec(codec);
             finish();
         }
     }
@@ -142,10 +162,9 @@ public final class OpusAudioRunner {
         }
     }
 
-    private void streamOpus() throws IOException {
-        MediaCodec codec = MediaCodecParams.createEncoder(MIME_OPUS, explicitEncoder);
+    private MediaCodec openOpus(String encoder) throws IOException {
+        MediaCodec codec = MediaCodecParams.createEncoder(MIME_OPUS, encoder);
         boolean started = false;
-        Thread inputThread = null;
         try {
             MediaFormat format = MediaFormat.createAudioFormat(
                     MIME_OPUS, PlaybackAudioCapture.SAMPLE_RATE, PlaybackAudioCapture.CHANNELS);
@@ -156,7 +175,17 @@ public final class OpusAudioRunner {
             codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE);
             codec.start();
             started = true;
+            return codec;
+        } finally {
+            if (!started) {
+                releaseCodec(codec);
+            }
+        }
+    }
 
+    private void streamOpus(MediaCodec codec) throws IOException {
+        Thread inputThread = null;
+        try {
             final boolean c2OpusPtsFix = isC2AndroidOpusEncoder(codec);
             inputThread = new Thread(() -> feedInputLoop(codec), "SonicRoute-AudioIn");
             inputThread.start();
@@ -164,11 +193,9 @@ public final class OpusAudioRunner {
         } finally {
             stopped = true;
             capture.stop();
-            if (started) {
-                try {
-                    codec.stop();
-                } catch (Throwable ignored) {
-                }
+            try {
+                codec.stop();
+            } catch (RuntimeException ignored) {
             }
             if (inputThread != null) {
                 inputThread.interrupt();
@@ -178,9 +205,14 @@ public final class OpusAudioRunner {
                     Thread.currentThread().interrupt();
                 }
             }
+        }
+    }
+
+    private static void releaseCodec(MediaCodec codec) {
+        if (codec != null) {
             try {
                 codec.release();
-            } catch (Throwable ignored) {
+            } catch (RuntimeException ignored) {
             }
         }
     }

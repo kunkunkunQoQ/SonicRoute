@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "互換性ログをエクスポート",
+  "Phone.CompatibilityExported": "互換性ログを保存しました",
+  "Phone.InputPermissionDenied": "Android が遠隔操作を拒否しました。スマートフォンのデバッグ権限を確認してください。",
+  "Phone.Err.AudioCapturePermissionDenied": "Android が ADB による音声キャプチャを拒否しました。スマートフォンの SonicRoute で音声共有を許可できます。",
+  "Phone.Err.AudioCaptureSilenced": "Android が音声キャプチャを一時停止しました。スマートフォンのロックを解除し、キャプチャ権限を確認してください。",
   "Window.ExpandNavigation": "ナビゲーションを展開",
   "Window.CollapseNavigation": "ナビゲーションを折りたたむ",
   "Window.DragToMove": "ドラッグしてウィンドウを移動",

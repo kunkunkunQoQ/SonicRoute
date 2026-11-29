@@ -2,18 +2,20 @@
 package org.sonicroute.android.platform;
 
 import android.content.Context;
+import android.graphics.Point;
 import android.hardware.display.DisplayManager;
 import android.hardware.display.VirtualDisplay;
 import android.hardware.display.VirtualDisplayConfig;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
-import android.os.HandlerThread;
+import android.os.Looper;
 import android.os.IBinder;
 import android.os.IInterface;
 import android.os.Parcel;
 import android.os.RemoteException;
 import android.system.Os;
+import android.util.DisplayMetrics;
 import android.view.Display;
 import android.view.Surface;
 import java.io.ByteArrayOutputStream;
@@ -37,7 +39,6 @@ import org.sonicroute.android.util.ServerLog;
  * display IME policy, and physical panel power control across Android 11–16.
  */
 public final class AndroidDisplayPlatform {
-    private static final long EVENT_FLAG_DISPLAY_CHANGED = 1L << 2;
     private static final int FLAG_SUPPORTS_PROTECTED_BUFFERS = 0x00000001;
     private static final int FLAG_STEAL_TOP_FOCUS_DISABLED_API36 = 1 << 16;
     private static final int POWER_MODE_OFF = 0;
@@ -120,10 +121,31 @@ public final class AndroidDisplayPlatform {
                 int layerStack = cls.getDeclaredField("layerStack").getInt(raw);
                 int flags = cls.getDeclaredField("flags").getInt(raw);
                 int dpi = cls.getDeclaredField("logicalDensityDpi").getInt(raw);
-                return new DisplayInfo(displayId, new Size(width, height), rotation, layerStack, flags, dpi);
+                if (width > 0 && height > 0) {
+                    return new DisplayInfo(displayId, new Size(width, height), rotation, layerStack, flags, dpi);
+                }
+            } else {
+                return null;
             }
-        } catch (Throwable error) {
-            ServerLog.w("DisplayManagerGlobal.getDisplayInfo(" + displayId + ") failed, falling back to dumpsys", error);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            ServerLog.d("Internal display metadata unavailable: " + error.getClass().getSimpleName());
+        }
+        try {
+            Display display = obtainShellDisplayManager().getDisplay(displayId);
+            if (display == null || !display.isValid()) {
+                return null;
+            }
+            Point size = new Point();
+            DisplayMetrics metrics = new DisplayMetrics();
+            display.getRealSize(size);
+            display.getRealMetrics(metrics);
+            int layerStack = (int) Display.class.getMethod("getLayerStack").invoke(display);
+            if (size.x > 0 && size.y > 0) {
+                return new DisplayInfo(displayId, new Size(size.x, size.y), display.getRotation(),
+                        layerStack, display.getFlags(), metrics.densityDpi);
+            }
+        } catch (Exception | LinkageError error) {
+            ServerLog.d("Display metrics unavailable: " + error.getClass().getSimpleName());
         }
         return parseDisplayInfoFromDumpsys(displayId);
     }
@@ -132,21 +154,40 @@ public final class AndroidDisplayPlatform {
         if (dumpsysOutput == null || dumpsysOutput.isEmpty()) {
             return null;
         }
-        Pattern pattern = Pattern.compile(
-                "^    mOverrideDisplayInfo=DisplayInfo\\{\".*?, displayId " + displayId
-                        + ".*?(, FLAG_.*)?, real ([0-9]+) x ([0-9]+).*?, rotation ([0-9]+).*?, density ([0-9]+).*?, layerStack ([0-9]+)",
+        Pattern line = Pattern.compile("^\\s*(mOverrideDisplayInfo|mBaseDisplayInfo|mDisplayInfo)=DisplayInfo\\{[^\\r\\n]*",
                 Pattern.MULTILINE);
-        Matcher matcher = pattern.matcher(dumpsysOutput);
-        if (!matcher.find()) {
-            return null;
+        Pattern id = Pattern.compile(",\\s*displayId\\s+" + displayId + "(?=\\D|$)");
+        Pattern size = Pattern.compile(",\\s*real\\s+(\\d+)\\s*x\\s*(\\d+)");
+        Matcher entries = line.matcher(dumpsysOutput);
+        DisplayInfo base = null;
+        while (entries.find()) {
+            String entry = entries.group();
+            Matcher dimensions = size.matcher(entry);
+            if (!id.matcher(entry).find() || !dimensions.find()) {
+                continue;
+            }
+            int layerStack = parseDisplayNumber(entry, "layerStack", -1);
+            int rotation = parseDisplayNumber(entry, "rotation", -1);
+            int width = Integer.parseInt(dimensions.group(1));
+            int height = Integer.parseInt(dimensions.group(2));
+            if (layerStack < 0 || rotation < 0 || rotation > 3 || width <= 0 || height <= 0) {
+                continue;
+            }
+            DisplayInfo info = new DisplayInfo(displayId, new Size(width, height), rotation, layerStack,
+                    parseDisplayFlags(entry), parseDisplayNumber(entry, "density", 160));
+            if ("mOverrideDisplayInfo".equals(entries.group(1))) {
+                return info;
+            }
+            if (base == null) {
+                base = info;
+            }
         }
-        int flags = parseDisplayFlags(matcher.group(1));
-        int width = Integer.parseInt(matcher.group(2));
-        int height = Integer.parseInt(matcher.group(3));
-        int rotation = Integer.parseInt(matcher.group(4));
-        int density = Integer.parseInt(matcher.group(5));
-        int layerStack = Integer.parseInt(matcher.group(6));
-        return new DisplayInfo(displayId, new Size(width, height), rotation, layerStack, flags, density);
+        return base;
+    }
+
+    private static int parseDisplayNumber(String entry, String field, int fallback) {
+        Matcher match = Pattern.compile(",\\s*" + field + "\\s+(\\d+)").matcher(entry);
+        return match.find() ? Integer.parseInt(match.group(1)) : fallback;
     }
 
     private static DisplayInfo parseDisplayInfoFromDumpsys(int displayId) {
@@ -175,6 +216,10 @@ public final class AndroidDisplayPlatform {
     }
 
     public static int computeOwnedVirtualDisplayFlags(boolean systemDecorations, boolean destroyContent) {
+        return computeOwnedVirtualDisplayFlags(systemDecorations, destroyContent, true);
+    }
+
+    private static int computeOwnedVirtualDisplayFlags(boolean systemDecorations, boolean destroyContent, boolean enhanced) {
         int flags = DisplayManager.VIRTUAL_DISPLAY_FLAG_PUBLIC
                 | DisplayManager.VIRTUAL_DISPLAY_FLAG_OWN_CONTENT_ONLY
                 | readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_SUPPORTS_TOUCH", 1 << 6)
@@ -186,17 +231,17 @@ public final class AndroidDisplayPlatform {
             flags |= readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_DESTROY_CONTENT_ON_REMOVAL", 1 << 8);
         }
         flags &= ~DisplayManager.VIRTUAL_DISPLAY_FLAG_PRESENTATION;
-        if (Build.VERSION.SDK_INT >= 33) {
+        if (enhanced && Build.VERSION.SDK_INT >= 33) {
             flags |= readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_TRUSTED", 1 << 10)
                     | readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_OWN_DISPLAY_GROUP", 1 << 11)
                     | readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_ALWAYS_UNLOCKED", 1 << 12)
                     | readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_TOUCH_FEEDBACK_DISABLED", 1 << 13);
         }
-        if (Build.VERSION.SDK_INT >= 34) {
+        if (enhanced && Build.VERSION.SDK_INT >= 34) {
             flags |= readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_OWN_FOCUS", 1 << 14)
                     | readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_DEVICE_DISPLAY_GROUP", 1 << 15);
         }
-        if (Build.VERSION.SDK_INT >= 36) {
+        if (enhanced && Build.VERSION.SDK_INT >= 36) {
             flags |= readStaticIntField(DisplayManager.class, "VIRTUAL_DISPLAY_FLAG_STEAL_TOP_FOCUS_DISABLED", FLAG_STEAL_TOP_FOCUS_DISABLED_API36);
         }
         return flags;
@@ -207,6 +252,26 @@ public final class AndroidDisplayPlatform {
             throws Exception {
         int flags = computeOwnedVirtualDisplayFlags(systemDecorations, destroyContent);
         DisplayManager dm = obtainShellDisplayManager();
+        try {
+            return createOwnedVirtualDisplay(dm, name, width, height, dpi, surface, flags);
+        } catch (Exception | LinkageError firstError) {
+            int basicFlags = computeOwnedVirtualDisplayFlags(false, destroyContent, false);
+            if (basicFlags == flags) {
+                throw firstError;
+            }
+            try {
+                VirtualDisplay display = createOwnedVirtualDisplay(dm, name, width, height, dpi, surface, basicFlags);
+                ServerLog.i("SR_COMPAT display virtual_basic");
+                return display;
+            } catch (Exception | LinkageError error) {
+                error.addSuppressed(firstError);
+                throw error;
+            }
+        }
+    }
+
+    private static VirtualDisplay createOwnedVirtualDisplay(DisplayManager dm, String name,
+            int width, int height, int dpi, Surface surface, int flags) throws Exception {
         if (Build.VERSION.SDK_INT >= 33) {
             try {
                 VirtualDisplayConfig.Builder builder = new VirtualDisplayConfig.Builder(name, width, height, dpi)
@@ -255,7 +320,11 @@ public final class AndroidDisplayPlatform {
                 ServerLog.w("VirtualDisplayConfig path unavailable, falling back to legacy createVirtualDisplay", configError);
             }
         }
-        return dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+        VirtualDisplay display = dm.createVirtualDisplay(name, width, height, dpi, surface, flags);
+        if (display == null) {
+            throw new IOException("Android declined the virtual display");
+        }
+        return display;
     }
 
     private static DisplayManager obtainShellDisplayManager() throws Exception {
@@ -273,15 +342,25 @@ public final class AndroidDisplayPlatform {
         int width = videoSize.getWidth();
         int height = videoSize.getHeight();
         int displayId = targetInfo.getDisplayId();
+        Exception managerError = null;
         try {
             Method createStatic = DisplayManager.class.getMethod(
                     "createVirtualDisplay", String.class, int.class, int.class, int.class, Surface.class);
             VirtualDisplay vd = (VirtualDisplay) createStatic.invoke(null, name, width, height, displayId, surface);
-            return new MirrorHandle(vd, null);
-        } catch (Exception dmError) {
+            if (vd != null) {
+                ServerLog.i("SR_COMPAT display mirror_manager");
+                return new MirrorHandle(vd, null);
+            }
+        } catch (Exception error) {
+            managerError = error;
+        }
+        try {
             Class<?> sc = Class.forName("android.view.SurfaceControl");
-            boolean secure = supportsProtectedBuffers(targetInfo);
-            IBinder token = (IBinder) sc.getMethod("createDisplay", String.class, boolean.class).invoke(null, name, secure);
+            // Protected buffers on the source say nothing about the caller's rights to create a secure display.
+            IBinder token = (IBinder) sc.getMethod("createDisplay", String.class, boolean.class).invoke(null, name, false);
+            if (token == null) {
+                throw new IOException("Android declined the display surface");
+            }
             try {
                 sc.getMethod("openTransaction").invoke(null);
                 try {
@@ -292,6 +371,7 @@ public final class AndroidDisplayPlatform {
                 } finally {
                     sc.getMethod("closeTransaction").invoke(null);
                 }
+                ServerLog.i("SR_COMPAT display mirror_surface");
                 return new MirrorHandle(null, token);
             } catch (Throwable error) {
                 try {
@@ -300,6 +380,12 @@ public final class AndroidDisplayPlatform {
                 }
                 throw error instanceof Exception ? (Exception) error : new RuntimeException(error);
             }
+        } catch (Exception error) {
+            if (managerError != null) {
+                error.addSuppressed(managerError);
+            }
+            ServerLog.w("SR_COMPAT display unavailable");
+            throw error;
         }
     }
 
@@ -550,8 +636,11 @@ public final class AndroidDisplayPlatform {
             Class<?> listenerInterface = Class.forName(descriptor);
             Class<?> stubClass = Class.forName(descriptor + "$Stub");
             final int txConfig = readStaticIntField(stubClass, "TRANSACTION_onDisplayConfigurationChanged", -1);
-
-            final Object[] proxyRef = new Object[1];
+            final int txRemoved = readStaticIntField(stubClass, "TRANSACTION_onDisplayRemoved", -1);
+            if (txConfig < 0 || txRemoved < 0) {
+                return null;
+            }
+            Handler handler = new Handler(Looper.getMainLooper());
             Binder binder = new Binder() {
                 @Override
                 protected boolean onTransact(int code, Parcel data, Parcel reply, int flags) throws RemoteException {
@@ -559,11 +648,11 @@ public final class AndroidDisplayPlatform {
                         reply.writeString(descriptor);
                         return true;
                     }
-                    if (txConfig != -1 && code == txConfig) {
+                    if (code == txConfig || code == txRemoved) {
                         data.enforceInterface(descriptor);
                         int eventDisplayId = data.readInt();
                         if (eventDisplayId == targetDisplayId) {
-                            onChanged.run();
+                            handler.post(onChanged);
                         }
                         if ((flags & FLAG_ONEWAY) == 0 && reply != null) {
                             reply.writeNoException();
@@ -585,7 +674,6 @@ public final class AndroidDisplayPlatform {
                     listenerInterface.getClassLoader(),
                     new Class<?>[] { listenerInterface },
                     (p, method, args) -> handleInterfaceProxy(p, method, args, binder, descriptor));
-            proxyRef[0] = proxy;
             binder.attachInterface((IInterface) proxy, descriptor);
 
             wm.getClass().getMethod("registerDisplayWindowListener", listenerInterface).invoke(wm, proxy);
@@ -594,6 +682,7 @@ public final class AndroidDisplayPlatform {
                     wm.getClass().getMethod("unregisterDisplayWindowListener", listenerInterface).invoke(wm, proxy);
                 } catch (Throwable ignored) {
                 }
+                handler.removeCallbacks(onChanged);
             };
         } catch (Throwable error) {
             ServerLog.w("registerDisplayWindowListener failed", error);
@@ -603,45 +692,28 @@ public final class AndroidDisplayPlatform {
 
     private static Closeable registerDisplayManagerListener(int targetDisplayId, Runnable onChanged) {
         try {
-            Object dmg = getDisplayManagerGlobal();
-            Class<?> listenerInterface = Class.forName("android.hardware.display.DisplayManager$DisplayListener");
-            HandlerThread thread = new HandlerThread("SonicRoute-DisplayListener");
-            thread.start();
-            Handler handler = new Handler(thread.getLooper());
-            Object proxy = Proxy.newProxyInstance(
-                    ClassLoader.getSystemClassLoader(),
-                    new Class<?>[] { listenerInterface },
-                    (p, method, args) -> {
-                        if ("onDisplayChanged".equals(method.getName()) && args != null && args.length >= 1) {
-                            if (((Integer) args[0]).intValue() == targetDisplayId) {
-                                onChanged.run();
-                            }
-                        } else if ("toString".equals(method.getName())) {
-                            return "SonicRouteDisplayListener";
-                        }
-                        return null;
-                    });
-            try {
-                dmg.getClass().getMethod("registerDisplayListener", listenerInterface, Handler.class, long.class, String.class)
-                        .invoke(dmg, proxy, handler, EVENT_FLAG_DISPLAY_CHANGED, ShellContext.PACKAGE_NAME);
-            } catch (NoSuchMethodException e1) {
-                try {
-                    dmg.getClass().getMethod("registerDisplayListener", listenerInterface, Handler.class, long.class)
-                            .invoke(dmg, proxy, handler, EVENT_FLAG_DISPLAY_CHANGED);
-                } catch (NoSuchMethodException e2) {
-                    dmg.getClass().getMethod("registerDisplayListener", listenerInterface, Handler.class)
-                            .invoke(dmg, proxy, handler);
+            DisplayManager manager = obtainShellDisplayManager();
+            DisplayManager.DisplayListener listener = new DisplayManager.DisplayListener() {
+                @Override
+                public void onDisplayAdded(int id) {
                 }
-            }
-            return () -> {
-                try {
-                    dmg.getClass().getMethod("unregisterDisplayListener", listenerInterface).invoke(dmg, proxy);
-                } catch (Throwable ignored) {
+
+                @Override
+                public void onDisplayRemoved(int id) {
+                    onDisplayChanged(id);
                 }
-                thread.quitSafely();
+
+                @Override
+                public void onDisplayChanged(int id) {
+                    if (id == targetDisplayId) {
+                        onChanged.run();
+                    }
+                }
             };
-        } catch (Throwable error) {
-            ServerLog.w("registerDisplayManagerListener failed", error);
+            manager.registerDisplayListener(listener, new Handler(Looper.getMainLooper()));
+            return () -> manager.unregisterDisplayListener(listener);
+        } catch (Exception | LinkageError error) {
+            ServerLog.w("SR_COMPAT display resize_events_unavailable", error);
             return () -> {
             };
         }

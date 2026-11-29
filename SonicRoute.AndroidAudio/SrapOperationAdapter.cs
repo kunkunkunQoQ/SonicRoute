@@ -157,7 +157,10 @@ internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTra
         {
             using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(1));
             try { await session.StopTrackAsync(stream, stop.Token).ConfigureAwait(false); }
-            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { session.Dispose(); }
+            catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+            {
+                AndroidCompatibilityLog.Record(device, "audio", "route_stop_unconfirmed");
+            }
         }
     }
 

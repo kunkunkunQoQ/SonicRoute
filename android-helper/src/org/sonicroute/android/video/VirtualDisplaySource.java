@@ -179,17 +179,17 @@ public final class VirtualDisplaySource extends VideoCaptureSource {
         if (displayHandle != null) {
             try {
                 displayHandle.close();
-            } catch (IOException ignored) {
+            } catch (IOException | RuntimeException ignored) {
             }
         }
         if (restoreIme && vdId > 0 && oldIme != -1) {
             AndroidDisplayPlatform.setDisplayImePolicy(vdId, oldIme);
         }
-        if (vd != null) {
-            vd.release();
-        }
         if (executor != null) {
             executor.shutdownNow();
+        }
+        if (vd != null) {
+            vd.release();
         }
     }
 
@@ -224,7 +224,7 @@ public final class VirtualDisplaySource extends VideoCaptureSource {
 
     public void requestResize(int width, int height) {
         synchronized (this) {
-            if (mainDisplayPortraitSize == null) {
+            if (mainDisplayPortraitSize == null || width <= 0 || height <= 0) {
                 return;
             }
             Size fitted = Geometry.fitVirtualDisplaySize(mainDisplayPortraitSize, width, height);

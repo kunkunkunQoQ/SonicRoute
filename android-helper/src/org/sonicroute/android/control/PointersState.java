@@ -63,13 +63,13 @@ public final class PointersState {
         return active.get(index);
     }
 
-    public int getPointerIndex(long id) {
+    public int getPointerIndex(long id, boolean create) {
         for (int i = 0; i < active.size(); ++i) {
             if (active.get(i).getId() == id) {
                 return i;
             }
         }
-        if (active.size() >= MAX_POINTERS) {
+        if (!create || active.size() >= MAX_POINTERS) {
             return -1;
         }
         int localId = findFreeLocalId();
@@ -78,6 +78,10 @@ public final class PointersState {
         }
         active.add(new Pointer(id, localId));
         return active.size() - 1;
+    }
+
+    public void clear() {
+        active.clear();
     }
 
     public int populateArrays(

@@ -368,7 +368,9 @@ public enum AndroidErrorCode
     UsbInterfaceInUse,
     UsbInterfaceUnavailable,
     UnsupportedAudioFormat,
-    InvalidAudioStream
+    InvalidAudioStream,
+    AudioCapturePermissionDenied,
+    AudioCaptureSilenced
 }
 
 public static class AndroidError

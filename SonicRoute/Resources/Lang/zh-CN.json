@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "导出兼容性日志",
+  "Phone.CompatibilityExported": "兼容性日志已保存",
+  "Phone.InputPermissionDenied": "Android 拒绝远程控制，请在手机上检查调试权限。",
+  "Phone.Err.AudioCapturePermissionDenied": "Android 拒绝了 ADB 音频捕获。可在手机的 SonicRoute 中授权共享声音。",
+  "Phone.Err.AudioCaptureSilenced": "Android 暂停了音频捕获，请解锁手机并检查捕获权限。",
   "Window.ExpandNavigation": "展开导航栏",
   "Window.CollapseNavigation": "折叠导航栏",
   "Window.DragToMove": "拖动以移动窗口",

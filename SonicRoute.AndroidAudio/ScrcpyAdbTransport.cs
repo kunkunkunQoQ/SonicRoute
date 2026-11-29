@@ -17,6 +17,8 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     private int _serverPid;
     private IAdbShellSession? _server;
     private Stream? _socketStream;
+    private AndroidDevice? _device;
+    private int _captureError;
     private Task? _logs;
     private bool _disposed;
     public ScrcpyAdbTransport(AdbClient adb, Action<string>? log = null, Func<AndroidDevice, AndroidStreamSettings>? streaming = null)
@@ -28,6 +30,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     internal async Task<Stream> ConnectAsync(AndroidDevice device, AndroidApp app, bool keepPhoneAudio, CancellationToken token,
         AndroidOutputSwitchTiming? timing)
     {
+        _device = device;
         _serial = device.CommandTarget;
         var streaming = (_streaming?.Invoke(device) ?? new()).Normalize();
         await _adb.PrepareRuntimeAsync("audio", token).ConfigureAwait(false);
@@ -35,6 +38,8 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
         string sdkText = await _adb.RunAsync(token, "-s", _serial, "shell", "getprop", "ro.build.version.sdk").ConfigureAwait(false);
         if (int.TryParse(sdkText.Trim(), out int sdk) && sdk < 30)
             throw AndroidError.WithCode(new NotSupportedException("应用音频捕获要求 Android 11 或更高版本。"), AndroidErrorCode.Android11Required);
+        if (sdk is >= 30 and <= 99)
+            AndroidCompatibilityLog.Record(device, "platform", "api_" + sdk.ToString(CultureInfo.InvariantCulture));
         if (!app.IsDeviceAudio)
         {
             int uid = await _adb.ResolveUidAsync(device, app.Package, app.Uid, token).ConfigureAwait(false);
@@ -78,6 +83,13 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
         }
     }
 
+    internal AndroidErrorCode? CaptureError => Volatile.Read(ref _captureError) switch
+    {
+        1 => AndroidErrorCode.AudioCapturePermissionDenied,
+        2 => AndroidErrorCode.AudioCaptureSilenced,
+        _ => null
+    };
+
     internal static string BuildServerShellCommand(
         string remoteJarPath,
         string scid,
@@ -87,9 +99,10 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     {
         streaming = streaming.Normalize();
         bool rawPcm = ScrcpyAudioProtocol.IsRawPcmDecoder(streaming.AudioDecoder);
+        string source = app.IsDeviceAudio && !keepPhoneAudio ? "output" : "playback";
         string codecOptions = rawPcm
-            ? "audio_codec=raw audio_source=playback " + CaptureOptions(app, keepPhoneAudio)
-            : "audio_codec=opus audio_source=playback " + CaptureOptions(app, keepPhoneAudio) + " " + streaming.AudioOptions();
+            ? $"audio_codec=raw audio_source={source} " + CaptureOptions(app, keepPhoneAudio)
+            : $"audio_codec=opus audio_source={source} " + CaptureOptions(app, keepPhoneAudio) + " " + streaming.AudioOptions();
         return "echo SR_PID:$$; CLASSPATH=" + remoteJarPath + " exec app_process / org.sonicroute.android.SonicRouteServer 3.3.4 "
             + $"scid={scid} socket_prefix=sonicroute log_level=info video=false audio=true control=false "
             + codecOptions + " "
@@ -112,7 +125,15 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
             while (await reader.ReadLineAsync(_logLifetime.Token).ConfigureAwait(false) is { } line)
             {
                 if (line.StartsWith("SR_PID:") && int.TryParse(line[7..].Trim(), out int pid)) Volatile.Write(ref _serverPid, pid);
-                else _log(line.Length > 2048 ? line[..2048] : line);
+                else
+                {
+                    if (_device is { } device) AndroidCompatibilityLog.RecordHelper(device, line);
+                    if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("audio", "permission_denied"))
+                        Volatile.Write(ref _captureError, 1);
+                    else if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("audio", "capture_silenced"))
+                        Volatile.Write(ref _captureError, 2);
+                    _log(line.Length > 2048 ? line[..2048] : line);
+                }
             }
         }
         catch (OperationCanceledException) { }

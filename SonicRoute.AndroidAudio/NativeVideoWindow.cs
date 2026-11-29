@@ -58,9 +58,14 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private const int WmXButtonUp = 0x020C;
     private const int WmMouseHWheel = 0x020E;
     private const int WmSizing = 0x0214;
+    private const int WmCaptureChanged = 0x0215;
     private const int WmDeviceChange = 0x0219;
     private const int WmEnterSizeMove = 0x0231;
     private const int WmExitSizeMove = 0x0232;
+    private const int WmPointerUpdate = 0x0245;
+    private const int WmPointerDown = 0x0246;
+    private const int WmPointerUp = 0x0247;
+    private const int WmPointerCaptureChanged = 0x024C;
     private const int WmDpiChanged = 0x02E0;
 
     private const uint WsOverlappedWindow = 0x00CF_0000;
@@ -125,8 +130,17 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private bool _windowedDialogFrame;
     private int _windowedStyle;
 
-    private int _contentW;
-    private int _contentH;
+    private long _contentSize;
+    private (int Width, int Height) ContentSize
+    {
+        get
+        {
+            long size = Volatile.Read(ref _contentSize);
+            return ((int)(size >> 32), (int)size);
+        }
+    }
+    private int _contentW => ContentSize.Width;
+    private int _contentH => ContentSize.Height;
     private int _clientW;
     private int _clientH;
 
@@ -140,6 +154,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private int _lastCommittedWinH;
 
     private int _mouseButtonsState;
+    private HashSet<uint>? _touchContacts;
     private char _pendingHighSurrogate;
 
     private readonly NativeGamepadReader _gamepadReader = new();
@@ -179,8 +194,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         _appUserModelId = string.IsNullOrWhiteSpace(appUserModelId)
             ? $"SonicRoute.VirtualDisplay.{Guid.NewGuid():N}"
             : appUserModelId.Trim();
-        _contentW = _initialClientWidth;
-        _contentH = _initialClientHeight;
+        _contentSize = PackContentSize(_initialClientWidth, _initialClientHeight);
 
         _thread = new Thread(ThreadMain)
         {
@@ -194,8 +208,8 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     public string AppUserModelId => _appUserModelId;
     public int ClientWidth => Volatile.Read(ref _clientW);
     public int ClientHeight => Volatile.Read(ref _clientH);
-    public int ContentWidth => Volatile.Read(ref _contentW);
-    public int ContentHeight => Volatile.Read(ref _contentH);
+    public int ContentWidth => _contentW;
+    public int ContentHeight => _contentH;
     public bool IsMaximized => WindowHandle is var hwnd && hwnd != 0 && IsZoomed(hwnd);
     public Task Closed => _closed.Task;
 
@@ -255,15 +269,12 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     public void UpdateContentSize(int width, int height)
     {
         if (width <= 0 || height <= 0) return;
-        bool changed = _contentW != width || _contentH != height;
-        _contentW = width;
-        _contentH = height;
-
-        if (changed && _isMirrorMode && WindowHandle is var hwnd && hwnd != 0 && !IsIconic(hwnd) && !IsZoomed(hwnd))
-        {
+        long next = PackContentSize(width, height);
+        if (Interlocked.Exchange(ref _contentSize, next) != next && WindowHandle is var hwnd && hwnd != 0)
             PostMessage(hwnd, WmUserFitContent, (nint)width, (nint)height);
-        }
     }
+
+    private static long PackContentSize(int width, int height) => ((long)width << 32) | (uint)height;
 
     public void Activate()
     {
@@ -531,7 +542,12 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                 return DefWindowProc(hwnd, msg, wParam, lParam);
 
             case WmUserFitContent:
-                if (!_windowedPlacement.HasValue) FitWindowToContentAspect(hwnd, (int)wParam, (int)lParam);
+                if (ContentSize == ((int)wParam, (int)lParam))
+                {
+                    CancelRemotePointers(hwnd);
+                    if (_isMirrorMode && !_windowedPlacement.HasValue && !IsIconic(hwnd) && !IsZoomed(hwnd))
+                        FitWindowToContentAspect(hwnd, (int)wParam, (int)lParam);
+                }
                 return 0;
 
             case WmUserShow:
@@ -576,7 +592,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             case WmKillFocus:
                 _imeRouter.OnFocusLost();
                 _pendingHighSurrogate = '\0';
-                ReleaseMouseCaptureIfNeeded(hwnd);
+                CancelRemotePointers(hwnd);
                 OnGamepadFocusLostOrMinimized(hwnd);
                 return 0;
 
@@ -619,6 +635,20 @@ public sealed class NativeVideoWindow : IAsyncDisposable
 
             case WmChar:
                 HandleChar((char)(wParam.ToInt64() & 0xFFFF));
+                return 0;
+
+            case WmPointerDown:
+            case WmPointerUpdate:
+            case WmPointerUp:
+                return HandleTouchPointer(hwnd, msg, (uint)wParam & 0xFFFF)
+                    ? 0 : DefWindowProc(hwnd, msg, wParam, lParam);
+
+            case WmPointerCaptureChanged:
+                if (_touchContacts?.Contains((uint)wParam & 0xFFFF) == true) CancelRemotePointers(hwnd);
+                return DefWindowProc(hwnd, msg, wParam, lParam);
+
+            case WmCaptureChanged:
+                if (_mouseButtonsState != 0) CancelRemotePointers(hwnd);
                 return 0;
 
             case WmLButtonDblClk:
@@ -943,9 +973,43 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     }
 
     internal VideoRect GetInputContentRect()
+    {
+        var (width, height) = ContentSize;
+        return GetInputContentRect(width, height);
+    }
+
+    private VideoRect GetInputContentRect(int width, int height)
         => _isMirrorMode
-            ? VideoCoordinateMapper.ComputeContentRect(_clientW, _clientH, _contentW, _contentH)
+            ? VideoCoordinateMapper.ComputeContentRect(_clientW, _clientH, width, height)
             : new VideoRect(0, 0, Math.Max(1, _clientW), Math.Max(1, _clientH));
+
+    private bool HandleTouchPointer(nint hwnd, uint message, uint id)
+    {
+        const uint touchType = 2, canceledFlag = 0x8000;
+        if (TouchEvent == null || !GetPointerInfo(id, out var pointer) || pointer.Type != touchType) return false;
+        Point point = pointer.PixelLocation;
+        if (!ScreenToClient(hwnd, ref point)) return true;
+        var (width, height) = ContentSize;
+        var rect = GetInputContentRect(width, height);
+        if ((pointer.Flags & canceledFlag) != 0)
+        {
+            CancelRemotePointers(hwnd);
+            return true;
+        }
+        if (message == WmPointerDown)
+        {
+            if (VideoCoordinateMapper.IsOutsideContentRect(point.X, point.Y, rect)) return true;
+            _touchContacts ??= new();
+            if (_touchContacts.Count >= 10 || !_touchContacts.Add(id)) return true;
+        }
+        else if (_touchContacts?.Contains(id) != true) return true;
+        byte action = message == WmPointerDown ? ScrcpyControlMessageWriter.MotionActionDown
+            : message == WmPointerUp ? ScrcpyControlMessageWriter.MotionActionUp : ScrcpyControlMessageWriter.MotionActionMove;
+        if (message == WmPointerUp) _touchContacts!.Remove(id);
+        var (x, y) = VideoCoordinateMapper.ClientToFrame(point.X, point.Y, rect, width, height);
+        TouchEvent.Invoke(action, id, x, y, width, height, message == WmPointerUp ? 0f : 1f, 0, 0);
+        return true;
+    }
 
     private void HandleLeftDoubleClick(nint hwnd, nint lParam)
     {
@@ -983,45 +1047,50 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             }
         }
 
+        int px = unchecked((short)(lParam.ToInt64() & 0xFFFF));
+        int py = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
+        var (width, height) = ContentSize;
+        var rect = GetInputContentRect(width, height);
         if (isDown)
         {
+            if (_mouseButtonsState == 0 && VideoCoordinateMapper.IsOutsideContentRect(px, py, rect)) return;
             _mouseButtonsState |= button;
             SetCapture(hwnd);
         }
         else
         {
+            if ((_mouseButtonsState & button) == 0) return;
             _mouseButtonsState &= ~button;
             if (_mouseButtonsState == 0 && GetCapture() == hwnd) ReleaseCapture();
         }
 
-        int px = unchecked((short)(lParam.ToInt64() & 0xFFFF));
-        int py = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
-        var rect = GetInputContentRect();
-        var (fx, fy) = VideoCoordinateMapper.ClientToFrame(px, py, rect, _contentW, _contentH);
+        var (fx, fy) = VideoCoordinateMapper.ClientToFrame(px, py, rect, width, height);
         byte motionAction = isDown ? ScrcpyControlMessageWriter.MotionActionDown : ScrcpyControlMessageWriter.MotionActionUp;
         float pressure = isDown ? 1.0f : 0.0f;
         TouchEvent?.Invoke(motionAction, ScrcpyControlMessageWriter.PointerIdMouse,
-            fx, fy, _contentW, _contentH, pressure, button, _mouseButtonsState);
+            fx, fy, width, height, pressure, button, _mouseButtonsState);
     }
 
     private void HandleMouseMove(nint lParam)
     {
-        if (_contentW <= 0 || _contentH <= 0) return;
+        var (width, height) = ContentSize;
+        if (width <= 0 || height <= 0) return;
         int px = unchecked((short)(lParam.ToInt64() & 0xFFFF));
         int py = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
-        var rect = GetInputContentRect();
-        var (fx, fy) = VideoCoordinateMapper.ClientToFrame(px, py, rect, _contentW, _contentH);
-
+        var rect = GetInputContentRect(width, height);
         bool pressed = _mouseButtonsState != 0;
+        if (!pressed && VideoCoordinateMapper.IsOutsideContentRect(px, py, rect)) return;
+        var (fx, fy) = VideoCoordinateMapper.ClientToFrame(px, py, rect, width, height);
         byte action = pressed ? ScrcpyControlMessageWriter.MotionActionMove : ScrcpyControlMessageWriter.MotionActionHoverMove;
         float pressure = pressed ? 1.0f : 0.0f;
         TouchEvent?.Invoke(action, ScrcpyControlMessageWriter.PointerIdMouse,
-            fx, fy, _contentW, _contentH, pressure, 0, _mouseButtonsState);
+            fx, fy, width, height, pressure, 0, _mouseButtonsState);
     }
 
     private void HandleMouseWheel(nint hwnd, bool isHorizontal, nint wParam, nint lParam)
     {
-        if (_contentW <= 0 || _contentH <= 0) return;
+        var (width, height) = ContentSize;
+        if (width <= 0 || height <= 0) return;
         int rawDelta = unchecked((short)((wParam.ToInt64() >> 16) & 0xFFFF));
         float steps = rawDelta / 120.0f;
         if (steps == 0f) return;
@@ -1032,9 +1101,10 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             Y = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF))
         };
         ScreenToClient(hwnd, ref pt);
-        var rect = GetInputContentRect();
-        var (fx, fy) = VideoCoordinateMapper.ClientToFrame(pt.X, pt.Y, rect, _contentW, _contentH);
-        ScrollEvent?.Invoke(fx, fy, _contentW, _contentH, isHorizontal ? steps : 0f, isHorizontal ? 0f : steps, _mouseButtonsState);
+        var rect = GetInputContentRect(width, height);
+        if (VideoCoordinateMapper.IsOutsideContentRect(pt.X, pt.Y, rect)) return;
+        var (fx, fy) = VideoCoordinateMapper.ClientToFrame(pt.X, pt.Y, rect, width, height);
+        ScrollEvent?.Invoke(fx, fy, width, height, isHorizontal ? steps : 0f, isHorizontal ? 0f : steps, _mouseButtonsState);
     }
 
     private void HandleKeyMessage(bool isDown, bool isSys, uint vk, uint flags)
@@ -1137,8 +1207,15 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         };
     }
 
-    private void ReleaseMouseCaptureIfNeeded(nint hwnd)
+    private void CancelRemotePointers(nint hwnd)
     {
+        if (_mouseButtonsState != 0 || _touchContacts is { Count: > 0 })
+        {
+            var (width, height) = ContentSize;
+            TouchEvent?.Invoke(ScrcpyControlMessageWriter.MotionActionCancel, ScrcpyControlMessageWriter.PointerIdMouse,
+                0, 0, width, height, 0, 0, 0);
+        }
+        _touchContacts?.Clear();
         _mouseButtonsState = 0;
         if (GetCapture() == hwnd) ReleaseCapture();
     }
@@ -1364,6 +1441,19 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private struct Point { public int X; public int Y; }
 
     [StructLayout(LayoutKind.Sequential)]
+    private struct PointerInfo
+    {
+        public uint Type, Id, FrameId, Flags;
+        public nint SourceDevice, TargetWindow;
+        public Point PixelLocation, HimetricLocation, RawPixelLocation, RawHimetricLocation;
+        public uint Time, HistoryCount;
+        public int InputData;
+        public uint KeyStates;
+        public ulong PerformanceCount;
+        public uint ButtonChangeType;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
     private struct Rect { public int Left; public int Top; public int Right; public int Bottom; }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -1560,6 +1650,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     [DllImport("ole32.dll")] private static extern int PropVariantClear(ref PropVariant pvar);
     [DllImport("user32.dll")] private static extern nint SetCapture(nint hWnd);
     [DllImport("user32.dll")] private static extern nint GetCapture();
+    [DllImport("user32.dll")] private static extern bool GetPointerInfo(uint pointerId, out PointerInfo pointer);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
 }
 

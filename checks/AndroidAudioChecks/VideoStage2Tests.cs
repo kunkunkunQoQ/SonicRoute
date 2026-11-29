@@ -634,8 +634,15 @@ internal static partial class Program
             var session = await videoTransport.OpenAsync(
                 new VideoStreamOpenRequest(phone, app, "12ab34cd", new VideoServerOptions()), default);
 
-            Check(transport.PushedPaths.Contains("/data/local/tmp/sonicroute-video-server.jar"),
-                "AdbVideoStreamTransport pushes catalog jar over IAdbTransport");
+            Check(transport.PushedPaths.Any(path => path.StartsWith("/data/local/tmp/sonicroute-catalog-") && path.EndsWith(".tmp"))
+                && transport.ExecutedCommands.Any(command => command.Contains("mv -f /data/local/tmp/sonicroute-catalog-")),
+                "video installs the same content-addressed helper as audio via an atomic rename");
+            Check(InProcessVirtualDisplayClient.ContainsH264Idr([0, 0, 0, 1, 0x67, 1, 0, 0, 1, 0x65, 1])
+                && !InProcessVirtualDisplayClient.ContainsH264Idr([0, 0, 1, 0x41, 1]),
+                "H.264 reconfiguration can identify an unflagged IDR without accepting predicted frames");
+            Check(AndroidCompatibilityLog.ReadHelperEvent("[server] INFO: SR_COMPAT input permission_denied") is ("input", "permission_denied")
+                && AndroidCompatibilityLog.ReadHelperEvent("[server] INFO: SR_COMPAT input permission_denied 192.0.2.100") == null,
+                "compatibility export accepts exact predefined helper events and excludes attached identifiers");
             Check(transport.OpenedShellCommands.Any(c => c.Contains("org.sonicroute.android.SonicRouteServer")
                 && c.Contains("socket_prefix=sonicroute") && c.Contains("scid=12ab34cd")),
                 "AdbVideoStreamTransport launches MIT SonicRouteServer with sonicroute prefix");

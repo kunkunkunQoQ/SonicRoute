@@ -1692,6 +1692,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         ];
         AddAppDeviceTools(items, _actions.Host.Phone.Store.Profile, anchor);
         AddAppBindingMenu(items, _actions.Host.Phone.Store.Profile);
+        items.Add(new UiMenuItem { Text = L10n.T("Phone.ExportCompatibility"), Click = () => Execute("phone.compatibility.export") });
         if (_activeDevice?.IsApp != true || _actions.Host.Phone.Store.Profile.LastDevice?.IsApp == true)
             items.Add(new UiMenuItem { Text = L10n.T("Phone.Unpair"), Icon = UiIcon.Link, Click = () => Execute("phone.unpair") });
         items.Add(UiMenuItem.Separator());
@@ -1708,6 +1709,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
 
         switch (action)
         {
+            case "phone.compatibility.export":
+                string? path = NativeDialogs.Save(_actions.OwnerWindow.Handle, "Text (*.txt)|*.txt", "txt", L10n.T("Phone.ExportCompatibility"));
+                if (path != null)
+                {
+                    string report = AndroidCompatibilityLog.Snapshot(online ?? profile.LastDevice, online != null);
+                    RunBusy(ct => File.WriteAllTextAsync(path, report, ct), "Phone.CompatibilityExported", pauseWirelessPairing: false);
+                }
+                break;
             case "phone.connect" when profile.LastDevice.IsApp && profile.AppTrustRevoked:
                 ShowConnectionPage();
                 SetStatus(L10n.T("Phone.Srap.not_paired"), false);

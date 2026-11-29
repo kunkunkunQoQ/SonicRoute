@@ -126,7 +126,8 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         bool warmPhoneRoute = false, bool preserveMirrors = false, AndroidOutputSwitchTiming? timing = null)
     {
         if (State.State is CaptureState.Starting or CaptureState.Receiving
-            && State.Device?.Serial == device.Serial && State.App?.Package == app.Package && State.App.Uid == app.Uid
+            && AndroidDeviceIdentity.SameTransport(State.Device, device) && State.Device?.ConnectionTarget == device.ConnectionTarget
+            && State.App?.Package == app.Package && State.App.Uid == app.Uid
             && _capturePhoneAudio == keepPhoneAudio) return;
         var nextRun = CancellationTokenSource.CreateLinkedTokenSource(token);
         var runToken = nextRun.Token;
@@ -204,7 +205,12 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
                     _receiveTask = _appCapture.ReceiveAsync(_pcm, () => first.TrySetResult(), runToken);
                 else
                 {
-                    uint codecId = await ScrcpyAudioProtocol.ReadCodecIdAsync(stream!, startup.Token).ConfigureAwait(false);
+                    uint codecId;
+                    try { codecId = await ScrcpyAudioProtocol.ReadCodecIdAsync(stream!, startup.Token).ConfigureAwait(false); }
+                    catch (InvalidDataException error) when (_transport is ScrcpyAdbTransport { CaptureError: { } captureError })
+                    {
+                        throw AndroidError.WithCode(error, captureError);
+                    }
                     _receiver = ScrcpyAudioProtocol.CreateReceiver(codecId, streaming.AudioDecoder);
                     _receiveTask = _receiver.ReceivePacketsAsync(stream!, _pcm, () => first.TrySetResult(), runToken);
                 }
@@ -217,6 +223,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             runToken.ThrowIfCancellationRequested();
             using (timing?.Measure("endpoint_commit"))
                 Update(s => s with { State = CaptureState.Receiving, OutputId = endpointId });
+            AndroidCompatibilityLog.Record(device, "audio", "receiving");
         }
         catch (Exception ex)
         {
@@ -230,6 +237,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             if (ReferenceEquals(_run, nextRun)) await StopCoreAsync(preserveMirrors).ConfigureAwait(false);
             else nextRun.Dispose();
             Update(s => s with { State = CaptureState.Failed, Device = device, App = app, Error = ex.Message, ErrorCode = AndroidError.TryGetCode(ex, out var code) ? code : null });
+            AndroidCompatibilityLog.Record(device, "audio", ex is OperationCanceledException ? "canceled" : "start_failed");
             Log("Start failed: " + ex.Message);
             throw;
         }

@@ -54,10 +54,11 @@ public final class AndroidSystemPlatform {
     private static IInterface activityTaskManager;
     private static IInterface packageManager;
     private static IInterface statusBarService;
-    private static android.hardware.input.InputManager inputManager;
+    private static volatile InputInjector inputInjector;
     private static volatile Method setDisplayIdMethod;
-    private static volatile Method injectInputEventMethod;
-    private static long lastInjectEventsWarnMs;
+    private static volatile Method setActionButtonMethod;
+    private static volatile String lastInputResult;
+    private static volatile long retryInputAfterMs;
 
     private AndroidSystemPlatform() {
     }
@@ -157,12 +158,39 @@ public final class AndroidSystemPlatform {
         }
     }
 
-    private static android.hardware.input.InputManager getInputManager() {
-        synchronized (LOCK) {
-            if (inputManager == null) {
-                inputManager = (android.hardware.input.InputManager) ShellContext.get().getSystemService(Context.INPUT_SERVICE);
+    private static final class InputInjector {
+        final Object service;
+        final Method inject;
+
+        InputInjector(Object service) throws ReflectiveOperationException {
+            if (service == null) {
+                throw new IllegalStateException("Input service unavailable");
             }
-            return inputManager;
+            this.service = service;
+            inject = service.getClass().getMethod("injectInputEvent", InputEvent.class, int.class);
+        }
+    }
+
+    private static InputInjector getInputInjector() throws ReflectiveOperationException {
+        InputInjector current = inputInjector;
+        if (current != null) {
+            return current;
+        }
+        synchronized (LOCK) {
+            if (inputInjector == null) {
+                try {
+                    inputInjector = new InputInjector(ShellContext.get().getSystemService(Context.INPUT_SERVICE));
+                } catch (ReflectiveOperationException | IllegalStateException | LinkageError unavailable) {
+                    try {
+                        Class<?> global = Class.forName("android.hardware.input.InputManagerGlobal");
+                        inputInjector = new InputInjector(global.getMethod("getInstance").invoke(null));
+                    } catch (ClassNotFoundException olderAndroid) {
+                        Class<?> legacy = android.hardware.input.InputManager.class;
+                        inputInjector = new InputInjector(legacy.getMethod("getInstance").invoke(null));
+                    }
+                }
+            }
+            return inputInjector;
         }
     }
 
@@ -418,43 +446,45 @@ public final class AndroidSystemPlatform {
     }
 
     public static boolean injectInputEvent(InputEvent event, int displayId, int mode) {
-        if (displayId != 0) {
-            try {
-                Method setDisplayId = setDisplayIdMethod;
-                if (setDisplayId == null) {
-                    setDisplayId = InputEvent.class.getMethod("setDisplayId", int.class);
-                    setDisplayIdMethod = setDisplayId;
-                }
-                setDisplayId.invoke(event, displayId);
-            } catch (Throwable error) {
-                ServerLog.w("Could not bind input event to display " + displayId, error);
+        if (displayId < 0 || SystemClock.uptimeMillis() < retryInputAfterMs) {
+            return false;
+        }
+        try {
+            Method setDisplayId = setDisplayIdMethod;
+            if (setDisplayId == null) {
+                setDisplayId = InputEvent.class.getMethod("setDisplayId", int.class);
+                setDisplayIdMethod = setDisplayId;
+            }
+            setDisplayId.invoke(event, displayId);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            if (displayId != 0) {
+                reportInputResult("display_unavailable");
                 return false;
             }
         }
         try {
-            android.hardware.input.InputManager im = getInputManager();
-            Method inject = injectInputEventMethod;
-            if (inject == null) {
-                inject = android.hardware.input.InputManager.class.getMethod("injectInputEvent", InputEvent.class, int.class);
-                injectInputEventMethod = inject;
-            }
-            return (boolean) inject.invoke(im, event, mode);
+            InputInjector injector = getInputInjector();
+            boolean accepted = Boolean.TRUE.equals(injector.inject.invoke(injector.service, event, mode));
+            reportInputResult(accepted ? "accepted" : "rejected");
+            return accepted;
         } catch (InvocationTargetException error) {
-            Throwable cause = error.getCause();
-            if (cause instanceof SecurityException && cause.getMessage() != null
-                    && cause.getMessage().contains("INJECT_EVENTS permission")) {
-                long now = System.currentTimeMillis();
-                if (now - lastInjectEventsWarnMs >= 3000) {
-                    lastInjectEventsWarnMs = now;
-                    ServerLog.e(cause.getMessage());
-                }
-                return false;
-            }
-            ServerLog.w("injectInputEvent failed", error);
-            return false;
-        } catch (Throwable error) {
-            ServerLog.w("injectInputEvent failed", error);
-            return false;
+            reportInputFailure(error.getCause());
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
+            reportInputFailure(error);
+        }
+        return false;
+    }
+
+    private static void reportInputFailure(Throwable error) {
+        reportInputResult(error instanceof SecurityException ? "permission_denied" : "api_unavailable");
+        // This is checked on the next input event. Video and other control messages stay connected.
+        retryInputAfterMs = SystemClock.uptimeMillis() + 1000;
+    }
+
+    private static void reportInputResult(String result) {
+        if (!result.equals(lastInputResult)) {
+            lastInputResult = result;
+            ServerLog.i("SR_COMPAT input " + result);
         }
     }
 
@@ -468,8 +498,13 @@ public final class AndroidSystemPlatform {
     public static boolean injectKeyEvent(
             int action, int keyCode, int repeat, int metaState, int source, int displayId, int mode) {
         long now = SystemClock.uptimeMillis();
+        return injectKeyEvent(action, keyCode, repeat, metaState, source, displayId, mode, now);
+    }
+
+    public static boolean injectKeyEvent(
+            int action, int keyCode, int repeat, int metaState, int source, int displayId, int mode, long downTime) {
         KeyEvent event = new KeyEvent(
-                now, now, action, keyCode, repeat, metaState,
+                downTime, SystemClock.uptimeMillis(), action, keyCode, repeat, metaState,
                 KeyCharacterMap.VIRTUAL_KEYBOARD, 0, 0, source);
         return injectInputEvent(event, displayId, mode);
     }
@@ -481,10 +516,14 @@ public final class AndroidSystemPlatform {
 
     public static boolean setActionButton(MotionEvent event, int actionButton) {
         try {
-            MotionEvent.class.getMethod("setActionButton", int.class).invoke(event, actionButton);
+            Method setter = setActionButtonMethod;
+            if (setter == null) {
+                setter = MotionEvent.class.getMethod("setActionButton", int.class);
+                setActionButtonMethod = setter;
+            }
+            setter.invoke(event, actionButton);
             return true;
-        } catch (Throwable error) {
-            ServerLog.w("MotionEvent.setActionButton failed", error);
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError error) {
             return false;
         }
     }

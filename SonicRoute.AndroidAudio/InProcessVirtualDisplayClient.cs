@@ -35,6 +35,7 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
     private bool _isDeviceAudio;
     private bool _firstFramePresented;
     private int _disposed;
+    private int _inputDenied;
     private long _lastSyncFrameRequestTicks = long.MinValue;
     private VirtualDisplayState _state = VirtualDisplayState.Starting;
 
@@ -68,6 +69,8 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
     public int ProcessId => WindowHandle != 0 ? Environment.ProcessId : 0;
     public VirtualDisplayState State => _state;
     public event Action<VirtualDisplayState>? StateChanged;
+    internal event Action? InputDenied;
+    internal bool InputPermissionDenied => Volatile.Read(ref _inputDenied) != 0;
 
     public async Task StartAsync(AndroidDevice device, AndroidApp app, int x, int y, CancellationToken token)
     {
@@ -134,7 +137,9 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
             _session = await _transport.OpenAsync(openRequest, token).ConfigureAwait(false);
             _session.LogLineReceived += OnServerLogLine;
 
-            var streamHeader = await ScrcpyVideoStreamHeader.ReadAsync(_session.VideoStream, expectDeviceMeta: true, token).ConfigureAwait(false);
+            using var headerTimeout = CancellationTokenSource.CreateLinkedTokenSource(token);
+            headerTimeout.CancelAfter(TimeSpan.FromSeconds(12));
+            var streamHeader = await ScrcpyVideoStreamHeader.ReadAsync(_session.VideoStream, expectDeviceMeta: true, headerTimeout.Token).ConfigureAwait(false);
             if (streamHeader.CodecId == 0)
                 throw AndroidError.WithCode(new IOException("手机端视频流未启用。"), AndroidErrorCode.DisplayOpenFailed);
             if (streamHeader.CodecId == 1)
@@ -377,7 +382,9 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
         {
             if (!_firstFramePresented)
             {
+                if (!_renderer!.HasPresentedFrame) return;
                 _firstFramePresented = true;
+                if (_device is { } device) AndroidCompatibilityLog.Record(device, "display", "presented");
                 _window?.EnsureVisible();
                 if (_isDeviceAudio) SetState(VirtualDisplayState.Active);
                 else if (_state == VirtualDisplayState.Starting) SetState(VirtualDisplayState.Active);
@@ -422,8 +429,9 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
                     }
 
                     // MediaCodec emits configuration before a restarted encoder's frames.
-                    bool newSequence = hevc && merger.HasPendingConfig;
-                    if (newSequence && !hdr.IsKeyFrame && !ContainsHevcRandomAccessPicture(payload))
+                    bool newSequence = merger.HasPendingConfig;
+                    if (newSequence && !hdr.IsKeyFrame &&
+                        !(hevc ? ContainsHevcRandomAccessPicture(payload) : ContainsH264Idr(payload)))
                         continue;
 
                     merger.TryConsumePendingConfig(out byte[]? pendingConfig);
@@ -443,7 +451,23 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
         catch (Exception ex)
         {
             if (!_ready.Task.IsCompleted) _ready.TrySetException(ex);
-            else Trace.WriteLine($"Video loop ended: {ex.Message}");
+            else
+            {
+                if (_device is { } device) AndroidCompatibilityLog.Record(device, "display", "decode_failed");
+                Trace.WriteLine($"Video loop ended: {ex.Message}");
+            }
+        }
+    }
+
+    internal static bool ContainsH264Idr(ReadOnlySpan<byte> payload)
+    {
+        ReadOnlySpan<byte> startCode = [0, 0, 1];
+        while (true)
+        {
+            int index = payload.IndexOf(startCode);
+            if (index < 0 || index + 3 >= payload.Length) return false;
+            payload = payload[(index + 3)..];
+            if ((payload[0] & 0x1F) == 5) return true;
         }
     }
 
@@ -610,6 +634,13 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
             if (_logs.Count >= 40) _logs.Dequeue();
             _logs.Enqueue(line);
         }
+
+        if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("input", "permission_denied"))
+        {
+            if (Interlocked.Exchange(ref _inputDenied, 1) == 0) InputDenied?.Invoke();
+        }
+        else if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("input", "accepted"))
+            Volatile.Write(ref _inputDenied, 0);
 
         if (VirtualDisplayClient.TryReadState(line) is { } state && (!_isDeviceAudio || state != VirtualDisplayState.Active || _firstFramePresented))
             SetState(state);

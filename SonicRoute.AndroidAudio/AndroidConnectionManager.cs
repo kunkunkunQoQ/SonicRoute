@@ -257,7 +257,8 @@ internal sealed class AndroidConnectionManager
     {
         CancellationTokenSource? lifetime;
         lock (_operationLifetimes) _operationLifetimes.Remove(profileId, out lifetime);
-        lifetime?.Cancel();
+        if (lifetime == null) return;
+        using (lifetime) lifetime.Cancel();
     }
 
     internal bool AwaitingDiscovery(AndroidDevice device) =>

@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "匯出相容性記錄",
+  "Phone.CompatibilityExported": "相容性記錄已儲存",
+  "Phone.InputPermissionDenied": "Android 拒絕遠端控制，請在手機上檢查偵錯權限。",
+  "Phone.Err.AudioCapturePermissionDenied": "Android 拒絕了 ADB 音訊擷取。可在手機的 SonicRoute 中授權分享聲音。",
+  "Phone.Err.AudioCaptureSilenced": "Android 暫停了音訊擷取，請解鎖手機並檢查擷取權限。",
   "Window.ExpandNavigation": "展開導覽列",
   "Window.CollapseNavigation": "摺疊導覽列",
   "Window.DragToMove": "拖曳以移動視窗",

@@ -174,6 +174,10 @@ public final class Geometry {
         public int getDpi() {
             return dpi;
         }
+
+        public boolean hasSameProjection(DisplayInfo other) {
+            return size.equals(other.size) && rotation == other.rotation && layerStack == other.layerStack;
+        }
     }
 
     public static final class NewDisplaySpec {
@@ -234,13 +238,17 @@ public final class Geometry {
         if (clientWidth != expectedVideoSize.getWidth() || clientHeight != expectedVideoSize.getHeight()) {
             return null;
         }
-        if (expectedVideoSize.getWidth() <= 0 || expectedVideoSize.getHeight() <= 0) {
+        if (expectedVideoSize.getWidth() <= 0 || expectedVideoSize.getHeight() <= 0
+                || targetDisplaySize.getWidth() <= 0 || targetDisplaySize.getHeight() <= 0) {
             return null;
         }
-        int mappedX = (int) ((long) x * targetDisplaySize.getWidth() / expectedVideoSize.getWidth());
-        int mappedY = (int) ((long) y * targetDisplaySize.getHeight() / expectedVideoSize.getHeight());
-        mappedX = Math.max(0, Math.min(targetDisplaySize.getWidth() - 1, mappedX));
-        mappedY = Math.max(0, Math.min(targetDisplaySize.getHeight() - 1, mappedY));
+        int mappedX = mapCoordinate(x, expectedVideoSize.getWidth(), targetDisplaySize.getWidth());
+        int mappedY = mapCoordinate(y, expectedVideoSize.getHeight(), targetDisplaySize.getHeight());
         return new Point(mappedX, mappedY);
+    }
+
+    private static int mapCoordinate(int x, int videoSize, int displaySize) {
+        int bounded = Math.max(0, Math.min(videoSize - 1, x));
+        return videoSize == 1 ? 0 : (int) ((long) bounded * (displaySize - 1) / (videoSize - 1));
     }
 }

@@ -1,4 +1,9 @@
 {
+  "Phone.ExportCompatibility": "Exportar registro de compatibilidad",
+  "Phone.CompatibilityExported": "Registro de compatibilidad guardado",
+  "Phone.InputPermissionDenied": "Android rechazó el control remoto. Comprueba los permisos de depuración en el teléfono.",
+  "Phone.Err.AudioCapturePermissionDenied": "Android rechazó la captura de audio mediante ADB. Puedes autorizar el uso compartido de audio en SonicRoute en el teléfono.",
+  "Phone.Err.AudioCaptureSilenced": "Android puso en pausa la captura de audio. Desbloquea el teléfono y comprueba los permisos de captura.",
   "Window.ExpandNavigation": "Expandir la navegación",
   "Window.CollapseNavigation": "Contraer la navegación",
   "Window.DragToMove": "Arrastra para mover la ventana",
