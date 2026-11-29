@@ -115,7 +115,8 @@ public sealed class AndroidAudioManager : IAsyncDisposable
                     throw new OperationCanceledException("The user changed this phone's playback selection.");
             }
             if (replaced != null && !displayOwned) replaced.DisplayOwner = null; // an explicit playback choice always wins
-            if (displayOwned && replaced != null && replaced.App.Uid == app.Uid && replaced.Session.State.State != CaptureState.Failed)
+            if (displayOwned && replaced != null && (replaced.App.Uid == app.Uid || replaced.Device.IsApp != device.IsApp)
+                && replaced.Session.State.State != CaptureState.Failed)
                 return replaced.Started.Task; // opening a picture never changes an existing playback-bar source
             if (replaced != null && replaced.App.Uid == app.Uid && replaced.KeepPhoneAudio == keepPhoneAudio
                 && replaced.Session.State.State != CaptureState.Failed)

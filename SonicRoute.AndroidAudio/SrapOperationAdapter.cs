@@ -6,7 +6,8 @@ namespace SonicRoute.AndroidAudio;
 
 // The single operation port routes supported calls on the attachment already admitted
 // by AndroidConnectionManager. A selector must never fall back to ADB on a failed App call.
-internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTransport app, Func<AndroidDevice, bool>? isCurrent = null) : IPhoneOperationPort
+internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTransport app,
+    Func<AndroidDevice, bool>? isCurrent = null, Func<AndroidDevice, bool>? isCurrentAudio = null) : IPhoneOperationPort
 {
     private sealed record Catalog(long Revision, IReadOnlyList<AndroidApp> Apps, bool HasIcons);
     private sealed class SessionCatalog
@@ -16,12 +17,14 @@ internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTra
     }
     private readonly ConditionalWeakTable<SrapSession, SessionCatalog> _catalogs = new();
     private SrapSession? Selected(AndroidDevice device) => isCurrent?.Invoke(device) == false ? null : app.Session(device);
+    private SrapSession? SelectedAudio(AndroidDevice device) => (isCurrentAudio ?? isCurrent)?.Invoke(device) == false ? null : app.Session(device);
     private SrapSession Require(AndroidDevice device) => Selected(device) ?? throw new SrapException("stale_session");
+    private SrapSession RequireAudio(AndroidDevice device) => SelectedAudio(device) ?? throw new SrapException("stale_session");
     private bool Allows(AndroidDevice device, string id) => Selected(device)?.Capabilities.Allows(id) == true;
     public bool CanListApps(AndroidDevice device) => device.IsApp ? Allows(device, "catalog.apps") : adb.CanListApps(device);
     public bool CanListOutputs(AndroidDevice device) => device.IsApp ? Allows(device, "audio.devices") : adb.CanListOutputs(device);
     public bool CanPlayPcm(AndroidDevice device) => device.IsApp ? Selected(device)?.SupportsPcm == true : adb.CanPlayPcm(device);
-    public AppCapturePermission? AppCapture(AndroidDevice device) => device.IsApp ? Selected(device)?.Capabilities.Capture : null;
+    public AppCapturePermission? AppCapture(AndroidDevice device) => device.IsApp ? SelectedAudio(device)?.Capabilities.Capture : null;
     public bool CanViewSharedScreen(AndroidDevice device) => device.IsApp && Selected(device)?.ScreenGrant != null;
     public bool NeedsScreenConsent(AndroidDevice device) => device.IsApp && Selected(device)?.Capabilities.Entries
         .GetValueOrDefault("display.mirror") is { Scope: "one_projection", State: "needs_authorization" };
@@ -182,7 +185,7 @@ internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTra
     public AndroidAudioSession CreateCaptureSession(Func<AndroidDevice, AndroidStreamSettings> settings, Func<string, AndroidDevice?> resolvePhone)
     {
         var capture = adb.CreateCaptureSession(settings, key => resolvePhone(key) is { IsApp: false } device ? device : null);
-        capture.AppSession = Require;
+        capture.AppSession = RequireAudio;
         return capture;
     }
     public IVirtualDisplayClient CreateDisplay(Func<AndroidAudioSettingsStore> settings) => adb.CreateDisplay(settings);

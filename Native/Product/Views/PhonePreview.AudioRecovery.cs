@@ -65,10 +65,14 @@ internal sealed partial class PhonePreview
     {
         StartRequestedScreenViewers();
         await StartPhoneRequestedPlaybackAsync().ConfigureAwait(false);
-        if (Discovery.CurrentDevices == null) return;
-        await Sources.SuspendUnavailableAsync(Connections.IsCurrent).ConfigureAwait(false);
+        await Sources.SuspendUnavailableAsync(device => device.IsApp
+            ? Connections.IsCurrentAudioAttachment(device)
+            : Discovery.CurrentDevices == null || Connections.IsCurrent(device)).ConfigureAwait(false);
         foreach (var (key, attempt) in captureAttempts.ToArray())
-            if (!Connections.IsCurrent(attempt.Device)) captureAttempts.Remove(key);
+            if (attempt.Device.IsApp ? !Connections.IsCurrentAudioAttachment(attempt.Device)
+                : Discovery.CurrentDevices != null && !Connections.IsCurrent(attempt.Device))
+                captureAttempts.Remove(key);
+        if (Discovery.CurrentDevices == null) return;
 
         var saved = Settings.ExternalAudio;
         var legacy = Settings.GetSavedSources();
@@ -122,7 +126,7 @@ internal sealed partial class PhonePreview
                 phonePlaybackRequests.Remove(id);
         foreach (var profile in profiles)
         {
-            if (appTransport.Resolve(profile) is not { } device || !Connections.IsCurrent(device)) continue;
+            if (appTransport.Resolve(profile) is not { } device || !Connections.IsCurrentAudioAttachment(device)) continue;
             if (Operations.AppCapture(device) is not { PlayOnComputer: true, Grant: { } grant, LocalSourceKey: { } key } permission) continue;
             if (phonePlaybackRequests.TryGetValue(profile.Id, out var previous) && ReferenceEquals(previous.Device, device)
                 && previous.Grant == grant) continue;
@@ -132,7 +136,7 @@ internal sealed partial class PhonePreview
             try
             {
                 var app = permission.IsDeviceMedia ? AndroidApp.DeviceAudio : new AndroidApp(key, key, 0, "");
-                if (Operations.AppCapture(device) != permission || !Connections.IsCurrent(device)) continue;
+                if (Operations.AppCapture(device) != permission || !Connections.IsCurrentAudioAttachment(device)) continue;
                 var preferences = Settings.FindExternalAudio(ExternalAudioPreference.AndroidKey(device, app.Package));
                 var selected = preferences?.Outputs ?? Settings.Get(device, app.Package).ResumeOutputs ?? [null];
                 var local = ExternalAudioBridge.ResolveAvailableOutputs(selected)

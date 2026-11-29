@@ -1468,7 +1468,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         if (pinned != null)
             foreach (var app in pinned) apps[app.Package] = app;
         foreach (var source in sources)
-            if (device != null && AndroidDeviceIdentity.SameTransport(source.Device, device) && source.Session.State.State != CaptureState.Failed)
+            if (device != null && AndroidDeviceIdentity.Matches(source.Device, device) && source.Session.State.State != CaptureState.Failed)
                 apps[source.App.Package] = source.App;
         void AddPackage(string? package)
         {

@@ -19,6 +19,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     private Stream? _socketStream;
     private AndroidDevice? _device;
     private int _captureError;
+    private readonly TaskCompletionSource<AndroidErrorCode?> _captureErrorSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _logs;
     private bool _disposed;
     public ScrcpyAdbTransport(AdbClient adb, Action<string>? log = null, Func<AndroidDevice, AndroidStreamSettings>? streaming = null)
@@ -87,8 +88,21 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     {
         1 => AndroidErrorCode.AudioCapturePermissionDenied,
         2 => AndroidErrorCode.AudioCaptureSilenced,
+        3 => AndroidErrorCode.AudioCaptureUnavailable,
         _ => null
     };
+
+    internal async Task<AndroidErrorCode?> WaitCaptureErrorAsync(CancellationToken token)
+    {
+        if (CaptureError is { } immediate) return immediate;
+        var logs = _logs;
+        var deadline = Task.Delay(250, token);
+        Task completed = logs == null
+            ? await Task.WhenAny(_captureErrorSignal.Task, deadline).ConfigureAwait(false)
+            : await Task.WhenAny(_captureErrorSignal.Task, logs, deadline).ConfigureAwait(false);
+        if (completed == deadline && token.IsCancellationRequested) token.ThrowIfCancellationRequested();
+        return CaptureError;
+    }
 
     internal static string BuildServerShellCommand(
         string remoteJarPath,
@@ -128,10 +142,24 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
                 else
                 {
                     if (_device is { } device) AndroidCompatibilityLog.RecordHelper(device, line);
-                    if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("audio", "permission_denied"))
-                        Volatile.Write(ref _captureError, 1);
-                    else if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("audio", "capture_silenced"))
-                        Volatile.Write(ref _captureError, 2);
+                    if (AndroidCompatibilityLog.ReadHelperEvent(line) is ("audio", var audioEvent))
+                    {
+                        if (audioEvent == "permission_denied")
+                        {
+                            Volatile.Write(ref _captureError, 1);
+                            _captureErrorSignal.TrySetResult(AndroidErrorCode.AudioCapturePermissionDenied);
+                        }
+                        else if (audioEvent == "capture_silenced")
+                        {
+                            Volatile.Write(ref _captureError, 2);
+                            _captureErrorSignal.TrySetResult(AndroidErrorCode.AudioCaptureSilenced);
+                        }
+                        else if (audioEvent == "capture_unavailable")
+                        {
+                            Volatile.Write(ref _captureError, 3);
+                            _captureErrorSignal.TrySetResult(AndroidErrorCode.AudioCaptureUnavailable);
+                        }
+                    }
                     _log(line.Length > 2048 ? line[..2048] : line);
                 }
             }

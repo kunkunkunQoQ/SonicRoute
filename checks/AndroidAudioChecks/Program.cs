@@ -36,6 +36,7 @@ internal static partial class Program
             if (args is ["--play-owned-wav"]) { await PlayOwnedFixtureWaveAsync(); return 0; }
             if (args is ["--pc-listen-meter-probe", var meterDirectory]) { await PcListenMeterProbeAsync(meterDirectory); return 0; }
             if (args is ["--srap-capture", var srapCaptureDirectory]) { await SrapCaptureChecksAsync(srapCaptureDirectory); return 0; }
+            if (args is ["--cooperative-compat", var coopDirectory]) { await CooperativeCompatChecksAsync(coopDirectory); return 0; }
             if (args is ["--srap-live-alias", var aliasData, var adbTransportId, var conflictPreference])
             { await SrapLiveAliasAsync(aliasData, adbTransportId, conflictPreference); return 0; }
             if (args is ["--srap-live-volume", var srapVolumeDirectory])

@@ -31,6 +31,7 @@ internal static class AndroidCompatibilityLog
         "[server] WARN: SR_COMPAT display resize_events_unavailable" => ("display", "resize_events_unavailable"),
         "[server] INFO: SR_COMPAT audio policy_capture" => ("audio", "policy_capture"),
         "[server] INFO: SR_COMPAT audio system_submix" => ("audio", "system_submix"),
+        "[server] INFO: SR_COMPAT audio system_submix_mono" => ("audio", "system_submix_mono"),
         "[server] INFO: SR_COMPAT audio permission_denied" => ("audio", "permission_denied"),
         "[server] INFO: SR_COMPAT audio capture_silenced" => ("audio", "capture_silenced"),
         "[server] INFO: SR_COMPAT audio capture_unavailable" => ("audio", "capture_unavailable"),
@@ -50,7 +51,7 @@ internal static class AndroidCompatibilityLog
 
     internal static string Transport(AndroidDevice device) => device.IsApp ? "app" : device.IsWifi ? "adb_wireless" : "adb_usb";
 
-    internal static string Snapshot(AndroidDevice? device, bool connected)
+    internal static string Snapshot(AndroidDevice? device, bool connected, bool boundAppOnline = false)
     {
         Entry[] events;
         lock (Gate) events = Entries.ToArray();
@@ -58,6 +59,8 @@ internal static class AndroidCompatibilityLog
         var report = new StringBuilder("SonicRoute Android compatibility v1\n");
         report.Append("transport=").Append(device == null ? "none" : Transport(device)).AppendLine();
         report.Append("connected=").AppendLine(connected ? "true" : "false");
+        if (device is { IsApp: false })
+            report.Append("bound_app_online=").AppendLine(boundAppOnline ? "true" : "false");
         foreach (var entry in events)
         {
             report.Append((now - entry.Seconds).ToString(CultureInfo.InvariantCulture))

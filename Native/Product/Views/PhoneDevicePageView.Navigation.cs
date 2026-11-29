@@ -59,7 +59,7 @@ internal sealed partial class PhoneDevicePageView
         var phone = _actions.Host.Phone;
         var profile = _deviceProfiles[index];
         var device = phone.Connections.Get(profile.LastDevice!).Device;
-        string status = PhoneAppPresentation.ConnectionLabel(profile, device);
+        string status = PhoneAppPresentation.ConnectionLabel(profile, device, phone.Connections.HasCooperativeApp(profile));
         bool selected = phone.Store.Profile.Id == profile.Id;
         return new UiDockRail.Item(DeviceProfilePrefix + profile.Id, phone.Store.GetProfileDisplayName(profile),
             new UiItemIcon(null, UiIcon.Phone, GlyphInset: 0.05f), selected, selected, device == null, status);

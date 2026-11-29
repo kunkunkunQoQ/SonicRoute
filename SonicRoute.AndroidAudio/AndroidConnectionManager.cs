@@ -176,6 +176,39 @@ internal sealed class AndroidConnectionManager
                 && VerifiedMatch(saved, d) && !IsAmbiguous(d, raw) && !store.IsRemoved(d) && !store.HasConflictingIdentity(d));
     }
 
+    internal AndroidDevice? BoundAppForAudio(AndroidDevice? device)
+    {
+        if (device == null) return null;
+        if (device.IsApp) return IsCurrentAudioAttachment(device) ? device : null;
+        var admission = Get(device);
+        if (admission.State != AndroidManagedConnectionState.Connected
+            || admission.Profile is not { LastDevice.IsApp: false, AppTrustRevoked: false, ManuallyDisconnected: false } profile)
+            return null;
+        if (profile.AppPublicKeySha256 is not { } pin || !store.HasUniqueAppOwner(profile.Id, pin)) return null;
+        var bound = app?.Resolve(profile);
+        if (bound == null || !bound.IsApp || bound.Serial != pin || bound.BoundAdbKey == null
+            || bound.BoundAdbKey != AndroidDeviceIdentity.StableKey(profile.LastDevice))
+            return null;
+        return app?.Session(bound) != null ? bound : null;
+    }
+
+    internal bool IsCurrentAudioAttachment(AndroidDevice device)
+    {
+        if (IsCurrent(device)) return true;
+        if (!device.IsApp || device.BoundAdbKey == null || app?.Session(device) == null) return false;
+        var admission = Get(device);
+        if (admission.State != AndroidManagedConnectionState.Connected
+            || admission.Profile is not { LastDevice.IsApp: false, AppTrustRevoked: false, ManuallyDisconnected: false } profile)
+            return false;
+        return profile.AppPublicKeySha256 == device.Serial
+            && store.HasUniqueAppOwner(profile.Id, device.Serial)
+            && device.BoundAdbKey == AndroidDeviceIdentity.StableKey(profile.LastDevice)
+            && ReferenceEquals(app.Resolve(profile), device);
+    }
+
+    internal bool HasCooperativeApp(AndroidPhoneProfile? profile) =>
+        profile is { LastDevice: { IsApp: false } saved } && BoundAppForAudio(saved) != null;
+
     internal bool AcceptRecovery(AndroidConnectionResult result, string profileId, long expectedRevision)
     {
         bool StillCurrent() => Revision == expectedRevision && ReferenceEquals(result.Devices, CurrentRaw)

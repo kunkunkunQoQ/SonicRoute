@@ -347,7 +347,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         UiPrimitives.DrawGhostIconButton(g, t, _hit, "phone.rename", new UiRect(renameX + 4f, _renameRect.Y, 26f, 26f),
             UiIcon.Edit, 13f, tooltip: L10n.T("Phone.RenamePhoneAutomation"));
 
-        string connection = PhoneAppPresentation.ConnectionLabel(profile, online);
+        string connection = PhoneAppPresentation.ConnectionLabel(profile, online, _actions.Host.Phone.Connections.HasCooperativeApp(profile));
         g.FillEllipse(nameX + 4f, y + 46f, 3.5f, 3.5f, online == null ? t.TextSecondary : t.Success);
         g.DrawText(connection, new UiRect(nameX + 14f, y + 37f, MathF.Max(1f, nameAreaW - 14f), 18f), t.TextSecondary, 11.5f);
         _hit.DescribeText("phone.connection.status", new UiRect(nameX, y + 35f, nameAreaW, 22f), name + " · " + connection);
@@ -1713,7 +1713,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
                 string? path = NativeDialogs.Save(_actions.OwnerWindow.Handle, "Text (*.txt)|*.txt", "txt", L10n.T("Phone.ExportCompatibility"));
                 if (path != null)
                 {
-                    string report = AndroidCompatibilityLog.Snapshot(online ?? profile.LastDevice, online != null);
+                    string report = AndroidCompatibilityLog.Snapshot(online ?? profile.LastDevice, online != null,
+                        phone.Connections.HasCooperativeApp(profile));
                     RunBusy(ct => File.WriteAllTextAsync(path, report, ct), "Phone.CompatibilityExported", pauseWirelessPairing: false);
                 }
                 break;

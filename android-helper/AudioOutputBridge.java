@@ -70,6 +70,18 @@ public final class AudioOutputBridge {
         return type == AudioDeviceInfo.TYPE_BLUETOOTH_SCO;
     }
 
+    private static boolean isWiredSinkType(int type) {
+        return type == AudioDeviceInfo.TYPE_WIRED_HEADSET
+            || type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
+            || (Build.VERSION.SDK_INT >= 29 && type == AudioDeviceInfo.TYPE_LINE_ANALOG);
+    }
+
+    private static boolean isUsbSinkType(int type) {
+        return type == AudioDeviceInfo.TYPE_USB_HEADSET
+            || type == AudioDeviceInfo.TYPE_USB_DEVICE
+            || type == AudioDeviceInfo.TYPE_USB_ACCESSORY;
+    }
+
     private static String safeAddress(AudioDeviceInfo device) {
         try {
             String address = device.getAddress();
@@ -88,6 +100,19 @@ public final class AudioOutputBridge {
         if (name.isEmpty() || name.equalsIgnoreCase(Build.MODEL)) {
             name = !address.isEmpty() && !"00:00:00:00:00:00".equals(address)
                 ? "蓝牙 " + address : "蓝牙设备";
+        }
+        return name.length() > 128 ? name.substring(0, 128) : name;
+    }
+
+    private static String safeAccessoryName(AudioDeviceInfo device, String address, String fallback) {
+        String name = "";
+        try {
+            CharSequence product = device.getProductName();
+            if (product != null) name = product.toString().trim();
+        } catch (Throwable ignored) { }
+        if (name.isEmpty() || name.equalsIgnoreCase(Build.MODEL)) {
+            name = !address.isEmpty() && !"00:00:00:00:00:00".equals(address)
+                ? fallback + " " + address : fallback;
         }
         return name.length() > 128 ? name.substring(0, 128) : name;
     }
@@ -120,6 +145,19 @@ public final class AudioOutputBridge {
         return "bt:" + normalizeToken(name);
     }
 
+    static String accessorySinkKey(String prefix, AudioDeviceInfo device, String fallback) {
+        String address = safeAddress(device);
+        String name = safeAccessoryName(device, address, fallback);
+        String token = (!address.isEmpty() && !"00:00:00:00:00:00".equals(address)) ? address
+            : !name.equals(fallback) ? name : (device.getType() + "_" + device.getId());
+        return prefix + ":" + normalizeToken(token);
+    }
+
+    static String accessoryNameAliasKey(String prefix, AudioDeviceInfo device, String fallback) {
+        String address = safeAddress(device);
+        return prefix + ":" + normalizeToken(safeAccessoryName(device, address, fallback));
+    }
+
     static JSONArray collectOutputs(AudioManager manager) {
         JSONArray array = new JSONArray();
         AudioDeviceInfo[] devices = new AudioDeviceInfo[0];
@@ -133,6 +171,8 @@ public final class AudioOutputBridge {
         AudioDeviceInfo speaker = null;
         Map<String, AudioDeviceInfo> bluetoothSinks = new LinkedHashMap<>();
         Set<String> seenBluetoothNames = new HashSet<>();
+        Map<String, AudioDeviceInfo> wiredSinks = new LinkedHashMap<>();
+        Map<String, AudioDeviceInfo> usbSinks = new LinkedHashMap<>();
 
         for (AudioDeviceInfo d : devices) {
             if (d == null || !d.isSink()) continue;
@@ -145,6 +185,12 @@ public final class AudioOutputBridge {
                 if (!bluetoothSinks.containsKey(key) && seenBluetoothNames.add(nameKey)) {
                     bluetoothSinks.put(key, d);
                 }
+            } else if (isWiredSinkType(type)) {
+                String key = accessorySinkKey("wired", d, "有线音频设备");
+                if (!wiredSinks.containsKey(key)) wiredSinks.put(key, d);
+            } else if (isUsbSinkType(type)) {
+                String key = accessorySinkKey("usb", d, "USB 音频设备");
+                if (!usbSinks.containsKey(key)) usbSinks.put(key, d);
             }
         }
         // Only fall back to SCO when no primary A2DP/BLE sink exists and the product name was not already added.
@@ -183,6 +229,32 @@ public final class AudioOutputBridge {
                 btJson.put("name", name);
                 btJson.put("address", address);
                 array.put(btJson);
+            }
+
+            for (Map.Entry<String, AudioDeviceInfo> entry : wiredSinks.entrySet()) {
+                AudioDeviceInfo wired = entry.getValue();
+                String address = safeAddress(wired);
+                JSONObject wiredJson = new JSONObject();
+                wiredJson.put("key", entry.getKey());
+                wiredJson.put("kind", "wired");
+                wiredJson.put("id", wired.getId());
+                wiredJson.put("type", wired.getType());
+                wiredJson.put("name", safeAccessoryName(wired, address, "有线音频设备"));
+                wiredJson.put("address", address);
+                array.put(wiredJson);
+            }
+
+            for (Map.Entry<String, AudioDeviceInfo> entry : usbSinks.entrySet()) {
+                AudioDeviceInfo usb = entry.getValue();
+                String address = safeAddress(usb);
+                JSONObject usbJson = new JSONObject();
+                usbJson.put("key", entry.getKey());
+                usbJson.put("kind", "usb");
+                usbJson.put("id", usb.getId());
+                usbJson.put("type", usb.getType());
+                usbJson.put("name", safeAccessoryName(usb, address, "USB 音频设备"));
+                usbJson.put("address", address);
+                array.put(usbJson);
             }
         } catch (Throwable ignored) { }
 
@@ -223,6 +295,22 @@ public final class AudioOutputBridge {
                 }
             }
             if (fallback != null && primaryBt.isEmpty()) return fallback;
+        } else if (targetKey.startsWith("wired:")) {
+            for (AudioDeviceInfo d : devices) {
+                if (d == null || !d.isSink() || !isWiredSinkType(d.getType())) continue;
+                if (accessorySinkKey("wired", d, "有线音频设备").equalsIgnoreCase(targetKey)
+                    || accessoryNameAliasKey("wired", d, "有线音频设备").equalsIgnoreCase(targetKey)) {
+                    return d;
+                }
+            }
+        } else if (targetKey.startsWith("usb:")) {
+            for (AudioDeviceInfo d : devices) {
+                if (d == null || !d.isSink() || !isUsbSinkType(d.getType())) continue;
+                if (accessorySinkKey("usb", d, "USB 音频设备").equalsIgnoreCase(targetKey)
+                    || accessoryNameAliasKey("usb", d, "USB 音频设备").equalsIgnoreCase(targetKey)) {
+                    return d;
+                }
+            }
         }
         return null;
     }
@@ -245,10 +333,18 @@ public final class AudioOutputBridge {
                 info.put("type", routed.getType());
                 int type = routed.getType();
                 boolean bluetooth = isPrimaryBluetoothSinkType(type) || isFallbackBluetoothSinkType(type);
+                boolean wired = isWiredSinkType(type);
+                boolean usb = isUsbSinkType(type);
                 info.put("name", type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ? "手机扬声器"
-                    : bluetooth ? safeProductName(routed, address) : String.valueOf(routed.getProductName()));
+                    : bluetooth ? safeProductName(routed, address)
+                    : wired ? safeAccessoryName(routed, address, "有线音频设备")
+                    : usb ? safeAccessoryName(routed, address, "USB 音频设备")
+                    : String.valueOf(routed.getProductName()));
                 info.put("key", CURRENT.equalsIgnoreCase(targetKey) ? CURRENT
-                    : type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ? "speaker" : bluetoothSinkKey(routed));
+                    : type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ? "speaker"
+                    : wired ? accessorySinkKey("wired", routed, "有线音频设备")
+                    : usb ? accessorySinkKey("usb", routed, "USB 音频设备")
+                    : bluetoothSinkKey(routed));
             } else {
                 info.put("id", 0);
                 info.put("type", 0);
@@ -555,6 +651,11 @@ public final class AudioOutputBridge {
                                                 continue;
                                             }
                                         }
+                                        AudioDeviceInfo nextDevice = CURRENT.equalsIgnoreCase(nextTarget)
+                                            ? null : findTargetDevice(audioManager, nextTarget);
+                                        if (!CURRENT.equalsIgnoreCase(nextTarget) && nextDevice == null) {
+                                            throw new IllegalStateException("所选手机输出设备不可播放。");
+                                        }
                                         track.setVolume(0f); routeVerified[0] = false;
                                         long started = System.nanoTime();
                                         boolean wasPlaying = track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING;
@@ -563,11 +664,14 @@ public final class AudioOutputBridge {
                                         if (wasPlaying) track.pause();
                                         track.flush();
                                         DeviceRoute nextRoute = null;
-                                        if (!CURRENT.equalsIgnoreCase(nextTarget)) {
+                                        if (nextDevice != null) {
                                             try {
                                                 nextRoute = new DeviceRoute(context, audioManager, "RULE_MATCH_AUDIO_SESSION_ID", sessionId,
-                                                    findTargetDevice(audioManager, nextTarget), callbackThread.getLooper());
-                                            } catch (NoSuchFieldException unsupportedSessionRule) { }
+                                                    nextDevice, callbackThread.getLooper());
+                                            } catch (Exception unsupported) {
+                                                // Fall back to setPreferredDevice + verifyRouting on ROMs that reject shell AudioPolicy.
+                                                System.err.println("AudioOutputBridge: live DeviceRoute fallback: " + unsupported);
+                                            }
                                         }
                                         long registered = System.nanoTime();
                                         DeviceRoute previousRoute = routeHolder[0];

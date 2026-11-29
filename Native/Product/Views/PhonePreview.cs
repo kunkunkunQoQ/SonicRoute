@@ -86,7 +86,7 @@ internal sealed partial class PhonePreview : IDisposable
         Settings = settings ?? new(Path.Combine(root, "android-audio.json"));
         Discovery = new(adbDiscovery.ReadAsync);
         Connections = new(Store, () => Discovery, Settings.MigrateConnectionPreferences, appTransport, adb, Settings.MigrateConnectionPreferences);
-        var directOperations = new SrapOperationAdapter(adbOperations, appTransport, Connections.IsCurrent);
+        var directOperations = new SrapOperationAdapter(adbOperations, appTransport, Connections.IsCurrent, Connections.IsCurrentAudioAttachment);
         Operations = directOperations;
         Sources = new(() =>
         {
@@ -95,7 +95,7 @@ internal sealed partial class PhonePreview : IDisposable
                 ExternalAudioBridge.ResolveSavedMirrorGain(ExternalAudioPreference.AndroidKey(device, app.Package), id));
             return session;
         }, Settings,
-            Store.IsSmartVolumeEnabled, Connections.IsCurrent, token, Operations.AppCapture);
+            Store.IsSmartVolumeEnabled, Connections.IsCurrentAudioAttachment, token, Operations.AppCapture);
         Pc = adbOperations.CreatePcPlayback(silenceLocalProcess);
         Pc.OpenAppPlayback = directOperations.OpenAppPlaybackAsync;
         Pc.OutputsObserved += (device, outputs) => Store.UpdateOutputs(device, outputs);
@@ -576,7 +576,9 @@ internal sealed partial class PhonePreview : IDisposable
                 Connections.SetDisconnected(device, true);
                 appTransport.Close(appProfile.Id);
             }
+            await CleanupManagedPhoneAsync([device], removed: false).ConfigureAwait(false);
             await Store.FlushAsync().ConfigureAwait(false);
+            Notify();
             return;
         }
         if (unpair && device.State != "device")
@@ -795,6 +797,13 @@ internal sealed partial class PhonePreview : IDisposable
             if (!Connections.IsCurrent(device))
                 throw ConnectionError(Connections.Get(device).State, AndroidErrorCode.DisplayPhoneNotConnected);
         }
+        if (app.IsDeviceAudio && Connections.BoundAppForAudio(device) is { } boundApp && appTransport.Session(boundApp) is { } boundSession)
+        {
+            using var closeViewer = CancellationTokenSource.CreateLinkedTokenSource(token);
+            closeViewer.CancelAfter(TimeSpan.FromSeconds(2));
+            try { await boundSession.CloseScreenAsync(closeViewer.Token).ConfigureAwait(false); }
+            catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.CloseSharedScreenBeforeAdb", error); }
+        }
         display = await Displays.OpenAsync(device, app, clampedX, clampedY, Connections.OperationToken(device)).ConfigureAwait(false);
         display.Activate();
 
@@ -857,6 +866,7 @@ internal sealed partial class PhonePreview : IDisposable
 
         internal bool Matches(AndroidDevice targetDevice, string package) =>
             AndroidDeviceIdentity.Matches(device, targetDevice) && app.Package == package;
+        private bool audioRestrictedNotified;
 
         internal async Task StopReceivingAsync()
         {
@@ -970,7 +980,30 @@ internal sealed partial class PhonePreview : IDisposable
                         {
                             var live = await owner.ResolveOperationDeviceAsync(device, AndroidErrorCode.PhoneOffline, owner.token).ConfigureAwait(false);
                             if (!AndroidConnectionManager.IsRequestedAdbDisplayAttachment(device, live)) throw new SrapException("stale_session");
-                            var added = await owner.Sources.AddAsync(live, app, keepPhoneAudio: false, displayOwned: true).ConfigureAwait(false);
+                            AndroidAudioSource? added;
+                            try
+                            {
+                                added = await owner.Sources.AddAsync(live, app, keepPhoneAudio: false, displayOwned: true).ConfigureAwait(false);
+                            }
+                            catch (Exception adbError) when (AndroidError.TryGetCode(adbError, out var code) && code == AndroidErrorCode.AudioCapturePermissionDenied)
+                            {
+                                added = await owner.TryStartCooperativeAppCaptureAsync(live, app, displayOwned: true, owner.token).ConfigureAwait(false);
+                                if (added == null)
+                                {
+                                    bool hasBoundApp = owner.Connections.BoundAppForAudio(live) != null;
+                                    AndroidCompatibilityLog.Record(live, "audio", hasBoundApp ? "cooperative_app_suggested" : "adb_audio_restricted");
+                                    if (!audioRestrictedNotified)
+                                    {
+                                        audioRestrictedNotified = true;
+                                        owner.owner.PostContinuation(() =>
+                                        {
+                                            if (Volatile.Read(ref owner.closed) == 0 && owner.owner is ApplicationHost host)
+                                                host.NotifyAndroidAudioRestricted(hasBoundApp);
+                                        });
+                                    }
+                                    continue;
+                                }
+                            }
                             bool shouldReleaseImmediately;
                             lock (gate)
                             {
@@ -1116,6 +1149,14 @@ internal sealed partial class ApplicationHost
         string message = L10n.T("Phone.InputPermissionDenied");
         if (panelView?.IsVisible == true) panelView.ShowDeviceError(message);
         else if (mainView?.IsVisible == true) mainView.ShowNotice(message);
+    }
+
+    internal void NotifyAndroidAudioRestricted(bool hasBoundApp)
+    {
+        string message = L10n.T(hasBoundApp ? "Phone.CooperativeAppAudioHint" : "Phone.Err.AudioCapturePermissionDenied");
+        if (panelView?.IsVisible == true) panelView.ShowDeviceError(message);
+        else if (mainView?.IsVisible == true) mainView.ShowNotice(message);
+        else PublishOsd(L10n.T("Phone.AudioWindowTitle"), message, success: false);
     }
 
     private PhonePreview? phone;

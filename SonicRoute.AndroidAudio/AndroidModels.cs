@@ -224,7 +224,15 @@ public static class AndroidDeviceIdentity
         return (device.IsWifi ? "endpoint:" : "device:") + serial;
     }
     public static bool Matches(AndroidDevice? left, AndroidDevice? right) => left != null && right != null
-        && (SamePhysicalDevice(left, right) || SameTransport(left, right));
+        && (SamePhysicalDevice(left, right) || SameTransport(left, right) || SameBoundDevice(left, right));
+
+    internal static bool SameBoundDevice(AndroidDevice? left, AndroidDevice? right)
+    {
+        if (left == null || right == null || left.IsApp == right.IsApp) return false;
+        var app = left.IsApp ? left : right;
+        var adb = left.IsApp ? right : left;
+        return app.BoundAdbKey != null && string.Equals(app.BoundAdbKey, StableKey(adb), StringComparison.Ordinal);
+    }
 
     internal static string? StableKey(AndroidDevice? device)
     {
@@ -370,7 +378,8 @@ public enum AndroidErrorCode
     UnsupportedAudioFormat,
     InvalidAudioStream,
     AudioCapturePermissionDenied,
-    AudioCaptureSilenced
+    AudioCaptureSilenced,
+    AudioCaptureUnavailable
 }
 
 public static class AndroidError

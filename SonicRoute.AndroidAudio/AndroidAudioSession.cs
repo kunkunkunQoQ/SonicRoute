@@ -207,9 +207,11 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
                 {
                     uint codecId;
                     try { codecId = await ScrcpyAudioProtocol.ReadCodecIdAsync(stream!, startup.Token).ConfigureAwait(false); }
-                    catch (InvalidDataException error) when (_transport is ScrcpyAdbTransport { CaptureError: { } captureError })
+                    catch (InvalidDataException error) when (_transport is ScrcpyAdbTransport scrcpy)
                     {
-                        throw AndroidError.WithCode(error, captureError);
+                        if (await scrcpy.WaitCaptureErrorAsync(startup.Token).ConfigureAwait(false) is { } captureError)
+                            throw AndroidError.WithCode(error, captureError);
+                        throw;
                     }
                     _receiver = ScrcpyAudioProtocol.CreateReceiver(codecId, streaming.AudioDecoder);
                     _receiveTask = _receiver.ReceivePacketsAsync(stream!, _pcm, () => first.TrySetResult(), runToken);
@@ -553,7 +555,8 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             return;
         }
         if (string.Equals(State.OutputId, endpointId, StringComparison.OrdinalIgnoreCase)) return;
-        if (target is { } output && _player is AndroidPhonePcmPlayer { Failure: null } phone && AndroidDeviceIdentity.Matches(output.Device, phone.Device))
+        if (target is { } output && _player is AndroidPhonePcmPlayer { Failure: null } phone
+            && output.Device.IsApp == phone.Device.IsApp && AndroidDeviceIdentity.Matches(output.Device, phone.Device))
         {
             var token = _run?.Token ?? default;
             using (timing?.Measure("phone_route")) await phone.SwitchTargetAsync(output.Sink, token).ConfigureAwait(false);
@@ -691,8 +694,12 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
     {
         if (AndroidOutputIdentity.TryParseDeviceId(endpointId, out string phone, out string sink))
         {
+            if (source.IsApp && string.Equals(phone, AndroidDeviceIdentity.Key(source), StringComparison.OrdinalIgnoreCase))
+                throw AndroidError.WithCode(new InvalidOperationException("不能将手机 App 捕获的音频再输出回同一部手机，以免产生回环。"), AndroidErrorCode.SelectSourcePhoneOutput);
             if (string.Equals(phone, AndroidDeviceIdentity.Key(source), StringComparison.OrdinalIgnoreCase)
-                && (sink == "speaker" || sink.StartsWith("bt:", StringComparison.OrdinalIgnoreCase)))
+                && (sink == "speaker" || sink.StartsWith("bt:", StringComparison.OrdinalIgnoreCase)
+                    || sink.StartsWith("wired:", StringComparison.OrdinalIgnoreCase)
+                    || sink.StartsWith("usb:", StringComparison.OrdinalIgnoreCase)))
             {
                 var target = _resolvePhone == null ? source : _resolvePhone(phone);
                 if (target is { State: "device" }) return (target, sink);

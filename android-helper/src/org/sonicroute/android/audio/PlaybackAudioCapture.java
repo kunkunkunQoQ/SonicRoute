@@ -47,6 +47,10 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
 
     private Runnable unregisterPolicy;
     private volatile AudioRecord recorder;
+    private AudioManager.AudioRecordingCallback recordingCallback;
+    private volatile boolean runtimeSilencedLogged;
+    private boolean monoFallback;
+    private ByteBuffer monoScratch;
     private final AudioTimestamp timestamp = new AudioTimestamp();
     private long lastTimestampNs = -1;
     private long previousPtsUs;
@@ -121,6 +125,8 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
         lastTimestampNs = -1;
         previousPtsUs = 0;
         nextPtsUs = 0;
+        runtimeSilencedLogged = false;
+        monoFallback = false;
 
         try {
             startRecorder(sourceMode.isPlayback() ? createPlaybackPolicyRecorder() : createDirectRecorder());
@@ -132,6 +138,9 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
             if (!(primaryError instanceof CaptureSilencedException) && canUseSystemSubmix()) {
                 try {
                     startRecorder(createSystemSubmix());
+                    if (monoFallback) {
+                        ServerLog.i("SR_COMPAT audio system_submix_mono");
+                    }
                     ServerLog.i("SR_COMPAT audio system_submix");
                     return;
                 } catch (Exception | LinkageError fallbackError) {
@@ -163,6 +172,34 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
         if (sourceMode.isPlayback() && isCaptureSilenced(record)) {
             throw new CaptureSilencedException();
         }
+        if (sourceMode.isPlayback() && Build.VERSION.SDK_INT >= 29) {
+            registerSilencingCallback(record);
+        }
+    }
+
+    private void registerSilencingCallback(final AudioRecord record) {
+        try {
+            final int sessionId = record.getAudioSessionId();
+            AudioManager.AudioRecordingCallback callback = new AudioManager.AudioRecordingCallback() {
+                @Override
+                public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
+                    if (configs == null || runtimeSilencedLogged || recorder != record) {
+                        return;
+                    }
+                    for (AudioRecordingConfiguration config : configs) {
+                        if (config != null && config.getClientAudioSessionId() == sessionId && config.isClientSilenced()) {
+                            runtimeSilencedLogged = true;
+                            ServerLog.i("SR_COMPAT audio capture_silenced");
+                            return;
+                        }
+                    }
+                }
+            };
+            record.registerAudioRecordingCallback(Runnable::run, callback);
+            recordingCallback = callback;
+        } catch (RuntimeException | LinkageError error) {
+            ServerLog.d("Could not register AudioRecord silencing callback: " + error);
+        }
     }
 
     private boolean canUseSystemSubmix() {
@@ -175,13 +212,51 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
     }
 
     @SuppressWarnings("MissingPermission")
-    private static AudioRecord createSystemSubmix() throws IOException {
+    private AudioRecord createSystemSubmix() throws IOException {
+        IOException stereoFailure = null;
         int minSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, CHANNEL_MASK, ENCODING);
-        if (minSize <= 0) {
-            throw new IOException("Android rejected the PCM format for the system submix");
+        if (minSize > 0) {
+            try {
+                AudioRecord stereo = new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.REMOTE_SUBMIX)
+                        .setAudioFormat(createPcmFormat()).setBufferSizeInBytes(Math.max(minSize * 2, 4096)).build();
+                if (stereo.getState() == AudioRecord.STATE_INITIALIZED) {
+                    monoFallback = false;
+                    return stereo;
+                }
+                AndroidWorkarounds.releaseAudioRecord(stereo);
+                stereoFailure = new IOException("Stereo system submix AudioRecord was not initialized");
+            } catch (RuntimeException | LinkageError error) {
+                stereoFailure = new IOException("Stereo system submix failed: " + error, error);
+            }
+        } else {
+            stereoFailure = new IOException("Android rejected stereo PCM format for the system submix");
         }
-        return new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.REMOTE_SUBMIX)
-                .setAudioFormat(createPcmFormat()).setBufferSizeInBytes(Math.max(minSize * 2, 4096)).build();
+
+        int monoMinSize = AudioRecord.getMinBufferSize(SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, ENCODING);
+        if (monoMinSize <= 0) {
+            throw stereoFailure;
+        }
+        try {
+            AudioFormat monoFormat = new AudioFormat.Builder()
+                    .setEncoding(ENCODING)
+                    .setSampleRate(SAMPLE_RATE)
+                    .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+                    .build();
+            AudioRecord mono = new AudioRecord.Builder().setAudioSource(MediaRecorder.AudioSource.REMOTE_SUBMIX)
+                    .setAudioFormat(monoFormat).setBufferSizeInBytes(Math.max(monoMinSize * 2, 2048)).build();
+            if (mono.getState() == AudioRecord.STATE_INITIALIZED) {
+                monoFallback = true;
+                return mono;
+            }
+            AndroidWorkarounds.releaseAudioRecord(mono);
+            IOException monoFailure = new IOException("Mono system submix AudioRecord was not initialized");
+            monoFailure.addSuppressed(stereoFailure);
+            throw monoFailure;
+        } catch (RuntimeException | LinkageError error) {
+            IOException monoFailure = new IOException("Mono system submix failed: " + error, error);
+            monoFailure.addSuppressed(stereoFailure);
+            throw monoFailure;
+        }
     }
 
     private static boolean isCaptureSilenced(AudioRecord record) {
@@ -196,9 +271,18 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
 
     @Override
     public synchronized void stop() {
+        monoFallback = false;
         if (recorder != null) {
             AudioRecord record = recorder;
+            AudioManager.AudioRecordingCallback callback = recordingCallback;
+            recordingCallback = null;
             recorder = null;
+            if (callback != null && Build.VERSION.SDK_INT >= 29) {
+                try {
+                    record.unregisterAudioRecordingCallback(callback);
+                } catch (RuntimeException | LinkageError ignored) {
+                }
+            }
             AndroidWorkarounds.releaseAudioRecord(record);
         }
         if (unregisterPolicy != null) {
@@ -218,12 +302,46 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
         if (maxBytes <= 0) {
             return 0;
         }
-        int readBytes = rec.read(outDirectBuffer, maxBytes);
-        if (readBytes <= 0) {
-            if (readBytes < 0 && recorder == rec) {
-                throw new IOException("AudioRecord.read failed with status " + readBytes);
+        int readBytes;
+        if (monoFallback) {
+            int monoRequest = (maxBytes >> 1) & ~1;
+            if (monoRequest <= 0) {
+                return 0;
             }
-            return readBytes;
+            if (monoScratch == null || monoScratch.capacity() < monoRequest) {
+                monoScratch = ByteBuffer.allocateDirect(Math.max(monoRequest, MAX_READ_SIZE / 2));
+            }
+            monoScratch.clear();
+            int monoRead = rec.read(monoScratch, monoRequest);
+            if (monoRead <= 0) {
+                if (monoRead < 0 && recorder == rec) {
+                    throw new IOException("AudioRecord.read failed with status " + monoRead);
+                }
+                return monoRead;
+            }
+            int alignedMono = monoRead & ~1;
+            int outOffset = outDirectBuffer.position();
+            for (int i = 0; i < alignedMono; i += 2) {
+                byte lo = monoScratch.get(i);
+                byte hi = monoScratch.get(i + 1);
+                int dst = outOffset + (i << 1);
+                outDirectBuffer.put(dst, lo);
+                outDirectBuffer.put(dst + 1, hi);
+                outDirectBuffer.put(dst + 2, lo);
+                outDirectBuffer.put(dst + 3, hi);
+            }
+            readBytes = alignedMono << 1;
+            if (readBytes <= 0) {
+                return 0;
+            }
+        } else {
+            readBytes = rec.read(outDirectBuffer, maxBytes);
+            if (readBytes <= 0) {
+                if (readBytes < 0 && recorder == rec) {
+                    throw new IOException("AudioRecord.read failed with status " + readBytes);
+                }
+                return readBytes;
+            }
         }
 
         long ptsUs;

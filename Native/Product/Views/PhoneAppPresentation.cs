@@ -5,10 +5,16 @@ namespace SonicRoute.Native.Product.Views;
 
 internal static class PhoneAppPresentation
 {
-    internal static string ConnectionLabel(AndroidPhoneProfile profile, AndroidDevice? online)
+    internal static string ConnectionLabel(AndroidPhoneProfile profile, AndroidDevice? online, bool cooperativeAppOnline = false)
     {
         if (online?.IsApp == true) return L10n.T("Phone.SrapConnected");
-        if (online != null) return $"ADB · {(online.IsWifi ? "Wi-Fi" : "USB")} · {L10n.T("Phone.ConnectedStatus")}";
+        if (online != null)
+        {
+            string channel = online.IsWifi ? "Wi-Fi" : "USB";
+            return cooperativeAppOnline
+                ? $"ADB · {channel} + App · {L10n.T("Phone.ConnectedStatus")}"
+                : $"ADB · {channel} · {L10n.T("Phone.ConnectedStatus")}";
+        }
         if (profile.LastDevice?.IsApp != true) return L10n.T("Phone.Disconnected");
         return profile.AppTrustRevoked ? L10n.T("Phone.Srap.not_paired") : "SonicRoute App · " + L10n.T("Phone.Disconnected");
     }

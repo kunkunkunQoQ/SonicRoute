@@ -136,7 +136,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 var profile = phone?.Store.Profiles.FirstOrDefault(p => AndroidDeviceIdentity.StableKey(p.LastDevice) == choice.DeviceKey);
                 if (profile == null || phone == null || !UsesAdbAppList(phone, profile)) continue;
                 var live = sources.FirstOrDefault(source => source.App.Package == app.Package &&
-                    AndroidDeviceIdentity.MatchesSavedDevice(profile.LastDevice, source.Device));
+                    AndroidDeviceIdentity.Matches(profile.LastDevice, source.Device));
                 string name = phone.Store.GetProfileDisplayName(profile);
                 result.Add(AndroidCard(live?.App ?? app, name, choice.Key, live));
                 if (live != null) added.Add(live.Id);

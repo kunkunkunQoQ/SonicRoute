@@ -39,6 +39,43 @@ internal sealed partial class PhoneDevicePageView
                     return Task.CompletedTask;
                 }, preferApp == null ? "Phone.SrapUnpairedLocally" : null);
             }
+            if (_activeDevice is { IsApp: false } activeAdb && phone.Connections.BoundAppForAudio(activeAdb) is { } boundApp)
+            {
+                var grant = phone.Operations.AppCapture(boundApp);
+                if (grant is { LocalSourceKey: { } grantedPackage })
+                {
+                    bool playing = HasPhoneAudio(boundApp, grantedPackage);
+                    items.Add(new UiMenuItem
+                    {
+                        Text = L10n.T(playing ? "Phone.SrapCaptureStop" : "Phone.CooperativeAppAudio"),
+                        Icon = playing ? UiIcon.Pause : UiIcon.Headphones,
+                        Click = () =>
+                        {
+                            if (!Selected()) return;
+                            if (playing)
+                                RunBusy(ct => phone.Sources.RemoveApplicationAsync(boundApp, grantedPackage).WaitAsync(ct));
+                            else
+                            {
+                                var targetApp = grant.IsDeviceMedia ? AndroidApp.DeviceAudio : new AndroidApp(grantedPackage, grantedPackage, 0, "");
+                                RunBusy(ct => phone.Sources.AddAsync(boundApp, targetApp, keepPhoneAudio: true).WaitAsync(ct));
+                            }
+                        }
+                    });
+                }
+                else if (phone.CanRequestCooperativeAppAudio(activeAdb))
+                {
+                    items.Add(new UiMenuItem
+                    {
+                        Text = L10n.T("Phone.CooperativeAppAudio"),
+                        Icon = UiIcon.Headphones,
+                        Click = () =>
+                        {
+                            if (!Selected()) return;
+                            RequestCooperativeAudio(activeAdb, boundApp);
+                        }
+                    });
+                }
+            }
             items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasPreferAdb"), Checked = !profile.PreferAppTransport, Click = () => Select(false) });
             items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasPreferApp"), Checked = profile.PreferAppTransport,
                 Enabled = !profile.AppTrustRevoked, Click = () => Select(true) });
@@ -317,14 +354,31 @@ internal sealed partial class PhoneDevicePageView
         });
     }
 
+    private void RequestCooperativeAudio(AndroidDevice adbDevice, AndroidDevice boundApp)
+    {
+        bool busy = false;
+        RunBusy(async ct =>
+        {
+            try { await _actions.Host.Phone.RequestCooperativeAppAudioAsync(adbDevice, ct).ConfigureAwait(false); }
+            catch (SrapException error) when (error.Code == "busy") { busy = true; }
+        }, completedText: () =>
+        {
+            _requestedSharing = (boundApp, false);
+            return L10n.T(busy ? "Phone.SharingBusy" : "Phone.CooperativeAppAudioRequested");
+        });
+    }
+
     private void RefreshSharingStatus(AndroidDevice? device)
     {
         if (_requestedSharing is not { } request) return;
         var operations = _actions.Host.Phone.Operations;
-        if (ReferenceEquals(request.Device, device) && !(request.Screen ? operations.CanViewSharedScreen(request.Device) :
+        if ((ReferenceEquals(request.Device, device) || AndroidDeviceIdentity.Matches(request.Device, device))
+            && !(request.Screen ? operations.CanViewSharedScreen(request.Device) :
             operations.AppCapture(request.Device)?.LocalSourceKey != null)) return;
         _requestedSharing = null;
-        if (_statusMessage == L10n.T("Phone.WaitPhoneSharing") || _statusMessage == L10n.T("Phone.SharingBusy")) _statusMessage = null;
+        if (_statusMessage == L10n.T("Phone.WaitPhoneSharing")
+            || _statusMessage == L10n.T("Phone.SharingBusy")
+            || _statusMessage == L10n.T("Phone.CooperativeAppAudioRequested")) _statusMessage = null;
     }
 
     private void TestAppRoute(AndroidDevice device, AndroidOutputSink target, IReadOnlyList<AndroidOutputSink> outputs)

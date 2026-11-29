@@ -124,6 +124,20 @@ public sealed class AndroidVirtualDisplayManager : IAsyncDisposable
         return false;
     }
 
+    internal bool HasOpenDisplay(AndroidDevice device, string? package = null)
+    {
+        lock (_gate)
+        {
+            foreach (var entry in _entries.Values)
+            {
+                if (entry.Lifetime.IsCancellationRequested) continue;
+                if (!AndroidDeviceIdentity.Matches(entry.Device, device)) continue;
+                if (package == null || entry.App.Package == package) return true;
+            }
+        }
+        return false;
+    }
+
     public Task CloseDeviceAsync(string serial) => CloseDevicesAsync(device => device.Serial == serial);
     public Task CloseDeviceAsync(AndroidDevice device) => CloseDevicesAsync(candidate => AndroidDeviceIdentity.Matches(candidate, device));
     private Task CloseDevicesAsync(Func<AndroidDevice, bool> matches) => CloseEntriesAsync(entry => matches(entry.Device));

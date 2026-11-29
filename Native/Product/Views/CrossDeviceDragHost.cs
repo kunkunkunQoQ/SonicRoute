@@ -44,7 +44,26 @@ internal static class CrossDeviceDragHost
             else if (shared is { } keepPhoneAudio)
             {
                 if (!device.IsApp) app = await host.Phone.ResolveAdbAppAsync(device, app).ConfigureAwait(false);
-                await host.Phone.Sources.AddAsync(device, app, keepPhoneAudio).ConfigureAwait(false);
+                try
+                {
+                    await host.Phone.Sources.AddAsync(device, app, keepPhoneAudio).ConfigureAwait(false);
+                }
+                catch (Exception adbError) when (!device.IsApp
+                    && AndroidError.TryGetCode(adbError, out var code) && code == AndroidErrorCode.AudioCapturePermissionDenied)
+                {
+                    if (await host.Phone.TryStartCooperativeAppCaptureAsync(device, app, displayOwned: false, host.Phone.Lifetime).ConfigureAwait(false) != null)
+                        return;
+                    if (host.Phone.CanRequestCooperativeAppAudio(device))
+                    {
+                        bool busy = false;
+                        try { await host.Phone.RequestCooperativeAppAudioAsync(device, host.Phone.Lifetime).ConfigureAwait(false); }
+                        catch (SrapException srap) when (srap.Code == "busy") { busy = true; }
+                        string notice = L10n.T(busy ? "Phone.SharingBusy" : "Phone.CooperativeAppAudioRequested");
+                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: true));
+                        return;
+                    }
+                    throw;
+                }
             }
             else if (!device.IsApp)
                 await host.Phone.OpenDisplayAsync(device, app, x, y).ConfigureAwait(false);
