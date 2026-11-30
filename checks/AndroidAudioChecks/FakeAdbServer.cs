@@ -319,6 +319,19 @@ internal sealed class FakeAdbServer : IAsyncDisposable
     private async Task HandleShellV2Async(NetworkStream stream, string cmd, CancellationToken token)
     {
         await stream.WriteAsync("OKAY"u8.ToArray(), token).ConfigureAwait(false);
+        if (cmd == "[ \"$(am get-current-user)\" = 0 ] && cmd media_session volume --stream 3 --get")
+        {
+            await SendV2PacketAsync(stream, 1, "[V] will control stream=3 (STREAM_MUSIC)\n[V] volume is 6 in range [0..15]\n"u8.ToArray(), token).ConfigureAwait(false);
+            await SendV2PacketAsync(stream, 3, [0], token).ConfigureAwait(false);
+            return;
+        }
+        if (cmd == "am get-current-user" || AliasListener != null && cmd == "pm list packages -U --user current")
+        {
+            byte[] result = cmd == "am get-current-user" ? "0\n"u8.ToArray() : "package:org.sonicroute.app uid:10128\n"u8.ToArray();
+            await SendV2PacketAsync(stream, 1, result, token).ConfigureAwait(false);
+            await SendV2PacketAsync(stream, 3, [0], token).ConfigureAwait(false);
+            return;
+        }
         if (cmd == "getprop ro.serialno")
         {
             await SendV2PacketAsync(stream, 1, "HW-FAKE-01\n"u8.ToArray(), token).ConfigureAwait(false);

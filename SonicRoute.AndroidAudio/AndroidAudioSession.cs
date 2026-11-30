@@ -165,6 +165,10 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             {
                 Log($"Start {app.Package}, UID {app.Uid}, phone audio {keepPhoneAudio}, codec {streaming.AudioCodec}, latency {streaming.AudioLatencyMode}");
                 _transport = _transportFactory();
+                if (_transport is ScrcpyAdbTransport capture)
+                    capture.CaptureSilencingChanged += silenced => Update(s =>
+                        generation == Volatile.Read(ref _generation) && s.State is (CaptureState.Starting or CaptureState.Receiving)
+                            ? s with { ErrorCode = silenced ? AndroidErrorCode.AudioCaptureSilenced : null } : s);
             }
             lock (_stateGate)
             {

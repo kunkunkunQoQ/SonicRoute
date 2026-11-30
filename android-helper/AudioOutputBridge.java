@@ -471,7 +471,7 @@ public final class AudioOutputBridge {
         try {
             Looper.prepareMainLooper();
             AndroidWorkarounds.apply();
-            Context context = ShellContext.get();
+            Context context = ShellContext.forForegroundUser();
             AndroidWorkarounds.ensureMediaFrameworkInitialized();
 
             final AudioManager audioManager = getAudioManager(context);
@@ -501,6 +501,7 @@ public final class AudioOutputBridge {
             callbackThread.setDaemon(true);
             callbackThread.start();
             final Handler callbackHandler = new Handler(callbackThread.getLooper());
+            ForegroundUser.watch(context, callbackHandler);
 
             try (LocalServerSocket serverSocket = new LocalServerSocket(socketName)) {
                 JSONArray initialOutputs = collectOutputs(audioManager);

@@ -60,10 +60,13 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
     private IReadOnlyList<AndroidApp>? _visiblePinned;
     private string _searchText = "";
     private string? _visibleQuery;
-    private bool AdbLibrary => !_airPlaySelected &&
-        (_activeDevice ?? _host.Phone.Store.Profile.LastDevice) is { IsApp: false };
+    private bool HasPhoneLibrary => !_airPlaySelected &&
+        _host.Phone.Store.Profile.LastDevice != null;
     private string? _activeProfileId;
     private AndroidDevice? _activeDevice;
+    private AndroidDevice? _catalogDevice;
+    private AppCapturePermission? _capturePermission;
+    private bool _dualConnected;
     private QuickPanelWindow? _panel;
     private AndroidDevice? _pressDevice;
     private AndroidApp? _pressApp;
@@ -73,6 +76,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
     private string? _selectedPackage;
     private string? _pressAirPlayId;
     private int _seekKey;
+    private AndroidDevice? _mediaDevice;
     private IPhoneMediaSession? _mediaClient;
     private AndroidMediaState? _mediaState;
     private AndroidConnectionQuality? _connectionQuality;
@@ -194,12 +198,17 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         if (_activeProfileId != profile.Id)
         {
             _activeProfileId = profile.Id;
+            _selectedPackage = null;
             CancelConnectionRefresh();
             ClearVisibleApps();
             _dropStatusMessage = null;
         }
         _appIcons.SetProfile(profile.Id);
-        var online = profile.LastDevice is { } last ? phone.Connections.Get(last).Device : null;
+        var channels = phone.Connections.Get(profile.LastDevice);
+        var online = channels.Adb ?? channels.App;
+        _catalogDevice = phone.Connections.ForCurrentChannels(channels, PhoneFeature.Catalog);
+        _capturePermission = channels.App == null ? null : phone.Operations.AppCapture(channels.App);
+        _dualConnected = channels.Adb != null && channels.App != null;
         if (IsVisible && _airPlaySelected) _airPlay.Attach();
         else _airPlay.Detach();
         if (_airPlaySelected)
@@ -212,8 +221,8 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             _refreshError = null;
             if (!AndroidDeviceIdentity.SameTransport(online, _activeDevice))
             {
+                _appIcons.Clear();
                 ++_commandVersion;
-                _selectedPackage = null;
                 _dropStatusMessage = null;
                 CancelAppDrag();
                 CancelKeyboardSeek();
@@ -222,14 +231,8 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             _connectionQuality = null;
             RestartMediaWatch(online);
         }
-        else if (online != null && phone.Operations.CanWatchMedia(online) && _mediaCts == null && IsVisible)
-        {
+        else if (!Equals(_mediaDevice, phone.Connections.ForCurrentChannels(channels, PhoneFeature.Media)) && IsVisible)
             RestartMediaWatch(online);
-        }
-        else if (online is { IsApp: true } && _mediaCts != null && !phone.Operations.CanWatchMedia(online))
-        {
-            StopMediaWatch();
-        }
 
         RebuildDropZones(WidthDip, HeightDip);
         UpdateSeekAnimationTimer();
@@ -492,12 +495,14 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
     private void RestartMediaWatch(AndroidDevice? device)
     {
         StopMediaWatch();
+        device = _host.Phone.Connections.ForFeature(device, PhoneFeature.Media);
         if (device == null || !_host.Phone.Operations.CanWatchMedia(device) || !IsVisible || _airPlaySelected) return;
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_host.Phone.Lifetime, _host.Phone.Connections.OperationToken(device));
         _mediaCts = cts;
         var client = _host.Phone.Operations.OpenMediaSession(device);
         _mediaClient = client;
+        _mediaDevice = device;
 
         client.ConnectionQualityChanged += quality =>
         {
@@ -555,6 +560,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             cts.Dispose();
         }
         _mediaClient = null;
+        _mediaDevice = null;
         _mediaState = null;
         _connectionQuality = null;
     }
@@ -631,7 +637,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         float footerY = heightDip - padY - footerH;
         var (titleHeight, subtitleHeight) = MeasureMediaText(contentW);
         float extraHeight = titleHeight + subtitleHeight - MediaTitleHeight - MediaSubtitleHeight;
-        float listY = padY + MediaCardHeight + extraHeight + 6f + (AdbLibrary ? 34f : 0f);
+        float listY = padY + MediaCardHeight + extraHeight + 6f + (HasPhoneLibrary ? 34f : 0f);
         return new UiRect(padX, listY, contentW, MathF.Max(30f, footerY - 6f - listY));
     }
 
@@ -649,7 +655,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
 
         var phone = _host.Phone;
         var profile = phone.Store.Profile;
-        var online = profile.LastDevice is { } last ? phone.Connections.Get(last).Device : null;
+        var online = phone.Connections.ForFeature(profile.LastDevice, PhoneFeature.Playback);
         if (online == null) return;
 
         string phoneKey = AndroidDeviceIdentity.Key(online);
@@ -747,7 +753,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         g.DrawRoundedRect(artRect, 8f, _theme.Border, 1f);
 
         var mediaApp = _mediaState?.Package is { Length: > 0 } activePackage && online != null
-            ? new AndroidApp(activePackage, activePackage, 0, "") : null;
+            ? phone.ResolveKnownAppMetadata(online, activePackage) : null;
         if (mediaApp != null) mediaApp = _appIcons.Resolve(online, mediaApp);
 
         bool hasArtwork = TryGetArtwork(_mediaState?.ArtworkPng, out var artBgra, out int aw, out int ah, out int aver);
@@ -835,7 +841,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                 durationMs > 0 ? Math.Round(posMs / 1000, 1) : null, durationMs / 1000d, 0.1, 1,
                 string.Concat(_activeDevice?.Serial, "\0", _mediaState?.Package, "\0", _mediaState?.Title), SetAccessibleSeek);
 
-        if (AdbLibrary)
+        if (HasPhoneLibrary)
         {
             var searchRect = new UiRect(padX, mediaCard.Bottom + 6f, contentW, 28f);
             UiPrimitives.DrawTextBox(g, _theme, _hit, "companion.search", searchRect, _searchText,
@@ -860,7 +866,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         }
 
         var apps = GetVisibleApps();
-        var grant = online?.IsApp == true ? phone.Operations.AppCapture(online) : null;
+        var grant = _capturePermission;
         const float itemH = 50f;
         const float itemGap = 4f;
         _scroll.ViewportHeight = listRect.Height;
@@ -869,7 +875,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
 
         if (apps.Length == 0)
         {
-            if (AdbLibrary)
+            if (HasPhoneLibrary)
             {
                 g.DrawText(L10n.T("Phone.NoDisplayedApps"), new UiRect(listRect.X, listRect.CenterY - 26f, listRect.Width, 20f),
                     _theme.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
@@ -892,7 +898,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                 float iy = listRect.Y + 2f + i * (itemH + itemGap) - _scroll.Offset;
                 if (iy + itemH < listRect.Y || iy > listRect.Bottom) continue;
 
-                var app = _appIcons.Resolve(online, apps[i]);
+                var app = _appIcons.Resolve(_catalogDevice, apps[i]);
                 var rowRect = new UiRect(listRect.X + 4f, iy + 2f, MathF.Max(1f, itemW - 6f), itemH);
                 string rowId = $"companion.app:{app.Package}";
                 bool isPlayingApp = IsAppCurrentlyPlaying(app);
@@ -1003,9 +1009,10 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             ? L10n.T("Phone.DeviceSelector") : phone.Store.GetProfileDisplayName(profile);
         string status = _airPlaySelected ? AirPlayReceiverViewControl.GetStageLabel(_host.AirPlay.Status)
             : L10n.T(_connectionRefresh != null ? "Phone.StatusLoading" : online == null ? "Phone.Disconnected" : "Phone.ConnectedStatus");
-        string connection = _airPlaySelected ? status : PhoneAppPresentation.ConnectionLabel(profile, online);
+        bool cooperative = !_airPlaySelected && _dualConnected;
+        string connection = _airPlaySelected ? status : PhoneAppPresentation.ConnectionLabel(profile, online, cooperative, phone.PendingConnection(profile));
         string accessibleName = name + " · " + connection;
-        if (!_airPlaySelected && _connectionRefresh == null && online?.IsApp == true) status = "App · " + status;
+        if (!_airPlaySelected) status = connection;
         _hit.Add("companion.device", card, UiCursorKind.Hand, _refreshError ?? _dropStatusMessage ?? accessibleName);
         _hit.Describe("companion.device", accessibleName, UiAccessibleRole.ComboBox);
         g.FillRoundedRect(card, 8f, _theme.SurfaceBgAlpha);
@@ -1191,6 +1198,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         if (hit.Value.Id.StartsWith(AppPrefix, StringComparison.Ordinal))
         {
             _selectedPackage = hit.Value.Id[AppPrefix.Length..];
+            if (device != null && app == null) RequestPackageConsent(device, _selectedPackage);
             Invalidate();
             return;
         }
@@ -1214,10 +1222,10 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                     _ = RunCompanionCommand(() => client.SendAsync(command, media.Token));
                 }
                 break;
-            case "companion.search" when AdbLibrary:
+            case "companion.search" when HasPhoneLibrary:
                 StartInlineEdit("companion.search", item.Bounds, _searchText, t => { _searchText = t; Invalidate(); }, (t, _) => { _searchText = t; Invalidate(); });
                 break;
-            case "companion.manage" when AdbLibrary:
+            case "companion.manage" when HasPhoneLibrary:
                 OpenPhoneManagementDeepLink();
                 break;
             case "companion.refresh":
@@ -1234,6 +1242,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                     _selectedPackage = item.Id[AppPrefix.Length..];
                     var selected = GetRoutableApp(device, _selectedPackage);
                     if (selected != null) _ = CrossDeviceDragHost.FinishAndroidDropAsync(_host, device, selected, true, 0, 0);
+                    else RequestPackageConsent(device, _selectedPackage);
                     Invalidate();
                 }
                 break;
@@ -1365,11 +1374,13 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             refresh.Token.ThrowIfCancellationRequested();
             var current = phone.Store.Profile;
             if (current.Id != selected.Id || current.QuickPanelApps.Count == 0 || current.LastDevice == null ||
-                phone.Connections.Get(current.LastDevice).Device is not { IsApp: false } device || !phone.IsSelectedAdbAttachment(device)) return;
+                phone.Connections.ForFeature(current.LastDevice, PhoneFeature.Catalog) is not { } device) return;
             using var read = CancellationTokenSource.CreateLinkedTokenSource(refresh.Token, phone.Connections.OperationToken(device));
             var apps = await phone.Operations.AppsAsync(device, read.Token, current.QuickPanelApps.Select(a => a.Package).ToArray()).ConfigureAwait(false);
             read.Token.ThrowIfCancellationRequested();
-            if (phone.Store.Profile.Id == current.Id && phone.IsSelectedAdbAttachment(device)) phone.Store.UpdateMetadata(device, apps);
+            if (phone.Store.Profile.Id == current.Id && phone.Connections.IsCurrent(device) &&
+                Equals(phone.Connections.ForFeature(current.LastDevice, PhoneFeature.Catalog), device))
+                phone.Store.UpdateMetadata(device, apps);
         }
         catch (OperationCanceledException) { }
         catch (Exception ex)
@@ -1441,10 +1452,24 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
     private AndroidApp? GetRoutableApp(AndroidDevice device, string package)
     {
         var phone = _host.Phone;
-        if (device.IsApp ? !phone.Connections.IsCurrent(device) || phone.Operations.AppCapture(device)?.LocalSourceKey != package
-            : !phone.IsSelectedAdbAttachment(device)) return null;
+        if (!phone.Connections.IsCurrent(device) || phone.Connections.ForFeature(device, PhoneFeature.Capture, package) == null) return null;
         var app = GetVisibleApps().FirstOrDefault(a => a.Package == package);
-        return app == null ? null : _appIcons.Resolve(device, app);
+        return app == null ? null : _appIcons.Resolve(_catalogDevice, app);
+    }
+
+    private void RequestPackageConsent(AndroidDevice device, string package)
+    {
+        var phone = _host.Phone;
+        if (!phone.Connections.IsCurrent(device) || phone.Connections.ForFeature(device, PhoneFeature.Capture, package) != null) return;
+        var app = phone.Connections.ForFeature(device, PhoneFeature.SharingRequest);
+        if (app == null)
+        {
+            _dropStatusMessage = L10n.T("Phone.SrapCaptureGrant");
+            return;
+        }
+        // Older peers open the local source picker. The grant is checked again on the next capture action.
+        _ = RunCompanionCommand(() => phone.RequestPhoneSharingAsync(app, screen: false, phone.Lifetime),
+            () => _dropStatusMessage = L10n.T("Phone.WaitPhoneSharing"));
     }
 
     private AndroidApp[] GetVisibleApps()
@@ -1452,30 +1477,31 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         var phone = _host.Phone;
         var profile = phone.Store.Profile;
         var device = _activeDevice;
-        bool adb = AdbLibrary;
-        if (device == null && !adb) return [];
+        bool adb = HasPhoneLibrary;
+        if (profile.LastDevice == null) return [];
         var pinned = adb ? profile.QuickPanelApps : null;
         string? query = adb ? _searchText.Trim() : null;
         var sources = phone.Sources.Sources;
-        var grant = device is { IsApp: true } ? phone.Operations.AppCapture(device)?.LocalSourceKey : null;
+        var grantPermission = _capturePermission;
+        var grant = grantPermission?.LocalSourceKey;
         if (ReferenceEquals(_visibleDevice, device) && ReferenceEquals(_visibleSources, sources)
             && ReferenceEquals(_visibleMedia, _mediaState) && _visibleGrant == grant &&
             ReferenceEquals(_visiblePinned, pinned) && _visibleQuery == query) return _visibleApps;
 
         var apps = new Dictionary<string, AndroidApp>(StringComparer.Ordinal);
-        if (adb || grant == AndroidApp.DeviceAudioPackage)
+        if (profile.LastDevice is { IsApp: false } || grant == AndroidApp.DeviceAudioPackage)
             apps.Add(AndroidApp.DeviceAudioPackage, AndroidApp.DeviceAudio);
         if (pinned != null)
             foreach (var app in pinned) apps[app.Package] = app;
         foreach (var source in sources)
             if (device != null && AndroidDeviceIdentity.Matches(source.Device, device) && source.Session.State.State != CaptureState.Failed)
                 apps[source.App.Package] = source.App;
-        void AddPackage(string? package)
+        void AddPackage(string? package, string? hintLabel = null)
         {
             if (string.IsNullOrEmpty(package) || apps.ContainsKey(package)) return;
-            apps.Add(package, new AndroidApp(package, package, 0, ""));
+            apps.Add(package, phone.ResolveKnownAppMetadata(device, package, hintLabel));
         }
-        AddPackage(grant);
+        AddPackage(grant, grantPermission?.Label);
         if (_mediaState is { } media)
         {
             if (media.Playing) AddPackage(media.Package);

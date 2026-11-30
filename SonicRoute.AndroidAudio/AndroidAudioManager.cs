@@ -3,8 +3,9 @@ namespace SonicRoute.AndroidAudio;
 /// <summary>One independent UID transport, decoder, PCM queue and renderer per application.</summary>
 public sealed class AndroidAudioSource
 {
+    private AndroidApp _app;
     public AndroidDevice Device { get; }
-    public AndroidApp App { get; }
+    public AndroidApp App => Volatile.Read(ref _app);
     public string Id { get; }
     public AndroidAudioSession Session { get; }
     public bool KeepPhoneAudio { get; }
@@ -19,11 +20,33 @@ public sealed class AndroidAudioSource
     internal bool Resuming;
     internal bool SuppressRetention;
     internal Action<AndroidAudioState>? Handler;
-    internal AndroidAudioSource(AndroidDevice device, AndroidApp app, AndroidAudioSession session, bool keepPhoneAudio, CancellationToken lifetime = default)
+    internal AndroidAudioSource(AndroidDevice device, AndroidApp app, AndroidAudioSession session, bool keepPhoneAudio, CancellationToken lifetime = default,
+        CancellationToken attachment = default)
     {
-        Device = device; App = app; Session = session; KeepPhoneAudio = keepPhoneAudio;
+        Device = device; _app = app; Session = session; KeepPhoneAudio = keepPhoneAudio;
         Id = $"android:{device.Serial}:{app.Package}:{app.Uid}";
-        Lifetime = lifetime.CanBeCanceled ? CancellationTokenSource.CreateLinkedTokenSource(lifetime) : new();
+        Lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime, attachment);
+    }
+
+    internal bool UpdateMetadata(AndroidApp resolved)
+    {
+        var current = Volatile.Read(ref _app);
+        if (current.IsDeviceAudio || !string.Equals(current.Package, resolved.Package, StringComparison.Ordinal))
+            return false;
+        string? candidateName = resolved.Name?.Trim();
+        string name = !string.IsNullOrWhiteSpace(candidateName)
+            && !string.Equals(candidateName, resolved.Package, StringComparison.Ordinal)
+            ? candidateName
+            : current.Name;
+        byte[]? icon = resolved.IconPng is { Length: > 0 } ? resolved.IconPng : current.IconPng;
+        string category = !string.IsNullOrWhiteSpace(resolved.Category) ? resolved.Category : current.Category;
+        int platformCategory = resolved.PlatformCategory >= 0 ? resolved.PlatformCategory : current.PlatformCategory;
+        bool sameIcon = ReferenceEquals(icon, current.IconPng)
+            || icon != null && current.IconPng != null && icon.AsSpan().SequenceEqual(current.IconPng);
+        if (name == current.Name && sameIcon && category == current.Category && platformCategory == current.PlatformCategory)
+            return false;
+        Volatile.Write(ref _app, current with { Name = name, IconPng = icon, Category = category, PlatformCategory = platformCategory });
+        return true;
     }
 }
 
@@ -57,6 +80,7 @@ public sealed class AndroidAudioManager : IAsyncDisposable
     private readonly Func<AndroidDevice, bool>? _mayCapture;
     private readonly Func<AndroidDevice, AppCapturePermission?>? _appCapture;
     private readonly CancellationToken _lifetime;
+    private readonly Func<AndroidDevice, CancellationToken>? _attachmentToken;
     private bool _disposed, _shuttingDown;
     internal void BeginShutdown() { lock (_gate) _shuttingDown = true; }
     public event Action? Changed;
@@ -76,8 +100,16 @@ public sealed class AndroidAudioManager : IAsyncDisposable
 
     internal AndroidAudioManager(Func<AndroidAudioSession> factory, AndroidAudioSettingsStore? settings,
         Func<AndroidDevice, string, bool>? smartVolume, Func<AndroidDevice, bool>? mayCapture, CancellationToken lifetime = default,
-        Func<AndroidDevice, AppCapturePermission?>? appCapture = null)
-    { _factory = factory; _settings = settings; _smartVolume = smartVolume; _mayCapture = mayCapture; _lifetime = lifetime; _appCapture = appCapture; }
+        Func<AndroidDevice, AppCapturePermission?>? appCapture = null, Func<AndroidDevice, CancellationToken>? attachmentToken = null)
+    {
+        _factory = factory;
+        _settings = settings;
+        _smartVolume = smartVolume;
+        _mayCapture = mayCapture;
+        _lifetime = lifetime;
+        _appCapture = appCapture;
+        _attachmentToken = attachmentToken;
+    }
 
     public Task<AndroidAudioSource> AddAsync(AndroidDevice device, AndroidApp app, bool keepPhoneAudio = true, string? outputId = null, bool displayOwned = false) =>
         AddCore(device, app, keepPhoneAudio, outputId, displayOwned, null);
@@ -176,7 +208,7 @@ public sealed class AndroidAudioManager : IAsyncDisposable
         string? outputId, object? displayOwner, AndroidAudioState? previous, int index)
     {
         var saved = _settings?.Get(device, app.Package) ?? new AndroidAppAudioSettings();
-        var source = new AndroidAudioSource(device, app, _factory(), keepPhoneAudio, _lifetime)
+        var source = new AndroidAudioSource(device, app, _factory(), keepPhoneAudio, _lifetime, _attachmentToken?.Invoke(device) ?? default)
         { DisplayOwner = displayOwner,
           InitialOutputId = previous != null ? outputId : outputId ?? saved.OutputId };
         string? key = _mayCapture == null ? null : ExternalAudioPreference.AndroidKey(device, app.Package);
@@ -249,6 +281,33 @@ public sealed class AndroidAudioManager : IAsyncDisposable
         lock (_gate) snapshot = _sources.ToArray();
         foreach (var source in snapshot)
             source.Session.SetSmartVolume(resolve(source.Device, source.App.Package));
+    }
+
+    internal bool UpdateAppMetadata(AndroidDevice device, AndroidApp resolved, Func<bool>? isCurrent = null)
+    {
+        if (resolved.IsDeviceAudio || string.IsNullOrWhiteSpace(resolved.Package)) return false;
+        bool changed = false;
+        lock (_gate)
+        {
+            if (isCurrent?.Invoke() == false) return false;
+            foreach (var source in _sources)
+            {
+                if (!AndroidDeviceIdentity.Matches(source.Device, device)
+                    || !string.Equals(source.App.Package, resolved.Package, StringComparison.Ordinal))
+                    continue;
+                if (!source.UpdateMetadata(resolved)) continue;
+                changed = true;
+                if (_mayCapture != null && _settings != null
+                    && ExternalAudioPreference.AndroidKey(source.Device, source.App.Package) is { } key)
+                {
+                    var updated = source.App;
+                    _settings.UpdateExternalAudio(key, choice => choice with { Name = updated.Name, App = updated });
+                }
+            }
+            if (changed) PublishSources();
+        }
+        if (changed) Notify();
+        return changed;
     }
 
     private async Task StartAsync(AndroidAudioSource source, AndroidAudioSource[] releaseBeforeStart, bool keepPhoneAudio, string? outputId)

@@ -19,7 +19,9 @@ namespace SonicRoute.Core
             if (!string.IsNullOrWhiteSpace(pn) &&
                 cfg.AppNames.TryGetValue(pn!, out var n) && !string.IsNullOrWhiteSpace(n))
                 return n;
-            if (IsAndroidIdentifier(pn) && string.IsNullOrWhiteSpace(app.DisplayName))
+            if (!app.IsExternal && IsAndroidIdentifier(pn)
+                && (string.IsNullOrWhiteSpace(app.DisplayName)
+                    || string.Equals(app.DisplayName.Trim(), pn!.Substring(AndroidPrefix.Length), StringComparison.OrdinalIgnoreCase)))
             {
                 var resolved = ResolveExternalName(pn!);
                 if (!string.IsNullOrWhiteSpace(resolved)) return resolved!;

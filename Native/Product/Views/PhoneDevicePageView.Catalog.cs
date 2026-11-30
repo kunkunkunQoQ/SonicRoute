@@ -30,6 +30,19 @@ internal sealed partial class PhoneDevicePageView
             ink, rotationDeg: retained ? 45f : 0f, filled: retained);
     }
 
+    private void OpenCatalog(AndroidDevice device)
+    {
+        if (!CurrentCatalog(device)) return;
+        _showCatalog = true;
+        _focusCatalogSearch = true;
+        _detailOffset = _scroll.Offset;
+        _scroll.Offset = 0f;
+        _appSearch = "";
+        FilterCatalog();
+        LoadCatalog(device, refresh: false);
+        _actions.Invalidate();
+    }
+
     private void CloseCatalog()
     {
         if (_showCatalog) _scroll.Offset = _detailOffset;
@@ -40,6 +53,7 @@ internal sealed partial class PhoneDevicePageView
         _catalogApps = [];
         _filteredCatalog = [];
         CancelCts(ref _catalogCts);
+        _catalogCache?.TrimForIdle();
         _catalogCache = null;
     }
 
@@ -141,7 +155,7 @@ internal sealed partial class PhoneDevicePageView
 
     private void ShowCatalogMenu(string package)
     {
-        if (_activeDevice is not { IsApp: false } device || !CurrentAdb(device)) return;
+        if (_catalogDevice is not { } device || !CurrentCatalog(device)) return;
         if (!_selectedCatalog.Contains(package)) SelectCatalogRow(package, false, false);
         var store = _actions.Host.Phone.Store;
         string profile = store.Profile.Id;
@@ -153,7 +167,7 @@ internal sealed partial class PhoneDevicePageView
             Enabled = apps.Length > 0 && !_busy && !_catalogLoading,
             Click = () =>
             {
-                if (_active && _showCatalog && !_busy && !_catalogLoading && store.Profile.Id == profile && CurrentAdb(device)) store.RetainMany(apps);
+                if (_active && _showCatalog && !_busy && !_catalogLoading && store.Profile.Id == profile && CurrentCatalog(device)) store.RetainMany(apps);
             }
         }]);
     }

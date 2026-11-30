@@ -80,34 +80,47 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         AppDisplayName.ExternalNameResolver = ResolveExternalDisplayName;
     }
 
-    private static bool UsesAdbAppList(PhonePreview phone, AndroidPhoneProfile profile)
-    {
-        if (profile.LastDevice is not { IsApp: false } saved) return false;
-        var online = phone.Connections.Get(saved).Device;
-        return online == null ? !profile.PreferAppTransport : !online.IsApp;
-    }
-
     private string? ResolveExternalDisplayName(string identifier)
     {
         if (string.IsNullOrWhiteSpace(identifier)) return null;
         string pkg = identifier.StartsWith("android:", StringComparison.OrdinalIgnoreCase)
             ? identifier["android:".Length..]
             : identifier;
+        static bool IsMeaningful(string? candidate, string package) =>
+            !string.IsNullOrWhiteSpace(candidate) && !string.Equals(candidate.Trim(), package, StringComparison.OrdinalIgnoreCase);
+
         var phone = _tryGetPhone();
         if (phone != null)
         {
+            // Package-only identifiers from old cards carry no device or Android user.
+            var profiles = phone.Store.Profiles.Where(p => p.LastDevice != null).Take(2).ToArray();
+            if (profiles.Length != 1) return null;
+            var owner = profiles[0];
+            string ownerKey = AndroidDeviceIdentity.Key(owner.LastDevice!);
             foreach (var src in phone.Sources.Sources)
             {
-                if (string.Equals(src.App.Package, pkg, StringComparison.OrdinalIgnoreCase))
-                    return src.App.IsDeviceAudio ? phone.Store.GetDisplayName(src.Device) : src.App.Name;
+                if (phone.Store.FindProfile(src.Device)?.Id != owner.Id || !string.Equals(src.App.Package, pkg, StringComparison.OrdinalIgnoreCase)) continue;
+                if (src.App.IsDeviceAudio) return phone.Store.GetDisplayName(src.Device);
+                if (IsMeaningful(src.App.Name, pkg)) return src.App.Name;
             }
-            if (phone.Displays.FindByPackage(pkg) is { } display)
-                return display.App.IsDeviceAudio ? phone.Store.GetDisplayName(display.Device) : display.App.Name;
-            foreach (var p in phone.Store.Profiles)
+            if (phone.Displays.FindByPackage(pkg) is { } display && phone.Store.FindProfile(display.Device)?.Id == owner.Id)
             {
-                if (!UsesAdbAppList(phone, p)) continue;
-                var found = p.RetainedApps.FirstOrDefault(a => string.Equals(a.Package, pkg, StringComparison.OrdinalIgnoreCase));
-                if (found != null) return found.IsDeviceAudio ? phone.Store.GetProfileDisplayName(p) : found.Name;
+                if (display.App.IsDeviceAudio) return phone.Store.GetDisplayName(display.Device);
+                if (IsMeaningful(display.App.Name, pkg)) return display.App.Name;
+            }
+            if (phone.TryGetCachedAppName(ownerKey, pkg) is { } cachedAppName)
+                return cachedAppName;
+            foreach (var choice in _preferences?.ExternalAudio ?? phone.Settings.ExternalAudio)
+            {
+                if (choice.DeviceKey == ownerKey && choice.App is { } saved && string.Equals(saved.Package, pkg, StringComparison.OrdinalIgnoreCase)
+                    && !saved.IsDeviceAudio && IsMeaningful(saved.Name, pkg))
+                    return saved.Name;
+            }
+            var pinned = owner.RetainedApps.FirstOrDefault(a => string.Equals(a.Package, pkg, StringComparison.OrdinalIgnoreCase));
+            if (pinned != null)
+            {
+                if (pinned.IsDeviceAudio) return phone.Store.GetProfileDisplayName(owner);
+                if (IsMeaningful(pinned.Name, pkg)) return pinned.Name;
             }
         }
         return null;
@@ -122,8 +135,12 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         {
             foreach (var source in sources)
                 if (source.Session.State.State == CaptureState.Receiving)
+                {
+                    if (source.Device.IsApp && !source.App.IsDeviceAudio)
+                        phone!.EnqueueAppMetadataResolution(source.Device, source.App.Package);
                     result.Add(AndroidCard(source.App, phone!.Store.GetDisplayName(source.Device),
                         ExternalAudioPreference.AndroidKey(source.Device, source.App.Package), source));
+                }
             if (airPlay != null) result.Add(AirPlayCard(airPlay.Name, airPlay.PreferenceKey, airPlay));
             return;
         }
@@ -134,9 +151,11 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             if (choice.App is { } app)
             {
                 var profile = phone?.Store.Profiles.FirstOrDefault(p => AndroidDeviceIdentity.StableKey(p.LastDevice) == choice.DeviceKey);
-                if (profile == null || phone == null || !UsesAdbAppList(phone, profile)) continue;
+                if (profile == null || phone == null) continue;
                 var live = sources.FirstOrDefault(source => source.App.Package == app.Package &&
                     AndroidDeviceIdentity.Matches(profile.LastDevice, source.Device));
+                if (live != null && live.Device.IsApp && !live.App.IsDeviceAudio)
+                    phone.EnqueueAppMetadataResolution(live.Device, live.App.Package);
                 string name = phone.Store.GetProfileDisplayName(profile);
                 result.Add(AndroidCard(live?.App ?? app, name, choice.Key, live));
                 if (live != null) added.Add(live.Id);
@@ -152,8 +171,12 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         {
             foreach (var source in sources)
                 if (!added.Contains(source.Id))
+                {
+                    if (source.Device.IsApp && !source.App.IsDeviceAudio)
+                        phone.EnqueueAppMetadataResolution(source.Device, source.App.Package);
                     result.Add(AndroidCard(source.App, phone.Store.GetDisplayName(source.Device),
                         ExternalAudioPreference.AndroidKey(source.Device, source.App.Package), source));
+                }
         }
         if (airPlay != null && !added.Contains(airPlay.Id))
             result.Add(AirPlayCard(airPlay.Name, airPlay.PreferenceKey, airPlay));
@@ -377,7 +400,8 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         if (phone == null) return [];
         var source = menuTarget?.ExternalSourceId is { } sourceId ? phone.Sources.FindSource(sourceId) : null;
         if (menuTarget is { IsExternal: true } && source == null && _tryGetAirPlay()?.Source?.Id != menuTarget.ExternalSourceId) return [];
-        var devices = phone.Connections.OnlineDevices.Where(d => phone.Operations.CanPlayPcm(d) && (source == null || !d.IsApp)).ToArray();
+        var devices = phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
+            .OfType<AndroidDevice>().Where(d => source == null || !d.IsApp).ToArray();
         var list = new List<Endpoint>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         var aliases = menuTarget != null || includeCurrent ? ConfigService.Load().DeviceNames : null;
@@ -429,7 +453,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         if (!AndroidOutputIdentity.TryParseDeviceId(targetDeviceId, out string phoneKey, out _))
             return (false, -1, L10n.T("Phone.Err.InvalidPhoneOutputDevice"));
         var phone = _getPhone();
-        var connected = phone.Connections.ResolveKey(phoneKey);
+        var connected = phone.Connections.ResolveFeatureKey(phoneKey, PhoneFeature.Playback);
         if (connected == null || !phone.Operations.CanPlayPcm(connected))
             return (false, -1, L10n.T("Phone.Err.PhoneOffline"));
         var result = phone.Pc.RouteProcess(pid, targetDeviceId, connected, silenceLocal);

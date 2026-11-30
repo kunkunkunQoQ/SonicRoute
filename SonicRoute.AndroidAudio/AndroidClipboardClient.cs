@@ -45,7 +45,7 @@ public sealed class AndroidClipboardClient(AdbClient adb) : IAndroidClipboardCli
             token.ThrowIfCancellationRequested();
             RequireCurrent?.Invoke();
             var session = await adb.OpenShellAsync(device.CommandTarget,
-                "echo SR_CLIPBOARD_PID:$$; CLASSPATH=" + remote + " exec app_process / org.sonicroute.android.ClipboardBridge " + id,
+                "echo SR_CLIPBOARD_PID:$$; " + AndroidDevice.HelperUserEnvironment(device.AndroidUserId) + "CLASSPATH=" + remote + " exec app_process / org.sonicroute.android.ClipboardBridge " + id,
                 redirectInput: true, token).ConfigureAwait(false);
             _session = session;
             await _sendGate.WaitAsync(token).ConfigureAwait(false);

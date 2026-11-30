@@ -43,7 +43,7 @@ internal static partial class Program
         Check(store.Profiles.Count == 2 && app.Id != adbId && app.LastDevice?.IsApp == true, "pair creates isolated app profile pending 2B");
         store.Rename("Test app");
         store.Retain(new("org.sonicroute.app", "SonicRoute", 0, ""));
-        Check(store.Profile.QuickPanelApps.Count == 0, "App-only profile rejects manual pins");
+        Check(store.Profile.QuickPanelApps.Single().Package == "org.sonicroute.app", "App-only profile publishes its pinned app");
         store.RevokeAppTrust(app.Id, pin);
         await store.FlushAsync();
         var reloaded = new AndroidPhoneStore(path);
@@ -53,7 +53,8 @@ internal static partial class Program
         manager.SetDisconnected(reloaded.Profile.LastDevice!, true);
         Check(manager.Remove(app.Id, out var aliases) && aliases.Single().IsApp, "remove app through coordinator without touching ADB discovery");
         var restored = reloaded.RegisterApp(pin, IPEndPoint.Parse("192.168.1.3:3210"), reloaded.ManagementRevision);
-        Check(restored.Id == app.Id && restored.Name == "Test app" && !restored.AppTrustRevoked, "explicit repair restores same archived profile");
+        Check(restored.Id != app.Id && restored.Name.Length == 0 && restored.RetainedApps.Count == 0 && !restored.AppTrustRevoked,
+            "explicit pairing after removal creates a fresh App profile");
     }
 
     private static async Task SrapLiveAsync(string directory)

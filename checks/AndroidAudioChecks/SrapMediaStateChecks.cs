@@ -130,6 +130,17 @@ internal static partial class Program
         finally { session.CapabilitiesChanged -= Changed; }
         Check(await SrapReadPackageStateAsync(session, "org.sonicroute.app", ct) == null,
             "a legacy media capability skips the check without requesting a full player list");
+        int writes = 0;
+        session.RequestSent += (op, _) => { if (op == "media.control") Interlocked.Increment(ref writes); };
+        var interrupted = session.RequestAsync("media.control", "media.control",
+            new() { ["sessionKey"] = Guid.NewGuid().ToString("D"), ["action"] = "pause" }, ct);
+        await SrapClient.ReadAsync(peer, ct);
+        peer.Dispose();
+        bool lost = false;
+        try { await interrupted.WaitAsync(ct); }
+        catch (SrapException error) when (error.Code == "stale_session") { lost = true; }
+        catch (OperationCanceledException) when (session.Token.IsCancellationRequested) { lost = true; }
+        Check(lost && writes == 1, "loss during an unacknowledged control returns a session failure and never replays the write");
         Console.WriteLine($"PASS {_checks} SRAP scoped media checks");
     }
 }

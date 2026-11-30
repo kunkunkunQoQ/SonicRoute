@@ -50,6 +50,8 @@ internal interface IPhoneOperationPort
     AndroidPhonePcmPlayer CreatePlayback(AndroidDevice device, AndroidPcmSource pcm, string sink, CancellationToken token,
         Action<AndroidDevice, IReadOnlyList<AndroidOutputSink>> outputsObserved, CancellationToken attachment);
     bool CanListApps(AndroidDevice device);
+    long AppCatalogRevision(AndroidDevice device) => 0;
+    void InvalidateAppCatalog(AndroidDevice device) { }
     bool CanListOutputs(AndroidDevice device);
     bool CanPlayPcm(AndroidDevice device);
     AppCapturePermission? AppCapture(AndroidDevice device) => null;
@@ -57,6 +59,7 @@ internal interface IPhoneOperationPort
     bool NeedsScreenConsent(AndroidDevice device) => false;
     Task ViewSharedScreenAsync(AndroidDevice device, string title, CancellationToken token) => throw new SrapException("unsupported");
     bool CanControlVolume(AndroidDevice device);
+    bool CanAdjustVolume(AndroidDevice device) => CanControlVolume(device);
     bool CanTestRoute(AndroidDevice device);
     Task<int> VolumeAsync(AndroidDevice device, int? percent, CancellationToken token);
     Task<string> TestRouteAsync(AndroidDevice device, string target, CancellationToken token);
@@ -94,7 +97,7 @@ internal sealed class AdbOperationAdapter(AdbClient adb) : IPhoneOperationPort, 
         ? throw new SrapException("unsupported") : new AndroidClipboardClient(adb) { RequireCurrent = requireCurrent };
     public IPhoneFileOperations OpenFiles(AndroidDevice device) => OpenFiles(device, null);
     internal IPhoneFileOperations OpenFiles(AndroidDevice device, Action? requireCurrent) => device.IsApp
-        ? throw new SrapException("unsupported") : new AndroidFileTransfer(adb, device.CommandTarget, requireCurrent);
+        ? throw new SrapException("unsupported") : new AndroidFileTransfer(adb, device.CommandTarget, requireCurrent, device.AndroidUserId);
     public string? FileRoot(AndroidDevice device) => device.IsApp ? null : AndroidFileTransfer.Storage;
     public bool CanWriteFiles(AndroidDevice device) => !device.IsApp;
     public AndroidAudioSession CreateCaptureSession(Func<AndroidDevice, AndroidStreamSettings> settings, Func<string, AndroidDevice?> resolvePhone) =>
@@ -107,9 +110,13 @@ internal sealed class AdbOperationAdapter(AdbClient adb) : IPhoneOperationPort, 
     public bool CanListApps(AndroidDevice device) => !device.IsApp;
     public bool CanListOutputs(AndroidDevice device) => !device.IsApp;
     public bool CanPlayPcm(AndroidDevice device) => !device.IsApp;
-    public bool CanControlVolume(AndroidDevice device) => false;
+    public bool CanControlVolume(AndroidDevice device) => CanReadVolume(device, default);
+    internal bool CanReadVolume(AndroidDevice device, CancellationToken lease) => adb.MediaVolume.Readable(device, lease) == true;
+    internal bool CanAdjustVolume(AndroidDevice device, CancellationToken lease) => adb.MediaVolume.CanAdjust(device, lease);
     public bool CanTestRoute(AndroidDevice device) => false;
-    public Task<int> VolumeAsync(AndroidDevice device, int? percent, CancellationToken token) => throw new SrapException("unsupported");
+    public Task<int> VolumeAsync(AndroidDevice device, int? percent, CancellationToken token) => VolumeAsync(device, percent, default, token);
+    internal Task<int> VolumeAsync(AndroidDevice device, int? percent, CancellationToken lease, CancellationToken token) =>
+        adb.MediaVolume.RunAsync(adb, device, percent, false, lease, token);
     public Task<string> TestRouteAsync(AndroidDevice device, string target, CancellationToken token) => throw new SrapException("unsupported");
     public ValueTask DisposeAsync() => adb.DisposeAsync();
 }

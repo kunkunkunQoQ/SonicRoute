@@ -138,6 +138,24 @@ public sealed class AndroidVirtualDisplayManager : IAsyncDisposable
         return false;
     }
 
+    // Mirrors can be joined before their first frame. Virtual displays here are reported to the UI only once active.
+    internal Task<IVirtualDisplayClient>? FindDisplay(AndroidDevice device, bool mirror)
+    {
+        lock (_gate)
+        {
+            foreach (var entry in _entries.Values)
+                if (entry.App.IsDeviceAudio == mirror && CurrentAttachment(entry, device)
+                    && (mirror || entry.Ready.Task.IsCompletedSuccessfully && entry.Client.State == VirtualDisplayState.Active))
+                    return entry.Ready.Task;
+        }
+        return null;
+    }
+    internal bool HasActiveVirtualDisplay(AndroidDevice device) => FindDisplay(device, mirror: false) != null;
+
+    private static bool CurrentAttachment(Entry entry, AndroidDevice device) =>
+        !entry.Lifetime.IsCancellationRequested && !entry.Client.Completion.IsCompleted &&
+        AndroidDeviceIdentity.SameTransport(entry.Device, device) && entry.Device.ConnectionTarget == device.ConnectionTarget;
+
     public Task CloseDeviceAsync(string serial) => CloseDevicesAsync(device => device.Serial == serial);
     public Task CloseDeviceAsync(AndroidDevice device) => CloseDevicesAsync(candidate => AndroidDeviceIdentity.Matches(candidate, device));
     private Task CloseDevicesAsync(Func<AndroidDevice, bool> matches) => CloseEntriesAsync(entry => matches(entry.Device));

@@ -1140,6 +1140,16 @@ internal sealed class QuickPanelWindow : LayeredWindow
         }
 
         var iconBox = new UiRect(iconBtnRect.CenterX - 9f, iconBtnRect.CenterY - 9f, 18f, 18f);
+        bool hasCustomIcon = !string.IsNullOrWhiteSpace(row.App.ProcessName)
+            && AppIconFiles.GetFileName(_config, row.App.ProcessName!) != null;
+        if (hasCustomIcon && NativeAppIconService.GetAppIcon(_config, row.Pid, row.App.IconPath, row.App.ProcessName, () =>
+        {
+            if (IsVisible && !IsDisposed) Invalidate();
+        }) is { } customBmp)
+        {
+            g.DrawBgraBitmap(customBmp.BgraPixels, customBmp.BgraPixels, customBmp.Width, customBmp.Height, iconBox);
+        }
+        else
 #if SONICROUTE_PHONE
         if (row.IsExternal && TryGetPhoneIcon(row) && row.ExternalIconBgra is { } extBgra)
         {
@@ -1152,7 +1162,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             if (IsVisible && !IsDisposed) Invalidate();
         }) is { } bmp)
         {
-            g.DrawBgraBitmap($"qp.icon:{row.App.ProcessName ?? row.Pid.ToString(CultureInfo.InvariantCulture)}", bmp.BgraPixels, bmp.Width, bmp.Height, iconBox);
+            g.DrawBgraBitmap(bmp.BgraPixels, bmp.BgraPixels, bmp.Width, bmp.Height, iconBox);
         }
 #if SONICROUTE_PHONE
         else if (row.App.ProcessName == "airplay:receiver")
@@ -2547,7 +2557,9 @@ internal sealed class QuickPanelWindow : LayeredWindow
         var app = live?.App ?? new AndroidApp(name["android:".Length..], row.DisplayName, 0, "", row.App.ExternalIconPng);
         if (app.IsDeviceAudio) return false;
         app = _phoneIcons.Resolve(live?.Device, app);
-        if (live != null && row.DisplayName == app.Package) row.DisplayName = app.Name;
+        bool hasCustomName = _config.AppNames.TryGetValue(name, out var customName) && !string.IsNullOrWhiteSpace(customName);
+        if (live != null && !hasCustomName && row.DisplayName == app.Package && !string.IsNullOrWhiteSpace(app.Name))
+            row.DisplayName = app.Name;
         bool ready = _phoneIcons.TryGet(app, out var pixels, out row.ExtIconW, out row.ExtIconH, out row.ExtIconVer, row.Identity);
         row.ExternalIconBgra = ready ? pixels : null;
         return ready;

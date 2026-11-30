@@ -163,7 +163,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private readonly bool[] _slotActiveNonNeutral = new bool[NativeGamepadReader.MaxSlots];
     private bool _hasFocus;
     private int _gamepadFocusVersion;
-    private uint _pressedGamepadKeys;
+    private readonly HashSet<int> _pressedKeys = [];
     private bool _gamepadTimerActive;
     private int _xinputConnectedMask;
     private Func<int, XInputSample>? _xinputProbeOverride;
@@ -1118,22 +1118,17 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         bool alt = IsKeyDown(0x12 /* VK_MENU */) || isSys;
         bool win = IsKeyDown(0x5B /* VK_LWIN */) || IsKeyDown(0x5C /* VK_RWIN */);
 
-        if (_imeRouter.ShouldBlockKeyMessage(isDown, vk, scanCode, ctrl, win, alt))
-            return;
-
-        if (!ctrl && !alt && !win && _preferText && IsPrintableVirtualKey(vk))
-            return;
-
+        bool imeHandled = _imeRouter.ShouldBlockKeyMessage(isDown, vk, scanCode, ctrl, win, alt);
         if (!AndroidKeycodeMapper.TryMapVirtualKey(vk, extended, out int androidKey))
             return;
-
-        if (vk is >= FirstGamepadKey and <= LastGamepadKey)
+        if (isDown)
         {
-            if (!HasGamepadFocus || !IsForegroundGamepadWindow(WindowHandle)) return;
-            uint keyBit = 1u << (int)(vk - FirstGamepadKey);
-            if (isDown) _pressedGamepadKeys |= keyBit;
-            else _pressedGamepadKeys &= ~keyBit;
+            if (imeHandled || (!ctrl && !alt && !win && _preferText && IsPrintableVirtualKey(vk))) return;
+            if (vk is >= FirstGamepadKey and <= LastGamepadKey &&
+                (!HasGamepadFocus || !IsForegroundGamepadWindow(WindowHandle))) return;
+            _pressedKeys.Add(androidKey);
         }
+        else if (!_pressedKeys.Remove(androidKey)) return;
 
         int meta = ReadCurrentMetaState();
         byte action = isDown ? ScrcpyControlMessageWriter.KeyActionDown : ScrcpyControlMessageWriter.KeyActionUp;
@@ -1383,15 +1378,9 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         StopGamepadTimerIfNeeded(hwnd);
         _xinputConnectedMask = 0;
         EmitNeutralForAllActiveSlots();
-        uint pressedKeys = _pressedGamepadKeys;
-        _pressedGamepadKeys = 0;
-        while (pressedKeys != 0)
-        {
-            int bit = System.Numerics.BitOperations.TrailingZeroCount(pressedKeys);
-            pressedKeys &= pressedKeys - 1;
-            if (AndroidKeycodeMapper.TryMapVirtualKey(FirstGamepadKey + (uint)bit, false, out int androidKey))
-                KeyEvent?.Invoke(ScrcpyControlMessageWriter.KeyActionUp, androidKey, 0, 0);
-        }
+        foreach (int key in _pressedKeys)
+            KeyEvent?.Invoke(ScrcpyControlMessageWriter.KeyActionUp, key, 0, 0);
+        _pressedKeys.Clear();
     }
 
     private void RequestClose()

@@ -37,6 +37,7 @@ public final class ClipboardBridge {
     private void emit() {
         pending = false;
         try {
+            ForegroundUser.requireCurrent();
             ClipData clip = clipboard.getPrimaryClip();
             if (clip == null || clip.getItemCount() == 0) return;
             CharSequence text = clip.getItemAt(0).getText();
@@ -49,6 +50,7 @@ public final class ClipboardBridge {
     }
     private void command(String line) {
         try {
+            ForegroundUser.requireCurrent();
             JSONObject message = new JSONObject(line);
             String value = message.getString("text");
             if (!valid(value) || value.equals(last)) return;
@@ -97,7 +99,8 @@ public final class ClipboardBridge {
         try {
             Looper.prepareMainLooper();
             AndroidWorkarounds.apply();
-            Context context = ShellContext.get();
+            Context context = ShellContext.forForegroundUser();
+            ForegroundUser.watch(context, new Handler(Looper.getMainLooper()));
             ClipboardBridge bridge = new ClipboardBridge(context);
             bridge.clipboard.addPrimaryClipChangedListener(bridge.listener);
             send(new JSONObject().put("ready", true).put("revision", 0));

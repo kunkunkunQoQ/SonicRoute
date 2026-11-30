@@ -43,6 +43,12 @@ internal static class CrossDeviceDragHost
                 await host.Phone.ReturnAndroidToPhoneAsync(device, app.Package).ConfigureAwait(false);
             else if (shared is { } keepPhoneAudio)
             {
+                if (!host.Phone.Connections.IsCurrent(device)) throw new SrapException("stale_session");
+                var target = host.Phone.Connections.ForFeature(device, PhoneFeature.Capture, app.Package);
+                if (target == null) throw new SrapException("permission_required");
+                if (target.IsApp && !keepPhoneAudio)
+                    target = host.Phone.Connections.Get(device).Adb ?? throw new SrapException("unsupported");
+                device = target;
                 if (!device.IsApp) app = await host.Phone.ResolveAdbAppAsync(device, app).ConfigureAwait(false);
                 try
                 {
@@ -65,8 +71,18 @@ internal static class CrossDeviceDragHost
                     throw;
                 }
             }
-            else if (!device.IsApp)
-                await host.Phone.OpenDisplayAsync(device, app, x, y).ConfigureAwait(false);
+            else
+            {
+                if (!host.Phone.Connections.IsCurrent(device)) throw new SrapException("stale_session");
+                if (app.IsDeviceAudio)
+                    await host.Phone.ShowMirrorAsync(device, x, y, host.Phone.Lifetime).ConfigureAwait(false);
+                else
+                {
+                    var display = host.Phone.Connections.ForFeature(device, PhoneFeature.VirtualDisplay)
+                        ?? throw new SrapException("unsupported");
+                    await host.Phone.OpenDisplayAsync(display, app, x, y).ConfigureAwait(false);
+                }
+            }
         }
         catch (Exception ex)
         {

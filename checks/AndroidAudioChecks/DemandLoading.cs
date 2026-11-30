@@ -101,7 +101,7 @@ internal static partial class Program
         bool failed = false;
         try
         {
-            atomic.GetMethod("Write", BindingFlags.Static | BindingFlags.NonPublic)!.Invoke(null,
+            atomic.GetMethod("Write", BindingFlags.Static | BindingFlags.NonPublic, [typeof(string), typeof(Action<Stream>)])!.Invoke(null,
                 new object[] { atomicPath, (Action<Stream>)(stream => { stream.WriteByte(1); throw new IOException("fixture interruption"); }) });
         }
         catch (TargetInvocationException error) when (error.InnerException is IOException) { failed = true; }

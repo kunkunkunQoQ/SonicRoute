@@ -14,6 +14,20 @@ import java.lang.reflect.Field;
 public final class ShellContext extends ContextWrapper {
     public static final String PACKAGE_NAME = "com.android.shell";
     private static volatile ShellContext instance;
+    private static ShellContext scoped;
+
+    public static synchronized ShellContext forForegroundUser() {
+        int user = ForegroundUser.bind();
+        if (user == 0) return get();
+        if (scoped == null) {
+            try {
+                Context base = (Context) Context.class.getMethod("createContextAsUser", android.os.UserHandle.class, int.class)
+                    .invoke(get().getBaseContext(), android.os.UserHandle.getUserHandleForUid(user * 100000), 0);
+                scoped = new ShellContext(base);
+            } catch (ReflectiveOperationException ex) { throw new IllegalStateException("Android user context unavailable", ex); }
+        }
+        return scoped;
+    }
 
     private final ContentResolver contentResolver = new ContentResolver(this) {
         @SuppressWarnings("unused")

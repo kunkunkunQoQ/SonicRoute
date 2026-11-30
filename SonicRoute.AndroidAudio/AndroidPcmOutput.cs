@@ -98,7 +98,7 @@ internal sealed class AndroidAudioOutputConnection : IPhonePcmConnection
         using (timing?.Measure("output_helper_ready"))
         {
             _helper = await _adb.OpenShellAsync(Device.CommandTarget,
-                "echo SR_PCOUT_PID:$$; CLASSPATH=" + remote + " exec app_process / org.sonicroute.android.AudioOutputBridge play "
+                "echo SR_PCOUT_PID:$$; " + AndroidDevice.HelperUserEnvironment(Device.AndroidUserId) + "CLASSPATH=" + remote + " exec app_process / org.sonicroute.android.AudioOutputBridge play "
                 + _socket + " '" + _target.Replace("'", "'\\''", StringComparison.Ordinal) + "'",
                 redirectInput: true, token).ConfigureAwait(false);
             _writer = new StreamWriter(_helper.InputStream, Utf8NoBom, bufferSize: 1024, leaveOpen: true) { NewLine = "\n" };

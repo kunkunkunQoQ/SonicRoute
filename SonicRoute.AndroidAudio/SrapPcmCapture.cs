@@ -6,9 +6,17 @@ using System.Threading.Channels;
 namespace SonicRoute.AndroidAudio;
 
 internal sealed record AppCapturePermission(string? Package, string? Reason, string? Grant, bool PlayOnComputer = false,
-    bool IsDeviceMedia = false)
+    bool IsDeviceMedia = false, string? Label = null)
 {
     internal string? LocalSourceKey => IsDeviceMedia ? AndroidApp.DeviceAudioPackage : Package;
+
+    internal bool SameGrant(AppCapturePermission? other) =>
+        other != null
+        && Package == other.Package
+        && Reason == other.Reason
+        && Grant == other.Grant
+        && PlayOnComputer == other.PlayOnComputer
+        && IsDeviceMedia == other.IsDeviceMedia;
 
     internal static string?[] WithLocalPlayback(AndroidDevice source, IReadOnlyList<string?> desired)
     {
@@ -53,7 +61,9 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
         if (package.Length is < 1 or > 255) return null;
         try { AdbClient.ValidatePackage(package); }
         catch (ArgumentException) { return null; }
-        return new(package, null, grant, autoplay);
+        string? rawLabel = cap.Limits.GetValueOrDefault("label")?.Trim();
+        string? label = rawLabel is { Length: > 0 and <= 256 } && !rawLabel.Any(char.IsControl) ? rawLabel : null;
+        return new(package, null, grant, autoplay, Label: label);
     }
 
     internal static void Require(AppCapturePermission? grant, AndroidApp app, bool keepPhoneAudio)
@@ -218,7 +228,7 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
 
     private void Recheck()
     {
-        if (session.Capabilities.Capture != expected)
+        if (expected == null || !expected.SameGrant(session.Capabilities.Capture))
             lock (gate) FailLocked("permission_lost");
     }
 

@@ -34,13 +34,13 @@ internal sealed partial class PhoneClipboard : IDisposable
     private readonly Func<AndroidDevice, bool>? _isRemoved;
     private readonly Func<AndroidDevice, AndroidDevice?>? _resolveOnline;
     private readonly List<AndroidDevice> _enabledDevices = new();
-    private readonly List<AndroidDevice> _archivedDevices = new();
     private readonly Func<AndroidDevice, AndroidDevice?>? _findSaved;
     private Dictionary<string, JsonElement>? _otherSettings;
     private bool _readFailed;
     private readonly object _saveGate = new();
     private Task _saveTask = Task.CompletedTask;
     private bool _saving;
+    private Exception? _saveFailure;
     private ClipboardPreferences? _pendingSave;
 
     private CancellationTokenSource? _lifetime;
@@ -116,7 +116,8 @@ internal sealed partial class PhoneClipboard : IDisposable
         if (saved == null) { _readFailed = _saveError = true; return; }
         _otherSettings = saved.Other;
         _enabledDevices.AddRange(saved.Enabled.Where(d => !d.IsApp));
-        _archivedDevices.AddRange(saved.Archived.Where(d => !d.IsApp && AndroidDeviceIdentity.StableKey(d) != null));
+        // Archives were created exclusively for removed phones. A new pairing needs fresh clipboard consent.
+        if (saved.Archived.Length > 0) QueueSave();
     }
 
     internal void Reconcile()
@@ -132,8 +133,6 @@ internal sealed partial class PhoneClipboard : IDisposable
                 var saved = _enabledDevices[i];
                 if (_isRemoved?.Invoke(saved) == true)
                 {
-                    if (AndroidDeviceIdentity.StableKey(saved) != null && !_archivedDevices.Any(d => AndroidDeviceIdentity.SamePhysicalDevice(saved, d)))
-                        _archivedDevices.Add(saved);
                     _enabledDevices.RemoveAt(i);
                     changed = true;
                 }
@@ -143,26 +142,13 @@ internal sealed partial class PhoneClipboard : IDisposable
                     changed = true;
                 }
             }
-            for (int i = _archivedDevices.Count - 1; i >= 0; i--)
-            {
-                var saved = _archivedDevices[i];
-                if (_findSaved?.Invoke(saved) is not { } current || !AndroidDeviceIdentity.SamePhysicalDevice(saved, current)
-                    || _isRemoved?.Invoke(current) == true) continue;
-                if (!IsEnabled(current))
-                {
-                    if (_enabledDevices.Count >= 32) continue;
-                    _enabledDevices.Add(current);
-                }
-                _archivedDevices.RemoveAt(i);
-                changed = true;
-            }
             foreach (var saved in _enabledDevices)
             {
                 var online = _resolveOnline?.Invoke(saved);
                 if (online is { IsApp: false } && string.Equals(online.State, "device", StringComparison.Ordinal))
                 {
-                    target = online;
-                    break;
+                    target ??= online;
+                    if (AndroidDeviceIdentity.SameTransport(_device, online)) { target = online; break; }
                 }
             }
         }
@@ -171,6 +157,22 @@ internal sealed partial class PhoneClipboard : IDisposable
             StartBridge(target);
         else if (Volatile.Read(ref _enabled) != 0)
             StopBridge(L10n.T("Phone.ClipboardWaitingPhone"));
+    }
+
+    // Called on the window owner. Also flush a removal already observed by Reconcile.
+    internal async Task ForgetDevicesAsync(IReadOnlyList<AndroidDevice> aliases)
+    {
+        EnsureLoaded();
+        if (_readFailed) throw new IOException(L10n.T("Phone.ClipboardSaveError"));
+        bool Matches(AndroidDevice saved) => aliases.Any(alias => AndroidDeviceIdentity.MatchesSavedDevice(saved, alias));
+        bool changed;
+        lock (_enabledDevices) changed = _enabledDevices.RemoveAll(saved => Matches(saved)) > 0;
+        if (_device is { } current && Matches(current)) StopBridge(L10n.T("Phone.ClipboardDefaultHint"));
+        if (changed) QueueSave();
+        Reconcile();
+        await FlushAsync().ConfigureAwait(false);
+        lock (_saveGate)
+            if (_saveFailure != null) throw new IOException(L10n.T("Phone.ClipboardSaveError"), _saveFailure);
     }
 
     internal void Enable(AndroidDevice device) => SetEnabled(device, true);
@@ -514,7 +516,7 @@ internal sealed partial class PhoneClipboard : IDisposable
         lock (_saveGate)
         {
             lock (_enabledDevices)
-                _pendingSave = new(ClipboardPreferences.Snapshot(_enabledDevices), ClipboardPreferences.Snapshot(_archivedDevices), _otherSettings);
+                _pendingSave = new(ClipboardPreferences.Snapshot(_enabledDevices), [], _otherSettings);
             if (_saving) return;
             _saving = true;
             _saveTask = Task.Run(SaveLoopAsync);
@@ -538,6 +540,7 @@ internal sealed partial class PhoneClipboard : IDisposable
                     if (ReferenceEquals(snapshot, _pendingSave))
                     {
                         _saving = false;
+                        _saveFailure = null;
                         _owner.TryPost(() =>
                         {
                             if (_saveError) { _saveError = false; NotifyChanged(); }
@@ -549,7 +552,7 @@ internal sealed partial class PhoneClipboard : IDisposable
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            lock (_saveGate) _saving = false;
+            lock (_saveGate) { _saving = false; _saveFailure = ex; }
             _owner.TryPost(() => { _saveError = true; NotifyChanged(); });
         }
     }

@@ -105,12 +105,76 @@ internal static partial class Program
         Check(reused.Device.Serial == movedAddress && attempts.Count == 0,
             "a verified live connection takes precedence over the saved port and does not open another ADB connection");
 
+        await CheckSrapMdnsRecordsAsync();
+
         if (lan)
         {
             var services = await AndroidMdnsDiscovery.DiscoverConnectionsAsync(default);
+            var apps = await AndroidMdnsDiscovery.DiscoverAppsAsync(default);
+            Console.WriteLine($"SRAP announced endpoints={apps.Count}");
+            foreach (var app in apps)
+                Console.WriteLine($"SRAP {app.Name} {app.Address} pairing={app.App?.Pairing}");
             Console.WriteLine($"LAN announcements={services.Count} identities={services.Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()}");
         }
         Console.WriteLine($"PASS {_checks} targeted mDNS checks");
+    }
+
+    private static async Task CheckSrapMdnsRecordsAsync()
+    {
+        const string type = AndroidMdnsDiscovery.AppType;
+        const string name = "sr-f1234567 (2)";
+        const string instance = name + "." + type + ".local";
+        const string target = "srap-phone.local";
+        byte[] txt = new[] { "v=1", "inst=f123456700001234", "pair=0" }
+            .SelectMany(s => new[] { (byte)s.Length }.Concat(Encoding.ASCII.GetBytes(s))).ToArray();
+        byte[] records = DnsReply((instance, 33, DnsServiceTarget(target, 38777)), (target, 1, [192, 0, 2, 24]));
+        var source = IPAddress.Parse("192.0.2.24");
+        var collision = AndroidMdnsDiscovery.ParseResponse(DnsReply((instance, 33, DnsServiceTarget(target, 38777)),
+            (instance, 16, txt)), source);
+        Check(collision.Count == 1 && collision[0].App == new SrapAdvertisement("f123456700001234", false),
+            "an Android DNS-SD collision suffix preserves a valid temporary SRAP advertisement");
+        string invalid = "sr-f1234567 unknown." + type + ".local";
+        Check(AndroidMdnsDiscovery.ParseResponse(DnsReply((invalid, 33, DnsServiceTarget(target, 38777)),
+            (invalid, 16, txt)), source).Count == 0,
+            "an unrelated instance-name suffix cannot enter SRAP discovery");
+
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        using var server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        using var client = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var browse = AndroidMdnsDiscovery.BuildQuery(type, null);
+        var retried = ReplyAsync();
+        AndroidMdnsService? result = null;
+        await AndroidMdnsDiscovery.QueryServicesAsync(client, (IPEndPoint)server.LocalEndPoint!, [browse], [type],
+            (service, _) => { result = service; return true; }, deadline.Token);
+        Check(await retried == 2 && result?.Address == "192.0.2.24:38777",
+            "the existing probe window retries the missing TXT after a lost response without requesting the known SRV again");
+
+        async Task<int> ReplyAsync()
+        {
+            byte[] buffer = new byte[512];
+            int txtQueries = 0, srvQueries = 0;
+            var remote = new IPEndPoint(IPAddress.Any, 0);
+            while (true)
+            {
+                var packet = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+                int queryType = BinaryPrimitives.ReadUInt16BigEndian(buffer.AsSpan(packet.ReceivedBytes - 4));
+                if (queryType == 12 && srvQueries == 0)
+                    await server.SendToAsync(DnsReply((type + ".local", 12, DnsName(instance))), SocketFlags.None, packet.RemoteEndPoint, deadline.Token);
+                if (queryType == 33)
+                {
+                    srvQueries++;
+                    await server.SendToAsync(records, SocketFlags.None, packet.RemoteEndPoint, deadline.Token);
+                }
+                if (queryType == 16 && ++txtQueries == 2)
+                {
+                    Check(srvQueries == 1, "the resolver retains the completed SRV while waiting for a split TXT");
+                    await server.SendToAsync(DnsReply((instance, 16, txt)), SocketFlags.None, packet.RemoteEndPoint, deadline.Token);
+                    return txtQueries;
+                }
+            }
+        }
     }
 
     private static byte[] DnsReply(params (string Owner, ushort Type, byte[] Data)[] records)

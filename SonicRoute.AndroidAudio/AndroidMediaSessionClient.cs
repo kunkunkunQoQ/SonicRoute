@@ -95,7 +95,7 @@ public sealed class AndroidMediaSessionClient(AdbClient adb) : IPhoneMediaSessio
             string remote = await adb.EnsureCatalogJarAsync(device.CommandTarget, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var session = await adb.OpenShellAsync(device.CommandTarget,
-                "echo SR_MEDIA_PID:$$; CLASSPATH=" + remote + " exec app_process / org.sonicroute.android.MediaSessionBridge " + id,
+                "echo SR_MEDIA_PID:$$; " + AndroidDevice.HelperUserEnvironment(device.AndroidUserId) + "CLASSPATH=" + remote + " exec app_process / org.sonicroute.android.MediaSessionBridge " + id,
                 redirectInput: true, token).ConfigureAwait(false);
             _session = session;
             await _commands.WaitAsync(token).ConfigureAwait(false);

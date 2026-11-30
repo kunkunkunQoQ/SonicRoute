@@ -46,8 +46,8 @@ public final class AndroidSystemPlatform {
     public static final int INJECT_MODE_WAIT_FOR_RESULT = 1;
     public static final int INJECT_MODE_WAIT_FOR_FINISH = 2;
 
-    private static final int USER_CURRENT = -2;
     private static final Object LOCK = new Object();
+    private static volatile Method currentUserMethod;
 
     private static Method getServiceMethod;
     private static IInterface activityManager;
@@ -203,7 +203,7 @@ public final class AndroidSystemPlatform {
             return -1;
         }
         try {
-            int userId = getCurrentUserId();
+            int userId = org.sonicroute.android.ForegroundUser.bind();
             ApplicationInfo appInfo;
             try {
                 Method m = pm.getClass().getMethod("getApplicationInfo", String.class, long.class, int.class);
@@ -224,7 +224,9 @@ public final class AndroidSystemPlatform {
     }
 
     public static int getCurrentUserId() throws ReflectiveOperationException {
-        return (int) ActivityManager.class.getMethod("getCurrentUser").invoke(null);
+        Method method = currentUserMethod;
+        if (method == null) currentUserMethod = method = ActivityManager.class.getMethod("getCurrentUser");
+        return (int) method.invoke(null);
     }
 
     public static boolean startApp(String packageSpec, int displayId, boolean defaultForceStop) {
@@ -244,7 +246,8 @@ public final class AndroidSystemPlatform {
             return false;
         }
 
-        PackageManager pm = ShellContext.get().getPackageManager();
+        int user = org.sonicroute.android.ForegroundUser.bind();
+        PackageManager pm = ShellContext.forForegroundUser().getPackageManager();
         Intent launchIntent = pm.getLaunchIntentForPackage(packageName);
         if (launchIntent == null) {
             ServerLog.w("No launcher activity found for package: " + packageName);
@@ -265,7 +268,7 @@ public final class AndroidSystemPlatform {
         }
         if (forceStop) {
             try {
-                am.getClass().getMethod("forceStopPackage", String.class, int.class).invoke(am, packageName, USER_CURRENT);
+                am.getClass().getMethod("forceStopPackage", String.class, int.class).invoke(am, packageName, user);
             } catch (Throwable error) {
                 ServerLog.w("forceStopPackage failed for " + packageName, error);
             }
@@ -278,7 +281,7 @@ public final class AndroidSystemPlatform {
                     appThreadClass, String.class, Intent.class, String.class, IBinder.class, String.class,
                     int.class, int.class, profilerClass, Bundle.class, int.class);
             int res = (int) startMethod.invoke(
-                    am, null, ShellContext.PACKAGE_NAME, launchIntent, null, null, null, 0, 0, null, options, USER_CURRENT);
+                    am, null, ShellContext.PACKAGE_NAME, launchIntent, null, null, null, 0, 0, null, options, user);
             return res >= 0;
         } catch (Throwable error) {
             ServerLog.e("startActivityAsUser failed for " + packageName + " on display " + displayId, error);
@@ -564,7 +567,7 @@ public final class AndroidSystemPlatform {
 
     public static CharSequence getClipboardText() {
         try {
-            ClipboardManager cm = (ClipboardManager) ShellContext.get().getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipboardManager cm = (ClipboardManager) ShellContext.forForegroundUser().getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) {
                 return null;
             }
@@ -581,7 +584,7 @@ public final class AndroidSystemPlatform {
 
     public static boolean setClipboardText(CharSequence text) {
         try {
-            ClipboardManager cm = (ClipboardManager) ShellContext.get().getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipboardManager cm = (ClipboardManager) ShellContext.forForegroundUser().getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) {
                 return false;
             }
@@ -595,7 +598,7 @@ public final class AndroidSystemPlatform {
 
     public static Closeable addClipboardListener(ClipboardManager.OnPrimaryClipChangedListener listener) {
         try {
-            ClipboardManager cm = (ClipboardManager) ShellContext.get().getSystemService(Context.CLIPBOARD_SERVICE);
+            ClipboardManager cm = (ClipboardManager) ShellContext.forForegroundUser().getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm == null) {
                 return () -> {
                 };

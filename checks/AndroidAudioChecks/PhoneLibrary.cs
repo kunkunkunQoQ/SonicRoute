@@ -9,6 +9,7 @@ internal static partial class Program
         string directory = Path.Combine(args.Length > 1 ? Path.GetDirectoryName(Path.GetFullPath(args[1]))! : AppContext.BaseDirectory,
             "phone-library-fixtures-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
+        await CheckAppSmartVolumeMigrationAsync(directory);
         string legacyPath = Path.Combine(directory, "legacy.json");
         var legacyDevice = new AndroidDevice("legacy-usb", "Legacy phone", "device", false);
         var legacyApp = new AndroidApp("cn.test.shared", "Legacy name", 101, "media");
@@ -118,9 +119,10 @@ internal static partial class Program
         var legacyMdns = new AndroidDevice("adb-hw-ip._adb-tls-connect._tcp", "mDNS", "device", true, "hw-legacy-ip");
         var identifiedIp = legacyIp with { HardwareId = "hw-legacy-ip", Name = "IP transport" };
         legacyIpStore.ObserveDevices(new[] { legacyMdns, identifiedIp });
-        Check(legacyIpStore.Profiles.Count == 1 && legacyIpStore.Profile.Name == "Saved IP phone"
+        Check(legacyIpStore.Profiles.Count == 2 && legacyIpStore.Profile.Name == "Saved IP phone"
+            && legacyIpStore.FindProfile(identifiedIp)?.RetainedApps.Count == 0
             && legacyIpStore.Profile.RetainedApps.Single() == legacyIpApp,
-            "legacy IP-only library is upgraded before mDNS-first transport deduplication and keeps its saved data");
+            "old IP-only settings are preserved separately until the user explicitly associates a verified attachment");
 
         var mergeStore = new AndroidPhoneStore(Path.Combine(directory, "stale-endpoint-profiles.json"));
         var mergeUsb = new AndroidDevice("usb-merge", "USB phone", "device", false, "hw-merge", "11");
@@ -139,14 +141,18 @@ internal static partial class Program
         var identifiedMergeIp = mergeIp with { HardwareId = "hw-merge", Name = "IP resolved" };
         var mergeMdns = new AndroidDevice("adb-merge._adb-tls-connect._tcp", "mDNS resolved", "device", true, "hw-merge");
         mergeStore.ObserveDevices(new[] { mergeMdns, identifiedMergeIp });
-        Check(mergeStore.Profiles.Count == 1 && mergeStore.Profile.Id == selectedIpId
+        Check(mergeStore.Profiles.Count == 2 && mergeStore.Profile.RetainedApps.Single() == ipSavedApp
+            && mergeStore.FindProfile(identifiedMergeIp)?.RetainedApps.Single() == usbSavedApp,
+            "a returning IP cannot merge a saved USB library and an old endpoint library");
+        Check(mergeStore.BindExplicit(identifiedMergeIp, selectedIpId, mergeStore.ManagementRevision)
+            && mergeStore.Profiles.Count == 1 && mergeStore.Profile.Id == selectedIpId
             && mergeStore.Profile.Name == "Saved IP name" && mergeStore.SelectProfile(selectedIpId)
             && mergeStore.Profile.RetainedApps.Select(a => a.Package).ToHashSet(StringComparer.Ordinal)
                 .SetEquals(new[] { usbSavedApp.Package, ipSavedApp.Package })
             && mergeStore.Profile.DisabledSmartVolumeApps.ToHashSet(StringComparer.Ordinal)
                 .SetEquals(new[] { usbSavedApp.Package, ipSavedApp.Package })
             && mergeStore.Profile.QuickPanelApps.Count == 2,
-            "raw scan merges stale USB and IP libraries, preserves selected identity, membership and SmartVolume settings");
+            "explicit selection merges the verified phone while preserving membership and Smart Volume settings");
 
         string settingsPath = Path.Combine(directory, "audio-settings.json");
         await File.WriteAllTextAsync(settingsPath, JsonSerializer.Serialize(new
@@ -203,6 +209,88 @@ internal static partial class Program
             && diskAUsb.Single().Name == "Catalog A",
             "restart reloads each phone's own disk catalogue and alternate transports hit the same saved identity");
 
+        string scopePath = Path.Combine(directory, "scope.json");
+        var scopes = new AndroidPhoneStore(scopePath);
+        var primaryUser = phoneAUsb with { AndroidUserId = 0 };
+        var secondaryUser = phoneAUsb with { AndroidUserId = 10 };
+        scopes.RememberDevice(primaryUser);
+        string ownerProfile = scopes.Profile.Id;
+        scopes.Retain(appA);
+        scopes.RememberDevice(secondaryUser);
+        Check(scopes.Profile.RetainedApps.Count == 0 && scopes.Profile.Id != ownerProfile
+            && AndroidDeviceIdentity.Key(primaryUser) != AndroidDeviceIdentity.Key(secondaryUser),
+            "Android users on the same hardware cannot inherit each other's pinned app or preference key");
+        scopes.SelectProfile(ownerProfile);
+        scopes.SetConnectionPolicy(ownerProfile, AndroidConnectionPolicy.AppOnly);
+        scopes.SetAdbBindingRevoked(ownerProfile, true);
+        var restricted = new AndroidPhoneStore(scopePath);
+        restricted.ObserveDevices([primaryUser]);
+        Check(restricted.Profile.AdbBindingRevoked && restricted.Profile.ConnectionPolicy == AndroidConnectionPolicy.AppOnly
+            && !restricted.BindExplicit(primaryUser, ownerProfile, restricted.ManagementRevision),
+            "policy and ADB revocation survive reload, observation and a stale add");
+        string pin = new('A', 64);
+        string appId = scopes.RegisterApp(pin, new(System.Net.IPAddress.Loopback, 1234), scopes.ManagementRevision).Id;
+        scopes.SetConnectionPolicy(ownerProfile, AndroidConnectionPolicy.Automatic);
+        var restoredAdb = primaryUser with { ConnectionTarget = "fixture", IdentityFingerprint = new string('1', 64) };
+        Check(scopes.BindExplicit(restoredAdb, ownerProfile, scopes.ManagementRevision, restoreAdbBinding: true)
+            && !scopes.Profile.AdbBindingRevoked, "explicit recovery on the authorized identified attachment restores the ADB channel");
+        scopes.MergeVerifiedAppAlias(ownerProfile, appId, pin, scopes.LibraryRevision, true, () => { }, null);
+        scopes.RevokeAppTrust(ownerProfile, pin);
+        var repaired = scopes.RegisterApp(pin, new(System.Net.IPAddress.Loopback, 4321), scopes.ManagementRevision);
+        Check(repaired.Id != ownerProfile && repaired.LastDevice!.IsApp
+            && scopes.FindProfile(primaryUser)?.AppPublicKeySha256 == null && scopes.FindProfile(primaryUser)!.RetainedApps.Single() == appA,
+            "fresh App pairing cannot revive a revoked dual-channel alias or inherit its pinned apps");
+
+        var labels = new AndroidAppCatalogCache(Path.Combine(directory, "catalog-scopes.json"),
+            (phone, _) => Task.FromResult<IReadOnlyList<AndroidApp>>([appA with { Name = phone.IsApp ? "Launcher" : "ADB catalog" }]));
+        var launcher = new AndroidDevice(pin, "Phone", "device", true) { IsApp = true, BoundAdbKey = AndroidDeviceIdentity.Key(primaryUser) };
+        await labels.GetAsync(primaryUser, false, default);
+        Check(!labels.TryGet(launcher, out _) && labels.TryFindCachedName(appA.Package, [secondaryUser]) == null,
+            "a linked App or secondary Android user cannot read a cached ADB catalogue or label");
+        await labels.GetAsync(launcher, false, default);
+        Check(labels.TryFindCachedName(appA.Package, [launcher]) == "Launcher" && labels.TryFindCachedName(appA.Package, [primaryUser]) == "ADB catalog",
+            "catalogue labels are selected by scope even when the phone key and package match");
+
+        var externalSettings = new AndroidAudioSettingsStore(Path.Combine(directory, "app-only-routing.json"));
+        var appOnly = launcher with { BoundAdbKey = null };
+        Check(settingsReload.Get(secondaryUser, appA.Package).Volume == 100 && settingsReload.Get(appOnly, appA.Package).Volume == 100,
+            "unscoped v1 primary-user ADB defaults never flow into another user or App-only peer");
+        string oldExternal = ExternalAudioPreference.AndroidKey(appOnly, appA.Package)!;
+        string logicalExternal = ExternalAudioPreference.AndroidKey(launcher, appA.Package)!;
+        string oldSink = AndroidOutputIdentity.FormatDeviceId(AndroidDeviceIdentity.Key(appOnly), "speaker");
+        externalSettings.RememberExternalAudio(new(oldExternal, "App", appA, 37, true, [oldSink], true, false));
+        await externalSettings.FlushAsync();
+        externalSettings = new AndroidAudioSettingsStore(externalSettings.FilePath);
+        Check(externalSettings.FindExternalAudio(oldExternal) is { Volume: 37, Muted: true, Resume: false },
+            "App-only saved card and routing preferences reload with the pinned peer key");
+        var undoExternal = externalSettings.MigrateConnectionPreferences(appOnly, primaryUser, true);
+        Check(externalSettings.FindExternalAudio(oldExternal) == null &&
+            externalSettings.FindExternalAudio(logicalExternal)?.Outputs.Single() ==
+                AndroidOutputIdentity.FormatDeviceId(AndroidDeviceIdentity.Key(primaryUser), "speaker"),
+            "a verified link moves the original card and its output to the logical key");
+        undoExternal!();
+        Check(externalSettings.FindExternalAudio(logicalExternal) == null && externalSettings.FindExternalAudio(oldExternal)?.Volume == 37,
+            "failed verified linking can restore the exact external audio preference");
+        externalSettings.RetireExternalPhone(appOnly, true);
+        await externalSettings.FlushAsync();
+        Check(new AndroidAudioSettingsStore(externalSettings.FilePath).ExternalAudio.Count == 0,
+            "removing an App-only device also removes its saved card");
+        await labels.ForgetAsync(primaryUser);
+        Check(!labels.TryGet(primaryUser, out _) && labels.TryFindCachedName(appA.Package, [primaryUser]) == null
+            && labels.TryGet(launcher, out _), "forgetting a catalogue clears its memory and disk entries while preserving other scopes");
+        var foreground = new PairingFixtureTransport();
+        await using var fileClient = new AdbClient(directory, foreground);
+        var staleFileTarget = new AndroidFileTransfer(fileClient, "fixture", androidUserId: 10);
+        bool stoppedFile = false;
+        try { await staleFileTarget.SendAsync(scopePath, AndroidFileTransfer.Downloads, default); }
+        catch (SrapException error) when (error.Code == "stale_session") { stoppedFile = true; }
+        Check(stoppedFile && foreground.Pushed == 0 && foreground.Commands.SequenceEqual(["am get-current-user"]),
+            "a file send on a stale Android user cannot create a staging file");
+        var videoCommand = AdbVideoStreamTransport.BuildServerShellCommand("/data/local/tmp/runtime.jar",
+            new VideoStreamOpenRequest(secondaryUser, appA, "01020304", new VideoServerOptions()));
+        var audioCommand = ScrcpyAdbTransport.BuildServerShellCommand("/data/local/tmp/runtime.jar", "01020304", appA, true, new(), 10);
+        Check(videoCommand.Contains("SONICROUTE_ANDROID_USER=10 CLASSPATH=") && audioCommand.Contains("SONICROUTE_ANDROID_USER=10 CLASSPATH="),
+            "video and audio helpers receive the selected foreground user in their process environment");
         if (args.Length > 1 && !string.IsNullOrWhiteSpace(args[1]))
             await File.WriteAllTextAsync(args[1], JsonSerializer.Serialize(new
             {
@@ -210,5 +298,42 @@ internal static partial class Program
                 DeviceAccess = false, CleanupPerformed = false
             }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"PASS {_checks} phone-library assertions; no ADB or device access.");
+    }
+
+    private static async Task CheckAppSmartVolumeMigrationAsync(string directory)
+    {
+        var saved = new AndroidDevice(new string('A', 64), "Saved App", "offline", true) { IsApp = true };
+        var fresh = saved with { Serial = new string('B', 64) };
+        var adb = new AndroidDevice("scope-usb", "ADB only", "device", false) { HardwareId = "scope-usb" };
+        var address = System.Net.IPEndPoint.Parse("127.0.0.1:12345");
+        foreach (var (global, perPhone, expected) in new (bool?, bool?, bool)[]
+            { (null, null, true), (false, null, false), (true, null, true), (false, true, true), (true, false, false) })
+        {
+            string path = Path.Combine(directory, $"smart-{global}-{perPhone}.json");
+            var file = JsonSerializer.SerializeToNode(new
+            {
+                Version = 3, SelectedId = "app", Phones = new[]
+                {
+                    new { Id = "app", Name = "", Device = saved, Apps = Array.Empty<AndroidApp>(), AppPublicKeySha256 = (string?)saved.Serial },
+                    new { Id = "adb", Name = "", Device = adb, Apps = Array.Empty<AndroidApp>(), AppPublicKeySha256 = (string?)null }
+                }
+            })!.AsObject();
+            if (global.HasValue) file["AppSmartVolumeEnabled"] = global.Value;
+            if (perPhone.HasValue) file["Phones"]![0]!["DefaultSmartVolume"] = perPhone.Value;
+            await File.WriteAllTextAsync(path, file.ToJsonString());
+            var store = new AndroidPhoneStore(path);
+            string entirePhone = AndroidApp.DeviceAudioPackage;
+            Check(store.AppSmartVolumeEnabled == expected && store.IsSmartVolumeEnabled(saved, entirePhone) == expected
+                && store.IsSmartVolumeEnabled(adb, entirePhone), $"old global={global}, profile={perPhone}: only the existing App inherits its effective choice");
+            store.RegisterApp(fresh.Serial, address, store.ManagementRevision);
+            Check(store.AppSmartVolumeEnabled && store.IsSmartVolumeEnabled(fresh, entirePhone),
+                "a newly authenticated phone starts enabled even when a saved phone inherited a legacy opt-out");
+            store.RegisterApp(saved.Serial, address, store.ManagementRevision);
+            var reopened = new AndroidPhoneStore(path);
+            Check(reopened.AppSmartVolumeEnabled == expected && reopened.IsSmartVolumeEnabled(saved, entirePhone) == expected
+                && reopened.IsSmartVolumeEnabled(fresh, entirePhone), "registration, selection and disk reload retain independent migrated choices");
+            using var json = JsonDocument.Parse(await File.ReadAllTextAsync(path));
+            Check(!json.RootElement.TryGetProperty("AppSmartVolumeEnabled", out _), "saving materializes a legacy default on its original profiles only");
+        }
     }
 }

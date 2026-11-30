@@ -65,27 +65,30 @@ internal sealed partial class PhonePreview
     {
         StartRequestedScreenViewers();
         await StartPhoneRequestedPlaybackAsync().ConfigureAwait(false);
-        await Sources.SuspendUnavailableAsync(device => device.IsApp
-            ? Connections.IsCurrentAudioAttachment(device)
-            : Discovery.CurrentDevices == null || Connections.IsCurrent(device)).ConfigureAwait(false);
+        foreach (var source in Sources.Sources)
+            if (source.Device.IsApp && !source.App.IsDeviceAudio)
+                EnqueueAppMetadataResolution(source.Device, source.App.Package);
+        bool Current(AndroidDevice device) => Connections.IsCurrent(device) || !device.IsApp && Discovery.CurrentDevices == null &&
+            Store.FindProfile(device) is { ManuallyDisconnected: false, AdbBindingRevoked: false, ConnectionPolicy: not AndroidConnectionPolicy.AppOnly };
+        await Sources.SuspendUnavailableAsync(Current).ConfigureAwait(false);
         foreach (var (key, attempt) in captureAttempts.ToArray())
-            if (attempt.Device.IsApp ? !Connections.IsCurrentAudioAttachment(attempt.Device)
-                : Discovery.CurrentDevices != null && !Connections.IsCurrent(attempt.Device))
+            if (!Current(attempt.Device))
                 captureAttempts.Remove(key);
-        if (Discovery.CurrentDevices == null) return;
 
         var saved = Settings.ExternalAudio;
         var legacy = Settings.GetSavedSources();
         var keys = saved.Where(p => p.App != null && p.Resume).Select(p => p.DeviceKey!).Concat(legacy.Select(p => p.DeviceKey))
             .ToHashSet(StringComparer.Ordinal);
-        UpdateWirelessWatch(Store.Profiles.Where(p => !p.ManuallyDisconnected
+        UpdateWirelessWatch(Store.Profiles.Where(p => !p.ManuallyDisconnected && !p.AdbBindingRevoked
+            && p.ConnectionPolicy != AndroidConnectionPolicy.AppOnly
             && p.WirelessReconnectTarget(discoverFromUsb: false) != null
             && AndroidDeviceIdentity.StableKey(p.LastDevice) is { } key && keys.Contains(key)
-            && Connections.Get(p.LastDevice).State == AndroidManagedConnectionState.Offline)
+            && Connections.Get(p.LastDevice) is { Adb: null, State: AndroidManagedConnectionState.Offline or AndroidManagedConnectionState.Connected })
             .Select(p => p.LastDevice!).ToArray());
         foreach (var choice in saved)
         {
-            if (!choice.Resume || choice.App == null || Connections.ResolveKey(choice.DeviceKey!) is not { } online) continue;
+            if (!choice.Resume || choice.App == null || Connections.ResolveCaptureKey(choice.DeviceKey!, choice.App.Package,
+                allowApp: choice.Outputs.Contains(AndroidAudioSession.SourcePhoneOutputId)) is not { } online) continue;
             var live = Sources.Sources.FirstOrDefault(s => s.App.Package == choice.App.Package && AndroidDeviceIdentity.Matches(s.Device, online));
             if (live == null)
                 await ResumeCaptureAsync(choice.Key, online, choice.App, choice.Outputs).ConfigureAwait(false);
@@ -110,9 +113,11 @@ internal sealed partial class PhonePreview
         foreach (var old in legacy)
         {
             string key = old.DeviceKey + "\n" + old.Package;
-            if (Settings.FindExternalAudio(key) != null || Connections.ResolveKey(old.DeviceKey) is not { } online) continue;
+            if (Settings.FindExternalAudio(key) != null || Connections.ResolveCaptureKey(old.DeviceKey, old.Package,
+                allowApp: old.Outputs.Contains(AndroidAudioSession.SourcePhoneOutputId)) is not { } online) continue;
             var app = old.Package == AndroidApp.DeviceAudioPackage ? AndroidApp.DeviceAudio
-                : (!online.IsApp ? Store.FindProfile(online)?.RetainedApps.FirstOrDefault(item => item.Package == old.Package) : null)
+                : online.IsApp ? ResolveKnownAppMetadata(online, old.Package)
+                : Store.FindProfile(online)?.RetainedApps.FirstOrDefault(item => item.Package == old.Package)
                     ?? new AndroidApp(old.Package, old.Package, -1, "");
             await ResumeCaptureAsync(key, online, app, old.Outputs).ConfigureAwait(false);
         }
@@ -130,17 +135,22 @@ internal sealed partial class PhonePreview
             if (Operations.AppCapture(device) is not { PlayOnComputer: true, Grant: { } grant, LocalSourceKey: { } key } permission) continue;
             if (phonePlaybackRequests.TryGetValue(profile.Id, out var previous) && ReferenceEquals(previous.Device, device)
                 && previous.Grant == grant) continue;
-            phonePlaybackRequests[profile.Id] = (device, grant);
             if (Sources.Sources.Any(source => AndroidDeviceIdentity.Matches(source.Device, device)
-                && source.App.Package == key && source.Session.State.State != CaptureState.Failed)) continue;
+                && source.App.Package == key && source.Session.State.State != CaptureState.Failed))
+            {
+                phonePlaybackRequests[profile.Id] = (device, grant);
+                continue;
+            }
             try
             {
-                var app = permission.IsDeviceMedia ? AndroidApp.DeviceAudio : new AndroidApp(key, key, 0, "");
-                if (Operations.AppCapture(device) != permission || !Connections.IsCurrentAudioAttachment(device)) continue;
+                var app = permission.IsDeviceMedia ? AndroidApp.DeviceAudio : ResolveKnownAppMetadata(device, key, permission.Label);
+                if (!permission.SameGrant(Operations.AppCapture(device)) || !Connections.IsCurrentAudioAttachment(device)) continue;
+                phonePlaybackRequests[profile.Id] = (device, grant);
                 var preferences = Settings.FindExternalAudio(ExternalAudioPreference.AndroidKey(device, app.Package));
                 var selected = preferences?.Outputs ?? Settings.Get(device, app.Package).ResumeOutputs ?? [null];
                 var local = ExternalAudioBridge.ResolveAvailableOutputs(selected)
                     .Where(id => id != AndroidAudioSession.SourcePhoneOutputId && !AndroidOutputIdentity.IsPhoneOutput(id)).ToArray();
+                if (!permission.IsDeviceMedia) EnqueueAppMetadataResolution(device, key);
                 await Sources.PlayPhoneRequestAsync(device, app, local.Length == 0 ? [null] : local).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }
@@ -159,6 +169,11 @@ internal sealed partial class PhonePreview
         if (captureAttempts.TryGetValue(key, out var attempted) && AndroidDeviceIdentity.SameTransport(attempted.Device, online)
             && attempted.Grant == grant?.Grant) return;
         captureAttempts[key] = (online, grant?.Grant);
+        if (online.IsApp && !app.IsDeviceAudio)
+        {
+            app = ResolveKnownAppMetadata(online, app.Package, grant?.Label, app.IconPng);
+            EnqueueAppMetadataResolution(online, app.Package);
+        }
         try { await Sources.ResumeAsync(online, app, ExternalAudioBridge.ResolveAvailableOutputs(outputs)).ConfigureAwait(false); }
         catch (OperationCanceledException) { }
         catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.Resume", error); }

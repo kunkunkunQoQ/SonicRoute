@@ -43,7 +43,7 @@ internal static partial class PcRoutingApi
         if (!IsPhoneOutputDevice(id)) return id;
         if (!AndroidOutputIdentity.TryParseDeviceId(id, out var key, out var sink) || Phones?.ExistingPhone is not { } phone)
             return null;
-        var online = phone.Connections.ResolveKey(key);
+        var online = phone.Connections.ResolveFeatureKey(key, PhoneFeature.Playback);
         if (online == null || !phone.Operations.CanPlayPcm(online) || phone.Store.FindProfile(online) is not { } profile) return null;
         if (AndroidOutputIdentity.IsPhoneCurrentOutput(id))
             return AndroidOutputIdentity.FormatDeviceId(AndroidDeviceIdentity.Key(online), AndroidOutputSink.Current.Key);

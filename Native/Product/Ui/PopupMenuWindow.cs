@@ -14,15 +14,20 @@ internal sealed class UiMenuItem
     public string Text { get; set; } = "";
     public Action? Click { get; init; }
     public bool IsSeparator { get; init; }
+    public bool IsText { get; private init; }
+    internal bool CanSelect => Enabled && !IsText && !IsSeparator;
     public bool Checked { get => _checked == true; init => _checked = value; }
     public bool Enabled { get; init; } = true;
     public UiIcon? Icon { get; init; }
     public string? Tooltip { get; set; }
     public List<UiMenuItem>? SubItems { get; init; }
+    public Func<List<UiMenuItem>>? BuildSubItems { get; init; }
+    internal bool HasSubmenu => BuildSubItems != null || SubItems is { Count: > 0 };
     public Action<PopupMenuWindow>? SubmenuOpened { get; init; }
     public float MaxTextWidth { get; init; } = float.PositiveInfinity;
 
     public static UiMenuItem Separator() => new() { IsSeparator = true };
+    public static UiMenuItem Information(string text, bool available = true) => new() { Text = text, IsText = true, Enabled = available };
 }
 
 /// <summary>
@@ -101,7 +106,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         ReleasePointerCapture();
         CloseSubMenu();
         _items = items;
-        int focus = _focusOnLoad ? items.FindIndex(i => i.Enabled && !i.IsSeparator) : -1;
+        int focus = _focusOnLoad ? items.FindIndex(i => i.CanSelect) : -1;
         _focusedIndex = _hoverIndex = focus;
         _focusOnLoad = false;
         _scroll.Offset = 0;
@@ -117,7 +122,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         Place();
         if (_openSubIndex == index && _subMenu != null)
         {
-            if (next.SubItems is { Count: > 0 } children) _subMenu.UpdateItems(children);
+            if (next.HasSubmenu) _subMenu.UpdateItems(next.BuildSubItems?.Invoke() ?? next.SubItems!);
             else CloseSubMenu();
         }
     }
@@ -187,12 +192,12 @@ internal sealed class PopupMenuWindow : LayeredWindow
             var size = ctx.MeasureText(item.Text, UiMetrics.FontFamily, 12.5f, 400, maxWDip, 32f, false);
             float h = TrayStyle ? size.Height + 12f : ItemH;
             float textW = MathF.Min(size.Width, item.MaxTextWidth);
-            float subW = item.Checked || item.SubItems is { Count: > 0 } ? 22f : 0f;
+            float subW = item.Checked || item.HasSubmenu ? 22f : 0f;
             float rowW = PadX * 2f + (anyLeftCol ? 28f : 10f) + textW + subW + 20f;
             if (TrayStyle)
             {
                 // WPF ItemBorder has 8 DIP horizontal padding and 10 DIP before its mark.
-                float mark = item.Checked || item.SubItems is { Count: > 0 }
+                float mark = item.Checked || item.HasSubmenu
                     ? 10f + ctx.MeasureText(item.Checked ? "✓" : "›", UiMetrics.FontFamily, 12.5f, 400, 40f, 32f, false).Width : 0f;
                 rowW = PadX * 2f + 16f + textW + mark;
             }
@@ -252,21 +257,26 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 continue;
             }
             bool highlighted = i == _hoverIndex || i == _focusedIndex || i == _openSubIndex;
-            if (highlighted && item.Enabled)
+            if (highlighted && item.CanSelect)
                 g.FillRoundedRect(r, 4f, _theme.NavHover);
 
             if (_hit.AccessibilityEnabled)
             {
                 string id = item.AccessibleId;
-                _hit.Add(id, r, UiCursorKind.Arrow, item.Tooltip);
-                _hit.Describe(id, item.Text, UiAccessibleRole.MenuItem, item.CheckedState, item.Enabled);
+                if (item.IsText)
+                    _hit.DescribeControl(id, r, item.Text, UiAccessibleRole.Text, null, item.Enabled);
+                else
+                {
+                    _hit.Add(id, r, UiCursorKind.Arrow, item.Tooltip);
+                    _hit.Describe(id, item.Text, UiAccessibleRole.MenuItem, item.CheckedState, item.Enabled);
+                }
             }
             else if (!string.IsNullOrEmpty(item.Tooltip))
                 _hit.Add("menu.tip." + i, r, UiCursorKind.Arrow, item.Tooltip);
             if (TrayStyle)
             {
                 UiColor color = item.Enabled ? _theme.TextPrimary : _theme.TextPrimary.WithAlphaFraction(0.5f);
-                string? mark = item.SubItems is { Count: > 0 } ? "›" : item.Checked ? "✓" : null;
+                string? mark = item.HasSubmenu ? "›" : item.Checked ? "✓" : null;
                 var label = r.Deflate(8f, 0f);
                 if (mark != null)
                 {
@@ -295,7 +305,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 g.DrawIcon(UiIcon.Check, new UiRect(r.Right - rightReserve - 12f, r.CenterY - 6f, 12f, 12f), fg);
                 rightReserve += 20f;
             }
-            if (item.SubItems is { Count: > 0 })
+            if (item.HasSubmenu)
             {
                 g.DrawIcon(UiIcon.ChevronRight, new UiRect(r.Right - 16f, r.CenterY - 5f, 10f, 10f), _theme.TextSecondary, 1.8f);
                 rightReserve += 16f;
@@ -320,7 +330,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         {
             _hoverIndex = next;
             _focusedIndex = next;
-            SetCursorKind(!TrayStyle && next >= 0 && _items[next].Enabled ? UiCursorKind.Hand : UiCursorKind.Arrow);
+            SetCursorKind(!TrayStyle && next >= 0 && _items[next].CanSelect ? UiCursorKind.Hand : UiCursorKind.Arrow);
             CancelPendingHover();
             // Give diagonal travel to the existing child a chance to cross its parent row.
             if (!leftDown && _openSubIndex >= 0 && _schedule != null && next != _openSubIndex)
@@ -353,7 +363,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
             return;
         }
         int index = HitIndex(e.X, e.Y);
-        _pressedItem = index >= 0 && _items[index].Enabled ? _items[index] : null;
+        _pressedItem = index >= 0 && _items[index].CanSelect ? _items[index] : null;
     }
 
     protected override void OnPointerUp(UiPointerEventArgs e)
@@ -407,12 +417,12 @@ internal sealed class PopupMenuWindow : LayeredWindow
         if (vk == 0x27 /*VK_RIGHT*/ && _focusedIndex >= 0 && _focusedIndex < _items.Count)
         {
             var cur = _items[_focusedIndex];
-            if (cur.Enabled && cur.SubItems is { Count: > 0 })
+            if (cur.CanSelect && cur.HasSubmenu)
             {
                 OpenSubMenu(_focusedIndex);
                 if (_subMenu is not null && _subMenu._items.Count > 0)
                 {
-                    int first = _subMenu._items.FindIndex(i => i.Enabled && !i.IsSeparator);
+                    int first = _subMenu._items.FindIndex(i => i.CanSelect);
                     _subMenu._focusOnLoad = first < 0;
                     _subMenu._focusedIndex = first;
                     _subMenu._hoverIndex = first;
@@ -430,7 +440,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
             for (int step = 0; step < count; step++)
             {
                 idx = (idx + dir + count) % count;
-                if (!_items[idx].IsSeparator && _items[idx].Enabled)
+                if (_items[idx].CanSelect)
                 {
                     _focusedIndex = idx;
                     _hoverIndex = idx;
@@ -458,7 +468,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
     protected override void PerformAccessibleItem(string id, bool activate)
     {
         int index = _items.FindIndex(item => item.MatchesAccessibleId(id));
-        if (index < 0 || !_items[index].Enabled || _items[index].IsSeparator) return;
+        if (index < 0 || !_items[index].CanSelect) return;
         CancelPendingHover();
         _focusedIndex = _hoverIndex = index;
         if (activate) { ActivateItem(index); return; }
@@ -496,8 +506,8 @@ internal sealed class PopupMenuWindow : LayeredWindow
     {
         if (idx < 0 || idx >= _items.Count) return;
         var item = _items[idx];
-        if (!item.Enabled || item.IsSeparator) return;
-        if (item.SubItems is { Count: > 0 })
+        if (!item.CanSelect) return;
+        if (item.HasSubmenu)
         {
             OpenSubMenu(idx);
             return;
@@ -510,7 +520,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     private void HandleSubMenuHover(int idx)
     {
-        if (idx >= 0 && _items[idx].SubItems is { Count: > 0 } && _items[idx].Enabled)
+        if (idx >= 0 && _items[idx].HasSubmenu && _items[idx].CanSelect)
         {
             if (_openSubIndex != idx) OpenSubMenu(idx);
         }
@@ -524,7 +534,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
     {
         if (_openSubIndex == idx && _subMenu is { IsVisible: true }) return;
         CloseSubMenu();
-        var sub = _items[idx].SubItems;
+        var sub = _items[idx].BuildSubItems?.Invoke() ?? _items[idx].SubItems;
         if (sub is null || sub.Count == 0) return;
         _openSubIndex = idx;
         var child = _subMenu = new PopupMenuWindow(_theme, sub, Handle, this);
@@ -568,7 +578,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         float contentY = y - PadY + _scroll.Offset;
         for (int i = 0; i < _itemRects.Count; i++)
         {
-            if (_items[i].IsSeparator) continue;
+            if (_items[i].IsSeparator || _items[i].IsText) continue;
             var r = _itemRects[i];
             if (contentY >= r.Y && contentY < r.Bottom) return i;
         }

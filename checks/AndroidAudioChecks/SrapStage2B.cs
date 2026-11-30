@@ -54,15 +54,15 @@ internal static partial class Program
         var endpoint = (IPEndPoint)mainListener.LocalEndpoint;
         string parent = Guid.NewGuid().ToString("N");
         Task<SslStream> AcceptHello(TcpListener listener, bool primary) => AcceptSrapFixtureAsync(listener, cert, identity.Fingerprint,
-            primary ? parent : null, new JsonArray(new JsonObject { ["id"] = SrapSession.AliasCapability, ["state"] = "available" }), ct);
+            primary ? parent : null, new JsonArray(new JsonObject { ["id"] = SrapSession.AliasCapability, ["state"] = "available", ["limits"] = new JsonObject { ["appUid"] = "10128" } }), ct);
         var accept = AcceptHello(mainListener, true);
         using var session = await new SrapClient(identity).ConnectAsync(endpoint, pin, ct);
         using var main = await accept;
         var app = transport.Admit(store.Profile, session);
         Check(manager.IsCurrent(app) && manager.IsCurrent(adb) && store.Profiles.Count == 2, "pair leaves two independent admitted profiles");
-        Check(!store.AppSmartVolumeEnabled && !store.IsSmartVolumeEnabled(app, AndroidApp.DeviceAudioPackage),
-            "a phone library without a shared App Smart Volume setting defaults to off");
-        store.SetAppSmartVolume(true);
+        Check(store.AppSmartVolumeEnabled && store.IsSmartVolumeEnabled(app, AndroidApp.DeviceAudioPackage),
+            "a new App profile defaults to Smart Volume on");
+        store.SetAppSmartVolume(false);
         long seq = 0;
         foreach (var scenario in new[] { "wrong signature", "stale profile", "accepted" })
         {
@@ -147,11 +147,12 @@ internal static partial class Program
         using var server = await reconnect;
         var linked = transport.Admit(store.Profile, fresh);
         Check(manager.Resolve(adb) == adb, "both channels available uses ADB by default");
-        Check(store.IsSmartVolumeEnabled(linked, AndroidApp.DeviceAudioPackage),
-            "the App identity reconnects with the shared Smart Volume setting enabled after binding");
-        var operations = new SrapOperationAdapter(new AdbOperationAdapter(client), transport, manager.IsCurrent);
+        Check(!store.AppSmartVolumeEnabled && !store.IsSmartVolumeEnabled(linked, AndroidApp.DeviceAudioPackage)
+            && !store.IsSmartVolumeEnabled(adb, AndroidApp.DeviceAudioPackage),
+            "verified binding and App reconnect preserve the explicit off choice on both channels when ADB had no choice");
+        var operations = new SrapOperationAdapter(new AdbOperationAdapter(client), transport, manager.IsCurrent, manager.OperationToken);
         var pinned = new AndroidApp("example.saved", "Saved ADB app", 10080, "media");
-        const string folder = "/sdcard/Download/ADB";
+        string folder = "/sdcard/Download/ADB";
         store.Retain(pinned);
         store.SetSmartVolume(pinned.Package, false);
         store.SetReceiveFolder(id, folder);
@@ -180,9 +181,9 @@ internal static partial class Program
         Check(staleCatalog, "a UID read completing after ADB loss cannot open the package");
         var adbLifetime = manager.OperationToken(adb);
         manager.SelectAppTransport(id, pin, true);
-        Check(adbLifetime.IsCancellationRequested && !operations.CanSyncClipboard(linked) && !operations.CanWriteFiles(linked)
-            && operations.FileRoot(linked) == null && !operations.CanSyncClipboard(adb) && !operations.CanWriteFiles(adb),
-            "switching one bound phone to App cancels old ADB work and hides files and clipboard on both handles");
+        Check(!adbLifetime.IsCancellationRequested && !operations.CanSyncClipboard(linked) && !operations.CanWriteFiles(linked)
+            && operations.FileRoot(linked) == null && operations.CanSyncClipboard(adb) && operations.CanWriteFiles(adb),
+            "preferring App leaves the verified ADB file and clipboard channel active");
         async Task Rejected(Func<Task> action, string reason, string label)
         {
             try { await action(); }
@@ -192,12 +193,19 @@ internal static partial class Program
         await Rejected(() => operations.OpenFiles(linked).ListAsync(folder, ct), "unsupported", "App files cannot fall back to ADB");
         await Rejected(() => operations.OpenClipboard(linked).SendAsync("fixture", 0, ct), "unsupported", "App clipboard cannot fall back to ADB");
         await Rejected(() => operations.EncodersAsync(linked, ct), "unsupported", "ADB encoder choices stay on the ADB transport");
+        manager.SetConnectionPolicy(id, AndroidConnectionPolicy.AppOnly);
+        Check(adbLifetime.IsCancellationRequested && manager.ForFeature(linked, PhoneFeature.Files) == null, "App Only cancels ADB work");
         await Rejected(() => adbFiles.ListAsync(folder, ct), "stale_session", "an old ADB browser refuses work after a switch");
         await Rejected(() => adbClipboard.SendAsync("fixture", 0, ct), "stale_session", "an old ADB clipboard refuses work after a switch");
+        manager.SetConnectionPolicy(id, AndroidConnectionPolicy.PreferApp);
+        await Rejected(() => adbFiles.ListAsync(folder, ct), "stale_session", "reenabling ADB does not revive a retired file browser");
+        await Rejected(() => adbClipboard.SendAsync("fixture", 0, ct), "stale_session", "reenabling ADB does not replay commands from the retired clipboard client");
         store.Remove(pinned.Package);
-        store.Retain(pinned with { Package = "example.app.only" });
-        store.SetSmartVolume(pinned.Package, true);
-        store.SetReceiveFolder(id, "/sdcard/Download/Other");
+        Check(store.Profile.RetainedApps.Count == 0, "removing a logical pin works on the App attachment");
+        store.Retain(pinned);
+        store.SetSmartVolume(pinned.Package, false);
+        folder = "/sdcard/Download/Other";
+        store.SetReceiveFolder(id, folder);
         store.SetAppSmartVolume(false);
         Check(!store.IsSmartVolumeEnabled(linked, pinned.Package)
             && store.Profile.DisabledSmartVolumeApps.SequenceEqual([pinned.Package]),
@@ -208,8 +216,8 @@ internal static partial class Program
         var preserved = reloaded.Profile;
         Check(preserved.RetainedApps.Single() == pinned && preserved.DisabledSmartVolumeApps.Contains(pinned.Package)
             && preserved.ReceiveFolder == folder && reloaded.AppSmartVolumeEnabled
-            && reloaded.IsSmartVolumeEnabled(linked, pinned.Package) && reloaded.IsSmartVolumeEnabled(linked, AndroidApp.DeviceAudioPackage),
-            "reopening the library restores shared App Smart Volume and independent ADB pins, gain and receive folder");
+            && !reloaded.IsSmartVolumeEnabled(linked, pinned.Package) && reloaded.IsSmartVolumeEnabled(linked, AndroidApp.DeviceAudioPackage),
+            "reopening restores the logical profile's pins, gain and receive folder across both channels");
         Check(manager.VerifiedAdbForDisplay(linked) == adb && manager.VerifiedAdbForDisplay(app) == null,
             "the interactive-window switch resolves only the live, cryptographically linked ADB profile");
         Check(manager.Resolve(adb) == linked && manager.OnlineDevices.Count == 1 && AndroidDeviceIdentity.Key(linked) == AndroidDeviceIdentity.Key(adb)
@@ -218,7 +226,8 @@ internal static partial class Program
         Check(manager.VerifiedAdbForDisplay(linked) == null, "an offline ADB profile offers no interactive-window switch");
         Check(manager.Resolve(adb) == linked, "ADB loss keeps the linked App online");
         discovery.Publish([adb, adb with { ConnectionTarget = AdbTransportTarget.CreateDirect("usb-234"), TransportId = "usb-234" }]);
-        Check(manager.Get(adb).State == AndroidManagedConnectionState.IdentityConflict, "ambiguous two-device evidence prohibits even preferred App fallback");
+        Check(manager.Get(adb) is { State: AndroidManagedConnectionState.Connected, Adb: null } && manager.Resolve(adb) == linked,
+            "ambiguous ADB devices remain isolated while the independently authenticated App stays online");
         Check(manager.VerifiedAdbForDisplay(linked) == null, "ambiguous ADB devices offer no interactive-window switch");
         discovery.Publish([adb]);
         transport.RevokeTrust(id, pin);
@@ -231,7 +240,7 @@ internal static partial class Program
             "returning to ADB restores the saved ADB pane and editable smart volume");
         manager.SelectAppTransport(id, pin, null);
         var unlinked = new AndroidPhoneStore(statePath);
-        Check(unlinked.Profile is { AppPublicKeySha256: null, PreferAppTransport: false } && unlinked.Profile.Id == id
+        Check(unlinked.Profile.AppPublicKeySha256 == null && unlinked.Profile.ConnectionPolicy == store.Profile.ConnectionPolicy && unlinked.Profile.Id == id
             && unlinked.AppSmartVolumeEnabled, "explicit unlink keeps the ADB profile and the setting shared by App connections");
         await using var lostServer = new FakeAdbServer();
         var lostSocket = new AdbSocketClient(lostServer.EndPoint);

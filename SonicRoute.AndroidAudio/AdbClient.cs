@@ -11,8 +11,18 @@ namespace SonicRoute.AndroidAudio;
 
 public sealed class AdbClient : IDisposable, IAsyncDisposable
 {
+    internal AdbMediaVolume MediaVolume { get; } = new();
     private readonly object _identityGate = new();
     private readonly Dictionary<string, (string? HardwareId, string? Fingerprint)> _identities = new(StringComparer.Ordinal);
+    private readonly Dictionary<AdbWifiAliasPair, WifiAliasCheck> _wifiAliasChecks = new();
+    private CancellationTokenSource? _wifiAliasLifetime;
+    private bool _wifiAliasClosed;
+    internal Func<AndroidDevice, bool>? AllowWifiAliasChallenge { get; set; }
+    private sealed class WifiAliasCheck
+    {
+        internal readonly TaskCompletionSource<bool> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal long RetryAfter = long.MaxValue;
+    }
     private readonly AndroidRuntimeBundle? _bundle;
     private readonly string? _runtimeDirectory;
     private readonly IAdbTransport? _explicitTransport;
@@ -361,6 +371,7 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
 
     public void Dispose()
     {
+        StopWifiAliasChecksAsync().GetAwaiter().GetResult();
         var resolved = Interlocked.Exchange(ref _resolvedTransport, null);
         if (resolved is IAsyncDisposable asyncDisposable)
             asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
@@ -370,6 +381,7 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        await StopWifiAliasChecksAsync().ConfigureAwait(false);
         var resolved = Interlocked.Exchange(ref _resolvedTransport, null);
         if (resolved is IAsyncDisposable asyncDisposable)
             await asyncDisposable.DisposeAsync().ConfigureAwait(false);
@@ -403,13 +415,164 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
                 return Task.FromResult(device with { State = "offline" });
             return ResolveIdentityAsync(device with { ConnectionTarget = target }, token);
         })).ConfigureAwait(false);
+        await VerifyWifiAliasesAsync(resolved, transport, token).ConfigureAwait(false);
         return deduplicate ? AndroidDeviceIdentity.Distinct(resolved) : resolved;
+    }
+
+    internal async Task VerifyWifiAliasesAsync(AndroidDevice[] devices, IAdbTransport transport, CancellationToken token)
+    {
+        if (devices.Length < 2) return;
+        int found = 0;
+        foreach (var device in devices)
+            if (AdbWifiAliasPair.IsMdnsCandidate(device) && ++found == 2) break;
+        if (found < 2) return;
+        var groups = Enumerable.Range(0, devices.Length).Where(i => AdbWifiAliasPair.IsMdnsCandidate(devices[i]))
+            .GroupBy(i => (devices[i].HardwareId, devices[i].AndroidUserId));
+        var work = new List<Task>();
+        foreach (var group in groups)
+        {
+            if (group.Count() != 2) continue;
+            int a = group.First(), b = group.Last();
+            if (AdbWifiAliasPair.Create(devices[a], devices[b]) is not { } pair) continue;
+            work.Add(ApplyAsync(a, b, pair));
+        }
+        await Task.WhenAll(work).ConfigureAwait(false);
+
+        async Task ApplyAsync(int a, int b, AdbWifiAliasPair pair)
+        {
+            bool Allowed() => AllowWifiAliasChallenge?.Invoke(devices[a]) != false && AllowWifiAliasChallenge?.Invoke(devices[b]) != false;
+            if (!Allowed()) return;
+            WifiAliasCheck check;
+            bool start = false;
+            CancellationToken lifetime;
+            lock (_wifiAliasChecks)
+            {
+                if (_wifiAliasClosed) return;
+                if (!_wifiAliasChecks.TryGetValue(pair, out check!) || Environment.TickCount64 >= check.RetryAfter)
+                {
+                    if (_wifiAliasChecks.Count >= 64 && check == null)
+                    {
+                        var old = _wifiAliasChecks.FirstOrDefault(entry => entry.Value.Result.Task.IsCompleted &&
+                            (!devices.Any(d => d.ConnectionTarget == entry.Key.First) || !devices.Any(d => d.ConnectionTarget == entry.Key.Second)));
+                        if (old.Key == null) return;
+                        _wifiAliasChecks.Remove(old.Key);
+                    }
+                    _wifiAliasChecks[pair] = check = new();
+                    start = true;
+                }
+                lifetime = (_wifiAliasLifetime ??= new()).Token;
+            }
+            // A canceled observer cannot cancel another observer's bounded probe.
+            if (start) _ = ObserveAsync();
+            if (!await check.Result.Task.WaitAsync(token).ConfigureAwait(false) || !Allowed()) return;
+            token.ThrowIfCancellationRequested();
+            devices[a] = devices[a] with { WifiAliasProof = pair };
+            devices[b] = devices[b] with { WifiAliasProof = pair };
+
+            async Task ObserveAsync()
+            {
+                bool matched = false;
+                try { matched = await ReadWifiAliasProofAsync(pair, transport, Allowed, lifetime).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
+                // A failed optional probe cannot discard healthy phones from the common discovery snapshot.
+                catch (Exception error) { Trace.WriteLine("ADB alias check unavailable: " + error.GetType().Name); }
+                finally
+                {
+                    lock (_wifiAliasChecks)
+                        if (!matched) check.RetryAfter = Environment.TickCount64 + 12_000;
+                    check.Result.TrySetResult(matched);
+                }
+            }
+        }
+    }
+
+    private async Task StopWifiAliasChecksAsync()
+    {
+        CancellationTokenSource? lifetime;
+        Task<bool>[] pending;
+        lock (_wifiAliasChecks)
+        {
+            _wifiAliasClosed = true;
+            lifetime = _wifiAliasLifetime;
+            if (lifetime == null) return;
+            _wifiAliasLifetime = null;
+            pending = _wifiAliasChecks.Values.Select(check => check.Result.Task).ToArray();
+            _wifiAliasChecks.Clear();
+        }
+        using (lifetime)
+        {
+            await lifetime.CancelAsync().ConfigureAwait(false);
+            await Task.WhenAll(pending).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task<bool> ReadWifiAliasProofAsync(AdbWifiAliasPair pair, IAdbTransport transport, Func<bool> allowed, CancellationToken cancel)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+        deadline.CancelAfter(TimeSpan.FromSeconds(4));
+        var token = deadline.Token;
+        string marker = "sonicroute-alias-" + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(16));
+        string userGuard = "[ \"$(am get-current-user)\" = " + pair.User.ToString(CultureInfo.InvariantCulture) + " ]";
+        // Only the first attached shell receives the challenge. It waits for stdin with a
+        // device-side timeout as well, so a host process crash leaves no file or persistent process.
+        string start = "sh -c '" + userGuard + " || exit 1; echo $$; read -r -t 4 sr_end && " + userGuard + " && echo OK' " + marker;
+        try
+        {
+            if (!allowed()) return false;
+            await using var owner = await transport.OpenShellAsync(pair.First, start, true, token).ConfigureAwait(false);
+            string? line = await ReadAliasLineAsync(owner.OutputStream, 8, token).ConfigureAwait(false);
+            if (!int.TryParse(line, NumberStyles.None, CultureInfo.InvariantCulture, out int pid) || pid is < 2 or > 4194304 || owner.HasExited)
+                return false;
+            string proc = "/proc/" + pid.ToString(CultureInfo.InvariantCulture);
+            // Filter on the device. The PC only receives a correctly shaped challenge label,
+            // even if this PID belongs to another process on an unrelated device.
+            string read = userGuard + " && [ \"$(cat " + proc + "/comm 2>/dev/null)\" = sh ] && " +
+                "tr '\\000' '\\n' 2>/dev/null < " + proc + "/cmdline | grep -Ex 'sonicroute-alias-[0-9a-f]{32}'";
+            if (!allowed()) return false;
+            await using var peer = await transport.OpenShellAsync(pair.Second, read, false, token).ConfigureAwait(false);
+            if (await ReadAliasLineAsync(peer.OutputStream, marker.Length, token).ConfigureAwait(false) != marker ||
+                await peer.WaitForExitAsync(token).ConfigureAwait(false) != 0 || owner.HasExited || !allowed()) return false;
+            await owner.InputStream.WriteAsync("end\n"u8.ToArray(), token).ConfigureAwait(false);
+            await owner.InputStream.FlushAsync(token).ConfigureAwait(false);
+            return await ReadAliasLineAsync(owner.OutputStream, 2, token).ConfigureAwait(false) == "OK" &&
+                await owner.WaitForExitAsync(token).ConfigureAwait(false) == 0;
+        }
+        catch (OperationCanceledException) when (!cancel.IsCancellationRequested) { return false; }
+        catch (Exception error) when (error is IOException or SocketException or NotSupportedException or ObjectDisposedException or SrapException)
+        { return false; }
+    }
+
+    private static async Task<string?> ReadAliasLineAsync(Stream output, int limit, CancellationToken token)
+    {
+        var line = new byte[limit + 1];
+        int length = 0;
+        while (length <= limit && await output.ReadAsync(line.AsMemory(length, 1), token).ConfigureAwait(false) == 1)
+        {
+            if (line[length] == '\n') return Encoding.ASCII.GetString(line, 0, length);
+            if (line[length] is < 32 or > 126) return null;
+            length++;
+        }
+        return null;
     }
 
     private async Task<AndroidDevice> ResolveIdentityAsync(AndroidDevice device, CancellationToken token, bool retryMissing = false)
     {
         if (device.State != "device") return device;
-        string key = device.Serial + "\0" + (device.ConnectionTarget ?? device.TransportId);
+        using var identityDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        identityDeadline.CancelAfter(TimeSpan.FromSeconds(2));
+        // User changes can occur on a live transport. Check during the existing discovery pass.
+        device = device with { AndroidUserId = null };
+        try
+        {
+            string active = (await RunAsync(identityDeadline.Token, "-s", device.CommandTarget, "shell", "am", "get-current-user").ConfigureAwait(false)).Trim();
+            if (int.TryParse(active, NumberStyles.None, CultureInfo.InvariantCulture, out int user) && user is >= 0 and <= 21474)
+                device = device with { AndroidUserId = user };
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or NotSupportedException) { }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+        token.ThrowIfCancellationRequested();
+        if (device.AndroidUserId == null) return device with { State = "offline" };
+        string key = device.Serial + "\0" + (device.ConnectionTarget ?? device.TransportId) + "\0" + device.AndroidUserId;
         string? identity = retryMissing && device.ConnectionTarget != null ? device.HardwareId : null;
         string? fingerprint = null;
         lock (_identityGate) if (device.TransportId != null && _identities.TryGetValue(key, out var cached))
@@ -418,8 +581,6 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
                 return device with { HardwareId = cached.HardwareId, IdentityFingerprint = cached.Fingerprint };
             identity ??= cached.HardwareId;
         }
-        using var identityDeadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-        identityDeadline.CancelAfter(TimeSpan.FromSeconds(2));
         try
         {
             if (identity == null)
@@ -446,8 +607,10 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
             // device-local Android ID when deciding whether USB/Wi-Fi are aliases.
             if (identity != null)
             {
-                string androidId = (await RunAsync(identityDeadline.Token, "-s", device.CommandTarget,
-                    "shell", "settings", "get", "secure", "android_id").ConfigureAwait(false)).Trim();
+                string[] readId = device.AndroidUserId is > 0
+                    ? ["-s", device.CommandTarget, "shell", "settings", "--user", device.AndroidUserId.Value.ToString(CultureInfo.InvariantCulture), "get", "secure", "android_id"]
+                    : ["-s", device.CommandTarget, "shell", "settings", "get", "secure", "android_id"];
+                string androidId = (await RunAsync(identityDeadline.Token, readId).ConfigureAwait(false)).Trim();
                 if (Regex.IsMatch(androidId, @"\A[0-9a-fA-F]{16}\z") && androidId.Any(c => c != '0'))
                     fingerprint = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(androidId.ToLowerInvariant())));
             }
@@ -652,7 +815,7 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
         if (device.State != "device") throw AndroidError.WithCode(new IOException("请先在手机上允许 ADB 调试授权。"), AndroidErrorCode.AuthorizeAdbFirst);
         await PrepareRuntimeAsync("audio", token).ConfigureAwait(false);
         string remote = await EnsureCatalogJarAsync(device.CommandTarget, token).ConfigureAwait(false);
-        var arguments = new List<string> { "-s", device.CommandTarget, "shell", "CLASSPATH=" + remote,
+        var arguments = new List<string> { "-s", device.CommandTarget, "shell", AndroidDevice.HelperUserEnvironment(device.AndroidUserId) + "CLASSPATH=" + remote,
             "app_process", "/", "org.sonicroute.android.Catalog" };
         if (packages != null) { arguments.Add("--packages"); arguments.AddRange(packages.Distinct(StringComparer.Ordinal)); }
         string result = await RunAsync(token, arguments.ToArray()).ConfigureAwait(false);
@@ -672,6 +835,8 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
                 root.GetProperty("uid").GetInt32(), Category(root.GetProperty("category").GetInt32()), png,
                 root.GetProperty("category").GetInt32()));
         }
+        if (device.AndroidUserId is { } expectedUser && apps.Any(a => a.Uid / 100_000 != expectedUser))
+            throw new SrapException("stale_session");
         return apps.OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList();
     }
 
@@ -681,7 +846,8 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
         await PrepareRuntimeAsync("audio", token).ConfigureAwait(false);
         string remote = await EnsureCatalogJarAsync(device.CommandTarget, token).ConfigureAwait(false);
         string result = await RunAsync(token, "-s", device.CommandTarget, "shell",
-            "CLASSPATH=" + remote, "app_process", "/", "org.sonicroute.android.AudioOutputBridge", "list").ConfigureAwait(false);
+            AndroidDevice.HelperUserEnvironment(device.AndroidUserId) + "CLASSPATH=" + remote, "app_process", "/", "org.sonicroute.android.AudioOutputBridge", "list").ConfigureAwait(false);
+        await RequireCurrentUserAsync(device.CommandTarget, device.AndroidUserId, token).ConfigureAwait(false);
         foreach (string line in result.Split('\n'))
         {
             if (!line.TrimStart().StartsWith('{')) continue;
@@ -694,6 +860,13 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
         return [AndroidOutputSink.DefaultSpeaker];
     }
 
+    internal async Task RequireCurrentUserAsync(string serial, int? expected, CancellationToken token)
+    {
+        if (!expected.HasValue) return;
+        string actual = (await RunAsync(token, "-s", serial, "shell", "am", "get-current-user").ConfigureAwait(false)).Trim();
+        if (actual != expected.Value.ToString(CultureInfo.InvariantCulture)) throw new SrapException("stale_session");
+    }
+
     public Task<int> ResolveUidAsync(AndroidDevice device, string package, CancellationToken token) =>
         ResolveUidAsync(device, package, null, token);
 
@@ -702,13 +875,17 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
         ValidatePackage(package);
         // Android UIDs encode the user/profile ID in the high part (UserHandle.PER_USER_RANGE).
         // A package name alone cannot distinguish the primary installation from its clone.
-        string user = catalogUid is > 0 ? (catalogUid.Value / 100_000).ToString(CultureInfo.InvariantCulture) : "current";
+        if (device.AndroidUserId is { } selectedUser && catalogUid is > 0 && catalogUid.Value / 100_000 != selectedUser)
+            throw new SrapException("identity_conflict");
+        string user = device.AndroidUserId == null && catalogUid is > 0 ? (catalogUid.Value / 100_000).ToString(CultureInfo.InvariantCulture) : "current";
         string text = await RunAsync(token, "-s", device.CommandTarget, "shell", "pm", "list", "packages", "-U", "--user", user)
             .ConfigureAwait(false);
         var matches = Regex.Matches(text, @"(?m)^package:(\S+)[ \t]+uid:([0-9]+)[ \t\r]*$");
         var candidates = matches.Where(match => match.Groups[1].Value == package).ToArray();
         if (candidates.Length != 1 || !int.TryParse(candidates[0].Groups[2].Value, out int uid) || uid <= 0)
             throw AndroidError.WithCode(new IOException("目标应用或 UID 已不可用，请刷新手机应用列表。"), AndroidErrorCode.AppOrUidUnavailable);
+        if (device.AndroidUserId is { } expected && uid / 100_000 != expected)
+            throw new SrapException("identity_conflict");
         if (matches.Any(match => match.Groups[1].Value != package
             && int.TryParse(match.Groups[2].Value, out int otherUid) && uid == otherUid))
             throw AndroidError.WithCode(new IOException("目标应用与其他包共享 UID，无法保证单应用隔离；此实验版拒绝启动该目标。"), AndroidErrorCode.SharedUidUnsupported);

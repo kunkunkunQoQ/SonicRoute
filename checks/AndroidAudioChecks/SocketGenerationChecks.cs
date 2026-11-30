@@ -141,6 +141,7 @@ internal static partial class Program
                         string shell = await RequestAsync();
                         string output = shell switch
                         {
+                            "shell,v2,raw:am get-current-user" => "0",
                             "shell,v2,raw:getprop ro.serialno" or "shell,v2,raw:new-session" or "shell,v2,raw:old-session" => hardware,
                             "shell,v2,raw:settings get secure android_id" => hardware == "hardware-A" ? "aaaaaaaaaaaaaaaa" : "bbbbbbbbbbbbbbbb",
                             _ => throw new InvalidDataException("Unexpected fixture shell: " + shell)

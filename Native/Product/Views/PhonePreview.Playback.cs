@@ -7,6 +7,14 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PhonePreview
 {
+    private void PublishObservedOutputs(AndroidDevice device, IReadOnlyList<AndroidOutputSink> outputs)
+    {
+        // An active playback session can outlive a preference change. Its attachment may continue
+        // playing, but only the selected output-enumeration channel can publish the phone's sinks.
+        if (Connections.IsCurrent(device) && Equals(Connections.ForFeature(device, PhoneFeature.Outputs), device))
+            Store.UpdateOutputs(device, outputs);
+    }
+
     private void OnPlaybackDevicesChanged()
     {
         QueueSourceReconciliation(refreshRoutes: true);
@@ -22,7 +30,11 @@ internal sealed partial class PhonePreview
         IReadOnlyList<AndroidDevice> previous;
         lock (operationsGate)
         {
-            var online = Connections.OnlineDevices;
+            // Track both channels so losing an active secondary player wakes route recovery even when
+            // the preferred channel stays healthy. Preserve a still-current player when a preferred alias returns.
+            var online = (Discovery.CurrentDevices ?? []).Where(d => d.State == "device" && Connections.IsCurrent(d))
+                .Concat(Store.Profiles.Select(p => Connections.Get(p.LastDevice).App)
+                    .OfType<AndroidDevice>().Where(Operations.CanPlayPcm)).ToArray();
             if (online.SequenceEqual(lastOnline)) return;
             previous = lastOnline;
             lastOnline = online;
@@ -31,9 +43,7 @@ internal sealed partial class PhonePreview
         {
             foreach (var device in previous)
             {
-                var state = Connections.Get(device).State;
-                if (state is AndroidManagedConnectionState.Offline or AndroidManagedConnectionState.Unauthorized
-                    or AndroidManagedConnectionState.IdentityConflict)
+                if (!Connections.IsCurrent(device))
                     _ = RetireOfflineOutputsAsync(device);
             }
         }
@@ -76,7 +86,7 @@ internal sealed partial class PhonePreview
         var saved = Store.Profiles.Where(p => p.LastDevice != null && !p.ManuallyDisconnected && Requested(p).Count > 0).ToArray();
         if (saved.Length == 0) return;
 
-        var adbProfiles = saved.Where(p => p.LastDevice?.IsApp == false).ToArray();
+        var adbProfiles = saved.Where(p => p.LastDevice?.IsApp == false && !p.AdbBindingRevoked && p.ConnectionPolicy != AndroidConnectionPolicy.AppOnly).ToArray();
         var devices = adbProfiles.Length == 0 ? [] : await Discovery.ReadAsync(stop.Token).ConfigureAwait(false);
         foreach (var profile in adbProfiles)
         {
@@ -125,7 +135,7 @@ internal sealed partial class PhonePreview
                 cancel.ThrowIfCancellationRequested();
                 var profile = Store.Profiles.FirstOrDefault(p => p.Id == profileId);
                 if (profile?.LastDevice == null || profile.ManuallyDisconnected) return;
-                var online = Connections.Resolve(profile.LastDevice);
+                var online = Connections.ForFeature(profile.LastDevice, PhoneFeature.Playback);
                 if (online != null && sinks.All(id => PcRoutingApi.ResolvePersistentOutputId(id) != null)) return;
                 // Current and speaker wake on connection changes. A missing accessory
                 // additionally needs Android's audio-device notification while its phone is online.
@@ -163,7 +173,7 @@ internal sealed partial class PhonePreview
             if (device.IsApp) return;
             await Operations.OpenMediaSession(device).WatchAsync(device, state =>
             {
-                if (Connections.IsCurrent(device)) Store.UpdateOutputs(device, state.Outputs);
+                PublishObservedOutputs(device, state.Outputs);
             }, cancel, measureLatency: false).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }

@@ -30,56 +30,12 @@ internal sealed partial class PhoneDevicePageView
         bool Selected() => _active && !IsConnectionPage && !_busy && phone.Store.Profile.Id == profile.Id;
         if (profile.AppPublicKeySha256 is { } pin)
         {
-            void Select(bool? preferApp)
+            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasForget"), Click = () =>
             {
-                if (!Selected()) return;
-                RunBusy(_ =>
-                {
-                    phone.Connections.SelectAppTransport(profile.Id, pin, preferApp);
-                    return Task.CompletedTask;
-                }, preferApp == null ? "Phone.SrapUnpairedLocally" : null);
-            }
-            if (_activeDevice is { IsApp: false } activeAdb && phone.Connections.BoundAppForAudio(activeAdb) is { } boundApp)
-            {
-                var grant = phone.Operations.AppCapture(boundApp);
-                if (grant is { LocalSourceKey: { } grantedPackage })
-                {
-                    bool playing = HasPhoneAudio(boundApp, grantedPackage);
-                    items.Add(new UiMenuItem
-                    {
-                        Text = L10n.T(playing ? "Phone.SrapCaptureStop" : "Phone.CooperativeAppAudio"),
-                        Icon = playing ? UiIcon.Pause : UiIcon.Headphones,
-                        Click = () =>
-                        {
-                            if (!Selected()) return;
-                            if (playing)
-                                RunBusy(ct => phone.Sources.RemoveApplicationAsync(boundApp, grantedPackage).WaitAsync(ct));
-                            else
-                            {
-                                var targetApp = grant.IsDeviceMedia ? AndroidApp.DeviceAudio : new AndroidApp(grantedPackage, grantedPackage, 0, "");
-                                RunBusy(ct => phone.Sources.AddAsync(boundApp, targetApp, keepPhoneAudio: true).WaitAsync(ct));
-                            }
-                        }
-                    });
-                }
-                else if (phone.CanRequestCooperativeAppAudio(activeAdb))
-                {
-                    items.Add(new UiMenuItem
-                    {
-                        Text = L10n.T("Phone.CooperativeAppAudio"),
-                        Icon = UiIcon.Headphones,
-                        Click = () =>
-                        {
-                            if (!Selected()) return;
-                            RequestCooperativeAudio(activeAdb, boundApp);
-                        }
-                    });
-                }
-            }
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasPreferAdb"), Checked = !profile.PreferAppTransport, Click = () => Select(false) });
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasPreferApp"), Checked = profile.PreferAppTransport,
-                Enabled = !profile.AppTrustRevoked, Click = () => Select(true) });
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasForget"), Click = () => Select(null) });
+                bool confirmed = false;
+                if (Selected()) RunBusy(async _ => { confirmed = await phone.UnlinkAppAsync(profile.Id, pin); },
+                    completedText: () => L10n.T(confirmed ? "Phone.TrustRemoved" : "Phone.SrapUnpairedLocally"));
+            } });
             return;
         }
         var choices = new List<UiMenuItem>();
@@ -180,15 +136,16 @@ internal sealed partial class PhoneDevicePageView
     private static string CandidateLabel(AndroidMdnsService service) => service.Name + " · " + service.Address;
     private static string CandidateAction(AndroidMdnsService service) => $"phone.app.nearby:{service.App!.Instance}/{service.Address}";
 
-    private float? RenderAppHeaderActions(D2dTarget g, UiThemePalette t, UiRect more, float nameX, AndroidDevice device)
+    private float? RenderMediaHeaderActions(D2dTarget g, UiThemePalette t, UiRect more, float nameX, AndroidDevice device)
     {
         var phone = _actions.Host.Phone;
-        bool mayAsk = phone.CanRequestPhoneSharing(device);
-        bool screen = mayAsk || phone.Operations.CanViewSharedScreen(device);
-        var package = phone.Operations.AppCapture(device)?.LocalSourceKey;
-        bool sound = mayAsk || package != null;
+        var app = _channels?.App;
+        bool mayAsk = app != null && phone.CanRequestPhoneSharing(app);
+        bool screen = mayAsk || _channels != null && phone.Connections.ForCurrentChannels(_channels, PhoneFeature.SharedScreen) != null;
+        string package = CapturePackage(app);
+        bool sound = mayAsk || _channels != null && phone.Connections.ForCurrentChannels(_channels, PhoneFeature.Capture, package) != null;
         if (!screen && !sound) return null;
-        bool playing = package != null && HasPhoneAudio(device, package);
+        bool playing = ActiveAudio(device, package) != null;
         string soundLabel = L10n.T(playing ? "Phone.SrapCaptureStop" : "Phone.PlayPhoneAudio");
         string screenLabel = L10n.T("Phone.MirrorPhone");
         float soundW = sound ? PhoneTextWidth(soundLabel, 12f) + 24f : 0f;
@@ -209,53 +166,57 @@ internal sealed partial class PhoneDevicePageView
         }
     }
 
-    private bool HasPhoneAudio(AndroidDevice device, string package) => _actions.Host.Phone.Sources.Sources.Any(source =>
-        AndroidDeviceIdentity.SameTransport(source.Device, device) && source.App.Package == package && source.Session.State.State != CaptureState.Failed);
+    private AndroidAudioSource? ActiveAudio(AndroidDevice device, string package) => _actions.Host.Phone.Sources.Sources.FirstOrDefault(source =>
+        AndroidDeviceIdentity.Matches(source.Device, device) && source.App.Package == package && source.Session.State.State != CaptureState.Failed);
 
-    private void AddAppDeviceTools(List<UiMenuItem> items, AndroidPhoneProfile profile, UiRect anchor)
+    private string CapturePackage(AndroidDevice? app) => app == null ? AndroidApp.DeviceAudioPackage :
+        _actions.Host.Phone.Operations.AppCapture(app)?.LocalSourceKey ?? AndroidApp.DeviceAudioPackage;
+
+    private UiMenuItem? PcListeningMenu(AndroidDevice device, string profileId)
     {
         var phone = _actions.Host.Phone;
-        if (_activeDevice is not { IsApp: true } device) return;
-        bool current() => _active && !IsConnectionPage && !_busy && ReferenceEquals(_activeDevice, device) && phone.Store.Profile.Id == profile.Id;
-        void Command(string id) { if (current()) HandleAppDeviceAction(id, anchor); }
+        bool Current() => !_busy && phone.Store.Profile.Id == profileId && CurrentApp(device);
         if (phone.PcListening.StoppableRequest(device) is { } playing)
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.StopPcAudioOnPhone"), Icon = UiIcon.Pause, Click = () =>
+            return new() { Text = L10n.T("Phone.StopPcAudioOnPhone") + " · App", Icon = UiIcon.Pause, Click = () =>
             {
-                if (current()) RunBusy(_ => phone.PcListening.StopOnPhoneAsync(device, playing));
-            } });
-        else if (phone.PcListening.CanStartOnPhone(device))
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.PlayPcAudioOnPhone"), Icon = UiIcon.Speaker, Click = () =>
+                if (Current() && phone.PcListening.StoppableRequest(device) == playing) RunBusy(_ => phone.PcListening.StopOnPhoneAsync(device, playing));
+            } };
+        if (phone.PcListening.CanStartOnPhone(device))
+            return new() { Text = L10n.T("Phone.PlayPcAudioOnPhone") + " · App", Icon = UiIcon.Speaker, Click = () =>
             {
-                if (current()) RunBusy(ct => phone.PcListening.StartOnPhoneAsync(device, ct));
-            } });
-        if (phone.Operations.CanTestRoute(device))
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapSelectOutput"), Click = () => Command("phone.app.test") });
-        if (phone.Operations.CanControlVolume(device))
-        {
-            void Volume(int step)
-            {
-                if (!current()) return;
-                int value = 0;
-                RunBusy(async ct =>
-                {
-                    value = await phone.Operations.VolumeAsync(device, null, ct).ConfigureAwait(false);
-                    if (step != 0) value = await phone.Operations.VolumeAsync(device, Math.Clamp(value + step, 0, 100), ct).ConfigureAwait(false);
-                }, completedText: () => L10n.T("Phone.SrapVolume") + " · " + value + "%");
-            }
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapVolume"), SubItems =
-            [
-                new() { Text = "−", Click = () => Volume(-10) },
-                new() { Text = "+", Click = () => Volume(10) },
-                new() { Text = L10n.T("Apps.Refresh"), Click = () => Volume(0) }
-            ] });
-        }
-        if (phone.Connections.VerifiedAdbForDisplay(device) is { } adb)
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapInteractiveAdb"), Click = () =>
-            {
-                if (current()) RunBusy(_ => { phone.Connections.SelectVerifiedAdbForDisplay(device, adb); return Task.CompletedTask; }, "Phone.SrapSwitchedAdb");
-            } });
-        items.Add(new UiMenuItem { Text = L10n.T("Phone.Disconnect"), Click = () => { if (current()) RunDeviceCommand("phone.disconnect"); } });
+                if (Current() && phone.PcListening.CanStartOnPhone(device)) RunBusy(ct => phone.PcListening.StartOnPhoneAsync(device, ct));
+            } };
+        return null;
     }
+
+    private UiMenuItem VolumeMenu(AndroidManagedConnection channels, string profileId)
+    {
+        var phone = _actions.Host.Phone;
+        var device = phone.Connections.ForCurrentChannels(channels, PhoneFeature.Volume);
+        string title = L10n.T("Phone.SrapVolume") + " · " + ChannelLabel(device);
+        if (device == null) return new() { Text = title, Enabled = false };
+        void Volume(int step)
+        {
+            if (!_active || IsConnectionPage || _busy || phone.Store.Profile.Id != profileId ||
+                phone.Connections.ForFeature(phone.Store.Profile.LastDevice, PhoneFeature.Volume) != device) return;
+            int value = 0;
+            RunBusy(async ct =>
+            {
+                value = await phone.Operations.VolumeAsync(device, null, ct).ConfigureAwait(false);
+                if (step != 0) value = await phone.Operations.VolumeAsync(device, Math.Clamp(value + step, 0, 100), ct).ConfigureAwait(false);
+            }, pauseWirelessPairing: false, completedText: () => L10n.T("Phone.SrapVolume") + " · " + value + "%");
+        }
+        bool adjust = phone.Operations.CanAdjustVolume(device);
+        return new() { Text = title, SubItems =
+        [
+            new() { Text = "−", Enabled = adjust, Click = () => Volume(-10) },
+            new() { Text = "+", Enabled = adjust, Click = () => Volume(10) },
+            new() { Text = L10n.T("Apps.Refresh"), Click = () => Volume(0) }
+        ] };
+    }
+
+    private bool CurrentApp(AndroidDevice device) => _active && !IsConnectionPage &&
+        ReferenceEquals(_actions.Host.Phone.Connections.Get(_actions.Host.Phone.Store.Profile.LastDevice).App, device);
 
     private bool HandleAppDeviceAction(string id, UiRect anchor)
     {
@@ -294,38 +255,57 @@ internal sealed partial class PhoneDevicePageView
                 host.Phone.Store.SetAppSmartVolume(!host.Phone.Store.AppSmartVolumeEnabled);
             return true;
         }
-        if (_activeDevice is not { IsApp: true } device) return false;
+        if (IsConnectionPage || _activeDevice == null || !id.StartsWith("phone.app.", StringComparison.Ordinal)) return false;
+        var channels = host.Phone.Connections.Get(host.Phone.Store.Profile.LastDevice);
+        var device = channels.App;
         if (id == "phone.app.sound")
         {
-            if (host.Phone.Operations.AppCapture(device) is { LocalSourceKey: { } package } capture)
+            var permission = device == null ? null : host.Phone.Operations.AppCapture(device);
+            string package = permission?.LocalSourceKey ?? AndroidApp.DeviceAudioPackage;
+            if (ActiveAudio(_activeDevice, package) is { } playing)
+                RunBusy(ct => host.Phone.Sources.RemoveApplicationAsync(playing.Device, package).WaitAsync(ct));
+            else if (host.Phone.Connections.ForFeature(_activeDevice, PhoneFeature.Capture, package) is { } target)
             {
-                if (HasPhoneAudio(device, package))
-                    RunBusy(ct => host.Phone.Sources.RemoveApplicationAsync(device, package).WaitAsync(ct));
-                else
+                var app = package == AndroidApp.DeviceAudioPackage ? AndroidApp.DeviceAudio :
+                    host.Phone.ResolveKnownAppMetadata(target, package, permission?.Label);
+                bool awaitingPermission = false;
+                RunBusy(async ct =>
                 {
-                    var app = capture.IsDeviceMedia ? AndroidApp.DeviceAudio : new AndroidApp(package, package, 0, "");
-                    RunBusy(ct => host.Phone.Sources.AddAsync(device, app, keepPhoneAudio: true).WaitAsync(ct));
-                }
+                    if (!target.IsApp) app = await host.Phone.ResolveAdbAppAsync(target, app).ConfigureAwait(false);
+                    try { await host.Phone.Sources.AddAsync(target, app, keepPhoneAudio: true).WaitAsync(ct).ConfigureAwait(false); }
+                    catch (Exception error) when (!target.IsApp && AndroidError.TryGetCode(error, out var code) &&
+                        code == AndroidErrorCode.AudioCapturePermissionDenied && device != null)
+                    {
+                        if (await host.Phone.TryStartCooperativeAppCaptureAsync(target, app, false, ct).ConfigureAwait(false) == null)
+                        {
+                            await host.Phone.RequestPhoneSharingAsync(device, false, ct).ConfigureAwait(false);
+                            awaitingPermission = true;
+                        }
+                    }
+                }, completedText: () => awaitingPermission ? L10n.T("Phone.WaitPhoneSharing") : "");
             }
-            else if (host.Phone.CanRequestPhoneSharing(device))
+            else if (device != null && host.Phone.CanRequestPhoneSharing(device))
                 RequestSharing(device, screen: false);
             return true;
         }
         switch (id)
         {
             case "phone.app.screen":
-                if (host.Phone.Operations.CanViewSharedScreen(device))
-                    RunBusy(ct => host.Phone.Operations.ViewSharedScreenAsync(device, host.Phone.Store.GetDisplayName(device), ct), "Phone.SrapScreenPresented");
-                else if (host.Phone.CanRequestPhoneSharing(device))
+                if (channels.Device is { } logical && host.Phone.Connections.ForCurrentChannels(channels, PhoneFeature.SharedScreen) != null)
+                {
+                    ViewNative.GetCursorPos(out var pt);
+                    RunBusy(ct => host.Phone.ShowMirrorAsync(logical, pt.X, pt.Y, ct), "Phone.SrapScreenPresented");
+                }
+                else if (device != null && host.Phone.CanRequestPhoneSharing(device))
                     RequestSharing(device, screen: true);
                 return true;
-            case "phone.app.test":
+            case "phone.app.test" when device != null && host.Phone.Operations.CanTestRoute(device):
                 RunBusy(async ct =>
                 {
                     var outputs = await host.Phone.Operations.OutputsAsync(device, ct).ConfigureAwait(false);
                     host.TryPost(() =>
                     {
-                        if (!_active || IsConnectionPage || !ReferenceEquals(_activeDevice, device)) return;
+                        if (!_active || IsConnectionPage || !CurrentApp(device)) return;
                         var items = outputs.Select(output => new UiMenuItem
                         {
                             Text = PhoneAppPresentation.OutputLabel(output, host.Phone.Store.GetDisplayName(device)),
@@ -354,25 +334,12 @@ internal sealed partial class PhoneDevicePageView
         });
     }
 
-    private void RequestCooperativeAudio(AndroidDevice adbDevice, AndroidDevice boundApp)
-    {
-        bool busy = false;
-        RunBusy(async ct =>
-        {
-            try { await _actions.Host.Phone.RequestCooperativeAppAudioAsync(adbDevice, ct).ConfigureAwait(false); }
-            catch (SrapException error) when (error.Code == "busy") { busy = true; }
-        }, completedText: () =>
-        {
-            _requestedSharing = (boundApp, false);
-            return L10n.T(busy ? "Phone.SharingBusy" : "Phone.CooperativeAppAudioRequested");
-        });
-    }
-
     private void RefreshSharingStatus(AndroidDevice? device)
     {
         if (_requestedSharing is not { } request) return;
         var operations = _actions.Host.Phone.Operations;
-        if ((ReferenceEquals(request.Device, device) || AndroidDeviceIdentity.Matches(request.Device, device))
+        if (_actions.Host.Phone.Connections.IsCurrentAudioAttachment(request.Device)
+            && (ReferenceEquals(request.Device, device) || AndroidDeviceIdentity.Matches(request.Device, device))
             && !(request.Screen ? operations.CanViewSharedScreen(request.Device) :
             operations.AppCapture(request.Device)?.LocalSourceKey != null)) return;
         _requestedSharing = null;
@@ -383,7 +350,7 @@ internal sealed partial class PhoneDevicePageView
 
     private void TestAppRoute(AndroidDevice device, AndroidOutputSink target, IReadOnlyList<AndroidOutputSink> outputs)
     {
-        if (IsConnectionPage || !ReferenceEquals(_activeDevice, device)) return;
+        if (IsConnectionPage || !CurrentApp(device)) return;
         string routed = "";
         RunBusy(async ct =>
         {

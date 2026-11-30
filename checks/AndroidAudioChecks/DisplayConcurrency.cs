@@ -3,9 +3,10 @@ using SonicRoute.AndroidAudio;
 
 internal static partial class Program
 {
-    private static async Task DisplayConcurrencyAsync(string output)
+    private static async Task DisplayConcurrencyAsync(string output, string? product = null)
     {
         Directory.CreateDirectory(output);
+        if (product != null) await NativeMirrorReuseAsync(output, product);
         using var safety = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         var device = new AndroidDevice("display-concurrency-fixture", "Fixture", "device", false);
         var app = new AndroidApp("fixture.app", "Fixture", 1001, "other");
@@ -14,6 +15,8 @@ internal static partial class Program
         await using (var manager = new AndroidVirtualDisplayManager(Create))
         {
             var first = (RetiringDisplay)await manager.OpenAsync(device, app, 0, 0);
+            Check(manager.HasActiveVirtualDisplay(device) && manager.FindDisplay(device, mirror: true) == null,
+                "a running per-app virtual display is never a full-device mirror");
             var appChannel = device with { Serial = new string('A', 64), IsApp = true, BoundAdbKey = AndroidDeviceIdentity.Key(device) };
             bool rejected = false;
             try { await manager.OpenAsync(appChannel, app, 0, 0); } catch (SrapException e) when (e.Code == "unsupported") { rejected = true; }
@@ -43,6 +46,19 @@ internal static partial class Program
             Check(lockAvailable, "cancellation callbacks can query the registry from another thread without a lock cycle");
             Check(manager.Count == 1 && ReferenceEquals(await manager.OpenAsync(device, app, 0, 0), replacement),
                 "old cleanup cannot remove the newly opened entry sharing the same identity");
+        }
+        var mirrorClient = new RetiringDisplay { BlockStart = true };
+        await using (var mirrors = new AndroidVirtualDisplayManager(() => mirrorClient))
+        {
+            var deviceGeneration = device with { ConnectionTarget = "mirror-generation" };
+            var opening = mirrors.OpenAsync(deviceGeneration, AndroidApp.DeviceAudio, 0, 0);
+            Check(ReferenceEquals(opening, mirrors.FindDisplay(deviceGeneration, mirror: true)) && !opening.IsCompleted &&
+                mirrors.FindDisplay(deviceGeneration with { ConnectionTarget = "other" }, mirror: true) == null,
+                "repeat requests can await an opening mirror, scoped to its exact ADB attachment");
+            mirrorClient.ReleaseStart.TrySetResult();
+            await opening;
+            Check(ReferenceEquals(mirrors.FindDisplay(deviceGeneration, mirror: true)?.Result, mirrorClient)
+                && !mirrors.HasActiveVirtualDisplay(deviceGeneration), "a full-device mirror is reusable and is never a virtual app display");
         }
 
         var slowStart = new RetiringDisplay { BlockStart = true };
@@ -92,6 +108,55 @@ internal static partial class Program
             TestTimeoutMilliseconds = 90, NewBackgroundPolling = false }, new JsonSerializerOptions { WriteIndented = true }));
     }
 
+    private static async Task NativeMirrorReuseAsync(string directory, string product)
+    {
+        // Suppress PhonePreview's ordinary device discovery and inject the same manager/registry
+        // used by the shipping UI. This exercises its actual entry points without a phone or window.
+        var path = Path.GetFullPath(product);
+        var context = System.Runtime.Loader.AssemblyLoadContext.Default;
+        System.Reflection.Assembly? Resolve(System.Runtime.Loader.AssemblyLoadContext loader, System.Reflection.AssemblyName name)
+        {
+            var file = Path.Combine(Path.GetDirectoryName(path)!, name.Name + ".dll");
+            return File.Exists(file) ? loader.LoadFromAssemblyPath(file) : null;
+        }
+        context.Resolving += Resolve;
+        try
+        {
+            var previewType = context.LoadFromAssemblyPath(path).GetType("SonicRoute.Native.Product.PhonePreview", true)!;
+            var preview = System.Runtime.CompilerServices.RuntimeHelpers.GetUninitializedObject(previewType);
+            const System.Reflection.BindingFlags members = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
+            var usb = new AndroidDevice("mirror-usb", "Mirror", "device", false, "mirror-physical", "1")
+                { IdentityFingerprint = "same-current-user", AndroidUserId = 0, ConnectionTarget = "usb-current" };
+            var wifi = usb with { Serial = "192.0.2.8:41111", IsWifi = true, TransportId = "2", ConnectionTarget = "wifi-current" };
+            var store = new AndroidPhoneStore(Path.Combine(directory, "mirror-menu-phones.json"));
+            store.RememberDevice(usb);
+            var discovery = new AndroidDeviceDiscovery(_ => throw new InvalidOperationException("Unexpected ADB discovery."));
+            discovery.Publish([usb, wifi]);
+            var manager = new AndroidConnectionManager(store, () => discovery);
+            var client = new RetiringDisplay { BlockStart = true };
+            int created = 0;
+            await using var displays = new AndroidVirtualDisplayManager(() => { created++; return client; });
+            previewType.GetField("Connections", members)!.SetValue(preview, manager);
+            previewType.GetField("Displays", members)!.SetValue(preview, displays);
+            previewType.GetField("openingMirrors", members)!.SetValue(preview, new Dictionary<string, TaskCompletionSource>());
+            var opening = displays.OpenAsync(wifi, AndroidApp.DeviceAudio, 0, 0, manager.OperationToken(wifi));
+            var current = manager.Get(usb);
+            Check(current.Adb == usb && manager.IsCurrent(wifi), "USB may be preferred while the verified Wi-Fi mirror remains attached");
+            var active = previewType.GetMethod("ActiveMirror", members)!;
+            var show = previewType.GetMethod("ShowMirrorAsync", members)!;
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+            var first = (Task)show.Invoke(preview, [usb, 0, 0, cancel.Token])!;
+            var second = (Task)show.Invoke(preview, [usb, 0, 0, cancel.Token])!;
+            Check(!first.IsCompleted && !second.IsCompleted && active.Invoke(preview, [current]) == null,
+                "two requests join the original starting mirror without reporting an active frame");
+            client.ReleaseStart.TrySetResult();
+            await Task.WhenAll(opening, first, second).WaitAsync(cancel.Token);
+            Check(Equals(active.Invoke(preview, [current]), wifi) && client.Activations == 1 && created == 1,
+                "the menu activates the original Wi-Fi mirror exactly once after USB becomes preferred");
+        }
+        finally { context.Resolving -= Resolve; }
+    }
+
     private sealed class RetiringDisplay : IVirtualDisplayClient
     {
         internal bool BlockStart, BlockDisposal;
@@ -108,7 +173,8 @@ internal static partial class Program
             _registration = token.Register(() => OnCancel?.Invoke());
             return BlockStart ? ReleaseStart.Task : Task.CompletedTask;
         }
-        public void Activate() { }
+        internal int Activations;
+        public void Activate() => Activations++;
         public async ValueTask DisposeAsync()
         {
             DisposalEntered.TrySetResult();

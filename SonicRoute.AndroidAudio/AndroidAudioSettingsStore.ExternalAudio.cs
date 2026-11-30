@@ -7,7 +7,7 @@ internal sealed record ExternalAudioPreference(string Key, string Name, AndroidA
 {
     internal const string AirPlayPrefix = "airplay-source:";
     internal static string? AndroidKey(AndroidDevice device, string package) =>
-        AndroidDeviceIdentity.StableKey(device) is { } key ? key + "\n" + package : null;
+        AndroidDeviceIdentity.StableKey(device) != null ? AndroidDeviceIdentity.Key(device) + "\n" + package : null;
     internal static string AirPlayKey(string? senderId, string name) =>
         string.IsNullOrWhiteSpace(senderId) ? AirPlayPrefix + "name:" + name : AirPlayPrefix + "id:" + senderId.ToUpperInvariant();
     internal string? DeviceKey => App == null ? null : Key[..Key.IndexOf('\n')];
@@ -82,9 +82,14 @@ public sealed partial class AndroidAudioSettingsStore
 
     internal void RetireExternalPhone(AndroidDevice device, bool removed)
     {
-        if (AndroidDeviceIdentity.StableKey(device) is not { } key) return;
+        string key = AndroidDeviceIdentity.Key(device);
         lock (_gate)
         {
+            if (removed && _externalAudio.Any(p => p.DeviceKey == key))
+            {
+                Volatile.Write(ref _externalAudio, _externalAudio.Where(p => p.DeviceKey != key).ToArray());
+                QueueExternalSave();
+            }
             foreach (var choice in _externalAudio)
             {
                 if (choice.DeviceKey == key)
@@ -100,6 +105,31 @@ public sealed partial class AndroidAudioSettingsStore
         }
     }
 
+    private ExternalAudioPreference[] MigrateExternalAudio(string oldKey, string newKey, bool keepExisting)
+    {
+        var converted = new List<ExternalAudioPreference>(_externalAudio.Length);
+        foreach (var row in _externalAudio)
+        {
+            bool move = row.DeviceKey == oldKey;
+            string key = move ? newKey + row.Key[oldKey.Length..] : row.Key;
+            if (move && keepExisting && _externalAudio.Any(p => p.Key == key)) continue;
+            if (!move && !keepExisting && row.DeviceKey == newKey &&
+                _externalAudio.Any(p => p.Key == oldKey + row.Key[newKey.Length..])) continue;
+
+            string?[]? outputs = null;
+            for (int i = 0; i < row.Outputs.Length; i++)
+            {
+                if (!AndroidOutputIdentity.TryParseDeviceId(row.Outputs[i], out var phone, out var sink) || phone != oldKey) continue;
+                (outputs ??= (string?[])row.Outputs.Clone())[i] = AndroidOutputIdentity.FormatDeviceId(newKey, sink);
+            }
+            converted.Add(move || outputs != null ? row with { Key = key, Outputs = outputs?.Distinct().ToArray() ?? row.Outputs } : row);
+        }
+        return converted.SequenceEqual(_externalAudio) ? _externalAudio : converted.ToArray();
+    }
+
+    private static bool IsSavedPhoneKey(string key) => key.StartsWith("device:", StringComparison.Ordinal)
+        && key.Length > "device:".Length || key.StartsWith("app:", StringComparison.Ordinal) && SrapInvite.IsFingerprint(key[4..]);
+
     private void LoadExternalAudio(SettingsFile saved)
     {
         _airPlayReceiver = saved.AirPlayReceiver is { Id: { Length: 12 } id } && id.All(char.IsAsciiHexDigit)
@@ -107,8 +137,8 @@ public sealed partial class AndroidAudioSettingsStore
         _externalAudio = (saved.ExternalAudio ?? []).Where(choice => choice != null && choice.Name is { Length: <= 1024 }
             && choice.Outputs is { Length: > 0 and <= 128 } && choice.Outputs.All(id => id == null || id.Length <= 1024)
             && (choice.App is { } app
-                ? choice.Key is { Length: <= 1024 } key && key.StartsWith("device:", StringComparison.Ordinal)
-                    && key.IndexOf('\n') > "device:".Length && key[(key.IndexOf('\n') + 1)..] == app.Package
+                ? choice.Key is { Length: <= 1024 } key && key.IndexOf('\n') is var split && split > 0
+                    && IsSavedPhoneKey(key[..split]) && key[(split + 1)..] == app.Package
                     && (app.IconPng?.Length ?? 0) <= 131072
                 : choice.Key is { Length: <= 128 } airPlay && airPlay.StartsWith(ExternalAudioPreference.AirPlayPrefix, StringComparison.Ordinal)))
             .DistinctBy(choice => choice.Key).Select(choice => choice with { Volume = Math.Clamp(choice.Volume, 0, 100) }).ToArray();

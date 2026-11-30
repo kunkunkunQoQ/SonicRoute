@@ -13,7 +13,7 @@ namespace SonicRoute.Native.Product.Views;
 internal sealed class PhoneAppIconCache(ApplicationHost host, int capacity, Action invalidate)
 {
     private sealed record Icon(byte[] Png, byte[] Pixels, int Width, int Height, int Version);
-    private sealed record Metadata(AndroidDevice Device, CancellationToken Attachment, string RequestedName, AndroidApp App);
+    private sealed record Metadata(AndroidDevice Device, CancellationToken Attachment, long CatalogEpoch, string RequestedName, AndroidApp App);
     private readonly Dictionary<string, Icon> _icons = new(StringComparer.Ordinal);
     private readonly Queue<string> _order = new();
     private readonly Dictionary<string, byte[]> _decoding = new(StringComparer.Ordinal);
@@ -47,28 +47,30 @@ internal sealed class PhoneAppIconCache(ApplicationHost host, int capacity, Acti
     internal AndroidApp Resolve(AndroidDevice? device, AndroidApp app)
     {
         if (app.IconPng is { Length: > 0 } || device == null || app.IsDeviceAudio) return app;
-        var key = (AndroidDeviceIdentity.Key(device), app.Package);
-        if (_metadata.TryGetValue(key, out var found) && ReferenceEquals(found.Device, device) && !found.Attachment.IsCancellationRequested &&
-            (found.RequestedName == app.Name || app.Package == app.Name || found.App.Name == app.Name)) return found.App;
-        if (_reading.Count >= 4 || _reading.Contains(key)) return app;
         var phone = host.Phone;
+        long catalogEpoch = phone.Operations.AppCatalogRevision(device);
+        var key = (AndroidDeviceIdentity.Key(device), app.Package);
+        if (_metadata.TryGetValue(key, out var found) && ReferenceEquals(found.Device, device)
+            && !found.Attachment.IsCancellationRequested && found.CatalogEpoch == catalogEpoch
+            && (found.RequestedName == app.Name || app.Package == app.Name || found.App.Name == app.Name)) return found.App;
+        if (_reading.Count >= 4 || _reading.Contains(key)) return app;
         if (!phone.Operations.CanListApps(device)) return app;
-        var attachment = phone.Connections.OperationToken(device);
+        var attachment = phone.Connections.AudioOperationToken(device);
         if (!attachment.IsCancellationRequested)
         {
             _reading.Add(key);
             _visible ??= new();
-            ReadMetadata(device, app, key, attachment, _visible.Token, _generation);
+            ReadMetadata(device, app, key, attachment, catalogEpoch, _visible.Token, _generation);
         }
         return app;
     }
 
     private async void ReadMetadata(AndroidDevice device, AndroidApp entry, (string, string) key,
-        CancellationToken attachment, CancellationToken visible, int generation)
+        CancellationToken attachment, long catalogEpoch, CancellationToken visible, int generation)
     {
         var phone = host.Phone;
         using var read = CancellationTokenSource.CreateLinkedTokenSource(attachment, visible);
-        AndroidApp resolved = entry;
+        AndroidApp? resolved = null;
         try
         {
             var rows = await phone.Operations.AppsAsync(device, read.Token, [entry.Package]).ConfigureAwait(false);
@@ -80,10 +82,14 @@ internal sealed class PhoneAppIconCache(ApplicationHost host, int capacity, Acti
         {
             if (generation != _generation) return;
             _reading.Remove(key);
-            if (!visible.IsCancellationRequested && !attachment.IsCancellationRequested && phone.Connections.IsCurrent(device))
+            if (!visible.IsCancellationRequested && !attachment.IsCancellationRequested
+                && phone.Connections.IsCurrentAudioAttachment(device)
+                && phone.Operations.AppCatalogRevision(device) == catalogEpoch)
             {
                 if (_metadata.Count >= capacity && !_metadata.ContainsKey(key)) _metadata.Remove(_metadata.Keys.First());
-                _metadata[key] = new(device, attachment, entry.Name, resolved);
+                _metadata[key] = new(device, attachment, catalogEpoch, entry.Name, resolved ?? entry);
+                if (resolved != null && (resolved.IconPng is { Length: > 0 } || !string.Equals(resolved.Name, resolved.Package, StringComparison.Ordinal)))
+                    phone.CacheResolvedAppMetadata(device, resolved, catalogEpoch);
             }
             invalidate();
         });

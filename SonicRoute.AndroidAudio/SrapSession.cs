@@ -11,7 +11,7 @@ using static SonicRoute.AndroidAudio.SrapClient;
 
 namespace SonicRoute.AndroidAudio;
 
-internal sealed record SrapCapabilitySnapshot(long Revision, IReadOnlyDictionary<string, SrapCapability> Entries)
+internal sealed record SrapCapabilitySnapshot(long Revision, IReadOnlyDictionary<string, SrapCapability> Entries, long CatalogEpoch = 0)
 {
     internal bool Allows(string id) => Entries.TryGetValue(id, out var value) && value.State == "available";
     internal AppCapturePermission? Capture { get; } = AppCapturePermission.Read(Entries);
@@ -31,6 +31,7 @@ internal sealed partial class SrapSession : IDisposable
     private int disposed;
     private SrapCapabilitySnapshot capabilities;
     internal SrapCapabilitySnapshot Capabilities => Volatile.Read(ref capabilities);
+    internal long CatalogEpoch => Capabilities.CatalogEpoch;
     internal Task<string?> Completion { get; }
     internal event Action? CapabilitiesChanged;
     internal event Action? MediaChanged;
@@ -122,6 +123,10 @@ internal sealed partial class SrapSession : IDisposable
             if (!after.Allows("audio.route.owned") || !after.Allows("audio.play")) throw new SrapException("permission_lost");
             return routed;
         }
+        catch (ChannelClosedException ex)
+        {
+            throw ex.InnerException as SrapException ?? new SrapException("stale_session");
+        }
         catch (OperationCanceledException) when (sent && !token.IsCancellationRequested)
         {
             // Bound cancel independently of a caller that has already withdrawn its request.
@@ -129,6 +134,8 @@ internal sealed partial class SrapSession : IDisposable
             cleanup.CancelAfter(TimeSpan.FromSeconds(1));
             try { await WriteAsync("cancel", new() { ["requestId"] = id }, null, cleanup.Token).ConfigureAwait(false); }
             catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { Dispose(); }
+            if (!cancel.IsCancellationRequested && deadline.IsCancellationRequested && !token.IsCancellationRequested)
+                throw new SrapException("timeout", "request_deadline");
             throw;
         }
         finally
@@ -221,7 +228,12 @@ internal sealed partial class SrapSession : IDisposable
                         var update = SrapProtocol.ReadCapabilities(body);
                         if (update.Revision > Capabilities.Revision)
                         {
-                            Volatile.Write(ref capabilities, new(update.Revision, update.Capabilities));
+                            var previous = Capabilities;
+                            bool sameCatalog = SameCatalogCapability(
+                                previous.Entries.GetValueOrDefault("catalog.apps"),
+                                update.Capabilities.GetValueOrDefault("catalog.apps"));
+                            Volatile.Write(ref capabilities, new SrapCapabilitySnapshot(update.Revision, update.Capabilities,
+                                previous.CatalogEpoch + (sameCatalog ? 0 : 1)));
                             Volatile.Read(ref aliasExchange)?.Fail(Capabilities.Allows(AliasCapability) ? "stale_session" : "permission_lost");
                             CapabilitiesChanged?.Invoke();
                         }
@@ -264,6 +276,19 @@ internal sealed partial class SrapSession : IDisposable
             throw new SrapException("invalid_argument");
         if (requests.TryGetValue(id, out var target) && !target.Writer.TryWrite(body))
             throw new SrapException("invalid_argument");
+    }
+
+    private static bool SameCatalogCapability(SrapCapability? left, SrapCapability? right)
+    {
+        if (ReferenceEquals(left, right)) return true;
+        if (left == null || right == null) return false;
+        if (left.State != right.State || left.Reason != right.Reason || left.Scope != right.Scope) return false;
+        int leftCount = left.Limits?.Count ?? 0, rightCount = right.Limits?.Count ?? 0;
+        if (leftCount != rightCount) return false;
+        if (leftCount == 0) return true;
+        foreach (var (k, v) in left.Limits!)
+            if (!right.Limits!.TryGetValue(k, out var other) || other != v) return false;
+        return true;
     }
 
     public void Dispose()

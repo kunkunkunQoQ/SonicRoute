@@ -19,7 +19,7 @@ internal sealed record AndroidStorageFile(string Name, bool Directory)
     };
 }
 
-internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? requireCurrent = null) : IPhoneFileOperations
+internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? requireCurrent = null, int? androidUserId = null) : IPhoneFileOperations
 {
     internal const string Storage = "/sdcard";
     internal const string Downloads = Storage + "/Download";
@@ -30,25 +30,29 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
     {
         requireCurrent?.Invoke();
         ValidateFolder(destination);
+        string remoteDestination = ScopedPath(destination);
+        await adb.RequireCurrentUserAsync(serial, androidUserId, token).ConfigureAwait(false);
         string name = Path.GetFileName(path);
         if (!Path.IsPathFullyQualified(path) || !IsSafeTransferName(name))
             throw new IOException("Invalid file name.");
         using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         var transport = await adb.ResolveTransportAsync(token).ConfigureAwait(false);
-        string stage = destination + "/.sonicroute-" + Guid.NewGuid().ToString("N") + ".part";
-        await Shell(destination == Downloads ? "mkdir -p " + Quote(destination) : "test -d " + Quote(destination), token).ConfigureAwait(false);
+        string stage = remoteDestination + "/.sonicroute-" + Guid.NewGuid().ToString("N") + ".part";
+        await Shell(destination == Downloads ? "mkdir -p " + Quote(remoteDestination) : "test -d " + Quote(remoteDestination), token).ConfigureAwait(false);
         try
         {
             await transport.PushAsync(serial, path, stage, token).ConfigureAwait(false);
             // Reserve each candidate without clobbering another sender. Only rename the completed staging file.
-            string cmd = "dir=" + Quote(destination) + "; stem=" + Quote(Path.GetFileNameWithoutExtension(name)) +
+            requireCurrent?.Invoke();
+            await adb.RequireCurrentUserAsync(serial, androidUserId, token).ConfigureAwait(false);
+            string cmd = "dir=" + Quote(remoteDestination) + "; stem=" + Quote(Path.GetFileNameWithoutExtension(name)) +
                 "; ext=" + Quote(Path.GetExtension(name)) + "; i=0; f=\"$dir/$stem$ext\"; " +
                 "while ! (set -C; : > \"$f\") 2>/dev/null; do " +
                 "[ -e \"$f\" ] || [ -L \"$f\" ] || exit 1; i=$((i+1)); f=\"$dir/$stem ($i)$ext\"; done; " +
                 "if mv -f " + Quote(stage) + " \"$f\"; then printf '%s' \"$f\"; else rm -f \"$f\"; exit 1; fi";
             string saved = await Shell(cmd, token).ConfigureAwait(false);
-            if (!saved.StartsWith(destination + "/", StringComparison.Ordinal)) throw new IOException("Android could not save the file.");
-            return saved;
+            if (!saved.StartsWith(remoteDestination + "/", StringComparison.Ordinal)) throw new IOException("Android could not save the file.");
+            return destination + saved[remoteDestination.Length..];
         }
         catch
         {
@@ -214,6 +218,8 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
                 }
                 finally { ArrayPool<byte>.Shared.Return(buf); }
             }
+            requireCurrent?.Invoke();
+            await adb.RequireCurrentUserAsync(serial, androidUserId, token).ConfigureAwait(false);
             return CommitToReceiveDirectory(temp, Path.Combine(destination, name), token);
         }
         finally { File.Delete(temp); }
@@ -277,11 +283,15 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
             && segments.Skip(2).All(ValidSegment);
     }
 
+    private string ScopedPath(string path) => androidUserId is { } user
+        ? "/storage/emulated/" + user.ToString(CultureInfo.InvariantCulture) + path[Storage.Length..] : path;
+
     private async Task<Stream> OpenAsync(string request, string path, CancellationToken token, IAdbTransport? transport = null)
     {
         requireCurrent?.Invoke();
         ValidateFolder(path);
-        byte[] data = Utf8.GetBytes(path);
+        await adb.RequireCurrentUserAsync(serial, androidUserId, token).ConfigureAwait(false);
+        byte[] data = Utf8.GetBytes(ScopedPath(path));
         byte[] header = new byte[8];
         Encoding.ASCII.GetBytes(request, header);
         BinaryPrimitives.WriteInt32LittleEndian(header.AsSpan(4), data.Length);

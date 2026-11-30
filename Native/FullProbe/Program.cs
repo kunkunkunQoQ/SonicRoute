@@ -5,6 +5,7 @@ using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using QRCoder;
 using SonicRoute.AirPlay;
 using SonicRoute.AndroidAudio;
@@ -50,7 +51,11 @@ internal static partial class Program
         var bundle = new AndroidRuntimeBundle(Path.Combine(root, "runtime"));
         await bundle.PrepareAsync("audio", CancellationToken.None);
         byte[] jar = await File.ReadAllBytesAsync(Path.Combine(bundle.DirectoryPath, "sonicroute-catalog.jar"));
-        Require(Convert.ToHexString(SHA256.HashData(jar)) == "7FB06D89DB79D051DE5B2911BA1BD028FD294C96EE9AB1A7823783250DDD3B4C", "JAR checksum");
+        using var manifestStream = typeof(AndroidRuntimeBundle).Assembly.GetManifestResourceStream("SonicRoute.AndroidAudio.AndroidRuntime.files.json")!;
+        using var manifest = JsonDocument.Parse(manifestStream);
+        var helper = manifest.RootElement.EnumerateArray().Single(file => file.GetProperty("Path").GetString() == "sonicroute-catalog.jar");
+        Require(jar.LongLength == helper.GetProperty("Bytes").GetInt64()
+            && Convert.ToHexString(SHA256.HashData(jar)) == helper.GetProperty("SHA256").GetString(), "JAR checksum");
         var phone = new AndroidDevice("probe-usb", "Probe", "device", false, "probe-hardware");
         var app = new AndroidApp("org.sonicroute.probe", "音符", 10001, "media");
         string path = Path.Combine(root, "phone.json");

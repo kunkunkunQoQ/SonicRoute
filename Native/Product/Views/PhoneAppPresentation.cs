@@ -5,18 +5,30 @@ namespace SonicRoute.Native.Product.Views;
 
 internal static class PhoneAppPresentation
 {
-    internal static string ConnectionLabel(AndroidPhoneProfile profile, AndroidDevice? online, bool cooperativeAppOnline = false)
+    internal static readonly (PhoneFeature Feature, string Label)[] Features =
+    [
+        (PhoneFeature.Catalog, "Phone.AppCatalog"), (PhoneFeature.Outputs, "Phone.AudioOutputs"),
+        (PhoneFeature.Capture, "Phone.PlayPhoneAudio"), (PhoneFeature.Playback, "Phone.PcAppPlayback"),
+        (PhoneFeature.Volume, "Phone.SrapVolume"), (PhoneFeature.RouteTest, "Phone.SrapSelectOutput"), (PhoneFeature.Media, "Phone.MediaDefaultTitle"),
+        (PhoneFeature.VirtualDisplay, "Phone.InteractiveDisplay"), (PhoneFeature.SharedScreen, "Phone.SrapScreenSharing"),
+        (PhoneFeature.Clipboard, "Phone.ClipboardSyncTitle"), (PhoneFeature.Files, "Phone.Files"),
+        (PhoneFeature.SharingRequest, "Phone.SharePermission")
+    ];
+
+    internal static string PolicyLabel(AndroidConnectionPolicy mode) => L10n.T(mode switch
     {
-        if (online?.IsApp == true) return L10n.T("Phone.SrapConnected");
-        if (online != null)
-        {
-            string channel = online.IsWifi ? "Wi-Fi" : "USB";
-            return cooperativeAppOnline
-                ? $"ADB · {channel} + App · {L10n.T("Phone.ConnectedStatus")}"
-                : $"ADB · {channel} · {L10n.T("Phone.ConnectedStatus")}";
-        }
-        if (profile.LastDevice?.IsApp != true) return L10n.T("Phone.Disconnected");
-        return profile.AppTrustRevoked ? L10n.T("Phone.Srap.not_paired") : "SonicRoute App · " + L10n.T("Phone.Disconnected");
+        AndroidConnectionPolicy.PreferAdb => "Phone.SrapAliasPreferAdb",
+        AndroidConnectionPolicy.PreferApp => "Phone.SrapAliasPreferApp",
+        AndroidConnectionPolicy.AdbOnly => "Phone.AdbOnly",
+        AndroidConnectionPolicy.AppOnly => "Phone.AppOnly",
+        _ => "Phone.AutomaticChannels"
+    });
+
+    internal static string ConnectionLabel(AndroidPhoneProfile profile, AndroidDevice? online, bool cooperativeAppOnline = false,
+        string? pending = null)
+    {
+        if (online == null) return L10n.T(pending ?? "Phone.Disconnected");
+        return L10n.T(cooperativeAppOnline ? "Phone.ConnectedDual" : online.IsApp ? "Phone.ConnectedApp" : "Phone.ConnectedAdb");
     }
 
     internal static string OutputLabel(AndroidOutputSink sink, string phoneName) => sink.Kind switch

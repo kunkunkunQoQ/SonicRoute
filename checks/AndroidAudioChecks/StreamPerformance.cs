@@ -606,7 +606,9 @@ internal static partial class Program
         var queue = new InProcessVirtualDisplayClient.ControlQueue();
         typeof(InProcessVirtualDisplayClient).GetField("_controlOutbound", StreamPrivate)!.SetValue(client, queue);
 
-        using var outStream = new MemoryStream();
+        byte[] endMarker = [0xff];
+        using var outStream = new BlockedControlStream(endMarker);
+        outStream.ReleaseFirstWrite.TrySetResult();
         Task sendTask = queue.SendAsync(outStream, _ => true, default);
 
         nint stubVtbl = Marshal.AllocHGlobal(nint.Size * 28);
@@ -663,10 +665,18 @@ internal static partial class Program
             Marshal.FreeHGlobal(stubVtbl);
         }
 
-        queue.Close();
-        sendTask.GetAwaiter().GetResult();
-        byte[] sent = outStream.ToArray();
-        Check(sent.SequenceEqual(new byte[] { 20, 20 }),
+        try
+        {
+            queue.Enqueue(endMarker);
+            outStream.LastWriteCompleted.Task.WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        }
+        finally
+        {
+            queue.Close();
+            sendTask.GetAwaiter().GetResult();
+        }
+        Check(outStream.Packets.Count == 3 && outStream.Packets[0].SequenceEqual(new byte[] { 20 })
+            && outStream.Packets[1].SequenceEqual(new byte[] { 20 }),
             "InProcessVirtualDisplayClient enqueues 1-byte TypeRequestSyncFrame (20) over ControlQueue with >= 500ms rate limit");
     }
 

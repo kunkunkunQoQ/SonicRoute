@@ -19,9 +19,14 @@ internal readonly record struct ComboAppIcon(UiIcon Fallback, AppConfig? Config 
 
     internal void Draw(D2dTarget g, UiRect rect, UiColor ink, Action? onLoaded, float opacity = 1f)
     {
-        var bitmap = Png is { Length: > 0 } png
-            ? NativeAppIconService.GetPngIcon(png, onLoaded)
-            : NativeAppIconService.GetAppIcon(Config, ProcessId, IconPath, ProcessName, onLoaded);
+        bool hasCustom = Config != null && !string.IsNullOrWhiteSpace(ProcessName)
+            && AppIconFiles.GetFileName(Config, ProcessName!) != null;
+        var bitmap = hasCustom
+            ? NativeAppIconService.GetAppIcon(Config, ProcessId, IconPath, ProcessName, onLoaded)
+                ?? (Png is { Length: > 0 } fallbackPng ? NativeAppIconService.GetPngIcon(fallbackPng, onLoaded) : null)
+            : Png is { Length: > 0 } png
+                ? NativeAppIconService.GetPngIcon(png, onLoaded)
+                : NativeAppIconService.GetAppIcon(Config, ProcessId, IconPath, ProcessName, onLoaded);
         if (bitmap is { } icon)
             g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, rect, opacity);
         else

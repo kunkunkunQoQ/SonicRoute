@@ -132,8 +132,7 @@ internal static partial class Program
             Check(await existingData.Task.WaitAsync(ct) == 1 && !session.Token.IsCancellationRequested && !collision.StopConfirmed,
                 "the existing owner and the TLS session survive the rejected capture");
         }
-        Check(!store.AppSmartVolumeEnabled && !store.IsSmartVolumeEnabled(device, app.Package), "shared App Smart Volume starts disabled");
-        store.SetAppSmartVolume(true);
+        Check(store.AppSmartVolumeEnabled && store.IsSmartVolumeEnabled(device, app.Package), "App Smart Volume starts enabled");
         var start = sources.AddAsync(device, app);
         var initial = await Open(2);
         await Data(2, 0, 0, [0, 0, 0, 0]);
@@ -177,7 +176,7 @@ internal static partial class Program
         secondCapture.SetVolume(25);
         Check(profile.Id != secondProfile.Id && firstSource.Id != secondSource.Id && sources.Sources.Count == 2
             && capture.State.SmartVolume && secondCapture.State.SmartVolume,
-            "a newly registered App identity starts with the same setting as the active App source");
+            "both App capture sessions apply their phone's initial Smart Volume");
 
         static (float Left, float Right) ReadFrame(AndroidPcmSource source)
         {
@@ -191,13 +190,15 @@ internal static partial class Program
         Check(IsAttenuated(ReadFrame(pcm)) && IsAttenuated(ReadFrame(secondPcm)),
             "enabled Smart Volume attenuates stereo samples on both App outputs");
         store.SetAppSmartVolume(false);
-        Check(ReadFrame(pcm) == (0.1875f, -0.1875f) && ReadFrame(secondPcm) == (0.1875f, -0.1875f)
+        Check(IsAttenuated(ReadFrame(pcm)) && ReadFrame(secondPcm) == (0.1875f, -0.1875f)
             && ReferenceEquals(capture.Pcm, pcm) && ReferenceEquals(secondCapture.Pcm, secondPcm)
             && capture.State.State == CaptureState.Receiving && secondCapture.State.State == CaptureState.Receiving
             && capture.UsesSourcePhonePlayback && secondCapture.UsesSourcePhonePlayback,
-            "disabling Smart Volume restores linear gain on both live captures without restarting them");
+            "changing the second phone restores only its linear gain while both capture sessions continue");
         store.SetAppSmartVolume(true);
         Check(pcm.SmartVolume && secondPcm.SmartVolume, "enabling Smart Volume again updates both existing App sources");
+        store.SetAppSmartVolume(false);
+        store.SelectProfile(profile.Id);
         store.SetAppSmartVolume(false);
         var stopSecond = sources.RemoveAsync(secondSource.Id);
         await ConfirmStop(2, secondPeer);
@@ -298,6 +299,21 @@ internal static partial class Program
             finally { session.CapabilitiesChanged -= Changed; }
         }
         var both = Capabilities();
+        var originalGrant = AppCapturePermission.Read(SrapProtocol.ReadCapabilities(JsonSerializer.SerializeToElement(
+            new JsonObject { ["capabilityRevision"] = 1, ["entries"] = Capabilities() })).Capabilities)!;
+        Check(originalGrant.SameGrant(originalGrant with { Label = "Updated name" })
+            && !originalGrant.SameGrant(originalGrant with { Grant = "2" })
+            && !originalGrant.SameGrant(originalGrant with { Package = "example.other" })
+            && !originalGrant.SameGrant(originalGrant with { IsDeviceMedia = true }),
+            "only presentation labels may change without invalidating a capture grant");
+        foreach (var optional in new JsonNode?[] { null, JsonValue.Create(5), JsonValue.Create(new string('x', 129)), JsonValue.Create("A\nB") })
+        {
+            var advertised = Capabilities();
+            advertised[0]!["limits"]!["label"] = optional;
+            await Publish(advertised);
+            Check(originalGrant.SameGrant(session.Capabilities.Capture) && session.Capabilities.Capture?.Label == null,
+                "invalid optional metadata preserves the live TLS session and capture capability");
+        }
         both.Add(deviceGrant.DeepClone());
         await Publish(both);
         Check(session.Capabilities.Capture == null, "two available capture scopes fail closed");
@@ -348,6 +364,34 @@ internal static partial class Program
             WicIconLoader.TryDecodePngToBgra32(png, 48, 48, out var pixels, out int width, out int height) &&
             width == 48 && height == 48 && pixels.Length == 48 * 48 * 4 && pixels[3] == 255,
             "the authenticated source name and bounded 48x48 PNG decode to real renderer pixels");
+        var cachedRow = (await operations.AppsAsync(peer, ct, [package])).Single();
+        Check(cachedRow.Name == "Fixture player" && ReferenceEquals(cachedRow.IconPng, row.IconPng),
+            "repeat single-package lookup reuses the session icon cache without another catalog.icon request");
+        long epoch = session.CatalogEpoch;
+        var catalogCapability = new JsonObject { ["id"] = "catalog.apps", ["state"] = "available", ["scope"] = "launcher_apps" };
+        await Publish([catalogCapability.DeepClone(), new JsonObject { ["id"] = "volume.device", ["state"] = "available" }]);
+        Check(session.CatalogEpoch == epoch, "an unrelated capability update preserves the catalog epoch");
+        catalogCapability["limits"] = new JsonObject { ["rev"] = "2" };
+        await Publish([catalogCapability]);
+        var refreshedCatalogRow = operations.AppsAsync(peer, ct, [package]);
+        await Reply(await Request("catalog.list"), Catalog(true));
+        await Reply(await Request("catalog.icon"), new() { ["appKey"] = "example.other", ["label"] = "Other", ["format"] = "png48-v1", ["png"] = fixturePng });
+        Check(session.CatalogEpoch == epoch + 1 && (await refreshedCatalogRow).Single() is { Name: "Fixture player", IconPng: null },
+            "a new catalog epoch refreshes names and icons and rejects a different package's metadata");
+        using (var otherLabel = JsonDocument.Parse("""{"appKey":"example.other","label":"Other"}"""))
+            Check(SrapOperationAdapter.ReadIconLabel(otherLabel.RootElement, package) == null, "icon labels are bound to the requested package");
+        const string nonLauncherPkg = "com.example.bgplayer";
+        var direct = operations.AppsAsync(peer, ct, [nonLauncherPkg]);
+        var directIconReq = await Request("catalog.icon");
+        Check(SrapClient.Text(SrapClient.Body(directIconReq).GetProperty("params"), "appKey") == nonLauncherPkg,
+            "visible package absent from launcher catalog still requests catalog.icon on demand");
+        await Reply(directIconReq, new() { ["appKey"] = nonLauncherPkg, ["label"] = "后台播放器", ["format"] = "png48-v1", ["png"] = fixturePng });
+        var directRow = (await direct).Single();
+        Check(directRow.Name == "后台播放器" && directRow.IconPng is { Length: > 0 },
+            "catalog.icon resolves localized label and PNG for visible non-launcher apps");
+        var cachedCatalog = await operations.AppsAsync(peer, ct);
+        Check(cachedCatalog.Any(a => a.Package == package), "full catalog shares the same authenticated epoch without repeating catalog.list");
+        operations.InvalidateAppCatalog(peer);
         var legacy = operations.AppsAsync(peer, ct);
         await Reply(await Request("catalog.list"), Catalog(false));
         await legacy;

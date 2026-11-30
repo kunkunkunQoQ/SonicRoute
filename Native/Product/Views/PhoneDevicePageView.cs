@@ -121,7 +121,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
     private AndroidDevice? SelectedDeviceForTools => !IsConnectionPage && _actions.Host.Phone.Store.Profile.LastDevice is { } last
         ? _actions.Host.Phone.Connections.Get(last).Device ?? last : null;
 
-    private bool AdbToolsSelected => SelectedDeviceForTools is { IsApp: false };
+    private AndroidDevice? _catalogDevice;
+    private AndroidManagedConnection? _channels;
+    private bool CurrentCatalog(AndroidDevice device) => !IsConnectionPage && Equals(_catalogDevice, device) &&
+        _actions.Host.Phone.Connections.IsCurrent(device);
+    private bool AdbToolsSelected => !IsConnectionPage && (_activeDevice ?? _actions.Host.Phone.Store.Profile.LastDevice) is { IsApp: false };
 
     private bool CurrentAdb(AndroidDevice device) => AdbToolsSelected && !device.IsApp &&
         AndroidDeviceIdentity.SameTransport(_activeDevice, device) && _actions.Host.Phone.IsSelectedAdbAttachment(device);
@@ -175,6 +179,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         OnCaptureLost();
         var phone = _actions.Host.Phone;
         phone.Changed -= OnPhoneChanged;
+        phone.SetPairingPageVisible(false);
 
         _airPlay.Detach();
         _appIcons.Clear();
@@ -214,10 +219,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         _deviceProfiles = IsConnectionPage ? [] : phone.Store.Profiles.Where(p => p.LastDevice != null).ToArray();
         if (_pinnedOrder.Pressed && _pinnedOrderProfile != profile.Id) FinishPinnedOrder(commit: false);
         _appIcons.SetProfile(profile.Id);
-        var online = profile.LastDevice is { } last ? phone.Connections.Get(last).Device : null;
+        var channels = _channels = phone.Connections.Get(profile.LastDevice);
+        var online = channels.Adb ?? channels.App;
+        var catalog = phone.Connections.ForCurrentChannels(channels, PhoneFeature.Catalog);
+        if (!Equals(catalog, _catalogDevice)) CloseCatalog();
+        _catalogDevice = catalog;
         RefreshSharingStatus(online);
         if (!Equals(online, _activeDevice))
         {
+            if (online == null || !AndroidDeviceIdentity.SameTransport(online, _activeDevice)) _appIcons.Clear();
             if (_active && !IsConnectionPage && _activeDevice?.IsApp != online?.IsApp)
                 _actions.ClosePopups();
             FinishPinnedOrder(commit: false);
@@ -234,7 +244,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         }
         var cached = phone.Discovery.CurrentDevices ?? [];
         _restorableUsb = IsConnectionPage ? cached.Where(device => !device.IsWifi && device.State == "device" &&
-            phone.Connections.Resolve(device) == null && !AndroidConnectionManager.IsAmbiguous(device, cached)).ToArray() : [];
+            phone.Connections.Get(device).Adb == null && !AndroidConnectionManager.IsAmbiguous(device, cached)
+            && phone.Store.FindProfile(device)?.ConnectionPolicy != AndroidConnectionPolicy.AppOnly).ToArray() : [];
         var streamingDevice = !IsConnectionPage && (online ?? profile.LastDevice) is { IsApp: false } adb ? adb : null;
         RefreshStreamingSettings(streamingDevice);
         if (!_hevcLoadStarted && _active && streamingDevice != null)
@@ -251,12 +262,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         OnDeactivated();
     }
 
+    private int _refreshQueued;
     private void OnPhoneChanged()
     {
-        _actions.Host.TryPost(() =>
+        if (Interlocked.Exchange(ref _refreshQueued, 1) != 0) return;
+        if (!_actions.Host.TryPost(() =>
         {
+            Interlocked.Exchange(ref _refreshQueued, 0);
             if (_active) RefreshData();
-        });
+        })) Interlocked.Exchange(ref _refreshQueued, 0);
     }
 
 
@@ -329,13 +343,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         g.FillRoundedRect(iconBox, 8f, t.Overlay);
         g.DrawIcon(UiIcon.Phone, iconBox.Deflate(7f), t.TextSecondary, 1.6f);
 
-        string action = L10n.T(online != null ? online.IsApp || online.IsWifi ? "Phone.Disconnect" : "Phone.StopReceiving"
+        string action = L10n.T(online != null ? "Phone.Disconnect"
             : profile is { AppTrustRevoked: true, LastDevice.IsApp: true } ? "Phone.SrapPairAgain" : "Phone.Reconnect");
         float actionW = MathF.Max(74f, PhoneTextWidth(action, 12f) + 22f);
         var more = new UiRect(card.Right - DeviceCardPadding - 28f, y + 32f - DeviceControlHeight / 2f, 28f, DeviceControlHeight);
         var primary = new UiRect(more.X - 6f - actionW, more.Y, actionW, DeviceControlHeight);
         float nameX = iconBox.Right + 10f;
-        float? appActions = online is { IsApp: true } app ? RenderAppHeaderActions(g, t, more, nameX, app) : null;
+        float? appActions = online != null ? RenderMediaHeaderActions(g, t, more, nameX, online) : null;
         float nameAreaW = MathF.Max(1f, (appActions ?? primary.X) - nameX - 12f);
         bool editing = _actions.ActiveInlineEditTag == "phone.rename.box";
         _renameRect = new UiRect(nameX, y + 9f, MathF.Max(1f, nameAreaW - 30f), 26f);
@@ -347,7 +361,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         UiPrimitives.DrawGhostIconButton(g, t, _hit, "phone.rename", new UiRect(renameX + 4f, _renameRect.Y, 26f, 26f),
             UiIcon.Edit, 13f, tooltip: L10n.T("Phone.RenamePhoneAutomation"));
 
-        string connection = PhoneAppPresentation.ConnectionLabel(profile, online, _actions.Host.Phone.Connections.HasCooperativeApp(profile));
+        string connection = PhoneAppPresentation.ConnectionLabel(profile, online, _channels is { Adb: not null, App: not null }, _actions.Host.Phone.PendingConnection(profile));
         g.FillEllipse(nameX + 4f, y + 46f, 3.5f, 3.5f, online == null ? t.TextSecondary : t.Success);
         g.DrawText(connection, new UiRect(nameX + 14f, y + 37f, MathF.Max(1f, nameAreaW - 14f), 18f), t.TextSecondary, 11.5f);
         _hit.DescribeText("phone.connection.status", new UiRect(nameX, y + 35f, nameAreaW, 22f), name + " · " + connection);
@@ -368,10 +382,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         y = RenderDeviceHeader(g, t, x, y, w, phone.Store.GetProfileDisplayName(profile), online);
         var device = online ?? detail;
         if (device?.IsApp == true)
+            {
+            y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, _catalogDevice != null);
             return RenderDeviceSwitchCard(g, t, x, y, w, "phone.app.smartvolume", L10n.T("Phone.SmartVolumeTitle"),
                 L10n.T("Phone.AppSmartVolumeHint"), phone.Store.AppSmartVolumeEnabled, enabled: true);
+        }
         y = RenderStreamingCard(g, t, x, y, w, detail != null);
-        y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, online != null);
+        y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, _catalogDevice != null);
         y = RenderFileTransferCard(g, t, x, y, w, phone, profile, online);
         return RenderDeviceSwitchCard(g, t, x, y, w, "phone.clipboard", L10n.T("Phone.ClipboardSyncTitle"),
             phone.Clipboard.StatusFor(device), phone.Clipboard.IsEnabled(device), device != null);
@@ -789,13 +806,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
 
     public bool OnPointerDown(UiPointerEventArgs e, string? targetId)
     {
-        if (AdbToolsSelected && _showCatalog && e.Button == UiMouseButton.Right && targetId?.StartsWith(CatalogRow, StringComparison.Ordinal) == true)
+        if (_showCatalog && e.Button == UiMouseButton.Right && targetId?.StartsWith(CatalogRow, StringComparison.Ordinal) == true)
         {
             ShowCatalogMenu(targetId[CatalogRow.Length..]);
             return true;
         }
         if (e.Button != UiMouseButton.Left) return false;
-        if (AdbToolsSelected && targetId?.StartsWith(PinnedAppGrip, StringComparison.Ordinal) == true)
+        if (!IsConnectionPage && targetId?.StartsWith(PinnedAppGrip, StringComparison.Ordinal) == true)
         {
             _pinnedOrderProfile = _actions.Host.Phone.Store.Profile.Id;
             _pinnedOrder.Begin(targetId[PinnedAppGrip.Length..], e.Y);
@@ -904,7 +921,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
             }, selectAll: true, maxLength: 64);
             return true;
         }
-        if (id == "phone.appsearch" && AdbToolsSelected && _showCatalog)
+        if (id == "phone.appsearch" && _showCatalog)
         {
             _actions.StartInlineEdit(id, hit.Value.Bounds, _appSearch, SetCatalogSearch, (text, _) => SetCatalogSearch(text));
             return true;
@@ -991,17 +1008,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
             RunDeviceCommand(id);
             return true;
         }
-        if (!AdbToolsSelected) return false;
-        if (id == "phone.addapps" && online != null && CurrentAdb(online))
+        if (id == "phone.addapps" && _catalogDevice is { } catalog)
         {
-            _showCatalog = true;
-            _focusCatalogSearch = true;
-            _detailOffset = _scroll.Offset;
-            _scroll.Offset = 0f;
-            _appSearch = "";
-            FilterCatalog();
-            LoadCatalog(online, refresh: false);
-            _actions.Invalidate();
+            OpenCatalog(catalog);
             return true;
         }
         if (id == "phone.catalog.done") { CloseCatalog(); _actions.Invalidate(); return true; }
@@ -1011,7 +1020,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
             return true;
         }
 
-        if (id.StartsWith("phone.stream.", StringComparison.Ordinal) && (online ?? profile.LastDevice) is { } settingsDevice)
+        if (AdbToolsSelected && id.StartsWith("phone.stream.", StringComparison.Ordinal) && (online ?? profile.LastDevice) is { } settingsDevice)
         {
             return HandleStreamComboClick(id, hit.Value.Bounds, settingsDevice);
         }
@@ -1036,6 +1045,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
             _actions.Invalidate();
             return true;
         }
+        if (!AdbToolsSelected) return false;
         if (id == "phone.sendfile" && online != null)
         {
             var paths = NativeDialogs.OpenMultiple(_actions.OwnerWindow.Handle, "All Files|*.*", L10n.T("Phone.FileSend"));
@@ -1204,7 +1214,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         _pinnedOrderProfile = null;
         if (_pinnedOrder.End(commit) is not { } drop || profileId == null) return;
         var store = _actions.Host.Phone.Store;
-        if (!AdbToolsSelected || store.Profile.Id != profileId) return;
+        if (IsConnectionPage || store.Profile.Id != profileId) return;
         try { store.MoveRetainedApp(profileId, drop.Source, drop.Anchor, drop.After); }
         catch (IOException ex)
         {
@@ -1655,7 +1665,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
     internal void RefreshFromUser()
     {
         if (!_active || _busy || (IsConnectionPage && _airPlayConnectionChoice)) return;
-        if (_showCatalog && _activeDevice is { IsApp: false } catalogDevice && CurrentAdb(catalogDevice))
+        if (_showCatalog && _catalogDevice is { } catalogDevice && CurrentCatalog(catalogDevice))
         {
             LoadCatalog(catalogDevice, refresh: true);
             return;
@@ -1690,11 +1700,38 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         [
             new UiMenuItem { Text = L10n.T("Phone.Reconnect"), Icon = UiIcon.Refresh, Click = () => Execute("phone.connect") },
         ];
-        AddAppDeviceTools(items, _actions.Host.Phone.Store.Profile, anchor);
-        AddAppBindingMenu(items, _actions.Host.Phone.Store.Profile);
+        var phone = _actions.Host.Phone;
+        var profile = phone.Store.Profile;
+        bool Selected() => _active && !_busy && !IsConnectionPage && phone.Store.Profile.Id == profileId;
+        items.Add(new() { Text = L10n.T("Phone.ConnectionMode"), SubItems = Enum.GetValues<AndroidConnectionPolicy>().Select(mode =>
+            new UiMenuItem { Text = PhoneAppPresentation.PolicyLabel(mode), Checked = mode == profile.ConnectionPolicy,
+                Click = () => { if (Selected()) RunBusy(_ => { phone.SetPolicy(profileId, mode); return Task.CompletedTask; }); } }).ToList() });
+        List<UiMenuItem> channels = [];
+        if (_activeDevice != null) channels.Add(new() { Text = L10n.T("Phone.Disconnect"), Click = () => Execute("phone.disconnect") });
+        AddAppBindingMenu(channels, profile);
+        if (profile.LastDevice?.IsApp == false && !profile.AdbBindingRevoked)
+            channels.Add(new() { Text = L10n.T("Phone.UnlinkAdb"), Click = () =>
+                { if (Selected()) RunBusy(_ => phone.UnlinkAdbAsync(profileId), "Phone.AdbTrustGuide"); } });
+        if (profile.LastDevice?.IsApp == true && !profile.AppTrustRevoked)
+            channels.Add(new() { Text = L10n.T("Phone.SrapAliasForget"), Click = () => Execute("phone.unpair") });
+        items.Add(new() { Text = L10n.T("Phone.ManageChannels"), SubItems = channels, Enabled = channels.Count > 0 });
+        items.Add(DeviceCapabilitiesMenu(profileId, anchor));
+        string off = L10n.T("Phone.ReportingOff"), on = L10n.T("Phone.ReportingOn");
+        void SetReporting(bool enabled)
+        {
+            if (Selected()) phone.Store.SetCompatibilityReporting(profileId, enabled);
+        }
+        items.Add(new()
+        {
+            Text = string.Format(L10n.T("Phone.CompatibilityReporting"), profile.CompatibilityReporting ? on : off),
+            SubItems =
+            [
+                new() { Text = off, Checked = !profile.CompatibilityReporting, Click = () => SetReporting(false) },
+                new() { Text = on, Checked = profile.CompatibilityReporting, Click = () => SetReporting(true) }
+            ]
+        });
         items.Add(new UiMenuItem { Text = L10n.T("Phone.ExportCompatibility"), Click = () => Execute("phone.compatibility.export") });
-        if (_activeDevice?.IsApp != true || _actions.Host.Phone.Store.Profile.LastDevice?.IsApp == true)
-            items.Add(new UiMenuItem { Text = L10n.T("Phone.Unpair"), Icon = UiIcon.Link, Click = () => Execute("phone.unpair") });
+        items.Add(new UiMenuItem { Text = L10n.T("Phone.Unpair"), Icon = UiIcon.Link, Click = () => Execute("phone.unpair") });
         items.Add(UiMenuItem.Separator());
         items.Add(new UiMenuItem { Text = L10n.T("Phone.DeleteDevice"), Icon = UiIcon.Delete, Click = () => Execute("phone.remove") });
         _actions.ShowMenu(anchor, items);
@@ -1713,12 +1750,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
                 string? path = NativeDialogs.Save(_actions.OwnerWindow.Handle, "Text (*.txt)|*.txt", "txt", L10n.T("Phone.ExportCompatibility"));
                 if (path != null)
                 {
-                    string report = AndroidCompatibilityLog.Snapshot(online ?? profile.LastDevice, online != null,
-                        phone.Connections.HasCooperativeApp(profile));
+                    var status = phone.Connections.Get(profile.LastDevice);
+                    string report = AndroidCompatibilityLog.Snapshot(status.Device ?? profile.LastDevice, status.Device != null,
+                        status is { Adb: not null, App: not null }, status);
                     RunBusy(ct => File.WriteAllTextAsync(path, report, ct), "Phone.CompatibilityExported", pauseWirelessPairing: false);
                 }
                 break;
-            case "phone.connect" when profile.LastDevice.IsApp && profile.AppTrustRevoked:
+            case "phone.connect" when profile.LastDevice.IsApp && profile.AppTrustRevoked || profile.AdbBindingRevoked && (profile.AppPublicKeySha256 == null || profile.AppTrustRevoked):
                 ShowConnectionPage();
                 SetStatus(L10n.T("Phone.Srap.not_paired"), false);
                 break;
@@ -1726,15 +1764,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
                 RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct));
                 break;
             case "phone.disconnect" when online != null:
-                RunBusy(_ => phone.DisconnectAsync(online, unpair: false), online.IsWifi ? "Phone.StatusWifiDisconnectedSaved" : "Phone.StatusUsbStoppedUnplug");
+                RunBusy(_ => phone.DisconnectAsync(online, unpair: false), "Phone.Disconnected");
                 break;
             case "phone.unpair":
-                if (profile.LastDevice.IsApp)
-                    RunBusy(_ => phone.DisconnectAsync(profile.LastDevice, unpair: true), "Phone.SrapUnpairedLocally");
-                else if (online == null)
-                    SetStatus(PhonePreview.TranslateError(AndroidError.WithCode(new IOException(), AndroidErrorCode.UnpairPhoneOffline)), true);
-                else
-                    RunBusy(_ => phone.DisconnectAsync(online, unpair: true), "Phone.StatusUnpairRequested");
+                bool confirmed = false;
+                RunBusy(async _ => { confirmed = await phone.DisconnectAsync(profile.LastDevice, unpair: true); }, completedText: () =>
+                    string.Join(" ", new[] { profile.LastDevice.IsApp ? null : L10n.T("Phone.AdbTrustGuide"),
+                        profile.AppPublicKeySha256 == null ? null : L10n.T(confirmed ? "Phone.TrustRemoved" : "Phone.SrapUnpairedLocally") }
+                        .Where(message => message != null)));
                 break;
             case "phone.remove":
                 RunBusy(_ => phone.RemovePhoneAsync(profile.Id), "Phone.StatusRemovedKeepAuth");
@@ -1874,6 +1911,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
 
     private void UpdateQrPairing()
     {
+        _actions.Host.Phone.SetPairingPageVisible(AndroidConnectionVisible);
         if (_active && IsConnectionPage && _airPlayConnectionChoice) _airPlay.Attach();
         else _airPlay.Detach();
         if (!AndroidConnectionVisible)
@@ -2048,12 +2086,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
 
     private void LoadCatalog(AndroidDevice device, bool refresh)
     {
-        if (!CurrentAdb(device)) return;
-        if (refresh) _appIcons.Clear();
+        if (!CurrentCatalog(device)) return;
+        if (refresh) { _appIcons.Clear(); _actions.Host.Phone.Operations.InvalidateAppCatalog(device); }
         CancelCts(ref _catalogCts);
         var phone = _actions.Host.Phone;
-        var cache = _catalogCache ??= new AndroidAppCatalogCache(Path.Combine(_actions.Host.DataDirectory, "phone-app-catalog.json"),
-            (target, token) => phone.Operations.AppsAsync(target, token));
+        var cache = _catalogCache = phone.Catalog;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(phone.Lifetime, phone.Connections.OperationToken(device));
         cts.CancelAfter(TimeSpan.FromSeconds(18));
         var token = cts.Token;
@@ -2067,7 +2104,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
             Exception? failure = null;
             try
             {
-                apps = await cache.GetAsync(device, refresh, token).ConfigureAwait(false);
+                apps = device.IsApp ? await phone.Operations.AppsAsync(device, token).ConfigureAwait(false)
+                    : await cache.GetAsync(device, refresh, token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
                 if (phone.IsSelectedAdbAttachment(device)) phone.Store.UpdateMetadata(device, apps);
             }
@@ -2084,7 +2122,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
                     SetStatus(failure is OperationCanceledException ? L10n.T("Phone.StatusCancelled") : PhonePreview.TranslateError(failure), true);
                     return;
                 }
-                if (!AndroidDeviceIdentity.SameTransport(_activeDevice, device) || !phone.Connections.IsCurrent(device)) { RefreshData(); return; }
+                if (!CurrentCatalog(device)) { RefreshData(); return; }
                 _catalogFetched = true;
                 _catalogApps = apps;
                 FilterCatalog();

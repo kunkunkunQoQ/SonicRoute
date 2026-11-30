@@ -5,6 +5,8 @@ using SonicRoute.Core;
 
 namespace SonicRoute.AndroidAudio;
 
+public enum AndroidConnectionPolicy { Automatic, PreferAdb, PreferApp, AdbOnly, AppOnly }
+
 public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice, IReadOnlyList<AndroidApp> RetainedApps)
 {
     internal Dictionary<string, JsonElement>? AdditionalFields { get; init; }
@@ -18,7 +20,11 @@ public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice,
     internal string? AppPublicKeySha256 { get; init; }
     internal string? LastAppAddress { get; init; }
     internal bool AppTrustRevoked { get; init; }
-    internal bool PreferAppTransport { get; init; }
+    public AndroidConnectionPolicy ConnectionPolicy { get; init; }
+    internal bool PreferAppTransport => ConnectionPolicy is AndroidConnectionPolicy.PreferApp or AndroidConnectionPolicy.AppOnly;
+    internal bool? DefaultSmartVolume { get; init; }
+    public bool AdbBindingRevoked { get; init; }
+    public bool CompatibilityReporting { get; init; }
 
     internal static string? WirelessAddress(string? serial) =>
         serial != null && IPEndPoint.TryParse(serial, out var endpoint) && endpoint.Port > 0 ? endpoint.ToString() : null;
@@ -52,16 +58,21 @@ public sealed class AndroidPhoneStore
     private readonly Func<string>? _defaultName;
     private sealed record State(IReadOnlyList<AndroidPhoneProfile> Profiles, string SelectedId,
         IReadOnlyList<AndroidDevice>? RemovedDevices = null, IReadOnlyList<AndroidPhoneProfile>? RemovedProfiles = null,
-        Dictionary<string, JsonElement>? AdditionalFields = null, bool AppSmartVolumeEnabled = false);
+        Dictionary<string, JsonElement>? AdditionalFields = null);
     private State _state;
     private Task _save = Task.CompletedTask;
     private bool _writing;
     private long _revision;
     private long _managementRevision;
+    private readonly Dictionary<string, long> _profileRevisions = new(StringComparer.Ordinal);
     private bool _loadedSafely = true;
     private bool _legacyFormat;
-    internal Func<AndroidDevice, AndroidDevice?>? SelectedTransport { get; set; }
     internal long ManagementRevision { get { lock (_gate) return _managementRevision; } }
+    internal bool IsProfileCurrentAt(string id, long revision)
+    {
+        lock (_gate) return revision >= _profileRevisions.GetValueOrDefault(id) && revision <= _managementRevision
+            && _state.Profiles.Any(p => p.Id == id);
+    }
     internal long LibraryRevision { get { lock (_gate) return _revision; } }
     internal bool HasUnresolvedRemovals { get { lock (_gate) return _state.RemovedDevices?.Any(d => AndroidDeviceIdentity.StableKey(d) == null) == true; } }
     public string FilePath { get; }
@@ -70,7 +81,7 @@ public sealed class AndroidPhoneStore
     public event Action? OutputsChanged;
     public IReadOnlyList<AndroidPhoneProfile> Profiles { get { lock (_gate) return _state.Profiles; } }
     public AndroidPhoneProfile Profile { get { lock (_gate) return _state.Profiles.First(p => p.Id == _state.SelectedId); } }
-    internal bool AppSmartVolumeEnabled { get { lock (_gate) return _state.AppSmartVolumeEnabled; } }
+    internal bool AppSmartVolumeEnabled => Profile.DefaultSmartVolume ?? true;
 
     public AndroidPhoneStore(string filePath) : this(filePath, null) { }
 
@@ -93,8 +104,9 @@ public sealed class AndroidPhoneStore
         }
         if (hasBackup && TryLoadState(backup, out loaded, out legacy))
         {
-            // A fallback copy can predate revocation. Recover the ADB library and require a fresh App pairing.
-            _state = loaded with { Profiles = Array.AsReadOnly(loaded.Profiles.Select(WithoutAppTrust).ToArray()) };
+            // A backup can predate revocation of either channel. Keep preferences pending explicit recovery.
+            _state = loaded with { Profiles = Array.AsReadOnly(loaded.Profiles.Select(p =>
+                WithoutAppTrust(p) with { AdbBindingRevoked = p.LastDevice?.IsApp == false }).ToArray()) };
             _loadedSafely = true;
             _legacyFormat = legacy;
         }
@@ -114,7 +126,6 @@ public sealed class AndroidPhoneStore
             Dictionary<string, JsonElement>? additionalFields;
             IReadOnlyList<AndroidDevice>? removed = null;
             IReadOnlyList<AndroidPhoneProfile>? removedProfiles = null;
-            bool appSmartVolume = false;
             if (version == 1)
             {
                 var saved = json.RootElement.Deserialize(AndroidSettingsJsonContext.Default.LegacyFile);
@@ -127,19 +138,18 @@ public sealed class AndroidPhoneStore
             {
                 var saved = json.RootElement.Deserialize(AndroidSettingsJsonContext.Default.PhoneFile);
                 if (saved?.Phones == null || saved.Phones.Length is < 1 or > 32) return false;
-                profiles = saved.Phones.Select(LoadProfile).DistinctBy(p => p.Id).ToArray();
-                appSmartVolume = saved.AppSmartVolumeEnabled;
+                profiles = saved.Phones.Select(p => LoadProfile(p, saved.AppSmartVolumeEnabled)).DistinctBy(p => p.Id).ToArray();
                 additionalFields = saved.AdditionalFields;
                 selected = saved.SelectedId;
                 removed = Array.AsReadOnly((saved.RemovedDevices ?? []).Where(d => d != null && !string.IsNullOrWhiteSpace(d.Serial)
                     && d.Serial.Length <= 512 && (d.HardwareId?.Length ?? 0) <= 128)
                     .DistinctBy(d => (AndroidDeviceIdentity.Key(d), d.Serial)).ToArray());
                 if (saved.RemovedProfiles is { Length: > 0 } archived)
-                    removedProfiles = LoadRemovedProfiles(archived);
+                    removedProfiles = LoadRemovedProfiles(archived, saved.AppSmartVolumeEnabled);
             }
             else return false;
             loaded = new(Array.AsReadOnly(profiles), profiles.FirstOrDefault(p => p.Id == selected)?.Id ?? profiles[0].Id,
-                removed, removedProfiles, additionalFields, appSmartVolume);
+                removed, removedProfiles, additionalFields);
             legacy = version < 3;
             return true;
         }
@@ -147,25 +157,26 @@ public sealed class AndroidPhoneStore
         { Trace.WriteLine("Phone library: " + ex.Message); return false; }
     }
 
-    private static IReadOnlyList<AndroidPhoneProfile> LoadRemovedProfiles(SavedPhone[] saved)
+    private static IReadOnlyList<AndroidPhoneProfile> LoadRemovedProfiles(SavedPhone[] saved, bool? legacyAppSmartVolume)
     {
         var profiles = new Dictionary<string, AndroidPhoneProfile>(StringComparer.Ordinal);
         foreach (var item in saved)
         {
             if (item?.Device is not { } device || string.IsNullOrWhiteSpace(device.Serial) || device.Serial.Length > 512
                 || (device.HardwareId?.Length ?? 0) > 128) continue;
-            try { var profile = WithoutAppTrust(LoadProfile(item)); profiles[profile.Id] = profile; }
+            try { var profile = WithoutAppTrust(LoadProfile(item, legacyAppSmartVolume)); profiles[profile.Id] = profile; }
             catch (ArgumentException ex) { Trace.WriteLine("Removed phone preferences: " + ex.Message); }
         }
         return Array.AsReadOnly(profiles.Values.ToArray());
     }
-    private static AndroidPhoneProfile LoadProfile(SavedPhone saved)
+    private static AndroidPhoneProfile LoadProfile(SavedPhone saved, bool? legacyAppSmartVolume = null)
     {
         if (saved == null || string.IsNullOrEmpty(saved.Id) || saved.Id.Length > 128 || saved.Apps == null) throw new ArgumentException("Invalid phone library.");
         saved.AdditionalFields?.Remove("PcListenFingerprint");
         string? appFingerprint = NormalizeAppFingerprint(saved.AppPublicKeySha256);
         if (saved.Device is { IsApp: true } savedApp && (appFingerprint == null || savedApp.Serial != appFingerprint))
             throw new ArgumentException("Conflicting App identity in phone library.");
+        if (saved.Device?.AndroidUserId is < 0 or > 21474) throw new ArgumentException("Invalid Android user in phone library.");
         var apps = saved.Apps.Take(1000).Where(a => a != null).DistinctBy(a => a.Package).ToArray();
         foreach (var app in apps) ValidateApp(app);
         var packages = apps.Select(a => a.Package).ToHashSet(StringComparer.Ordinal);
@@ -177,7 +188,12 @@ public sealed class AndroidPhoneStore
             LastAppAddress = saved.LastAppAddress != null && System.Net.IPEndPoint.TryParse(saved.LastAppAddress, out var appAddress) && appAddress.Port > 0
                 ? appAddress.ToString() : null,
             AppTrustRevoked = saved.AppTrustRevoked,
-            PreferAppTransport = saved.PreferAppTransport,
+            ConnectionPolicy = saved.ConnectionPolicy is { } policy && Enum.IsDefined(policy) ? policy
+                : saved.PreferAppTransport ? AndroidConnectionPolicy.PreferApp : AndroidConnectionPolicy.Automatic,
+            // A legacy shared choice applies only to App identities already in this file.
+            DefaultSmartVolume = saved.DefaultSmartVolume ?? (appFingerprint != null ? legacyAppSmartVolume : null),
+            CompatibilityReporting = saved.CompatibilityReporting,
+            AdbBindingRevoked = saved.AdbBindingRevoked,
             ManuallyDisconnected = saved.ManuallyDisconnected,
             LastWirelessAddress = AndroidPhoneProfile.WirelessAddress(saved.LastWirelessAddress)
                 ?? (saved.Device is { IsWifi: true } wifi ? AndroidPhoneProfile.WirelessAddress(wifi.Serial) : null),
@@ -202,7 +218,12 @@ public sealed class AndroidPhoneStore
     internal static bool OwnsDevice(AndroidPhoneProfile profile, AndroidDevice device) => device.IsApp
         ? profile.AppPublicKeySha256 == device.Serial && (device.BoundAdbKey == null ||
             profile.LastDevice is { IsApp: false } adb && AndroidDeviceIdentity.Key(adb) == device.BoundAdbKey)
-        : AndroidDeviceIdentity.MatchesSavedDevice(profile.LastDevice, device);
+        : AndroidDeviceIdentity.MatchesSavedDevice(profile.LastDevice, device) &&
+            (AndroidDeviceIdentity.StableKey(profile.LastDevice) != null || AndroidDeviceIdentity.StableKey(device) == null ||
+             SameLiveEndpoint(profile.LastDevice, device));
+
+    private static bool SameLiveEndpoint(AndroidDevice? saved, AndroidDevice live) =>
+        saved?.ConnectionTarget != null && live.ConnectionTarget == saved.ConnectionTarget && AndroidDeviceIdentity.SameTransport(saved, live);
 
     internal bool HasUniqueAppOwner(string profileId, string fingerprint)
     {
@@ -258,11 +279,15 @@ public sealed class AndroidPhoneStore
 
     public bool IsSmartVolumeEnabled(AndroidDevice? device, string package)
     {
-        if (device?.IsApp == true) return AppSmartVolumeEnabled;
-        var profile = device == null ? Profile : FindProfile(device);
-        return profile == null || AllowsAdbSettings(profile) && !profile.DisabledSmartVolumeApps.Contains(package, StringComparer.Ordinal);
+        lock (_gate)
+        {
+            var profile = device == null ? Profile : FindProfile(device);
+            if (profile != null && profile.RetainedApps.Any(a => a.Package == package))
+                return !profile.DisabledSmartVolumeApps.Contains(package, StringComparer.Ordinal);
+            return profile?.DefaultSmartVolume ?? true;
+        }
     }
-    internal void SetAppSmartVolume(bool enabled) => Change(state => state with { AppSmartVolumeEnabled = enabled });
+    internal void SetAppSmartVolume(bool enabled) => ChangeProfile(null, p => p with { DefaultSmartVolume = enabled });
     public bool SelectProfile(string id)
     {
         bool found = false;
@@ -303,7 +328,7 @@ public sealed class AndroidPhoneStore
             var target = state.Profiles.FirstOrDefault(p => p.Id == adbId);
             var source = state.Profiles.FirstOrDefault(p => p.Id == appId);
             if (target?.LastDevice is not { IsApp: false } adb || source?.LastDevice is not { IsApp: true } app
-                || target.ManuallyDisconnected || source.ManuallyDisconnected) throw new SrapException("stale_session");
+                || target.ManuallyDisconnected || source.ManuallyDisconnected || target.AdbBindingRevoked) throw new SrapException("stale_session");
             if (source.AppTrustRevoked) throw new SrapException("permission_lost");
             if (!SrapInvite.IsFingerprint(fingerprint) || NormalizeAppFingerprint(fingerprint) != fingerprint || target.AppPublicKeySha256 != null
                 || source.AppPublicKeySha256 != fingerprint || app.Serial != fingerprint || adb.HardwareId == null
@@ -322,6 +347,10 @@ public sealed class AndroidPhoneStore
             var merged = WithQuickPanelApps(target with
             {
                 AppPublicKeySha256 = fingerprint, LastAppAddress = source.LastAppAddress, AppTrustRevoked = false,
+                Name = first.Name.Length != 0 ? first.Name : second.Name,
+                ConnectionPolicy = first.ConnectionPolicy,
+                CompatibilityReporting = first.CompatibilityReporting,
+                DefaultSmartVolume = first.DefaultSmartVolume ?? second.DefaultSmartVolume,
                 RetainedApps = Array.AsReadOnly(apps), DisabledSmartVolumeApps = Array.AsReadOnly(disabled),
                 ReceiveFolder = first.ReceiveFolder != AndroidFileTransfer.Downloads ? first.ReceiveFolder : second.ReceiveFolder,
                 AdditionalFields = extensions.Count == 0 ? null : extensions
@@ -347,7 +376,10 @@ public sealed class AndroidPhoneStore
             var active = state.Profiles.Where(p => p.AppPublicKeySha256 == fingerprint).ToArray();
             var archived = (state.RemovedProfiles ?? []).Where(p => p.AppPublicKeySha256 == fingerprint).ToArray();
             if (active.Length + archived.Length > 1 || archived.Any(p => p.LastDevice?.IsApp != true)) return state;
-            var previous = active.FirstOrDefault() ?? archived.FirstOrDefault() ?? state.Profiles.FirstOrDefault(p => p.LastDevice == null);
+            // Fresh App pairing authenticates the App peer, but cannot renew a revoked ADB alias.
+            var revokedAlias = active.FirstOrDefault(p => p.AppTrustRevoked && p.LastDevice?.IsApp == false);
+            var previous = active.FirstOrDefault(p => p != revokedAlias) ?? archived.FirstOrDefault()
+                ?? state.Profiles.FirstOrDefault(p => p.LastDevice == null);
             if (state.Profiles.Count >= 32 && (previous == null || !state.Profiles.Contains(previous)))
                 throw AndroidError.WithCode(new InvalidOperationException("Too many phones."), AndroidErrorCode.MaxSavedPhones);
             var saved = new AndroidDevice(fingerprint, "SonicRoute", "offline", true) { IsApp = true };
@@ -360,6 +392,9 @@ public sealed class AndroidPhoneStore
             var phones = state.Profiles.Contains(previous!)
                 ? state.Profiles.Select(p => p.Id == current.Id ? current : p).ToArray()
                 : state.Profiles.Append(current).ToArray();
+            if (revokedAlias != null)
+                phones = phones.Select(p => p.Id == revokedAlias.Id
+                    ? p with { AppPublicKeySha256 = null, AppTrustRevoked = false, LastAppAddress = null } : p).ToArray();
             added = current;
             return state with
             {
@@ -388,14 +423,35 @@ public sealed class AndroidPhoneStore
         return phones.SequenceEqual(state.Profiles) ? state : state with { Profiles = Array.AsReadOnly(phones) };
     }, durable: true, management: true);
 
+    public void SetCompatibilityReporting(string id, bool enabled) =>
+        ChangeProfile(id, profile => profile with { CompatibilityReporting = enabled }, durable: true);
+
+    public void SetConnectionPolicy(string id, AndroidConnectionPolicy policy)
+    {
+        if (!Enum.IsDefined(policy)) throw new ArgumentOutOfRangeException(nameof(policy));
+        ChangeManagementProfile(id, p => p with { ConnectionPolicy = policy });
+    }
+
+    internal void SetAdbBindingRevoked(string id, bool revoked) =>
+        ChangeManagementProfile(id, p => p with { AdbBindingRevoked = revoked });
+
+    private void ChangeManagementProfile(string id, Func<AndroidPhoneProfile, AndroidPhoneProfile> update) =>
+        Change(state =>
+        {
+            var previous = state.Profiles.SingleOrDefault(p => p.Id == id) ?? throw new SrapException("stale_session");
+            var next = update(previous);
+            return next == previous ? state : state with { Profiles = Array.AsReadOnly(state.Profiles.Select(p => p.Id == id
+                ? next : p).ToArray()) };
+        }, durable: true, management: true);
+
     internal void SetAppTransportPreference(string id, string fingerprint, bool? preferApp) => Change(state =>
     {
         var profile = state.Profiles.FirstOrDefault(p => p.Id == id);
         if (profile?.LastDevice is not { IsApp: false } || profile.AppPublicKeySha256 != fingerprint)
             throw new SrapException("stale_session");
         var next = preferApp is { } prefer
-            ? profile with { PreferAppTransport = prefer }
-            : profile with { AppPublicKeySha256 = null, LastAppAddress = null, AppTrustRevoked = false, PreferAppTransport = false };
+            ? profile with { ConnectionPolicy = prefer ? AndroidConnectionPolicy.PreferApp : AndroidConnectionPolicy.PreferAdb }
+            : profile with { AppPublicKeySha256 = null, LastAppAddress = null, AppTrustRevoked = false };
         return next == profile ? state : state with { Profiles = Array.AsReadOnly(state.Profiles.Select(p => p.Id == id ? next : p).ToArray()) };
     }, durable: true, management: true);
 
@@ -409,7 +465,7 @@ public sealed class AndroidPhoneStore
     // archived one; old preferences are copied before committing, never moved/deleted.
     internal bool BindExplicit(AndroidDevice device, string? expectedProfileId, long? expectedRevision,
         Func<AndroidDevice, AndroidDevice, Action?>? migrate = null, AndroidDevice? verifiedAlias = null,
-        Func<bool>? stillCurrent = null, string? wirelessAddress = null)
+        Func<bool>? stillCurrent = null, string? wirelessAddress = null, bool restoreAdbBinding = false)
     {
         bool accepted = false;
         var rollback = new List<Action>();
@@ -419,25 +475,31 @@ public sealed class AndroidPhoneStore
         }
         try { Change(state =>
         {
-            if (expectedRevision is { } revision && revision != _managementRevision || stillCurrent?.Invoke() == false) return state;
+            if (expectedRevision is { } revision && (expectedProfileId == null
+                    ? revision != _managementRevision : !IsProfileCurrentAt(expectedProfileId, revision))
+                || stillCurrent?.Invoke() == false) return state;
             var active = state.Profiles.Where(p => p.LastDevice != null).ToArray();
             var current = expectedProfileId == null
-                ? active.FirstOrDefault(p => AndroidDeviceIdentity.MatchesSavedDevice(p.LastDevice, device))
+                ? active.FirstOrDefault(p => AndroidDeviceIdentity.SamePhysicalDevice(p.LastDevice, device) || SameLiveEndpoint(p.LastDevice, device)
+                    || ReferenceEquals(p.LastDevice, device))
                 : active.FirstOrDefault(p => p.Id == expectedProfileId && (AndroidDeviceIdentity.MatchesSavedDevice(p.LastDevice, device)
                     || verifiedAlias != null && AndroidDeviceIdentity.SamePhysicalDevice(device, verifiedAlias)
                         && AndroidDeviceIdentity.MatchesSavedDevice(p.LastDevice, verifiedAlias)));
             if (expectedProfileId != null && current == null) return state;
+            if (current?.AdbBindingRevoked == true && (!restoreAdbBinding || device.State != "device" || device.IsApp
+                || device.ConnectionTarget == null || device.HardwareId == null || device.IdentityFingerprint == null
+                || !AndroidDeviceIdentity.SamePhysicalDevice(current.LastDevice, device))) return state;
             if (current?.LastDevice?.IdentityFingerprint != null && device.IdentityFingerprint != current.LastDevice.IdentityFingerprint)
                 return state;
             // A repeated hardware serial with contradictory evidence must never overwrite a library.
             if (HasConflictingIdentity(device)) return state;
             var preserved = (state.RemovedProfiles ?? []).Where(p => AndroidDeviceIdentity.SamePhysicalDevice(p.LastDevice, device)
-                || AndroidDeviceIdentity.StableKey(p.LastDevice) == null && p.LastDevice?.Serial == device.Serial).ToArray();
+                || SameLiveEndpoint(p.LastDevice, device)).ToArray();
             var matching = active.Where(p => p.Id == current?.Id || AndroidDeviceIdentity.SamePhysicalDevice(p.LastDevice, device)).ToArray();
             if (matching.Concat(preserved).Any(p => p.LastDevice?.IdentityFingerprint is { } proof && proof != device.IdentityFingerprint))
                 return state;
             if (current != null && matching.Length == 1 && preserved.Length == 0 && !IsRemoved(state, device)
-                && !current.ManuallyDisconnected && current.WithDevice(device, wirelessAddress) == current && state.SelectedId == current.Id)
+                && !current.ManuallyDisconnected && !current.AdbBindingRevoked && current.WithDevice(device, wirelessAddress) == current && state.SelectedId == current.Id)
             { accepted = true; return state; }
             var primary = current ?? matching.FirstOrDefault(p => p.Id == state.SelectedId) ?? matching.FirstOrDefault()
                 ?? preserved.FirstOrDefault() ?? state.Profiles.FirstOrDefault(p => p.LastDevice == null)
@@ -454,10 +516,12 @@ public sealed class AndroidPhoneStore
                 if (secondary.LastDevice is { } alternate && AndroidDeviceIdentity.Key(alternate) != AndroidDeviceIdentity.Key(device)) Migrate(alternate);
             var connected = primary.WithDevice(device, wirelessAddress);
             var merged = WithQuickPanelApps(connected with {
+                AdbBindingRevoked = !restoreAdbBinding && connected.AdbBindingRevoked,
                 AppPublicKeySha256 = appAliases.FirstOrDefault(),
                 AppTrustRevoked = appRevoked, LastAppAddress = appRevoked ? null : appOwner?.LastAppAddress,
                 Name = primary.Name.Length != 0 ? primary.Name : combined.FirstOrDefault(p => p.Name.Length != 0)?.Name ?? "",
                 LastWirelessAddress = connected.LastWirelessAddress ?? combined.Select(p => p.LastWirelessAddress).FirstOrDefault(a => a != null),
+                DefaultSmartVolume = connected.DefaultSmartVolume ?? combined.Select(p => p.DefaultSmartVolume).FirstOrDefault(v => v.HasValue),
                 ManuallyDisconnected = false,
                 RetainedApps = Array.AsReadOnly(combined.SelectMany(p => p.RetainedApps).DistinctBy(a => a.Package).ToArray()),
                 DisabledSmartVolumeApps = Array.AsReadOnly(combined.SelectMany(p => p.DisabledSmartVolumeApps).Distinct(StringComparer.Ordinal).ToArray()),
@@ -507,18 +571,8 @@ public sealed class AndroidPhoneStore
             var known = (aliases ?? []).Where(d => AndroidDeviceIdentity.MatchesSavedDevice(device, d)).Append(device)
                 .Select(d => d with { HardwareId = device.HardwareId ?? d.HardwareId, Name = "", State = "offline", TransportId = null }).ToArray();
             var ignored = Array.AsReadOnly((state.RemovedDevices ?? []).Concat(known).DistinctBy(d => (AndroidDeviceIdentity.Key(d), d.Serial)).ToArray());
-            var archived = state.RemovedProfiles;
-            var identity = AndroidDeviceIdentity.StableKey(device) != null ? known[^1]
-                : known.FirstOrDefault(d => AndroidDeviceIdentity.StableKey(d) != null);
-            if (device != null)
-            {
-                // Keep preferences without keeping per-device app artwork or live output endpoints.
-                var saved = WithQuickPanelApps(WithoutAppTrust(profile) with {
-                    LastDevice = identity ?? device, OutputSinks = [AndroidOutputSink.DefaultSpeaker],
-                    RetainedApps = Array.AsReadOnly(profile.RetainedApps.Select(a => a.IconPng == null ? a : a with { IconPng = null }).ToArray())
-                });
-                archived = Array.AsReadOnly((archived ?? []).Where(p => !AndroidDeviceIdentity.MatchesSavedDevice(p.LastDevice, identity ?? device)).Append(saved).ToArray());
-            }
+            var archived = Array.AsReadOnly((state.RemovedProfiles ?? []).Where(p => p.Id != profileId
+                && !AndroidDeviceIdentity.MatchesSavedDevice(p.LastDevice, device)).ToArray());
             var remaining = state.Profiles.Where(p => p.Id != profileId).ToArray();
             if (remaining.Length == 0) remaining = [new("", null, Array.Empty<AndroidApp>())];
             removed = true;
@@ -530,19 +584,19 @@ public sealed class AndroidPhoneStore
     private static State Upsert(State state, IEnumerable<AndroidDevice> devices, bool select)
     {
         var profiles = state.Profiles.ToList(); string selected = state.SelectedId; bool changed = false;
-        var observed = devices.ToArray();
+        var observed = devices.Where(d => !profiles.Any(p => p.AdbBindingRevoked && OwnsDevice(p, d))).ToArray();
         // Upgrade old endpoint-only records before deduplicating the live transports.
         // Otherwise an mDNS entry arriving before the matching IP entry could create a second library.
         for (int i = 0; i < profiles.Count; ++i)
         {
             var previous = profiles[i].LastDevice;
-            var alias = observed.FirstOrDefault(d => d.Serial == previous?.Serial && d.HardwareId != null
-                && AndroidDeviceIdentity.MatchesSavedDevice(previous, d));
+            var alias = observed.FirstOrDefault(d => d.HardwareId != null && SameLiveEndpoint(previous, d));
             if (alias != null && profiles[i].LastDevice != alias) { profiles[i] = profiles[i].WithDevice(alias); changed = true; }
         }
         foreach (var device in AndroidDeviceIdentity.Distinct(observed))
         {
-            int index = profiles.FindIndex(p => AndroidDeviceIdentity.MatchesSavedDevice(p.LastDevice, device));
+            int index = profiles.FindIndex(p => AndroidDeviceIdentity.SamePhysicalDevice(p.LastDevice, device)
+                || SameLiveEndpoint(p.LastDevice, device) || ReferenceEquals(p.LastDevice, device));
             if (index < 0) index = profiles.FindIndex(p => p.LastDevice == null);
             AndroidPhoneProfile next;
             if (index < 0)
@@ -558,7 +612,7 @@ public sealed class AndroidPhoneStore
             }
             if (select && selected != next.Id) { selected = next.Id; changed = true; }
         }
-        foreach (var group in profiles.Where(p => p.LastDevice != null).GroupBy(p => AndroidDeviceIdentity.Key(p.LastDevice!), StringComparer.Ordinal)
+        foreach (var group in profiles.Where(p => AndroidDeviceIdentity.StableKey(p.LastDevice) != null).GroupBy(p => AndroidDeviceIdentity.Key(p.LastDevice!), StringComparer.Ordinal)
             .Where(g => g.Count() > 1 && !g.Any(a => g.Any(b => AndroidDeviceIdentity.ConflictingEvidence(a.LastDevice, b.LastDevice)))).ToArray())
         {
             var primary = group.FirstOrDefault(p => p.Id == selected) ?? group.First();
@@ -566,6 +620,7 @@ public sealed class AndroidPhoneStore
             var disabledSmart = group.SelectMany(p => p.DisabledSmartVolumeApps).Distinct(StringComparer.Ordinal).ToArray();
             var merged = WithQuickPanelApps(primary with { Name = primary.Name.Length == 0 ? group.FirstOrDefault(p => p.Name.Length != 0)?.Name ?? "" : primary.Name,
                 LastWirelessAddress = primary.LastWirelessAddress ?? group.Select(p => p.LastWirelessAddress).FirstOrDefault(a => a != null),
+                DefaultSmartVolume = primary.DefaultSmartVolume ?? group.Select(p => p.DefaultSmartVolume).FirstOrDefault(v => v.HasValue),
                 RetainedApps = Array.AsReadOnly(apps), DisabledSmartVolumeApps = Array.AsReadOnly(disabledSmart) });
             profiles[profiles.FindIndex(p => p.Id == primary.Id)] = merged;
             profiles.RemoveAll(p => p.Id != primary.Id && group.Any(member => member.Id == p.Id));
@@ -578,7 +633,7 @@ public sealed class AndroidPhoneStore
     {
         foreach (var app in apps) ValidateApp(app);
         if (apps.Count == 0) return;
-        ChangeAdbProfile(null, p =>
+        ChangeProfile(null, p =>
         {
             if (apps.Count == 1) return p.RetainedApps.Any(a => a.Package == apps[0].Package) ? p
                 : p with { RetainedApps = Array.AsReadOnly(p.RetainedApps.Append(apps[0]).ToArray()) };
@@ -587,12 +642,12 @@ public sealed class AndroidPhoneStore
             return added.Length == 0 ? p : p with { RetainedApps = Array.AsReadOnly(p.RetainedApps.Concat(added).ToArray()) };
         });
     }
-    public void Remove(string package) => ChangeAdbProfile(null, p => !p.RetainedApps.Any(a => a.Package == package) ? p
+    public void Remove(string package) => ChangeProfile(null, p => !p.RetainedApps.Any(a => a.Package == package) ? p
         : p with { RetainedApps = Array.AsReadOnly(p.RetainedApps.Where(a => a.Package != package).ToArray()),
             DisabledSmartVolumeApps = p.DisabledSmartVolumeApps.Contains(package)
                 ? Array.AsReadOnly(p.DisabledSmartVolumeApps.Where(a => a != package).ToArray()) : p.DisabledSmartVolumeApps });
 
-    internal void MoveRetainedApp(string profileId, string package, string anchorPackage, bool after) => ChangeAdbProfile(profileId, profile =>
+    internal void MoveRetainedApp(string profileId, string package, string anchorPackage, bool after) => ChangeProfile(profileId, profile =>
     {
         if (package == anchorPackage) return profile;
         int source = -1, anchor = -1;
@@ -617,22 +672,21 @@ public sealed class AndroidPhoneStore
     internal void SetReceiveFolder(string profileId, string folder)
     {
         AndroidFileTransfer.ValidateFolder(folder);
-        ChangeAdbProfile(profileId, p => p.ReceiveFolder == folder ? p : p with { ReceiveFolder = folder });
+        ChangeProfile(profileId, p => p.ReceiveFolder == folder ? p : p with { ReceiveFolder = folder });
     }
 
     public void SetSmartVolume(string package, bool enabled)
     {
         AdbClient.ValidatePackage(package);
-        ChangeAdbProfile(null, p => !p.RetainedApps.Any(a => a.Package == package) || enabled == !p.DisabledSmartVolumeApps.Contains(package) ? p
+        ChangeProfile(null, p => !p.RetainedApps.Any(a => a.Package == package) || enabled == !p.DisabledSmartVolumeApps.Contains(package) ? p
             : p with { DisabledSmartVolumeApps = Array.AsReadOnly(enabled
                 ? p.DisabledSmartVolumeApps.Where(a => a != package).ToArray() : p.DisabledSmartVolumeApps.Append(package).ToArray()) });
     }
     private static AndroidPhoneProfile WithQuickPanelApps(AndroidPhoneProfile profile) =>
-        profile with { QuickPanelApps = profile.LastDevice?.IsApp == true ? Array.Empty<AndroidApp>() : profile.RetainedApps };
+        profile with { QuickPanelApps = profile.RetainedApps };
     public void UpdateMetadata(IReadOnlyList<AndroidApp> apps) => UpdateMetadataCore(null, apps);
     public void UpdateMetadata(AndroidDevice device, IReadOnlyList<AndroidApp> apps)
     {
-        if (device.IsApp) return;
         string? id = FindProfile(device)?.Id;
         if (id != null) UpdateMetadataCore(id, apps);
     }
@@ -664,7 +718,7 @@ public sealed class AndroidPhoneStore
     {
         foreach (var app in apps) ValidateApp(app);
         var current = apps.ToDictionary(a => a.Package, StringComparer.Ordinal);
-        ChangeAdbProfile(id, p =>
+        ChangeProfile(id, p =>
         {
             var updated = p.RetainedApps.Select(a =>
             {
@@ -684,18 +738,6 @@ public sealed class AndroidPhoneStore
             return same ? p : p with { RetainedApps = Array.AsReadOnly(updated) };
         });
     }
-    private bool AllowsAdbSettings(AndroidPhoneProfile profile) => profile.LastDevice?.IsApp != true &&
-        (profile.AppPublicKeySha256 == null || profile.LastDevice == null || SelectedTransport?.Invoke(profile.LastDevice)?.IsApp != true);
-
-    private void ChangeAdbProfile(string? id, Func<AndroidPhoneProfile, AndroidPhoneProfile> change)
-    {
-        var profile = id == null ? Profile : Profiles.FirstOrDefault(p => p.Id == id);
-        if (profile == null || !AllowsAdbSettings(profile)) return;
-        ChangeProfile(profile.Id, current => current.LastDevice == profile.LastDevice &&
-            current.AppPublicKeySha256 == profile.AppPublicKeySha256 && current.PreferAppTransport == profile.PreferAppTransport
-            ? change(current) : current);
-    }
-
     private void ChangeProfile(string? id, Func<AndroidPhoneProfile, AndroidPhoneProfile> change, bool durable = false) => Change(state =>
     {
         int index = state.Profiles.ToList().FindIndex(p => p.Id == (id ?? state.SelectedId));
@@ -730,8 +772,16 @@ public sealed class AndroidPhoneStore
                     return prev == null || (prev.LastDevice == null) != (p.LastDevice == null)
                         || !prev.OutputSinks.SequenceEqual(p.OutputSinks);
                 }));
+            if (management)
+            {
+                ++_managementRevision;
+                foreach (var previous in _state.Profiles)
+                    if (!next.Profiles.Any(p => p.Id == previous.Id)) _profileRevisions.Remove(previous.Id);
+                foreach (var profile in next.Profiles)
+                    if (!ReferenceEquals(profile, _state.Profiles.FirstOrDefault(p => p.Id == profile.Id)))
+                        _profileRevisions[profile.Id] = _managementRevision;
+            }
             _state = next; ++_revision;
-            if (management) ++_managementRevision;
             if (!durable && !_writing) { _writing = true; _save = Task.Run(SaveAsync); }
         }
         Notify(Changed);
@@ -768,7 +818,7 @@ public sealed class AndroidPhoneStore
     {
         if (_legacyFormat) BackupBeforeMigration();
         var saved = new PhoneFile(3, state.SelectedId, state.Profiles.Select(SaveProfile).ToArray(), state.RemovedDevices?.ToArray(),
-            state.RemovedProfiles?.Select(SaveProfile).ToArray()) { AdditionalFields = state.AdditionalFields, AppSmartVolumeEnabled = state.AppSmartVolumeEnabled };
+            state.RemovedProfiles?.Select(SaveProfile).ToArray()) { AdditionalFields = state.AdditionalFields };
         Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
         AtomicFile.BackupBeforeWrite(FilePath);
         AtomicFile.Write(FilePath, stream => JsonSerializer.Serialize(stream, saved, AndroidSettingsJsonContext.Default.PhoneFile), beforeCommit);
@@ -778,7 +828,8 @@ public sealed class AndroidPhoneStore
         profile.RetainedApps.ToArray(), profile.DisabledSmartVolumeApps.ToArray(), profile.ReceiveFolder, profile.ManuallyDisconnected, profile.LastWirelessAddress)
         {
             AdditionalFields = profile.AdditionalFields, AppPublicKeySha256 = profile.AppPublicKeySha256,
-            LastAppAddress = profile.LastAppAddress, AppTrustRevoked = profile.AppTrustRevoked, PreferAppTransport = profile.PreferAppTransport
+            LastAppAddress = profile.LastAppAddress, AppTrustRevoked = profile.AppTrustRevoked, PreferAppTransport = profile.PreferAppTransport,
+            CompatibilityReporting = profile.CompatibilityReporting, ConnectionPolicy = profile.ConnectionPolicy, DefaultSmartVolume = profile.DefaultSmartVolume, AdbBindingRevoked = profile.AdbBindingRevoked
         };
     internal sealed record LegacyFile(int Version, string Name, AndroidDevice? Device, AndroidApp[] Apps, string[]? DisabledSmartVolumePackages = null)
     {
@@ -794,15 +845,21 @@ public sealed class AndroidPhoneStore
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool AppTrustRevoked { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool CompatibilityReporting { get; set; }
         public bool PreferAppTransport { get; set; }
+        public AndroidConnectionPolicy? ConnectionPolicy { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? DefaultSmartVolume { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AdbBindingRevoked { get; set; }
         [System.Text.Json.Serialization.JsonExtensionData]
         public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
     }
     internal sealed record PhoneFile(int Version, string SelectedId, SavedPhone[] Phones, AndroidDevice[]? RemovedDevices = null,
         SavedPhone[]? RemovedProfiles = null)
     {
-        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-        public bool AppSmartVolumeEnabled { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public bool? AppSmartVolumeEnabled { get; set; }
         [System.Text.Json.Serialization.JsonExtensionData]
         public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
     }

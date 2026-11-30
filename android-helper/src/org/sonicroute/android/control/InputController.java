@@ -17,6 +17,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import org.sonicroute.android.ShellContext;
+import org.sonicroute.android.ForegroundUser;
 import org.sonicroute.android.core.CleanupProcess;
 import org.sonicroute.android.core.ServerOptions;
 import org.sonicroute.android.io.ControlProtocol;
@@ -137,6 +138,7 @@ public final class InputController {
             }
             while (!stopped) {
                 ClientMessage msg = reader.read();
+                ForegroundUser.requireCurrent();
                 try {
                     dispatch(msg);
                 } catch (RuntimeException | LinkageError operationError) {
@@ -153,12 +155,14 @@ public final class InputController {
             ServerLog.e("Control loop failed", error);
         } finally {
             int target = actionDisplayId();
-            cancelPointers(target);
-            for (int i = 0; i < pressedKeys.size(); ++i) {
-                AndroidSystemPlatform.injectKeyEvent(KeyEvent.ACTION_UP, pressedKeys.keyAt(i), 0, 0,
-                        InputDevice.SOURCE_KEYBOARD, target, AndroidSystemPlatform.INJECT_MODE_ASYNC, pressedKeys.valueAt(i));
+            if (ForegroundUser.stillCurrent()) {
+                cancelPointers(target);
+                for (int i = 0; i < pressedKeys.size(); ++i) {
+                    AndroidSystemPlatform.injectKeyEvent(KeyEvent.ACTION_UP, pressedKeys.keyAt(i), 0, 0,
+                            InputDevice.SOURCE_KEYBOARD, target, AndroidSystemPlatform.INJECT_MODE_ASYNC, pressedKeys.valueAt(i));
+                }
+                gamepadController.releaseAll(target);
             }
-            gamepadController.releaseAll(target);
             unicodeBroker.close();
             senderExecutor.shutdownNow();
             appLaunchExecutor.shutdownNow();

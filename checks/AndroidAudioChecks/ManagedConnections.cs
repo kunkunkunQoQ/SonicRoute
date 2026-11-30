@@ -155,6 +155,9 @@ internal static partial class Program
             var archived = wifi with { Serial = "192.0.2.10:40009", TransportId = "old-WiFi", ConnectionTarget = null, IdentityFingerprint = null };
             var endpoint = wifi with { HardwareId = null, IdentityFingerprint = null, ConnectionTarget = null };
             library.RememberDevice(archived); library.Rename("Archived Xiaomi"); library.Retain(archivedApp);
+            await library.FlushAsync();
+            // Capture the original v3 profile as written by versions that archived the complete removed row.
+            var archivedProfile = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(library.FilePath))!["Phones"]![0]!.DeepClone();
             library.RemoveDevice(library.Profile.Id);
             library.RememberDevice(endpoint); library.Rename("Current Xiaomi"); library.Retain(app);
             string primary = library.Profile.Id;
@@ -164,7 +167,11 @@ internal static partial class Program
             settings.RememberDisplay(endpoint, app.Package, new(720, 1280));
             settings.RememberStreaming(endpoint, new AndroidStreamSettings { MaxFps = 30 });
             await library.FlushAsync(); await settings.FlushAsync();
-            var oldLibrary = File.ReadAllText(library.FilePath);
+            var fixture = System.Text.Json.Nodes.JsonNode.Parse(File.ReadAllText(library.FilePath))!;
+            fixture["RemovedProfiles"] = new System.Text.Json.Nodes.JsonArray(archivedProfile);
+            var oldLibrary = fixture.ToJsonString();
+            File.WriteAllText(library.FilePath, oldLibrary);
+            library = new AndroidPhoneStore(library.FilePath);
             var currentDiscovery = new AndroidDeviceDiscovery(_ => Task.FromResult<IReadOnlyList<AndroidDevice>>([wifi, usb]));
             var connections = new AndroidConnectionManager(library, () => currentDiscovery, settings.MigrateConnectionPreferences);
             currentDiscovery.Publish([wifi, usb]); connections.ObserveCurrent();
@@ -203,6 +210,42 @@ internal static partial class Program
                 && restarted.Resolve(wifi) == null, "successful migration persists, but restart requires current discovery");
         }
         await LegacyConflict(false); await LegacyConflict(true);
+
+        var concurrentLibrary = new AndroidPhoneStore(Path.Combine(root, "concurrent.json"));
+        var lateScan = new TaskCompletionSource<IReadOnlyList<AndroidDevice>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var concurrentDiscovery = new AndroidDeviceDiscovery(_ => lateScan.Task);
+        var concurrent = new AndroidConnectionManager(concurrentLibrary, () => concurrentDiscovery);
+        concurrentDiscovery.Publish([usb, wifi, other]);
+        concurrent.ObserveCurrent();
+        var firstId = concurrentLibrary.FindProfile(usb)!.Id;
+        var secondLifetime = concurrent.OperationToken(other);
+        var secondId = concurrentLibrary.FindProfile(other)!.Id;
+        var firstUsb = concurrent.OperationToken(usb);
+        var firstWifi = concurrent.OperationToken(wifi);
+        concurrentDiscovery.Publish([wifi, other]);
+        concurrent.ObserveCurrent();
+        Check(firstUsb.IsCancellationRequested && !firstWifi.IsCancellationRequested && !secondLifetime.IsCancellationRequested,
+            "loss of one USB attachment cancels only that generation across two connected phones");
+        var inFlight = concurrentDiscovery.ReadAsync(default);
+        long reconnectRevision = concurrent.Revision;
+        concurrent.SetDisconnected(wifi, true);
+        Check(firstWifi.IsCancellationRequested && !secondLifetime.IsCancellationRequested &&
+            concurrent.ForFeature(other, PhoneFeature.VirtualDisplay) == other,
+            "disconnecting the first phone preserves the second phone's lease and feature resolution");
+        Check(concurrent.Remove(firstId, out var firstAliases), "the disconnected phone can be removed during a shared discovery");
+        lateScan.SetResult([usb, wifi, other]);
+        await inFlight;
+        concurrent.CompleteRetirement(firstAliases);
+        concurrent.ObserveCurrent();
+        Check(!secondLifetime.IsCancellationRequested && concurrentLibrary.FindProfile(other) != null &&
+            concurrent.ForFeature(other, PhoneFeature.Files) == other && concurrent.Resolve(wifi) == null,
+            "a late discovery after removal cannot resurrect the first phone or invalidate work on the second");
+        var latest = concurrentDiscovery.CurrentDevices!;
+        Check(concurrent.AcceptRecovery(new(other, latest), secondId, reconnectRevision)
+            && concurrent.Admit(new(other, latest), reconnectRevision, secondId)
+            && !concurrent.Admit(new(wifi, latest), reconnectRevision, firstId),
+            "a second phone's in-flight verified reconnect survives unrelated management changes");
+
         string selector = AdbTransportTarget.CreateSocket("42", "fixture-daemon")!;
         Check(AdbTransportTarget.SocketSelectCommand(selector) == "host:transport-id:42"
             && AdbTransportTarget.SocketHostCommand(selector, "features") == "host-transport-id:42:features",

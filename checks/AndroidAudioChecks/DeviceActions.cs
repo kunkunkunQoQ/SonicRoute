@@ -37,9 +37,9 @@ internal static partial class Program
         store.RemoveDevice(store.Profile.Id);
         store.RememberDevice(alias);
         Check(store.Profiles.Count == 2 && !store.IsRemoved(one) && !store.IsRemoved(usb)
-            && store.Profile.Id == first && store.Profile.RetainedApps.Single() == app && store.Profile.Name == "First"
-            && !store.IsSmartVolumeEnabled(alias, app.Package),
-            "explicit adding after restart restores the same profile, apps and smart-volume preferences without stale artwork");
+            && store.Profile.Id != first && store.Profile.RetainedApps.Count == 0 && store.Profile.Name == ""
+            && store.IsSmartVolumeEnabled(alias, app.Package),
+            "explicit adding after removal creates a fresh logical profile without the removed configuration");
         string added = store.Profile.Id; store.SelectProfile(second); store.RemoveDevice(added);
         Check(store.Profile.Id == second, "removing another phone retains the selected phone");
         Check(store.RemoveDevice(second) && store.Profiles.Count == 1 && store.Profile.LastDevice == null

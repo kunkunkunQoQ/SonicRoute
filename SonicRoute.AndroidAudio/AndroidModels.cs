@@ -185,11 +185,17 @@ public sealed record AndroidDevice(string Serial, string Name, string State, boo
 {
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     public bool IsApp { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? AndroidUserId { get; init; }
+    internal static string HelperUserEnvironment(int? userId) => userId is >= 0 and <= 21474
+        ? "SONICROUTE_ANDROID_USER=" + userId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) + " " : "";
     // Secondary evidence distinguishes devices that report the same hardware serial.
     public string? IdentityFingerprint { get; init; }
     // A process-local transport selector, never persisted or reconstructed from a saved profile.
     [System.Text.Json.Serialization.JsonIgnore]
     public string? ConnectionTarget { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal AdbWifiAliasPair? WifiAliasProof { get; init; }
     // Set only on an authenticated App attachment after a successful dual-channel bind.
     [System.Text.Json.Serialization.JsonIgnore]
     internal string? BoundAdbKey { get; init; }
@@ -203,25 +209,57 @@ public sealed record AndroidDevice(string Serial, string Name, string State, boo
         : $"{Name} · 未连接";
 }
 
+// Evidence for one exact pair of concurrent ADB attachments. It never participates in the persistent device key.
+internal sealed record AdbWifiAliasPair(string First, string FirstSerial, string Second, string SecondSerial,
+    string Hardware, int User, string Fingerprint)
+{
+    internal static bool IsMdnsCandidate(AndroidDevice d) => d.State == "device" && !d.IsApp && d.IsWifi &&
+        (d.Serial.TrimEnd('.').EndsWith("." + AndroidWirelessConnection.ConnectType, StringComparison.OrdinalIgnoreCase) ||
+         d.Serial.TrimEnd('.').EndsWith("." + AndroidWirelessConnection.ConnectType + ".local", StringComparison.OrdinalIgnoreCase));
+
+    internal static AdbWifiAliasPair? Create(AndroidDevice a, AndroidDevice b)
+    {
+        if (!IsMdnsCandidate(a) || !IsMdnsCandidate(b) ||
+            a.HardwareId is not { Length: > 0 } hardware || hardware != b.HardwareId ||
+            a.AndroidUserId is not (>= 0 and <= 21474) || a.AndroidUserId != b.AndroidUserId ||
+            a.IdentityFingerprint is not { Length: 64 } fingerprint || fingerprint != b.IdentityFingerprint ||
+            a.Serial.Equals(b.Serial, StringComparison.OrdinalIgnoreCase) || a.ConnectionTarget == b.ConnectionTarget ||
+            !Pinned(a) || !Pinned(b)) return null;
+        if (string.CompareOrdinal(a.ConnectionTarget, b.ConnectionTarget) > 0) (a, b) = (b, a);
+        return new(a.ConnectionTarget!, a.Serial, b.ConnectionTarget!, b.Serial, hardware, a.AndroidUserId!.Value, fingerprint);
+    }
+
+    private static bool Pinned(AndroidDevice d) => AdbTransportTarget.TrySocketOwner(d, out _) ||
+        d.TransportId is { } id && id.StartsWith("wifi-", StringComparison.Ordinal) && d.ConnectionTarget == AdbTransportTarget.CreateDirect(id);
+
+    internal bool Covers(AndroidDevice a, AndroidDevice b) => a.WifiAliasProof == this && b.WifiAliasProof == this &&
+        a.HardwareId == Hardware && b.HardwareId == Hardware && a.AndroidUserId == User && b.AndroidUserId == User &&
+        a.IdentityFingerprint == Fingerprint && b.IdentityFingerprint == Fingerprint &&
+        ((a.Serial == FirstSerial && a.ConnectionTarget == First && b.Serial == SecondSerial && b.ConnectionTarget == Second) ||
+         (b.Serial == FirstSerial && b.ConnectionTarget == First && a.Serial == SecondSerial && a.ConnectionTarget == Second));
+}
+
 public static class AndroidDeviceIdentity
 {
     // A removal must match the specific connection, even when a phone reuses its address or USB path.
     internal static bool SameAttachment(AndroidDevice first, AndroidDevice second) => ReferenceEquals(first, second)
-        || first.ConnectionTarget != null && first.ConnectionTarget == second.ConnectionTarget;
+        || first.ConnectionTarget != null && first.ConnectionTarget == second.ConnectionTarget
+            && first.IsApp == second.IsApp && !ConflictingEvidence(first, second);
 
     // Wireless endpoint ports and discovery suffixes may change. Never identify a phone by its model or IP.
     public static string Key(AndroidDevice device)
     {
         if (device.IsApp) return device.BoundAdbKey ?? "app:" + device.Serial;
-        if (!string.IsNullOrWhiteSpace(device.HardwareId)) return "device:" + device.HardwareId;
+        string scope = device.AndroidUserId is > 0 ? "/user/" + device.AndroidUserId.Value.ToString(System.Globalization.CultureInfo.InvariantCulture) : "";
+        if (!string.IsNullOrWhiteSpace(device.HardwareId)) return "device:" + device.HardwareId + scope;
         string serial = device.Serial;
         int suffix = serial.IndexOf("._adb-tls-connect._tcp", StringComparison.OrdinalIgnoreCase);
         if (suffix > 4 && serial.StartsWith("adb-", StringComparison.OrdinalIgnoreCase))
         {
             int separator = serial.LastIndexOf('-', suffix - 1);
-            if (separator > 4) return "device:" + serial[4..separator];
+            if (separator > 4) return "device:" + serial[4..separator] + scope;
         }
-        return (device.IsWifi ? "endpoint:" : "device:") + serial;
+        return (device.IsWifi ? "endpoint:" : "device:") + serial + scope;
     }
     public static bool Matches(AndroidDevice? left, AndroidDevice? right) => left != null && right != null
         && (SamePhysicalDevice(left, right) || SameTransport(left, right) || SameBoundDevice(left, right));
@@ -289,7 +327,8 @@ public static class AndroidDeviceIdentity
         string serial = saved.Serial.TrimEnd('.');
         return serial.Equals(advertised.Serial, StringComparison.OrdinalIgnoreCase)
             || serial.Equals(advertised.Serial + ".local", StringComparison.OrdinalIgnoreCase)
-            || Key(saved).Equals(Key(advertised), StringComparison.OrdinalIgnoreCase);
+            || Key(saved.AndroidUserId is > 0 ? saved with { AndroidUserId = null } : saved)
+                .Equals(Key(advertised), StringComparison.OrdinalIgnoreCase);
     }
 
     public static IReadOnlyList<AndroidDevice> Distinct(IReadOnlyList<AndroidDevice> devices) => devices

@@ -21,7 +21,7 @@ internal static class SrapProtocol
         "catalog.apps", "media.control", "volume.device", "audio.capture.device", "audio.capture.app",
         "audio.capture.exclusive", "audio.play", "audio.devices", "audio.route.owned", "audio.route.other_app",
         "audio.volume.other_app", "bluetooth.control", "display.mirror", "display.virtual", "display.input",
-        "automation.rules", "identity.alias.adb", "sharing.prompt"
+        "automation.rules", "identity.alias.adb", "sharing.prompt", "trust.forgetSelf"
     };
     private static readonly HashSet<string> CapabilityStates = new(StringComparer.Ordinal)
     {
@@ -143,7 +143,15 @@ internal static class SrapProtocol
             {
                 limits = new(StringComparer.Ordinal);
                 foreach (var item in Required(entry, "limits", JsonValueKind.Object).EnumerateObject())
+                {
+                    if (item.Name == "label")
+                    {
+                        if (ReadLabel(values, 128) is { } safeLabel)
+                            limits.Add(item.Name, safeLabel);
+                        continue;
+                    }
                     limits.Add(item.Name, RequiredText(values, item.Name));
+                }
             }
             capabilities.Add(id, new(state, OptionalText(entry, "reason"), OptionalText(entry, "scope"), limits));
         }
@@ -152,6 +160,17 @@ internal static class SrapProtocol
 
     private static string? OptionalText(JsonElement element, string name) =>
         element.TryGetProperty(name, out _) ? RequiredText(element, name) : null;
+
+    internal static string? ReadLabel(JsonElement element, int limit)
+    {
+        if (!element.TryGetProperty("label", out var value) || value.ValueKind != JsonValueKind.String) return null;
+        try
+        {
+            string? label = value.GetString()?.Trim();
+            return label is { Length: > 0 } && label.Length <= limit && !label.Any(char.IsControl) ? label : null;
+        }
+        catch (InvalidOperationException) { return null; } // An optional label can contain an invalid UTF-16 escape.
+    }
 
     private static string RequiredText(JsonElement element, string name)
     {

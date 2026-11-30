@@ -183,13 +183,16 @@ public final class PlaybackAudioCapture implements AudioCaptureSource {
             AudioManager.AudioRecordingCallback callback = new AudioManager.AudioRecordingCallback() {
                 @Override
                 public void onRecordingConfigChanged(List<AudioRecordingConfiguration> configs) {
-                    if (configs == null || runtimeSilencedLogged || recorder != record) {
+                    if (configs == null || recorder != record) {
                         return;
                     }
                     for (AudioRecordingConfiguration config : configs) {
-                        if (config != null && config.getClientAudioSessionId() == sessionId && config.isClientSilenced()) {
-                            runtimeSilencedLogged = true;
-                            ServerLog.i("SR_COMPAT audio capture_silenced");
+                        if (config != null && config.getClientAudioSessionId() == sessionId) {
+                            boolean silenced = config.isClientSilenced();
+                            if (runtimeSilencedLogged != silenced) {
+                                runtimeSilencedLogged = silenced;
+                                ServerLog.i(silenced ? "SR_COMPAT audio capture_silenced" : "SR_COMPAT audio capture_resumed");
+                            }
                             return;
                         }
                     }

@@ -9,6 +9,11 @@ namespace SonicRoute.AndroidAudio;
 /// <summary>Owns the App transport's authenticated attachments, never device preferences or ADB authority.</summary>
 internal sealed class SrapPhoneTransport : IAsyncDisposable
 {
+    private sealed class ConnectionAttempt
+    {
+        internal readonly TaskCompletionSource<AndroidDevice> Result = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal readonly TaskCompletionSource Finished = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
     private sealed record Attachment(AndroidDevice Device, string Fingerprint, SrapSession Session);
     private readonly AndroidPhoneStore store;
     private readonly Func<CancellationToken, IAsyncEnumerable<bool>> watchServices;
@@ -18,6 +23,10 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private readonly CancellationToken token;
     private readonly SemaphoreSlim dialing = new(1, 1);
     private readonly object gate = new();
+    // Serialize the short local trust/attachment commits. TLS, discovery and user confirmation run outside it.
+    private readonly object admission = new();
+    private readonly TaskCompletionSource shutdown = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private long trustSnapshotRevision = -1;
     private readonly Dictionary<string, Attachment> online = new(StringComparer.Ordinal);
     private readonly HashSet<(string Id, string Fingerprint)> revoked = [];
     private readonly HashSet<Task> monitors = [];
@@ -26,8 +35,12 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private Task? worker;
     private Task? browser;
     private long networkRevision;
+    private HashSet<(string Id, string Pin, string? Address)> trustedProfiles = [];
     private bool started;
     private bool closed;
+    private readonly Dictionary<string, ConnectionAttempt> attempts = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, CancellationTokenSource> retries = new(StringComparer.Ordinal);
+    internal bool IsDialing(string id) { lock (gate) return attempts.ContainsKey(id); }
     internal event Action? Changed;
 
     internal SrapPhoneTransport(AndroidPhoneStore store, string directory,
@@ -55,7 +68,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     {
         if (profile.AppPublicKeySha256 is not { } pin || !store.HasUniqueAppOwner(profile.Id, pin)) return null;
         lock (gate)
-            return !profile.ManuallyDisconnected && !profile.AppTrustRevoked && online.TryGetValue(profile.Id, out var attachment)
+            return profile.ConnectionPolicy != AndroidConnectionPolicy.AdbOnly && !profile.ManuallyDisconnected && !profile.AppTrustRevoked && online.TryGetValue(profile.Id, out var attachment)
                 && profile.AppPublicKeySha256 == attachment.Fingerprint && !attachment.Session.Token.IsCancellationRequested
                 ? attachment.Device : null;
     }
@@ -63,7 +76,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     internal SrapSession? Session(AndroidDevice device)
     {
         var profile = store.FindProfile(device);
-        if (profile == null || profile.ManuallyDisconnected || profile.AppTrustRevoked || !store.HasUniqueAppOwner(profile.Id, device.Serial)) return null;
+        if (profile == null || profile.ConnectionPolicy == AndroidConnectionPolicy.AdbOnly || profile.ManuallyDisconnected || profile.AppTrustRevoked || !store.HasUniqueAppOwner(profile.Id, device.Serial)) return null;
         lock (gate)
             return online.TryGetValue(profile.Id, out var live) && ReferenceEquals(live.Device, device)
                 && !live.Session.Token.IsCancellationRequested ? live.Session : null;
@@ -118,41 +131,98 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     {
         try
         {
-            cancel.ThrowIfCancellationRequested();
-            string pin = session.PeerFingerprint;
-            var profile = store.RegisterApp(pin, endpoint, revision);
-            lock (gate) revoked.Remove((profile.Id, pin));
-            return Admit(profile, session);
+            lock (admission)
+            {
+                cancel.ThrowIfCancellationRequested();
+                string pin = session.PeerFingerprint;
+                var profile = store.RegisterApp(pin, endpoint, revision);
+                lock (gate) revoked.Remove((profile.Id, pin));
+                return AdmitCurrent(profile, session);
+            }
         }
         catch { session.Dispose(); throw; }
     }
 
-    internal async Task<AndroidDevice> ReconnectAsync(AndroidPhoneProfile profile, CancellationToken cancel)
+    internal Task<AndroidDevice> ReconnectAsync(AndroidPhoneProfile profile, CancellationToken cancel) =>
+        ConnectProfileAsync(profile, explicitRequest: true, null, cancel);
+
+    private async Task<AndroidDevice> ConnectProfileAsync(AndroidPhoneProfile profile, bool explicitRequest,
+        Func<Task<IReadOnlyList<AndroidMdnsService>>>? discover, CancellationToken cancel)
     {
+        ConnectionAttempt attempt;
+        bool owner;
+        lock (gate)
+        {
+            if (closed) throw new ObjectDisposedException(nameof(SrapPhoneTransport));
+            owner = !attempts.TryGetValue(profile.Id, out attempt!);
+            if (owner)
+            {
+                attempts.Add(profile.Id, attempt = new());
+                monitors.RemoveWhere(task => task.IsCompleted);
+                monitors.Add(attempt.Finished.Task);
+            }
+        }
+        if (!owner) return await attempt.Result.Task.WaitAsync(cancel).ConfigureAwait(false);
         using var effective = CancellationTokenSource.CreateLinkedTokenSource(cancel, token);
-        await dialing.WaitAsync(effective.Token).ConfigureAwait(false);
+        effective.CancelAfter(TimeSpan.FromSeconds(16));
+        var pin = profile.AppPublicKeySha256;
+        bool Allowed(AndroidPhoneProfile? p) => p is { LastDevice: not null, AppTrustRevoked: false }
+            && p.AppPublicKeySha256 == pin && pin != null && store.HasUniqueAppOwner(p.Id, pin)
+            && p.ConnectionPolicy != AndroidConnectionPolicy.AdbOnly &&
+            (!p.ManuallyDisconnected || explicitRequest && profile.ManuallyDisconnected);
+        AndroidPhoneProfile? Current() => store.Profiles.FirstOrDefault(p => p.Id == profile.Id);
+        void Validate() { if (!Allowed(Current())) { try { effective.Cancel(); } catch (ObjectDisposedException) { } } }
+        store.Changed += Validate;
         try
         {
-            var current = store.Profiles.FirstOrDefault(p => p.Id == profile.Id);
-            if (current?.LastDevice == null || current.AppTrustRevoked || current.AppPublicKeySha256 == null
-                || !store.HasUniqueAppOwner(current.Id, current.AppPublicKeySha256))
-                throw new SrapException("not_paired");
-            if (Resolve(current) is { } attached) return attached;
             long revision = store.ManagementRevision;
-            var (session, endpoint) = await DialAsync(current, null, effective.Token).ConfigureAwait(false);
-            try
+            var current = Current();
+            if (!Allowed(current)) throw new SrapException("not_paired");
+            if (Resolve(current!) is { } live) attempt.Result.SetResult(live);
+            else
             {
-                effective.Token.ThrowIfCancellationRequested();
-                if (store.ManagementRevision != revision) throw new SrapException("stale_session");
-                if (current.ManuallyDisconnected) store.SetDisconnected(current.LastDevice, false);
-                var active = store.FindProfile(current.LastDevice) ?? throw new SrapException("stale_session");
-                var device = Admit(active, session);
-                store.RememberAppAddress(active.Id, active.AppPublicKeySha256!, endpoint);
-                return device;
+                Changed?.Invoke();
+                var (session, endpoint) = await DialAsync(current!, revision, discover, effective.Token).ConfigureAwait(false);
+                try
+                {
+                    lock (admission)
+                    {
+                        effective.Token.ThrowIfCancellationRequested();
+                        var active = Current();
+                        if (!Allowed(active)) throw new SrapException("stale_session");
+                        if (Resolve(active!) is { } newer)
+                        {
+                            session.Dispose();
+                            attempt.Result.SetResult(newer);
+                        }
+                        else
+                        {
+                            if (!store.IsProfileCurrentAt(profile.Id, revision)) throw new SrapException("stale_session");
+                            if (active!.ManuallyDisconnected) store.SetDisconnected(active.LastDevice!, false);
+                            var device = AdmitCurrent(active, session);
+                            store.RememberAppAddress(active.Id, pin!, endpoint);
+                            attempt.Result.SetResult(device);
+                        }
+                    }
+                }
+                catch { session.Dispose(); throw; }
             }
-            catch { session.Dispose(); throw; }
         }
-        finally { dialing.Release(); }
+        catch (Exception error)
+        {
+            var current = Current();
+            if (!cancel.IsCancellationRequested && current != null && Allowed(current) && Resolve(current) is { } newer)
+                attempt.Result.TrySetResult(newer);
+            else attempt.Result.TrySetException(error);
+        }
+        finally
+        {
+            store.Changed -= Validate;
+            lock (gate) attempts.Remove(profile.Id);
+            try { Changed?.Invoke(); }
+            finally { attempt.Finished.TrySetResult(); }
+        }
+        return await attempt.Result.Task.ConfigureAwait(false);
     }
 
     internal void Close(string id, bool reconnect = false)
@@ -168,6 +238,11 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     }
 
     internal void RevokeTrust(string id, string fingerprint)
+    {
+        lock (admission) RevokeCurrentTrust(id, fingerprint);
+    }
+
+    private void RevokeCurrentTrust(string id, string fingerprint)
     {
         Attachment? removed = null;
         lock (gate)
@@ -186,11 +261,21 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
 
     internal AndroidDevice Admit(AndroidPhoneProfile profile, SrapSession session)
     {
+        lock (admission) return AdmitCurrent(profile, session);
+    }
+
+    private AndroidDevice AdmitCurrent(AndroidPhoneProfile profile, SrapSession session)
+    {
         var current = store.Profiles.FirstOrDefault(p => p.Id == profile.Id);
         if (current?.LastDevice == null || current.AppPublicKeySha256 is not { } pin || pin != profile.AppPublicKeySha256
             || pin != session.PeerFingerprint || !store.HasUniqueAppOwner(current.Id, pin)
-            || current.AppTrustRevoked || current.ManuallyDisconnected || session.Token.IsCancellationRequested)
+            || current.ConnectionPolicy == AndroidConnectionPolicy.AdbOnly || current.AppTrustRevoked || current.ManuallyDisconnected || session.Token.IsCancellationRequested)
             throw new SrapException("stale_session");
+        if (!current.LastDevice.IsApp && session.Capabilities.Entries.GetValueOrDefault(SrapSession.AliasCapability)?.Limits?
+                .GetValueOrDefault("appUid") is { } appUid
+            && (!int.TryParse(appUid, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int uid)
+                || uid <= 0 || uid / 100_000 != (current.LastDevice.AndroidUserId ?? 0)))
+            throw new SrapException("identity_conflict");
         var device = new AndroidDevice(pin, current.LastDevice.Name, "device", true)
         {
             IsApp = true, ConnectionTarget = Guid.NewGuid().ToString("N"),
@@ -200,6 +285,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         Attachment? prior;
         lock (gate)
         {
+            ObjectDisposedException.ThrowIf(closed, this);
             token.ThrowIfCancellationRequested();
             if (revoked.Contains((current.Id, attachment.Fingerprint))) throw new SrapException("not_paired");
             online.Remove(current.Id, out prior);
@@ -228,16 +314,19 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         try
         {
             string? error = await attachment.Session.Completion.ConfigureAwait(false);
-            lock (gate)
+            lock (admission)
             {
-                if (!online.TryGetValue(id, out var current) || !ReferenceEquals(current, attachment)) return;
-                online.Remove(id);
-            }
-            if (error == "permission_lost")
-            {
-                try { RevokeTrust(id, attachment.Fingerprint); }
-                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-                { System.Diagnostics.Trace.WriteLine("Failed to persist revoked SRAP trust."); }
+                lock (gate)
+                {
+                    if (!online.TryGetValue(id, out var current) || !ReferenceEquals(current, attachment)) return;
+                    online.Remove(id);
+                }
+                if (error == "permission_lost")
+                {
+                    try { RevokeCurrentTrust(id, attachment.Fingerprint); }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    { System.Diagnostics.Trace.WriteLine("Failed to persist revoked SRAP trust."); }
+                }
             }
             Changed?.Invoke();
             Signal();
@@ -245,7 +334,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         finally { attachment.Session.CapabilitiesChanged -= OnCapabilities; }
     }
 
-    private async Task<(SrapSession Session, IPEndPoint Endpoint)> DialAsync(AndroidPhoneProfile profile,
+    private async Task<(SrapSession Session, IPEndPoint Endpoint)> DialAsync(AndroidPhoneProfile profile, long revision,
         Func<Task<IReadOnlyList<AndroidMdnsService>>>? discovery, CancellationToken cancel)
     {
         string fingerprint = profile.AppPublicKeySha256!;
@@ -258,14 +347,18 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         foreach (var endpoint in candidates.Take(16).Select(c => IPEndPoint.TryParse(c.Address, out var address) ? address : null)
             .OfType<IPEndPoint>().Where(e => !e.Equals(last)).Distinct().Take(8))
             if (await TryEndpoint(endpoint).ConfigureAwait(false) is { } session) return (session, endpoint);
-        throw new SrapException("unavailable");
+        if (profile.LastDevice != null)
+            AndroidCompatibilityLog.Record(profile.LastDevice, "app_connection", "no_verified_lan_endpoint");
+        throw new SrapException("unavailable", "no_verified_lan_endpoint");
 
         async Task<SrapSession?> TryEndpoint(IPEndPoint endpoint)
         {
             try { return await client.ConnectAsync(endpoint, fingerprint, cancel).ConfigureAwait(false); }
             catch (SrapException error) when (error.Code == "not_paired" || error.Code == "permission_lost" && error.PeerRevoked)
             {
-                RevokeTrust(profile.Id, fingerprint); // only after pin-verified TLS and an explicit session error
+                lock (admission)
+                    if (store.IsProfileCurrentAt(profile.Id, revision) && Resolve(profile) == null)
+                        RevokeCurrentTrust(profile.Id, fingerprint);
                 throw;
             }
             catch (Exception error) when (!cancel.IsCancellationRequested
@@ -274,17 +367,27 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         }
     }
 
-    private bool Eligible(AndroidPhoneProfile profile) => profile.LastDevice != null && profile.AppPublicKeySha256 is { } pin
+    private bool Eligible(AndroidPhoneProfile profile) => profile.ConnectionPolicy != AndroidConnectionPolicy.AdbOnly && profile.LastDevice != null && profile.AppPublicKeySha256 is { } pin
         && !profile.ManuallyDisconnected && !profile.AppTrustRevoked && store.HasUniqueAppOwner(profile.Id, pin);
 
     private void StoreChanged()
     {
-        var trusted = store.Profiles.Where(Eligible).Select(p => p.Id).ToHashSet(StringComparer.Ordinal);
-        string[] retire;
+        // Store validation can call Session() while holding the library lock. Never read the store under gate.
+        long revision = store.LibraryRevision;
+        var trusted = store.Profiles.Where(Eligible).Select(p => (p.Id, Pin: p.AppPublicKeySha256!, p.LastAppAddress)).ToHashSet();
+        Attachment[] retire;
         lock (gate)
         {
-            if (closed || !started) return;
-            retire = online.Keys.Where(id => !trusted.Contains(id)).ToArray();
+            if (closed || !started || revision < trustSnapshotRevision) return;
+            trustSnapshotRevision = revision;
+            if (trustedProfiles.SetEquals(trusted)) return;
+            trustedProfiles = trusted;
+            foreach (var (id, retry) in retries)
+                if (!trusted.Any(p => p.Id == id)) retry.Cancel();
+            var retiredIds = online.Where(pair => !trusted.Any(p => p.Id == pair.Key && p.Pin == pair.Value.Fingerprint))
+                .Select(pair => pair.Key).ToArray();
+            retire = retiredIds.Select(id => online[id]).ToArray();
+            foreach (var id in retiredIds) online.Remove(id);
             if (trusted.Count != 0 && browsing == null)
             {
                 browsing = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -300,7 +403,8 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
                 browsing = null;
             }
         }
-        foreach (string id in retire) Close(id);
+        foreach (var attachment in retire) attachment.Session.Dispose();
+        if (retire.Length != 0) Changed?.Invoke();
         Signal();
     }
 
@@ -322,6 +426,8 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         var active = browsing!.Token;
         long revision = networkRevision;
         browser = Task.Run(() => BrowseAsync(active, revision));
+        monitors.RemoveWhere(task => task.IsCompleted);
+        monitors.Add(browser);
     }
 
     private void Signal() => wake.Writer.TryWrite(true);
@@ -357,58 +463,89 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             await foreach (var _ in wake.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
                 var missing = store.Profiles.Where(p => Eligible(p) && Resolve(p) == null).ToArray();
-                if (missing.Length == 0) continue;
-                await dialing.WaitAsync(token).ConfigureAwait(false);
-                try
+                var discovery = new Lazy<Task<IReadOnlyList<AndroidMdnsService>>>(() => DiscoverAsync(token));
+                foreach (var profile in missing)
                 {
-                    Task<IReadOnlyList<AndroidMdnsService>>? candidates = null;
-                    foreach (var saved in missing)
+                    lock (gate)
                     {
-                        var profile = store.Profiles.FirstOrDefault(p => p.Id == saved.Id);
-                        if (profile == null || !Eligible(profile) || Resolve(profile) != null) continue;
-                        using var burst = CancellationTokenSource.CreateLinkedTokenSource(token);
-                        burst.CancelAfter(TimeSpan.FromSeconds(14));
-                        try
-                        {
-                            var (session, endpoint) = await DialAsync(profile, () => candidates ??= DiscoverAsync(token), burst.Token).ConfigureAwait(false);
-                            try { Admit(profile, session); }
-                            catch { session.Dispose(); throw; }
-                            store.RememberAppAddress(profile.Id, profile.AppPublicKeySha256!, endpoint);
-                        }
-                        catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException
-                            or System.Security.Cryptography.CryptographicException or OperationCanceledException) { }
+                        if (closed || retries.ContainsKey(profile.Id)) continue;
+                        var retry = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        retries.Add(profile.Id, retry);
+                        monitors.RemoveWhere(t => t.IsCompleted);
+                        monitors.Add(Task.Run(() => RestoreProfileAsync(profile, discovery, retry)));
                     }
                 }
-                finally { dialing.Release(); }
             }
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    public async ValueTask DisposeAsync()
+    private async Task RestoreProfileAsync(AndroidPhoneProfile saved, Lazy<Task<IReadOnlyList<AndroidMdnsService>>> firstDiscovery,
+        CancellationTokenSource retry)
     {
-        Task? pending;
-        Task? discover;
+        try
+        {
+            // An outage starts one bounded burst. Further attempts need a real network,
+            // discovery or trust event after the burst has finished.
+            foreach (int delay in new[] { 0, 2, 8 })
+            {
+                if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay), retry.Token).ConfigureAwait(false);
+                var profile = store.Profiles.FirstOrDefault(p => p.Id == saved.Id);
+                if (profile == null || !Eligible(profile) || Resolve(profile) != null) return;
+                try
+                {
+                    await ConnectProfileAsync(profile, false, delay == 0 ? () => firstDiscovery.Value : null, retry.Token).ConfigureAwait(false);
+                    return;
+                }
+                catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException
+                    or System.Security.Cryptography.CryptographicException or OperationCanceledException) { }
+            }
+        }
+        catch (OperationCanceledException) when (retry.IsCancellationRequested) { }
+        finally
+        {
+            lock (gate) retries.Remove(saved.Id);
+            if (retry.IsCancellationRequested && !token.IsCancellationRequested && store.Profiles.Any(p => p.Id == saved.Id && Eligible(p))) Signal();
+            retry.Dispose();
+        }
+    }
+
+    public ValueTask DisposeAsync()
+    {
         lock (gate)
         {
-            if (closed) return;
+            if (closed) return new(shutdown.Task);
             closed = true;
-            store.Changed -= StoreChanged;
-            if (browsing != null) NetworkChange.NetworkAddressChanged -= NetworkChanged;
-            pending = worker;
-            discover = browser;
-            lifetime.Cancel();
-            browsing?.Dispose();
-            foreach (var attachment in online.Values) attachment.Session.Dispose();
-            online.Clear();
         }
-        if (pending != null) await pending.ConfigureAwait(false);
-        if (discover != null) await discover.ConfigureAwait(false);
-        await dialing.WaitAsync().ConfigureAwait(false);
-        Task[] waiting;
-        lock (gate) waiting = monitors.ToArray();
-        await Task.WhenAll(waiting).ConfigureAwait(false);
-        if (identity.IsValueCreated) identity.Value.Dispose();
-        lifetime.Dispose();
+        _ = CompleteShutdownAsync();
+        return new(shutdown.Task);
+    }
+
+    private async Task CompleteShutdownAsync()
+    {
+        try
+        {
+            store.Changed -= StoreChanged;
+            lifetime.Cancel();
+            Attachment[] retired;
+            Task[] waiting;
+            lock (gate)
+            {
+                if (browsing != null) NetworkChange.NetworkAddressChanged -= NetworkChanged;
+                retired = online.Values.ToArray();
+                online.Clear();
+                waiting = [.. monitors, worker ?? Task.CompletedTask];
+            }
+            foreach (var attachment in retired) attachment.Session.Dispose();
+            // Each admitted owner completes its result when the canceled dial has released its session.
+            // Faulted dial results are already delivered to their callers.
+            await Task.WhenAll(waiting).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await dialing.WaitAsync().ConfigureAwait(false);
+            browsing?.Dispose();
+            if (identity.IsValueCreated) identity.Value.Dispose();
+            lifetime.Dispose();
+            shutdown.TrySetResult();
+        }
+        catch (Exception error) { shutdown.TrySetException(error); }
     }
 }

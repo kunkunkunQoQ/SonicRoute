@@ -86,6 +86,7 @@ public final class MediaSessionBridge {
     }
     private void emit() {
         try {
+            ForegroundUser.requireCurrent();
             selected = controllers.isEmpty() ? null : controllers.get(0);
             JSONArray playingPackages = new JSONArray();
             java.util.Set<String> playing = new java.util.LinkedHashSet<>();
@@ -153,6 +154,7 @@ public final class MediaSessionBridge {
         } finally { if (thumbnail != bitmap) thumbnail.recycle(); }
     }
     private void command(String command) {
+        ForegroundUser.requireCurrent();
         if (command.startsWith("ping ")) {
             String id = command.substring(5);
             if (id.matches("[0-9a-f]{32}")) {
@@ -212,7 +214,8 @@ public final class MediaSessionBridge {
         try {
             Looper.prepareMainLooper();
             AndroidWorkarounds.apply();
-            Context context = ShellContext.get();
+            Context context = ShellContext.forForegroundUser();
+            ForegroundUser.watch(context, new Handler(Looper.getMainLooper()));
             MediaSessionBridge bridge = new MediaSessionBridge(context);
             if (bridge.audioManager != null) {
                 try { bridge.audioManager.registerAudioDeviceCallback(bridge.deviceCallback, bridge.handler); }

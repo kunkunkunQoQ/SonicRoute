@@ -19,6 +19,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     private Stream? _socketStream;
     private AndroidDevice? _device;
     private int _captureError;
+    internal event Action<bool>? CaptureSilencingChanged;
     private readonly TaskCompletionSource<AndroidErrorCode?> _captureErrorSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private Task? _logs;
     private bool _disposed;
@@ -50,7 +51,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
         using (timing?.Measure("capture_jar"))
             remote = await _adb.EnsureCatalogJarAsync(_serial, token).ConfigureAwait(false);
         string socketName = "sonicroute_" + _scid;
-        string command = BuildServerShellCommand(remote, _scid, app, keepPhoneAudio, streaming);
+        string command = BuildServerShellCommand(remote, _scid, app, keepPhoneAudio, streaming, device.AndroidUserId);
         using (timing?.Measure("capture_shell"))
             _server = await _adb.OpenShellAsync(_serial, command, redirectInput: false, token).ConfigureAwait(false);
         _logs = Task.WhenAll(ReadLogAsync(_server.OutputStream), ReadLogAsync(_server.ErrorStream));
@@ -109,7 +110,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
         string scid,
         AndroidApp app,
         bool keepPhoneAudio,
-        AndroidStreamSettings streaming)
+        AndroidStreamSettings streaming, int? androidUserId = null)
     {
         streaming = streaming.Normalize();
         bool rawPcm = ScrcpyAudioProtocol.IsRawPcmDecoder(streaming.AudioDecoder);
@@ -117,7 +118,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
         string codecOptions = rawPcm
             ? $"audio_codec=raw audio_source={source} " + CaptureOptions(app, keepPhoneAudio)
             : $"audio_codec=opus audio_source={source} " + CaptureOptions(app, keepPhoneAudio) + " " + streaming.AudioOptions();
-        return "echo SR_PID:$$; CLASSPATH=" + remoteJarPath + " exec app_process / org.sonicroute.android.SonicRouteServer 3.3.4 "
+        return "echo SR_PID:$$; " + AndroidDevice.HelperUserEnvironment(androidUserId) + "CLASSPATH=" + remoteJarPath + " exec app_process / org.sonicroute.android.SonicRouteServer 3.3.4 "
             + $"scid={scid} socket_prefix=sonicroute log_level=info video=false audio=true control=false "
             + codecOptions + " "
             + "tunnel_forward=true send_device_meta=false send_dummy_byte=true cleanup=false";
@@ -153,6 +154,12 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
                         {
                             Volatile.Write(ref _captureError, 2);
                             _captureErrorSignal.TrySetResult(AndroidErrorCode.AudioCaptureSilenced);
+                            CaptureSilencingChanged?.Invoke(true);
+                        }
+                        else if (audioEvent == "capture_resumed")
+                        {
+                            Interlocked.CompareExchange(ref _captureError, 0, 2);
+                            CaptureSilencingChanged?.Invoke(false);
                         }
                         else if (audioEvent == "capture_unavailable")
                         {

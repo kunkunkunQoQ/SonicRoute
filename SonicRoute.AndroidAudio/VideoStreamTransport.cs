@@ -322,7 +322,7 @@ public sealed class AdbVideoStreamTransport : IVideoStreamTransport
         var opts = request.Options;
         var sb = new StringBuilder();
         string serverClass = string.IsNullOrWhiteSpace(opts.ServerClassName) ? "org.sonicroute.android.SonicRouteServer" : opts.ServerClassName;
-        sb.Append("echo SR_PID:$$; CLASSPATH=").Append(remoteJarPath)
+        sb.Append("echo SR_PID:$$; ").Append(AndroidDevice.HelperUserEnvironment(request.Device.AndroidUserId)).Append("CLASSPATH=").Append(remoteJarPath)
           .Append(" exec app_process / ").Append(serverClass).Append(" 3.3.4")
           .Append(" scid=").Append(request.Scid);
         if (string.Equals(serverClass, "org.sonicroute.android.SonicRouteServer", StringComparison.Ordinal))

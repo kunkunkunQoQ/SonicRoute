@@ -63,6 +63,7 @@ public final class SonicRouteServer {
             if (options.isVideo() || options.isAudio()) {
                 AndroidWorkarounds.ensureMediaFrameworkInitialized();
             }
+            ForegroundUser.watch(ShellContext.forForegroundUser(), new android.os.Handler(Looper.getMainLooper()));
 
             if (preparedHere && Looper.myLooper() == Looper.getMainLooper()) {
                 Thread serverThread = new Thread(() -> runServerAndExit(options), "SonicRoute-Server");

@@ -25,7 +25,7 @@ public sealed class AndroidAppCatalogCache(string filePath,
     {
         lock (_snapshotsGate)
         {
-            bool found = _snapshots.TryGetValue(AndroidDeviceIdentity.Key(device), out var current);
+            bool found = _snapshots.TryGetValue(CatalogKey(device), out var current);
             if (found) Touch(current!.Serial);
             apps = current?.Apps ?? Array.Empty<AndroidApp>(); return found;
         }
@@ -44,30 +44,19 @@ public sealed class AndroidAppCatalogCache(string filePath,
     public string? TryFindCachedName(string package, IEnumerable<AndroidDevice>? knownDevices = null)
     {
         if (string.IsNullOrWhiteSpace(package)) return null;
-        lock (_snapshotsGate)
-        {
-            foreach (var snapshot in _snapshots.Values)
-            {
-                foreach (var app in snapshot.Apps)
-                    if (string.Equals(app.Package, package, StringComparison.OrdinalIgnoreCase)
-                        && !string.IsNullOrWhiteSpace(app.Name))
-                        return app.Name;
-            }
-            foreach (var index in _nameIndexes.Values)
-            {
-                if (index.TryGetValue(package, out var cachedName) && !string.IsNullOrWhiteSpace(cachedName))
-                    return cachedName;
-            }
-        }
         if (knownDevices == null) return null;
         foreach (var device in knownDevices)
         {
-            string key = AndroidDeviceIdentity.Key(device);
+            string key = CatalogKey(device);
             lock (_snapshotsGate)
             {
-                if (_snapshots.ContainsKey(key) || _nameIndexes.ContainsKey(key))
+                if (_nameIndexes.TryGetValue(key, out var names))
+                {
+                    if (names.TryGetValue(package, out var name)) return name;
                     continue;
+                }
             }
+            if (AndroidDeviceIdentity.StableKey(device) == null) continue;
             var savedNames = ReadSavedNames(device);
             if (savedNames == null) continue;
             lock (_snapshotsGate)
@@ -84,7 +73,7 @@ public sealed class AndroidAppCatalogCache(string filePath,
     {
         token.ThrowIfCancellationRequested();
         if (!refresh && TryGet(device, out var cached)) return cached;
-        string key = AndroidDeviceIdentity.Key(device);
+        string key = CatalogKey(device);
         SemaphoreSlim load; Snapshot? observed;
         lock (_snapshotsGate)
         {
@@ -97,23 +86,51 @@ public sealed class AndroidAppCatalogCache(string filePath,
             lock (_snapshotsGate)
                 if (_snapshots.TryGetValue(key, out var current) && (!refresh || !ReferenceEquals(current, observed)))
                 { Touch(key); return current.Apps; } // concurrent refreshes of one phone share the result
-            if (!refresh)
+            bool persist = AndroidDeviceIdentity.StableKey(device) != null;
+            if (!refresh && persist)
             {
                 var saved = await Task.Run(() => ReadSaved(device), token).ConfigureAwait(false);
                 token.ThrowIfCancellationRequested();
-                if (saved != null) { Publish(new(AndroidDeviceIdentity.Key(device), saved)); return saved; }
+                if (saved != null) { Publish(new(CatalogKey(device), saved)); return saved; }
             }
             var result = await fetch(device, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             var apps = result.ToArray(); Validate(apps);
             var snapshot = new Snapshot(key, Array.AsReadOnly(apps));
-            await Task.Run(() => WriteSaved(snapshot), token).ConfigureAwait(false);
+            if (persist) await Task.Run(() => WriteSaved(snapshot), token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             Publish(snapshot);
             return snapshot.Apps;
         }
         finally { load.Release(); }
     }
+    public async Task ForgetAsync(AndroidDevice device)
+    {
+        string key = CatalogKey(device);
+        SemaphoreSlim load;
+        lock (_snapshotsGate)
+            if (!_loads.TryGetValue(key, out load!)) _loads[key] = load = new(1);
+        await load.WaitAsync().ConfigureAwait(false);
+        try
+        {
+            lock (_snapshotsGate)
+            {
+                if (_snapshots.Remove(key, out var removed)) _cachedBytes -= removed.Bytes;
+                _recent.Remove(key);
+                _nameIndexes.Remove(key);
+            }
+            await Task.Run(() =>
+            {
+                File.Delete(DeviceFile(key));
+                string legacyKey = device.IsApp ? "app:" + device.Serial : AndroidDeviceIdentity.Key(device);
+                if (key != legacyKey) File.Delete(DeviceFile(legacyKey));
+                if (File.Exists(FilePath) && ReadSavedNames(device with { IdentityFingerprint = null }, FilePath) != null)
+                    File.Delete(FilePath);
+            }).ConfigureAwait(false);
+        }
+        finally { load.Release(); }
+    }
+
     private void Publish(Snapshot snapshot)
     {
         var nameIndex = BuildNameIndex(snapshot.Apps);
@@ -151,12 +168,25 @@ public sealed class AndroidAppCatalogCache(string filePath,
         if (node != null) { _recent.Remove(node); _recent.AddLast(node); }
         else _recent.AddLast(key);
     }
+    private static string CatalogKey(AndroidDevice device)
+    {
+        if (device.IsApp) return "app:" + device.Serial;
+        if (AndroidDeviceIdentity.StableKey(device) == null)
+            return "attachment:" + device.CommandTarget;
+        string key = AndroidDeviceIdentity.Key(device);
+        return device.IdentityFingerprint == null ? key : key + "/" + device.IdentityFingerprint;
+    }
+
+    private static bool LegacyCatalogMatches(AndroidDevice device, string? serial) =>
+        !device.IsApp && device.IdentityFingerprint == null && device.AndroidUserId is null or 0 && !string.IsNullOrEmpty(serial)
+        && AndroidDeviceIdentity.SamePhysicalDevice(device, new(serial, "", "device", serial.Contains(':') || serial.Contains("_adb-tls")));
+
     private string DeviceFile(string key) => FilePath + "." + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))) + ".json";
-    private Dictionary<string, string>? ReadSavedNames(AndroidDevice device)
+    private Dictionary<string, string>? ReadSavedNames(AndroidDevice device, string? explicitPath = null)
     {
         try
         {
-            string key = AndroidDeviceIdentity.Key(device), path = DeviceFile(key);
+            string key = CatalogKey(device), path = explicitPath ?? DeviceFile(key);
             if (!File.Exists(path)) path = FilePath; // lazy compatibility with the old one-phone cache
             if (!File.Exists(path)) return null;
             using var file = File.OpenRead(path);
@@ -292,8 +322,7 @@ public sealed class AndroidAppCatalogCache(string filePath,
                 }
 
                 if (!hasApps || !(version == 2 && string.Equals(serial, key, StringComparison.Ordinal)
-                    || version == 1 && !string.IsNullOrEmpty(serial)
-                    && AndroidDeviceIdentity.Matches(device, new(serial, "", "device", serial.Contains(':') || serial.Contains("_adb-tls")))))
+                    || version == 1 && LegacyCatalogMatches(device, serial)))
                     return null;
 
                 return names;
@@ -371,13 +400,12 @@ public sealed class AndroidAppCatalogCache(string filePath,
     {
         try
         {
-            string key = AndroidDeviceIdentity.Key(device), path = DeviceFile(key);
+            string key = CatalogKey(device), path = DeviceFile(key);
             if (!File.Exists(path)) path = FilePath; // lazy compatibility with the old one-phone cache
             if (!File.Exists(path) || new FileInfo(path).Length > 16 * 1024 * 1024) return null;
             using var file = File.OpenRead(path);
             var saved = JsonSerializer.Deserialize(file, AndroidWireJsonContext.Default.Saved);
-            if (saved?.Apps == null || !(saved.Version == 2 && saved.Serial == key || saved.Version == 1
-                && AndroidDeviceIdentity.Matches(device, new(saved.Serial, "", "device", saved.Serial.Contains(':') || saved.Serial.Contains("_adb-tls"))))) return null;
+            if (saved?.Apps == null || !(saved.Version == 2 && saved.Serial == key || saved.Version == 1 && LegacyCatalogMatches(device, saved.Serial))) return null;
             Validate(saved.Apps);
             return Array.AsReadOnly(saved.Apps);
         }

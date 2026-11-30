@@ -342,17 +342,28 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private UiItemIcon ResolveAppIcon(AudioAppInfo app, string label)
     {
-        if (app.ExternalIconPng is { Length: > 0 } extBytes &&
-            NativeAppIconService.GetPngIcon(extBytes, _appIconLoaded) is { } eb)
-            return new(eb);
-        var resolved = NativeAppIconService.GetAppIcon(
+        bool hasCustomIcon = !string.IsNullOrWhiteSpace(app.ProcessName)
+            && AppIconFiles.GetFileName(_actions.Config, app.ProcessName!) != null;
+        if (hasCustomIcon && NativeAppIconService.GetAppIcon(
             _actions.Config,
             (int)app.ProcessId,
             app.IconPath,
             app.ProcessName,
-            _appIconLoaded);
-
-        if (resolved is { } nb) return new(nb);
+            _appIconLoaded) is { } customBitmap)
+            return new(customBitmap);
+        if (app.ExternalIconPng is { Length: > 0 } extBytes &&
+            NativeAppIconService.GetPngIcon(extBytes, _appIconLoaded) is { } eb)
+            return new(eb);
+        if (!hasCustomIcon)
+        {
+            var resolved = NativeAppIconService.GetAppIcon(
+                _actions.Config,
+                (int)app.ProcessId,
+                app.IconPath,
+                app.ProcessName,
+                _appIconLoaded);
+            if (resolved is { } nb) return new(nb);
+        }
 
 #if SONICROUTE_PHONE
         UiIcon? externalIcon = app.ProcessName switch

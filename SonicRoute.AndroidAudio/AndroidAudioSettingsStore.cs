@@ -111,7 +111,8 @@ public sealed partial class AndroidAudioSettingsStore
     public AndroidAppAudioSettings Get(AndroidDevice device, string package)
     {
         lock (_gate) return _apps.TryGetValue(AndroidDeviceIdentity.Key(device) + "\n" + package, out var value)
-            ? value : _apps.GetValueOrDefault(package) ?? new(); // old single-phone preferences remain a migration fallback
+            ? value : !device.IsApp && device.AndroidUserId is null or 0
+                ? _apps.GetValueOrDefault(package) ?? new() : new(); // v1 preferences were saved for the primary ADB user
     }
 
     // The same currently connected wireless transport has just supplied its missing
@@ -171,13 +172,16 @@ public sealed partial class AndroidAudioSettingsStore
                 if (archived == migrated) continue;
                 apps[nextKey] = migrated; changed = true;
             }
-            if (!changed) return null;
+            var priorExternal = _externalAudio;
+            var migratedExternal = MigrateExternalAudio(oldKey, newKey, keepExisting);
+            if (!changed && ReferenceEquals(priorExternal, migratedExternal)) return null;
             var beforeApps = new Dictionary<string, AndroidAppAudioSettings>(_apps, StringComparer.Ordinal);
             var beforeStreams = new Dictionary<string, AndroidStreamSettings>(_streams, StringComparer.Ordinal);
             Directory.CreateDirectory(Path.GetDirectoryName(FilePath)!);
             string backup = FilePath + ".pre-rebind-" + Guid.NewGuid().ToString("N") + ".bak";
             AtomicFile.Write(backup, s => JsonSerializer.Serialize(s, FileState(_apps, _streams), AndroidSettingsJsonContext.Default.SettingsFile));
-            AtomicFile.Write(FilePath, s => JsonSerializer.Serialize(s, FileState(apps, streams), AndroidSettingsJsonContext.Default.SettingsFile));
+            AtomicFile.Write(FilePath, s => JsonSerializer.Serialize(s, FileState(apps, streams) with { ExternalAudio = migratedExternal }, AndroidSettingsJsonContext.Default.SettingsFile));
+            Volatile.Write(ref _externalAudio, migratedExternal);
             foreach (var entry in apps) _apps[entry.Key] = entry.Value;
             foreach (var entry in streams) _streams[entry.Key] = entry.Value;
             ++_revision;
@@ -201,7 +205,22 @@ public sealed partial class AndroidAudioSettingsStore
                         if (beforeStreams.TryGetValue(newKey, out var original)) restoredStreams[newKey] = original;
                         else restoredStreams.Remove(newKey);
                     }
-                    AtomicFile.Write(FilePath, s => JsonSerializer.Serialize(s, FileState(restoredApps, restoredStreams), AndroidSettingsJsonContext.Default.SettingsFile));
+                    var restoredExternal = priorExternal.ToList();
+                    if (!ReferenceEquals(_externalAudio, migratedExternal))
+                    {
+                        foreach (var row in migratedExternal)
+                            if (!_externalAudio.Any(p => p.Key == row.Key)) restoredExternal.RemoveAll(p => p.Key == row.Key);
+                        foreach (var row in _externalAudio.Where(row => !migratedExternal.Contains(row)))
+                        {
+                            int at = restoredExternal.FindIndex(p => p.Key == row.Key);
+                            if (at < 0) restoredExternal.Add(row);
+                            else restoredExternal[at] = row;
+                        }
+                    }
+                    var replacementExternal = restoredExternal.ToArray();
+                    AtomicFile.Write(FilePath, s => JsonSerializer.Serialize(s, FileState(restoredApps, restoredStreams)
+                        with { ExternalAudio = replacementExternal }, AndroidSettingsJsonContext.Default.SettingsFile));
+                    Volatile.Write(ref _externalAudio, replacementExternal);
                     _apps.Clear(); foreach (var entry in restoredApps) _apps[entry.Key] = entry.Value;
                     _streams.Clear(); foreach (var entry in restoredStreams) _streams[entry.Key] = entry.Value;
                     ++_revision;
@@ -241,7 +260,7 @@ public sealed partial class AndroidAudioSettingsStore
             foreach (var (key, settings) in _apps)
             {
                 int separator = key.IndexOf('\n');
-                if (separator <= 0 || !key.StartsWith("device:", StringComparison.Ordinal)
+                if (separator <= 0 || !IsSavedPhoneKey(key[..separator])
                     || settings.ResumeOutputs is not { Length: > 1 and <= 128 } outputs) continue;
                 routes.Add(new(key[..separator], key[(separator + 1)..], outputs.ToArray()));
             }
@@ -251,14 +270,14 @@ public sealed partial class AndroidAudioSettingsStore
 
     internal void RememberSourceOutputs(AndroidDevice device, string package, string?[]? outputs)
     {
-        if (AndroidDeviceIdentity.StableKey(device) is not { } phone) return;
-        string key = phone + "\n" + package;
+        if (AndroidDeviceIdentity.StableKey(device) == null) return;
+        string key = AndroidDeviceIdentity.Key(device) + "\n" + package;
         lock (_gate)
         {
             _apps.TryGetValue(key, out var previous);
             var next = outputs?.Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (next is not { Length: > 1 and <= 128 } || next.Any(id => AndroidOutputIdentity.IsPhoneOutput(id)
-                && (!AndroidOutputIdentity.TryParseDeviceId(id, out string keyPart, out _) || !keyPart.StartsWith("device:", StringComparison.Ordinal))))
+                && (!AndroidOutputIdentity.TryParseDeviceId(id, out string keyPart, out _) || !IsSavedPhoneKey(keyPart))))
                 next = null;
             if (previous?.ResumeOutputs is { } old
                 ? next != null && old.SequenceEqual(next, StringComparer.OrdinalIgnoreCase) : next == null) return;
@@ -277,13 +296,25 @@ public sealed partial class AndroidAudioSettingsStore
 
     private void ForgetRoutes(AndroidDevice device, Func<string, bool>? matches, bool forgetDestination)
     {
-        if (AndroidDeviceIdentity.StableKey(device) is not { } stable) return;
+        string stable = AndroidDeviceIdentity.Key(device);
         string prefix = stable + "\n";
         lock (_gate)
         {
-            bool changed = false;
-            foreach (var (key, settings) in _apps)
+            bool changed = forgetDestination && _streams.Remove(stable);
+            foreach (var (key, original) in _apps.ToArray())
             {
+                if (forgetDestination && key.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    changed |= _apps.Remove(key);
+                    continue;
+                }
+                var settings = original;
+                if (forgetDestination && AndroidOutputIdentity.TryParseDeviceId(settings.OutputId, out var destination, out _)
+                    && destination == stable)
+                {
+                    _apps[key] = settings = settings with { OutputId = null };
+                    changed = true;
+                }
                 if (settings.ResumeOutputs is not { } outputs) continue;
                 string?[]? keep = null;
                 if (!key.StartsWith(prefix, StringComparison.Ordinal) || matches != null && !matches(key[prefix.Length..]))

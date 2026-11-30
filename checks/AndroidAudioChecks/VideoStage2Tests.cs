@@ -546,6 +546,15 @@ internal static partial class Program
             "switching back discards queued press states from the prior activation");
 
         var fallbackActions = new List<byte>();
+        var keyboardActions = new List<byte>();
+        AndroidKeycodeMapper.TryMapVirtualKey(0x25, false, out int leftArrow);
+        win.KeyEvent += (action, key, _, _) => { if (key == leftArrow) keyboardActions.Add(action); };
+        SendTestMessageW(hwnd, 0x0100, 0x25, 0);
+        SendTestMessageW(hwnd, 0x0008, 0, 0);
+        SendTestMessageW(hwnd, 0x0101, 0x25, 0);
+        Check(keyboardActions.SequenceEqual(new[] { ScrcpyControlMessageWriter.KeyActionDown, ScrcpyControlMessageWriter.KeyActionUp }),
+            "focus loss releases an ordinary remote key once");
+        SendTestMessageW(hwnd, 0x0007, 0, 0);
         win.KeyEvent += (action, key, _, _) => { if (key == AndroidKeycodeMapper.AKeycodeButtonA) fallbackActions.Add(action); };
         SendTestMessageW(hwnd, 0x0100 /* WM_KEYDOWN */, 0xC3 /* VK_GAMEPAD_A */, 0);
         Volatile.Write(ref foreground, 0);

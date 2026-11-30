@@ -277,6 +277,7 @@ internal static partial class Program
         public Task<AdbShellResult> RunShellAsync(string serial, string command, CancellationToken token)
         {
             Commands.Add(command);
+            if (command == "am get-current-user") return Task.FromResult(new AdbShellResult("0", 0));
             if (command == "getprop ro.serialno")
             {
                 int count = IdentityReads.GetValueOrDefault(serial) + 1; IdentityReads[serial] = count;

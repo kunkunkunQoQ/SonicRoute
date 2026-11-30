@@ -24,6 +24,24 @@ internal static partial class Program
         if (fileLog != null) { Console.SetOut(fileLog); Console.SetError(fileLog); }
         try
         {
+            if (args is ["--live-adb-volume", var volumeRuntime, var volumeTrusted])
+            { await LiveChannelsAsync(volumeRuntime, volumeTrusted, adbVolumeOnly: true); return 0; }
+            if (args is ["--live-adb-fallback", var fallbackRuntime, var fallbackTrusted])
+            { await LiveChannelsAsync(fallbackRuntime, fallbackTrusted, adbFallback: true); return 0; }
+            if (args is ["--live-trusted-endpoint-soak", var runtime, var trusted, var address, var forSeconds]
+                && System.Net.IPEndPoint.TryParse(address, out var endpoint) && int.TryParse(forSeconds, out int durationSeconds) && durationSeconds is >= 1 and <= 86400)
+            { await LiveChannelsAsync(runtime, trusted, durationSeconds, endpoint: endpoint); return 0; }
+            if (args is ["--live-network-transition", var knownRuntime, var knownTrusted, var lastAddress] && System.Net.IPEndPoint.TryParse(lastAddress, out var lastEndpoint))
+            { await LiveChannelsAsync(knownRuntime, knownTrusted, monitorNetwork: true, endpoint: lastEndpoint); return 0; }
+            if (args is ["--live-network-transition", var netRuntime, var netTrusted])
+            { await LiveChannelsAsync(netRuntime, netTrusted, monitorNetwork: true); return 0; }
+            if (args is ["--live-channel-media", var runtimeMedia, var trustedMedia])
+            { await LiveChannelsAsync(runtimeMedia, trustedMedia, media: true); return 0; }
+            if (args is ["--live-channel-soak", var runtimeSoak, var trustedSoak, var duration] && int.TryParse(duration, out int secondsSoak)
+                && secondsSoak is >= 3 and <= 43200)
+            { await LiveChannelsAsync(runtimeSoak, trustedSoak, secondsSoak); return 0; }
+            if (args is ["--live-channels", var runtimeDirectory, var trustedDirectory])
+            { await LiveChannelsAsync(runtimeDirectory, trustedDirectory); return 0; }
             if (args is ["--srap-ui-fixture", var uiDirectory]) { await SrapUiFixtureAsync(uiDirectory); return 0; }
             if (args is ["--srap-ui-sharing-fixture", var sharingUi]) { await SrapUiFixtureAsync(sharingUi, sharing: true); return 0; }
             if (args is ["--srap-paired-ui-ops", var operations]) { CheckPairedWindowOperations(operations); return 0; }
@@ -36,6 +54,7 @@ internal static partial class Program
             if (args is ["--play-owned-wav"]) { await PlayOwnedFixtureWaveAsync(); return 0; }
             if (args is ["--pc-listen-meter-probe", var meterDirectory]) { await PcListenMeterProbeAsync(meterDirectory); return 0; }
             if (args is ["--srap-capture", var srapCaptureDirectory]) { await SrapCaptureChecksAsync(srapCaptureDirectory); return 0; }
+            if (args is ["--wifi-alias-proof", var wifiProofDirectory]) { await WifiAliasPairChecksAsync(wifiProofDirectory); return 0; }
             if (args is ["--cooperative-compat", var coopDirectory]) { await CooperativeCompatChecksAsync(coopDirectory); return 0; }
             if (args is ["--srap-live-alias", var aliasData, var adbTransportId, var conflictPreference])
             { await SrapLiveAliasAsync(aliasData, adbTransportId, conflictPreference); return 0; }
@@ -136,7 +155,7 @@ internal static partial class Program
             if (args.Length > 0 && args[0] == "--gamepad-window") { await CheckGamepadProtocolAndZeroIdleWindowAsync(); return 0; }
             if (args is ["--display-control-queue"]) { await CheckDisplayControlQueueAsync(); return 0; }
             if (args.Length > 0 && args[0] == "--identity-review") { await IdentityReviewAsync(args[1]); return 0; }
-            if (args.Length > 0 && args[0] == "--display-concurrency") { await DisplayConcurrencyAsync(args[1]); return 0; }
+            if (args.Length > 0 && args[0] == "--display-concurrency") { await DisplayConcurrencyAsync(args[1], args.ElementAtOrDefault(2)); return 0; }
             if (args.Length > 0 && args[0] == "--idle-retirement") { await IdleRetirementAsync(args[1]); return 0; }
             if (args.Length > 0 && args[0] == "--display-memory") { await DisplayMemoryAsync(args[1]); return 0; }
             if (args.Length > 0 && args[0] == "--stream-performance")

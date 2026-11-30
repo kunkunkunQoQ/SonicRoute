@@ -331,6 +331,16 @@ public static class AndroidMdnsDiscovery
             {
                 foreach (byte[] query in queries)
                     await socket.SendToAsync(query, SocketFlags.None, endpoint, token).ConfigureAwait(false);
+                // A responder may split PTR, SRV and TXT across separate UDP replies.
+                // Use the existing bounded probe window to retry only the missing records.
+                foreach (var instance in requestedInstances)
+                {
+                    if (instance.Type != AppType) continue;
+                    if (!appRecords.ContainsKey(instance))
+                        await socket.SendToAsync(BuildQuery(AppType, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
+                    if (!appText.ContainsKey(instance))
+                        await socket.SendToAsync(BuildQuery(AppType, instance.Name, txt: true), SocketFlags.None, endpoint, token).ConfigureAwait(false);
+                }
                 var nextProbe = Task.Delay(TimeSpan.FromMilliseconds(probeDelayMs), queryLifetime.Token);
                 probeDelayMs = Math.Min(probeDelayMs * 2, 2500);
                 while (!nextProbe.IsCompleted)
@@ -500,7 +510,9 @@ public static class AndroidMdnsDiscovery
 
     private static SrapAdvertisement? ReadAppText(string name, ReadOnlySpan<byte> data)
     {
-        if (!name.StartsWith("sr-", StringComparison.Ordinal) || name.Length != 11 || !LowerHex(name[3..])) return null;
+        // Android NSD can append " (2)" when an earlier registration still has this name.
+        if (name.Length < 11 || !name.StartsWith("sr-", StringComparison.Ordinal) || !LowerHex(name[3..11])
+            || !AndroidWirelessConnection.MatchesPairingName(name, name[..11])) return null;
         var fields = new Dictionary<string, string>(StringComparer.Ordinal);
         while (!data.IsEmpty)
         {

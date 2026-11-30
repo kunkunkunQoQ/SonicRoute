@@ -44,10 +44,15 @@ internal static partial class Program
             using var existing = session.ExpectData(2, p => delivered.TrySetResult(p.Length));
             var view = session.ViewScreenAsync("Unopened fixture window", ct);
             var start = await Read("display.start");
+            var activating = session.ActivateOpenScreenAsync(ct);
+            Check(activating is { IsCompleted: false } && session.ScreenPresentation.Frames == 0,
+                "reopening waits for the existing viewer without advertising frames or issuing another display.start");
             await Reply(start, new() { ["streamId"] = 2, ["width"] = 16, ["height"] = 16, ["codec"] = "h264" });
             bool busy = false;
             try { await view; } catch (SrapException e) when (e.Code == "busy") { busy = true; }
+            try { await activating!; } catch (SrapException e) when (e.Code == "busy") { }
             await session.CloseScreenAsync(ct);
+            Check(session.ActivateOpenScreenAsync(ct) == null, "a retired App viewer cannot be activated");
             Check(busy, "a colliding screen ID cannot take an already registered stream");
             await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Data, 2, [7])), ct);
             await AssertControlConnection();
@@ -57,10 +62,24 @@ internal static partial class Program
             await Reply(second, new() { ["streamId"] = 4, ["width"] = 1, ["height"] = 16, ["codec"] = "h264" });
             try { await bad; } catch (SrapException e) when (e.Code == "invalid_argument") { }
             var stop = await Read("stream.stop");
+            var updated = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            void Changed() => updated.TrySetResult();
+            session.CapabilitiesChanged += Changed;
+            await SrapClient.WriteAsync(remote, "capabilities", new() { ["capabilityRevision"] = 2, ["entries"] = new JsonArray(
+                new JsonObject { ["id"] = "display.mirror", ["state"] = "available", ["scope"] = "one_projection",
+                    ["limits"] = new JsonObject { ["grant"] = "10", ["codec"] = "h264" } },
+                new JsonObject { ["id"] = "volume.device", ["state"] = "available" }) }, ct, session: parent);
+            await updated.Task.WaitAsync(ct);
+            session.CapabilitiesChanged -= Changed;
+            Check(session.ActivateOpenScreenAsync(ct) == null, "a new projection grant cannot activate a viewer owned by the previous grant");
+            var replacement = session.ViewScreenAsync("Replacement grant", ct);
             var closing = session.CloseScreenAsync(ct);
             await Reply(stop, new() { ["streamId"] = 6, ["stopped"] = true });
             bool refused = false;
             try { await closing; } catch (SrapException e) when (e.Code == "io_failure") { refused = true; }
+            bool replacementRefused = false;
+            try { await replacement; } catch (SrapException e) when (e.Code == "io_failure") { replacementRefused = true; }
+            Check(replacementRefused, "a new grant waits for the retiring viewer and does not restart after an uncertain stop");
             var fallback = await SrapClient.ReadAsync(remote, ct);
             Check(refused && SrapClient.Text(fallback, "type") == "cancel" && SrapClient.Body(fallback).GetProperty("streamId").GetUInt32() == 4,
                 "a different stream's stop receipt fails the close and cancels only the viewer's own ID");

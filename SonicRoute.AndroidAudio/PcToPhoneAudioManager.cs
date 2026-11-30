@@ -21,6 +21,7 @@ public sealed class PcToPhoneAudioManager(Func<AdbClient> adbFactory, Func<int, 
     private bool _disposed;
     public bool EnableLiveStreaming { get; set; } = true;
     internal Func<AndroidDevice, string, CancellationToken, Action<string, int, string>, Task<IPhonePcmConnection>>? OpenAppPlayback { get; set; }
+    internal Func<AndroidDevice, CancellationToken>? AttachmentToken { get; set; }
     public event Action? Changed;
     public event Action<int>? RouteChanged;
     private void NotifyRoute(int pid)
@@ -72,6 +73,8 @@ public sealed class PcToPhoneAudioManager(Func<AdbClient> adbFactory, Func<int, 
         if (processId <= 0) return (false, -1, "无效的应用进程 ID。");
         if (!AndroidOutputIdentity.TryParseDeviceId(targetDeviceId, out string phoneKey, out string sinkKey))
             return (false, -1, "无效的手机播放设备标识。");
+        if (device != null && AttachmentToken?.Invoke(device).IsCancellationRequested == true)
+            return (false, -1, "手机连接已改变，请刷新设备。");
         if (device?.IsApp == true && (OpenAppPlayback == null || device.State != "device"))
             return (false, -1, "手机 App 音频播放不可用。");
 
@@ -84,8 +87,9 @@ public sealed class PcToPhoneAudioManager(Func<AdbClient> adbFactory, Func<int, 
             if (_disposed) return (false, -1, "手机音频服务已停止。");
             if (_routes.TryGetValue(processId, out var existing) && !existing.IsStopped
                 && string.Equals(existing.PhoneKey, phoneKey, StringComparison.OrdinalIgnoreCase)
-                && (device?.IsApp != true && existing.Device?.IsApp != true || device != null && existing.Device != null
-                    && AndroidDeviceIdentity.SameAttachment(device, existing.Device)))
+                && (existing.Device == null && device?.IsApp != true || device != null && existing.Device != null
+                    && (AndroidDeviceIdentity.SameAttachment(device, existing.Device) ||
+                        device.ConnectionTarget == null && existing.Device.ConnectionTarget == null && AndroidDeviceIdentity.SameTransport(device, existing.Device))))
             {
                 existing.TargetDeviceId = targetDeviceId;
                 if (device != null) existing.Device = device;
@@ -263,12 +267,15 @@ public sealed class PcToPhoneAudioManager(Func<AdbClient> adbFactory, Func<int, 
                 route.RoutedKey = key; route.RoutedType = type; route.RoutedName = name;
                 RoutedDeviceObserved?.Invoke(route.ProcessId, key, type, name);
             }
+            using var connection = CancellationTokenSource.CreateLinkedTokenSource(token, AttachmentToken?.Invoke(device) ?? CancellationToken.None);
+            var attached = connection.Token;
+            attached.ThrowIfCancellationRequested();
             await using IPhonePcmConnection output = device.IsApp
-                ? await (OpenAppPlayback ?? throw new SrapException("unsupported"))(device, route.SinkKey, token, Routed).ConfigureAwait(false)
-                : await AndroidAudioOutputConnection.OpenAsync(adbFactory(), device, route.SinkKey, token,
+                ? await (OpenAppPlayback ?? throw new SrapException("unsupported"))(device, route.SinkKey, attached, Routed).ConfigureAwait(false)
+                : await AndroidAudioOutputConnection.OpenAsync(adbFactory(), device, route.SinkKey, attached,
                     (phone, sinks) => OutputsObserved?.Invoke(phone, sinks), Routed).ConfigureAwait(false);
             route.Device = device = output.Device;
-            using var capture = CancellationTokenSource.CreateLinkedTokenSource(token);
+            using var capture = CancellationTokenSource.CreateLinkedTokenSource(attached);
             void Failed(Exception _) { try { capture.Cancel(); } catch (ObjectDisposedException) { } }
             output.Failed += Failed;
             try

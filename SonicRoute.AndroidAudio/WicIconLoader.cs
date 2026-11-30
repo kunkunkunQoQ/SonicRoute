@@ -88,7 +88,8 @@ public static class WicIconLoader
                 return false;
             using var frame = new ComPtr(framePtr);
 
-            if (ComVtbl.Get<GetSizeFn>(frame.Handle, 3)(frame.Handle, out uint srcW, out uint srcH) < 0 || srcW == 0 || srcH == 0)
+            if (ComVtbl.Get<GetSizeFn>(frame.Handle, 3)(frame.Handle, out uint srcW, out uint srcH) < 0
+                || srcW == 0 || srcH == 0 || srcW > 4096 || srcH > 4096)
                 return false;
 
             nint sourceForFormat = frame.Handle;

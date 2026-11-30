@@ -13,29 +13,48 @@ internal sealed partial class SrapSession
 
     internal async Task ViewScreenAsync(string title, CancellationToken cancel, AndroidDevice? device = null)
     {
-        cancel.ThrowIfCancellationRequested();
-        SrapScreenViewer viewer;
-        bool created;
-        lock (screenLock)
+        while (true)
         {
-            var grant = ScreenGrant ?? throw new SrapException("permission_required");
-            created = screen == null;
-            if (created)
+            cancel.ThrowIfCancellationRequested();
+            Token.ThrowIfCancellationRequested();
+            SrapScreenViewer viewer;
+            bool created, retiring;
+            lock (screenLock)
             {
-                string deviceKey = device == null ? "app:" + PeerFingerprint : AndroidDeviceIdentity.Key(device);
-                screen = new SrapScreenViewer(this, title, grant, deviceKey);
-                screen.Start(finished => { lock (screenLock) { if (ReferenceEquals(screen, finished)) screen = null; } });
+                var grant = ScreenGrant ?? throw new SrapException("permission_required");
+                created = screen == null;
+                if (created)
+                {
+                    string deviceKey = device == null ? "app:" + PeerFingerprint : AndroidDeviceIdentity.Key(device);
+                    screen = new SrapScreenViewer(this, title, grant, deviceKey);
+                    screen.Start(finished => { lock (screenLock) { if (ReferenceEquals(screen, finished)) screen = null; } });
+                }
+                viewer = screen!;
+                retiring = !created && !viewer.HasGrant(grant);
             }
-            viewer = screen!;
+            if (retiring)
+            {
+                viewer.Cancel();
+                if (await viewer.Closed.WaitAsync(cancel).ConfigureAwait(false) is { } error) throw error;
+                continue;
+            }
+            if (!created) await viewer.ActivateWhenReadyAsync(cancel).ConfigureAwait(false);
+            else
+                try { await viewer.Ready.WaitAsync(cancel).ConfigureAwait(false); }
+                catch (OperationCanceledException) { viewer.Cancel(); throw; }
+            return;
         }
-        if (!created) viewer.Activate();
-        try { await viewer.Ready.WaitAsync(cancel).ConfigureAwait(false); }
-        catch (OperationCanceledException) when (created) { viewer.Cancel(); throw; }
     }
 
     internal (long Frames, int Width, int Height) ScreenPresentation
     {
-        get { lock (screenLock) return screen?.Presentation ?? default; }
+        get { lock (screenLock) return screen?.HasGrant(ScreenGrant) == true ? screen.Presentation : default; }
+    }
+    internal Task? ActivateOpenScreenAsync(CancellationToken cancel)
+    {
+        SrapScreenViewer? viewer;
+        lock (screenLock) viewer = screen?.HasGrant(ScreenGrant) == true ? screen : null;
+        return viewer?.ActivateWhenReadyAsync(cancel);
     }
     internal async Task CloseScreenAsync(CancellationToken cancel)
     {
@@ -60,9 +79,17 @@ internal sealed class SrapScreenViewer(SrapSession session, string title, string
     private static extern bool IsWindowVisible(nint hwnd);
     internal Task Ready => firstFrame.Task;
     internal Task<Exception?> Closed => closed.Task;
+    internal bool HasGrant(string? current) => current == grant && !stop.IsCancellationRequested;
     internal (long Frames, int Width, int Height) Presentation =>
         (Interlocked.Read(ref presented), window?.ContentWidth ?? 0, window?.ContentHeight ?? 0);
     internal void Activate() { if (Ready.IsCompletedSuccessfully) Volatile.Read(ref window)?.Activate(); }
+    internal async Task ActivateWhenReadyAsync(CancellationToken cancel)
+    {
+        await Ready.WaitAsync(cancel).ConfigureAwait(false);
+        cancel.ThrowIfCancellationRequested();
+        if (!HasGrant(session.ScreenGrant)) throw new SrapException("permission_lost");
+        Activate();
+    }
     internal void Cancel() { try { stop.Cancel(); } catch (ObjectDisposedException) { } }
     internal void Start(Action<SrapScreenViewer> finished) => _ = Task.Run(() => RunAsync(finished));
 
