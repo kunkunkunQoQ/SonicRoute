@@ -118,7 +118,7 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
       staticBadge('', text.support, '946CE6', shared.author.afdian, 'afdian')
     ].join(' '), '',
     '**' + text.tagline + '**', '', text.intro, '',
-    '📥 ' + [link(text.download, releaseUrl), link(text.editionChoice, '#downloads'), link(text.quickStartTitle, '#quick-start'), link(text.guideTitle, wiki(pages.guide))].join(' · '), '',
+    '📥 ' + [link(text.download, releaseUrl), link(text.editionChoice, '#downloads'), link(text.quickStartTitle, '#quick-start'), link(text.guideTitle, wiki(pages.guide)), link(text.sponsorTitle, shared.author.afdian)].join(' · '), '',
     shared.minimumWindows + ' · x64 / ARM64' + experimentalSuffix + ' · ' + text.languages + ' · ' + link(text.license, 'LICENSE'), '',
     '<a name="interface-preview"></a>', '',
     '<table width="100%">',

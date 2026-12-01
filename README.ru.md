@@ -10,7 +10,7 @@
 
 SonicRoute управляет звуком приложений из области уведомлений Windows. Например, можно слушать музыку через колонки, а игра и голосовой чат будут звучать в гарнитуре.
 
-📥 [Страница выпусков на GitHub](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Сравнить редакции](#downloads) · [Первые шаги](#quick-start) · [Руководство пользователя (на китайском)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97)
+📥 [Страница выпусков на GitHub](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Сравнить редакции](#downloads) · [Первые шаги](#quick-start) · [Руководство пользователя (на китайском)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Поддержать SonicRoute](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64 (экспериментальная сборка) · Девять языков интерфейса · [GPL-3.0](LICENSE)
 
