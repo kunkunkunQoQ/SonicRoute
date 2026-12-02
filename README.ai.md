@@ -1,9 +1,9 @@
 <!-- Generated via docs/readme/generate.cjs. Release metadata: docs/readme/shared.json. Source version: build/Version.props. Body: renderAI(). Run node docs/readme/generate.cjs to update. -->
-# 🎧 SonicRoute 2.00 (AI / LLM Machine Specification)
+# 🎧 SonicRoute 2.01 (AI / LLM Machine Specification)
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | **🤖 AI**
 
-This guide covers the SonicRoute 2.00 desktop source on master. The Windows v2.00 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. Full adds Android connections and AirPlay to Windows audio routing. [Version notes](docs/release-v2.00.md) · [Windows v2.00 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.00)
+This guide covers the SonicRoute 2.01 desktop source on master. The Windows v2.00 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. Full adds Android connections and AirPlay to Windows audio routing. [Version notes](docs/release-v2.01.md) · [Windows v2.00 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.00)
 
 ## 1. Schema, Licensing & Version Scope
 
@@ -13,7 +13,7 @@ SCHEMA_SPEC:
   platform: "Windows 10 2004+ (Build 19041+) | Windows 11 (x64 / win-arm64)"
   process_loopback_min_os: "Windows build 20348 or later for VAD\\Process_Loopback"
   android_min_os_capture: "The ADB capture helper requires Android 11 (API 30+). The companion app supports Android 10 (API 29+) and uses Android projection consent and the source app capture policy."
-  version: "v2.00 (2.00.0.0)"
+  version: "v2.01 (2.01.0.0)"
   source_version: "v2.01 (2.01.0.0)"
   published_desktop_release: "v2.00"
   published_desktop_date: "2026-11-28"
@@ -37,6 +37,10 @@ SCHEMA_SPEC:
 
 ```yaml
 FEATURE_STATUS_MATRIX:
+  SONICROUTE_v201:
+    - "Shared WASAPI render pipeline (SharedAudioBuffers, StereoResampler, AudioTiming, CapturedPcm) negotiates IAudioClient3 shared periods with standard stream fallback, QPC + IAudioClock drift correction, and independent per-output error recovery across desktop capture mirrors, Android WASAPI output, and AirPlay."
+    - "Full unifies ADB + optional SonicRoute Android app channel management (AutomaticChannels / AdbOnly / AppOnly), adds a live DeviceCapabilities menu, cooperative app audio sharing via the bound phone app when ADB capture is restricted, ADB media volume control, and separate ADB unlink / app unpair flows."
+    - "Android helper (sonicroute-catalog.jar) adds display, audio (policy_capture / system_submix / system_submix_mono), and wired/USB sink fallbacks; desktop video adds 12s header timeout, H.264/HEVC reconfiguration reset, native touch mapping, focus-loss key release, duplicate mirror/loopback prevention, icon cache retention across failover, and opt-in bounded AndroidCompatibilityLog export (48 events)."
   SONICROUTE_v200:
     - "Native AOT (.NET 10 PublishAot=true, reflection JSON disabled) single-EXE desktop host for Full & Lite; removes WPF, WinForms, XAML, NAudio, and System.Management from Full/Lite."
     - "Custom Win32 LayeredWindow + Direct2D/DirectWrite UI matching v1.36 theme/metrics, per-monitor DPI, and event-driven device notifications."
@@ -95,10 +99,10 @@ Current Android development takes place in the companion repository. The desktop
 
 ```yaml
 RELEASE_EDITIONS:
-  - { edition: Full, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.00-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, defines: [SONICROUTE_PHONE], nuget: [Concentus 2.2.2, QRCoder 1.7.0, CsWinRT 2.3.1(build)], features: "PC Audio + Android Audio/Files/Clipboard/VirtualDisplay + AirPlay" }
-  - { edition: Full, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.00-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, defines: [SONICROUTE_PHONE], features: "PC Audio + Android + AirPlay" }
-  - { edition: Lite, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.00-Lite-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, features: "PC Audio only (no AndroidAudio/QRCoder)" }
-  - { edition: Lite, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.00-Lite-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, features: "PC Audio only" }
+  - { edition: Full, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.01-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, defines: [SONICROUTE_PHONE], nuget: [Concentus 2.2.2, QRCoder 1.7.0, CsWinRT 2.3.1(build)], features: "PC Audio + Android Audio/Files/Clipboard/VirtualDisplay + AirPlay" }
+  - { edition: Full, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.01-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, defines: [SONICROUTE_PHONE], features: "PC Audio + Android + AirPlay" }
+  - { edition: Lite, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.01-Lite-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, features: "PC Audio only (no AndroidAudio/QRCoder)" }
+  - { edition: Lite, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.01-Lite-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, features: "PC Audio only" }
 RELEASE_METADATA: ["SonicRoute-update.json", "SHA256SUMS.txt"]
 MICROSOFT_STORE:
   - { edition: Store, runtime: net10_native_aot, architecture: x64, manifest: "packaging/Store/AppxManifest.xml", package_id: "8B44F47E.SonicRoute", deployment: MSIX_FULL_NATIVE_EXE, features: "Full + StartupTask + AUMID + AirPlay Inbound Firewall Rules", updates: MICROSOFT_STORE }
@@ -162,13 +166,14 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
   MULTI_OUTPUT_AND_CAPTURE_FORWARDING:
     intent: "Simultaneous multi-device playback, process loopback capture, independent per-forward gain, PC-to-phone isolation"
     keywords: ["mirror", "split", "simultaneous", "loopback", "gain", "forward", "多设备", "同时播放", "转发", "环回"]
-    source: ["SonicRoute/AppPlaybackOutputs.cs", "SonicRoute/AppPlaybackRestore.cs", "SonicRoute/LocalAppOutputMirrors.cs", "Native/Product/Routing/LocalAppOutputMirrors.Native.cs", "Native/Product/Routing/DesktopMirrorPlayer.cs", "Native/Product/Routing/CaptureForwardGainPreferences.cs", "Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs", "SonicRoute.Core/Models/MirrorGainState.cs", "Native/Audio/Streams.cs", "shared/WindowsAudio/PcProcessLoopbackCapture.cs", "Native/Product/Routing/PhoneMirrorIsolation.cs"]
-    symbols: ["AppPlaybackOutputs.SetAsync", "AppPlaybackRestore", "LocalAppOutputMirrors", "ProcessCapture", "LoopbackCompletion", "DesktopMirrorPlayer", "PhoneMirrorIsolation"]
+    source: ["SonicRoute/AppPlaybackOutputs.cs", "SonicRoute/AppPlaybackRestore.cs", "SonicRoute/LocalAppOutputMirrors.cs", "Native/Product/Routing/LocalAppOutputMirrors.Native.cs", "Native/Product/Routing/DesktopMirrorPlayer.cs", "Native/Product/Routing/CaptureForwardGainPreferences.cs", "Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs", "SonicRoute.Core/Models/MirrorGainState.cs", "Native/Audio/SharedAudioBuffers.cs", "Native/Audio/StereoResampler.cs", "Native/Audio/AudioTiming.cs", "Native/Audio/CapturedPcm.cs", "Native/Audio/Streams.cs", "shared/WindowsAudio/PcProcessLoopbackCapture.cs", "Native/Product/Routing/PhoneMirrorIsolation.cs"]
+    symbols: ["AppPlaybackOutputs.SetAsync", "AppPlaybackRestore", "LocalAppOutputMirrors", "ProcessCapture", "LoopbackCompletion", "DesktopMirrorPlayer", "SharedAudioBuffers", "StereoResampler", "AudioTiming", "PhoneMirrorIsolation"]
     limits_and_permissions:
       - "Requires Windows 10 Build 20348+ for VAD\\Process_Loopback capture; cannot capture SonicRoute itself."
       - "Cross-instance process lock Local\\SonicRoute.AudioMirror.{pid} prevents Full & Lite side-by-side from double-capturing the same PID."
     facts:
-      - "One event-driven ProcessCapture per PID feeds multiple DesktopMirrorPlayer (WASAPI render) or AndroidPhonePcmPlayer sinks."
+      - "One event-driven ProcessCapture per PID feeds pooled CapturedPcm chunks into bounded queues for DesktopMirrorPlayer (MMCSS WASAPI render) or AndroidPhonePcmPlayer sinks."
+      - "SharedAudioBuffers negotiates IAudioClient3 shared periods with fallback to conventional shared streams; DesktopMirrorPlayer writes directly on matching formats or uses StereoResampler + AudioTiming (QPC + IAudioClock + queue watermarks) and recovers failing outputs independently."
       - "Right-click an active forwarded output’s volume slider on the Apps canvas to set its ceiling (1%–300%, default 100%). Its slider and mute affect only that copy. DesktopMirrorPlayer applies Q15 PCM gain with saturation and passes unmuted audio at 100% through unchanged."
       - "CaptureForwardGains in config.json restores gain, mute and ceiling for a stable app and output pair. During a slider drag, changes apply live. Releasing the slider saves the final value. Sources without a stable identity keep session-local settings."
       - "AppPlaybackRestore persists multi-output selections in SavedPlaybackStore and restores them via PlaybackSessionWatch (IAudioSessionNotification) when apps restart or devices return."
@@ -177,8 +182,8 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
   ANDROID_CONNECTION_AND_DISCOVERY:
     intent: "Pure C# ADB transport, USB/Wi-Fi pairing, DNS-SD background discovery, device profiles (Full only)"
     keywords: ["android", "adb", "winusb", "qr", "spake2", "tls", "mdns", "reconnect", "安卓", "连接", "配对", "无线调试"]
-    source: ["SonicRoute.AndroidAudio/AdbClient.cs", "SonicRoute.AndroidAudio/DirectAdbTransport.cs", "SonicRoute.AndroidAudio/WinUsbAdbTransport.cs", "SonicRoute.AndroidAudio/AdbSocketClient.cs", "SonicRoute.AndroidAudio/Spake25519.cs", "SonicRoute.AndroidAudio/SspiPairingTls.cs", "SonicRoute.AndroidAudio/AndroidMdnsDiscovery.cs", "SonicRoute.AndroidAudio/AndroidConnectionManager.cs", "SonicRoute.AndroidAudio/AndroidPhoneStore.cs", "Native/Product/Views/PhonePreview.cs", "Native/Product/Views/PhoneDevicePageView.cs"]
-    symbols: ["DirectAdbTransport", "ArbitratedAdbTransport", "WinUsbAdbLink", "Spake25519", "SspiPairingTls", "AndroidMdnsDiscovery", "AndroidConnectionManager", "AndroidPhoneStore"]
+    source: ["SonicRoute.AndroidAudio/AdbClient.cs", "SonicRoute.AndroidAudio/DirectAdbTransport.cs", "SonicRoute.AndroidAudio/WinUsbAdbTransport.cs", "SonicRoute.AndroidAudio/AdbSocketClient.cs", "SonicRoute.AndroidAudio/Spake25519.cs", "SonicRoute.AndroidAudio/SspiPairingTls.cs", "SonicRoute.AndroidAudio/AndroidMdnsDiscovery.cs", "SonicRoute.AndroidAudio/AndroidConnectionManager.cs", "SonicRoute.AndroidAudio/AndroidPhoneStore.cs", "SonicRoute.AndroidAudio/AndroidCompatibilityLog.cs", "Native/Product/Views/PhonePreview.cs", "Native/Product/Views/PhoneDevicePageView.cs", "Native/Product/Views/PhoneDevicePageView.Capabilities.cs"]
+    symbols: ["DirectAdbTransport", "ArbitratedAdbTransport", "WinUsbAdbLink", "Spake25519", "SspiPairingTls", "AndroidMdnsDiscovery", "AndroidConnectionManager", "AndroidPhoneStore", "AndroidCompatibilityLog"]
     limits_and_permissions:
       - "Requires USB debugging or Android 11+ Wireless debugging; WinUSB interface claimed exclusively if another ADB daemon holds the USB interface (reports UsbInterfaceInUse)."
       - "Up to 32 saved phone profiles stored in android-phone.json (migrated from legacy android-phones.json if present)."
@@ -191,9 +196,9 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
   ANDROID_APP_SRAP:
     intent: "Optional LAN companion connection for Native Full, plus standalone per-app playback routing on Android"
     standalone: "Optional for PC connections (ADB requires no companion APK). Runs standalone on Android 10+ to switch per-app playback outputs or play to a second device simultaneously (third-party app routing requires Shizuku or direct Root)."
-    source: ["docs/sonicroute-windows-android.md", "Native/Product/Views/PhoneDevicePageView.App.cs", "Native/Product/Views/PhonePreview.SharingRequests.cs", "SonicRoute.AndroidAudio/SrapClient.Nearby.cs", "SonicRoute.AndroidAudio/SrapOperationAdapter.cs", "SonicRoute.AndroidAudio/SrapPcListening.cs", "SonicRoute.AndroidAudio/SrapPcmCapture.cs", "SonicRoute.AndroidAudio/SrapPcmOutput.cs", "SonicRoute.AndroidAudio/SrapScreenViewer.cs", "SonicRoute.AndroidAudio/SrapSession.Alias.cs"]
+    source: ["docs/sonicroute-windows-android.md", "Native/Product/Views/PhoneDevicePageView.App.cs", "Native/Product/Views/PhoneDevicePageView.Capabilities.cs", "Native/Product/Views/PhonePreview.AppMetadata.cs", "Native/Product/Views/PhonePreview.SharingRequests.cs", "Native/Product/Views/PhoneAppIconCache.cs", "SonicRoute.AndroidAudio/SrapClient.Nearby.cs", "SonicRoute.AndroidAudio/SrapOperationAdapter.cs", "SonicRoute.AndroidAudio/SrapPcListening.cs", "SonicRoute.AndroidAudio/SrapPcmCapture.cs", "SonicRoute.AndroidAudio/SrapPcmOutput.cs", "SonicRoute.AndroidAudio/SrapScreenViewer.cs", "SonicRoute.AndroidAudio/SrapSession.Alias.cs"]
     pairing: "Open pairing on the phone Computer tab, select the nearby phone in Windows Devices, then compare and confirm the eight digits on both devices. Discovery uses _sonicroute._tcp. Mutual TLS authenticates saved identities after a network change. Revoking trust ends automatic reconnect."
-    operations: "From the device row or the phone notification, listen to PC audio, play phone audio on the PC, or share the phone screen. Android requests projection consent and requires an explicit audio source when its scope is unknown. Screen sharing opens a view-only window. An active ADB connection provides independent virtual display and input."
+    operations: "From the device row or the phone notification, listen to PC audio, play phone audio on the PC, or share the phone screen. Android requests projection consent and requires an explicit audio source when its scope is unknown. Screen sharing opens a view-only window. An active ADB connection provides independent virtual display and input; cooperative audio sharing lets the bound app share playback audio when ADB capture is restricted."
     adb_profile_linking: "With both connections active, the user confirms a signed identity challenge tied to the selected ADB attachment. Merging preserves the original ADB profile ID and lets the user choose which settings to keep and which transport to prefer."
     device_evidence_2026_11_28: "Windows x64 and Xiaomi 13 (Android 16) completed nearby pairing, ADB/app profile linking and a real Wi-Fi leave/return. System media volume changed from 38 to 37 and back to 38 out of 150. The phone confirmed pause and resume of a test WAV. Windows decoded and presented the consented phone projection."
     audio_evidence_2026_11_28: "A selected phone player sent 48 packets containing 2,874 nonzero samples to Windows. In the other direction a dedicated Windows player produced 21,120 nonzero bytes and the phone confirmed 11 packets. These tests identify the source on each end."
@@ -208,7 +213,7 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
   ANDROID_BIDIRECTIONAL_AUDIO:
     intent: "Phone app/device audio capture to PC, PC audio to phone, SmartVolume, companion media control (Full only)"
     keywords: ["phone audio", "opus", "pcm", "smartvolume", "latency", "companion", "media", "手机声音", "手机音频", "智能音量"]
-    source: ["SonicRoute.AndroidAudio/AndroidAudioManager.cs", "SonicRoute.AndroidAudio/AndroidAudioSession.cs", "SonicRoute.AndroidAudio/PcToPhoneAudioManager.cs", "SonicRoute.AndroidAudio/ScrcpyOpusReceiver.cs", "SonicRoute.AndroidAudio/ScrcpyRawPcmReceiver.cs", "SonicRoute.AndroidAudio/AndroidPcmSource.cs", "SonicRoute.AndroidAudio/AudioLatencyProfile.cs", "SonicRoute.AndroidAudio/AndroidMediaSessionClient.cs", "Native/Product/Audio/ExternalAudioBridge.cs", "Native/Product/Views/PhoneAudioWindowView.cs", "Native/Product/Views/CrossDeviceDragHost.cs", "android-helper/src/org/sonicroute/android/audio/PlaybackAudioCapture.java", "android-helper/AudioOutputBridge.java"]
+    source: ["SonicRoute.AndroidAudio/AndroidAudioManager.cs", "SonicRoute.AndroidAudio/AndroidAudioSession.cs", "SonicRoute.AndroidAudio/AdbMediaVolume.cs", "SonicRoute.AndroidAudio/PcToPhoneAudioManager.cs", "SonicRoute.AndroidAudio/ScrcpyOpusReceiver.cs", "SonicRoute.AndroidAudio/ScrcpyRawPcmReceiver.cs", "SonicRoute.AndroidAudio/AndroidPcmSource.cs", "SonicRoute.AndroidAudio/AudioLatencyProfile.cs", "SonicRoute.AndroidAudio/AndroidMediaSessionClient.cs", "Native/Product/Audio/ExternalAudioBridge.cs", "Native/Product/Views/PhoneAudioWindowView.cs", "Native/Product/Views/CrossDeviceDragHost.cs", "android-helper/src/org/sonicroute/android/audio/PlaybackAudioCapture.java", "android-helper/AudioOutputBridge.java"]
     symbols: ["AndroidAudioManager", "AndroidAudioSession", "PcToPhoneAudioManager", "AndroidPcmSource", "AudioLatencyProfile", "ExternalAudioBridge", "PhoneAudioWindowView", "CrossDeviceDragHost"]
     limits_and_permissions:
       - "The ADB capture helper requires Android 11 (API 30+). The companion uses system projection consent. Protected content and app capture policies can prevent playback capture."
@@ -227,7 +232,7 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
       - "H.265 (HEVC) requires both Android device HEVC encoder and Windows Media Foundation HEVC decoder (MediaFoundationH264Decoder.SupportsHevc); falls back to H.264 on unsupported devices or encoder startup failure."
       - "Gamepad input is strictly focus-gated to the foreground virtual display HWND (no RIDEV_INPUTSINK); supports up to 4 XInput/RawInput HID slots."
     facts:
-      - "Dedicated Win32 NativeVideoWindow per session runs on its own GetMessageW thread (zero idle CPU), renders D3D11 DXGI_FORMAT_NV12 slices via IMFDXGIDeviceManager (or software NV12 fallback), and supports 8px-aligned flex resize (100ms coalesce) or aspect-locked display0 mirror."
+      - "Dedicated Win32 NativeVideoWindow per session runs on its own GetMessageW thread (zero idle CPU), renders D3D11 DXGI_FORMAT_NV12 slices via IMFDXGIDeviceManager (or software NV12 fallback), resets H.264/HEVC decoders across encoder reconfigurations, releases pressed keys on focus loss, and supports 8px-aligned flex resize (100ms coalesce) or aspect-locked display0 mirror."
       - "MediaFoundationH264Decoder pools up to 4 input samples (<=2 MiB total) and requests sync frames on stream/corrupt recovery; AdaptiveBitrateController applies separate USB and Wi-Fi policies."
 
   CLIPBOARD_AND_FILE_TRANSFER:
@@ -307,13 +312,14 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
       - "Trusted local EXE spawns worker mode to backup, swap, restart, and roll back on failure; fails cleanly on protected paths without silent elevation; user data is never touched."
 
   VERSION_ARCHIVE_AND_CHANGELOG:
-    intent: "Version history from v1.24 through v2.00"
-    keywords: ["changelog", "history", "version", "v2.00", "v1.36", "v1.32", "v1.24", "更新日志", "版本历史"]
+    intent: "Version history from v1.24 through v2.01"
+    keywords: ["changelog", "history", "version", "v2.01", "v1.36", "v1.32", "v1.24", "更新日志", "版本历史"]
     wiki: "09-版本历史.md"
-    source: ["docs/release-v2.00.md", "docs/release-v1.36.md"]
-    symbols: ["v2.00"]
+    source: ["docs/release-v2.01.md", "docs/release-v1.36.md"]
+    symbols: ["v2.01"]
     facts:
-      - "v2.00 — 全新开始 (A New Beginning). .NET 10 Native AOT + Win32/Direct2D/DirectWrite UI, redesigned Apps routing canvas with volume, mute and ceiling saved per app/output pair, adaptive UiDockRail, unified Devices tab, Windows DNS-SD Android background browse, --control isolated IPC."
+      - "v2.01 — Shared WASAPI IAudioClient3 period negotiation, StereoResampler & AudioTiming clock drift recovery, unified Android ADB/App channel mode & DeviceCapabilities menu, cooperative app audio sharing, helper display/audio/wired fallbacks, H.264/HEVC reset, focus-loss key release, failover icon retention, and bounded AndroidCompatibilityLog export."
+      - "v2.00 — 全新开始 (A New Beginning, published 2026-11-28). .NET 10 Native AOT + Win32/Direct2D/DirectWrite UI, redesigned Apps routing canvas with volume, mute and ceiling saved per app/output pair, adaptive UiDockRail, unified Devices tab, Windows DNS-SD Android background browse, --control isolated IPC."
       - "v2.00 Full and the Android 1.0 companion support nearby pairing, two-way audio, screen viewing and a shared ADB/app device profile. See ANDROID_APP_SRAP for the device evidence and transport-specific tools."
       - "v1.36 (published 2026-11-24): Shared Apps/QuickPanel multi-output selections (Ctrl/Shift/Ctrl+Shift), persistent sidebar collapse, AudioDeviceNotificationHub, AirPlay multi-output, Android 11+ Opus/PCM + 3 latency modes, AdaptiveBitrateController, Store AUMID & AirPlay firewall rules."
       - "v1.34-v1.35: Multi-PC playback selection & restart restore, shared WH_MOUSE_LL hook, optimistic QuickPanel/external switching, 45ms/500ms OSD thresholds, Android file browser/transfer, clipboard cancellation on phone disable."

@@ -6,7 +6,7 @@
   "storeLite": "https://apps.microsoft.com/detail/9N37LQ8SMLF6",
   "runtime": "https://dotnet.microsoft.com/download/dotnet/10.0",
   "minimumWindows": "Windows 10 2004+ / Windows 11",
-  "documentationVersion": "v2.00",
+  "documentationVersion": "v2.01",
   "release": "v2.00",
   "releaseDate": "2026-11-28",
   "releaseNotes": "docs/release-v2.00.md",
@@ -71,7 +71,7 @@
       "automationMascot": "mascot-automation-ru.png"
     }
   ],
-  "nextRelease": "v2.00",
+  "nextRelease": "v2.01",
   "arm64LastRelease": "v2.00",
   "triggerCount": 6,
   "actionCount": 39,
