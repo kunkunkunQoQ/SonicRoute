@@ -11,6 +11,7 @@ internal struct PcmFormat
     internal uint Rate, AverageBytes;
     internal ushort Alignment, Bits, Extra;
     internal static PcmFormat Stereo48() => new() {Tag=1,Channels=2,Rate=48_000,AverageBytes=192_000,Alignment=4,Bits=16};
+    internal static PcmFormat Stereo48Float() => new() {Tag=3,Channels=2,Rate=48_000,AverageBytes=384_000,Alignment=8,Bits=32};
 }
 
 internal abstract unsafe class AudioStream : IDisposable
@@ -22,10 +23,6 @@ internal abstract unsafe class AudioStream : IDisposable
     private bool _disposed;
     protected AudioStream() { }
     protected AudioStream(Com client) => Client = client;
-    protected int Initialize(uint flags, Guid session, long duration, bool useEvent)
-    {
-        return SharedAudioBuffers.Initialize(Client, PcmFormat.Stereo48(), flags, duration, session, useEvent ? BufferEvent : null);
-    }
     internal void Start()
     {
         Com.Check(Client.Call(10),"IAudioClient.Start");
@@ -187,8 +184,9 @@ internal sealed unsafe partial class LoopbackCompletion : ICompletion, IAgile
         _ready.Task.WaitAsync(timeout,token).GetAwaiter().GetResult();
         lock (_gate)
         {
-            Com.Check(_hr,"GetActivateResult");
-            return new(Interlocked.Exchange(ref _result,0));
+            Com.Check(_hr, "GetActivateResult");
+            if (_result == 0) Com.Check(unchecked((int)0x80004002), "Process loopback IAudioClient");
+            return new(Interlocked.Exchange(ref _result, 0));
         }
     }
     internal void Abandon()
@@ -211,12 +209,14 @@ internal sealed unsafe class ProcessCapture : AudioStream
     private readonly WaitHandle[] _waits;
     private readonly CapturedPcmPool _packets = new();
     private readonly int _pollMilliseconds;
+    private readonly bool _floatSamples, _excludeProcessTree;
+    private bool _verified;
     private AudioClockEstimate _clock;
     private static long _nextGeneration;
     private long _generation = Interlocked.Increment(ref _nextGeneration), _sequence, _lastArrival;
     private long _timestampOffset = -1;
     private ulong _lastQpc;
-    internal bool EventDriven { get; }
+    internal bool EventDriven { get; private set; }
     internal long Discontinuities { get; private set; }
     internal static void Run(uint pid, Guid session, CancellationToken token, Action<CapturedPcm> packet,
         Action<ProcessCapture>? started, bool excludeProcessTree = false)
@@ -247,6 +247,10 @@ internal sealed unsafe class ProcessCapture : AudioStream
                 using var priority = AudioThreadPriority.Enter();
                 while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
             }
+            catch (COMException error) when (!previouslyStarted && ProcessLoopbackSupport.IsUnsupported(error.HResult))
+            {
+                throw ProcessLoopbackSupport.ReportUnavailable(error, excludeProcessTree);
+            }
             catch (Exception error) when (previouslyStarted &&
                 (error is TimeoutException || error is COMException com && WasapiRecovery.CanReopen(com)))
             {
@@ -258,6 +262,7 @@ internal sealed unsafe class ProcessCapture : AudioStream
     }
     internal static Com Begin(uint processId,ICompletion handler,bool excludeProcessTree = false)
     {
+        ProcessLoopbackSupport.EnsureAvailable(excludeProcessTree);
         nint callback = (nint)ComInterfaceMarshaller<ICompletion>.ConvertToUnmanaged(handler);
         nint op = 0;
         try
@@ -272,6 +277,10 @@ internal sealed unsafe class ProcessCapture : AudioStream
             op = 0;
             return owner;
         }
+        catch (Exception error) when (ProcessLoopbackSupport.IsUnsupported(error))
+        {
+            throw ProcessLoopbackSupport.ReportUnavailable(error, excludeProcessTree);
+        }
         finally { Com.Release(op); Com.Release(callback); }
     }
     internal static Com Activate(uint processId,CancellationToken token,bool excludeProcessTree = false)
@@ -280,35 +289,56 @@ internal sealed unsafe class ProcessCapture : AudioStream
         var handler = new LoopbackCompletion();
         using var operation = Begin(processId,handler,excludeProcessTree);
         try { return handler.Take(TimeSpan.FromSeconds(5),token); }
+        catch (Exception error) when (ProcessLoopbackSupport.IsUnsupported(error))
+        {
+            throw ProcessLoopbackSupport.ReportUnavailable(error, excludeProcessTree);
+        }
         finally { handler.Abandon(); }
     }
     internal ProcessCapture(uint pid,Guid session,CancellationToken token,bool preferEvents = true,
         bool excludeProcessTree = false, WaitHandle? resume = null) : base(Activate(pid,token,excludeProcessTree))
     {
         _token = token;
+        _excludeProcessTree = excludeProcessTree;
         try
         {
             _waits = resume == null ? [token.WaitHandle, BufferEvent] : [token.WaitHandle, resume, BufferEvent];
-            const uint loopback = 0x00020000;
-            if (preferEvents)
+            var pcm = PcmFormat.Stereo48();
+            int hr = TryInitialize(pcm, preferEvents ? 0 : 200_000, preferEvents, reopen: false);
+            if (hr < 0 && preferEvents) hr = TryInitialize(pcm, 200_000, events: true, reopen: true);
+            if (hr < 0 && preferEvents && ProcessLoopbackSupport.IsFormatRejection(hr))
             {
-                EventDriven = Initialize(loopback,session,0,true) >= 0;
-                if (!EventDriven)
-                {
-                    Client.Dispose();
-                    Client = Activate(pid,token,excludeProcessTree);
-                    EventDriven = Initialize(loopback,session,200_000,true) >= 0;
-                }
+                int floatResult = TryInitialize(PcmFormat.Stereo48Float(), 200_000, events: true, reopen: true);
+                if (floatResult >= 0) { hr = floatResult; _floatSamples = true; }
             }
+            if (hr < 0 && preferEvents) hr = TryInitialize(pcm, 200_000, events: false, reopen: true);
+            if (hr < 0 && ProcessLoopbackSupport.IsFormatRejection(hr))
+            {
+                hr = TryInitialize(PcmFormat.Stereo48Float(), 200_000, events: false, reopen: true);
+                _floatSamples = hr >= 0;
+            }
+            Com.Check(hr, "IAudioClient.Initialize process loopback");
             if (!EventDriven)
-            {
-                if (preferEvents) { Client.Dispose(); Client = Activate(pid,token,excludeProcessTree); }
-                Com.Check(Initialize(loopback,session,200_000,false),"initialize non-event capture");
-            }
-            _pollMilliseconds = Math.Clamp((int)Math.Round(SharedAudioBuffers.DefaultPeriod(Client) / 10_000d), 3, 10);
-            Service = Client.Service(14,new("C8ADBD64-E71E-48a0-A4DE-185C395CD317"));
+                _pollMilliseconds = Math.Clamp((int)Math.Round(SharedAudioBuffers.DefaultPeriod(Client) / 10_000d), 3, 10);
+            Service = Client.Service(14, new("C8ADBD64-E71E-48a0-A4DE-185C395CD317"));
         }
         catch { Dispose(); throw; }
+
+        int TryInitialize(PcmFormat format, long duration, bool events, bool reopen)
+        {
+            if (reopen)
+            {
+                Client.Dispose();
+                Client = Activate(pid, token, excludeProcessTree);
+            }
+            // The virtual process client wants an explicit format and loopback flags.
+            // Engine-side conversion flags are for ordinary endpoints.
+            const uint loopback = 0x00020000;
+            int result = SharedAudioBuffers.Initialize(Client, format, loopback, duration, session,
+                events ? BufferEvent : null, autoConvert: false);
+            if (result >= 0) EventDriven = events;
+            return result;
+        }
     }
     internal bool WaitForPacket(int timeoutMs)
     {
@@ -346,13 +376,22 @@ internal sealed unsafe class ProcessCapture : AudioStream
                     int length = checked((int)frames * CapturedPcm.FrameBytes);
                     if (length > 192_000) throw new InvalidDataException("Unexpected process capture packet larger than one second.");
                     if (length == 0) return;
-                    bool silent = (flags & 2) != 0 || data == 0;
+                    bool silent = (flags & 2) != 0;
+                    if (!silent && data == 0) throw new InvalidDataException("A process capture packet has no PCM buffer.");
                     packet = _packets.Rent(length, TrackTiming(flags, position, qpc), silent);
-                    var samples = packet.Buffer.AsSpan(0,length);
+                    var samples = packet.Buffer.AsSpan(0, length);
                     if (silent) samples.Clear();
+                    else if (_floatSamples)
+                        ProcessLoopbackSupport.FloatToPcm16(new ReadOnlySpan<float>((void*)data, length / sizeof(short)),
+                            MemoryMarshal.Cast<byte, short>(samples));
                     else new ReadOnlySpan<byte>((void*)data,length).CopyTo(samples);
                 }
                 finally { Com.Check(((delegate* unmanaged[Stdcall]<nint,uint,int>)reader.Slot(4))(reader.Handle,frames),"IAudioCaptureClient.ReleaseBuffer"); }
+                if (!_verified)
+                {
+                    _verified = true;
+                    ProcessLoopbackSupport.ConfirmPcm(_excludeProcessTree);
+                }
                 if (sharedPacket != null) sharedPacket(packet);
                 else samplesPacket!(MemoryMarshal.Cast<byte,short>(packet.Bytes.Span));
             }

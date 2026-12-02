@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../shared/WindowsAudio/ProcessLoopbackSupport.cs" Link="ProcessLoopbackSupport.cs" />
     <InternalsVisibleTo Include="AudioProbe" />
     <InternalsVisibleTo Include="SonicRoute" />
     <InternalsVisibleTo Include="SonicRoute.AndroidAudio" />

@@ -13,11 +13,11 @@ internal static unsafe class SharedAudioBuffers
     private static readonly Guid FloatSubtype = new("00000003-0000-0010-8000-00AA00389B71");
 
     internal static int Initialize(Com client, PcmFormat format, uint flags, long duration,
-        Guid? session, EventWaitHandle? ready)
+        Guid? session, EventWaitHandle? ready, bool autoConvert = true)
     {
         Guid id = session.GetValueOrDefault();
         int hr = ((delegate* unmanaged[Stdcall]<nint,int,uint,long,long,PcmFormat*,Guid*,int>)client.Slot(3))
-            (client.Handle, 0, flags | PcmConversion | (ready == null ? 0u : EventCallback),
+            (client.Handle, 0, flags | (autoConvert ? PcmConversion : 0u) | (ready == null ? 0u : EventCallback),
                 duration, 0, &format, session.HasValue ? &id : null);
         return hr < 0 || ready == null ? hr : SetEvent(client, ready);
     }

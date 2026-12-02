@@ -89,6 +89,7 @@ using System.Buffers;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.AndroidAudio;
 
@@ -101,8 +102,6 @@ internal static class PcProcessLoopbackCapture
     private const int AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK = 1;
     private const uint AUDCLNT_STREAMFLAGS_LOOPBACK = 0x00020000;
     private const uint AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000;
-    private const uint AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000;
-    private const uint AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000;
     private const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
     private const ushort VT_BLOB = 65;
 
@@ -202,16 +201,58 @@ internal static class PcProcessLoopbackCapture
 
     private sealed class CompletionHandler : IActivateAudioInterfaceCompletionHandler, IAgileObject
     {
-        public readonly ManualResetEventSlim Ready = new(false);
-        public int ActivateHResult = -1;
-        public object? Interface;
+        private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _gate = new();
+        private bool _abandoned;
+        private int _resultHr;
+        private object? _result;
 
         public int ActivateCompleted(IActivateAudioInterfaceAsyncOperation activateOperation)
         {
-            try { activateOperation.GetActivateResult(out ActivateHResult, out Interface); }
-            catch (Exception ex) { ActivateHResult = ex.HResult; }
-            finally { Ready.Set(); }
+            object? result = null;
+            int resultHr;
+            try
+            {
+                int hr = activateOperation.GetActivateResult(out int activation, out result);
+                resultHr = hr < 0 ? hr : activation;
+            }
+            catch (Exception error) { resultHr = error.HResult; }
+
+            lock (_gate)
+            {
+                _resultHr = resultHr;
+                if (_abandoned || resultHr < 0)
+                {
+                    if (result != null) Marshal.ReleaseComObject(result);
+                }
+                else _result = result;
+            }
+            _ready.TrySetResult(true);
             return 0;
+        }
+
+        internal IAudioClient Take(CancellationToken token)
+        {
+            if (!_ready.Task.Wait(5000, token))
+                throw new TimeoutException("ActivateAudioInterfaceAsync timed out.");
+            lock (_gate)
+            {
+                Marshal.ThrowExceptionForHR(_resultHr);
+                var client = _result as IAudioClient ??
+                    throw new COMException("Process loopback did not return IAudioClient.", unchecked((int)0x80004002));
+                _result = null;
+                return client;
+            }
+        }
+
+        internal void Abandon()
+        {
+            lock (_gate)
+            {
+                _abandoned = true;
+                if (_result != null) Marshal.ReleaseComObject(_result);
+                _result = null;
+            }
         }
     }
 
@@ -240,6 +281,8 @@ internal static class PcProcessLoopbackCapture
 
     private static IAudioClient ActivateProcessLoopbackClient(int processId, CancellationToken token, bool excludeProcessTree)
     {
+        token.ThrowIfCancellationRequested();
+        ProcessLoopbackSupport.EnsureAvailable(excludeProcessTree);
         var actParams = new AUDIOCLIENT_ACTIVATION_PARAMS
         {
             ActivationType = AUDIOCLIENT_ACTIVATION_TYPE_PROCESS_LOOPBACK,
@@ -264,18 +307,19 @@ internal static class PcProcessLoopbackCapture
 
             var handler = new CompletionHandler();
             Guid iid = IID_IAudioClient;
-            int hr = ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, ref iid, pVar, handler, out var op);
-            if (hr < 0) Marshal.ThrowExceptionForHR(hr);
+            IActivateAudioInterfaceAsyncOperation? op = null;
             try
             {
-                if (!handler.Ready.Wait(5000, token))
-                    throw new TimeoutException("ActivateAudioInterfaceAsync timed out.");
-                if (handler.ActivateHResult < 0 || handler.Interface == null)
-                    Marshal.ThrowExceptionForHR(handler.ActivateHResult < 0 ? handler.ActivateHResult : -1);
-                return (IAudioClient)handler.Interface!;
+                Marshal.ThrowExceptionForHR(ActivateAudioInterfaceAsync(VIRTUAL_AUDIO_DEVICE_PROCESS_LOOPBACK, ref iid, pVar, handler, out op));
+                return handler.Take(token);
+            }
+            catch (Exception error) when (ProcessLoopbackSupport.IsUnsupported(error))
+            {
+                throw ProcessLoopbackSupport.ReportUnavailable(error, excludeProcessTree);
             }
             finally
             {
+                handler.Abandon();
                 if (op != null) Marshal.ReleaseComObject(op);
             }
         }
@@ -287,42 +331,52 @@ internal static class PcProcessLoopbackCapture
     }
 
     private static IAudioClient InitializeCaptureClient(int processId, CancellationToken token,
-        AutoResetEvent sampleEvent, out bool useEventCallback, bool excludeProcessTree)
+        AutoResetEvent sampleEvent, out bool useEventCallback, out bool floatSamples, bool excludeProcessTree)
     {
-        var wfx = new WAVEFORMATEX
+        useEventCallback = true;
+        floatSamples = false;
+        var client = TryInitialize(events: true, useFloat: false, out int hr);
+        if (client == null && ProcessLoopbackSupport.IsFormatRejection(hr))
         {
-            wFormatTag = 1,
-            nChannels = 2,
-            nSamplesPerSec = 48000,
-            wBitsPerSample = 16,
-            nBlockAlign = 4,
-            nAvgBytesPerSec = 48000 * 4,
-            cbSize = 0
-        };
-
-        uint flags = AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM
-            | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
-        var sessionGuid = new Guid(CaptureSessionId);
-        var client = ActivateProcessLoopbackClient(processId, token, excludeProcessTree);
-        try
+            client = TryInitialize(events: true, useFloat: true, out hr);
+            floatSamples = client != null;
+        }
+        if (client == null)
         {
-            if (client.Initialize(0, flags | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 200_000, 0, ref wfx, ref sessionGuid) >= 0
-                && client.SetEventHandle(sampleEvent.SafeWaitHandle.DangerousGetHandle()) >= 0)
+            useEventCallback = false;
+            client = TryInitialize(events: false, useFloat: false, out hr);
+            if (client == null && ProcessLoopbackSupport.IsFormatRejection(hr))
             {
-                useEventCallback = true;
-                return client;
+                client = TryInitialize(events: false, useFloat: true, out hr);
+                floatSamples = client != null;
             }
         }
-        catch { Marshal.ReleaseComObject(client); throw; }
-        Marshal.ReleaseComObject(client);
-        client = ActivateProcessLoopbackClient(processId, token, excludeProcessTree);
-        try
+        Marshal.ThrowExceptionForHR(hr);
+        return client!;
+
+        IAudioClient? TryInitialize(bool events, bool useFloat, out int result)
         {
-            Marshal.ThrowExceptionForHR(client.Initialize(0, flags, 200_000, 0, ref wfx, ref sessionGuid));
-            useEventCallback = false;
-            return client;
+            var format = new WAVEFORMATEX
+            {
+                wFormatTag = useFloat ? (ushort)3 : (ushort)1,
+                nChannels = 2,
+                nSamplesPerSec = 48000,
+                wBitsPerSample = useFloat ? (ushort)32 : (ushort)16,
+                nBlockAlign = useFloat ? (ushort)8 : (ushort)4,
+                nAvgBytesPerSec = useFloat ? 48000u * 8 : 48000u * 4
+            };
+            var session = new Guid(CaptureSessionId);
+            var candidate = ActivateProcessLoopbackClient(processId, token, excludeProcessTree);
+            result = -1;
+            try
+            {
+                uint flags = AUDCLNT_STREAMFLAGS_LOOPBACK | (events ? AUDCLNT_STREAMFLAGS_EVENTCALLBACK : 0u);
+                result = candidate.Initialize(0, flags, 200_000, 0, ref format, ref session);
+                if (result >= 0 && events) result = candidate.SetEventHandle(sampleEvent.SafeWaitHandle.DangerousGetHandle());
+                return result >= 0 ? candidate : null;
+            }
+            finally { if (result < 0) Marshal.ReleaseComObject(candidate); }
         }
-        catch { Marshal.ReleaseComObject(client); throw; }
     }
 
     private static void CaptureLoopMta(int processId, Stream destination, CancellationToken token, Action? onProcessExited,
@@ -333,7 +387,7 @@ internal static class PcProcessLoopbackCapture
         using var sampleEvent = new AutoResetEvent(false);
         try
         {
-            client = InitializeCaptureClient(processId, token, sampleEvent, out bool useEventCallback, excludeProcessTree);
+            client = InitializeCaptureClient(processId, token, sampleEvent, out bool useEventCallback, out bool floatSamples, excludeProcessTree);
             Guid iidCapture = IID_IAudioCaptureClient;
             int hrService = client.GetService(ref iidCapture, out object capObj);
             if (hrService < 0 || capObj == null) Marshal.ThrowExceptionForHR(hrService < 0 ? hrService : -1);
@@ -347,6 +401,7 @@ internal static class PcProcessLoopbackCapture
             try
             {
                 long lastAliveCheck = Stopwatch.GetTimestamp();
+                bool verified = false;
                 // Local mirrors cancel the token from Process.Exited. An idle event-capable capture can sleep until audio or cancellation.
                 int eventWait = onProcessExited == null ? Timeout.Infinite : 50;
                 WaitHandle[] waits = [token.WaitHandle, sampleEvent];
@@ -358,32 +413,49 @@ internal static class PcProcessLoopbackCapture
                     else if (token.WaitHandle.WaitOne(10))
                         break;
 
-                    while (!token.IsCancellationRequested
-                        && capture!.GetNextPacketSize(out uint packetFrames) >= 0 && packetFrames > 0)
+                    while (!token.IsCancellationRequested)
                     {
+                        Marshal.ThrowExceptionForHR(capture!.GetNextPacketSize(out uint packetFrames));
+                        if (packetFrames == 0) break;
                         int hrBuf = capture.GetBuffer(out IntPtr dataPtr, out uint numFrames, out uint flags, out _, out _);
-                        if (hrBuf < 0) break;
-                        int byteCount = (int)(numFrames * 4);
+                        Marshal.ThrowExceptionForHR(hrBuf);
+                        if (hrBuf == 0x08890001) break;
                         byte[]? oversized = null;
                         try
                         {
+                            if (numFrames > 48_000) throw new InvalidDataException("Unexpected process capture packet larger than one second.");
+                            int byteCount = (int)numFrames * 4;
+                            bool silent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0;
                             byte[] workBuffer = pcmBuffer;
                             if (byteCount > 0)
                             {
-                                if (byteCount > pcmBuffer.Length)
+                                int inputBytes = floatSamples && !silent ? byteCount * 2 : byteCount;
+                                if (inputBytes > pcmBuffer.Length)
                                 {
-                                    oversized = ArrayPool<byte>.Shared.Rent(byteCount);
+                                    oversized = ArrayPool<byte>.Shared.Rent(inputBytes);
                                     workBuffer = oversized;
                                 }
-                                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || dataPtr == IntPtr.Zero)
-                                    Array.Clear(workBuffer, 0, byteCount);
+                                if (silent) Array.Clear(workBuffer, 0, byteCount);
                                 else
-                                    Marshal.Copy(dataPtr, workBuffer, 0, byteCount);
+                                {
+                                    if (dataPtr == IntPtr.Zero) throw new InvalidDataException("A process capture packet has no PCM buffer.");
+                                    Marshal.Copy(dataPtr, workBuffer, 0, inputBytes);
+                                    // PCM16 fits in the front of the buffer, behind the float samples already read.
+                                    if (floatSamples)
+                                        ProcessLoopbackSupport.FloatToPcm16(MemoryMarshal.Cast<byte, float>(workBuffer.AsSpan(0, inputBytes)),
+                                            MemoryMarshal.Cast<byte, short>(workBuffer.AsSpan(0, byteCount)));
+                                }
                             }
-                            capture.ReleaseBuffer(numFrames);
+                            uint acquired = numFrames;
                             numFrames = 0;
+                            Marshal.ThrowExceptionForHR(capture.ReleaseBuffer(acquired));
                             if (byteCount > 0)
                             {
+                                if (!verified)
+                                {
+                                    verified = true;
+                                    ProcessLoopbackSupport.ConfirmPcm(excludeProcessTree);
+                                }
                                 destination.Write(workBuffer, 0, byteCount);
                                 if (onPacketStreamed != null)
                                 {
@@ -423,6 +495,10 @@ internal static class PcProcessLoopbackCapture
             {
                 ArrayPool<byte>.Shared.Return(pcmBuffer);
             }
+        }
+        catch (Exception error) when (error is not PlatformNotSupportedException && ProcessLoopbackSupport.IsUnsupported(error))
+        {
+            throw ProcessLoopbackSupport.ReportUnavailable(error, excludeProcessTree);
         }
         finally
         {

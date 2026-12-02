@@ -1,24 +1,44 @@
 using System.Threading.Channels;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.AndroidAudio;
 
 // A paired, authenticated attachment can select PC audio. Only its current request opens the shared PCM slot.
-internal sealed class SrapPcListening(AndroidPhoneStore store, SrapPhoneTransport transport,
-    Func<Stream, CancellationToken, Task>? captureSystemAudio = null, bool? systemCaptureSupported = null) : IAsyncDisposable
+internal sealed class SrapPcListening : IAsyncDisposable
 {
-    private readonly Func<Stream, CancellationToken, Task> captureAudio = captureSystemAudio ?? CaptureSystemAudio;
-    private readonly bool canCapture = systemCaptureSupported ?? Supported;
+    private readonly AndroidPhoneStore store;
+    private readonly SrapPhoneTransport transport;
+    private readonly Func<Stream, CancellationToken, Task> captureAudio;
+    private readonly bool? captureOverride;
     private readonly object gate = new();
     private readonly Dictionary<SrapSession, Peer> peers = [];
     private readonly HashSet<Task> retiring = [];
     private bool closed;
-    internal static bool Supported => OperatingSystem.IsWindowsVersionAtLeast(10, 0, 20348);
+
+    internal SrapPcListening(AndroidPhoneStore store, SrapPhoneTransport transport,
+        Func<Stream, CancellationToken, Task>? captureSystemAudio = null, bool? systemCaptureSupported = null)
+    {
+        this.store = store;
+        this.transport = transport;
+        captureAudio = captureSystemAudio ?? CaptureSystemAudio;
+        captureOverride = systemCaptureSupported;
+        if (captureOverride == null) ProcessLoopbackSupport.AvailabilityChanged += CaptureAvailabilityChanged;
+    }
+
+    internal static bool Supported => ProcessLoopbackSupport.CanAttempt(excludeProcessTree: true);
+
+    private bool CanCapture => captureOverride ?? Supported;
+
+    private void CaptureAvailabilityChanged(bool excludeProcessTree)
+    {
+        if (excludeProcessTree) Reconcile();
+    }
     internal bool HasActiveWork { get { lock (gate) return peers.Values.Any(p => p.HasActiveWork); } }
 
     private static bool AcceptsComputerRequest(SrapSession session) => session.SupportsPcm &&
         session.Capabilities.Entries.TryGetValue("audio.play", out var play) && play.Limits?.GetValueOrDefault("pcListenInitiate") == "1";
 
-    internal bool CanStartOnPhone(AndroidDevice device) => canCapture && transport.Session(device) is { } session && AcceptsComputerRequest(session);
+    internal bool CanStartOnPhone(AndroidDevice device) => CanCapture && transport.Session(device) is { } session && AcceptsComputerRequest(session);
 
     internal string? StoppableRequest(AndroidDevice device)
     {
@@ -55,7 +75,7 @@ internal sealed class SrapPcListening(AndroidPhoneStore store, SrapPhoneTranspor
                 if (transport.Resolve(profile) is not { } device || transport.Session(device) is not { } session) continue;
                 current.Add(session);
                 if (!peers.TryGetValue(session, out var peer)) peers.Add(session, peer = new(session, device, transport, captureAudio));
-                peer.Update(canCapture && session.SupportsPcm ? "available" : "unsupported", ReadRequest(session.Capabilities));
+                peer.Update(CanCapture && session.SupportsPcm ? "available" : "unsupported", ReadRequest(session.Capabilities));
             }
             foreach (var session in peers.Keys.Where(s => !current.Contains(s)).ToArray())
             {
@@ -80,6 +100,7 @@ internal sealed class SrapPcListening(AndroidPhoneStore store, SrapPhoneTranspor
 
     public async ValueTask DisposeAsync()
     {
+        if (captureOverride == null) ProcessLoopbackSupport.AvailabilityChanged -= CaptureAvailabilityChanged;
         Task[] tasks;
         lock (gate)
         {

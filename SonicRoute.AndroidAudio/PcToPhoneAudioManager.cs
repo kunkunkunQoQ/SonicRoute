@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Diagnostics;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.AndroidAudio;
 
@@ -9,7 +10,7 @@ public interface IPcProcessSilenceLease : IDisposable
     CancellationToken Invalidated => CancellationToken.None;
 }
 
-/// <summary>Streams per-process Windows 11 loopback audio to an Android phone's speaker or Bluetooth output sink.</summary>
+/// <summary>Streams per-process Windows loopback audio to an Android phone's speaker or Bluetooth output sink.</summary>
 public sealed class PcToPhoneAudioManager(Func<AdbClient> adbFactory, Func<int, IPcProcessSilenceLease?>? silenceLocalProcess = null) : IAsyncDisposable
 {
     public PcToPhoneAudioManager(AdbClient adb, Func<int, IPcProcessSilenceLease?>? silenceLocalProcess = null)
@@ -77,6 +78,9 @@ public sealed class PcToPhoneAudioManager(Func<AdbClient> adbFactory, Func<int, 
             return (false, -1, "手机连接已改变，请刷新设备。");
         if (device?.IsApp == true && (OpenAppPlayback == null || device.State != "device"))
             return (false, -1, "手机 App 音频播放不可用。");
+        if (EnableLiveStreaming && !string.Equals(device?.Serial, "offline-fixture", StringComparison.Ordinal) &&
+            !ProcessLoopbackSupport.CanAttempt())
+            return (false, unchecked((int)0x80070032), ProcessLoopbackSupport.UnavailableMessage);
 
         ActiveRoute? previous = null;
         ActiveRoute route;

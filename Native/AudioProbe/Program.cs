@@ -24,7 +24,8 @@ internal static class Program
         try
         {
             using var mta = new MtaScope();
-            if (args.FirstOrDefault() == "--source") return RunSource();
+            if (args.FirstOrDefault() == "--source")
+                return RunSource(args.Length >= 2 ? Math.Clamp(int.Parse(args[1]), 1, 512) : 16, args.ElementAtOrDefault(2));
             using (var devices = new Endpoints())
             {
                 if (args.FirstOrDefault() == "--watch")
@@ -40,6 +41,14 @@ internal static class Program
                     return events.Added + events.Removed + events.StateChanges > 0 ? 0 : 2;
                 }
                 Console.WriteLine($"RUN AudioProbe os={Environment.OSVersion.Version} arch={RuntimeInformation.ProcessArchitecture} dynamicCode={System.Runtime.CompilerServices.RuntimeFeature.IsDynamicCodeSupported} process={Environment.ProcessId}");
+                if (args.FirstOrDefault() == "--process-loopback-compat")
+                {
+                    Case("process-loopback-compat", () => CheckProcessLoopback(devices, args.ElementAtOrDefault(1)));
+                    Case("cancelled-activation", TestCancelledActivation);
+                    devices.Dispose();
+                    Case("dispose", () => Require(Com.Owners == 0, "unbalanced native interface owners"));
+                    return _failed == 0 ? 0 : 1;
+                }
                 if (args.FirstOrDefault() == "--stream-metrics")
                 {
                     Case("process-loopback-fanout",() => CaptureAndForward(devices,true));
@@ -226,23 +235,23 @@ internal static class Program
         Pass("activation-race","real OS completion, test gate deferred delivery until cancelled wait abandoned; late owned IAudioClient released");
     }
 
-    private static int RunSource()
+    private static int RunSource(int level, string? endpointId)
     {
         using var endpoints = new Endpoints();
-        using var endpoint = endpoints.Default(Flow.Render,Role.Multimedia);
+        using var endpoint = endpointId == null ? endpoints.Default(Flow.Render, Role.Multimedia) : endpoints.Open(endpointId);
         using var render = new PcmRender(endpoint,Guid.NewGuid());
         short[] tone = new short[9600];
         for (int i = 0; i < tone.Length; i += 2)
         {
-            // -66 dBFS identifiable 400 Hz signal, emitted only by this disposable test session.
-            tone[i] = tone[i+1] = (short)(16 * Math.Sin(2*Math.PI*400*(i/2)/48000));
+            // Identifiable low-level 400 Hz signal, emitted by this disposable test session.
+            tone[i] = tone[i + 1] = (short)(level * Math.Sin(2 * Math.PI * 400 * (i / 2) / 48000));
         }
         render.Write(tone);
         render.Start();
         Console.WriteLine("READY");
         Console.Out.Flush();
         // Parent's EOF also ends playback if the parent exits early.
-        var stop = Console.In.ReadLineAsync();
+        var stop = Task.Run(Console.ReadLine);
         var deadline = Stopwatch.StartNew();
         while (!stop.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(12))
         {
@@ -250,6 +259,65 @@ internal static class Program
             render.Write(tone);
         }
         return 0;
+    }
+
+    private static void CheckProcessLoopback(Endpoints devices, string? endpointName)
+    {
+        Require(ProcessLoopbackSupport.MinimumBuild == 19041 && ProcessLoopbackSupport.CanAttempt(), "19041 eligibility");
+        Require(!ProcessLoopbackSupport.IsUnsupported(unchecked((int)0x80070005)) &&
+            !ProcessLoopbackSupport.IsUnsupported(unchecked((int)0x88890004)) &&
+            !ProcessLoopbackSupport.IsUnsupported(new TimeoutException()), "target and endpoint failures are retryable");
+        Span<short> converted = stackalloc short[5];
+        ProcessLoopbackSupport.FloatToPcm16([float.NegativeInfinity, -.5f, float.NaN, .5f, float.PositiveInfinity], converted);
+        ReadOnlySpan<short> expected = [short.MinValue, -16384, 0, 16384, short.MaxValue];
+        Require(converted.SequenceEqual(expected), "float fallback normalization");
+
+        var info = new ProcessStartInfo(Environment.ProcessPath!)
+        {
+            UseShellExecute = false, RedirectStandardInput = true, RedirectStandardOutput = true, CreateNoWindow = true
+        };
+        info.ArgumentList.Add("--source");
+        info.ArgumentList.Add("512");
+        if (endpointName != null)
+            info.ArgumentList.Add(devices.Active(Flow.Render).Single(endpoint =>
+                endpoint.Name.Contains(endpointName, StringComparison.OrdinalIgnoreCase)).Id);
+
+        using var source = Process.Start(info) ?? throw new InvalidOperationException("Could not start PCM fixture.");
+        try
+        {
+            Require(source.StandardOutput.ReadLineAsync().WaitAsync(TimeSpan.FromSeconds(5)).GetAwaiter().GetResult() == "READY",
+                "PCM fixture did not open");
+            var time = Stopwatch.StartNew();
+            using var capture = new ProcessCapture((uint)source.Id, Guid.NewGuid(), CancellationToken.None);
+            capture.Start();
+            int peak = 0;
+            PcmPacket observe = pcm =>
+            {
+                foreach (short sample in pcm) peak = Math.Max(peak, Math.Abs((int)sample));
+            };
+            // Ignore the audio engine's least-significant-bit dither.
+            while (peak < 64 && time.Elapsed < TimeSpan.FromSeconds(5))
+                if (capture.WaitForPacket(200)) capture.Drain(observe);
+            Require(peak >= 64, "The real capture must deliver the fixture's PCM");
+            Pass("capture", $"peak={peak} eventDriven={capture.EventDriven} requestToSignalMs={time.Elapsed.TotalMilliseconds:F2}");
+
+            var missing = new EntryPointNotFoundException();
+            Require(ProcessLoopbackSupport.IsUnsupported(missing), "missing export is distinguished");
+            _ = ProcessLoopbackSupport.ReportUnavailable(missing, excludeProcessTree: false);
+            Require(ProcessLoopbackSupport.CanAttempt(), "PCM proof survives a later failure");
+            _ = ProcessLoopbackSupport.ReportUnavailable(missing, excludeProcessTree: true);
+            Require(!ProcessLoopbackSupport.CanAttempt(excludeProcessTree: true) && ProcessLoopbackSupport.CanAttempt(),
+                "capture mode eligibility is independent");
+            Pass("capability", "unsupported HRESULT policy and explicit float fallback conversion");
+        }
+        finally
+        {
+            if (!source.HasExited)
+            {
+                source.StandardInput.Close();
+                if (!source.WaitForExit(3000)) { source.Kill(); source.WaitForExit(); }
+            }
+        }
     }
 
     private static void CaptureAndForward(Endpoints devices,bool sampleMetrics = false)
