@@ -87,10 +87,9 @@ internal sealed partial class PhonePreview
         return null;
     }
 
-    internal void CacheResolvedAppMetadata(AndroidDevice device, AndroidApp resolved, long catalogEpoch)
+    internal void CacheResolvedAppMetadata(AndroidDevice device, AndroidApp resolved, CancellationToken attachment, long catalogEpoch)
     {
         if (resolved.IsDeviceAudio || string.IsNullOrWhiteSpace(resolved.Package)) return;
-        var attachment = Connections.AudioOperationToken(device);
         if (attachment.IsCancellationRequested || !Connections.IsCurrentAudioAttachment(device)) return;
         if (Operations.AppCatalogRevision(device) != catalogEpoch) return;
 
@@ -98,6 +97,7 @@ internal sealed partial class PhonePreview
         AndroidApp merged;
         lock (appMetadataGate)
         {
+            if (attachment.IsCancellationRequested) return;
             if (appMetadata.TryGetValue(key, out var existing)
                 && !existing.Attachment.IsCancellationRequested
                 && existing.Attachment.Equals(attachment)

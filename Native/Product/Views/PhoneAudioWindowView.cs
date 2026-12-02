@@ -206,7 +206,9 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         _appIcons.SetProfile(profile.Id);
         var channels = phone.Connections.Get(profile.LastDevice);
         var online = channels.Adb ?? channels.App;
-        _catalogDevice = phone.Connections.ForCurrentChannels(channels, PhoneFeature.Catalog);
+        var catalog = phone.Connections.ForCurrentChannels(channels, PhoneFeature.Catalog);
+        if (catalog != _catalogDevice) _appIcons.ResetMetadata();
+        _catalogDevice = catalog;
         _capturePermission = channels.App == null ? null : phone.Operations.AppCapture(channels.App);
         _dualConnected = channels.Adb != null && channels.App != null;
         if (IsVisible && _airPlaySelected) _airPlay.Attach();
@@ -221,7 +223,8 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             _refreshError = null;
             if (!AndroidDeviceIdentity.SameTransport(online, _activeDevice))
             {
-                _appIcons.Clear();
+                if (online != null && _activeDevice != null && !AndroidDeviceIdentity.Matches(online, _activeDevice))
+                    _appIcons.Clear();
                 ++_commandVersion;
                 _dropStatusMessage = null;
                 CancelAppDrag();
@@ -753,8 +756,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         g.DrawRoundedRect(artRect, 8f, _theme.Border, 1f);
 
         var mediaApp = _mediaState?.Package is { Length: > 0 } activePackage && online != null
-            ? phone.ResolveKnownAppMetadata(online, activePackage) : null;
-        if (mediaApp != null) mediaApp = _appIcons.Resolve(online, mediaApp);
+            ? _appIcons.Resolve(_catalogDevice, phone.ResolveKnownAppMetadata(_catalogDevice ?? online, activePackage)) : null;
 
         bool hasArtwork = TryGetArtwork(_mediaState?.ArtworkPng, out var artBgra, out int aw, out int ah, out int aver);
         if (hasArtwork)
