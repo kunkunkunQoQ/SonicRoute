@@ -72,6 +72,12 @@ internal sealed unsafe class Com : IDisposable
         Check(((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)Slot(0))(Handle, &iid, &result), "QueryInterface");
         return new Com(result);
     }
+    internal Com? TryQuery(Guid iid)
+    {
+        nint result = 0;
+        return ((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)Slot(0))(Handle, &iid, &result) >= 0 && result != 0
+            ? new Com(result) : null;
+    }
     internal uint UInt32(int slot)
     {
         uint value = 0;

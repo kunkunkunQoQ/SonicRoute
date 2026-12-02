@@ -22,6 +22,7 @@ public sealed partial class WasapiPcmPlayer : IPcmPlayer
     internal string EndpointId => _output.EndpointId;
     internal int ActualRequestedLatencyMs => _output.LatencyMs;
     internal double DeviceDefaultPeriodMs => _output.DefaultPeriodMs;
+    internal bool NegotiatedSharedPeriod => _output.StreamFormat.NegotiatedPeriod;
 
     internal WasapiPcmPlayer(IWasapiPlaybackSource source, string? endpointId)
     {

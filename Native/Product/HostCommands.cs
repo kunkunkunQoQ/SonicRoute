@@ -132,6 +132,8 @@ internal sealed partial class ApplicationHost
 
     private void BusinessSignal(ShellSignal signal)
     {
+        if (signal.Kind == ShellSignalKind.Power && signal.Value == 18)
+            WasapiRecovery.NotifyResume();
         if (_automation == null || !_resident) return;
         if (signal.Kind == ShellSignalKind.Foreground) CurrentApp.OnForegroundChanged(signal.Window);
         if ((signal.Kind == ShellSignalKind.Power && signal.Value is 7 or 18)

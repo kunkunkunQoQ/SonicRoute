@@ -9,61 +9,79 @@ internal static class PcProcessLoopbackCapture
 {
     internal const string CaptureSessionId = ProcessCaptureIdentity.SessionId;
 
-    internal static Task RunMtaCaptureLoopAsync(int processId, Stream destination, CancellationToken token,
+    internal static async Task RunMtaCaptureLoopAsync(int processId, Stream destination, CancellationToken token,
         Action? onProcessExited, Action<int, int>? onPacketStreamed = null, Action? onStarted = null, bool excludeProcessTree = false)
     {
-        var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var thread = new Thread(() =>
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
+        using var queue = new CapturedPcmQueue(CapturedPcm.SampleRate / 8);
+        using var available = new SemaphoreSlim(0, 1);
+        using var source = onProcessExited == null ? null : Process.GetProcessById(processId);
+        void SourceExited(object? sender, EventArgs args)
         {
+            try { onProcessExited!(); } catch { }
+            try { stop.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        if (source != null)
+        {
+            source.Exited += SourceExited;
+            source.EnableRaisingEvents = true;
+        }
+        var capture = Task.Factory.StartNew(() =>
+        {
+            bool ready = false;
             try
             {
-                token.ThrowIfCancellationRequested();
-                using var capture = new ProcessCapture((uint)processId, new Guid(CaptureSessionId), token, excludeProcessTree: excludeProcessTree);
-                capture.Start();
-                onStarted?.Invoke();
-                long lastAliveCheck = Stopwatch.GetTimestamp();
-                while (!token.IsCancellationRequested)
+                ProcessCapture.Run((uint)processId, new Guid(CaptureSessionId), stop.Token, packet =>
                 {
-                    capture.WaitForPacket(onProcessExited == null ? Timeout.Infinite : 50);
-                    token.ThrowIfCancellationRequested();
-                    capture.DrainBytes(packet =>
-                    {
-                        ReadOnlySpan<byte> bytes = packet.Span;
-                        destination.Write(bytes);
-                        if (onPacketStreamed != null)
-                        {
-                            int nonSilent = 0;
-                            foreach (byte value in bytes)
-                                if (value != 0) { nonSilent = bytes.Length; break; }
-                            onPacketStreamed(bytes.Length, nonSilent);
-                        }
-                    });
-
-                    if (onProcessExited != null && Stopwatch.GetTimestamp() - lastAliveCheck >= 2 * Stopwatch.Frequency)
-                    {
-                        lastAliveCheck = Stopwatch.GetTimestamp();
-                        if (!IsProcessAlive(processId))
-                        {
-                            try { onProcessExited(); } catch { }
-                            break;
-                        }
-                    }
-                }
-                completion.TrySetResult();
+                    if (queue.Write(packet) && available.CurrentCount == 0) available.Release();
+                }, _ =>
+                {
+                    if (ready) return;
+                    ready = true;
+                    onStarted?.Invoke();
+                }, excludeProcessTree);
             }
-            catch (OperationCanceledException) { completion.TrySetCanceled(token); }
-            catch (Exception error) { completion.TrySetException(error); }
-        }) { IsBackground = true, Name = $"SonicRoute-ProcessAudio-{processId}" };
-        thread.SetApartmentState(ApartmentState.MTA);
-        thread.Start();
-        return completion.Task;
-    }
-
-    private static bool IsProcessAlive(int processId)
-    {
-        try { using var process = Process.GetProcessById(processId); return !process.HasExited; }
-        catch (ArgumentException) { return false; }
-        catch (InvalidOperationException) { return false; }
+            finally { stop.Cancel(); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        try
+        {
+            const int rate = CapturedPcm.SampleRate;
+            long maxAge = Stopwatch.Frequency * 120 / 1000;
+            while (!stop.IsCancellationRequested)
+            {
+                // A blocked socket or SRAP credit never holds the capture thread.
+                // After a stall, favor the last few packets over replaying the backlog.
+                queue.Trim(rate * 60 / 1000, Stopwatch.GetTimestamp() - maxAge);
+                var packet = queue.Take();
+                if (packet == null)
+                {
+                    await available.WaitAsync(stop.Token).ConfigureAwait(false);
+                    continue;
+                }
+                try
+                {
+                    int offset = Math.Max(0, packet.Frames - rate * 40 / 1000) * CapturedPcm.FrameBytes;
+                    ReadOnlyMemory<byte> bytes = packet.Bytes[offset..];
+                    int sent = bytes.Length;
+                    if (destination is SrapPcmOutput srap)
+                        sent = await srap.WriteLiveAsync(bytes, packet.Timing.EarliestTime + maxAge, stop.Token).ConfigureAwait(false);
+                    else
+                        await destination.WriteAsync(bytes, stop.Token).ConfigureAwait(false);
+                    if (sent != 0 && onPacketStreamed != null)
+                        onPacketStreamed(sent, packet.Silent || !bytes.Span[..sent].ContainsAnyExcept((byte)0) ? 0 : sent);
+                }
+                finally { packet.Release(); }
+            }
+        }
+        catch (OperationCanceledException) when (stop.IsCancellationRequested && !token.IsCancellationRequested) { }
+        finally
+        {
+            stop.Cancel();
+            if (source != null) source.Exited -= SourceExited;
+            try { await capture.ConfigureAwait(false); }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { }
+        }
+        token.ThrowIfCancellationRequested();
     }
 }
 #else

@@ -1,4 +1,4 @@
-using System.Buffers;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
@@ -15,11 +15,12 @@ internal struct PcmFormat
 
 internal abstract unsafe class AudioStream : IDisposable
 {
-    protected Com Client;
+    protected Com Client = null!;
     protected Com? Service;
     internal readonly AutoResetEvent BufferEvent = new(false);
     private bool _running;
     private bool _disposed;
+    protected AudioStream() { }
     protected AudioStream(Com client) => Client = client;
     protected int Initialize(uint flags, Guid session, long duration, bool useEvent)
     {
@@ -30,41 +31,108 @@ internal abstract unsafe class AudioStream : IDisposable
         Com.Check(Client.Call(10),"IAudioClient.Start");
         _running = true;
     }
-    protected virtual void ReleaseStorage() { }
+    internal void StopAndReset()
+    {
+        if (_running) Com.Check(Client.Call(11), "IAudioClient.Stop");
+        _running = false;
+        Com.Check(Client.Call(12), "IAudioClient.Reset");
+    }
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         try { if (_running) Client.Call(11); }
-        finally { Service?.Dispose(); Client.Dispose(); BufferEvent.Dispose(); ReleaseStorage(); }
+        finally { Service?.Dispose(); Client?.Dispose(); BufferEvent.Dispose(); }
     }
 }
 internal sealed unsafe class PcmRender : AudioStream
 {
     private readonly uint _capacity;
-    internal PcmRender(Com endpoint, Guid session) : base(Endpoints.Activate(endpoint,Endpoints.AudioClient))
+    internal RenderStreamFormat Settings { get; }
+    internal int SampleRate => (int)Settings.Format.Rate;
+    internal int PeriodFrames => (int)Settings.PeriodFrames;
+    internal bool FloatOutput => Settings.Format.Tag == 3;
+
+    internal PcmRender(Com endpoint, Guid session, bool preferMix = false)
+        : this(endpoint, session, PcmFormat.Stereo48(), preferMix, 5, [0, 20, 100]) { }
+
+    internal PcmRender(Com endpoint, Guid? session, PcmFormat requested, bool preferMix,
+        int periodFloorMs, ReadOnlySpan<int> fallbackMs)
     {
         try
         {
-            Com.Check(Initialize(0,session,1_000_000,true),"initialize shared event render client");
+            Client = SharedAudioBuffers.OpenSharedRender(endpoint, requested, preferMix, session, BufferEvent,
+                periodFloorMs, fallbackMs, out var settings);
+            Settings = settings;
             Service = SharedAudioBuffers.OpenRenderService(Client);
             _capacity = SharedAudioBuffers.Capacity(Client);
+            if (_capacity == 0) throw new InvalidOperationException("WASAPI returned an empty render buffer.");
         }
         catch { Dispose(); throw; }
     }
-    internal int WriteReserved(int frames, Func<nint,int,int>? copy = null)
-    {
-        if (frames <= 0) return 0;
-        var target = SharedAudioBuffers.Acquire(Service!, checked((uint)frames));
-        uint committed = 0;
-        try { committed = copy == null ? (uint)frames : checked((uint)(copy(target, checked(frames * 4)) / 4)); }
-        finally { SharedAudioBuffers.Release(Service!, committed, copy == null ? 2u : 0u); }
-        return (int)committed;
-    }
     internal uint Capacity => _capacity;
-    internal int WriteAvailable(ReadOnlySpan<byte> frames) => SharedAudioBuffers.Write(Service!, frames, 4);
-    internal uint Available => _capacity - Padding;
+    internal int WriteAvailable(ReadOnlySpan<byte> frames) => SharedAudioBuffers.Write(Service!, frames, Settings.Format.Alignment);
+    internal uint Available => _capacity - Math.Min(_capacity, Padding);
     internal uint Padding => SharedAudioBuffers.Padding(Client);
+    internal AudioClockReader? OpenClock() => AudioClockReader.TryOpen(Client);
+    internal void WriteSilence(int frames)
+    {
+        if (frames <= 0) return;
+        SharedAudioBuffers.Acquire(Service!, (uint)frames);
+        SharedAudioBuffers.Release(Service!, (uint)frames, 2);
+    }
+    internal void WriteFloat(ReadOnlySpan<float> stereo)
+    {
+        if (FloatOutput) { WriteAvailable(MemoryMarshal.AsBytes(stereo)); return; }
+        uint frames = (uint)stereo.Length / 2;
+        nint target = SharedAudioBuffers.Acquire(Service!, frames);
+        uint committed = 0;
+        try
+        {
+            var pcm = new Span<short>((void*)target, stereo.Length);
+            for (int i = 0; i < stereo.Length; i++)
+                pcm[i] = float.IsFinite(stereo[i])
+                    ? (short)Math.Clamp((int)MathF.Round(stereo[i] * 32768f), short.MinValue, short.MaxValue) : (short)0;
+            committed = frames;
+        }
+        finally { SharedAudioBuffers.Release(Service!, committed, 0); }
+    }
+    internal void WriteFloat(int frames, PcmFloatFill fill)
+    {
+        if (!FloatOutput) throw new InvalidOperationException("Expected a float render stream.");
+        nint target = SharedAudioBuffers.Acquire(Service!, (uint)frames);
+        uint committed = 0;
+        try
+        {
+            fill(new Span<float>((void*)target, frames * 2));
+            committed = (uint)frames;
+        }
+        finally { SharedAudioBuffers.Release(Service!, committed, 0); }
+    }
+    internal void WritePcm16(ReadOnlySpan<short> stereo, float gain)
+    {
+        if (!FloatOutput && gain == 1f) { WriteAvailable(MemoryMarshal.AsBytes(stereo)); return; }
+        uint frames = (uint)stereo.Length / 2;
+        nint target = SharedAudioBuffers.Acquire(Service!, frames);
+        uint committed = 0;
+        try
+        {
+            if (FloatOutput)
+            {
+                var pcm = new Span<float>((void*)target, stereo.Length);
+                for (int i = 0; i < stereo.Length; i++)
+                    pcm[i] = Math.Clamp(stereo[i] * (gain / 32768f), -1f, 1f);
+            }
+            else
+            {
+                var pcm = new Span<short>((void*)target, stereo.Length);
+                for (int i = 0; i < stereo.Length; i++)
+                    pcm[i] = (short)Math.Clamp((int)MathF.Round(stereo[i] * gain), short.MinValue, short.MaxValue);
+            }
+            committed = frames;
+        }
+        finally { SharedAudioBuffers.Release(Service!, committed, 0); }
+    }
     internal Com GetControl() => Client.Service(14,new("F4B1A599-7266-4319-A8CA-E70ACB11E8CD"));
     internal Com GetSimpleVolume() => Client.Service(14,Endpoints.SimpleVolume);
     internal int Write(ReadOnlySpan<short> stereo)
@@ -73,7 +141,8 @@ internal sealed unsafe class PcmRender : AudioStream
         uint frames = Math.Min(Available,checked((uint)stereo.Length / 2));
         if (frames == 0) return 0;
         int samples = checked((int)frames * 2);
-        return SharedAudioBuffers.Write(Service!, MemoryMarshal.AsBytes(stereo[..samples]), 2 * sizeof(short));
+        WritePcm16(stereo[..samples], 1f);
+        return (int)frames;
     }
 }
 
@@ -132,6 +201,7 @@ internal sealed unsafe partial class LoopbackCompletion : ICompletion, IAgile
     }
 }
 internal delegate void PcmPacket(ReadOnlySpan<short> samples);
+internal delegate void PcmFloatFill(Span<float> samples);
 
 // Single capture worker owns WaitForPacket, Drain and Dispose. Its caller cancels
 // the token, joins that worker and then releases the token source.
@@ -139,9 +209,53 @@ internal sealed unsafe class ProcessCapture : AudioStream
 {
     private readonly CancellationToken _token;
     private readonly WaitHandle[] _waits;
-    private byte[]? _buffer;
+    private readonly CapturedPcmPool _packets = new();
+    private readonly int _pollMilliseconds;
+    private AudioClockEstimate _clock;
+    private static long _nextGeneration;
+    private long _generation = Interlocked.Increment(ref _nextGeneration), _sequence, _lastArrival;
+    private long _timestampOffset = -1;
+    private ulong _lastQpc;
     internal bool EventDriven { get; }
     internal long Discontinuities { get; private set; }
+    internal static void Run(uint pid, Guid session, CancellationToken token, Action<CapturedPcm> packet,
+        Action<ProcessCapture>? started, bool excludeProcessTree = false)
+    {
+        using var mta = new MtaScope();
+        using var resume = new AutoResetEvent(false);
+        void Wake() { try { resume.Set(); } catch (ObjectDisposedException) { } }
+        WasapiRecovery.Resuming += Wake;
+        try { RunUntilStopped(pid, session, token, packet, started, excludeProcessTree, resume); }
+        finally { WasapiRecovery.Resuming -= Wake; }
+    }
+
+    private static void RunUntilStopped(uint pid, Guid session, CancellationToken token, Action<CapturedPcm> packet,
+        Action<ProcessCapture>? started, bool excludeProcessTree, WaitHandle resume)
+    {
+        int retries = 0;
+        bool previouslyStarted = false;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            long openedAt = Stopwatch.GetTimestamp();
+            try
+            {
+                using var capture = new ProcessCapture(pid, session, token, excludeProcessTree: excludeProcessTree, resume: resume);
+                capture.Start();
+                previouslyStarted = true;
+                started?.Invoke(capture);
+                using var priority = AudioThreadPriority.Enter();
+                while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
+            }
+            catch (Exception error) when (previouslyStarted &&
+                (error is TimeoutException || error is COMException com && WasapiRecovery.CanReopen(com)))
+            {
+                if (Stopwatch.GetElapsedTime(openedAt).TotalSeconds > 5) retries = 0;
+                if (++retries > 3) throw;
+                token.WaitHandle.WaitOne(retries switch { 1 => 80, 2 => 250, _ => 600 });
+            }
+        }
+    }
     internal static Com Begin(uint processId,ICompletion handler,bool excludeProcessTree = false)
     {
         nint callback = (nint)ComInterfaceMarshaller<ICompletion>.ConvertToUnmanaged(handler);
@@ -168,84 +282,117 @@ internal sealed unsafe class ProcessCapture : AudioStream
         try { return handler.Take(TimeSpan.FromSeconds(5),token); }
         finally { handler.Abandon(); }
     }
-    internal ProcessCapture(uint pid,Guid session,CancellationToken token,bool preferEvents = true, WaitHandle? renderWake = null,
-        bool excludeProcessTree = false) : base(Activate(pid,token,excludeProcessTree))
+    internal ProcessCapture(uint pid,Guid session,CancellationToken token,bool preferEvents = true,
+        bool excludeProcessTree = false, WaitHandle? resume = null) : base(Activate(pid,token,excludeProcessTree))
     {
         _token = token;
         try
         {
-            _waits = renderWake == null ? [token.WaitHandle, BufferEvent] : [token.WaitHandle, BufferEvent, renderWake];
+            _waits = resume == null ? [token.WaitHandle, BufferEvent] : [token.WaitHandle, resume, BufferEvent];
             const uint loopback = 0x00020000;
-            const long captureDuration = 200_000;
             if (preferEvents)
             {
-                EventDriven = Initialize(loopback,session,captureDuration,true) >= 0;
+                EventDriven = Initialize(loopback,session,0,true) >= 0;
                 if (!EventDriven)
                 {
                     Client.Dispose();
                     Client = Activate(pid,token,excludeProcessTree);
+                    EventDriven = Initialize(loopback,session,200_000,true) >= 0;
                 }
             }
-            if (!EventDriven) Com.Check(Initialize(loopback,session,captureDuration,false),"initialize non-event capture");
+            if (!EventDriven)
+            {
+                if (preferEvents) { Client.Dispose(); Client = Activate(pid,token,excludeProcessTree); }
+                Com.Check(Initialize(loopback,session,200_000,false),"initialize non-event capture");
+            }
+            _pollMilliseconds = Math.Clamp((int)Math.Round(SharedAudioBuffers.DefaultPeriod(Client) / 10_000d), 3, 10);
             Service = Client.Service(14,new("C8ADBD64-E71E-48a0-A4DE-185C395CD317"));
-            _buffer = ArrayPool<byte>.Shared.Rent(16384);
         }
         catch { Dispose(); throw; }
     }
     internal bool WaitForPacket(int timeoutMs)
     {
         _token.ThrowIfCancellationRequested();
-        if (EventDriven)
-        {
-            int signaled = WaitHandle.WaitAny(_waits,timeoutMs);
-            _token.ThrowIfCancellationRequested();
-            return signaled != WaitHandle.WaitTimeout;
-        }
-        _token.WaitHandle.WaitOne(timeoutMs < 0 ? 10 : Math.Min(10,timeoutMs));
+        int wait = EventDriven ? timeoutMs : timeoutMs < 0 ? _pollMilliseconds : Math.Min(_pollMilliseconds, timeoutMs);
+        int signaled = WaitHandle.WaitAny(_waits, wait);
         _token.ThrowIfCancellationRequested();
-        return true;
-    }
-    protected override void ReleaseStorage()
-    {
-        if (_buffer is { } buffer) { _buffer = null; ArrayPool<byte>.Shared.Return(buffer); }
+        if (_waits.Length == 3 && signaled == 1) return false;
+        return !EventDriven || signaled != WaitHandle.WaitTimeout;
     }
     internal void Drain(PcmPacket packet) => DrainCore(packet, null);
-    internal void DrainBytes(Action<ReadOnlyMemory<byte>> packet) => DrainCore(null, packet);
+    internal void DrainShared(Action<CapturedPcm> packet) => DrainCore(null, packet);
 
-    private void DrainCore(PcmPacket? samplesPacket, Action<ReadOnlyMemory<byte>>? bytesPacket)
+    private void DrainCore(PcmPacket? samplesPacket, Action<CapturedPcm>? sharedPacket)
     {
         Com reader = Service!;
         // Bound dispatch work when a slow consumer lets the engine refill continuously.
-        for (int drained = 0; drained < 64 && reader.UInt32(5) > 0; drained++)
+        for (int drained = 0; drained < 64; drained++)
         {
+            if (reader.UInt32(5) == 0) return;
             _token.ThrowIfCancellationRequested();
             nint data = 0;
             uint frames = 0, flags = 0;
-            int hr = ((delegate* unmanaged[Stdcall]<nint,nint*,uint*,uint*,ulong*,ulong*,int>)reader.Slot(3))(reader.Handle,&data,&frames,&flags,null,null);
+            ulong position = 0, qpc = 0;
+            int hr = ((delegate* unmanaged[Stdcall]<nint,nint*,uint*,uint*,ulong*,ulong*,int>)reader.Slot(3))
+                (reader.Handle,&data,&frames,&flags,&position,&qpc);
             Com.Check(hr,"IAudioCaptureClient.GetBuffer");
             if (hr == 0x08890001) return;
             if ((flags & 1) != 0) ++Discontinuities;
-            byte[]? overflow = null;
+            CapturedPcm? packet = null;
             try
             {
-                int length;
-                byte[] buffer;
                 try
                 {
-                    length = checked((int)frames * 4);
+                    int length = checked((int)frames * CapturedPcm.FrameBytes);
                     if (length > 192_000) throw new InvalidDataException("Unexpected process capture packet larger than one second.");
                     if (length == 0) return;
-                    buffer = _buffer!;
-                    if (length > buffer.Length) buffer = overflow = ArrayPool<byte>.Shared.Rent(length);
-                    var samples = buffer.AsSpan(0,length);
-                    if ((flags & 2) != 0 || data == 0) samples.Clear();
+                    bool silent = (flags & 2) != 0 || data == 0;
+                    packet = _packets.Rent(length, TrackTiming(flags, position, qpc), silent);
+                    var samples = packet.Buffer.AsSpan(0,length);
+                    if (silent) samples.Clear();
                     else new ReadOnlySpan<byte>((void*)data,length).CopyTo(samples);
                 }
                 finally { Com.Check(((delegate* unmanaged[Stdcall]<nint,uint,int>)reader.Slot(4))(reader.Handle,frames),"IAudioCaptureClient.ReleaseBuffer"); }
-                if (bytesPacket != null) bytesPacket(buffer.AsMemory(0,length));
-                else samplesPacket!(MemoryMarshal.Cast<byte,short>(buffer.AsSpan(0,length)));
+                if (sharedPacket != null) sharedPacket(packet);
+                else samplesPacket!(MemoryMarshal.Cast<byte,short>(packet.Bytes.Span));
             }
-            finally { if (overflow != null) ArrayPool<byte>.Shared.Return(overflow); }
+            finally { packet?.Release(); }
         }
+        // A bounded batch can return while WASAPI still has readable frames.
+        // Keep capture runnable even if the engine has no new event to deliver.
+        if (EventDriven && reader.UInt32(5) != 0) BufferEvent.Set();
+    }
+
+    private CaptureTiming TrackTiming(uint flags, ulong position, ulong qpc)
+    {
+        long now = Stopwatch.GetTimestamp();
+        ulong nowQpc = AudioClockEstimate.ToQpc(now);
+        long sampleTime = now;
+        bool valid = (flags & 4) == 0 && AudioClockEstimate.IsPlausible(qpc, nowQpc);
+        bool clockMovedBack = valid && qpc < _lastQpc;
+        bool discontinuity = (flags & 1) != 0;
+        if (discontinuity || (_lastArrival != 0 && now - _lastArrival > Stopwatch.Frequency / 5) || clockMovedBack)
+        {
+            _generation = Interlocked.Increment(ref _nextGeneration);
+            _clock = default;
+            _lastQpc = 0;
+        }
+        _lastArrival = now;
+        if (clockMovedBack || discontinuity) _timestampOffset = -1;
+        if (valid)
+        {
+            _clock.Observe(position, qpc, CapturedPcm.SampleRate);
+            _lastQpc = qpc;
+            long packetTick = (long)(qpc * (Stopwatch.Frequency / (double)TimeSpan.TicksPerSecond));
+            long age = now - packetTick;
+            if (age >= 0 && age < 5 * Stopwatch.Frequency)
+            {
+                // Preserve fixed engine/driver delay. Only excess age indicates that
+                // the capture thread is draining already queued packets.
+                if (_timestampOffset < 0 || age < _timestampOffset) _timestampOffset = age;
+                sampleTime -= age - _timestampOffset;
+            }
+        }
+        return new(now, sampleTime, _generation, ++_sequence, _clock.RateAt(nowQpc));
     }
 }

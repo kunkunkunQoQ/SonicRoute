@@ -404,7 +404,9 @@ internal static partial class Program
             using var player = new WasapiPcmPlayer(pcm, null);
             var profile = AudioLatencyProfile.For(mode);
             int[] validCandidates = profile.GetWasapiLatencyCandidates(player.DeviceDefaultPeriodMs);
-            Check(player.DeviceDefaultPeriodMs > 0 && validCandidates.Contains(player.ActualRequestedLatencyMs),
+            Check(player.DeviceDefaultPeriodMs > 0 && (player.NegotiatedSharedPeriod
+                    ? player.ActualRequestedLatencyMs > 0
+                    : validCandidates.Contains(player.ActualRequestedLatencyMs)),
                 $"WASAPI negotiates valid shared latency for {mode} (period={player.DeviceDefaultPeriodMs:F2}ms, requested={player.ActualRequestedLatencyMs}ms)");
 
             // Verify WasapiPcmPlayer constructor enabled playback priming on pcm without emitting sound.
@@ -413,11 +415,17 @@ internal static partial class Program
             pcm.Read(silentRead, 0, silentRead.Length);
             Check(pcm.BufferedSamples == 960,
                 $"WasapiPcmPlayer enables playback priming on {mode} source");
+            pcm.Write(new float[profile.PrimeBufferSamples]);
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+            player.PlayAndConfirmAsync(deadline.Token).GetAwaiter().GetResult();
+            Check(pcm.SamplesConsumed > 0, $"WASAPI consumes primed {mode} PCM on the real endpoint");
+            player.Stop();
 
             negotiated[mode.ToString()] = new
             {
                 player.DeviceDefaultPeriodMs,
                 player.ActualRequestedLatencyMs,
+                player.NegotiatedSharedPeriod,
                 ValidCandidates = validCandidates
             };
         }

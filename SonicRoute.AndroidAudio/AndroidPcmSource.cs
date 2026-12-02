@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Numerics;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.AndroidAudio;
 
@@ -34,6 +35,7 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     private bool _primingEnabled;
     private bool _primed;
     private int _start, _count;
+    private int _playbackEpoch;
     internal const int MaximumMirrorVolumePercent = 300;
     private float _volume = 1, _gain = 1, _mirrorGain = 1;
     private bool _smartVolume;
@@ -207,6 +209,7 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
                         if (dropFromIncoming > 0) samples = samples[dropFromIncoming..];
                         Interlocked.Add(ref _dropped, totalDrop);
                         _stableSinceMs = nowMs;
+                        ++_playbackEpoch;
                     }
                 }
                 if (samples.Length > _samples.Length)
@@ -286,9 +289,17 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     public int Read(byte[] buffer, int offset, int count)
     {
         if (count % WaveFormat.BlockAlign != 0) throw new ArgumentException("Unaligned PCM read.");
-        Span<float> destination = MemoryMarshal.Cast<byte, float>(buffer.AsSpan(offset, count));
+        ReadCore(MemoryMarshal.Cast<byte, float>(buffer.AsSpan(offset, count)), null, 0, 1d);
+        return count; // live source: an underrun is silence, not EOF
+    }
+
+    internal void ReadForWasapi(Span<float> destination, PlaybackRate playback, long now, double deviceRate) =>
+        ReadCore(destination, playback, now, deviceRate);
+
+    private void ReadCore(Span<float> destination, PlaybackRate? playback, long renderTick, double deviceClockRate)
+    {
         float gain = ComputeEffectiveGain();
-        int take = 0;
+        int take = 0, consumed = 0, missing = 0;
         lock (_gate)
         {
             double nowMs = NowMs();
@@ -315,17 +326,31 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
 
             if (!_primingEnabled || _primed)
             {
-                take = Math.Min(destination.Length, _count);
-                int first = Math.Min(take, _samples.Length - _start);
-                ApplyGain(_samples.AsSpan(_start, first), destination, gain);
-                ApplyGain(_samples.AsSpan(0, take - first), destination[first..], gain);
-                if (take > 0) { _start = (_start + take) % _samples.Length; _count -= take; }
+                double requestMs = destination.Length * 1000d / ((playback?.SampleRate ?? SampleRate) * Channels);
+                double lowWaterMs = Math.Clamp(_profile.PrimeMs - Math.Max(requestMs, _lastPacketDurationMs) +
+                    Math.Min(12, _estimatedJitterMs), 3, _targetBufferMs);
+                if (playback != null && playback.UseResampler(renderTick, _playbackEpoch,
+                    _count * 1000d / (SampleRate * Channels), lowWaterMs, deviceClockRate, _count > 0))
+                {
+                    take = playback.Read(_samples, _start, _count, destination, out consumed);
+                    ApplyGain(destination[..take], destination, gain);
+                }
+                else
+                {
+                    take = consumed = Math.Min(destination.Length, _count);
+                    int first = Math.Min(take, _samples.Length - _start);
+                    ApplyGain(_samples.AsSpan(_start, first), destination, gain);
+                    ApplyGain(_samples.AsSpan(0, take - first), destination[first..], gain);
+                }
+                if (consumed > 0) { _start = (_start + consumed) % _samples.Length; _count -= consumed; }
                 if (_hasReceivedAudio && destination.Length > 0)
                 {
                     if (take < destination.Length)
                     {
-                        if (!releasedByTimeout) RecordUnderrunLocked(destination.Length - take, nowMs);
+                        missing = (int)Math.Round((destination.Length - take) * (playback?.NominalStep ?? 1d));
+                        if (!releasedByTimeout) RecordUnderrunLocked(missing, nowMs);
                         else _stableSinceMs = nowMs;
+                        playback?.FadeTail(destination[..take]);
                     }
                     else
                     {
@@ -334,11 +359,59 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
                 }
             }
             destination[take..].Clear();
-            Interlocked.Add(ref _read, take);
-            Interlocked.Add(ref _underflow, destination.Length - take);
+            Interlocked.Add(ref _read, consumed);
+            Interlocked.Add(ref _underflow, missing != 0 ? missing :
+                (int)Math.Round((destination.Length - take) * (playback?.NominalStep ?? 1d)));
         }
         PlaybackBufferRequested?.Invoke();
-        return count; // live source: an underrun is silence, not EOF
+    }
+
+    internal sealed class PlaybackRate(int sampleRate)
+    {
+        private readonly StereoResampler _resampler = new(AndroidPcmSource.SampleRate / (double)sampleRate);
+        private AudioDrift _drift;
+        private double _step = 1d;
+        private int _epoch = -1;
+        private bool _active = sampleRate != AndroidPcmSource.SampleRate;
+        internal int SampleRate { get; } = sampleRate;
+        internal double NominalStep => AndroidPcmSource.SampleRate / (double)SampleRate;
+        internal void Reset() => _epoch = -1;
+
+        internal bool UseResampler(long now, int epoch, double waterMs, double desiredMs, double deviceRate, bool hasInput)
+        {
+            if (_epoch != epoch)
+            {
+                _resampler.Reset();
+                _drift = default;
+                _epoch = epoch;
+            }
+            if (hasInput)
+            {
+                double correction = _drift.Observe(now, waterMs / 1000, desiredMs / 1000, 1d / deviceRate);
+                _active |= Math.Abs(correction - 1d) > 0.00005;
+                _step = NominalStep * correction;
+            }
+            return _active;
+        }
+
+        internal int Read(ReadOnlySpan<float> ring, int start, int samples, Span<float> destination, out int consumed)
+        {
+            int frames = _resampler.Read(ring, start, samples / Channels, destination, _step, out int used);
+            consumed = used * Channels;
+            return frames * Channels;
+        }
+
+        internal void FadeTail(Span<float> samples)
+        {
+            int frames = Math.Min(samples.Length / Channels, SampleRate / 1000);
+            var tail = samples[(samples.Length - frames * Channels)..];
+            for (int i = 0; i < frames; i++)
+            {
+                float gain = (frames - i - 1) / (float)frames;
+                tail[i * Channels] *= gain;
+                tail[i * Channels + 1] *= gain;
+            }
+        }
     }
 
     private double NowMs() => _clockMs != null ? _clockMs() : Stopwatch.GetTimestamp() * TimestampToMs;
@@ -403,6 +476,12 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
                     _lastDecayMs = nowMs;
                 }
             }
+        }
+        else
+        {
+            DiscardBufferedAudioLocked();
+            _primed = false;
+            _primeWaitStartMs = double.NaN;
         }
         _lastPacketDurationMs = packetDurationMs;
     }
@@ -514,6 +593,7 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
         lock (_gate)
         {
             _start = _count = 0;
+            ++_playbackEpoch;
             _smartEnvelope = 0f;
             _meterUnreadPeak = -1f;
             _meterActivePeak = 0f;
@@ -525,6 +605,26 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
             ResetSessionAdaptationLocked();
         }
         Mirrors?.ClearBuffers();
+    }
+
+    internal void DiscardStalePlayback()
+    {
+        lock (_gate)
+        {
+            if (NowMs() - _lastArrivalMs > 250)
+            {
+                DiscardBufferedAudioLocked();
+                _primed = false;
+                _primeWaitStartMs = double.NaN;
+            }
+        }
+    }
+
+    private void DiscardBufferedAudioLocked()
+    {
+        Interlocked.Add(ref _dropped, _count);
+        _start = _count = 0;
+        ++_playbackEpoch;
     }
 }
 

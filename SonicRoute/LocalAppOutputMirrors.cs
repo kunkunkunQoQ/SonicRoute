@@ -423,7 +423,7 @@ internal static partial class LocalAppOutputMirrors
         {
             var player = new DesktopMirrorPlayer(AudioService.IsSystemDefault(id) ? null : id
 #if SONICROUTE_NATIVE_PC
-                , _renderWake, _measurement
+                , _measurement
 #endif
             );
             var sink = new Sink(id, player);
@@ -458,6 +458,7 @@ internal static partial class LocalAppOutputMirrors
             foreach (var sink in previous) if (!next.Contains(sink)) sink.Dispose();
         }
 
+#if !SONICROUTE_NATIVE_PC
         private void Push(ReadOnlyMemory<byte> packet)
         {
             var outputs = Sinks;
@@ -484,6 +485,7 @@ internal static partial class LocalAppOutputMirrors
             foreach (var sink in outputs) sink.DesktopPlayer.Write(packet);
 #endif
         }
+#endif
 
         internal async Task StopAsync()
         {
@@ -493,9 +495,6 @@ internal static partial class LocalAppOutputMirrors
             _stop.Cancel();
             try { await Capture.ConfigureAwait(false); } catch (OperationCanceledException) { } catch (Exception ex) { Debug.WriteLine(ex); }
             Replace([]);
-#if SONICROUTE_NATIVE_PC
-            _renderWake.Dispose();
-#endif
             _process.Dispose();
             _stop.Dispose();
             _owner?.Dispose();

@@ -112,6 +112,8 @@ internal static partial class Program
         }
         var samplesToSend = new byte[5 * 960 * 4];
         RandomNumberGenerator.Fill(samplesToSend);
+        Check(await ((SrapPcmOutput)output).WriteLiveAsync(samplesToSend.AsMemory(0, 4), 0, ct) == 0,
+            "expired capture frames are discarded before consuming a sequence number or credit");
         var write = output.Stream.WriteAsync(samplesToSend, ct).AsTask();
         async Task ReadPacket(int packet)
         {

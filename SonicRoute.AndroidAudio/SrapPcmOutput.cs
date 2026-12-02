@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Text.Json;
 
 namespace SonicRoute.AndroidAudio;
@@ -146,8 +147,15 @@ internal sealed class SrapPcmOutput : Stream, IPhonePcmConnection
     }
 
     public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        => await WriteCoreAsync(buffer, long.MaxValue, cancellationToken).ConfigureAwait(false);
+
+    internal ValueTask<int> WriteLiveAsync(ReadOnlyMemory<byte> buffer, long expiresAt, CancellationToken token)
+        => WriteCoreAsync(buffer, expiresAt, token);
+
+    private async ValueTask<int> WriteCoreAsync(ReadOnlyMemory<byte> buffer, long expiresAt, CancellationToken cancellationToken)
     {
         if ((buffer.Length % FrameBytes) != 0) throw new InvalidDataException("Incomplete stereo PCM frame.");
+        int written = 0;
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(stop.Token, cancellationToken);
         var ct = operation.Token;
         await writing.WaitAsync(ct).ConfigureAwait(false);
@@ -161,6 +169,7 @@ internal sealed class SrapPcmOutput : Stream, IPhonePcmConnection
                 {
                     ct.ThrowIfCancellationRequested();
                     if (ended.Task.IsCompletedSuccessfully) throw ended.Task.Result;
+                    if (expiresAt != long.MaxValue && Stopwatch.GetTimestamp() >= expiresAt) break;
                     wait = sent - acknowledged >= Window ? (credit ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task : null;
                     if (wait == null)
                     {
@@ -171,8 +180,10 @@ internal sealed class SrapPcmOutput : Stream, IPhonePcmConnection
                 }
                 if (wait != null) { await wait.WaitAsync(TimeSpan.FromSeconds(5), ct).ConfigureAwait(false); continue; }
                 await session.WriteDataFrameAsync(Id, payload.AsMemory(0, 12 + size), ct).ConfigureAwait(false);
+                written += size;
                 buffer = buffer[size..];
             }
+            return written;
         }
         catch (Exception ex) { Abort(ex); throw; }
         finally { writing.Release(); }

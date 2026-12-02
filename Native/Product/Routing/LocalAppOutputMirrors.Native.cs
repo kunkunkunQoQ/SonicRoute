@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Buffers;
+using System.Runtime.InteropServices;
 using SonicRoute.Native.Audio;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core.Models;
@@ -79,7 +81,6 @@ internal static partial class LocalAppOutputMirrors
 
     private sealed partial class Route
     {
-        private readonly AutoResetEvent _renderWake = new(false);
         private readonly MirrorMeasurement _measurement = new();
         internal string? GainAppKey { get; private set; }
 
@@ -113,26 +114,63 @@ internal static partial class LocalAppOutputMirrors
 
         private Task CaptureNativeAsync(Action started) => Task.Factory.StartNew(() =>
         {
-            using var mta = new MtaScope();
-            using var capture = new ProcessCapture((uint)ProcessId, new Guid(ProcessCaptureIdentity.SessionId), _stop.Token, renderWake: _renderWake);
-            void Deliver(ReadOnlyMemory<byte> pcm)
+            bool ready = false;
+            ProcessCapture? active = null;
+            long priorDiscontinuities = 0;
+#if SONICROUTE_PHONE
+            float[]? phoneScratch = null;
+#endif
+            void Deliver(CapturedPcm pcm)
             {
-                if (!_measurement.Enabled) { Push(pcm); return; }
-                long before = Stopwatch.GetTimestamp();
-                long allocations = GC.GetAllocatedBytesForCurrentThread();
-                Push(pcm);
-                _measurement.Record(before,Stopwatch.GetTimestamp(),pcm.Length,capture.Discontinuities,
-                    GC.GetAllocatedBytesForCurrentThread()-allocations);
+                bool measure = _measurement.Enabled;
+                long before = measure ? Stopwatch.GetTimestamp() : 0;
+                long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
+                var outputs = Sinks;
+                foreach (var sink in outputs) sink.DesktopPlayer?.Write(pcm);
+#if SONICROUTE_PHONE
+                PushToPhones(outputs, pcm, ref phoneScratch);
+#endif
+                if (measure)
+                    _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Bytes.Length, priorDiscontinuities + active!.Discontinuities,
+                        GC.GetAllocatedBytesForCurrentThread() - allocations);
             }
-            Action<ReadOnlyMemory<byte>> dispatch = Deliver;
-            capture.Start();
-            _measurement.Started(capture.EventDriven);
-            started();
-            while (capture.WaitForPacket(Timeout.Infinite))
+            try
             {
-                capture.DrainBytes(dispatch);
-                foreach (var sink in Sinks) sink.DesktopPlayer?.Drain();
+                ProcessCapture.Run((uint)ProcessId, new Guid(ProcessCaptureIdentity.SessionId), _stop.Token, Deliver, capture =>
+                {
+                    if (active != null) priorDiscontinuities += active.Discontinuities;
+                    active = capture;
+                    if (ready) return;
+                    ready = true;
+                    _measurement.Started(capture.EventDriven);
+                    started();
+                });
+            }
+            finally
+            {
+#if SONICROUTE_PHONE
+                if (phoneScratch != null) ArrayPool<float>.Shared.Return(phoneScratch);
+#endif
             }
         }, _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+#if SONICROUTE_PHONE
+        private static void PushToPhones(Sink[] outputs, CapturedPcm pcm, ref float[]? scratch)
+        {
+            bool hasPhone = false;
+            foreach (var sink in outputs) hasPhone |= sink.Pcm != null;
+            if (!hasPhone) return;
+            var samples = MemoryMarshal.Cast<byte, short>(pcm.Bytes.Span);
+            if (scratch == null || scratch.Length < samples.Length)
+            {
+                if (scratch != null) ArrayPool<float>.Shared.Return(scratch);
+                scratch = ArrayPool<float>.Shared.Rent(samples.Length);
+            }
+            var floats = scratch.AsSpan(0, samples.Length);
+            for (int i = 0; i < samples.Length; i++) floats[i] = samples[i] * (1f / 32768);
+            var metrics = pcm.Silent ? (0, 0f) : AndroidPcmSource.Measure(floats);
+            foreach (var sink in outputs) sink.Pcm?.WriteMeasured(floats, metrics);
+        }
+#endif
     }
 }
