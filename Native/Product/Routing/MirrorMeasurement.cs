@@ -4,13 +4,7 @@ using System.Text.Json.Serialization;
 namespace SonicRoute.Native.Product;
 
 internal sealed record MirrorSinkStatus(string Endpoint, long SubmittedFrames, long OverflowFrames,
-    long EmptyAfterStart, double? FirstSignalMs, long NonSilentPacketFrames)
-{
-    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-    public MirrorSinkBuffer? Buffer { get; init; }
-}
-internal sealed record MirrorSinkBuffer(int SampleRate, int PeriodFrames, int CapacityFrames, int PaddingFrames,
-    int QueuedInputFrames, int DriftPpm, bool NegotiatedPeriod);
+    long EmptyAfterStart, double? FirstSignalMs, long NonSilentPacketFrames);
 internal sealed record MirrorStatus(int Pid, bool Active, bool EventDriven, long Packets, long CapturedFrames,
     long Discontinuities, double? FirstPacketMs, double? StartToFirstPacketMs, double? P99DispatchMs,
     long? DispatchAllocatedBytes, MirrorSinkStatus[] Sinks);

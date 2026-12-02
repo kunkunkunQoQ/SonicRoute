@@ -17,8 +17,6 @@ internal sealed class DesktopMirrorPlayer : IDisposable
     private readonly Thread _thread;
     private int _closed, _resuming, _wantInput = 1;
     private int _gain = MirrorGainState.DefaultMaximumVolumePercent;
-    private int _deviceRate, _period, _capacity, _padding, _queued, _driftPpm;
-    private bool _negotiatedPeriod;
     private long _lastService, _wakeAfter;
     private long _written, _dropped, _emptyAfterStart, _firstWrite, _signalFrames;
     internal string EndpointId { get; private set; } = "";
@@ -41,12 +39,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
 
     internal MirrorSinkStatus Status() => new(EndpointId, Volatile.Read(ref _written),
         _packets.Dropped + Volatile.Read(ref _dropped), Volatile.Read(ref _emptyAfterStart),
-        _measurement.Milliseconds(Volatile.Read(ref _firstWrite)), Volatile.Read(ref _signalFrames))
-    {
-        Buffer = !_measurement.Enabled ? null : new(Volatile.Read(ref _deviceRate), Volatile.Read(ref _period),
-            Volatile.Read(ref _capacity), Volatile.Read(ref _padding), Volatile.Read(ref _queued),
-            Volatile.Read(ref _driftPpm), Volatile.Read(ref _negotiatedPeriod))
-    };
+        _measurement.Milliseconds(Volatile.Read(ref _firstWrite)), Volatile.Read(ref _signalFrames));
 
     internal void Write(CapturedPcm packet)
     {
@@ -86,10 +79,6 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     using var output = new PcmRender(endpoint, Guid.Empty, preferMix: true);
                     using var clock = output.OpenClock();
                     using var playback = new Playback(this, output);
-                    _deviceRate = output.SampleRate;
-                    _period = output.PeriodFrames;
-                    _capacity = (int)output.Capacity;
-                    _negotiatedPeriod = output.Settings.NegotiatedPeriod;
                     Volatile.Write(ref _wakeAfter, Math.Max(Stopwatch.Frequency / 100,
                         output.PeriodFrames * 2L * Stopwatch.Frequency / output.SampleRate));
                     _ready.TrySetResult();
@@ -253,19 +242,13 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     // while sustained excess is measured in the unsubmitted FIFO.
                     double queued = Buffered;
                     if (_resampling) queued = Math.Max(0, queued - _resampler.Lookahead);
-                    correction = _drift.Observe(now, queued / Rate,
+                    _drift.Observe(now, queued / Rate,
                         _reserve / (double)Rate, _clockRate / (clock?.RateAt(now) ?? 1d));
                 }
                 if (_reserve > 0 && now - _lastShortage > 10 * Stopwatch.Frequency)
                 {
                     _reserve = Math.Max(0, _reserve - Math.Max(1, _periodIn / 8));
                     _lastShortage = now;
-                }
-                if (_sink._measurement.Enabled)
-                {
-                    Volatile.Write(ref _sink._padding, padding);
-                    Volatile.Write(ref _sink._queued, Buffered);
-                    Volatile.Write(ref _sink._driftPpm, (int)Math.Round((correction - 1d) * 1_000_000));
                 }
                 if (_running)
                 {

@@ -32,5 +32,5 @@ VS Code 提供 Full 与 Lite 的 x64 构建任务，默认任务是 Full。需�
 - Windows 端点与会话经 Native/Audio 访问。ProductAudio 控制音量、静音、设备及订阅。普通应用路由和显式多选通过 ProductRouting 进入原有 AppPlaybackOutputs 及 AppPlaybackRestore。产品中从未打开 UI 也能通过规则或管道使用这些服务。
 - 读取命令包括 status、apps [offset]、devices render|capture、default <flow> <role>、volume <flow> <设备ID、default或PID>、route <PID> <flow>、outputs-get <PID>、mirror-status <PID>、output-state 及 automation-status。输入输出分别使用 capture 和 render。
 - 绝对音量或静音写入使用 volume <flow> <target> level <0..100> 或 mute <true|false>。拖动产生的每应用音量写入使用 volume-queue <PID> <百分比>，volume-flush 等待已提交写入。route <PID> <flow> <设备ID或default> 切换应用路由。outputs-set <PID> <首选> [选中的各个ID] 表达显式多输出。
-- 设置 SONICROUTE_CANDIDATE_METRICS=1 后，活动镜像记录固定容量的处理样本，退出后写 profile/last-exit.json。测量方法与范围见 [性能工具](../Measurements/README.md)。测试程序只作为客户端、事件发生源或读数方。
+- 隔离候选设置 `SONICROUTE_CANDIDATE_METRICS=1` 后，可用 `mirror-status` 读取捕获分发统计。退出时写入 `last-exit.json`，用于核对资源释放。Windows 捕获转发的共用实现、测量口径和系统边界见 [性能工具](../Measurements/README.md#windows-捕获转发)。
 - HostProbe、AudioProbe、FullProbe 和 GraphicsProbe 继续使用各自的项目入口。WPF 1.36 比较基准由本地 `v1.36` 标签固定，提交为 `3d9f9e1083b228f666e30d97e3c8edfce5e6654a`。

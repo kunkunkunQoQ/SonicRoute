@@ -60,7 +60,7 @@ internal static unsafe class SharedAudioBuffers
                     var output = TryLowLatency(endpoint, (PcmFormat*)mix, idPtr, ready, periodFloorMs, out uint period);
                     if (output != null)
                     {
-                        settings = new(native, period, normal, true, 0);
+                        settings = new(native, period, true, 0);
                         return output;
                     }
                 }
@@ -69,7 +69,7 @@ internal static unsafe class SharedAudioBuffers
             var compatible = TryLowLatency(endpoint, &requested, idPtr, ready, periodFloorMs, out uint compatiblePeriod);
             if (compatible != null)
             {
-                settings = new(requested, compatiblePeriod, normal, true, 0);
+                settings = new(requested, compatiblePeriod, true, 0);
                 return compatible;
             }
             lastError = unchecked((int)0x88890008); // AUDCLNT_E_UNSUPPORTED_FORMAT
@@ -81,7 +81,7 @@ internal static unsafe class SharedAudioBuffers
                     lastError = Initialize(output, requested, 0, duration * 10_000L, session, ready);
                     if (lastError < 0) continue;
                     settings = new(requested, Math.Max(1u, (uint)Math.Round(normal * requested.Rate / 10_000_000d)),
-                        normal, false, duration);
+                        false, duration);
                     var accepted = output;
                     output = null;
                     return accepted;
@@ -202,5 +202,5 @@ internal static unsafe class SharedAudioBuffers
     }
 }
 
-internal readonly record struct RenderStreamFormat(PcmFormat Format, uint PeriodFrames, long DefaultPeriod,
-    bool NegotiatedPeriod, int LegacyBufferRequestMs);
+internal readonly record struct RenderStreamFormat(PcmFormat Format, uint PeriodFrames, bool NegotiatedPeriod,
+    int LegacyBufferRequestMs);
