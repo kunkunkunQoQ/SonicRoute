@@ -23,7 +23,7 @@
     "storeInstall": "商店安装",
     "liteRequirement": "单个 EXE，内置 .NET 10 Native AOT 运行时，无需另行安装 .NET 运行时。",
     "storeRequirement": "通过 Microsoft Store 单独安装和更新，在架版本以商店页面为准。",
-    "runtimeNote": "桌面版支持 Windows 10 2004（内部版本 19041）及更高版本和 Windows 11。使用逐进程音频捕获向额外设备转发时，需要 Windows 内部版本 20348 或更高。",
+    "runtimeNote": "桌面版支持 Windows 10 2004（内部版本 19041）及更新版本，包括 Windows 11。逐进程音频转发取决于 Windows 在运行时能否启动捕获并返回 PCM 音频。",
     "steps": [
         "**启动程序。** 运行与电脑架构匹配的 EXE。双击通知区域的 SonicRoute 图标打开主窗口。",
         "**选择播放设备。** 打开「应用」页，选择正在播放声音的应用。拖动实线，将它连到要用的主播放设备。点击「+」可添加转发，再单独调节每路的音量和静音。",

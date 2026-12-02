@@ -44,7 +44,7 @@ v2.01 comes in two portable editions. Choose **Full** for Windows audio, Android
 📱 **SonicRoute Android app (optional).** You don’t need to install a phone app to connect Android to your PC—Windows Full works directly over USB or wireless debugging (ADB). Installing the app adds debugging-free local network pairing and also lets you use it standalone on Android 10+ to set playback outputs per app (routing third-party apps requires Shizuku or direct Root). [Android app releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installation instructions](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
-> The desktop app runs on Windows 10 version 2004 (build 19041) or later, including Windows 11. Capturing a single app’s audio to forward it to additional outputs requires Windows build 20348 or later.
+> The desktop app runs on Windows 10 version 2004 (build 19041) or later, including Windows 11. Per-process audio forwarding depends on whether Windows can open the capture client and deliver PCM audio at runtime.
 
 <a name="quick-start"></a>
 
@@ -104,11 +104,11 @@ In Full, connect the phone over ADB and open its audio settings. The default lat
 
 ## 🆕 What’s new in v2.01
 
-**Shared audio forwarding recovery and unified Android channels**
+**Shared audio forwarding recovery, loopback compatibility, and unified Android channels**
 
-Full and Lite rework shared WASAPI forwarding and clock recovery: negotiating `IAudioClient3` shared periods with standard stream fallback, pooled PCM queues, floating-point stereo resampling, drift correction using capture QPC, `IAudioClock`, and queue watermarks, and independent per-output recovery.
+Full and Lite rework shared WASAPI forwarding and clock recovery: negotiating `IAudioClient3` shared periods with standard stream fallback, pooled PCM queues, floating-point stereo resampling, drift correction using capture QPC, `IAudioClock`, and queue watermarks, and independent per-output recovery. Per-process loopback capture also now attempts initialization starting from Windows 10 2004 (build 19041) based on runtime activation and observed PCM rather than gating at build 20348, removes engine-side autoconvert flags on virtual loopback clients, and falls back to 32-bit IEEE float stereo when 16-bit PCM is rejected.
 
-Full unifies ADB and optional SonicRoute Android app channel management for the same phone with connection mode switching, a live device capabilities view, and cooperative app audio sharing when ADB audio capture is restricted (keeping the ADB virtual display and input active). It also expands Android helper display, audio, and wired/USB fallbacks, refines H.264/HEVC reset, touch mapping, key release on focus loss, and icon retention across failover, and adds opt-in compatibility log export. See [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
+Full unifies ADB and optional SonicRoute Android app channel management for the same phone with connection mode switching, a live device capabilities view, cooperative app audio sharing when ADB audio capture is restricted (keeping the ADB virtual display and input active), and dynamic phone listen-to-PC availability updates. It also expands Android helper display, audio, and wired/USB fallbacks, refines H.264/HEVC reset, touch mapping, key release on focus loss, and icon retention across failover, and adds opt-in compatibility log export. See [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
 
 <details>
 <summary>v2.00</summary>

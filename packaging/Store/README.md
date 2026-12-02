@@ -2,7 +2,7 @@
 
 此目录保存公开的商店清单及打包脚本，不包含签名材料。应用标识、发布者标识、应用 ID 和开机启动任务 ID 沿用原商店包。
 
-开发版本由 [build/Version.props](../../build/Version.props) 的 `SonicRouteVersion` 提供。清单模板的 `0.0.0.0` 在构建或打包时替换。脚本默认使用 [AppxManifest.xml](AppxManifest.xml) 构建 Full 商店包，也支持用 `-Edition Lite` 和 [AppxManifest.Lite.xml](AppxManifest.Lite.xml) 构建独立 Lite 包。两者默认读取同版型的 .NET 10 Native AOT x64 单文件 EXE。已有 Partner Center 条目可用 `-IdentityName`、`-Publisher`、`-DisplayName` 指定包身份。在仓库根目录运行以下命令。
+开发版本由 [build/Version.props](../../build/Version.props) 的 `SonicRouteVersion` 提供（如两段小数第二段以 `0` 开头，默认映射为 Store 三位版本号，例如 `2.01` → `2.0.1.0`）。清单模板的 `0.0.0.0` 在构建或打包时替换。脚本默认使用 [AppxManifest.xml](AppxManifest.xml) 构建 Full 商店包，也支持用 `-Edition Lite` 和 [AppxManifest.Lite.xml](AppxManifest.Lite.xml) 构建独立 Lite 包。两者默认读取同版型的 .NET 10 Native AOT x64 单文件 EXE。已有 Partner Center 条目可用 `-IdentityName`、`-Publisher`、`-DisplayName` 指定包身份。在仓库根目录运行以下命令。
 
 ```powershell
 # 默认 Full 商店包

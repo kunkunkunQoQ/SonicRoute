@@ -7,6 +7,7 @@
 ## ✨ 更新亮点
 
 - 🔊 **共享音频转发管线与独立恢复（Full / Lite）**。桌面转发与外部音频播放共用 WASAPI `IAudioClient3` 共享周期协商与常规共享流回退，结合捕获时间戳、`IAudioClock` 和队列水位的漂移校正及浮点立体声重采样，单路故障可独立恢复。
+- 🧩 **逐进程回环兼容扩展与运行时验证（Full / Lite）**。Windows 10 2004（内部版本 19041）起即可尝试 `VAD\Process_Loopback` 捕获（不再在启动前以 Build 20348 一刀切拦截），依据真实激活与 PCM 数据包动态判定可用性；虚拟回环客户端改用显式格式初始化，16 位 PCM 被拒时自动回退至 32 位浮点立体声并转换为 16 位 PCM，同时实时同步手机“收听电脑声音”可用状态。
 - 🔗 **Android 统一通道状态、能力视图与协同共享（Full）**。同一手机同时关联 ADB 与 SonicRoute Android App 时，可切换连接模式（自动协同 / 仅使用 ADB / 仅使用手机 App）并按功能查看各通道可用状态；当部分系统限制 ADB 音频捕获时，可在保持 ADB 虚拟屏与远程控制的同时通过已绑定的手机 App 协同共享声音。
 - 📱 **Android 显示、输入与音频捕获兼容增强（Full）**。扩展 Android 辅助程序（`sonicroute-catalog.jar`）的屏幕采集、有线/USB 播放输出及音频捕获回退路径；改进 H.264/HEVC 编码重启重置、原生触控坐标映射与视频窗口失焦按键释放，防止同机音频回环与重复播放或镜像窗口。
 - 🛠️ **按设备兼容性诊断与图标保留（Full）**。支持按设备开启有界兼容性报告并导出本地日志；补齐局域网/VPN 不可达、远程控制拒绝与 ADB 捕获受限的九语言提示，并在通道切换转移时保留已缓存的手机应用图标。
@@ -19,7 +20,8 @@
 
 - **WASAPI 共享周期协商与浮点重采样**。重构 `SharedAudioBuffers` 与桌面/外部音频渲染管线，优先通过 `IAudioClient3` 协商兼容的共享周期，不支持或被占用时自动回退到常规共享流；每路转发使用池化捕获缓冲（`CapturedPcm`）、有界队列与独立的 MMCSS 渲染线程，格式一致时直接写入，存在采样率或时钟差异时启用 `StereoResampler` 浮点立体声重采样与 `AudioTiming` 时钟漂移校正。
 - **异常恢复与积压保护**。发生音频积压时丢弃过期数据，检测到断续后重置时序；单路输出设备出现异常时独立重试恢复，不影响原主输出及其他并行输出。
-- **测量与验证范围**。2026-12-02 本机 x64 测量（详见 [Native/Measurements/README.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.01/Native/Measurements/README.md#windows-%E6%8D%95%E8%8E%B7%E8%BD%AC%E5%8F%91)）显示，30 秒双路端点回采 P50 由 93.46 ms 降至 63.08 ms（HDA）、由 68.94 ms 降至 66.95 ms（MIXLINE），双路冒烟均匹配 13/13 个标记且队列零溢出。Steam 源实测按 480 帧（10 ms）交付捕获数据；声学出声、蓝牙传输及实际休眠恢复仍以对应物理硬件环境为准。
+- **Windows 10 2004+ 逐进程回环兼容与浮点回退**。新增共享的 `ProcessLoopbackSupport`，将 `VAD\Process_Loopback` 尝试门槛由 Windows Build 20348 放宽至 Windows 10 2004（内部版本 19041），分别跟踪包含进程树与排除进程树两种模式的运行时验证状态，并将不可用平台错误（`E_NOTIMPL`、`E_NOINTERFACE`、`ERROR_NOT_SUPPORTED`、`ERROR_CALL_NOT_IMPLEMENTED` 或缺失导出/DLL）与可重试的目标/端点/超时错误区分；当 16 位 PCM 初始化被拒时，桌面转发（`ProcessCapture`）与 Android 传声/收听捕获（`PcProcessLoopbackCapture`）取消虚拟回环客户端的引擎自动转换标记，依次回退至事件驱动或轮询模式下的 48 kHz 32 位 IEEE 浮点立体声并通过 `FloatToPcm16` 转换，同时补充空客户端与非静音空指针包校验；Full 端的 `PcToPhoneAudioManager` 与 `SrapPcListening` 改用运行时能力检测与 `AvailabilityChanged` 通知动态更新状态。
+- **测量与验证范围**。2026-12-02 本机 x64 测量（详见 [Native/Measurements/README.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.01/Native/Measurements/README.md#windows-%E6%8D%95%E8%8E%B7%E8%BD%AC%E5%8F%91)）显示，30 秒双路端点回采 P50 由 93.46 ms 降至 63.08 ms（HDA）、由 68.94 ms 降至 66.95 ms（MIXLINE），双路冒烟均匹配 13/13 个标记且队列零溢出。Steam 源实测按 480 帧（10 ms）交付捕获数据；2026-12-03 新增 `AudioProbe --process-loopback-compat`（Windows 10.0.26300.0 x64 Native AOT）通过 19041 起步判定、HRESULT 策略、浮点归一化与真实回环信号捕获验证。Windows 10 19041–20347 旧版实际是否可捕获、声学出声、蓝牙传输及实际休眠恢复仍以对应系统与物理硬件运行结果为准。
 
 ### 2. Full · Android 多通道协同、兼容回退与诊断
 
@@ -43,7 +45,8 @@
 
 - **Shared period negotiation and floating-point resampling.** Reworked `SharedAudioBuffers` and the shared WASAPI render pipeline to negotiate `IAudioClient3` shared periods when supported and fall back to standard shared streams when needed. Each forwarded output uses pooled capture chunks (`CapturedPcm`), bounded queues, and a dedicated MMCSS render thread, writing directly when formats match or using `StereoResampler` and `AudioTiming` drift correction (capture QPC, `IAudioClock`, and queue watermarks).
 - **Backlog protection and per-output recovery.** Stale buffered audio is dropped on backlog, discontinuities reset stream timing, and failing outputs recover independently without disrupting the primary output or sibling targets. Full’s Android and AirPlay WASAPI renderers share the same negotiation and drift-correction path.
-- **Measured scope.** In local x64 loopback measurements on 2026-12-02 ([Native/Measurements/README.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.01/Native/Measurements/README.md#windows-%E6%8D%95%E8%8E%B7%E8%BD%AC%E5%8F%91)), 30-second dual-output P50 moved from 93.46 ms to 63.08 ms (HDA) and 68.94 ms to 66.95 ms (MIXLINE), with 13/13 markers matched and zero queue overflow in smoke runs. Actual Process Loopback cadence depends on the OS and source engine, and hardware acoustics, Bluetooth tail latency, and real sleep recovery depend on physical devices.
+- **Windows 10 2004+ process loopback compatibility and float fallback.** Added `ProcessLoopbackSupport` so both desktop per-process forwarding (`ProcessCapture`) and Android PC-audio streaming/listening (`PcProcessLoopbackCapture`, `PcToPhoneAudioManager`, `SrapPcListening`) attempt `VAD\Process_Loopback` starting from Windows 10 2004 (build 19041) rather than gating at build 20348. Availability is confirmed by real activation and observed PCM packets, tracking include-tree and exclude-tree modes independently while separating permanent unsupported errors (`E_NOTIMPL`, `E_NOINTERFACE`, `ERROR_NOT_SUPPORTED`, `ERROR_CALL_NOT_IMPLEMENTED`, missing export/DLL) from retryable per-target or endpoint failures. Virtual process-loopback clients initialize with explicit formats (disabling engine-side `AUTOCONVERTPCM`), fall back across event-driven and polling modes to 48 kHz 32-bit IEEE float stereo converted via `FloatToPcm16` when 16-bit PCM is rejected, reject null activation clients or empty non-silent packet pointers, and dynamically update phone listen-to-PC availability via `AvailabilityChanged`.
+- **Measured scope.** In local x64 loopback measurements on 2026-12-02 ([Native/Measurements/README.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.01/Native/Measurements/README.md#windows-%E6%8D%95%E8%8E%B7%E8%BD%AC%E5%8F%91)), 30-second dual-output P50 moved from 93.46 ms to 63.08 ms (HDA) and 68.94 ms to 66.95 ms (MIXLINE), with 13/13 markers matched and zero queue overflow in smoke runs. On 2026-12-03, `AudioProbe --process-loopback-compat` (Native AOT x64 on Windows 10.0.26300.0) passed 19041 eligibility, HRESULT classification, float normalization, real loopback signal capture, and cancelled-activation checks. Actual capture availability on Windows 10 builds 19041–20347, loopback cadence, hardware acoustics, Bluetooth tail latency, and real sleep recovery depend on the runtime OS and physical devices.
 
 ### Full · Unified Android channels, fallbacks, and diagnostics
 
@@ -74,7 +77,7 @@
 | 🔒 **校验散列** | [`SHA256SUMS.txt`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SHA256SUMS.txt) | 便携包与更新清单的 SHA-256 校验值 |
 | 📱 **SonicRoute Android App** | [Android App 下载页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) / [安装说明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install) | 可选（Android 10+）。已提供正式 APK；不装 App 也可通过 ADB 与电脑互联，安装后除局域网配对外，也可在手机端独立为应用设置播放设备（切换第三方应用需 Shizuku 或 Root） |
 
-桌面版需要 Windows 10 2004（内部版本 19041）或更高版本，含 Windows 11。将选中应用的音频捕获并转发到其他本机输出需要 Windows 内部版本 20348 或更高。
+桌面版需要 Windows 10 2004（内部版本 19041）或更高版本，含 Windows 11。逐进程音频转发从 Windows 10 2004 起尝试，实际可用性取决于运行时能否启动捕获并返回 PCM 音频。
 
 手动升级同版型便携程序时，先从托盘退出旧版，再替换对应 EXE，设置和规则沿用原用户数据目录。切换版型、运行时或处理器架构时，请手动选择新包。商店版通过 Microsoft Store 安装和更新。
 

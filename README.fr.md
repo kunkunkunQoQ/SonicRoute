@@ -44,7 +44,7 @@ SonicRoute v2.01 se décline en deux éditions. Choisissez **Full** pour l’aud
 📱 **Application Android SonicRoute (facultative).** Aucune application mobile n’est requise pour relier votre téléphone au PC : Windows Full se connecte aussi directement par débogage USB ou sans fil (ADB). Si vous l’installez, elle s’associe sur le réseau local sans débogage et s’utilise également de façon autonome sur le téléphone pour choisir le périphérique de lecture de chaque application (Shizuku ou Root requis pour les applications tierces). [Versions de l’application Android](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Instructions d’installation](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
-> L’application fonctionne à partir de Windows 10 version 2004 et sous Windows 11. La capture de l’audio d’un processus pour le rediriger vers des sorties supplémentaires exige la build 20348 de Windows ou une version ultérieure.
+> L’application fonctionne à partir de Windows 10 version 2004 (build 19041), y compris sous Windows 11. Le transfert audio par processus dépend de la capacité de Windows à démarrer la capture et à fournir de l’audio PCM lors de l’exécution.
 
 <a name="quick-start"></a>
 
@@ -104,11 +104,11 @@ Dans Full, ouvrez les paramètres du téléphone connecté par ADB. Dans la rubr
 
 ## 🆕 Points forts de la version v2.01
 
-**Transfert audio partagé optimisé et canaux Android unifiés**
+**Transfert audio partagé optimisé, compatibilité loopback et canaux Android unifiés**
 
-Full et Lite refondent le pipeline de transfert WASAPI partagé et la récupération d’horloge : négociation des périodes `IAudioClient3` avec repli vers un flux partagé standard, files PCM mutualisées, rééchantillonnage stéréo en virgule flottante, correction de dérive via QPC, `IAudioClock` et seuils de file d’attente, ainsi que reprise indépendante en cas de défaut sur une sortie.
+Full et Lite refondent le pipeline de transfert WASAPI partagé et la récupération d’horloge : négociation des périodes `IAudioClient3` avec repli vers un flux partagé standard, files PCM mutualisées, rééchantillonnage stéréo en virgule flottante, correction de dérive via QPC, `IAudioClock` et seuils de file d’attente, ainsi que reprise indépendante en cas de défaut sur une sortie. La capture loopback par processus tente désormais l’initialisation dès Windows 10 version 2004 (build 19041) selon l’activation réelle et la réception de paquets PCM plutôt que de bloquer sous la build 20348, désactive la conversion automatique moteur sur les clients loopback virtuels et bascule en stéréo IEEE float 32 bits si le PCM 16 bits est refusé.
 
-Full unifie la gestion des canaux ADB et application mobile SonicRoute pour un même téléphone avec sélection du mode de connexion, vue en direct des fonctions disponibles et partage audio coopératif via l’application lorsque la capture ADB est restreinte (tout en conservant l’écran virtuel et le contrôle ADB). L’utilitaire Android enrichit les solutions de repli vidéo, audio et sortie filaire/USB, et ajoute la réinitialisation H.264/HEVC, le mappage tactile natif, le relâchement des touches à la perte de focus, la conservation des icônes lors du basculement et l’export du journal de compatibilité. Pour en savoir plus, consultez l’[Historique des versions](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
+Full unifie la gestion des canaux ADB et application mobile SonicRoute pour un même téléphone avec sélection du mode de connexion, vue en direct des fonctions disponibles, partage audio coopératif via l’application lorsque la capture ADB est restreinte (tout en conservant l’écran virtuel et le contrôle ADB) et mise à jour dynamique de la disponibilité d’écoute du PC sur téléphone. L’utilitaire Android enrichit les solutions de repli vidéo, audio et sortie filaire/USB, et ajoute la réinitialisation H.264/HEVC, le mappage tactile natif, le relâchement des touches à la perte de focus, la conservation des icônes lors du basculement et l’export du journal de compatibilité. Pour en savoir plus, consultez l’[Historique des versions](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
 
 <details>
 <summary>v2.00</summary>

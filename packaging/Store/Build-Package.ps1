@@ -21,12 +21,17 @@ if(-not $ManifestPath){
     $ManifestPath=Join-Path $PSScriptRoot $manifestFile
 }
 if(-not (Test-Path -LiteralPath $ManifestPath -PathType Leaf)){throw "Missing Store manifest: $ManifestPath"}
+[xml]$versionProperties=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../build/Version.props'))
+$sourceVersion=[string]$versionProperties.Project.PropertyGroup.SonicRouteVersion
+if($sourceVersion -notmatch '^\d+\.\d+(\.\d+)?$'){throw 'Invalid version in build/Version.props.'}
 if(-not $PackageVersion){
-    [xml]$versionProperties=[IO.File]::ReadAllText((Join-Path $PSScriptRoot '../../build/Version.props'))
-    $sourceVersion=[string]$versionProperties.Project.PropertyGroup.SonicRouteVersion
-    if($sourceVersion -notmatch '^\d+\.\d+(\.\d+)?$'){throw 'Invalid version in build/Version.props.'}
-    $sourceNumber=[Version]::Parse($sourceVersion)
-    $PackageVersion='{0}.{1}.{2}.0' -f $sourceNumber.Major,$sourceNumber.Minor,[Math]::Max(0,$sourceNumber.Build)
+    # Map leading-zero two-part versions (e.g. 2.01 -> 2.0.1.0) so Store revisions increment monotonically.
+    if($sourceVersion -match '^(\d+)\.0(\d+)$'){
+        $PackageVersion='{0}.0.{1}.0' -f $Matches[1],[int]$Matches[2]
+    }else{
+        $sourceNumber=[Version]::Parse($sourceVersion)
+        $PackageVersion='{0}.{1}.{2}.0' -f $sourceNumber.Major,$sourceNumber.Minor,[Math]::Max(0,$sourceNumber.Build)
+    }
 }
 if($PackageVersion -notmatch '^\d+\.\d+\.\d+\.0$'){throw 'Use a four-part Store version ending in .0.'}
 $version=[Version]::Parse($PackageVersion)
@@ -41,10 +46,10 @@ $output=[IO.Path]::GetFullPath($OutputDirectory)
 $exe=Join-Path $publish 'SonicRoute.exe'
 if(-not (Test-Path -LiteralPath $exe)){throw "Publish the $Edition x64 single-file application first."}
 if(Test-Path -LiteralPath $output){throw 'Use a new output directory; existing packages are retained.'}
-# Validate the matching NET10 x64 edition (Full or Lite) and reject NET8/ARM64/version mismatches
-# before creating any package files; use the same read-only identity validator as portable releases.
+# Validate the matching NET10 x64 edition (Full or Lite) against the Version.props PE identity
+# before creating any package files; Store manifest Version is mapped separately above.
 . "$PSScriptRoot/../Updates/ReleaseLayout.ps1"
-Assert-ReleaseExecutable $exe 'x64' $Edition 'net10' $PackageVersion
+Assert-ReleaseExecutable $exe 'x64' $Edition 'net10' $sourceVersion
 if(-not $SdkDirectory){
     $sdkRoot=Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
     $sdk=Get-ChildItem -LiteralPath $sdkRoot -Directory|Where-Object {

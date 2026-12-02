@@ -44,7 +44,7 @@ SonicRoute v2.01 gibt es in zwei Editionen. **Full** ergänzt PC-Audio um Androi
 📱 **SonicRoute Android-App (optional).** Für die Verbindung zwischen PC und Android ist keine App-Installation nötig – Windows Full verbindet sich auch direkt über USB- oder drahtloses Debugging (ADB). Wenn Sie die App installieren, koppelt sie ohne Debugging im lokalen Netzwerk und lässt sich zudem eigenständig auf dem Smartphone nutzen, um einzelnen Apps ein Wiedergabegerät zuzuweisen (für Drittanbieter-Apps sind Shizuku oder Root erforderlich). [Releases der Android-App](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installationsanleitung](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
-> Die allgemeine Systemanforderung ist Windows 10 ab Version 2004 oder Windows 11. Wenn SonicRoute den Ton eines einzelnen Prozesses erfasst und an zusätzliche Ausgänge weiterleitet, ist Windows-Build 20348 oder neuer erforderlich.
+> Die Desktop-App unterstützt Windows 10 ab Version 2004 (Build 19041) und Windows 11. Die prozessbezogene Audioweiterleitung setzt voraus, dass Windows zur Laufzeit die Aufnahme starten und PCM-Audio liefern kann.
 
 <a name="quick-start"></a>
 
@@ -104,11 +104,11 @@ SonicRoute reagiert vor allem auf Windows-Ereignisse. Nur wenn nötig, prüft es
 
 ## 🆕 Neu in v2.01
 
-**Verbesserte Audio-Weiterleitung und vereinte Android-Kanäle**
+**Verbesserte Audio-Weiterleitung, Loopback-Kompatibilität und vereinte Android-Kanäle**
 
-Full und Lite überarbeiten die gemeinsame WASAPI-Weiterleitung samt Taktwiederherstellung: Wo unterstützt, handelt SonicRoute `IAudioClient3`-Perioden aus und weicht bei Bedarf auf reguläre Shared-Streams aus. Gepoolte PCM-Warteschlangen, Gleitkomma-Stereo-Resampling sowie Driftkorrektur über QPC, `IAudioClock` und Füllstände erlauben zudem die unabhängige Wiederherstellung einzelner gestörter Ausgänge.
+Full und Lite überarbeiten die gemeinsame WASAPI-Weiterleitung samt Taktwiederherstellung: Wo unterstützt, handelt SonicRoute `IAudioClient3`-Perioden aus und weicht bei Bedarf auf reguläre Shared-Streams aus. Gepoolte PCM-Warteschlangen, Gleitkomma-Stereo-Resampling sowie Driftkorrektur über QPC, `IAudioClock` und Füllstände erlauben zudem die unabhängige Wiederherstellung einzelner gestörter Ausgänge. Die prozessbezogene Loopback-Aufnahme startet Initialisierungsversuche nun bereits ab Windows 10 Version 2004 (Build 19041) anhand der tatsächlichen Aktivierung und PCM-Ausgabe statt einer Sperre bei Build 20348, deaktiviert die engine-seitige Autokonvertierung für virtuelle Loopback-Clients und fällt bei abgelehntem 16-Bit-PCM auf 32-Bit-Float-Stereo zurück.
 
-Full vereint die Verwaltung von ADB und optionaler SonicRoute-Android-App für dasselbe Gerät mit Moduswechsel, Gerätefunktions-Übersicht und kooperativer Audiofreigabe über die App, falls die ADB-Audioaufnahme eingeschränkt ist (ADB-Anzeige und Eingabe bleiben aktiv). Ergänzt werden erweiterte Helper-Fallbacks für Bild, Ton und USB-/Kabelausgabe, sauberer H.264/HEVC-Reset, präzise Touch-Zuordnung, Tastenfreigabe bei Fokusverlust, Erhalt von App-Symbolen beim Kanalwechsel sowie ein optionaler Kompatibilitätsbericht. Details finden Sie unter [Versionsverlauf](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
+Full vereint die Verwaltung von ADB und optionaler SonicRoute-Android-App für dasselbe Gerät mit Moduswechsel, Gerätefunktions-Übersicht, kooperativer Audiofreigabe über die App bei eingeschränkter ADB-Audioaufnahme (ADB-Anzeige und Eingabe bleiben aktiv) sowie dynamischer Aktualisierung der Verfügbarkeit von „PC-Ton auf Smartphone“. Ergänzt werden erweiterte Helper-Fallbacks für Bild, Ton und USB-/Kabelausgabe, sauberer H.264/HEVC-Reset, präzise Touch-Zuordnung, Tastenfreigabe bei Fokusverlust, Erhalt von App-Symbolen beim Kanalwechsel sowie ein optionaler Kompatibilitätsbericht. Details finden Sie unter [Versionsverlauf](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
 
 <details>
 <summary>v2.00</summary>

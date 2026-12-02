@@ -44,7 +44,7 @@ v2.01 提供 **Full** 和 **Lite** 两种便携版。需要 Android 互联或 Ai
 📱 **SonicRoute Android App（可选）。** 连接电脑不强制安装手机端 App，Windows Full 可直接通过 USB 或无线调试（ADB）互联；安装后除局域网免调试配对外，也可在手机上独立为应用设置播放设备（切换第三方应用需 Shizuku 或 Root 权限）。 [Android App 下载页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [安装说明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
-> 桌面版支持 Windows 10 2004（内部版本 19041）及更高版本和 Windows 11。使用逐进程音频捕获向额外设备转发时，需要 Windows 内部版本 20348 或更高。
+> 桌面版支持 Windows 10 2004（内部版本 19041）及更新版本，包括 Windows 11。逐进程音频转发取决于 Windows 在运行时能否启动捕获并返回 PCM 音频。
 
 <a name="quick-start"></a>
 
@@ -104,11 +104,11 @@ SonicRoute 主要依靠系统事件检测变化，必要时才每秒检查一次
 
 ## 🆕 v2.01 更新要点
 
-**共享音频转发优化与 Android 双通道协同**
+**共享音频转发优化、回环兼容与 Android 双通道协同**
 
-Full 和 Lite 重构共享 WASAPI 转发与时钟恢复管线：优先通过 `IAudioClient3` 协商共享周期并支持常规流回退，使用池化 PCM、浮点立体声重采样及基于捕获 QPC、`IAudioClock` 与队列水位的漂移校正，并允许故障输出独立恢复。
+Full 和 Lite 重构共享 WASAPI 转发与时钟恢复管线：优先通过 `IAudioClient3` 协商共享周期并支持常规流回退，使用池化 PCM、浮点立体声重采样及基于捕获 QPC、`IAudioClock` 与队列水位的漂移校正，并允许故障输出独立恢复。逐进程音频回环捕获由 Windows Build 20348 放宽至从 Windows 10 2004（内部版本 19041）起按运行时实际激活与 PCM 返回判定可用性，取消虚拟回环客户端引擎自动转换并在 16 位 PCM 被拒时自动回退至 32 位浮点立体声转换。
 
-Full 统一同一手机的 ADB 与 SonicRoute Android App 通道管理，新增连接模式切换、实时设备能力视图与协同共享声音（ADB 音频捕获受限时可通过已绑定的手机 App 协同共享，同时保留 ADB 虚拟屏与输入）。同时扩展 Android 辅助组件的音视频与有线/USB 输出回退，改进 H.264/HEVC 重配重置、原生触控映射、视频窗失焦按键释放、跨通道图标保留及按设备兼容性日志导出。详见[版本历史](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
+Full 统一同一手机的 ADB 与 SonicRoute Android App 通道管理，新增连接模式切换、实时设备能力视图与协同共享声音（ADB 音频捕获受限时可通过已绑定的手机 App 协同共享，同时保留 ADB 虚拟屏与输入），并动态同步手机“收听电脑声音”可用状态。同时扩展 Android 辅助组件的音视频与有线/USB 输出回退，改进 H.264/HEVC 重配重置、原生触控映射、视频窗失焦按键释放、跨通道图标保留及按设备兼容性日志导出。详见[版本历史](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
 
 <details>
 <summary>v2.00</summary>

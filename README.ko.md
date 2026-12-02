@@ -44,7 +44,7 @@ v2.01 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **
 📱 **SonicRoute Android 앱(선택 사항).** PC와 연결할 때 휴대폰 앱을 반드시 설치할 필요는 없습니다. Windows Full은 USB 또는 무선 디버깅(ADB)으로 바로 연결할 수 있습니다. 앱을 설치하면 디버깅 없이 같은 로컬 네트워크에서 페어링할 수 있을 뿐 아니라, 휴대폰에서 단독으로 앱별 재생 출력 장치를 지정할 수도 있습니다(서드파티 앱 전환에는 Shizuku 또는 Root 권한 필요). [Android 앱 릴리스](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [설치 안내](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 > [!NOTE]
-> 기본 지원 범위는 Windows 10 버전 2004 이상입니다. 앱의 소리를 프로세스 단위로 캡처해 추가 출력 장치로 보내려면 Windows 빌드 20348 이상이 필요합니다.
+> 데스크톱 앱은 Windows 10 버전 2004(빌드 19041) 이상과 Windows 11을 지원합니다. 프로세스별 오디오 전달은 실행 중 Windows가 캡처를 시작하고 PCM 오디오를 제공할 수 있을 때 사용할 수 있습니다.
 
 <a name="quick-start"></a>
 
@@ -104,11 +104,11 @@ Full에서 ADB로 연결한 휴대폰의 장치 설정을 여세요. 기본 지�
 
 ## 🆕 v2.01 주요 변경 사항
 
-**공유 오디오 전달 최적화 및 Android 이중 채널 연동**
+**공유 오디오 전달 최적화·루프백 호환 개선 및 Android 이중 채널 연동**
 
-Full과 Lite의 공유 WASAPI 전달 및 클록 복구 파이프라인을 개선했습니다. 지원 장치에서는 `IAudioClient3` 공유 주기를 우선 협상하고 필요 시 일반 공유 스트림으로 폴백하며, 풀링된 PCM 큐, 부동소수점 스테레오 리샘플링, 캡처 QPC·`IAudioClock`·큐 수위 기반 드리프트 보정을 통해 오류가 난 출력을 개별적으로 복구합니다.
+Full과 Lite의 공유 WASAPI 전달 및 클록 복구 파이프라인을 개선했습니다. 지원 장치에서는 `IAudioClient3` 공유 주기를 우선 협상하고 필요 시 일반 공유 스트림으로 폴백하며, 풀링된 PCM 큐, 부동소수점 스테레오 리샘플링, 캡처 QPC·`IAudioClock`·큐 수위 기반 드리프트 보정을 통해 오류가 난 출력을 개별적으로 복구합니다. 프로세스별 루프백 오디오 캡처도 Windows 빌드 20348 고정 제한을 완화해 Windows 10 2004(빌드 19041) 이상에서 실행 시 실제 활성화와 PCM 수신 여부에 따라 가용성을 판단하며, 가상 루프백 클라이언트의 엔진 자동 변환을 끄고 16비트 PCM이 거부되면 32비트 부동소수점 스테레오 변환으로 자동 폴백합니다.
 
-Full은 같은 휴대전화의 ADB와 SonicRoute Android 앱 채널 관리를 통합해 연결 모드 전환, 실시간 기기 기능 보기, ADB 오디오 캡처가 제한될 때 연결된 앱으로 오디오를 공유하는 기능(ADB 가상 화면 및 입력 유지)을 제공합니다. 또한 Android 도우미의 화면·오디오·유선/USB 출력 폴백을 확장하고, H.264/HEVC 재설정, 터치 좌표 매핑, 포커스 해제 시 키 입력 해제, 채널 전환 시 아이콘 유지 및 기기별 호환성 로그 내보내기를 추가했습니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)에서 확인하세요.
+Full은 같은 휴대전화의 ADB와 SonicRoute Android 앱 채널 관리를 통합해 연결 모드 전환, 실시간 기기 기능 보기, ADB 오디오 캡처가 제한될 때 연결된 앱으로 오디오를 공유하는 기능(ADB 가상 화면 및 입력 유지)과 휴대전화의 ‘PC 오디오 듣기’ 가용 상태 실시간 갱신을 제공합니다. 또한 Android 도우미의 화면·오디오·유선/USB 출력 폴백을 확장하고, H.264/HEVC 재설정, 터치 좌표 매핑, 포커스 해제 시 키 입력 해제, 채널 전환 시 아이콘 유지 및 기기별 호환성 로그 내보내기를 추가했습니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)에서 확인하세요.
 
 <details>
 <summary>v2.00</summary>

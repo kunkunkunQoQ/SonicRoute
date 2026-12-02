@@ -23,7 +23,7 @@
     "storeInstall": "Aus dem Store installieren",
     "liteRequirement": "Portable EXE mit integrierter .NET 10 Native AOT-Laufzeit. Eine separate Laufzeitinstallation ist nicht nötig.",
     "storeRequirement": "Die Verteilung und Aktualisierung laufen getrennt über den Microsoft Store. Die dort verfügbare Version steht auf der Produktseite.",
-    "runtimeNote": "Die allgemeine Systemanforderung ist Windows 10 ab Version 2004 oder Windows 11. Wenn SonicRoute den Ton eines einzelnen Prozesses erfasst und an zusätzliche Ausgänge weiterleitet, ist Windows-Build 20348 oder neuer erforderlich.",
+    "runtimeNote": "Die Desktop-App unterstützt Windows 10 ab Version 2004 (Build 19041) und Windows 11. Die prozessbezogene Audioweiterleitung setzt voraus, dass Windows zur Laufzeit die Aufnahme starten und PCM-Audio liefern kann.",
     "steps": [
         "**SonicRoute starten.** Öffnen Sie die portable EXE. Ein Doppelklick auf das SonicRoute-Symbol im Infobereich öffnet das Hauptfenster.",
         "**Ausgabe für eine App wählen.** Öffnen Sie im Hauptfenster „Apps“ und wählen Sie die App aus. Ziehen Sie den Anschluss ihrer Hauptausgabe auf das gewünschte Gerät. Für eine schnelle Änderung öffnen Sie mit einem Klick auf das Symbol im Infobereich das Schnellpanel und klappen dort die App-Zeile auf.",

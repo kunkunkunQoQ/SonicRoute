@@ -23,7 +23,7 @@
     "storeInstall": "Instalar desde Store",
     "liteRequirement": "EXE portátil con .NET 10 Native AOT integrado. No requiere instalar un entorno de ejecución aparte.",
     "storeRequirement": "La distribución y las actualizaciones se gestionan por separado en Microsoft Store. Consulta la versión disponible en la ficha de la tienda.",
-    "runtimeNote": "La aplicación funciona a partir de Windows 10 versión 2004 y en Windows 11. Capturar el audio de un proceso para enviarlo a salidas adicionales requiere la compilación 20348 de Windows o posterior.",
+    "runtimeNote": "La aplicación funciona a partir de Windows 10 versión 2004 (compilación 19041), incluido Windows 11. El reenvío de audio por proceso depende de que Windows pueda iniciar la captura y entregar audio PCM durante la ejecución.",
     "steps": [
         "**Abre SonicRoute.** Ejecuta el EXE portátil. Haz doble clic en el icono de SonicRoute del área de notificación para abrir la ventana principal.",
         "**Elige la salida de una aplicación.** En la ventana principal, abre «Aplicaciones» y selecciona una aplicación. Arrastra el conector de su salida principal hasta el dispositivo que quieras usar. Para cambiar de salida rápidamente, haz clic en el icono del área de notificación y despliega la fila de la aplicación en el panel rápido.",

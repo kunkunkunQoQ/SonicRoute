@@ -23,7 +23,7 @@
     "storeInstall": "從 Store 安裝",
     "liteRequirement": "單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。",
     "storeRequirement": "由 Microsoft Store 獨立提供安裝與更新。上架版本請見商店頁面。",
-    "runtimeNote": "桌面版支援 Windows 10 2004（組建 19041）以上及 Windows 11。若要擷取個別處理程序的音訊並轉送到其他裝置，需使用 Windows 組建 20348 以上。",
+    "runtimeNote": "桌面版支援 Windows 10 2004（組建 19041）及更新版本，包括 Windows 11。逐處理程序音訊轉送取決於 Windows 在執行時能否啟動擷取並取得 PCM 音訊。",
     "steps": [
         "**啟動程式。** 執行與電腦架構相符的 EXE。按兩下系統匣的 SonicRoute 圖示可開啟主視窗。",
         "**選擇播放裝置。** 在「應用程式」頁選取正在播放音訊的程式，將實線拖曳到要使用的主要播放裝置。按一下「+」可新增轉送，再各自調整音量與靜音。",

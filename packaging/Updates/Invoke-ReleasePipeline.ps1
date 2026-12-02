@@ -487,7 +487,7 @@ function Get-OrGenerateChangelog {
     [void]$sb.AppendLine("")
     [void]$sb.AppendLine("桌面版需要 Windows 10 2004（内部版本 19041）或更高版本，含 Windows 11。SHA-256 用于完整性校验，不是独立发布者数字签名。")
     if (!$includesLegacy) {
-        [void]$sb.AppendLine("捕获应用进程的声音并转发至其他本机输出需要 Windows Build 20348 或更高版本。")
+        [void]$sb.AppendLine("逐进程音频转发从 Windows 10 2004（内部版本 19041）起尝试，实际可用性取决于运行时能否启动捕获并返回 PCM 音频。")
     }
     [void]$sb.AppendLine("")
     $legacyUpgradeZh = if ($includesLegacy) { ' Legacy 请完整解压新版 ZIP。' } else { '' }

@@ -23,7 +23,7 @@
     "storeInstall": "Install from the Store",
     "liteRequirement": "Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required.",
     "storeRequirement": "Install and update through the Microsoft Store. See the Store listing for the available version.",
-    "runtimeNote": "The desktop app runs on Windows 10 version 2004 (build 19041) or later, including Windows 11. Capturing a single app’s audio to forward it to additional outputs requires Windows build 20348 or later.",
+    "runtimeNote": "The desktop app runs on Windows 10 version 2004 (build 19041) or later, including Windows 11. Per-process audio forwarding depends on whether Windows can open the capture client and deliver PCM audio at runtime.",
     "steps": [
         "**Open SonicRoute.** Run the EXE that matches your PC’s architecture. Double-click the SonicRoute icon in the system tray to open the main window.",
         "**Route an app.** On the Apps page, select an app that’s playing audio. Drag the solid line to the device you want as the primary output. Click + to add a forwarded output, then adjust its volume or mute it independently.",
