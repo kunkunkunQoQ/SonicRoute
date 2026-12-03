@@ -37,8 +37,8 @@ v2.01 comes in two portable editions. Choose **Full** for Windows audio, Android
 
 | Edition or channel | Download | Installation and requirements |
 |---|---|---|
-| ⭐ Full (PC, Android and AirPlay) | `SonicRoute-v2.01-x64.exe`<br>`SonicRoute-v2.01-arm64.exe` | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
-| ⚡ Lite (PC audio) | `SonicRoute-v2.01-Lite-x64.exe`<br>`SonicRoute-v2.01-Lite-arm64.exe` | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
+| ⭐ Full (PC, Android and AirPlay) | [`SonicRoute-v2.01-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-x64.exe)<br>[`SonicRoute-v2.01-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-arm64.exe) | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
+| ⚡ Lite (PC audio) | [`SonicRoute-v2.01-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-x64.exe)<br>[`SonicRoute-v2.01-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-arm64.exe) | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Install and update through the Microsoft Store. See the Store listing for the available version. |
 
 📱 **SonicRoute Android app (optional).** You don’t need to install a phone app to connect Android to your PC—Windows Full works directly over USB or wireless debugging (ADB). Installing the app adds debugging-free local network pairing and also lets you use it standalone on Android 10+ to set playback outputs per app (routing third-party apps requires Shizuku or direct Root). [Android app releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installation instructions](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)

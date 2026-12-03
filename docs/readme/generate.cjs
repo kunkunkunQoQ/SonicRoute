@@ -238,6 +238,7 @@ function renderAI(shared) {
     'FEATURE_STATUS_MATRIX:',
     '  SONICROUTE_v201:',
     '    - "Shared WASAPI render pipeline (SharedAudioBuffers, StereoResampler, AudioTiming, CapturedPcm) negotiates IAudioClient3 shared periods with standard stream fallback, QPC + IAudioClock drift correction, and independent per-output error recovery across desktop capture mirrors, Android WASAPI output, and AirPlay."',
+    '    - "ProcessLoopbackSupport attempts VAD\\\\Process_Loopback capture from Windows 10 2004 (build 19041) instead of blocking at build 20348, confirms runtime availability from real activation and PCM packets per capture mode, omits virtual client autoconvert (AUTOCONVERTPCM) with 48 kHz 32-bit IEEE float stereo fallback (FloatToPcm16), and updates SrapPcListening via AvailabilityChanged."',
     '    - "Full unifies ADB + optional SonicRoute Android app channel management (AutomaticChannels / AdbOnly / AppOnly), adds a live DeviceCapabilities menu, cooperative app audio sharing via the bound phone app when ADB capture is restricted, ADB media volume control, and separate ADB unlink / app unpair flows."',
     '    - "Android helper (sonicroute-catalog.jar) adds display, audio (policy_capture / system_submix / system_submix_mono), and wired/USB sink fallbacks; desktop video adds 12s header timeout, H.264/HEVC reconfiguration reset, native touch mapping, focus-loss key release, duplicate mirror/loopback prevention, icon cache retention across failover, and opt-in bounded AndroidCompatibilityLog export (48 events)."',
     '  SONICROUTE_v200:',

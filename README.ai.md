@@ -3,7 +3,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | **🤖 AI**
 
-This guide covers the SonicRoute 2.01 desktop source on master. The Windows v2.00 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. Full adds Android connections and AirPlay to Windows audio routing. [Version notes](docs/release-v2.01.md) · [Windows v2.00 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.00)
+This guide covers the SonicRoute 2.01 desktop source on master. The Windows v2.01 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. Full adds Android connections and AirPlay to Windows audio routing. [Version notes](docs/release-v2.01.md) · [Windows v2.01 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.01)
 
 ## 1. Schema, Licensing & Version Scope
 
@@ -15,8 +15,8 @@ SCHEMA_SPEC:
   android_min_os_capture: "The ADB capture helper requires Android 11 (API 30+). The companion app supports Android 10 (API 29+) and uses Android projection consent and the source app capture policy."
   version: "v2.01 (2.01.0.0)"
   source_version: "v2.01 (2.01.0.0)"
-  published_desktop_release: "v2.00"
-  published_desktop_date: "2026-11-28"
+  published_desktop_release: "v2.01"
+  published_desktop_date: "2026-12-03"
   wpf_baseline_tag: "v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a)"
   repository: "https://github.com/kunkunkunQoQ/SonicRoute"
   android_repository: "https://github.com/kunkunkunQoQ/SonicRoute-App"
@@ -39,6 +39,7 @@ SCHEMA_SPEC:
 FEATURE_STATUS_MATRIX:
   SONICROUTE_v201:
     - "Shared WASAPI render pipeline (SharedAudioBuffers, StereoResampler, AudioTiming, CapturedPcm) negotiates IAudioClient3 shared periods with standard stream fallback, QPC + IAudioClock drift correction, and independent per-output error recovery across desktop capture mirrors, Android WASAPI output, and AirPlay."
+    - "ProcessLoopbackSupport attempts VAD\\Process_Loopback capture from Windows 10 2004 (build 19041) instead of blocking at build 20348, confirms runtime availability from real activation and PCM packets per capture mode, omits virtual client autoconvert (AUTOCONVERTPCM) with 48 kHz 32-bit IEEE float stereo fallback (FloatToPcm16), and updates SrapPcListening via AvailabilityChanged."
     - "Full unifies ADB + optional SonicRoute Android app channel management (AutomaticChannels / AdbOnly / AppOnly), adds a live DeviceCapabilities menu, cooperative app audio sharing via the bound phone app when ADB capture is restricted, ADB media volume control, and separate ADB unlink / app unpair flows."
     - "Android helper (sonicroute-catalog.jar) adds display, audio (policy_capture / system_submix / system_submix_mono), and wired/USB sink fallbacks; desktop video adds 12s header timeout, H.264/HEVC reconfiguration reset, native touch mapping, focus-loss key release, duplicate mirror/loopback prevention, icon cache retention across failover, and opt-in bounded AndroidCompatibilityLog export (48 events)."
   SONICROUTE_v200:

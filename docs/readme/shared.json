@@ -7,9 +7,9 @@
   "runtime": "https://dotnet.microsoft.com/download/dotnet/10.0",
   "minimumWindows": "Windows 10 2004+ / Windows 11",
   "documentationVersion": "v2.01",
-  "release": "v2.00",
-  "releaseDate": "2026-11-28",
-  "releaseNotes": "docs/release-v2.00.md",
+  "release": "v2.01",
+  "releaseDate": "2026-12-03",
+  "releaseNotes": "docs/release-v2.01.md",
   "author": {
     "bilibili": "https://b23.tv/TDqSAKM",
     "afdian": "https://afdian.com/a/koukou021",
@@ -72,7 +72,7 @@
     }
   ],
   "nextRelease": "v2.01",
-  "arm64LastRelease": "v2.00",
+  "arm64LastRelease": "v2.01",
   "triggerCount": 6,
   "actionCount": 39,
   "wikiPages": {
