@@ -21,7 +21,7 @@ SCHEMA_SPEC:
   repository: "https://github.com/kunkunkunQoQ/SonicRoute"
   android_repository: "https://github.com/kunkunkunQoQ/SonicRoute-App"
   android_releases: "https://github.com/kunkunkunQoQ/SonicRoute-App/releases"
-  published_android_release: "v1.0"
+  published_android_release: "v1.2"
   android_installation: "https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install"
   license: "GNU General Public License v3.0 only (SPDX: GPL-3.0-only; commercial use, sale, and paid distribution permitted subject to GPL Section 6 source obligations; see LICENSE and docs/LICENSING.md)"
   license_transition: "From 2026-11-17, the covered project in this revision (including prior authored code) is offered under GPL-3.0-only to the extent licensed by the copyright holder. Prior MIT and custom-license grants remain valid; old tags/binaries are not relabeled. Third-party notices remain under their original licenses."
@@ -78,7 +78,7 @@ FEATURE_STATUS_MATRIX:
 
 ## 3. Architecture, Tech Stack & Editions
 
-The Android companion (API 29+, target 35) is optional for PC connections (Windows Full connects over USB or wireless ADB without requiring a companion APK) and also runs standalone on-device to route individual phone apps to chosen playback outputs (speaker, Bluetooth, wired/USB) or dual outputs using Shizuku or direct Root. It ships a signed APK and SHA-256 checksums in its own repository. Moving from an early debug build to the signed release requires uninstalling the debug build, which clears its local pairings and settings. [Android v1.0 APK and checksums](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.0) · [Installation guide](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
+The Android companion (API 29+, target 35) is optional for PC connections (Windows Full connects over USB or wireless ADB without requiring a companion APK) and also runs standalone on-device to route individual phone apps to chosen playback outputs (speaker, Bluetooth, wired/USB) or dual outputs using Shizuku or direct Root. It ships a signed APK and SHA-256 checksums in its own repository. Moving from an early debug build to the signed release requires uninstalling the debug build, which clears its local pairings and settings. [Android v1.2 APK and checksums](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2) · [Installation guide](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
 
 Current Android development takes place in the companion repository. The desktop tree retains the original source snapshot under `SonicRoute app/`. [Android source](https://github.com/kunkunkunQoQ/SonicRoute-App) · [Android project README](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md) · [Windows connection guide](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94)
 
