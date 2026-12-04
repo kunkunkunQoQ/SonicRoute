@@ -7,7 +7,8 @@ internal readonly record struct UiHitItem(
     string Id,
     UiRect Bounds,
     UiCursorKind Cursor = UiCursorKind.Hand,
-    string? Tooltip = null);
+    string? Tooltip = null,
+    bool AnimateColor = false);
 
 internal readonly record struct UiRotatedRect(UiRect Rect, UiPoint Pivot, float Radians, float CornerRadius)
 {
@@ -213,13 +214,13 @@ internal sealed partial class UiHitMap
         return new UiRect(x, y, MathF.Min(a.Right, b.Right) - x, MathF.Min(a.Bottom, b.Bottom) - y);
     }
 
-    public void Add(string id, UiRect bounds, UiCursorKind cursor = UiCursorKind.Hand, string? tooltip = null)
+    public void Add(string id, UiRect bounds, UiCursorKind cursor = UiCursorKind.Hand, string? tooltip = null, bool animateColor = false)
     {
         var mapped = MapRect(bounds);
         var visible = _clips.TryPeek(out var clip) ? Intersect(mapped, clip) : mapped;
         if (!visible.IsEmpty)
         {
-            _items.Add((new UiHitItem(id, mapped, cursor, tooltip), visible, -1));
+            _items.Add((new UiHitItem(id, mapped, cursor, tooltip, animateColor), visible, -1));
             if (_accessibleItems != null && cursor is UiCursorKind.Hand or UiCursorKind.IBeam &&
                 !string.IsNullOrWhiteSpace(tooltip) && !_accessibleItems.ContainsKey(id))
                 RecordAccessible(id, visible, tooltip, cursor == UiCursorKind.IBeam ? UiAccessibleRole.TextBox : UiAccessibleRole.Button, null, true);
@@ -422,11 +423,9 @@ internal static class UiPrimitives
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
         bool enabled = true, float fontSize = 12.5f, float radius = UiMetrics.ButtonCornerRadius, UiIcon? icon = null, string? tooltip = null)
     {
-        if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip);
+        if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: true);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, null, enabled);
-        bool hot = enabled && hit.IsHover(id);
-        bool down = enabled && hit.IsActive(id);
-        UiColor bg = !enabled ? t.AccentDisabled : down ? t.AccentPressed : hot ? t.AccentHover : t.Accent;
+        UiColor bg = enabled ? hit.InteractionColor(id, t.Accent, t.AccentHover, t.AccentPressed) : t.AccentDisabled;
         g.FillRoundedRect(rect, radius, bg);
         if (icon is UiIcon ic)
         {
@@ -452,11 +451,13 @@ internal static class UiPrimitives
         bool enabled = true, float fontSize = 12.5f, float radius = UiMetrics.ButtonCornerRadius,
         UiIcon? icon = null, bool active = false, bool danger = false, string? tooltip = null)
     {
-        if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip);
+        if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, active ? true : null, enabled);
-        bool hot = enabled && hit.IsHover(id);
-        UiColor bg = active ? t.NavSelected : hot ? t.SurfaceAlt : t.SurfaceBg;
-        UiColor border = active ? t.Accent : (hot && danger) ? t.Fail : hot ? t.Accent : t.Border;
+        UiColor bg = active ? t.NavSelected : enabled
+            ? hit.InteractionColor(id, t.SurfaceBg, t.SurfaceAlt, t.NavHover, keepInstantHover: true) : t.SurfaceBg;
+        UiColor hoverBorder = danger ? t.Fail : t.Accent;
+        UiColor border = active ? t.Accent : enabled
+            ? hit.InteractionColor(id, t.Border, hoverBorder, hoverBorder) : t.Border;
         UiColor fg = !enabled ? t.TextSecondary.WithAlphaFraction(0.5f) : danger ? t.Fail : active ? t.Accent : t.TextPrimary;
         g.FillRoundedRect(rect, radius, bg);
         g.DrawRoundedRect(rect, radius, border, 1f);
@@ -483,11 +484,14 @@ internal static class UiPrimitives
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, UiIcon icon,
         float iconSize = 15f, UiColor? iconColor = null, bool active = false, bool enabled = true, string? tooltip = null, float radius = 6f)
     {
-        if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip);
+        if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, tooltip, UiAccessibleRole.Button, active ? true : null, enabled);
-        bool hot = enabled && hit.IsHover(id);
         if (active) g.FillRoundedRect(rect, radius, t.NavSelected);
-        else if (hot) g.FillRoundedRect(rect, radius, t.NavHover);
+        else if (enabled)
+        {
+            var fill = hit.InteractionColor(id, t.NavHover.WithAlpha(0), t.NavHover, t.NavSelected, keepInstantHover: true);
+            if (fill.A != 0) g.FillRoundedRect(rect, radius, fill);
+        }
 
         UiColor fg = iconColor ?? (active ? t.Accent : t.TextSecondary);
         if (!enabled) fg = fg.WithAlphaFraction(0.45f);

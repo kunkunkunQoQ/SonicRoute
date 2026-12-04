@@ -80,8 +80,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         _theme = UiThemePalette.Resolve(_config);
         EnsureCreated(L10n.T("Qp.Output"));
         RepositionForOwner(owner, companionOccupiedDip);
-        owner.ApplyCompanionEntrance(this);
-        if (!IsVisible) Show(activate: false);
+        ShowAnimatedPanel(owner, activate: false);
         RefreshData(owner, companionOccupiedDip);
     }
 
@@ -227,6 +226,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         SubscribeAudio(true);
     }
 
+    protected override void OnPanelClosing() => ClosePresetMenu();
+
     protected override void OnHidden()
     {
         SubscribeAudio(false);
@@ -291,20 +292,20 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             var row = _rows[i];
             var nameRect = new UiRect(listRect.X, ry, rowW, 22f);
             string setDefId = $"ov.def:{row.Id}";
-            _hit.Add(setDefId, nameRect, UiCursorKind.Hand, row.Name);
+            _hit.Add(setDefId, nameRect, UiCursorKind.Hand, row.Name, animateColor: true);
 
-            bool nameHot = _hit.IsHover(setDefId);
+            var nameInk = _hit.InteractionColor(setDefId, _theme.TextPrimary, _theme.Accent, _theme.AccentPressed);
             if (row.IsDefault)
             {
                 g.FillEllipse(nameRect.X + 4f, nameRect.CenterY, 3.5f, 3.5f, _theme.Accent);
                 g.DrawText(row.Name, new UiRect(nameRect.X + 12f, nameRect.Y, MathF.Max(10f, rowW - badgeWidth - 18f), nameRect.Height),
-                    nameHot ? _theme.Accent : _theme.TextPrimary, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+                    nameInk, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
                 var badgeRect = new UiRect(nameRect.Right - badgeWidth, nameRect.CenterY - 8.5f, badgeWidth, 17f);
                 UiPrimitives.DrawBadge(g, _theme, badgeRect, defaultBadge, _theme.NavSelected, _theme.Accent, fontSize: 10f);
             }
             else
             {
-                g.DrawText(row.Name, nameRect, nameHot ? _theme.Accent : _theme.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                g.DrawText(row.Name, nameRect, nameInk, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             }
 
             float ctrlY = ry + 26f;

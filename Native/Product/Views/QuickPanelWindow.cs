@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -17,13 +18,12 @@ namespace SonicRoute.Native.Product.Views;
 
 /// <summary>
 /// High-fidelity Direct2D Quick Panel window matching WPF QuickPanelModernWindow 1.36.
-/// The entrance animation stops on completion. The peak meter runs only while visible.
+/// Window transitions reuse the layered surface. The peak meter runs only while visible.
 /// </summary>
 internal sealed class QuickPanelWindow : LayeredWindow
 {
     private static readonly int[] PresetPercentages = [25, 50, 75, 100];
     private static readonly StringComparer IdCmp = StringComparer.OrdinalIgnoreCase;
-    private const int EntranceDurationMs = 210;
     private const float ExpandedDeviceInset = 10f;
 
     private sealed class AppRowState
@@ -68,7 +68,6 @@ internal sealed class QuickPanelWindow : LayeredWindow
     }
 
     protected override UiHitMap InputMap => _hit;
-    protected override float InputOffsetY => _drawnSlideY;
     protected override bool ShowOwnedWindowTooltips => false;
     private readonly UiHitMap _hit = new();
     private readonly UiScrollState _scroll = new();
@@ -98,6 +97,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     private List<AppRowState> _rows = new();
     private string? _expandedAppId;
+    private readonly Dictionary<string, DeviceReveal> _deviceReveals = new(StringComparer.Ordinal);
+    private string? _revealScrollId;
     private readonly Dictionary<string, float> _smoothedPeaks = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Identity, Flow Flow), long> _pendingRoutes = new();
     private Task _inputWrites = Task.CompletedTask;
@@ -124,7 +125,6 @@ internal sealed class QuickPanelWindow : LayeredWindow
     private int _draggingRowIdx = -1;
     private bool _draggingMaster;
     private UiRect _draggingSliderRect;
-    private float _drawnSlideY;
     private string? _rightPressId;
 
 #if SONICROUTE_PHONE
@@ -156,18 +156,15 @@ internal sealed class QuickPanelWindow : LayeredWindow
     private int _adjustOrigLeftPx;
     private int _adjustOrigTopPx;
 
-    private bool _animatingEntrance;
-    private long _entranceStartTick;
-    private float _entranceProgress = 1f;
 
     internal event Action? OnDismissRequested;
     internal bool IsPinned => _pinned;
     internal bool HasOpenModal =>
         (_comboPopup is { IsDisposed: false, IsVisible: true })
         || (_presetMenu is { IsDisposed: false, IsVisible: true })
-        || (_outputVolumesPopup is { IsVisible: true, HasOpenModal: true })
+        || (_outputVolumesPopup is { IsPanelOpen: true, HasOpenModal: true })
 #if SONICROUTE_PHONE
-        || (_phoneCompanion is { IsVisible: true, HasOpenModal: true })
+        || (_phoneCompanion is { IsPanelOpen: true, HasOpenModal: true })
 #endif
         ;
 
@@ -194,6 +191,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
     internal void ApplyThemeAndSettings()
     {
         _theme = UiThemePalette.Resolve(_config);
+        foreach (var reveal in _deviceReveals.Values) reveal.Source = null;
         _outputVolumesPopup?.ApplyTheme(_theme);
 #if SONICROUTE_PHONE
         _phoneCompanion?.ApplyTheme(_theme);
@@ -204,41 +202,35 @@ internal sealed class QuickPanelWindow : LayeredWindow
             if (!_config.ShowAppPeakMeter)
             {
                 StopPeakSampling();
-                UpdateAnimationTimer();
+                UpdatePeakTimer();
             }
             RefreshData();
             Invalidate();
         }
     }
 
-    internal void ShowQuickPanel()
+    internal void ShowQuickPanel(bool animate = true)
     {
         _theme = UiThemePalette.Resolve(_config);
         EnsureCreated(L10n.T("Qp.Panel"));
-        ApplyConfiguredBounds();
+        if (!IsVisible) ApplyConfiguredBounds();
 
-        bool entering = !IsVisible && ClientAreaAnimationsEnabled();
-        _animatingEntrance = entering;
-        _entranceProgress = entering ? 0f : 1f;
-
-        Show(activate: true);
+        ShowAnimatedPanel(animate: animate);
         RefreshData();
         SyncCompanionsVisibility();
-        // Start the shared clock after the visible windows have presented their first frame.
-        if (entering) _entranceStartTick = Environment.TickCount64;
     }
 
     internal bool IsAdjusting => _adjustMode;
 
     internal void BeginAdjust()
     {
-        ShowQuickPanel();
+        ShowQuickPanel(animate: false);
         _adjustMode = true;
         _host.NotifyAdjustmentChanged();
         _adjustDragging = false;
         _adjustOrigLeftPx = LeftPx;
         _adjustOrigTopPx = TopPx;
-        if (_outputVolumesPopup is { IsVisible: true }) _outputVolumesPopup.Hide();
+        if (_outputVolumesPopup is { IsPanelOpen: true }) _outputVolumesPopup.Hide();
         _host.PublishOsd(L10n.T("Exp.PanelPosDragTitle"), L10n.T("Exp.PanelPosHint"), success: true);
         Invalidate();
     }
@@ -450,6 +442,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                     if (previous.Peak > 0f) _smoothedPeaks[previous.Identity] = previous.Peak;
                 foreach (var next in newRows)
                 {
+                    next.Expanded = string.Equals(next.Identity, _expandedAppId, StringComparison.Ordinal);
                     var previous = _rows.Find(r => r.Identity == next.Identity);
                     if (previous == null) continue;
                     if (routesAtRead != _routeRevision || _pendingRoutes.ContainsKey((next.Identity, Flow.Render)))
@@ -465,6 +458,9 @@ internal sealed class QuickPanelWindow : LayeredWindow
                         next.Volume = previous.Volume;
                 }
                 _rows = newRows;
+                foreach (var id in _deviceReveals.Keys)
+                    if (!_rows.Exists(row => row.Identity == id)) _deviceReveals.Remove(id);
+                if (_revealScrollId != null && !_deviceReveals.ContainsKey(_revealScrollId)) _revealScrollId = null;
 
                 foreach (var row in _rows)
                 {
@@ -486,7 +482,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         if (!_config.ShowAppPeakMeter)
         {
             if (_peakMeter != null) StopPeakSampling();
-            UpdateAnimationTimer();
+            UpdatePeakTimer();
             return;
         }
 
@@ -521,7 +517,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
         SubscribeExternalPeak(hasExternal);
 #endif
-        UpdateAnimationTimer();
+        UpdatePeakTimer();
     }
 
     private void OnLocalPeakChanged(PanelPeakMeter meter, bool refreshCatalog)
@@ -530,7 +526,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         {
             if (!ReferenceEquals(_peakMeter, meter) || !IsVisible || IsDisposed || !_config.ShowAppPeakMeter) return;
             if (refreshCatalog) RefreshData();
-            UpdateAnimationTimer();
+            UpdatePeakTimer();
         });
     }
 
@@ -571,7 +567,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             Interlocked.Exchange(ref _externalPeakWakePending, 0);
             if (!_externalPeakSubscribed || !IsVisible || IsDisposed || !_config.ShowAppPeakMeter) return;
             _externalPeakSampling = true;
-            UpdateAnimationTimer();
+            UpdatePeakTimer();
         }))
             Interlocked.Exchange(ref _externalPeakWakePending, 0);
     }
@@ -593,13 +589,12 @@ internal sealed class QuickPanelWindow : LayeredWindow
     }
 #endif
 
-    private void UpdateAnimationTimer()
+    private void UpdatePeakTimer()
     {
         int interval = 0;
         if (IsVisible && !IsDisposed)
         {
-            if (_animatingEntrance) interval = 16;
-            else if (_config.ShowAppPeakMeter && (_peakMeter?.IsSampling == true || _localPeakDecay
+            if (_config.ShowAppPeakMeter && (_peakMeter?.IsSampling == true || _localPeakDecay
 #if SONICROUTE_PHONE
                 || _externalPeakSampling
 #endif
@@ -623,9 +618,10 @@ internal sealed class QuickPanelWindow : LayeredWindow
         _phoneIcons.Clear();
 #endif
         _deviceError = null;
+        _deviceReveals.Clear();
+        _revealScrollId = null;
         StopAnimationTimer();
         _timerInterval = 0;
-        _animatingEntrance = false;
         StopPeakSampling();
         if (_adjustMode)
         {
@@ -643,12 +639,12 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     protected override void OnClosed()
     {
+        _deviceReveals.Clear();
 #if SONICROUTE_PHONE
         _phoneIcons.Clear();
 #endif
         StopAnimationTimer();
         _timerInterval = 0;
-        _animatingEntrance = false;
         StopPeakSampling();
         if (_adjustMode)
         {
@@ -676,22 +672,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
     {
         if (!IsVisible || IsDisposed)
         {
-            UpdateAnimationTimer();
-            return;
-        }
-
-        if (_animatingEntrance)
-        {
-            float t = Math.Clamp((Environment.TickCount64 - _entranceStartTick) / (float)EntranceDurationMs, 0f, 1f);
-            float inv = 1f - t;
-            _entranceProgress = 1f - inv * inv * inv; // CubicEase-Out
-            if (t >= 1f)
-            {
-                _animatingEntrance = false;
-                UpdateAnimationTimer();
-            }
-            UpdateCompanionEntranceOpacity();
-            Invalidate();
+            UpdatePeakTimer();
             return;
         }
 
@@ -701,7 +682,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         changed |= ReadExternalPeaks();
 #endif
         if (changed) Invalidate();
-        UpdateAnimationTimer();
+        UpdatePeakTimer();
     }
 
     private bool ReadLocalPeaks()
@@ -731,22 +712,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
     {
         _hit.Clear();
         foreach (var row in _rows) row.PeakVisible = false;
-        _drawnSlideY = _animatingEntrance ? (1f - _entranceProgress) * 10f : 0f;
-        UiThemePalette theme = _animatingEntrance ? ScaleThemeOpacity(_theme, 0.05f + 0.95f * _entranceProgress) : _theme;
-        if (_animatingEntrance)
-        {
-            g.PushTransform(new D2dMatrix3x2(1f, 0f, 0f, 1f, 0f, _drawnSlideY));
-        }
-
-        try
-        {
-            RenderPanelContent(g, theme, widthDip, heightDip);
-        }
-        finally
-        {
-            if (_animatingEntrance) g.PopTransform();
-            UpdatePeakTargets();
-        }
+        RenderPanelContent(g, _theme, widthDip, heightDip);
+        UpdatePeakTargets();
     }
 
     private void RenderPanelContent(D2dTarget g, UiThemePalette theme, float widthDip, float heightDip)
@@ -774,16 +741,16 @@ internal sealed class QuickPanelWindow : LayeredWindow
         float titleWidth = D2dSharedContext.Instance.MeasureText(BuildIdentity.DisplayName, UiMetrics.FontFamily,
             14f, 700, innerW, 28f, false).Width;
         var titleRect = new UiRect(padX, y, titleWidth + 4f, 28f);
-        _hit.Add("qp.title", titleRect, UiCursorKind.Hand, L10n.T(_pinned ? "Qp.UnpinPanel" : "Qp.PinPanel"));
-        if (_hit.IsHover("qp.title") || _hit.IsActive("qp.title"))
-            g.FillRoundedRect(titleRect, 4f, theme.NavHover);
+        _hit.Add("qp.title", titleRect, UiCursorKind.Hand, L10n.T(_pinned ? "Qp.UnpinPanel" : "Qp.PinPanel"), animateColor: true);
+        var titleFill = _hit.InteractionColor("qp.title", theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
+        if (titleFill.A != 0) g.FillRoundedRect(titleRect, 4f, titleFill);
         g.DrawText(BuildIdentity.DisplayName, titleRect, _pinned ? theme.Accent : theme.TextPrimary,
             14f, 700, UiTextAlign.Leading, UiVertAlign.Top);
 
 #if SONICROUTE_PHONE
         const float phoneBtnW = 30f;
         var phoneRect = new UiRect(rx - phoneBtnW, y - 1f, phoneBtnW, 28f);
-        bool phoneOpen = _phoneCompanion is { IsVisible: true };
+        bool phoneOpen = _phoneCompanion is { IsPanelOpen: true };
         UiPrimitives.DrawSecondaryButton(g, theme, _hit, "qp.phone", phoneRect, "",
             radius: 8f, icon: UiIcon.Devices, active: phoneOpen, tooltip: L10n.T("Phone.Title"));
         rx = phoneRect.X - 6f;
@@ -799,11 +766,13 @@ internal sealed class QuickPanelWindow : LayeredWindow
         string devName = ResolveDeviceDisplayName(_outputs, activeId);
         const float expBtnSize = 32f;
         var outputsToggleRect = new UiRect(padX + innerW - expBtnSize, y, expBtnSize, expBtnSize);
-        bool outPopOpen = _outputVolumesPopup is { IsVisible: true };
+        bool outPopOpen = _outputVolumesPopup is { IsPanelOpen: true };
         _hit.Add("qp.outputs", outputsToggleRect, UiCursorKind.Hand,
-            L10n.T(outPopOpen ? "Qp.CollapseOutputVolumes" : "Qp.ExpandOutputVolumes"));
-        g.FillRoundedRect(outputsToggleRect, 8f, outPopOpen ? theme.NavSelected : _hit.IsHover("qp.outputs") ? theme.NavHover : theme.SurfaceBg);
-        g.DrawRoundedRect(outputsToggleRect, 8f, outPopOpen || _hit.IsHover("qp.outputs") ? theme.Accent : theme.Border, 1f);
+            L10n.T(outPopOpen ? "Qp.CollapseOutputVolumes" : "Qp.ExpandOutputVolumes"), animateColor: !outPopOpen);
+        g.FillRoundedRect(outputsToggleRect, 8f, outPopOpen ? theme.NavSelected :
+            _hit.InteractionColor("qp.outputs", theme.SurfaceBg, theme.NavHover, theme.NavSelected));
+        g.DrawRoundedRect(outputsToggleRect, 8f, outPopOpen ? theme.Accent :
+            _hit.InteractionColor("qp.outputs", theme.Border, theme.Accent, theme.Accent), 1f);
         g.DrawIcon(UiIcon.ChevronUp, new UiRect(outputsToggleRect.CenterX - 5f, outputsToggleRect.CenterY - 5f, 10f, 10f),
             outPopOpen ? theme.Accent : theme.TextSecondary, 1.8f, outPopOpen ? 180f : 0f);
 
@@ -868,18 +837,34 @@ internal sealed class QuickPanelWindow : LayeredWindow
         bool showInputsInPanel = _config.ExperimentalMic && _config.MicInPanel;
         var currentApp = _host.CurrentApp.Current;
 
-        // At most one row can be expanded. A peak repaint needs no per-row pill lists.
         float collapsedHeight = legacyLayout ? UiMetrics.QuickPanelCompactRowHeight : UiMetrics.QuickPanelFullRowHeight;
-        var collapsed = new RowLayout(collapsedHeight, [], []);
-        AppRowState? expandedRow = _expandedAppId == null ? null : _rows.Find(static r => r.Expanded);
-        // Device pills can use the space up to the scroll track independently of the slider row's padding.
         const float deviceTrackGap = 2f;
         float deviceWidth = MathF.Max(60f, listRect.Width - UiMetrics.ScrollBarWidth - deviceTrackGap - ExpandedDeviceInset);
-        RowLayout expanded = expandedRow == null ? collapsed : MeasureExpandedRow(expandedRow, collapsedHeight, showInputsInPanel, deviceWidth);
-        float totalContentH = collapsedHeight * _rows.Count + expanded.TotalH - collapsedHeight;
-
+        var collapsed = new RowLayout(collapsedHeight, [], []);
+        float contentHeight = _rows.Count * collapsedHeight;
+        float fullHeight = contentHeight;
         _scroll.ViewportHeight = listRect.Height;
-        _scroll.ContentHeight = totalContentH;
+        if (_expandedAppId != null || _deviceReveals.Count != 0)
+        {
+            float rowTop = 0f;
+            foreach (var row in _rows)
+            {
+                var reveal = GetDeviceReveal(row, collapsedHeight, showInputsInPanel, deviceWidth);
+                float extra = (reveal?.Layout.TotalH ?? collapsedHeight) - collapsedHeight;
+                float visibleExtra = extra * (reveal?.Amount.Value ?? 0f);
+                float rowHeight = collapsedHeight + visibleExtra;
+                if (_revealScrollId == row.Identity)
+                {
+                    // Reveal only as much as fits below this row and leave manual scrolling in control.
+                    _scroll.Offset = MathF.Max(_scroll.Offset, rowTop + MathF.Min(rowHeight, listRect.Height) - listRect.Height);
+                    if (reveal?.Amount.Running != true) _revealScrollId = null;
+                }
+                rowTop += rowHeight;
+                contentHeight += visibleExtra;
+                fullHeight += extra;
+            }
+        }
+        _scroll.ContentHeight = contentHeight;
         _scroll.Clamp();
 
         if (_rows.Count == 0)
@@ -888,21 +873,23 @@ internal sealed class QuickPanelWindow : LayeredWindow
         }
         else
         {
-            float rowW = _scroll.MaxOffset > 0.5f ? listRect.Width - UiMetrics.ScrollBarWidth - 4f : listRect.Width;
+            float rowW = fullHeight > listRect.Height + 0.5f ? listRect.Width - UiMetrics.ScrollBarWidth - 4f : listRect.Width;
             g.PushClip(listRect);
             _hit.PushClip(listRect);
             float curY = listRect.Y - _scroll.Offset;
             for (int i = 0; i < _rows.Count; i++)
             {
                 var row = _rows[i];
-                var layout = ReferenceEquals(row, expandedRow) ? expanded : collapsed;
-                if (curY + layout.TotalH >= listRect.Y && curY <= listRect.Bottom)
+                var reveal = _deviceReveals.GetValueOrDefault(row.Identity);
+                var layout = reveal?.Layout ?? collapsed;
+                float rowHeight = collapsedHeight + (layout.TotalH - collapsedHeight) * (reveal?.Amount.Value ?? 0f);
+                if (curY + rowHeight >= listRect.Y && curY <= listRect.Bottom)
                 {
                     bool isCurrent = currentApp != null && string.Equals(row.Identity, currentApp.Identity, StringComparison.OrdinalIgnoreCase);
-                    RenderAppRow(g, theme, row, new UiRect(listRect.X, curY, rowW, layout.TotalH),
+                    RenderAppRow(g, theme, row, new UiRect(listRect.X, curY, rowW, rowHeight),
                         legacyLayout, isCurrent, deviceWidth, layout.OutPills, layout.InPills);
                 }
-                curY += layout.TotalH;
+                curY += rowHeight;
             }
             _hit.PopClip();
             g.PopClip();
@@ -916,9 +903,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
     internal bool? UpdatePhoneDrop(int xPx, int yPx, bool airPlay = false, bool sharedOnly = false)
     {
-        if (!IsVisible) return null;
-        float x = (xPx - LeftPx) / DpiScale;
-        float y = (yPx - TopPx) / DpiScale - _drawnSlideY;
+        if (!IsPanelOpen) return null;
+        var (x, y) = ScreenToDip(xPx, yPx);
         sharedOnly |= _androidDrag?.Device.IsApp == true;
         bool? shared = _phoneDropBounds.Contains(x, y) ? sharedOnly || !airPlay && y >= _phoneDropBounds.CenterY : null;
         if (!_showPhoneDrop || shared != _sharedDrop || _airPlayDrop != airPlay || _sharedOnlyDrop != sharedOnly)
@@ -962,6 +948,64 @@ internal sealed class QuickPanelWindow : LayeredWindow
         g.DrawRoundedRect(bounds, 8f, theme.Accent, 2f);
     }
 #endif
+
+    private sealed class DeviceReveal
+    {
+        internal AppRowState? Source;
+        internal RowLayout Layout;
+        internal UiTransition Amount;
+        internal float CollapsedHeight, DeviceWidth;
+        internal bool ShowInputs;
+        internal string? Language;
+    }
+
+    private DeviceReveal? GetDeviceReveal(AppRowState row, float collapsedHeight, bool showInputs, float deviceWidth)
+    {
+        if (!_deviceReveals.TryGetValue(row.Identity, out var reveal))
+        {
+            if (!row.Expanded) return null;
+            reveal = new DeviceReveal();
+            reveal.Amount.Set(1f);
+            _deviceReveals.Add(row.Identity, reveal);
+        }
+        if (reveal.Source != row || reveal.DeviceWidth != deviceWidth || reveal.CollapsedHeight != collapsedHeight ||
+            reveal.ShowInputs != showInputs || reveal.Language != L10n.CurrentLanguage)
+        {
+            reveal.Layout = MeasureExpandedRow(row, collapsedHeight, showInputs, deviceWidth);
+            reveal.Source = row;
+            reveal.CollapsedHeight = collapsedHeight;
+            reveal.DeviceWidth = deviceWidth;
+            reveal.ShowInputs = showInputs;
+            reveal.Language = L10n.CurrentLanguage;
+        }
+        return reveal;
+    }
+
+    protected override bool HasAnimatedPanelContent
+    {
+        get
+        {
+            foreach (var reveal in _deviceReveals.Values)
+                if (reveal.Amount.Running) return true;
+            return false;
+        }
+    }
+
+    protected override bool AdvancePanelContent(long now)
+    {
+        bool changed = false;
+        foreach (var (id, reveal) in _deviceReveals)
+        {
+            if (reveal.Amount.Running && !PanelAnimationsEnabled)
+            {
+                reveal.Amount.Set(id == _expandedAppId ? 1f : 0f);
+                changed = true;
+            }
+            else changed |= reveal.Amount.Advance(now);
+            if (!reveal.Amount.Running && reveal.Amount.Value == 0f) _deviceReveals.Remove(id);
+        }
+        return changed;
+    }
 
     private readonly record struct RowLayout(float TotalH, IReadOnlyList<(string Id, string Label, UiRect Rect, bool IsExit)> OutPills,
         IReadOnlyList<(string Id, string Label, UiRect Rect)> InPills);
@@ -1187,11 +1231,15 @@ internal sealed class QuickPanelWindow : LayeredWindow
         float expandH = legacyLayout ? (showCompactOutName ? 24f : 20f) : 32f;
         var expandRect = new UiRect(headerRect.Right - expandW - 2f, headerRect.CenterY - expandH * 0.5f, expandW, expandH);
         string expandId = $"qp.expand:{row.HitKey}";
-        _hit.Add(expandId, expandRect, UiCursorKind.Hand);
+        _hit.Add(expandId, expandRect, UiCursorKind.Hand, animateColor: !row.Expanded);
         if (_hit.AccessibilityEnabled)
             _hit.Describe(expandId, L10n.T("Exp.MoreOptions") + " · " + row.DisplayName);
         if (row.Expanded) g.FillRoundedRect(expandRect, 6f, theme.NavSelected);
-        else if (_hit.IsHover(expandId)) g.FillRoundedRect(expandRect, 6f, theme.NavHover);
+        else
+        {
+            UiColor fill = _hit.InteractionColor(expandId, theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
+            if (fill.A != 0) g.FillRoundedRect(expandRect, 6f, fill);
+        }
 
         if (showCompactOutName)
         {
@@ -1230,16 +1278,30 @@ internal sealed class QuickPanelWindow : LayeredWindow
             DrawAppSlider(g, theme, row, sliderId, sliderRect);
         }
 
-        // Expanded device wrap-grid
-        if (!row.Expanded) return;
+        // Use the same reveal bounds for drawing, focus, pointer hits, and accessibility.
+        float revealTop = headerRect.Bottom + 2f;
+        if (rowBounds.Bottom <= revealTop || outPills.Count == 0 && inPills.Count == 0 && !row.Expanded) return;
+        var revealBounds = new UiRect(rowBounds.X, revealTop, rowBounds.Width + UiMetrics.ScrollBarWidth, rowBounds.Bottom - revealTop);
+        g.PushClip(revealBounds);
+        _hit.PushClip(revealBounds);
+        RenderDevicePills(g, theme, row, rowBounds, headerRect, deviceWidth, outPills, inPills);
+        _hit.PopClip();
+        g.PopClip();
+    }
 
+    private void RenderDevicePills(D2dTarget g, UiThemePalette theme, AppRowState row, UiRect rowBounds, UiRect headerRect, float deviceWidth,
+        IReadOnlyList<(string Id, string Label, UiRect Rect, bool IsExit)> outPills,
+        IReadOnlyList<(string Id, string Label, UiRect Rect)> inPills)
+    {
         float devX = rowBounds.X + ExpandedDeviceInset;
         float outLabelY = headerRect.Bottom + 4f;
+        if (outLabelY >= rowBounds.Bottom) return;
         g.DrawText(L10n.T("Qp.Output"), new UiRect(devX, outLabelY, deviceWidth, 16f), theme.TextSecondary, 11f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         foreach (var (devId, label, relRect, isExit) in outPills)
         {
             var btnRect = relRect.Offset(rowBounds.X, rowBounds.Y);
+            if (btnRect.Y >= rowBounds.Bottom) break;
             if (isExit)
             {
                 string exitId = $"qp.appexit:{row.HitKey}";
@@ -1252,16 +1314,15 @@ internal sealed class QuickPanelWindow : LayeredWindow
             }
 
             string hitId = $"qp.appdev:{row.HitKey}:{devId}";
-            if (row.Available) _hit.Add(hitId, btnRect, UiCursorKind.Hand, label);
+            if (row.Available) _hit.Add(hitId, btnRect, UiCursorKind.Hand, label, animateColor: true);
             else _hit.DescribeDisabled(hitId, btnRect, label);
 
             bool isNative = IdCmp.Equals(row.NativeOutputId, devId);
             bool isMirror = !isNative && row.SelectedOutputs.Contains(devId);
-            bool hot = row.Available && _hit.IsHover(hitId);
-
             UiColor bg = isNative ? theme.DeviceNativeBg : isMirror ? theme.Overlay : theme.SurfaceBg;
             UiColor fg = isNative ? theme.DeviceNativeFg : theme.TextPrimary;
-            UiColor brd = isNative ? theme.Accent : hot ? theme.Accent : isMirror ? theme.DeviceMirrorBorder : theme.Border;
+            UiColor brd = isNative ? theme.Accent : _hit.InteractionColor(hitId,
+                isMirror ? theme.DeviceMirrorBorder : theme.Border, theme.Accent, theme.AccentPressed);
             if (!row.Available)
             {
                 bg = theme.SurfaceBg;
@@ -1269,6 +1330,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 brd = theme.Border;
             }
 
+            if (row.Available && !isNative) bg = _hit.InteractionColor(hitId, bg, theme.SurfaceAlt, theme.NavHover);
             g.FillRoundedRect(btnRect, 7f, bg);
             g.DrawRoundedRect(btnRect, 7f, brd, 1f);
             g.DrawText(label, btnRect.Deflate(6f, 0f), fg, 11.5f, isNative ? 600 : 400, UiTextAlign.Center, UiVertAlign.Center);
@@ -1277,11 +1339,13 @@ internal sealed class QuickPanelWindow : LayeredWindow
         if (inPills.Count > 0)
         {
             float inLabelY = inPills[0].Rect.Y - 20f + rowBounds.Y;
+            if (inLabelY >= rowBounds.Bottom) return;
             g.DrawText(L10n.T("Qp.Input"), new UiRect(devX, inLabelY, deviceWidth, 16f), theme.TextSecondary, 11f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
             foreach (var (devId, label, relRect) in inPills)
             {
                 var btnRect = relRect.Offset(rowBounds.X, rowBounds.Y);
+                if (btnRect.Y >= rowBounds.Bottom) break;
                 string hitId = $"qp.appin:{row.HitKey}:{devId}";
                 _hit.Add(hitId, btnRect, UiCursorKind.Hand);
 
@@ -1331,12 +1395,14 @@ internal sealed class QuickPanelWindow : LayeredWindow
     private void DrawToolButton(D2dTarget g, UiThemePalette theme, string id, UiRect rect, string label,
         bool enabled = true, bool active = false, bool toggle = false)
     {
-        if (enabled) _hit.Add(id, rect, UiCursorKind.Hand, label);
+        if (enabled) _hit.Add(id, rect, UiCursorKind.Hand, label, animateColor: true);
         _hit.DescribeControl(id, rect, label, toggle ? UiAccessibleRole.CheckBox : UiAccessibleRole.Button,
             toggle ? active : null, enabled);
-        bool hovered = enabled && _hit.IsHover(id);
-        if (hovered || _hit.IsActive(id))
-            g.FillRoundedRect(rect, 8f, theme.NavHover);
+        if (enabled)
+        {
+            UiColor fill = _hit.InteractionColor(id, theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
+            if (fill.A != 0) g.FillRoundedRect(rect, 8f, fill);
+        }
         var ink = active ? theme.Accent : theme.TextSecondary;
         if (!enabled) ink = ink.WithAlphaFraction(0.5f);
         g.DrawRoundedRect(rect, 8f, theme.Border, 1);
@@ -1411,7 +1477,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 var sourceId = dragRow.App.ExternalSourceId;
                 var android = sourceId != null && _host.HasPhone ? _host.Phone.Sources.FindSource(sourceId) : null;
                 bool airPlay = sourceId != null && _host.HasAirPlay && _host.AirPlay.Source?.Id == sourceId;
-                if (android != null || airPlay || (!dragRow.IsExternal && dragRow.Pid > 0 && _phoneCompanion is { IsVisible: true }))
+                if (android != null || airPlay || (!dragRow.IsExternal && dragRow.Pid > 0 && _phoneCompanion is { IsPanelOpen: true }))
                 {
                     _draggingCrossDevice = true;
                     ViewNative.GetCursorPos(out var cur);
@@ -1431,7 +1497,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         }
 #endif
 
-        if (leftDown && _scroll.DragMove(yDip - _drawnSlideY)) { Invalidate(); return; }
+        if (leftDown && _scroll.DragMove(yDip)) { Invalidate(); return; }
 
         if (leftDown && _draggingMaster)
         {
@@ -1459,7 +1525,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             return;
         }
 
-        if (_hit.UpdateHover(xDip, yDip - _drawnSlideY))
+        if (_hit.UpdateHover(xDip, yDip))
         {
             SetCursorKind(_adjustMode ? UiCursorKind.Hand : (_hit.Hovered?.Cursor ?? UiCursorKind.Arrow));
             Invalidate();
@@ -1488,7 +1554,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 CancelAdjustMode();
                 return;
             }
-            var rHit = _hit.HitTest(e.X, e.Y - _drawnSlideY);
+            var rHit = _hit.HitTest(e.X, e.Y);
             _rightPressId = rHit?.Id;
             return;
         }
@@ -1508,7 +1574,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             return;
         }
 
-        var hit = _hit.HitTest(e.X, e.Y - _drawnSlideY);
+        var hit = _hit.HitTest(e.X, e.Y);
         if (hit is { } rh && (rh.Id == "qp.resize.top" || rh.Id == "qp.resize.bottom"))
         {
             _resizingHeight = true;
@@ -1520,8 +1586,9 @@ internal sealed class QuickPanelWindow : LayeredWindow
             return;
         }
 
-        if (hit?.Id == "qp.scroll" && _scroll.BeginDrag(e.Y - _drawnSlideY))
+        if (hit?.Id == "qp.scroll" && _scroll.BeginDrag(e.Y))
         {
+            _revealScrollId = null;
             Invalidate();
             return;
         }
@@ -1558,7 +1625,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
         if (hit.Value.Id.StartsWith("qp.appmute:", StringComparison.Ordinal) && TryGetAppIndex(hit.Value.Id.AsSpan(11), out int dragIdx))
         {
-            if (dragIdx >= 0 && dragIdx < _rows.Count && _rows[dragIdx].Available && (_rows[dragIdx].IsExternal || _phoneCompanion is { IsVisible: true }))
+            if (dragIdx >= 0 && dragIdx < _rows.Count && _rows[dragIdx].Available && (_rows[dragIdx].IsExternal || _phoneCompanion is { IsPanelOpen: true }))
             {
                 _pendingDragRowIdx = dragIdx;
                 _appDragStartDipX = e.X;
@@ -1576,7 +1643,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         {
             string? pressed = _rightPressId;
             _rightPressId = null;
-            var rHit = _hit.HitTest(e.X, e.Y - _drawnSlideY);
+            var rHit = _hit.HitTest(e.X, e.Y);
             if (rHit is { } rh && rh.Id == pressed)
             {
                 if (rh.Id == "qp.masterslider")
@@ -1655,7 +1722,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         string? active = _hit.ActiveId;
         _hit.ActiveId = null;
 
-        var hit = _hit.HitTest(e.X, e.Y - _drawnSlideY);
+        var hit = _hit.HitTest(e.X, e.Y);
         if (hit is null || hit.Value.Id != active) { Invalidate(); return; }
 
         ActivateFocused(hit.Value, e);
@@ -1691,7 +1758,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 ToggleMasterMute();
                 break;
             case "qp.masterdev":
-                OpenMasterDeviceCombo(item.Bounds.Offset(0f, _drawnSlideY));
+                OpenMasterDeviceCombo(item.Bounds);
                 break;
             default:
                 if (item.Id.StartsWith("qp.appmute:", StringComparison.Ordinal) && TryGetAppIndex(item.Id.AsSpan(11), out int mIdx))
@@ -1733,7 +1800,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     protected override void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal)
     {
-        var hit = _hit.HitTest(xDip, yDip - _drawnSlideY);
+        _revealScrollId = null;
+        var hit = _hit.HitTest(xDip, yDip);
         int step = Math.Clamp(_config.VolumeStep, 1, 20);
         if (hit is { } item && AdjustSlider(item.Id, delta > 0 ? step : -step)) return;
         _scroll.OnWheel(delta);
@@ -1771,6 +1839,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     protected override bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
     {
+        _revealScrollId = null;
         int delta = PanelSliderKeyDelta(vk);
         if (!ctrl && !alt && delta != 0 && _hit.TryGetFocus(out var item, out _) && AdjustSlider(item.Id, delta)) return true;
         if (vk == 0x1B /*VK_ESCAPE*/)
@@ -1804,15 +1873,15 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     private void CheckAutoDismiss()
     {
-        if (_pinned || _adjustMode || HasOpenModal || !IsVisible) return;
+        if (_pinned || _adjustMode || HasOpenModal || !IsPanelOpen) return;
         _host.TryPost(() =>
         {
-            if (_pinned || _adjustMode || HasOpenModal || !IsVisible) return;
+            if (_pinned || _adjustMode || HasOpenModal || !IsPanelOpen) return;
             nint fg = ShellNative.GetForegroundWindow();
             if (fg == Handle) return;
-            if (_outputVolumesPopup is { IsVisible: true } && fg == _outputVolumesPopup.Handle) return;
+            if (_outputVolumesPopup is { IsPanelOpen: true } && fg == _outputVolumesPopup.Handle) return;
 #if SONICROUTE_PHONE
-            if (_phoneCompanion is { IsVisible: true } && (fg == _phoneCompanion.Handle || _phoneCompanion.HasOpenModal)) return;
+            if (_phoneCompanion is { IsPanelOpen: true } && (fg == _phoneCompanion.Handle || _phoneCompanion.HasOpenModal)) return;
 #endif
             if (_comboPopup is { IsDisposed: false, IsVisible: true } && fg == _comboPopup.Handle) return;
             Hide();
@@ -2025,11 +2094,25 @@ internal sealed class QuickPanelWindow : LayeredWindow
         var target = _rows[rowIdx];
         bool next = !target.Expanded;
 
+        string? previous = _expandedAppId;
         _expandedAppId = next ? target.Identity : null;
-        foreach (var row in _rows)
+        _revealScrollId = next && PanelAnimationsEnabled ? target.Identity : null;
+        foreach (var row in _rows) row.Expanded = next && ReferenceEquals(row, target);
+
+        if (PanelAnimationsEnabled)
         {
-            row.Expanded = next && ReferenceEquals(row, target);
+            long now = Stopwatch.GetTimestamp();
+            if (previous != null && previous != _expandedAppId && _deviceReveals.TryGetValue(previous, out var oldReveal))
+                oldReveal.Amount.Retarget(0f, now, 140);
+            if (next)
+            {
+                if (!_deviceReveals.TryGetValue(target.Identity, out var reveal))
+                    _deviceReveals.Add(target.Identity, reveal = new DeviceReveal());
+                reveal.Amount.Retarget(1f, now, 180);
+            }
+            RequestAnimationFrame();
         }
+        else _deviceReveals.Clear();
         Invalidate();
 
         if (!next) return;
@@ -2228,7 +2311,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             {
                 if (IsDisposed || request != _defaultDeviceRequest) return;
                 if (!applied) ShowDeviceError(L10n.T("Tray.AudioActionFailed"));
-                if (_outputVolumesPopup is { IsVisible: true }) _outputVolumesPopup.RefreshData();
+                if (_outputVolumesPopup is { IsPanelOpen: true }) _outputVolumesPopup.RefreshData();
                 _host.NotifyAudioVisualChanged();
             });
         });
@@ -2294,7 +2377,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     private void SyncCompanionsVisibility()
     {
-        if (!IsVisible) return;
+        if (!IsPanelOpen) return;
 
         UiRect? phoneOccupied = null;
 #if SONICROUTE_PHONE
@@ -2305,7 +2388,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             float s = DpiScale;
             phoneOccupied = new UiRect(_phoneCompanion.LeftPx / s, _phoneCompanion.TopPx / s, _phoneCompanion.WidthDip, _phoneCompanion.HeightDip);
         }
-        else if (_phoneCompanion is { IsVisible: true })
+        else if (_phoneCompanion is { IsPanelOpen: true })
         {
             _phoneCompanion.Hide();
         }
@@ -2316,20 +2399,10 @@ internal sealed class QuickPanelWindow : LayeredWindow
             _outputVolumesPopup ??= new OutputVolumesPopupWindow(_host, _config, SelectSystemDefault, CheckAutoDismiss, OnOutputPopupEndpointChanged);
             _outputVolumesPopup.ShowForOwner(this, phoneOccupied);
         }
-        else if (_outputVolumesPopup is { IsVisible: true })
+        else if (_outputVolumesPopup is { IsPanelOpen: true })
         {
             _outputVolumesPopup.Hide();
         }
-    }
-
-    internal void ApplyCompanionEntrance(LayeredWindow companion) => companion.SetDockedEntrance(this, _entranceProgress);
-
-    private void UpdateCompanionEntranceOpacity()
-    {
-#if SONICROUTE_PHONE
-        if (_phoneCompanion is { IsVisible: true } phone) ApplyCompanionEntrance(phone);
-#endif
-        if (_outputVolumesPopup is { IsVisible: true } outputs) ApplyCompanionEntrance(outputs);
     }
 
     private void OnOutputPopupEndpointChanged(string? deviceId, int? volume, bool? muted)
@@ -2364,24 +2437,40 @@ internal sealed class QuickPanelWindow : LayeredWindow
     {
         UiRect? phoneOccupied = null;
 #if SONICROUTE_PHONE
-        if (_phoneCompanion is { IsVisible: true })
+        if (_phoneCompanion is { IsPanelOpen: true })
         {
             _phoneCompanion.RepositionForOwner(this, deferPresentation);
             float s = DpiScale;
             phoneOccupied = new UiRect(_phoneCompanion.LeftPx / s, _phoneCompanion.TopPx / s, _phoneCompanion.WidthDip, _phoneCompanion.HeightDip);
         }
 #endif
-        if (_outputVolumesPopup is { IsVisible: true })
+        if (_outputVolumesPopup is { IsPanelOpen: true })
         {
             _outputVolumesPopup.RepositionForOwner(this, phoneOccupied, deferPresentation);
         }
     }
 
+    protected override bool CanFinishPanelClose => _outputVolumesPopup?.IsVisible != true
+#if SONICROUTE_PHONE
+        && _phoneCompanion?.IsVisible != true
+#endif
+        ;
+
+    protected override void OnPanelClosing()
+    {
+        CloseCombo();
+        ClosePresetMenu();
+        _outputVolumesPopup?.Hide();
+#if SONICROUTE_PHONE
+        _phoneCompanion?.Hide();
+#endif
+    }
+
     private void HideCompanions()
     {
-        if (_outputVolumesPopup is { IsVisible: true }) _outputVolumesPopup.Hide();
+        _outputVolumesPopup?.HideImmediately();
 #if SONICROUTE_PHONE
-        if (_phoneCompanion is { IsVisible: true }) _phoneCompanion.Hide();
+        _phoneCompanion?.HideImmediately();
 #endif
     }
 
@@ -2576,40 +2665,5 @@ internal sealed class QuickPanelWindow : LayeredWindow
         return found?.Name ?? L10n.T("Dev.Unknown");
     }
 
-    private static UiThemePalette ScaleThemeOpacity(UiThemePalette src, float factor) => new()
-    {
-        IsDark = src.IsDark,
-        OpacityPercent = src.OpacityPercent,
-        WindowBg = src.WindowBg.WithAlphaFraction(factor),
-        WindowBgAlpha = src.WindowBgAlpha.WithAlphaFraction(factor),
-        SurfaceBg = src.SurfaceBg.WithAlphaFraction(factor),
-        SurfaceBgAlpha = src.SurfaceBgAlpha.WithAlphaFraction(factor),
-        SurfaceAlt = src.SurfaceAlt.WithAlphaFraction(factor),
-        SurfaceCard = src.SurfaceCard.WithAlphaFraction(factor),
-        TextPrimary = src.TextPrimary.WithAlphaFraction(factor),
-        TextSecondary = src.TextSecondary.WithAlphaFraction(factor),
-        Border = src.Border.WithAlphaFraction(factor),
-        NavHover = src.NavHover.WithAlphaFraction(factor),
-        NavSelected = src.NavSelected.WithAlphaFraction(factor),
-        SliderBg = src.SliderBg.WithAlphaFraction(factor),
-        HighContrastScrollInk = src.HighContrastScrollInk?.WithAlphaFraction(factor),
-        HighContrastScrollHighlight = src.HighContrastScrollHighlight.WithAlphaFraction(factor),
-        Overlay = src.Overlay.WithAlphaFraction(factor),
-        Accent = src.Accent.WithAlphaFraction(factor),
-        AccentHover = src.AccentHover.WithAlphaFraction(factor),
-        AccentPressed = src.AccentPressed.WithAlphaFraction(factor),
-        AccentDisabled = src.AccentDisabled.WithAlphaFraction(factor),
-        AccentPeak = src.AccentPeak.WithAlphaFraction(factor),
-        AccentInverse = src.AccentInverse.WithAlphaFraction(factor),
-        OnAccent = src.OnAccent.WithAlphaFraction(factor),
-        AccentIconInk = src.AccentIconInk.WithAlphaFraction(factor),
-        Success = src.Success.WithAlphaFraction(factor),
-        Fail = src.Fail.WithAlphaFraction(factor),
-        DeviceNativeBg = src.DeviceNativeBg.WithAlphaFraction(factor),
-        DeviceNativeFg = src.DeviceNativeFg.WithAlphaFraction(factor),
-        DeviceMirrorBorder = src.DeviceMirrorBorder.WithAlphaFraction(factor),
-        OsdTitleText = src.OsdTitleText.WithAlphaFraction(factor),
-        OsdTitle = src.OsdTitle.WithAlphaFraction(factor),
-        OsdAccent = src.OsdAccent.WithAlphaFraction(factor),
-    };
+
 }

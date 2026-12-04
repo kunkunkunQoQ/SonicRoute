@@ -31,9 +31,12 @@ internal static class CrossDeviceDragHost
 
     internal static event Action? StateChanged;
 
-    internal static bool ContainsScreenPoint(LayeredWindow? window, int x, int y) =>
-        window is { IsVisible: true } && x >= window.LeftPx && x < window.LeftPx + window.WidthPx &&
-        y >= window.TopPx && y < window.TopPx + window.HeightPx;
+    internal static bool ContainsScreenPoint(LayeredWindow? window, int x, int y)
+    {
+        if (window is not { IsPanelOpen: true }) return false;
+        var (localX, localY) = window.ScreenToDip(x, y);
+        return localX >= 0 && localX < window.WidthDip && localY >= 0 && localY < window.HeightDip;
+    }
 
     internal static async Task FinishAndroidDropAsync(ApplicationHost host, AndroidDevice device, AndroidApp app, bool? shared, int x, int y, bool returnToPhone = false)
     {

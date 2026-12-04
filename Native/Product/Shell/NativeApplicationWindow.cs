@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using SonicRoute.Native.Ui;
 using Win = SonicRoute.Native.Product.ShellNative;
 
 namespace SonicRoute.Native.Product;
@@ -116,15 +117,35 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
     internal int Run()
     {
         VerifyOwner();
-        while (true)
+        try
         {
-            int result = Win.GetMessageW(out var message, 0, 0, 0);
-            if (result < 0) throw LastError("GetMessageW");
-            if (result == 0) return unchecked((int)message.W);
-            Win.TranslateMessage(in message);
-            Win.DispatchMessageW(in message);
+            while (true)
+            {
+                Win.Message message;
+                if (UiFrameClock.Current is { HasFrames: true } clock)
+                {
+                    clock.Advance();
+                    if (PeekMessageW(out message, 0, 0, 0, 1) == 0)
+                    {
+                        if (clock.HasFrames) clock.WaitForInput();
+                        continue;
+                    }
+                    if (message.Id == 0x0012 /* WM_QUIT */) return unchecked((int)message.W);
+                }
+                else
+                {
+                    int result = Win.GetMessageW(out message, 0, 0, 0);
+                    if (result < 0) throw LastError("GetMessageW");
+                    if (result == 0) return unchecked((int)message.W);
+                }
+                Win.TranslateMessage(in message);
+                Win.DispatchMessageW(in message);
+            }
         }
+        finally { UiFrameClock.ReleaseTimer(); }
     }
+
+    [DllImport("user32.dll")] private static extern int PeekMessageW(out Win.Message message, nint window, uint min, uint max, uint remove);
 
     internal void RequestExit(int code = 0)
     {

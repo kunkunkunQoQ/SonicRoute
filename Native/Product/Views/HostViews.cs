@@ -118,7 +118,7 @@ internal sealed partial class ApplicationHost
         {
             if (_disposed) return;
             mainView?.ExternalRefresh();
-            if (panelView is { IsVisible: true })
+            if (panelView is { IsPanelOpen: true })
             {
                 panelView.RefreshData();
                 panelView.Invalidate();
@@ -160,7 +160,7 @@ internal sealed partial class ApplicationHost
     private void RefreshLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         mainView?.ExternalRefresh();
-        if (panelView is { IsVisible: true })
+        if (panelView is { IsPanelOpen: true })
         {
             panelView.RefreshData();
             panelView.Invalidate();
@@ -230,7 +230,7 @@ internal sealed partial class ApplicationHost
 
     internal void PanelGeometryChanged()
     {
-        if (panelView is { IsVisible: true }) panelView.ApplyConfiguredBounds();
+        if (panelView is { IsPanelOpen: true }) panelView.ApplyConfiguredBounds();
         if (mainView is { IsVisible: true }) mainView.Invalidate();
     }
 
@@ -312,7 +312,7 @@ internal sealed partial class ApplicationHost
                     break;
 
                 case FeedbackKind.TogglePanel:
-                    if (panelView?.IsVisible == true) { panelView.Hide(); break; }
+                    if (panelView?.IsPanelOpen == true) { panelView.Hide(); break; }
                     goto case FeedbackKind.ShowPanel;
 
                 case FeedbackKind.ShowPanel:
@@ -404,13 +404,13 @@ internal sealed partial class ApplicationHost
 
     private void DismissPanel()
     {
-        if (panelView == null || !panelView.IsVisible || panelView.IsPinned || panelView.HasOpenModal || panelDismissQueued)
+        if (panelView == null || !panelView.IsPanelOpen || panelView.IsPinned || panelView.HasOpenModal || panelDismissQueued)
             return;
         panelDismissQueued = true;
         _window.TryPost(() =>
         {
             panelDismissQueued = false;
-            if (panelView is { IsVisible: true, IsPinned: false, HasOpenModal: false }
+            if (panelView is { IsPanelOpen: true, IsPinned: false, HasOpenModal: false }
                 && ShellNative.GetForegroundWindow() != panelView.Handle)
             {
                 panelView.Hide();
@@ -532,7 +532,7 @@ internal sealed partial class ApplicationHost
             onOpenMain: OpenProductMain,
             onOpenPanel: () =>
             {
-                if (panelView is { IsVisible: true }) panelView.RequestFocus();
+                if (panelView is { IsPanelOpen: true }) panelView.RequestFocus();
                 else _feedback.Publish(FeedbackKind.ShowPanel);
             },
             onOpenUpdates: () => { OpenProductMain(); EnsureMainShell().OpenUpdateSettings(); },

@@ -1,0 +1,224 @@
+using System.Diagnostics;
+
+namespace SonicRoute.Native.Ui;
+
+internal abstract unsafe partial class LayeredWindow
+{
+    private UiTransition _panelX, _panelY, _panelAlpha;
+    private LayeredWindow? _dockOwner;
+    private int _frameX, _frameY;
+    private byte _frameAlpha = 255;
+    private bool _panelPresentation, _panelClosing;
+    private nint _frameMonitor;
+    private long _frameInterval;
+
+    internal long NextFrame { get; private set; }
+    internal bool IsPanelOpen => IsVisible && !_panelClosing;
+    protected bool PanelAnimationsEnabled { get; private set; }
+
+    protected void ShowAnimatedPanel(LayeredWindow? owner = null, bool activate = true, bool animate = true)
+    {
+        if (_disposed) return;
+        bool wasVisible = IsVisible;
+        bool wasClosing = _panelClosing;
+        _panelPresentation = true;
+        _panelClosing = false;
+        _dockOwner = owner;
+        PanelAnimationsEnabled = ClientAreaAnimationsEnabled();
+        EnsureCreated(GetWindowTitle());
+        if (!wasVisible)
+        {
+            var (x, y) = PanelTravel(owner == null ? 12f : 14f);
+            bool slide = animate && PanelAnimationsEnabled;
+            _panelX.Set(slide ? x : 0);
+            _panelY.Set(slide ? y : 0);
+            _panelAlpha.Set(slide ? 0.08f : 1f);
+            RecordPanelFrame();
+        }
+
+        if (!animate || !PanelAnimationsEnabled)
+        {
+            SetPanelTarget(open: true, milliseconds: 0);
+            if (wasVisible) PresentPanelFrame();
+        }
+
+        if (!wasVisible) Show(activate);
+        else if (activate && !NoActivate)
+        {
+            SetForegroundWindow(Handle);
+            SetFocus(Handle);
+        }
+
+        if (animate && PanelAnimationsEnabled && (!wasVisible || wasClosing))
+            SetPanelTarget(open: true, owner == null ? 220 : 200);
+    }
+
+    private void CloseAnimatedPanel()
+    {
+        _panelClosing = true;
+        _paintPending = false;
+        ReleasePointerCapture();
+        ReleaseAccessibility();
+        OnPanelClosing();
+        int duration = _dockOwner == null ? 130 : 140;
+        SetPanelTarget(open: false, duration);
+    }
+
+    private (float X, float Y) PanelTravel(float distance)
+    {
+        if (_dockOwner is not { } owner) return (0, distance);
+        int left = owner.LeftPx - (LeftPx + WidthPx);
+        int right = LeftPx - (owner.LeftPx + owner.WidthPx);
+        int above = owner.TopPx - (TopPx + HeightPx);
+        int below = TopPx - (owner.TopPx + owner.HeightPx);
+        return Math.Max(above, below) > Math.Max(left, right)
+            ? (0, above > below ? distance : -distance)
+            : (left > right ? distance : -distance, 0);
+    }
+
+    private void SetPanelTarget(bool open, int milliseconds)
+    {
+        long now = Stopwatch.GetTimestamp();
+        float alpha = open ? 1f : 0f;
+        var (x, y) = open ? (0f, 0f) : PanelTravel(_dockOwner == null ? 6f : 10f);
+        float remaining = MathF.Abs(alpha - _panelAlpha.Value);
+        int duration = (int)MathF.Round(milliseconds * Math.Clamp(remaining / 0.92f, 0.35f, 1f));
+        _panelX.Retarget(x, now, duration, accelerate: !open);
+        _panelY.Retarget(y, now, duration, accelerate: !open);
+        _panelAlpha.Retarget(alpha, now, duration, accelerate: !open);
+        if (duration != 0) RequestAnimationFrame(now);
+    }
+
+    private void HoldPanelPosition()
+    {
+        if (!_panelPresentation || _panelClosing) return;
+        _panelX.Set(_panelX.Value);
+        _panelY.Set(_panelY.Value);
+    }
+
+    private void ResumePanelPosition()
+    {
+        if (!_visible || !_panelPresentation || _panelClosing || _leftClickCount != 0 || _rightPointerDown ||
+            (_panelX.Value == 0 && _panelY.Value == 0)) return;
+        long now = Stopwatch.GetTimestamp();
+        int duration = PanelAnimationsEnabled ? 100 : 0;
+        _panelX.Retarget(0f, now, duration);
+        _panelY.Retarget(0f, now, duration);
+        if (duration == 0) PresentPanelFrame();
+        else RequestAnimationFrame(now);
+    }
+
+    protected void RequestAnimationFrame() => RequestAnimationFrame(Stopwatch.GetTimestamp());
+
+    private void RequestAnimationFrame(long now)
+    {
+        if (!_visible || Handle == 0 || NextFrame != 0) return;
+        UpdateFrameMonitor();
+        NextFrame = NextFrameAfter(now);
+        bool wakePump = UiFrameClock.Current?.HasFrames != true;
+        UiFrameClock.Request(this);
+        // GetMessage can dispatch sent messages without returning to the outer pump.
+        if (wakePump) PostMessageW(Handle, WmUserAnimationReady, 0, 0);
+    }
+
+    private void UpdateFrameMonitor()
+    {
+        var bounds = new WinRect { Left = LeftPx, Top = TopPx, Right = LeftPx + WidthPx, Bottom = TopPx + HeightPx };
+        nint monitor = MonitorFromRect(ref bounds, 2);
+        if (_frameInterval != 0 && monitor == _frameMonitor) return;
+        _frameMonitor = monitor;
+        _frameInterval = UiFrameClock.GetFrameInterval(monitor);
+    }
+
+    private long NextFrameAfter(long now) => now - now % _frameInterval + _frameInterval;
+
+    private void CancelAnimationFrame()
+    {
+        if (NextFrame == 0) return;
+        NextFrame = 0;
+        UiFrameClock.Cancel(this);
+    }
+
+    internal void AdvanceFrame(long now)
+    {
+        NextFrame = NextFrameAfter(now);
+        if (!IsVisible)
+        {
+            CancelAnimationFrame();
+            return;
+        }
+
+        _panelX.Advance(now);
+        _panelY.Advance(now);
+        _panelAlpha.Advance(now);
+        bool moving = _panelX.Running || _panelY.Running || _panelAlpha.Running;
+        bool closing = _panelClosing;
+        if (closing && !moving && CanFinishPanelClose)
+        {
+            HideImmediately();
+            return;
+        }
+
+        bool contentChanged = !closing && AdvancePanelContent(now);
+        if (!closing && InputMap is { } map) contentChanged |= map.AdvanceInteraction(now);
+        bool positionChanged = RecordPanelFrame();
+        bool redraw = contentChanged || _paintPending;
+        if (redraw) DrawSurface(WidthPx, HeightPx);
+        if (positionChanged || redraw) PresentPanelFrame(recalculate: false);
+        if (!moving && !closing && !HasAnimatedPanelContent && InputMap?.HasInteractionAnimation != true)
+            CancelAnimationFrame();
+    }
+
+    private bool RecordPanelFrame()
+    {
+        int x = (int)MathF.Round(_panelX.Value * DpiScale);
+        int y = (int)MathF.Round(_panelY.Value * DpiScale);
+        byte alpha = (byte)Math.Clamp(MathF.Round(_panelAlpha.Value * 255f), 0f, 255f);
+        bool changed = x != _frameX || y != _frameY || alpha != _frameAlpha;
+        (_frameX, _frameY, _frameAlpha) = (x, y, alpha);
+        return changed;
+    }
+
+    private void PresentPanelFrame(bool recalculate = true)
+    {
+        if (recalculate && !RecordPanelFrame()) return;
+        var dest = new Point { X = LeftPx + _frameX, Y = TopPx + _frameY };
+        PresentSurface(WidthPx, HeightPx, &dest);
+    }
+
+    private void ResetPanelPresentation()
+    {
+        CancelAnimationFrame();
+        _panelClosing = false;
+        _panelX.Set(0);
+        _panelY.Set(0);
+        _panelAlpha.Set(1);
+        _frameX = _frameY = 0;
+        _frameAlpha = 255;
+        _trackingLeave = false;
+        if (InputMap is { } map)
+        {
+            map.ClearHover();
+            map.ResetInteraction();
+        }
+    }
+
+    private void RefreshAnimationSettings()
+    {
+        if (!_panelPresentation || !IsVisible) return;
+        PanelAnimationsEnabled = ClientAreaAnimationsEnabled();
+        if (PanelAnimationsEnabled) return;
+        if (_panelClosing) HideImmediately();
+        else
+        {
+            SetPanelTarget(open: true, milliseconds: 0);
+            PresentPanelFrame();
+            Invalidate();
+        }
+    }
+
+    protected virtual void OnPanelClosing() { }
+    protected virtual bool CanFinishPanelClose => true;
+    protected virtual bool HasAnimatedPanelContent => false;
+    protected virtual bool AdvancePanelContent(long now) => false;
+}

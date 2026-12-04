@@ -152,8 +152,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         _theme = UiThemePalette.Resolve(_config);
         EnsureCreated(L10n.T("Phone.AudioWindowTitle"));
         RepositionForOwner(owner);
-        owner.ApplyCompanionEntrance(this);
-        if (!IsVisible) Show(activate: false);
+        ShowAnimatedPanel(owner, activate: false);
         AttachPhone();
         AttachCrossDeviceDrag();
         RefreshData();
@@ -244,10 +243,9 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
 
     internal string? HitTestScreenDropZone(int screenXPx, int screenYPx)
     {
-        if (!IsVisible) return null;
+        if (!IsPanelOpen) return null;
         var drag = CrossDeviceDragHost.DraggedApp;
-        float x = (screenXPx - LeftPx) / DpiScale;
-        float y = (screenYPx - TopPx) / DpiScale;
+        var (x, y) = ScreenToDip(screenXPx, screenYPx);
         if (_airPlaySelected)
             return drag?.ProcessName == "airplay:receiver" && AirPlayDropBounds(WidthDip, HeightDip).Contains(x, y) ? DisconnectAirPlay : null;
         if (drag?.ProcessName?.StartsWith("android:", StringComparison.Ordinal) == true)
@@ -255,9 +253,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         EnsureDropGeometry();
         if (_dropZones.Count == 0 || _dropAreaRect.IsEmpty) return null;
 
-        float scale = DpiScale > 0f ? DpiScale : 1f;
-        float xDip = (screenXPx - LeftPx) / scale;
-        float yDip = (screenYPx - TopPx) / scale;
+        float xDip = x, yDip = y;
         if (xDip < _dropAreaRect.X || xDip > _dropAreaRect.Right || yDip < _dropAreaRect.Y || yDip > _dropAreaRect.Bottom)
             return null;
 
@@ -341,6 +337,12 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         if (!_airPlaySelected && _activeDevice != null && _mediaCts == null)
             RestartMediaWatch(_activeDevice);
         UpdateSeekAnimationTimer();
+    }
+
+    protected override void OnPanelClosing()
+    {
+        _inlineEdit.Close(commit: true, viaEnter: false);
+        ComboPopupWindow.Close(ref _comboPopup);
     }
 
     protected override void OnHidden()
@@ -904,16 +906,16 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                 var rowRect = new UiRect(listRect.X + 4f, iy + 2f, MathF.Max(1f, itemW - 6f), itemH);
                 string rowId = $"companion.app:{app.Package}";
                 bool isPlayingApp = IsAppCurrentlyPlaying(app);
-                bool hot = _hit.IsHover(rowId);
-
                 string rowName = app.IsDeviceAudio ? phone.Store.GetProfileDisplayName(profile) : app.Name;
                 string rowSub = grant?.IsDeviceMedia == true && app.IsDeviceAudio
                     ? L10n.T("Phone.DeviceMediaDescription") : PhoneAppPresentation.Description(app);
                 bool grantNeeded = online?.IsApp == true && grant?.LocalSourceKey != app.Package;
-                _hit.Add(rowId, rowRect, UiCursorKind.Hand, grantNeeded ? L10n.T("Phone.SrapCaptureGrant") : rowName);
                 bool selected = _selectedPackage == app.Package;
-                UiColor bg = selected ? _theme.NavSelected : hot ? _theme.NavHover : isPlayingApp ? _theme.Overlay : _theme.SurfaceBgAlpha;
-                UiColor border = hot || selected ? _theme.Accent : UiColor.Transparent;
+                _hit.Add(rowId, rowRect, UiCursorKind.Hand, grantNeeded ? L10n.T("Phone.SrapCaptureGrant") : rowName, animateColor: !selected);
+                UiColor bg = selected ? _theme.NavSelected : _hit.InteractionColor(rowId,
+                    isPlayingApp ? _theme.Overlay : _theme.SurfaceBgAlpha, _theme.NavHover, _theme.NavSelected);
+                UiColor border = selected ? _theme.Accent : _hit.InteractionColor(rowId,
+                    _theme.Accent.WithAlpha(0), _theme.Accent, _theme.AccentPressed);
                 g.FillRoundedRect(rowRect, 10f, bg);
                 g.DrawRoundedRect(rowRect, 10f, border, 1f);
 
@@ -1435,8 +1437,12 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             UiTextAlign.Center, UiVertAlign.Top, wrap: true);
     }
 
-    private bool OverReturnTarget(int x, int y) => IsVisible && !_airPlaySelected &&
-        ComputeDropAreaRect(WidthDip, HeightDip, false).Contains((x - LeftPx) / DpiScale, (y - TopPx) / DpiScale);
+    private bool OverReturnTarget(int x, int y)
+    {
+        if (!IsPanelOpen || _airPlaySelected) return false;
+        var (localX, localY) = ScreenToDip(x, y);
+        return ComputeDropAreaRect(WidthDip, HeightDip, false).Contains(localX, localY);
+    }
 
     private void CancelAppDrag()
     {
