@@ -138,7 +138,7 @@ The Wiki is currently in Chinese.
 
 ## 📌 Roadmap
 
-- **Audio routing.** Planned work includes moving audio between devices as they connect or disconnect, recovering interrupted routes, and making routing more reliable for apps with unusual audio behavior or multiple audio sessions.
+- **User experience and interactions.** Planned work focuses on improving overall usability and refining interactions for a smoother, more intuitive everyday experience.
 
 [Share an idea or report an issue](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 

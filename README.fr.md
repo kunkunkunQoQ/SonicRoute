@@ -138,7 +138,7 @@ Le Wiki est actuellement en chinois simplifié.
 
 ## 📌 Feuille de route
 
-- **Changement de sortie audio.** Les améliorations envisagées portent sur le passage d’une sortie à l’autre, le rétablissement du routage après le branchement ou le débranchement d’un périphérique, et la fiabilité avec les applications qui ouvrent plusieurs sessions audio.
+- **Expérience utilisateur et interactions.** Les améliorations envisagées visent à optimiser le confort d’utilisation et à affiner les interactions pour rendre l’usage quotidien plus fluide et intuitif.
 
 [Partager une idée ou signaler un problème](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 
