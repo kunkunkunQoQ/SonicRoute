@@ -160,7 +160,10 @@ namespace SonicRoute.Updates
             var package = release.Package ?? throw new InvalidOperationException("No update package.");
             using var currentProcess = Process.GetCurrentProcess();
             var plan = new InstallPlan { Id = Guid.NewGuid().ToString("N"), TargetExe = Path.GetFullPath(executable),
-                DataDirectory = Path.GetFullPath(dataDirectory), Version = UpdateProtocol.ReleaseVersionText(release.Tag), Package = package,
+                DataDirectory = Path.GetFullPath(dataDirectory),
+                // Local update plans carry the manifest's numeric version instead of a GitHub tag.
+                Version = UpdateProtocol.ParseVersion(release.Tag) != null ? release.Tag : UpdateProtocol.ReleaseVersionText(release.Tag),
+                Package = package,
                 ParentId = currentProcess.Id, ParentStartTicks = currentProcess.StartTime.ToUniversalTime().Ticks };
             plan.CacheDirectory = Path.Combine(plan.DataDirectory, "Updates", "transactions", plan.Id);
             UpdateProtocol.RejectReparsePoints(plan.TargetExe);
