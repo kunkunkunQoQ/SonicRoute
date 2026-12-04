@@ -55,9 +55,9 @@ namespace SonicRoute.Updates
             get
             {
                 if (Release == null || NotificationsDismissed) return false;
-                var version = UpdateProtocol.ParseVersion(Release.Tag);
+                var version = UpdateProtocol.ParseReleaseVersion(Release.Tag);
                 return version > UpdateProtocol.ParseVersion(_version) &&
-                    version != UpdateProtocol.ParseVersion(ConfigService.Load().IgnoredUpdateVersion);
+                    version != UpdateProtocol.ParseReleaseVersion(ConfigService.Load().IgnoredUpdateVersion ?? "");
             }
         }
 
@@ -104,7 +104,7 @@ namespace SonicRoute.Updates
                 using var transport = new UpdateTransport(_handlerFactory?.Invoke());
                 var release = await transport.CheckAsync(_edition, UpdateBootstrap.Architecture,
                     _version, manual ? _lifetime.Token : automaticToken).ConfigureAwait(false);
-                bool newer = UpdateProtocol.ParseVersion(release.Tag) > UpdateProtocol.ParseVersion(_version);
+                bool newer = UpdateProtocol.ParseReleaseVersion(release.Tag) > UpdateProtocol.ParseVersion(_version);
                 notes = newer ? release.Notes : "";
                 // Application state retains only install metadata. Notes belong to the open UI;
                 // its existing WindowUiLifetime/ReleaseDeferredPages release all owning references.

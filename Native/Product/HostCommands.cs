@@ -57,6 +57,9 @@ internal sealed partial class ApplicationHost
             NotifyAudioVisualChanged, PrepareSavedPhoneOutputsAsync, resident ? ExternalAudioSettings : null);
 #endif
         _audio.Start(resident);
+#if SONICROUTE_PHONE
+        if (resident) StartWindowsLink();
+#endif
         _automation.Start(resident);
         if (resident) { RefreshForegroundInterest(); CurrentApp.Refresh(); }
     }

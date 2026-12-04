@@ -9,6 +9,7 @@ internal sealed class AndroidWasapiOutput : IDisposable
 {
     private readonly IWasapiPlaybackSource _source;
     private readonly string? _requestedDevice;
+    private readonly Guid? _audioSession;
     private readonly AutoResetEvent _control = new(false);
     private readonly object _gate = new();
     private readonly object _commandGate = new();
@@ -24,10 +25,11 @@ internal sealed class AndroidWasapiOutput : IDisposable
     internal RenderStreamFormat StreamFormat { get; private set; }
     internal event Action<Exception>? Failed;
 
-    internal AndroidWasapiOutput(IWasapiPlaybackSource source, string? endpoint)
+    internal AndroidWasapiOutput(IWasapiPlaybackSource source, string? endpoint, Guid? audioSession)
     {
         _source = source;
         _requestedDevice = endpoint;
+        _audioSession = audioSession;
         _thread = new Thread(RenderLoop) { IsBackground = true, Name = "SonicRoute WASAPI playback" };
         _thread.SetApartmentState(ApartmentState.MTA);
         try { _thread.Start(); }
@@ -100,7 +102,7 @@ internal sealed class AndroidWasapiOutput : IDisposable
             Rate = checked((uint)wave.SampleRate), AverageBytes = checked((uint)wave.AverageBytesPerSecond),
             Alignment = checked((ushort)wave.BlockAlign), Bits = checked((ushort)wave.BitsPerSample)
         };
-        using var output = new PcmRender(device, null, requested, preferMix: pcm != null,
+        using var output = new PcmRender(device, _audioSession, requested, preferMix: pcm != null,
             mode switch { AudioLatencyMode.UltraLow => 5, AudioLatencyMode.Stable => 10, _ => 7 }, candidates);
         StreamFormat = output.Settings;
         LatencyMs = output.Settings.NegotiatedPeriod

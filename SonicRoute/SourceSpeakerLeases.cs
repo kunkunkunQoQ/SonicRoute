@@ -31,45 +31,56 @@ internal sealed class SourceSpeakerLeases(Func<int, (string? Endpoint, bool Acti
         {
             var (endpoint, active) = findSpeaker(pid);
             if (endpoint == null || !string.Equals(endpoint, expected, StringComparison.OrdinalIgnoreCase) || (requirePlayback && !active)) return null;
-            var before = readMute(endpoint);
-            if (!before.Known) return null;
-            if (!_speakers.TryGetValue(endpoint, out var speaker))
-            {
-                speaker = new Speaker(endpoint);
-                _speakers[endpoint] = speaker;
-            }
-            else if (UserChanged(speaker) || !before.Muted) return null;
+            return AcquireCore(endpoint, pid, requirePlayback);
+        }
+    }
 
-            var lease = new Lease(this, speaker, pid);
-            speaker.Leases.Add(lease);
-            try
+    internal IPcProcessSilenceLease? AcquireEndpoint(string endpoint)
+    {
+        lock (LocalSilenceLeasePool.Gate) return AcquireCore(endpoint, null, requirePlayback: false);
+    }
+
+    private IPcProcessSilenceLease? AcquireCore(string endpoint, int? pid, bool requirePlayback)
+    {
+        var before = readMute(endpoint);
+        if (!before.Known) return null;
+        if (!_speakers.TryGetValue(endpoint, out var speaker))
+        {
+            speaker = new Speaker(endpoint);
+            _speakers[endpoint] = speaker;
+        }
+        else if (UserChanged(speaker) || !before.Muted) return null;
+
+        var lease = new Lease(this, speaker, pid);
+        speaker.Leases.Add(lease);
+        try
+        {
+            if (before.Muted || setMute(endpoint, true))
             {
-                if (before.Muted || setMute(endpoint, true))
+                if (!before.Muted) speaker.ChangedMute = true;
+                if (pid is { } process) lease.Watch = ObservePlayback?.Invoke(process, endpoint, lease.Invalidate);
+                if (IsMuted(speaker) && IsStillOnSpeaker(lease, requirePlayback))
                 {
-                    if (!before.Muted) speaker.ChangedMute = true;
-                    lease.Watch = ObservePlayback?.Invoke(pid, endpoint, lease.Invalidate);
-                    if (IsMuted(speaker) && IsStillOnSpeaker(lease, requirePlayback))
-                    {
-                        lease.Watch?.Refresh();
-                        if (!lease.Invalidated.IsCancellationRequested && !UserChanged(speaker)) return lease;
-                    }
+                    lease.Watch?.Refresh();
+                    if (!lease.Invalidated.IsCancellationRequested && !UserChanged(speaker)) return lease;
                 }
             }
-            catch
-            {
-                lease.Dispose();
-                throw;
-            }
-            lease.Dispose();
-            return null;
         }
+        catch
+        {
+            lease.Dispose();
+            throw;
+        }
+        lease.Dispose();
+        return null;
     }
 
     private static bool UserChanged(Speaker speaker) => Volatile.Read(ref speaker.UserUnmuted);
     private bool IsMuted(Speaker speaker) => !UserChanged(speaker) && readMute(speaker.Id) is (true, true);
     private bool IsStillOnSpeaker(Lease lease, bool requirePlayback = false)
     {
-        var (endpoint, active) = findSpeaker(lease.Pid);
+        if (lease.Pid is not { } pid) return true;
+        var (endpoint, active) = findSpeaker(pid);
         return (!requirePlayback || active) && string.Equals(endpoint, lease.Speaker.Id, StringComparison.OrdinalIgnoreCase);
     }
 
@@ -117,11 +128,11 @@ internal sealed class SourceSpeakerLeases(Func<int, (string? Endpoint, bool Acti
         internal HashSet<Lease> Leases { get; } = [];
     }
 
-    private sealed class Lease(SourceSpeakerLeases owner, Speaker speaker, int pid) : IPcProcessSilenceLease
+    private sealed class Lease(SourceSpeakerLeases owner, Speaker speaker, int? pid) : IPcProcessSilenceLease
     {
         private readonly CancellationTokenSource _stop = new();
         private bool _released;
-        internal int Pid { get; } = pid;
+        internal int? Pid { get; } = pid;
         internal Speaker Speaker { get; } = speaker;
         internal ILocalPlaybackWatch? Watch;
         public CancellationToken Invalidated => _stop.Token;

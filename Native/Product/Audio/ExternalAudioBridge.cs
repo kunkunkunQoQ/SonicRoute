@@ -11,12 +11,13 @@ using SonicRoute.Core;
 using SonicRoute.Core.Interop;
 using SonicRoute.Core.Models;
 using SonicRoute.Native.Audio;
+using SonicRoute.Native.Ui;
 using SonicRoute.Native.Product.Views;
 
 namespace SonicRoute.Native.Product;
 
 /// <summary>
-/// Native AOT Full-edition bridge connecting PhonePreview / AirPlayPreview external sessions and
+/// Native AOT Full-edition bridge connecting Android, AirPlay and Windows Link external sessions and
 /// PC-to-phone audio routing into ProductAudio, ProductRouting, and ProductCurrentApp without WPF/NAudio.
 /// </summary>
 internal sealed partial class ExternalAudioBridge : IDisposable
@@ -27,6 +28,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     private readonly Action _onChanged;
     private readonly Func<IEnumerable<string>, CancellationToken, Task>? _prepareSaved;
     private readonly AndroidAudioSettingsStore? _preferences;
+    internal WindowsLink? Windows { get; set; }
     internal PhonePreview? ExistingPhone => _tryGetPhone();
     internal const string AirPlaySourcePrefix = ExternalAudioPreference.AirPlayPrefix;
 
@@ -56,7 +58,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     {
         var connected = ConnectedAirPlaySender();
         foreach (var choice in _preferences?.ExternalAudio ?? [])
-            if (choice.App == null && choice.Visible && choice.Key != connected?.Id)
+            if (choice.IsAirPlay && choice.Visible && choice.Key != connected?.Id)
                 yield return new AudioDeviceInfo { Id = choice.Key, DisplayName = choice.Name, Flow = EDataFlow.eRender };
         if (connected != null) yield return connected;
     }
@@ -128,6 +130,8 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal void AppendExternalApps(List<AudioAppInfo> result, bool includeOffline = true)
     {
+        if (Windows is { } link)
+            foreach (var source in link.Sources) result.Add(source.Card());
         var phone = _tryGetPhone();
         var airPlay = _tryGetAirPlay()?.Source;
         var sources = phone?.Sources.Sources ?? [];
@@ -160,7 +164,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 result.Add(AndroidCard(live?.App ?? app, name, choice.Key, live));
                 if (live != null) added.Add(live.Id);
             }
-            else
+            else if (choice.IsAirPlay)
             {
                 var live = airPlay?.PreferenceKey == choice.Key ? airPlay : null;
                 result.Add(AirPlayCard(live?.Name ?? choice.Name, choice.Key, live));
@@ -201,12 +205,30 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         };
 
     private ExternalAudioPreference? FindPreference(AudioAppInfo app) =>
-        (_preferences ?? _tryGetPhone()?.Settings)?.FindExternalAudio(app.ExternalPreferenceKey);
+        IsWindowsSource(app.ExternalSourceId) ? null :
+            (_preferences ?? _tryGetPhone()?.Settings)?.FindExternalAudio(app.ExternalPreferenceKey);
+
+    private static bool IsWindowsSource(string? id) => id?.StartsWith(WindowsLinkReceive.Prefix, StringComparison.Ordinal) == true;
+
+    internal NativeAppIconService.IconBitmap? GetExternalIcon(AudioAppInfo app) => Windows?.FindSource(app.ExternalSourceId)?.Icon;
+
+    internal UiIcon? GetExternalGlyph(AudioAppInfo app) => app.ProcessName switch
+    {
+        "airplay:receiver" => UiIcon.AirPlay,
+        "android:sonicroute:device-audio" => UiIcon.Phone,
+        _ => Windows?.FindSource(app.ExternalSourceId)?.App.DeviceAudio == true ? WindowsLinkUi.DeviceIcon : null
+    };
 
     internal async Task StopExternalSourceAsync(AudioAppInfo app)
     {
         string? id = app.ExternalSourceId;
         if (id == null) return;
+        if (IsWindowsSource(id))
+        {
+            if (Windows?.FindSource(id) is { } windows)
+                await windows.Peer.StopReceivingAsync(windows, notify: true).ConfigureAwait(false);
+            return;
+        }
         var phone = _tryGetPhone();
         if (phone?.Sources.FindSource(id) is { } live)
             await phone.Sources.RemoveAsync(live.Id).ConfigureAwait(false);
@@ -257,6 +279,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     internal IPhoneAudioSession? FindSession(string? externalSourceId)
     {
         if (string.IsNullOrWhiteSpace(externalSourceId)) return null;
+        if (IsWindowsSource(externalSourceId)) return Windows?.FindSource(externalSourceId)?.Playback;
         if (_tryGetPhone()?.Sources.FindSource(externalSourceId) is { } src)
             return src.Session;
         if (_tryGetAirPlay()?.Source is { } ap && string.Equals(ap.Id, externalSourceId, StringComparison.Ordinal))
@@ -270,11 +293,11 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         remove => AndroidPcmSource.PeakActivity -= value;
     }
 
-    internal (bool Active, float Peak) ReadPeak(string? sourceId)
+    internal (bool Active, float Peak) ReadPeak(string? sourceId, bool consume = true)
     {
         var session = FindSession(sourceId);
         return session?.State is { State: CaptureState.Receiving, Muted: false, Volume: > 0 } && session.Pcm is { } pcm
-            ? pcm.ReadMeterPeak() : (false, 0f);
+            ? pcm.ReadMeterPeak(consume) : (false, 0f);
     }
 
     internal VolumeState ReadExternalVolume(AudioAppInfo app)
@@ -292,7 +315,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         lock (session)
         {
             var state = session.State;
-            if (state.State != CaptureState.Receiving)
+            if (state.State != CaptureState.Receiving || IsWindowsSource(sourceId) && !ReferenceEquals(session, FindSession(sourceId)))
                 throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
             if (level.HasValue || delta != 0)
             {
@@ -305,7 +328,12 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 session.SetMute(targetMute);
             }
             var after = session.State;
-            _onChanged();
+            if (IsWindowsSource(sourceId))
+            {
+                if (!ReferenceEquals(session, FindSession(sourceId)))
+                    throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
+            }
+            else _onChanged();
             return new(after.Volume, after.Muted, 1);
         }
     }
@@ -350,7 +378,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     {
         var session = FindSession(app.ExternalSourceId);
         if (session == null) return new("error: external_session_unavailable");
-        if (session is AndroidAudioSession { State.Device.IsApp: true })
+        if (session is AndroidAudioSession { State.Device.IsApp: true } || IsWindowsSource(app.ExternalSourceId))
             return await SetExternalOutputsAsync(app, [id]).ConfigureAwait(false);
         try
         {
@@ -366,11 +394,12 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         catch (Exception ex) { return new("error: " + ex.Message); }
     }
 
-    internal async Task<ControlReply> SetExternalOutputsAsync(AudioAppInfo app, string[] outputs)
+    internal async Task<ControlReply> SetExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred = null)
     {
         var session = FindSession(app.ExternalSourceId);
         if (session is not IMultiOutputAudioSession multi)
             return new("error: external_session_unavailable");
+        bool windows = IsWindowsSource(app.ExternalSourceId);
         try
         {
             var normalized = outputs
@@ -379,10 +408,33 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             if (normalized.Length == 0) normalized = [null];
             if (session is AndroidAudioSession { State.Device: { IsApp: true } source })
                 normalized = AppCapturePermission.WithLocalPlayback(source, normalized);
-            await multi.SetOutputsAsync(normalized).ConfigureAwait(false);
-            _onChanged();
+            if (windows && session is AirPlayAudioOutput playback)
+            {
+                if (normalized.Contains(AndroidAudioSession.SourcePhoneOutputId, StringComparer.OrdinalIgnoreCase))
+                    return new("error: output_unavailable");
+                normalized = normalized.Select(id => id == null ? null : AudioPolicyConfig.UnpackDeviceId(id)).ToArray();
+                string? expected = null;
+                if (preferred != null)
+                {
+                    preferred = AudioService.IsSystemDefault(preferred) ? AudioService.SystemDefaultDeviceId
+                        : AudioPolicyConfig.UnpackDeviceId(preferred);
+                    expected = preferred == AudioService.SystemDefaultDeviceId ? null : preferred;
+                    if (!normalized.Contains(expected, StringComparer.OrdinalIgnoreCase) ||
+                        expected != null && normalized.Contains(null))
+                        return new("error: output_unavailable");
+                }
+                await playback.SetConfirmedOutputsAsync(normalized, expected).ConfigureAwait(false);
+            }
+            else
+            {
+                await multi.SetOutputsAsync(normalized).ConfigureAwait(false);
+                _onChanged();
+            }
             if (!ReferenceEquals(session, FindSession(app.ExternalSourceId)) || session.State.State != CaptureState.Receiving)
                 return new("error: external_session_unavailable");
+            if (windows && preferred != null &&
+                !string.Equals(session.State.OutputId ?? AudioService.SystemDefaultDeviceId, preferred, StringComparison.OrdinalIgnoreCase))
+                return new("error: output_readback_mismatch");
             var requested = normalized.Select(id => AddressedOutput(app, id ?? AudioService.SystemDefaultDeviceId))
                 .ToHashSet(StringComparer.OrdinalIgnoreCase);
             return requested.SetEquals(GetExternalOutputs(app, includeRequiredPhonePlayback: true).Select(id => AddressedOutput(app, id)))
@@ -390,6 +442,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         }
         catch (Exception ex)
         {
+            if (windows && ex is not OperationCanceledException) ExceptionDiagnostics.Record("WindowsLink.Playback.SetOutputs", ex);
             return new("error: " + ex.Message);
         }
     }
@@ -399,7 +452,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         var phone = _tryGetPhone();
         if (phone == null) return [];
         var source = menuTarget?.ExternalSourceId is { } sourceId ? phone.Sources.FindSource(sourceId) : null;
-        if (menuTarget is { IsExternal: true } && source == null && _tryGetAirPlay()?.Source?.Id != menuTarget.ExternalSourceId) return [];
+        if (menuTarget is { IsExternal: true } && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
         var devices = phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
             .OfType<AndroidDevice>().Where(d => source == null || !d.IsApp).ToArray();
         var list = new List<Endpoint>();

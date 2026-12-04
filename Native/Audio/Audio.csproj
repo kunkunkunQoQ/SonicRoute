@@ -9,6 +9,7 @@
   <ItemGroup>
     <Compile Include="../../shared/WindowsAudio/ProcessLoopbackSupport.cs" Link="ProcessLoopbackSupport.cs" />
     <InternalsVisibleTo Include="AudioProbe" />
+    <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
     <InternalsVisibleTo Include="SonicRoute" />
     <InternalsVisibleTo Include="SonicRoute.AndroidAudio" />
   </ItemGroup>

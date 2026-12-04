@@ -49,12 +49,12 @@ function Get-ReleaseSourceState([string]$RepositoryRoot) {
 }
 
 function Get-ReleaseMatrix([string]$Version) {
-    if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw 'Expected a stable numeric version.' }
+    if ($Version -notmatch '^\d+\.\d+(\.\d+)?$') { throw 'Expected a numeric version.' }
     @(
-        [pscustomobject]@{ Edition='Full'; Runtime='net10'; Framework='net10.0-windows'; Architecture='x64'; Asset="SonicRoute-v$Version-x64.exe" }
-        [pscustomobject]@{ Edition='Full'; Runtime='net10'; Framework='net10.0-windows'; Architecture='arm64'; Asset="SonicRoute-v$Version-arm64.exe" }
-        [pscustomobject]@{ Edition='Lite'; Runtime='net10'; Framework='net10.0-windows'; Architecture='x64'; Asset="SonicRoute-v$Version-Lite-x64.exe" }
-        [pscustomobject]@{ Edition='Lite'; Runtime='net10'; Framework='net10.0-windows'; Architecture='arm64'; Asset="SonicRoute-v$Version-Lite-arm64.exe" }
+        [pscustomobject]@{ Edition='Full'; Runtime='net10'; Framework='net10.0-windows'; Architecture='x64'; Asset="SonicRoute-v$Version-beta-x64.exe" }
+        [pscustomobject]@{ Edition='Full'; Runtime='net10'; Framework='net10.0-windows'; Architecture='arm64'; Asset="SonicRoute-v$Version-beta-arm64.exe" }
+        [pscustomobject]@{ Edition='Lite'; Runtime='net10'; Framework='net10.0-windows'; Architecture='x64'; Asset="SonicRoute-v$Version-beta-Lite-x64.exe" }
+        [pscustomobject]@{ Edition='Lite'; Runtime='net10'; Framework='net10.0-windows'; Architecture='arm64'; Asset="SonicRoute-v$Version-beta-Lite-arm64.exe" }
     )
     if ([version]$Version -lt [version]'2.0') {
         [pscustomobject]@{ Edition='Legacy'; Runtime='net48'; Framework='net48'; Architecture='x64'; Asset="SonicRoute-v$Version-Legacy-x64.zip" }

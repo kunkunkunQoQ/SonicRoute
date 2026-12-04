@@ -44,6 +44,10 @@ internal sealed partial class ApplicationHost
         {
             ++AppVolumeRevision;
             if (_disposed) return;
+#if SONICROUTE_PHONE
+            if (app.ExternalSourceId is { } id && id.StartsWith(WindowsLinkReceive.Prefix, StringComparison.Ordinal)
+                && Windows?.FindSource(id) == null) return;
+#endif
             if (!applied || actual < 0) { ReportAudioWriteFailure(failureFeedback); return; }
             mainView?.ConfirmAppVolume(identity, actual);
             panelView?.ConfirmAppVolume(identity, actual);
@@ -223,6 +227,9 @@ internal sealed partial class ApplicationHost
 
     internal void ViewSettingsChanged()
     {
+#if SONICROUTE_PHONE
+        Windows?.Catalog.SettingsChanged();
+#endif
         _automation?.ReloadSettings();
         mainView?.ApplySettings();
         panelView?.ApplyThemeAndSettings();

@@ -126,6 +126,13 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     }
 
 #if SONICROUTE_PHONE
+    internal void OpenWindowsConnection()
+    {
+        ((PhoneDevicePageView)GetPage(MainNavTab.Devices)).ShowWindowsConnection();
+        NavigateTo(MainNavTab.Devices);
+        ShowMain(0);
+    }
+
     internal void OpenPhoneDevice(string? profileId, bool airPlay)
     {
         var devices = (PhoneDevicePageView)GetPage(MainNavTab.Devices);

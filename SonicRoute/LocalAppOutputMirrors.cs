@@ -88,7 +88,7 @@ internal static partial class LocalAppOutputMirrors
 #endif
                 var endpoints = ResolveOutputs(requested, strict: true);
                 Routes.TryGetValue(processId, out var route);
-                if (endpoints.Length == 0) { if (route != null) await RemoveAsync(route); return; }
+                if (endpoints.Length == 0) { if (route != null) await ReplaceLocalAsync(route, []); return; }
                 if (route != null && route.HasExited) { await RemoveAsync(route); route = null; }
                 bool starting = route == null;
                 route ??= new Route(processId);
@@ -115,7 +115,7 @@ internal static partial class LocalAppOutputMirrors
     internal static Task ClearAsync(int processId) => Task.Run(async () =>
     {
         await Changes.WaitAsync().ConfigureAwait(false);
-        try { if (Routes.TryGetValue(processId, out var route)) await RemoveAsync(route); }
+        try { if (Routes.TryGetValue(processId, out var route)) await ReplaceLocalAsync(route, []); }
         finally { ReleaseChanges(); }
     });
 
@@ -146,7 +146,11 @@ internal static partial class LocalAppOutputMirrors
 #if SONICROUTE_PHONE && !SONICROUTE_NATIVE_PC
             if (!HasSystemDefaultMirror()) DisposeWatch(ref _defaultWatch);
 #endif
-            if (Routes.IsEmpty) DisposeWatch(ref _deviceWatch);
+            if (_deviceWatch != null && (Routes.IsEmpty
+#if SONICROUTE_NATIVE_PC && SONICROUTE_PHONE
+                || !Routes.Values.Any(route => route.Sinks.Length != 0)
+#endif
+                )) DisposeWatch(ref _deviceWatch);
         }
         catch (COMException ex) { ExceptionDiagnostics.Record("LocalAppOutputMirrors.DisposeDeviceWatch", ex); }
         finally { Changes.Release(); }
@@ -159,6 +163,23 @@ internal static partial class LocalAppOutputMirrors
     }
 
     static partial void ReleaseUnusedPhoneWatch();
+
+    private static async Task ReplaceLocalAsync(Route route, Sink[] retained)
+    {
+        if (retained.Length == 0)
+        {
+#if SONICROUTE_NATIVE_PC && SONICROUTE_PHONE
+            if (route.HasWindowsSinks) route.ClearLocalIsolation();
+            else
+#endif
+            {
+                await RemoveAsync(route).ConfigureAwait(false);
+                return;
+            }
+        }
+        route.Replace(retained);
+        ApplicationAudio.NotifyRouteChanged(route.ProcessId);
+    }
 
     private static async Task RemoveAsync(Route route)
     {
@@ -190,8 +211,7 @@ internal static partial class LocalAppOutputMirrors
                 var previous = route.Sinks;
                 var retained = previous.Where(sink => !remove(route, sink)).ToArray();
                 if (retained.Length == previous.Length) continue;
-                if (retained.Length == 0) await RemoveAsync(route);
-                else { route.Replace(retained); ApplicationAudio.NotifyRouteChanged(route.ProcessId); }
+                await ReplaceLocalAsync(route, retained).ConfigureAwait(false);
                 NotifyPrunedPhoneOutputs(route, previous, retained, recover);
             }
         }
@@ -262,8 +282,7 @@ internal static partial class LocalAppOutputMirrors
                         }
                     }
                     if (!changed) continue;
-                    if (next.Count == 0) await RemoveAsync(route).ConfigureAwait(false);
-                    else { route.Replace(next.ToArray()); ApplicationAudio.NotifyRouteChanged(route.ProcessId); }
+                    await ReplaceLocalAsync(route, next.ToArray()).ConfigureAwait(false);
                 }
             }
             catch (Exception ex) { ExceptionDiagnostics.Record("LocalAppOutputMirrors.OutputChange", ex); }
@@ -444,6 +463,9 @@ internal static partial class LocalAppOutputMirrors
 
         partial void UpdateIsolation(bool phoneOnly, bool allowSpeakerMute);
         partial void ReleaseIsolation();
+#if SONICROUTE_NATIVE_PC && SONICROUTE_PHONE
+        internal void ClearLocalIsolation() => ReleaseIsolation();
+#endif
 
         internal Task PruneFailed(Sink sink) => PruneAsync((route, value) => route == this && ReferenceEquals(value, sink), recover: true);
 
@@ -490,6 +512,9 @@ internal static partial class LocalAppOutputMirrors
         internal async Task StopAsync()
         {
             ReleaseIsolation();
+#if SONICROUTE_NATIVE_PC && SONICROUTE_PHONE
+            StopWindows();
+#endif
             OnRouteStopped();
             _process.Exited -= Exited;
             _stop.Cancel();

@@ -1,0 +1,226 @@
+using System.Security.Authentication;
+using SonicRoute.Core;
+using SonicRoute.Native.Ui;
+
+namespace SonicRoute.Native.Product.Views;
+
+internal sealed partial class PhoneDevicePageView
+{
+    private const string WindowsProfile = "windows:";
+    private bool _windowsConnectionChoice, _windowsBusy, _windowsSearching, _windowsSearched;
+    private string? _windowsConfigId;
+    private WindowsLinkDevice[] _windowsProfiles = [];
+    private bool IsWindowsPage => IsConnectionPage ? _windowsConnectionChoice : _windowsConfigId != null;
+    private int _windowsNotification;
+
+    internal void ShowWindowsConnection() => SwitchSection(connection: true, windows: true);
+
+    private void OnWindowsDevicesChanged()
+    {
+        if (Interlocked.Exchange(ref _windowsNotification, 1) != 0) return;
+        if (!_actions.Host.TryPost(() =>
+        {
+            Interlocked.Exchange(ref _windowsNotification, 0);
+            if (_active) { RefreshWindowsFiles(); _actions.Invalidate(); }
+        })) Interlocked.Exchange(ref _windowsNotification, 0);
+    }
+
+    private float RenderWindowsConnection(D2dTarget g, UiThemePalette theme, float x, float y, float w)
+    {
+        if (_actions.Host.Windows is not { } link) return y;
+        if (link.Pairing is { } pairing)
+        {
+            string guide = L10n.T(pairing.Decision.Task.IsCompletedSuccessfully ? "WindowsLink.WaitForPeer" : "WindowsLink.CompareCode");
+            return RenderPairingCard(g, theme, x, y, w, pairing.Name, pairing.Code, guide,
+                !pairing.Decision.Task.IsCompleted, "windowslink.approve", "windowslink.cancel", "windowslink.pair");
+        }
+
+        const float pad = DeviceCardPadding;
+        var card = new UiRect(x, y, w, 94f);
+        UiPrimitives.DrawCard(g, theme, card, DeviceCardRadius);
+        var switchRow = new UiRect(x + pad, y + 8f, Math.Max(1f, w - 2 * pad), 32f);
+        string label = L10n.T("WindowsLink.Enable");
+        g.DrawText(label, switchRow.Deflate(0f, 0f, 48f, 0f), theme.TextPrimary, DeviceHeadingSize, 600);
+        var toggle = new UiRect(switchRow.Right - 40f, switchRow.CenterY - 12f, 40f, 24f);
+        UiPrimitives.DrawSwitch(g, theme, _hit, "windowslink.enable", toggle, link.Listening, !_windowsBusy);
+        _hit.Describe("windowslink.enable", label, UiAccessibleRole.CheckBox, link.Listening, !_windowsBusy);
+
+        string nameLabel = L10n.T("Phone.DeviceNameAutomation");
+        float nameW = MathF.Min(switchRow.Width * .46f, PhoneTextWidth(nameLabel) + 10f);
+        var nameArea = new UiRect(switchRow.X, switchRow.Bottom + 9f, nameW, 32f);
+        g.DrawText(nameLabel, nameArea, theme.TextSecondary, 12f);
+        var nameBox = new UiRect(nameArea.Right, nameArea.Y, Math.Max(1f, switchRow.Right - nameArea.Right), 32f);
+        string drawName = _actions.ActiveInlineEditTag == "windowslink.name" ? "" : link.Name;
+        UiPrimitives.DrawTextBox(g, theme, _hit, "windowslink.name", nameBox, drawName, focused: _actions.ActiveInlineEditTag == "windowslink.name");
+        _hit.DescribeControl("windowslink.name", nameBox, nameLabel + " · " + link.Name, UiAccessibleRole.TextBox, null, true);
+        y = card.Bottom + DeviceCardGap;
+
+        if (link.Listening && !WindowsLinkCatalog.CanAttemptCapture)
+        {
+            string warning = L10n.T("WindowsLink.LocalCaptureUnavailable");
+            float height = PhoneTextHeight(warning, w - 2 * pad);
+            var hint = new UiRect(x + pad, y, w - 2 * pad, height);
+            g.DrawText(warning, hint, theme.TextSecondary, 12f, wrap: true);
+            _hit.DescribeText("windowslink.captureunavailable", hint, warning);
+            y = hint.Bottom + DeviceCardGap;
+        }
+
+        if (link.Listening)
+        {
+            var nearby = link.Nearby;
+            const float rowH = 40f;
+            string title = L10n.T("WindowsLink.Nearby");
+            string findLabel = L10n.T(_windowsSearching ? "WindowsLink.Finding" : "WindowsLink.Find");
+            float findW = MathF.Min(w * .49f, MathF.Max(80f, PhoneTextWidth(findLabel, 12f, 600) + 24f));
+            bool empty = _windowsSearched && !_windowsSearching && nearby.Length == 0;
+            var list = new UiRect(x, y, w, 2 * pad + 36f + rowH * nearby.Length + (empty ? 24f : 0f));
+            UiPrimitives.DrawCard(g, theme, list, DeviceCardRadius);
+            var titleArea = new UiRect(x + pad, y + pad, Math.Max(1f, w - 3 * pad - findW), 32f);
+            g.DrawText(title, titleArea, theme.TextPrimary, DeviceHeadingSize, 600);
+            _hit.DescribeText("windowslink.nearby", titleArea, title);
+            UiPrimitives.DrawAccentButton(g, theme, _hit, "windowslink.find",
+                new UiRect(list.Right - pad - findW, titleArea.Y, findW, 32f), findLabel,
+                enabled: !_windowsSearching && !_windowsBusy);
+            if (empty)
+                g.DrawText(L10n.T("WindowsLink.NoneNearby"), new UiRect(titleArea.X, titleArea.Bottom + 3f, w - 2 * pad, 24f),
+                    theme.TextSecondary, 12f);
+            float row = titleArea.Bottom + 4f;
+            foreach (var peer in nearby)
+            {
+                string device = peer.Name + " · " + peer.Endpoint.Address;
+                UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.pair:" + peer.Id,
+                    new UiRect(titleArea.X, row, w - 2 * pad, 32f), device, enabled: !_windowsBusy, icon: WindowsLinkUi.DeviceIcon);
+                row += rowH;
+            }
+            y = list.Bottom + DeviceCardGap;
+        }
+
+        var paired = link.Devices;
+        if (paired.Length == 0) return y;
+        g.DrawText(L10n.T("WindowsLink.Paired"), new UiRect(x + pad, y, w - 2 * pad, 24f), theme.TextPrimary, DeviceHeadingSize, 600);
+        y += 27f;
+        foreach (var peer in paired) y = RenderWindowsDevice(g, theme, x, y, w, peer);
+        return y;
+    }
+
+    private float RenderWindowsDevice(D2dTarget g, UiThemePalette theme, float x, float y, float w, WindowsLinkDevice peer)
+    {
+        var card = new UiRect(x, y, w, 64f);
+        UiPrimitives.DrawCard(g, theme, card, DeviceCardRadius);
+        var icon = new UiRect(x + DeviceCardPadding, y + 13f, 38f, 38f);
+        g.FillRoundedRect(icon, 8f, theme.Overlay);
+        g.DrawIcon(WindowsLinkUi.DeviceIcon, icon.Deflate(7f), theme.TextSecondary, 1.6f);
+        string action = L10n.T(peer.Connected ? "Phone.Disconnect" : "Phone.ConnectShort");
+        string status = WindowsStatus(peer);
+        string forget = L10n.T("WindowsLink.Forget");
+        GridButton("windowslink.forget:", forget, card.Right - DeviceCardPadding, out float forgetX, enabled: !_windowsBusy);
+        GridButton(peer.Connected ? "windowslink.disconnect:" : "windowslink.connect:", action, forgetX - 6f, out float actionX,
+            enabled: !_windowsBusy && _actions.Host.Windows?.Listening == true);
+        float left = icon.Right + 10f;
+        float space = MathF.Max(1f, actionX - left - 8f);
+        var heading = new UiRect(left, y + 11f, space, 21f);
+        g.DrawText(peer.Name, heading, theme.TextPrimary, DeviceHeadingSize, 600);
+        _hit.DescribeText("windowslink.peer:" + peer.Id, heading, peer.Name + " · " + status);
+        g.DrawText(status, new UiRect(left, heading.Bottom, space, 18f), theme.TextSecondary, 12f);
+        return card.Bottom + DeviceCardGap;
+
+        void GridButton(string prefix, string label, float right, out float start, bool enabled)
+        {
+            float width = MathF.Min(card.Width * .27f, MathF.Max(54f, PhoneTextWidth(label) + 18f));
+            start = right - width;
+            UiPrimitives.DrawSecondaryButton(g, theme, _hit, prefix + peer.Id,
+                new UiRect(start, card.CenterY - DeviceControlHeight / 2, width, DeviceControlHeight), label, enabled: enabled);
+        }
+    }
+
+    private static string WindowsStatus(WindowsLinkDevice peer) =>
+        L10n.T(peer.Connected ? "Phone.ConnectedStatus" : peer.Paused ? "WindowsLink.Paused" : "Phone.Disconnected");
+
+    private bool HandleWindowsAction(string id, UiRect bounds)
+    {
+        if (_actions.Host.Windows is not { } link || !IsWindowsPage || !id.StartsWith("windowslink.", StringComparison.Ordinal)) return false;
+        switch (id)
+        {
+            case "windowslink.enable": RunWindows(() => link.SetEnabledAsync(!link.Listening)); return true;
+            case "windowslink.name":
+                _actions.StartInlineEdit(id, bounds, link.Name, null, (name, _) =>
+                {
+                    if (name != link.Name) RunWindows(() => Task.Run(() => link.Rename(name)));
+                }, selectAll: true, maxLength: 64);
+                return true;
+            case "windowslink.find": SearchWindows(); return true;
+            case "windowslink.approve": link.Pairing?.Decision.TrySetResult(true); _actions.Invalidate(); return true;
+            case "windowslink.cancel": return CancelWindowsPairing();
+        }
+        if (id.IndexOf(':') is int colon and >= 0)
+        {
+            string target = id[(colon + 1)..];
+            switch (id[..colon])
+            {
+                case "windowslink.pair": RunWindows(() => link.PairAsync(target)); break;
+                case "windowslink.connect": RunWindows(() => link.ConnectAsync(target)); break;
+                case "windowslink.disconnect": RunWindows(() => link.DisconnectAsync(target)); break;
+                case "windowslink.forget": RunWindows(() => link.ForgetAsync(target)); break;
+            }
+        }
+        return true;
+    }
+
+    private bool CancelWindowsPairing()
+    {
+        if (!IsWindowsPage || _actions.Host.Windows?.Pairing is not { } pairing) return false;
+        if (!pairing.Decision.TrySetResult(false)) pairing.Cancel();
+        return true;
+    }
+
+    private void SearchWindows()
+    {
+        if (_actions.Host.Windows is not { Listening: true } link || _windowsSearching || _windowsBusy) return;
+        _windowsSearching = true;
+        RunWindows(link.FindAsync, () => { _windowsSearching = false; _windowsSearched = true; });
+    }
+
+    private async void RunWindows(Func<Task> work, Action? completed = null)
+    {
+        if (_windowsBusy) return;
+        _windowsBusy = true;
+        _actions.Invalidate();
+        string? error = null;
+        try { await Task.Run(work).ConfigureAwait(false); }
+        catch (Exception failure)
+        {
+            if (failure is not OperationCanceledException) ExceptionDiagnostics.Record("WindowsLink.Action", failure);
+            error = WindowsLinkUi.Error(failure);
+        }
+        _actions.Host.TryPost(() =>
+        {
+            _windowsBusy = false;
+            completed?.Invoke();
+            if (_windowsConfigId != null && _actions.Host.Windows?.Devices.Any(peer => peer.Id == _windowsConfigId) != true)
+                _windowsConfigId = null;
+            if (_active)
+            {
+                if (error != null && IsWindowsPage) _actions.ShowNotice(error);
+                _actions.Invalidate();
+            }
+        });
+    }
+}
+
+internal static class WindowsLinkUi
+{
+    internal const UiIcon DeviceIcon = UiIcon.Monitor;
+
+    internal static string Error(Exception error) => L10n.T(error switch
+    {
+        WindowsLinkException { Result: WindowsLinkResult.ExclusiveUnavailable } => "WindowsLink.ExclusiveUnavailable",
+        WindowsLinkException { Result: WindowsLinkResult.Unavailable } => "WindowsLink.CaptureUnavailable",
+        WindowsLinkException { Result: WindowsLinkResult.Busy } => "WindowsLink.Busy",
+        WindowsLinkPlaybackException => "WindowsLink.PlaybackUnavailable",
+        AuthenticationException => "WindowsLink.IdentityRejected",
+        ArgumentException => "WindowsLink.InvalidName",
+        TimeoutException => "WindowsLink.Timeout",
+        OperationCanceledException => "Phone.StatusCancelled",
+        _ => "WindowsLink.OperationFailed"
+    });
+}

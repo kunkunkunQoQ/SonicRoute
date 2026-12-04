@@ -10,7 +10,9 @@ internal sealed record AndroidStorageFile(string Name, bool Directory)
     public string Label { get; internal set; } = AndroidFileTransfer.FormatDisplayName(Name);
     internal ulong? Size { get; init; }
     internal long Modified { get; init; }
-    public string SizeText => Directory || Size is not { } bytes ? "" : bytes switch
+    public string SizeText => Directory || Size is not { } bytes ? "" : FormatSize(bytes);
+
+    internal static string FormatSize(ulong bytes) => bytes switch
     {
         < 1024 => $"{bytes} B",
         < 1024UL * 1024 => $"{bytes / 1024d:0.#} KB",
@@ -106,13 +108,13 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
         || rune.Value != ' ' && Rune.IsWhiteSpace(rune)
         || rune.Value is '/' or '\\' or 0x2044 or 0x2215 or 0xff0f or 0xff3c;
 
-    private static string EscapeUnsafeCharacters(string name)
+    internal static string EscapeUnsafeCharacters(string name, bool fullPath = false)
     {
         StringBuilder? escaped = null;
         int index = 0;
         foreach (Rune rune in name.EnumerateRunes())
         {
-            if (UnsafeCharacter(rune))
+            if (UnsafeCharacter(rune) && (!fullPath || rune.Value is not ('/' or '\\')))
             {
                 escaped ??= new StringBuilder(name.Length).Append(name, 0, index);
                 escaped.Append(rune.Value <= 0xffff ? $"\\u{rune.Value:X4}" : $"\\U{rune.Value:X8}");
@@ -228,8 +230,7 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
     internal static string CommitToReceiveDirectory(string temp, string path, CancellationToken token)
     {
         string directory = Path.GetDirectoryName(path)!;
-        string stem = Path.GetFileNameWithoutExtension(path);
-        string extension = Path.GetExtension(path);
+
         string candidate = path;
         for (int index = 1; ; index++)
         {
@@ -240,12 +241,18 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
                 return candidate;
             }
             catch (IOException ex) when ((ex.HResult & 0xffff) is 80 or 183 || Directory.Exists(candidate) || File.Exists(candidate)) { }
-            string suffix = $" ({index})";
-            // File components are limited to 255 UTF-16 code units, including the suffix.
-            string ext = TrimFilePart(extension, 255 - suffix.Length);
-            string prefix = TrimFilePart(stem, 255 - suffix.Length - ext.Length);
-            candidate = Path.Combine(directory, prefix + suffix + ext);
+            candidate = Path.Combine(directory, NumberedName(Path.GetFileName(path), index));
         }
+    }
+
+    internal static string NumberedName(string name, int index)
+    {
+        if (index == 0) return name;
+        string suffix = $" ({index})";
+        // File components are limited to 255 UTF-16 code units, including the suffix.
+        string extension = TrimFilePart(Path.GetExtension(name), 255 - suffix.Length);
+        string prefix = TrimFilePart(Path.GetFileNameWithoutExtension(name), 255 - suffix.Length - extension.Length);
+        return prefix + suffix + extension;
     }
 
     private static string TrimFilePart(string value, int limit)
@@ -255,10 +262,10 @@ internal sealed class AndroidFileTransfer(AdbClient adb, string serial, Action? 
         return value[..limit];
     }
 
-    internal static bool IsSafeTransferName(string name)
+    internal static bool IsSafeTransferName(string name, bool windowsDisplayCharacters = false)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 255 || name.EndsWith('.') || name.EndsWith(' ')
-            || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || name.Any(c => char.IsControl(c)
+            || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || !windowsDisplayCharacters && name.Any(c => char.IsControl(c)
                 || c is >= '\u202a' and <= '\u202e' or >= '\u2066' and <= '\u2069')) return false;
         string device = name.Split('.')[0].TrimEnd().ToUpperInvariant();
         return device is not ("CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$")

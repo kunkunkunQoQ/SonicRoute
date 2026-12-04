@@ -171,7 +171,16 @@ namespace SonicRoute
 #else
             using var stream = assembly.GetManifestResourceStream("SonicRoute.Resources.Lang." + code + ".json");
 #endif
-            return stream == null ? null : LanguageFiles.Read(stream);
+            var entries = stream == null ? null : LanguageFiles.Read(stream);
+#if SONICROUTE_NATIVE_PC && SONICROUTE_PHONE
+            using var windows = assembly.GetManifestResourceStream("SonicRoute.Resources.WindowsLink." + code + ".json");
+            if (windows != null && LanguageFiles.Read(windows) is { } windowsEntries)
+            {
+                entries ??= new Dictionary<string, string>();
+                foreach (var entry in windowsEntries) entries[entry.Key] = entry.Value;
+            }
+#endif
+            return entries;
         }
 
         private static Dictionary<string, string> ParseLangJson(Stream s) => TranslationEntries(LanguageFiles.Read(s));

@@ -129,6 +129,7 @@ internal static partial class LocalAppOutputMirrors
                 foreach (var sink in outputs) sink.DesktopPlayer?.Write(pcm);
 #if SONICROUTE_PHONE
                 PushToPhones(outputs, pcm, ref phoneScratch);
+                PushWindows(pcm);
 #endif
                 if (measure)
                     _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Bytes.Length, priorDiscontinuities + active!.Discontinuities,

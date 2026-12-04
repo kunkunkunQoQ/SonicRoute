@@ -57,6 +57,9 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #endif
     }
 
+    private static bool SameAppSession(AppRowState a, AppRowState b) =>
+        a.Identity == b.Identity && a.App.ExternalSourceId == b.App.ExternalSourceId;
+
     private static readonly string VersionLabel = "v" + BuildIdentity.ProductVersion;
     private readonly ApplicationHost _host;
     private readonly AppConfig _config;
@@ -306,7 +309,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 var apps = _host.Audio.Apps(refresh: false, includeOfflineExternal: true);
                 foreach (var app in apps)
                 {
-                    if (!app.IsExternal && app.ProcessName is { } proc && _config.HiddenPanelApps.Contains(proc, IdCmp))
+                    if (!app.IsExternal && !ProductAudio.IsLocalQuickPanelApp(app, _config))
                         continue;
 #if SONICROUTE_PHONE
                     if (app.IsExternal && _host.Audio.ExternalAudio?.IsQuickPanelSourceVisible(app, _config) != true)
@@ -314,11 +317,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #endif
 
                     int pid = checked((int)app.ProcessId);
-                    string label = !string.IsNullOrWhiteSpace(app.ProcessName)
-                        && _config.AppNames.TryGetValue(app.ProcessName!, out string? custom)
-                        && !string.IsNullOrWhiteSpace(custom)
-                        ? custom
-                        : app.Label;
+                    string label = ProductAudio.QuickPanelLabel(app, _config);
 
                     int vol = 0;
                     bool muted = false;
@@ -384,7 +383,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                     {
                         App = app,
                         Identity = app.Identity,
-                        HitKey = Uri.EscapeDataString(app.Identity),
+                        HitKey = Uri.EscapeDataString(app.ExternalSourceId ?? app.Identity),
                         Pid = pid,
                         IsExternal = app.IsExternal,
                         DisplayName = label,
@@ -410,7 +409,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 if (_draggingRowIdx >= 0 && _draggingRowIdx < _rows.Count)
                 {
                     var draggingOld = _rows[_draggingRowIdx];
-                    if (_draggingRowIdx < newRows.Count && newRows[_draggingRowIdx].Identity == draggingOld.Identity)
+                    if (_draggingRowIdx < newRows.Count && SameAppSession(newRows[_draggingRowIdx], draggingOld))
                         newRows[_draggingRowIdx].Volume = draggingOld.Volume;
                     else
                     {
@@ -421,7 +420,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 }
 #if SONICROUTE_PHONE
                 if (_pendingDragRowIdx >= 0 && (_pendingDragRowIdx >= newRows.Count ||
-                    _rows[_pendingDragRowIdx].Identity != newRows[_pendingDragRowIdx].Identity))
+                    !SameAppSession(_rows[_pendingDragRowIdx], newRows[_pendingDragRowIdx])))
                     _pendingDragRowIdx = -1;
 #endif
 
@@ -901,17 +900,21 @@ internal sealed class QuickPanelWindow : LayeredWindow
     }
 
 #if SONICROUTE_PHONE
-    internal bool? UpdatePhoneDrop(int xPx, int yPx, bool airPlay = false, bool sharedOnly = false)
+    private bool _windowsDrop;
+
+    internal bool? UpdatePhoneDrop(int xPx, int yPx, bool airPlay = false, bool sharedOnly = false, bool windows = false, bool windowsSystem = false)
     {
         if (!IsPanelOpen) return null;
         var (x, y) = ScreenToDip(xPx, yPx);
-        sharedOnly |= _androidDrag?.Device.IsApp == true;
+        sharedOnly |= windows && !windowsSystem || _androidDrag?.Device.IsApp == true;
         bool? shared = _phoneDropBounds.Contains(x, y) ? sharedOnly || !airPlay && y >= _phoneDropBounds.CenterY : null;
-        if (!_showPhoneDrop || shared != _sharedDrop || _airPlayDrop != airPlay || _sharedOnlyDrop != sharedOnly)
+        if (!_showPhoneDrop || shared != _sharedDrop || _airPlayDrop != airPlay || _sharedOnlyDrop != sharedOnly ||
+            _windowsDrop != windows)
         {
             _showPhoneDrop = true;
             _airPlayDrop = airPlay;
             _sharedOnlyDrop = sharedOnly;
+            _windowsDrop = windows;
             _sharedDrop = shared;
             Invalidate();
         }
@@ -937,9 +940,13 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 bounds.Width - 4f, bounds.Height / count - 4f);
             if (_sharedDrop == shared) g.FillRoundedRect(zone, 6f, theme.Overlay);
             g.PushClip(zone);
-            g.DrawText(L10n.T(_airPlayDrop ? "Dev.SystemDefaultOut" : shared ? "Phone.DropBothPlayTitle" : "Phone.DropComputerOnlyTitle"),
+            string title = L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropShared" : "WindowsLink.DropExclusive")
+                : _airPlayDrop ? "Dev.SystemDefaultOut" : shared ? "Phone.DropBothPlayTitle" : "Phone.DropComputerOnlyTitle");
+            _hit.DescribeText("companion.drop.target." + i, zone, title);
+            g.DrawText(title,
                 new UiRect(zone.X + 8f, zone.CenterY - 20f, zone.Width - 16f, 20f), theme.TextPrimary, 13f, 600, UiTextAlign.Center);
-            g.DrawText(L10n.T(_airPlayDrop ? "Phone.AirPlayDropWindowsDesc" : shared ? "Phone.DropBothPlayDesc" : "Phone.DropComputerOnlyDesc"),
+            g.DrawText(L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropSharedDesc" : "WindowsLink.SystemExclusiveDesc")
+                : _airPlayDrop ? "Phone.AirPlayDropWindowsDesc" : shared ? "Phone.DropBothPlayDesc" : "Phone.DropComputerOnlyDesc"),
                 new UiRect(zone.X + 8f, zone.CenterY + 4f, zone.Width - 16f, 30f), theme.TextSecondary, 11f, 400,
                 UiTextAlign.Center, UiVertAlign.Top, wrap: true);
             g.PopClip();
@@ -1144,7 +1151,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             _config.ShowAppPeakMeter, enabled: row.Available, compact: true, dimUnavailable: row.App.IsExternalOffline);
         if (_hit.AccessibilityEnabled)
             _hit.DescribeVolume(id, rect, row.DisplayName, row.Available, row.Available ? row.Volume : null,
-                row.App.Identity, SetAccessibleVolume);
+                row.App.ExternalSourceId ?? row.App.Identity, SetAccessibleVolume);
     }
 
     private void RenderAppRow(
@@ -1195,7 +1202,11 @@ internal sealed class QuickPanelWindow : LayeredWindow
         }
         else
 #if SONICROUTE_PHONE
-        if (row.IsExternal && TryGetPhoneIcon(row) && row.ExternalIconBgra is { } extBgra)
+        if (row.IsExternal && _host.Audio.ExternalAudio?.GetExternalIcon(row.App) is { } externalIcon)
+        {
+            g.DrawBgraBitmap(externalIcon.BgraPixels, externalIcon.BgraPixels, externalIcon.Width, externalIcon.Height, iconBox);
+        }
+        else if (row.IsExternal && TryGetPhoneIcon(row) && row.ExternalIconBgra is { } extBgra)
         {
             g.DrawBgraBitmap($"qp.ext:{row.Identity}", extBgra, row.ExtIconW, row.ExtIconH, iconBox, version: row.ExtIconVer);
         }
@@ -1209,10 +1220,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
             g.DrawBgraBitmap(bmp.BgraPixels, bmp.BgraPixels, bmp.Width, bmp.Height, iconBox);
         }
 #if SONICROUTE_PHONE
-        else if (row.App.ProcessName == "airplay:receiver")
-            g.DrawIcon(UiIcon.AirPlay, iconBox, theme.TextSecondary, 1.6f);
-        else if (row.App.ProcessName == "android:sonicroute:device-audio")
-            g.DrawIcon(UiIcon.Phone, iconBox, theme.TextSecondary, 1.6f);
+        else if (row.IsExternal && _host.Audio.ExternalAudio?.GetExternalGlyph(row.App) is { } glyph)
+            g.DrawIcon(glyph, iconBox, theme.TextSecondary, 1.6f);
 #endif
         else
         {
@@ -1461,10 +1470,10 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
         if (leftDown && _draggingCrossDevice)
         {
-            ViewNative.GetCursorPos(out var cur);
-            _dragIcon?.Follow(cur.X, cur.Y);
-            if (_androidDrag != null) UpdatePhoneDrop(cur.X, cur.Y);
-            CrossDeviceDragHost.UpdateDrag(cur.X, cur.Y);
+            var (screenX, screenY) = DipToScreenPx(xDip, yDip);
+            _dragIcon?.Follow(screenX, screenY);
+            if (_androidDrag != null) UpdatePhoneDrop(screenX, screenY);
+            CrossDeviceDragHost.UpdateDrag(screenX, screenY);
             return;
         }
         if (leftDown && _pendingDragRowIdx >= 0 && _pendingDragRowIdx < _rows.Count)
@@ -1477,18 +1486,20 @@ internal sealed class QuickPanelWindow : LayeredWindow
                 var sourceId = dragRow.App.ExternalSourceId;
                 var android = sourceId != null && _host.HasPhone ? _host.Phone.Sources.FindSource(sourceId) : null;
                 bool airPlay = sourceId != null && _host.HasAirPlay && _host.AirPlay.Source?.Id == sourceId;
-                if (android != null || airPlay || (!dragRow.IsExternal && dragRow.Pid > 0 && _phoneCompanion is { IsPanelOpen: true }))
+                var windows = _host.Windows?.FindSource(sourceId);
+                if (android != null || airPlay || (windows != null && _phoneCompanion?.IsWindowsReturn(windows) == true) || (!dragRow.IsExternal && dragRow.Pid > 0 && _phoneCompanion is { IsPanelOpen: true }))
                 {
                     _draggingCrossDevice = true;
-                    ViewNative.GetCursorPos(out var cur);
+                    var (screenX, screenY) = DipToScreenPx(xDip, yDip);
                     _androidDrag = android;
-                    if (android != null) UpdatePhoneDrop(cur.X, cur.Y);
-                    NativeAppIconService.IconBitmap? icon = dragRow.ExternalIconBgra is { } bgra
+                    if (android != null) UpdatePhoneDrop(screenX, screenY);
+                    NativeAppIconService.IconBitmap? icon = windows?.Icon ?? (dragRow.ExternalIconBgra is { } bgra
                         ? new NativeAppIconService.IconBitmap(bgra, dragRow.ExtIconW, dragRow.ExtIconH)
-                        : !dragRow.IsExternal ? NativeAppIconService.GetAppIcon(_config, dragRow.Pid, dragRow.App.IconPath, dragRow.App.ProcessName) : null;
-                    _dragIcon = new DragIconWindow(icon, dragRow.DisplayName, _theme.TextPrimary, cur.X, cur.Y,
-                        airPlay ? UiIcon.AirPlay : android?.App.IsDeviceAudio == true ? UiIcon.Phone : null);
-                    CrossDeviceDragHost.BeginDrag(dragRow.App, cur.X, cur.Y);
+                        : !dragRow.IsExternal ? NativeAppIconService.GetAppIcon(_config, dragRow.Pid, dragRow.App.IconPath, dragRow.App.ProcessName) : null);
+                    _dragIcon = new DragIconWindow(icon, dragRow.DisplayName, _theme.TextPrimary, screenX, screenY,
+                        windows?.App.DeviceAudio == true ? WindowsLinkUi.DeviceIcon : airPlay ? UiIcon.AirPlay :
+                        android?.App.IsDeviceAudio == true ? UiIcon.Phone : null);
+                    CrossDeviceDragHost.BeginDrag(dragRow.App, screenX, screenY);
                     SetCursorKind(UiCursorKind.Hand);
                     Invalidate();
                     return;
@@ -1690,22 +1701,22 @@ internal sealed class QuickPanelWindow : LayeredWindow
         {
             _draggingCrossDevice = false;
             _hit.ActiveId = null;
-            ViewNative.GetCursorPos(out var cur);
+            var (screenX, screenY) = DipToScreenPx(e.X, e.Y);
             _dragIcon?.Dispose();
             _dragIcon = null;
             var android = _androidDrag;
             _androidDrag = null;
             string? sourceId = CrossDeviceDragHost.DraggedApp?.ExternalSourceId;
-            bool? shared = android == null ? null : UpdatePhoneDrop(cur.X, cur.Y, sharedOnly: android.Device.IsApp);
-            bool outside = !CrossDeviceDragHost.ContainsScreenPoint(this, cur.X, cur.Y) &&
-                !CrossDeviceDragHost.ContainsScreenPoint(_phoneCompanion, cur.X, cur.Y);
+            bool? shared = android == null ? null : UpdatePhoneDrop(screenX, screenY, sharedOnly: android.Device.IsApp);
+            bool outside = !CrossDeviceDragHost.ContainsScreenPoint(this, screenX, screenY) &&
+                !CrossDeviceDragHost.ContainsScreenPoint(_phoneCompanion, screenX, screenY);
             ClearPhoneDrop();
             if (android != null && !ReferenceEquals(_host.Phone.Sources.FindSource(android.Id), android))
                 CrossDeviceDragHost.CancelDrag();
-            else if (!CrossDeviceDragHost.EndDrag(cur.X, cur.Y))
+            else if (!CrossDeviceDragHost.EndDrag(screenX, screenY))
             {
                 if (android != null && (shared != null || outside))
-                    _ = CrossDeviceDragHost.FinishAndroidDropAsync(_host, android.Device, android.App, shared, cur.X, cur.Y);
+                    _ = CrossDeviceDragHost.FinishAndroidDropAsync(_host, android.Device, android.App, shared, screenX, screenY);
                 else if (outside && sourceId != null && _host.HasAirPlay && _host.AirPlay.Source?.Id == sourceId)
                     _host.AirPlay.ShowMirror();
             }
@@ -2215,7 +2226,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             write = Task.Run(async () =>
             {
                 try { await previous.ConfigureAwait(false); } catch { /* A failed selection does not cancel the next. */ }
-                return await _host.Audio.SetExternalOutputsAsync(row.App, nextOutputs).ConfigureAwait(false);
+                return await _host.Audio.SetExternalOutputsAsync(row.App, nextOutputs, preferred).ConfigureAwait(false);
             });
             _externalOutputWrites = write;
         }

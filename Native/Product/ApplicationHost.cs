@@ -216,6 +216,9 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         _window.Signal -= OnSignal;
         _window.CallbackError -= HandleError;
         StopViews();
+#if SONICROUTE_PHONE
+        StopWindowsLink();
+#endif
         StopServices();
 #if SONICROUTE_PHONE
         StopFull();

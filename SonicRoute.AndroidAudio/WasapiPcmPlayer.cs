@@ -24,10 +24,10 @@ public sealed partial class WasapiPcmPlayer : IPcmPlayer
     internal double DeviceDefaultPeriodMs => _output.DefaultPeriodMs;
     internal bool NegotiatedSharedPeriod => _output.StreamFormat.NegotiatedPeriod;
 
-    internal WasapiPcmPlayer(IWasapiPlaybackSource source, string? endpointId)
+    internal WasapiPcmPlayer(IWasapiPlaybackSource source, string? endpointId, Guid? audioSession = null)
     {
         _source = source;
-        _output = new AndroidWasapiOutput(source, endpointId);
+        _output = new AndroidWasapiOutput(source, endpointId, audioSession);
         _output.Failed += ex => Failed?.Invoke(ex);
         if (source is AndroidPcmSource pcm) pcm.BeginPlaybackPriming();
     }

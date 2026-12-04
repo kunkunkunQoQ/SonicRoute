@@ -785,7 +785,8 @@ internal sealed partial class PhonePreview : IDisposable
                 Sources.RemovePhoneAsync(alias),
                 Displays.CloseDeviceAsync(alias),
                 Pc.StopPhoneAsync(alias),
-                tryGetAirPlay?.Invoke()?.Source?.PhoneRemovedAsync(alias) ?? Task.CompletedTask
+                tryGetAirPlay?.Invoke()?.Source?.PhoneRemovedAsync(alias) ?? Task.CompletedTask,
+                PcRoutingApi.Phones?.Windows?.PhoneRemovedAsync(alias) ?? Task.CompletedTask
             ).ConfigureAwait(false);
         }
         if (removed)
@@ -1371,7 +1372,7 @@ internal sealed partial class ApplicationHost
     {
         var settings = ExternalAudioSettings;
         bool hasSavedRoutes = settings.GetSavedSources().Length != 0 || settings.ExternalAudio.Any(p =>
-            p.App != null && p.Resume || p.App == null && settings.AirPlayEnabled && p.Outputs.Any(AndroidOutputIdentity.IsPhoneOutput));
+            p.App != null && p.Resume || p.IsAirPlay && settings.AirPlayEnabled && p.Outputs.Any(AndroidOutputIdentity.IsPhoneOutput));
 
         string clipboardPath = Path.Combine(_environment.DataDirectory, "phone-clipboard.json");
         var preferences = File.Exists(clipboardPath) ? ClipboardPreferences.TryLoad(clipboardPath) : null;

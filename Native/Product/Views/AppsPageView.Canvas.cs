@@ -483,7 +483,7 @@ internal sealed partial class AppsPageView
         // Header(64) + PlaybackHeader(22) + MasterVol(34) + Forwards(n * 54) + AddOutputPortRow(32)
         // + OptionalMic(68) + Divider(10) + 2 QuickSwitches(58) + Pad(12)
         float h = 64f + 22f + 34f + forwardCount * 54f + 32f + 10f + 58f + 12f;
-        if (showMic) h += 68f;
+        if (showMic && !app.IsExternal) h += 68f;
         return h;
     }
 
@@ -937,7 +937,7 @@ internal sealed partial class AppsPageView
         _appForwardZoneWorldRect = new UiRect(_appNodeX, fwdTopY, AppsCanvasMetrics.AppNodeWidth + rightPortPad, MathF.Max(32f, (y + 32f) - fwdTopY));
         y += 32f; // '+' output endpoint row
 
-        if (showMic)
+        if (showMic && !app.IsExternal)
         {
             float micTop = y;
             y += 32f; // divider + label
@@ -1199,13 +1199,21 @@ internal sealed partial class AppsPageView
 
         var masterSliderRect = new UiRect(muteBtn.Right + 6f, y, MathF.Max(40f, pctRect.X - muteBtn.Right - 10f), 32f);
         _sliderWorldRects["canvas.app.vol"] = masterSliderRect;
-        // Section 3.4: NO peak meter bars!
+        bool showPeak = false;
+        float peak = 0f;
+#if SONICROUTE_PHONE
+        if (_externalPeakSourceId != null && _externalPeakSourceId == app.ExternalSourceId)
+        {
+            showPeak = true;
+            peak = _externalPeak;
+        }
+#endif
         UiPrimitives.DrawVolumeSlider(g, t, hit, "canvas.app.vol", masterSliderRect,
-            volumeKnown ? shownVol / 100f : 0f, 0f, _selectedMuted, showPeak: false,
+            volumeKnown ? shownVol / 100f : 0f, peak, _selectedMuted, showPeak: showPeak,
             enabled: volReady, compact: true, dimUnavailable: app.IsExternalOffline);
         if (hit.AccessibilityEnabled)
             hit.DescribeVolume("canvas.app.vol", masterSliderRect, titleText, volReady, volumeKnown ? shownVol : null,
-                app.Identity, (_, value) => { ApplyAppSliderVolume((int)Math.Round(value)); _actions.Host.FlushVolumeWrites(); });
+                app.ExternalSourceId ?? app.Identity, (_, value) => { ApplyAppSliderVolume((int)Math.Round(value)); _actions.Host.FlushVolumeWrites(); });
 
         // Native output port directly to the right of App Master Volume row
         UiColor nativePortColor = nativeDropHot
@@ -1289,7 +1297,7 @@ internal sealed partial class AppsPageView
                     (float)fwdVol / gain.MaximumVolumePercent, 0f, gain.Muted, showPeak: false, enabled: fwdReady, compact: true,
                     tooltip: limitHint);
                 if (hit.AccessibilityEnabled)
-                    hit.DescribeVolume(fSliderId, fSliderR, fwdName, fwdReady, fwdVol, app.Identity,
+                    hit.DescribeVolume(fSliderId, fSliderR, fwdName, fwdReady, fwdVol, app.ExternalSourceId ?? app.Identity,
                         (_, value) => ApplyForwardVolume(capturedFid, (int)Math.Round(value)), maximum: gain.MaximumVolumePercent);
             }
 
@@ -1342,31 +1350,26 @@ internal sealed partial class AppsPageView
 
         y += 32f;
 
-        // --- 5. Optional Microphone Input Section (only when ExperimentalMic is enabled) ---
-        if (showMic)
+        // --- 5. Optional Microphone Input Section ---
+        if (showMic && !app.IsExternal)
         {
             g.DrawLine(card.X + 10f, y + 3f, card.Right - 10f, y + 3f, t.Border, 1f, roundCaps: false);
             y += 11f;
 
-            bool micEnabled = !app.IsExternal;
             UiColor micColor = AppsCanvasPalette.MicWireColor(t);
-            g.DrawIcon(UiIcon.Microphone, new UiRect(x, y + 2f, 12f, 12f), micEnabled ? micColor : t.TextSecondary, 1.7f);
+            g.DrawIcon(UiIcon.Microphone, new UiRect(x, y + 2f, 12f, 12f), micColor, 1.7f);
             g.DrawText(L10n.T("Apps.Input"), new UiRect(x + 16f, y, w - 16f, 16f), t.TextSecondary, 11f, 600);
             y += 20f;
 
             _appMicComboWorldRect = new UiRect(x, y, w, 30f);
-            string micLabel = micEnabled ? DeviceLabel(DisplayedInput, Flow.Capture) : L10n.T("Ov.NoMicDevice");
+            string micLabel = DeviceLabel(DisplayedInput, Flow.Capture);
             UiPrimitives.DrawComboBox(g, t, hit, "canvas.app.micCombo", _appMicComboWorldRect, micLabel,
-                open: micDropHot, fontSize: 12f, enabled: micEnabled);
-            if (micEnabled) _clicks["canvas.app.micCombo"] = OpenMicCombo;
-
-            if (micEnabled)
-            {
-                DrawPort(g, t, hit, "canvas.port.mic", _appMicPortWorld, micColor,
-                    connected: true, dashed: false, emphasized: micDropHot,
-                    hitLeft: appPortInner, hitRight: appPortOuter, hitY: appPortRy,
-                    tooltip: $"{L10n.T("Apps.Input")}: {micLabel}\n{L10n.T("Apps.Canvas.MicPortDragHint")}");
-            }
+                open: micDropHot, fontSize: 12f);
+            _clicks["canvas.app.micCombo"] = OpenMicCombo;
+            DrawPort(g, t, hit, "canvas.port.mic", _appMicPortWorld, micColor,
+                connected: true, dashed: false, emphasized: micDropHot,
+                hitLeft: appPortInner, hitRight: appPortOuter, hitY: appPortRy,
+                tooltip: $"{L10n.T("Apps.Input")}: {micLabel}\n{L10n.T("Apps.Canvas.MicPortDragHint")}");
             y += 37f;
         }
 
@@ -1640,12 +1643,12 @@ internal sealed partial class AppsPageView
             disconnectable,
             onConnect: deviceId =>
             {
-                if (_selectedApp is { } current && current.Identity == app.Identity)
+                if (_selectedApp is { } current && current.Identity == app.Identity && current.ExternalSourceId == app.ExternalSourceId)
                     ConnectOutputDevice(current, deviceId);
             },
             onDisconnect: deviceId =>
             {
-                if (_selectedApp is { } current && current.Identity == app.Identity)
+                if (_selectedApp is { } current && current.Identity == app.Identity && current.ExternalSourceId == app.ExternalSourceId)
                     DisconnectOutputDevice(current, deviceId);
             });
         _outputPopup.Closed += () =>

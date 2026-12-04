@@ -8,6 +8,7 @@
     <AssemblyTitle Condition="'$(SonicRouteEdition)'=='Lite'">SonicRoute Lite</AssemblyTitle>
     <Product>SonicRoute</Product>
     <Description>SonicRoute .NET 10 Native AOT</Description>
+    <DefineConstants Condition="'$(SonicRouteBetaTag)' != ''">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
     <PublishAot>true</PublishAot>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
@@ -31,7 +32,12 @@
     <ProjectReference Include="../../StoreInterop/StoreInterop.csproj" />
     <Compile Include="../../SonicRoute/CoalescedVolumeWriter.cs;../../SonicRoute/ForegroundChangeSource.cs;../../SonicRoute/L10n.cs;../../SonicRoute/LanguageFiles.cs;../../SonicRoute/LanguageJsonContext.cs;../../SonicRoute/HostStartup.cs;../../SonicRoute/CommandOutput.cs" />
     <BuiltinLanguage Include="../../SonicRoute/Resources/Lang/*.json" />
+    <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
+    <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="WindowsLink/Lang/*.json" LogicalName="SonicRoute.Resources.WindowsLink.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../SonicRoute/SonicRoute.png" LogicalName="SonicRoute.SonicRoute.png" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">
+    <Compile Remove="WindowsLink/**/*.cs" />
   </ItemGroup>
   <Target Name="PackBuiltinLanguages" Inputs="@(BuiltinLanguage);../../SonicRoute/Resources/Lang;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)languages.zip">
     <MakeDir Directories="$(IntermediateOutputPath)" />

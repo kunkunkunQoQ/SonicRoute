@@ -6,10 +6,23 @@ internal sealed record ExternalAudioPreference(string Key, string Name, AndroidA
     int Volume, bool Muted, string?[] Outputs, bool Visible = true, bool Resume = true)
 {
     internal const string AirPlayPrefix = "airplay-source:";
+    internal const string WindowsPrefix = "pc-link:";
     internal static string? AndroidKey(AndroidDevice device, string package) =>
         AndroidDeviceIdentity.StableKey(device) != null ? AndroidDeviceIdentity.Key(device) + "\n" + package : null;
     internal static string AirPlayKey(string? senderId, string name) =>
         string.IsNullOrWhiteSpace(senderId) ? AirPlayPrefix + "name:" + name : AirPlayPrefix + "id:" + senderId.ToUpperInvariant();
+    internal static string WindowsKey(string peerId, string application) =>
+        WindowsPrefix + peerId + ":" + application.ToUpperInvariant();
+    internal bool IsAirPlay => Key.StartsWith(AirPlayPrefix, StringComparison.Ordinal);
+    internal static bool IsWindowsKey(string? key)
+    {
+        const int fingerprintLength = 64;
+        int separator = WindowsPrefix.Length + fingerprintLength;
+        return key != null && key.Length == WindowsPrefix.Length + fingerprintLength * 2 + 1
+            && key.StartsWith(WindowsPrefix, StringComparison.Ordinal) && key[separator] == ':'
+            && SrapInvite.IsFingerprint(key[WindowsPrefix.Length..separator])
+            && SrapInvite.IsFingerprint(key[(separator + 1)..]);
+    }
     internal string? DeviceKey => App == null ? null : Key[..Key.IndexOf('\n')];
 }
 
@@ -140,7 +153,8 @@ public sealed partial class AndroidAudioSettingsStore
                 ? choice.Key is { Length: <= 1024 } key && key.IndexOf('\n') is var split && split > 0
                     && IsSavedPhoneKey(key[..split]) && key[(split + 1)..] == app.Package
                     && (app.IconPng?.Length ?? 0) <= 131072
-                : choice.Key is { Length: <= 128 } airPlay && airPlay.StartsWith(ExternalAudioPreference.AirPlayPrefix, StringComparison.Ordinal)))
+                : (choice.Key is { Length: <= 128 } airPlay && airPlay.StartsWith(ExternalAudioPreference.AirPlayPrefix, StringComparison.Ordinal))
+                    || (ExternalAudioPreference.IsWindowsKey(choice.Key) && !choice.Visible && !choice.Resume)))
             .DistinctBy(choice => choice.Key).Select(choice => choice with { Volume = Math.Clamp(choice.Volume, 0, 100) }).ToArray();
     }
 

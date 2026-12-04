@@ -30,7 +30,7 @@ internal sealed partial class PhoneDevicePageView
         int selected = IsConnectionPage ? 1 : 0;
         UiSegmentedSwitch.Draw(g, theme, _hit, new UiRect(area.X, area.Y, width, height), DeviceSegments,
             [configureWidth / total, connectWidth / total], selected, selected);
-        if (!IsConnectionPage || !_airPlayConnectionChoice)
+        if (!IsWindowsPage && (!IsConnectionPage || !_airPlayConnectionChoice))
         {
             bool canRefresh = IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
             UiPrimitives.DrawSecondaryButton(g, theme, _hit, RefreshDevice,
@@ -51,17 +51,24 @@ internal sealed partial class PhoneDevicePageView
         }
 
         var area = new UiRect(navEdge, _deviceDockArea.Y, _deviceDockArea.Right - navEdge, _deviceDockArea.Height);
-        Dock.Render(g, theme, hit, area, _deviceProfiles.Length, GetDeviceDockItem);
+        Dock.Render(g, theme, hit, area, _deviceProfiles.Length + _windowsProfiles.Length, GetDeviceDockItem);
     }
 
     private UiDockRail.Item GetDeviceDockItem(int index)
     {
+        if (index >= _deviceProfiles.Length)
+        {
+            var peer = _windowsProfiles[index - _deviceProfiles.Length];
+            bool active = _windowsConfigId == peer.Id;
+            return new UiDockRail.Item(DeviceProfilePrefix + WindowsProfile + peer.Id, peer.Name,
+                new UiItemIcon(null, UiIcon.Monitor, GlyphInset: 0.05f), active, active, !peer.Connected, WindowsStatus(peer));
+        }
         var phone = _actions.Host.Phone;
         var profile = _deviceProfiles[index];
         var channels = phone.Connections.Get(profile.LastDevice);
         var device = channels.Device;
         string status = PhoneAppPresentation.ConnectionLabel(profile, device, channels is { Adb: not null, App: not null }, phone.PendingConnection(profile));
-        bool selected = phone.Store.Profile.Id == profile.Id;
+        bool selected = _windowsConfigId == null && phone.Store.Profile.Id == profile.Id;
         return new UiDockRail.Item(DeviceProfilePrefix + profile.Id, phone.Store.GetProfileDisplayName(profile),
             new UiItemIcon(null, UiIcon.Phone, GlyphInset: 0.05f), selected, selected, device == null, status);
     }
@@ -74,7 +81,10 @@ internal sealed partial class PhoneDevicePageView
             case RefreshDevice: RefreshFromUser(); return true;
         }
         if (!id.StartsWith(DeviceProfilePrefix, StringComparison.Ordinal)) return false;
-        ShowConfigurationPage(id[DeviceProfilePrefix.Length..]);
+        string profile = id[DeviceProfilePrefix.Length..];
+        if (profile.StartsWith(WindowsProfile, StringComparison.Ordinal))
+            SwitchSection(connection: false, windowsId: profile[WindowsProfile.Length..]);
+        else ShowConfigurationPage(profile);
         return true;
     }
 
@@ -82,6 +92,8 @@ internal sealed partial class PhoneDevicePageView
     {
         _showConnection = false;
         _airPlayConnectionChoice = false;
+        _windowsConnectionChoice = false;
+        _windowsConfigId = null;
         _scroll.Offset = 0f;
     }
 }
