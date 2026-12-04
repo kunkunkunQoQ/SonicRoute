@@ -138,7 +138,7 @@ La documentación de la wiki está en chino simplificado.
 
 ## 📌 Hoja de ruta
 
-- **Cambio de salida de audio.** Está previsto facilitar el paso de una salida a otra, recuperar la asignación de dispositivos cuando se conecten o desconecten y mejorar la estabilidad en aplicaciones con varias sesiones de audio.
+- **Experiencia de uso e interacción.** Está previsto mejorar la experiencia general y pulir las interacciones para que el manejo diario resulte más fluido e intuitivo.
 
 [Comparte una idea o informa de un problema](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 
