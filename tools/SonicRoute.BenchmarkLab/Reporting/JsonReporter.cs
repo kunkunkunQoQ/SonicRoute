@@ -1,28 +1,33 @@
-using System;
-using System.IO;
 using System.Text;
 using System.Text.Json;
 using SonicRoute.BenchmarkLab.Comparison;
+using SonicRoute.BenchmarkLab.Core;
 
-namespace SonicRoute.BenchmarkLab.Reporting
+namespace SonicRoute.BenchmarkLab.Reporting;
+
+public static class JsonReporter
 {
-    public static class JsonReporter
+    public static string SaveComparisonReport(SuiteComparisonResult result, string outputDir)
     {
-        private static readonly JsonSerializerOptions JsonOptions = new()
+        Directory.CreateDirectory(outputDir);
+        string reportPath = Path.Combine(outputDir, "report.json");
+        result.ReportJsonPath = reportPath;
+        string json = JsonSerializer.Serialize(result, BenchmarkJson.DefaultOptions);
+        WriteAtomic(reportPath, json);
+        return reportPath;
+    }
+
+    private static void WriteAtomic(string path, string content)
+    {
+        string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            WriteIndented = true
-        };
-
-        public static string SaveComparisonReport(SuiteComparisonResult result, string outputDir)
+            File.WriteAllText(tempPath, content, new UTF8Encoding(false));
+            File.Move(tempPath, path, overwrite: true);
+        }
+        finally
         {
-            Directory.CreateDirectory(outputDir);
-            string reportPath = Path.Combine(outputDir, "report.json");
-
-            result.ReportJsonPath = reportPath;
-            string json = JsonSerializer.Serialize(result, JsonOptions);
-            File.WriteAllText(reportPath, json, Encoding.UTF8);
-
-            return reportPath;
+            if (File.Exists(tempPath)) File.Delete(tempPath);
         }
     }
 }

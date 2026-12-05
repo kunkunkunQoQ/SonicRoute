@@ -1,0 +1,2 @@
+<!-- Standalone MSBuild boundary: prevents inheriting repo-root Directory.Build.targets (e.g. product edition checks). -->
+<Project />

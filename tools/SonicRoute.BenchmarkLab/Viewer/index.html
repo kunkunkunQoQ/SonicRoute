@@ -1,33 +1,192 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="light">
 <head>
-<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light">
-<title>SonicRoute · 测试报告</title><link rel="stylesheet" href="style.css">
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:; connect-src 'none';">
+<title>SonicRoute BenchmarkLab 2.0 · 综合测试报告</title>
+<link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="report-header"><a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span><span>SonicRoute<small>测试报告</small></span></a><span id="report-completion" class="completion-label"></span></header>
-<main><div class="content" id="overview">
-<div class="page-heading"><div><div class="eyebrow">BENCHMARK REPORT</div><h1>性能测试报告</h1><p id="report-subtitle">结论、差异与证据，都在这一份报告里。</p></div></div>
-<section class="dataset-bar" aria-label="报告信息"><span class="dataset-tag" id="data-tag"></span><strong id="dataset-title"></strong><span id="dataset-date" class="muted"></span></section>
-<div id="report-error" role="alert" hidden></div>
-<nav class="view-tabs" aria-label="报告内容"><button data-view="overview" class="selected" aria-pressed="true">结果概览</button><button data-view="details" aria-pressed="false">详细图表</button><button data-view="evidence" aria-pressed="false">测试记录</button></nav>
-<div class="decision-grid" data-view-section="overview">
-<section class="verdict-banner" id="verdict-banner"><div class="verdict-sign"><span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span><span id="verdict-pill" class="verdict-pill"></span></div><div class="verdict-copy"><strong id="verdict-title"></strong><p id="verdict-description"></p></div></section>
-<section class="panel ai-panel" id="ai-panel"><div class="panel-heading"><h2>AI 测试总结</h2><span id="ai-state" class="small-tag"></span></div><div id="ai-content" class="ai-content"></div></section>
+<header class="report-header">
+  <a class="brand" href="#overview"><span class="brand-mark" aria-hidden="true"></span><span>SonicRoute<small>BenchmarkLab 2.0 · 综合测试报告</small></span></a>
+  <div class="header-right">
+    <span id="report-completion" class="completion-label"></span>
+    <button type="button" id="theme-toggle" class="theme-btn" aria-label="切换深浅色模式"></button>
+  </div>
+</header>
+<main>
+<div class="content" id="overview">
+  <div class="page-heading">
+    <div>
+      <div class="eyebrow">BENCHMARKLAB 2.0 REPORT</div>
+      <h1>综合性能、稳定性与延迟报告</h1>
+      <p id="report-subtitle">统一呈现性能开销、长时稳定性、端到端/分段延迟、版本对比、AI 分析与原始证据。</p>
+    </div>
+  </div>
+  <section class="dataset-bar" aria-label="报告信息">
+    <span class="dataset-tag" id="data-tag"></span>
+    <span class="small-tag" id="profile-tag"></span>
+    <strong id="dataset-title"></strong>
+    <span id="dataset-date" class="muted"></span>
+  </section>
+  <div id="report-error" role="alert" hidden></div>
+
+  <nav class="view-tabs" aria-label="报告分区">
+    <button type="button" data-view="overview" class="selected" aria-pressed="true">总览</button>
+    <button type="button" data-view="performance" aria-pressed="false">性能分析</button>
+    <button type="button" data-view="stability" aria-pressed="false">稳定性分析</button>
+    <button type="button" data-view="latency" aria-pressed="false">延迟分析</button>
+    <button type="button" data-view="comparison" aria-pressed="false">版本对比</button>
+    <button type="button" data-view="ai" aria-pressed="false">AI 分析</button>
+    <button type="button" data-view="evidence" aria-pressed="false">原始证据</button>
+  </nav>
+
+  <!-- 1. 总览 -->
+  <div class="decision-grid" data-view-section="overview">
+    <section class="verdict-banner" id="verdict-banner">
+      <div class="verdict-sign"><span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span><span id="verdict-pill" class="verdict-pill"></span></div>
+      <div class="verdict-copy"><strong id="verdict-title"></strong><p id="verdict-description"></p></div>
+    </section>
+  </div>
+  <section class="report-facts" id="report-facts" data-view-section="overview" aria-label="核心摘要"></section>
+  <section class="panel" data-view-section="overview">
+    <div class="panel-heading">
+      <div><h2>AI 测试解读速览</h2><p class="section-description">AI 分析与原始测量事实严格分离，不修改统计判定。</p></div>
+      <span id="ai-state-overview" class="small-tag"></span>
+    </div>
+    <div id="ai-content-overview"></div>
+  </section>
+  <section class="panel landscape-panel" data-view-section="overview">
+    <div class="panel-heading">
+      <div><h2>全场景资源与差异概览</h2><p class="section-description">条形越短表示消耗越低；点击任意场景跳转到详细分析。</p></div>
+      <label class="landscape-select">指标
+        <select id="landscape-metric">
+          <option value="cpu">CPU 时间 / 秒</option>
+          <option value="memory">私有内存</option>
+          <option value="working">工作集</option>
+        </select>
+      </label>
+    </div>
+    <div class="landscape-legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span><span>均值差异仅供参考，统计结论以置信区间与门限为准</span></div>
+    <div id="landscape-chart" class="landscape-chart"></div>
+  </section>
+  <section class="panel overview-panel" data-view-section="overview">
+    <div class="panel-heading"><h2>测试覆盖、环境与协议完成度</h2><span class="small-tag" id="coverage-count"></span></div>
+    <div id="coverage-visual"></div>
+    <p id="decision-guidance" class="panel-footnote"></p>
+    <div id="scenario-overview" class="scenario-overview"></div>
+    <div id="protocol-strip" class="protocol-strip"></div>
+  </section>
+
+  <!-- 公共筛选条（性能 / 对比 / 原始证据复用） -->
+  <section class="filters" data-view-section="performance comparison evidence" aria-label="场景与轮次筛选">
+    <label>类别 <select id="category-select"><option value="all">全部类别</option><option value="Performance">性能 Performance</option><option value="Stability">稳定性 Stability</option><option value="Latency">延迟 Latency</option></select></label>
+    <label>场景 <select id="scenario-select"></select></label>
+    <label>轮次 <select id="round-select"></select></label>
+  </section>
+
+  <!-- 2. 性能分析 -->
+  <section class="metric-grid" id="metric-grid" data-view-section="performance" aria-label="性能关键指标"></section>
+  <section class="panel trend-panel" id="trends" data-view-section="performance">
+    <div class="panel-heading">
+      <h2>资源时间序列</h2>
+      <div class="segmented" role="group" aria-label="曲线指标">
+        <button type="button" class="selected" data-metric="cpu" aria-pressed="true">CPU %</button>
+        <button type="button" data-metric="memory" aria-pressed="false">私有内存</button>
+        <button type="button" data-metric="working" aria-pressed="false">工作集</button>
+        <button type="button" data-metric="handles" aria-pressed="false">句柄</button>
+        <button type="button" data-metric="threads" aria-pressed="false">线程</button>
+      </div>
+    </div>
+    <div class="chart-toolbar"><p id="chart-subtitle"></p><div class="legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span></div></div>
+    <div id="chart" class="chart" role="img" aria-label="资源时间序列曲线"></div>
+    <p class="chart-note" id="chart-note"></p>
+  </section>
+  <div class="two-column" data-view-section="performance">
+    <section class="panel"><div class="panel-heading"><h2>逐轮 CPU 分布</h2><span class="small-tag">ms / s</span></div><div id="round-chart" class="round-chart"></div><p id="round-statistics" class="panel-footnote"></p></section>
+    <section class="panel"><div class="panel-heading"><h2>采样质量、GC 与系统开销</h2></div><div id="quality-list"></div><div class="quality-note" id="quality-note"></div></section>
+  </div>
+  <section class="panel" data-view-section="performance">
+    <div class="panel-heading"><h2>全部场景性能指标表（可点击表头排序）</h2></div>
+    <div class="table-wrap"><table id="perf-summary-table"><thead><tr><th class="sortable" data-sort="name" aria-sort="none">场景</th><th class="sortable" data-sort="category" aria-sort="none">类别</th><th class="sortable" data-sort="cpu" aria-sort="none">CPU ms/s</th><th class="sortable" data-sort="priv" aria-sort="none">私有内存 MB</th><th class="sortable" data-sort="ws" aria-sort="none">工作集峰值 MB</th><th class="sortable" data-sort="handles" aria-sort="none">句柄</th><th class="sortable" data-sort="threads" aria-sort="none">线程</th><th>GC 分配</th><th>状态</th></tr></thead><tbody id="perf-summary-body"></tbody></table></div>
+  </section>
+
+  <!-- 3. 稳定性分析 -->
+  <section class="metric-grid" id="stability-kpis" data-view-section="stability"></section>
+  <section class="panel" data-view-section="stability">
+    <div class="panel-heading"><h2>稳定性场景、资源增长斜率与退出释放核验</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>场景</th><th>总操作 / 成功率</th><th>崩溃 / 卡死</th><th>恢复</th><th>私有内存斜率 (MB/min · R²)</th><th>句柄 / 线程 / GDI 斜率 (/min)</th><th>音频丢帧 / 溢出</th><th>退出 COM 泄漏检查</th><th>状态</th></tr></thead><tbody id="stability-body"></tbody></table></div>
+  </section>
+  <section class="panel" data-view-section="stability">
+    <div class="panel-heading"><h2>异常与恢复事件时间线</h2><span id="stability-event-count" class="small-tag"></span></div>
+    <div id="stability-timeline"></div>
+  </section>
+
+  <!-- 4. 延迟分析 -->
+  <section class="panel" data-view-section="latency">
+    <div class="panel-heading">
+      <div><h2>延迟测量体系与分布分析</h2><p class="section-description">严格区分真实端到端测量、软件内部时间戳、系统代理指标与跨设备估算；未测量项显式标出，绝不伪造。</p></div>
+      <label>延迟序列 <select id="latency-series-select"></select></label>
+    </div>
+    <div class="metric-grid" id="latency-kpis"></div>
+    <div class="two-column">
+      <div><h3>延迟分布直方图</h3><div id="latency-histogram" class="hist-chart"></div></div>
+      <div><h3>分段耗时分解与瓶颈定位</h3><div id="latency-stages"></div></div>
+    </div>
+    <p id="latency-bottleneck" class="quality-note"></p>
+  </section>
+  <section class="panel" data-view-section="latency">
+    <div class="panel-heading"><h2>全量延迟百分位明细表</h2></div>
+    <div class="table-wrap"><table><thead><tr><th>场景</th><th>指标 / 阶段</th><th>测量口径</th><th>时钟域</th><th>有效 / 丢弃</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th><th>均值</th><th>最大</th><th>抖动</th></tr></thead><tbody id="latency-table-body"></tbody></table></div>
+    <div id="latency-unmeasured" class="quality-note"></div>
+  </section>
+
+  <!-- 5. 版本对比 -->
+  <div class="two-column" data-view-section="comparison">
+    <section class="panel">
+      <div class="panel-heading"><h2>指标差异与统计判定</h2></div>
+      <div class="table-wrap"><table class="comparison-table"><thead><tr><th>指标</th><th>基线 A</th><th>待测 B</th><th>变化 / 判定</th></tr></thead><tbody id="comparison-body"></tbody></table></div>
+      <p class="panel-footnote">CPU 按基线窗口归一化；95% 区间为描述性配对 t / Welch 区间。</p>
+    </section>
+    <section class="panel">
+      <div class="panel-heading"><h2>置信区间对照门限</h2></div>
+      <div id="interval-chart" class="interval-chart"></div>
+      <p class="panel-footnote">浅色区为 ±1× 门限范围；区间跨越门限时判定为不确定，绝不误报通过。</p>
+    </section>
+  </div>
+  <section class="panel" data-view-section="comparison">
+    <div class="panel-heading"><h2>退化、改善与限制清单</h2></div>
+    <div class="three-column" id="comparison-buckets"></div>
+  </section>
+
+  <!-- 6. AI 分析 -->
+  <section class="panel ai-panel" id="ai-panel" data-view-section="ai">
+    <div class="panel-heading"><h2>AI 分析与瓶颈诊断</h2><span id="ai-state" class="small-tag"></span></div>
+    <div id="ai-content" class="ai-content"></div>
+  </section>
+  <section class="panel" id="review-history" data-view-section="ai">
+    <div class="panel-heading"><h2>AI 评审修订历史</h2><span id="review-revision-count" class="small-tag"></span></div>
+    <div id="review-log"></div>
+  </section>
+
+  <!-- 7. 原始证据与导出 -->
+  <section class="panel" id="evidence" data-view-section="evidence">
+    <div class="panel-heading">
+      <div><h2>逐轮原始测量记录</h2><span class="small-tag" id="run-count"></span></div>
+      <div class="export-bar">
+        <button type="button" id="export-json" class="action-btn">导出 JSON</button>
+        <button type="button" id="export-md" class="action-btn">导出 Markdown</button>
+        <button type="button" id="export-csv" class="action-btn">导出 CSV</button>
+      </div>
+    </div>
+    <div class="table-wrap"><table class="runs-table"><thead><tr><th>顺序 / 轮次</th><th>场景</th><th>类别</th><th>版本</th><th>实测时长</th><th>CPU 累计</th><th>私有内存</th><th>采样</th><th>状态</th></tr></thead><tbody id="runs-body"></tbody></table></div>
+    <details id="details-panel"><summary>展开完整测量协议、环境信息、执行日志与原始观测证据 (JSON)</summary><pre id="raw-evidence"></pre></details>
+  </section>
+
+  <footer><span class="footer-mark" aria-hidden="true"></span><span>SonicRoute BenchmarkLab 2.0 · 离线本地报告（零外部依赖）</span><span class="footer-right" id="report-binding"></span></footer>
 </div>
-<section class="report-facts" id="report-facts" data-view-section="overview" aria-label="测试范围"></section>
-<section class="panel landscape-panel" data-view-section="overview"><div class="panel-heading"><div><h2>资源消耗对比</h2><p class="section-description">条形越短，消耗越低。点击场景查看详细图表。</p></div><label class="landscape-select">指标 <select id="landscape-metric"><option value="cpu">CPU 时间 / 秒</option><option value="memory">私有内存</option><option value="working">工作集</option></select></label></div><div class="landscape-legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span><span>变化为均值差异，不等于统计结论</span></div><div id="landscape-chart" class="landscape-chart"></div></section>
-<section class="panel overview-panel" data-view-section="overview"><details><summary class="coverage-summary">测试范围与判定依据 <span class="small-tag" id="coverage-count"></span></summary><div id="coverage-visual" class="coverage-visual"></div><p id="decision-guidance" class="decision-guidance"></p><div id="scenario-overview" class="scenario-overview"></div><div id="protocol-strip" class="protocol-strip"></div></details></section>
-<section class="filters" data-view-section="details evidence" aria-label="查看数据"><label>场景 <select id="scenario-select"></select></label><label>轮次 <select id="round-select"></select></label></section>
-<section class="metric-grid" id="metric-grid" data-view-section="details" aria-label="主要指标"></section>
-<div class="two-column" data-view-section="details"><section class="panel"><div class="panel-heading"><h2>每一轮的 CPU 消耗</h2><span class="small-tag">CPU · ms/s</span></div><div id="round-chart" class="round-chart" role="img" aria-label="逐轮 CPU 时间分布"></div><p id="round-statistics" class="panel-footnote"></p></section><section class="panel"><div class="panel-heading"><h2>差异是否超过门限</h2></div><div id="interval-chart" class="interval-chart" role="img" aria-label="置信区间与门限"></div><p class="panel-footnote">线段为 95% 描述区间，圆点为差值均值。浅色区是原门限范围；正方向表示消耗增加。单轮不作区间推断。</p></section></div>
-<section class="panel trend-panel" id="trends" data-view-section="details"><div class="panel-heading"><h2>资源变化曲线</h2><div class="segmented" role="group" aria-label="曲线指标"><button class="selected" data-metric="cpu" aria-pressed="true">CPU</button><button data-metric="memory" aria-pressed="false">私有内存</button><button data-metric="working" aria-pressed="false">工作集</button></div></div><div class="chart-toolbar"><p id="chart-subtitle"></p><div class="legend"><span><i class="line-a"></i> 基线 A</span><span><i class="line-b"></i> 待测 B</span></div></div><div id="chart" class="chart" role="img" aria-label="资源时间曲线"></div><p class="chart-note" id="chart-note"></p></section>
-<div class="two-column" data-view-section="details"><section class="panel"><div class="panel-heading"><h2>具体数值与判定</h2></div><div class="table-wrap"><table class="comparison-table"><thead><tr><th scope="col">指标</th><th scope="col">基线 A</th><th scope="col">待测 B</th><th scope="col">变化 / 判定</th></tr></thead><tbody id="comparison-body"></tbody></table></div><p class="panel-footnote">CPU 按基线窗口归一化；原始累计值保留在测试记录中。</p></section><section class="panel quality-panel"><div class="panel-heading"><h2>证据质量</h2><span class="quality-leaf" aria-hidden="true"></span></div><div id="quality-list"></div><div class="quality-note" id="quality-note"></div></section></div>
-<section class="panel" id="evidence" data-view-section="evidence"><div class="panel-heading"><h2>逐轮测试记录</h2><span class="small-tag" id="run-count"></span></div><div class="table-wrap"><table class="runs-table"><thead><tr><th scope="col">顺序 / 轮次</th><th scope="col">版本</th><th scope="col">实测时长</th><th scope="col">CPU 累计</th><th scope="col">私有内存</th><th scope="col">采样</th><th scope="col">状态</th></tr></thead><tbody id="runs-body"></tbody></table></div><details id="details-panel"><summary>展开原始协议、限制与负载证据</summary><pre id="raw-evidence"></pre></details></section>
-<section class="panel" id="review-history" data-view-section="evidence"><div class="panel-heading"><h2>AI 总结日志</h2><span id="review-revision-count" class="small-tag"></span></div><div id="review-log"></div></section>
-<footer><span class="footer-mark" aria-hidden="true"></span><span>SonicRoute · 本地报告</span><span class="footer-right" id="report-binding"></span></footer>
-</div></main>
+</main>
 <script id="report-data" type="application/json">null</script>
-<script src="data.js"></script><script src="icons.js"></script><script src="workspace.js"></script><script src="app.js"></script>
+<script src="data.js"></script><script src="icons.js"></script><script src="charts.js"></script><script src="workspace.js"></script><script src="app.js"></script>
 </body>
 </html>

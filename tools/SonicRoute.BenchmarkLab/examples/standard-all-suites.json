@@ -1,0 +1,16 @@
+{
+  "Schema": "BenchmarkLab.Config.v2",
+  "Command": "run",
+  "Target": ".\\path\\to\\SonicRoute.exe",
+  "Profile": "standard",
+  "Suites": ["performance", "stability", "latency"],
+  "Rounds": 1,
+  "DurationSeconds": 8,
+  "WarmupSeconds": 2,
+  "Iterations": 10,
+  "Concurrency": 4,
+  "LoadScale": 3,
+  "SampleIntervalMs": 200,
+  "ScenarioTimeoutSeconds": 180,
+  "ExportCsv": true
+}

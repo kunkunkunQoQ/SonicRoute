@@ -1,224 +1,588 @@
-using System;
-using System.Collections.Generic;
-using System.Linq;
+namespace SonicRoute.BenchmarkLab.Core;
 
-namespace SonicRoute.BenchmarkLab.Core
+public enum LatencyMeasurementMethod
 {
-    public sealed class ProcessSample
+    DirectEndToEnd,       // Real wall-clock / loopback end-to-end measurement in shared monotonic clock
+    InProcessTimestamp,   // Software internal timestamp (e.g. SonicRoute MirrorMeasurement / HostStatus)
+    OsProxy,              // OS proxy indicator (e.g. WaitForInputIdle, visible native HWND)
+    CrossDeviceEstimated, // Cross-device measurement with clock offset + RTT/2 uncertainty bound
+    Unmeasured            // Cannot be accurately measured in current environment
+}
+
+public enum ScenarioExecutionState
+{
+    Completed,            // Ran and met all workload verification checks
+    Failed,               // Runtime/workload/process crash or verification failure
+    Unsupported,          // Environment/target lacks required capability (NOT a pass!)
+    NotRun,               // Excluded/not executed (e.g. canceled before reaching)
+    EvidenceInsufficient  // Ran but insufficient valid samples or excessive noise/gaps
+}
+
+public sealed class ProcessSample
+{
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+    public double ElapsedMs { get; set; }
+    public double CollectionDurationMs { get; set; }
+
+    public double TotalCpuTimeMs { get; set; }
+    public double UserCpuTimeMs { get; set; }
+    public double KernelCpuTimeMs { get; set; }
+    public ulong? CpuCycles { get; set; }
+    public bool IsTrailingShortSample { get; set; }
+    public bool IsStopEndpointSample { get; set; }
+
+    public double InstantCpuPercentMachine { get; set; }
+    public double InstantCpuPercentPerCore { get; set; }
+
+    public long WorkingSetBytes { get; set; }
+    public long PeakWorkingSetBytes { get; set; }
+    public long PrivateBytes { get; set; }
+    public long? PrivateWorkingSetBytes { get; set; }
+    public uint PageFaultCount { get; set; }
+
+    public int ThreadCount { get; set; }
+    public int HandleCount { get; set; }
+    public int GdiObjectCount { get; set; }
+    public int UserObjectCount { get; set; }
+
+    public ulong IoReadBytes { get; set; }
+    public ulong IoWriteBytes { get; set; }
+    public ulong IoReadOps { get; set; }
+    public ulong IoWriteOps { get; set; }
+
+    public int? TcpSocketCount { get; set; }
+    public int? UdpSocketCount { get; set; }
+
+    public long? ManagedMemoryBytes { get; set; }
+    public long? TotalAllocatedBytes { get; set; }
+}
+
+public sealed class MetricStatistics
+{
+    public int Count { get; set; }
+    public double Mean { get; set; }
+    public double Median { get; set; } // P50
+    public double P90 { get; set; }
+    public double P95 { get; set; }
+    public double P99 { get; set; }
+    public double Min { get; set; }
+    public double Max { get; set; }
+    public double StartValue { get; set; }
+    public double EndValue { get; set; }
+    public double Delta { get; set; } // End - Start
+    public double TrendDelta { get; set; } // Explicit endpoint delta (separate from OLS slope)
+    public double TrendPerSecond { get; set; } // Endpoint rate of change per second
+    public double LinearSlopePerSecond { get; set; } // OLS linear regression slope per second (0 when OLS not computed)
+    public double LinearSlopeR2 { get; set; } // Coefficient of determination (0..1)
+    public double StandardDeviation { get; set; }
+    public double CoefficientOfVariation => Mean != 0 ? StandardDeviation / Math.Abs(Mean) : 0;
+
+    public static MetricStatistics Calculate(IReadOnlyList<double> values, double durationSeconds)
     {
-        public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
-        public double ElapsedMs { get; set; }
-        public double CollectionDurationMs { get; set; }
+        if (values == null || values.Count == 0) return new MetricStatistics();
 
-        public double TotalCpuTimeMs { get; set; }
-        public double UserCpuTimeMs { get; set; }
-        public double KernelCpuTimeMs { get; set; }
+        var finite = values.Where(double.IsFinite).ToArray();
+        if (finite.Length == 0) return new MetricStatistics();
 
-        public double InstantCpuPercentMachine { get; set; }
-        public double InstantCpuPercentPerCore { get; set; }
+        var sorted = finite.OrderBy(v => v).ToList();
+        int count = sorted.Count;
 
-        public long WorkingSetBytes { get; set; }
-        public long PeakWorkingSetBytes { get; set; }
-        public long PrivateBytes { get; set; }
+        double mean = finite.Average();
+        double min = sorted[0];
+        double max = sorted[count - 1];
+        double median = Percentile(sorted, 0.50);
+        double p90 = Percentile(sorted, 0.90);
+        double p95 = Percentile(sorted, 0.95);
+        double p99 = Percentile(sorted, 0.99);
 
-        public int ThreadCount { get; set; }
-        public int HandleCount { get; set; }
+        double start = finite[0];
+        double end = finite[count - 1];
+        double delta = end - start;
+        double trend = durationSeconds > 0 ? delta / durationSeconds : 0;
 
-        public ulong IoReadBytes { get; set; }
-        public ulong IoWriteBytes { get; set; }
-        public ulong IoReadOps { get; set; }
-        public ulong IoWriteOps { get; set; }
+        double sumSq = finite.Sum(v => (v - mean) * (v - mean));
+        double stdDev = count > 1 ? Math.Sqrt(sumSq / (count - 1)) : 0;
 
-        public long? ManagedMemoryBytes { get; set; }
+        return new MetricStatistics
+        {
+            Count = count,
+            Mean = mean,
+            Median = median,
+            P90 = p90,
+            P95 = p95,
+            P99 = p99,
+            Min = min,
+            Max = max,
+            StartValue = start,
+            EndValue = end,
+            Delta = delta,
+            TrendDelta = delta,
+            TrendPerSecond = trend,
+            LinearSlopePerSecond = 0,
+            LinearSlopeR2 = 0,
+            StandardDeviation = stdDev
+        };
     }
 
-    public sealed class MetricStatistics
+    public static MetricStatistics CalculateTimeWeighted(IReadOnlyList<ProcessSample> samples, Func<ProcessSample, double> selector, double seconds)
     {
-        public int Count { get; set; }
-        public double Mean { get; set; }
-        public double Median { get; set; } // P50
-        public double P95 { get; set; }
-        public double P99 { get; set; }
-        public double Min { get; set; }
-        public double Max { get; set; }
-        public double StartValue { get; set; }
-        public double EndValue { get; set; }
-        public double Delta { get; set; } // End - Start
-        public double TrendPerSecond { get; set; } // Rate of change per second
-        public double StandardDeviation { get; set; }
-        public double CoefficientOfVariation => Mean != 0 ? StandardDeviation / Math.Abs(Mean) : 0;
-
-        public static MetricStatistics Calculate(IReadOnlyList<double> values, double durationSeconds)
+        return CalculateTimeWeighted(samples, (Func<ProcessSample, double?>)(s =>
         {
-            if (values == null || values.Count == 0)
-            {
-                return new MetricStatistics();
-            }
-
-            var sorted = values.OrderBy(v => v).ToList();
-            int count = sorted.Count;
-
-            double mean = values.Average();
-            double min = sorted[0];
-            double max = sorted[count - 1];
-            double median = Percentile(sorted, 0.50);
-            double p95 = Percentile(sorted, 0.95);
-            double p99 = Percentile(sorted, 0.99);
-
-            double start = values[0];
-            double end = values[count - 1];
-            double delta = end - start;
-            double trend = durationSeconds > 0 ? delta / durationSeconds : 0;
-
-            double sumSq = values.Sum(v => (v - mean) * (v - mean));
-            double stdDev = count > 1 ? Math.Sqrt(sumSq / (count - 1)) : 0;
-
-            return new MetricStatistics
-            {
-                Count = count,
-                Mean = mean,
-                Median = median,
-                P95 = p95,
-                P99 = p99,
-                Min = min,
-                Max = max,
-                StartValue = start,
-                EndValue = end,
-                Delta = delta,
-                TrendPerSecond = trend,
-                StandardDeviation = stdDev
-            };
-        }
-
-        public static MetricStatistics CalculateTimeWeighted(IReadOnlyList<ProcessSample> samples, Func<ProcessSample, double> selector, double seconds)
-        {
-            var result = Calculate(samples.Select(selector).ToArray(), seconds);
-            double area = 0, span = 0;
-            for (int i = 1; i < samples.Count; i++)
-            {
-                double delta = samples[i].ElapsedMs - samples[i - 1].ElapsedMs;
-                if (!double.IsFinite(delta) || delta <= 0) continue;
-                area += (selector(samples[i - 1]) + selector(samples[i])) * 0.5 * delta;
-                span += delta;
-            }
-            if (span > 0) result.Mean = area / span;
-            // Dispersion/quantiles remain sample statistics, explicitly described in the summary.
-            return result;
-        }
-
-        private static double Percentile(List<double> sorted, double percentile)
-        {
-            if (sorted.Count == 1) return sorted[0];
-            double index = percentile * (sorted.Count - 1);
-            int low = (int)Math.Floor(index);
-            int high = (int)Math.Ceiling(index);
-            if (low == high) return sorted[low];
-            double fraction = index - low;
-            return sorted[low] * (1.0 - fraction) + sorted[high] * fraction;
-        }
+            double v = selector(s);
+            return double.IsFinite(v) ? (double?)v : null;
+        }), seconds) ?? new MetricStatistics();
     }
 
-    public sealed class ProcessMetricSummary
+    public static MetricStatistics? CalculateTimeWeighted(IReadOnlyList<ProcessSample> samples, Func<ProcessSample, double?> selector, double seconds)
     {
-        public double DurationSeconds { get; set; }
-        public int SampleCount { get; set; }
-        public SamplingQuality? SamplingQuality { get; set; }
-        public string ResourceMeanNotes { get; set; } = "Resource means use trapezoidal time weighting; percentiles/dispersion describe collected samples, peaks may miss activity between samples.";
+        if (samples == null || samples.Count == 0) return null;
 
-        // Monotonic, ground-truth cumulative CPU time
-        public double TotalCpuTimeMs { get; set; }
-        public double UserCpuTimeMs { get; set; }
-        public double KernelCpuTimeMs { get; set; }
-
-        public MetricStatistics CpuPercentMachine { get; set; } = new();
-        public MetricStatistics CpuPercentPerCore { get; set; } = new();
-
-        public MetricStatistics WorkingSetBytes { get; set; } = new();
-        public long PeakWorkingSetBytes { get; set; }
-        public MetricStatistics PrivateBytes { get; set; } = new();
-
-        public MetricStatistics ThreadCount { get; set; } = new();
-        public MetricStatistics HandleCount { get; set; } = new();
-
-        public ulong IoReadBytesTotal { get; set; }
-        public ulong IoWriteBytesTotal { get; set; }
-        public ulong IoReadOpsTotal { get; set; }
-        public ulong IoWriteOpsTotal { get; set; }
-
-        // Explicit note for unmeasured/managed metric
-        public string ManagedMemoryNotes { get; set; } = "Unmeasured: External process; managed heap requires in-proc profiler or CLR ETW.";
-
-        public double? StartupLatencyMs { get; set; }
-        public double? ResponseLatencyMs { get; set; }
-
-        // Benchmark tool self-overhead calibration
-        public double MonitorSelfCpuTimeMs { get; set; }
-        public string MonitorCpuNotes { get; set; } = "Whole BenchmarkLab process CPU during measurement, including workload generation; not isolated sampler overhead.";
-        public string StartupLatencyNotes { get; set; } = "WaitForInputIdle proxy only; does not establish a visible, rendered or data-ready window.";
-        public bool MeasurementValid { get; set; } = true;
-        public string? MeasurementError { get; set; }
-        public bool ProcessExitedDuringMeasurement { get; set; }
-        public double CpuTimePerSecondMs => DurationSeconds > 0 ? TotalCpuTimeMs / DurationSeconds : 0;
-
-        public static ProcessMetricSummary Aggregate(IReadOnlyList<ProcessSample> samples, double durationSeconds, double monitorSelfCpuMs = 0)
+        var validTimes = new List<double>(samples.Count);
+        var validValues = new List<double>(samples.Count);
+        for (int i = 0; i < samples.Count; i++)
         {
-            if (samples == null || samples.Count == 0)
+            double t = samples[i].ElapsedMs;
+            double? v = selector(samples[i]);
+            if (!double.IsFinite(t) || !v.HasValue || !double.IsFinite(v.Value)) continue;
+            validTimes.Add(t);
+            validValues.Add(v.Value);
+        }
+
+        if (validValues.Count == 0) return null;
+
+        double effectiveSeconds = seconds > 0
+            ? seconds
+            : (validTimes.Count > 1 ? Math.Max(0, (validTimes[^1] - validTimes[0]) / 1000.0) : 0);
+
+        var result = Calculate(validValues, effectiveSeconds);
+
+        double area = 0, span = 0;
+        for (int i = 1; i < validValues.Count; i++)
+        {
+            double delta = validTimes[i] - validTimes[i - 1];
+            if (!double.IsFinite(delta) || delta <= 0) continue;
+            area += (validValues[i - 1] + validValues[i]) * 0.5 * delta;
+            span += delta;
+        }
+        if (span > 0) result.Mean = area / span;
+
+        // Compute true OLS linear regression slope (units/second) and R² whenever n >= 2
+        if (validValues.Count >= 2)
+        {
+            var xs = new double[validTimes.Count];
+            for (int i = 0; i < validTimes.Count; i++) xs[i] = validTimes[i] / 1000.0;
+            var (slope, r2) = CalculateLinearRegression(xs, validValues);
+            result.LinearSlopePerSecond = slope;
+            result.LinearSlopeR2 = r2;
+        }
+
+        return result;
+    }
+
+    public static (double Slope, double R2) CalculateLinearRegression(IReadOnlyList<double> xs, IReadOnlyList<double> ys)
+    {
+        int n = Math.Min(xs.Count, ys.Count);
+        if (n < 2) return (0, 0);
+
+        double meanX = 0, meanY = 0;
+        int valid = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (!double.IsFinite(xs[i]) || !double.IsFinite(ys[i])) continue;
+            meanX += xs[i];
+            meanY += ys[i];
+            valid++;
+        }
+        if (valid < 2) return (0, 0);
+        meanX /= valid;
+        meanY /= valid;
+
+        double sxx = 0, sxy = 0, syy = 0;
+        for (int i = 0; i < n; i++)
+        {
+            if (!double.IsFinite(xs[i]) || !double.IsFinite(ys[i])) continue;
+            double dx = xs[i] - meanX;
+            double dy = ys[i] - meanY;
+            sxx += dx * dx;
+            sxy += dx * dy;
+            syy += dy * dy;
+        }
+        if (sxx <= 1e-12) return (0, 0);
+        double slope = sxy / sxx;
+        double r2 = syy <= 1e-12 ? 0 : Math.Clamp((sxy * sxy) / (sxx * syy), 0, 1);
+        return (slope, r2);
+    }
+
+    public static double Percentile(IReadOnlyList<double> sorted, double percentile)
+    {
+        if (sorted.Count == 0) return 0;
+        if (sorted.Count == 1) return sorted[0];
+        double index = Math.Clamp(percentile, 0, 1) * (sorted.Count - 1);
+        int low = (int)Math.Floor(index);
+        int high = (int)Math.Ceiling(index);
+        if (low == high) return sorted[low];
+        double fraction = index - low;
+        return sorted[low] * (1.0 - fraction) + sorted[high] * fraction;
+    }
+}
+
+public sealed class LatencyHistogramBin
+{
+    public double LowerMs { get; set; }
+    public double UpperMs { get; set; }
+    public int Count { get; set; }
+}
+
+public sealed class LatencySeries
+{
+    public string Name { get; set; } = string.Empty;
+    public string Stage { get; set; } = "EndToEnd";
+    public string Unit { get; set; } = "ms";
+    public LatencyMeasurementMethod Method { get; set; } = LatencyMeasurementMethod.DirectEndToEnd;
+    public string ClockDomain { get; set; } = "LocalQpc"; // LocalQpc | CrossDeviceClockSynced | Unmeasured
+    public double? ClockOffsetMs { get; set; }
+    public double? ClockUncertaintyMs { get; set; }
+    public string Notes { get; set; } = string.Empty;
+    public string? ConfidenceNote { get; set; }
+
+    public int ValidSampleCount { get; set; }
+    public int DroppedSampleCount { get; set; }
+    public double P50 { get; set; }
+    public double P90 { get; set; }
+    public double P95 { get; set; }
+    public double P99 { get; set; }
+    public double Mean { get; set; }
+    public double Min { get; set; }
+    public double Max { get; set; }
+    public double StdDev { get; set; }
+    public double JitterMs { get; set; } // Mean absolute difference between consecutive samples
+    public double PacketLossPercent { get; set; }
+    public List<LatencyHistogramBin> Histogram { get; set; } = new();
+    public List<double> SamplesMs { get; set; } = new();
+
+    public static LatencySeries FromSamples(
+        string name,
+        string stage,
+        IReadOnlyList<double> samplesMs,
+        LatencyMeasurementMethod method,
+        int droppedSamples = 0,
+        string clockDomain = "LocalQpc",
+        double? clockOffsetMs = null,
+        double? clockUncertaintyMs = null,
+        string notes = "")
+    {
+        int invalidCount = 0;
+        var valid = new List<double>(samplesMs?.Count ?? 0);
+        if (samplesMs != null)
+        {
+            foreach (double v in samplesMs)
             {
-                return new ProcessMetricSummary
-                {
-                    DurationSeconds = durationSeconds,
-                    MeasurementValid = false,
-                    MeasurementError = "No samples collected.",
-                    MonitorSelfCpuTimeMs = monitorSelfCpuMs
-                };
+                if (double.IsFinite(v) && v >= 0) valid.Add(v);
+                else invalidCount++;
             }
+        }
 
-            var first = samples[0];
-            var last = samples[samples.Count - 1];
+        int totalDropped = Math.Max(0, droppedSamples) + invalidCount;
+        string? confidenceNote = valid.Count switch
+        {
+            0 => "No valid latency samples collected.",
+            < 20 => $"Small sample size (N={valid.Count}): P95 and P99 tail percentiles have high uncertainty (recommend N>=20 for P95, N>=100 for P99).",
+            < 100 => $"Moderate sample size (N={valid.Count}): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
+            _ => null
+        };
 
-            double totalCpu = Math.Max(0, last.TotalCpuTimeMs - first.TotalCpuTimeMs);
-            double userCpu = Math.Max(0, last.UserCpuTimeMs - first.UserCpuTimeMs);
-            double kernelCpu = Math.Max(0, last.KernelCpuTimeMs - first.KernelCpuTimeMs);
+        var series = new LatencySeries
+        {
+            Name = name,
+            Stage = stage,
+            Method = valid.Count == 0 ? LatencyMeasurementMethod.Unmeasured : method,
+            ClockDomain = clockDomain,
+            ClockOffsetMs = clockOffsetMs,
+            ClockUncertaintyMs = clockUncertaintyMs,
+            Notes = notes,
+            ConfidenceNote = confidenceNote,
+            ValidSampleCount = valid.Count,
+            DroppedSampleCount = totalDropped,
+            SamplesMs = valid
+        };
 
-            long peakWs = samples.Max(s => s.PeakWorkingSetBytes);
-            if (peakWs == 0) peakWs = samples.Max(s => s.WorkingSetBytes);
+        int totalAttempted = valid.Count + totalDropped;
+        if (totalAttempted > 0) series.PacketLossPercent = (double)totalDropped / totalAttempted * 100.0;
 
-            ulong ioReadTotal = last.IoReadBytes >= first.IoReadBytes ? last.IoReadBytes - first.IoReadBytes : 0;
-            ulong ioWriteTotal = last.IoWriteBytes >= first.IoWriteBytes ? last.IoWriteBytes - first.IoWriteBytes : 0;
-            ulong ioReadOps = last.IoReadOps >= first.IoReadOps ? last.IoReadOps - first.IoReadOps : 0;
-            ulong ioWriteOps = last.IoWriteOps >= first.IoWriteOps ? last.IoWriteOps - first.IoWriteOps : 0;
+        if (valid.Count == 0) return series;
 
+        var sorted = valid.OrderBy(v => v).ToList();
+        series.Min = sorted[0];
+        series.Max = sorted[^1];
+        series.Mean = valid.Average();
+        series.P50 = MetricStatistics.Percentile(sorted, 0.50);
+        series.P90 = MetricStatistics.Percentile(sorted, 0.90);
+        series.P95 = MetricStatistics.Percentile(sorted, 0.95);
+        series.P99 = MetricStatistics.Percentile(sorted, 0.99);
+        series.StdDev = valid.Count > 1
+            ? Math.Sqrt(valid.Sum(v => (v - series.Mean) * (v - series.Mean)) / (valid.Count - 1))
+            : 0;
+
+        if (valid.Count > 1)
+        {
+            double deltaSum = 0;
+            for (int i = 1; i < valid.Count; i++) deltaSum += Math.Abs(valid[i] - valid[i - 1]);
+            series.JitterMs = deltaSum / (valid.Count - 1);
+        }
+
+        series.Histogram = BuildHistogram(sorted, Math.Clamp(sorted.Count / 3, 5, 16));
+        return series;
+    }
+
+    private static List<LatencyHistogramBin> BuildHistogram(List<double> sorted, int binCount)
+    {
+        var bins = new List<LatencyHistogramBin>();
+        if (sorted.Count == 0) return bins;
+        double min = sorted[0], max = sorted[^1];
+        if (max - min < 1e-6)
+        {
+            bins.Add(new LatencyHistogramBin { LowerMs = min, UpperMs = max, Count = sorted.Count });
+            return bins;
+        }
+        double width = (max - min) / binCount;
+        for (int i = 0; i < binCount; i++)
+        {
+            double lo = min + i * width;
+            double hi = i == binCount - 1 ? max : min + (i + 1) * width;
+            bins.Add(new LatencyHistogramBin { LowerMs = Math.Round(lo, 3), UpperMs = Math.Round(hi, 3), Count = 0 });
+        }
+        foreach (double v in sorted)
+        {
+            int idx = (int)Math.Floor((v - min) / width);
+            if (idx >= binCount) idx = binCount - 1;
+            if (idx < 0) idx = 0;
+            bins[idx].Count++;
+        }
+        return bins;
+    }
+}
+
+public sealed class LatencyStageBreakdown
+{
+    public string StageName { get; set; } = string.Empty;
+    public LatencyMeasurementMethod Method { get; set; } = LatencyMeasurementMethod.InProcessTimestamp;
+    public double? MedianMs { get; set; }
+    public double? P95Ms { get; set; }
+    public double? P99Ms { get; set; }
+    public double? MeanMs { get; set; }
+    public string Notes { get; set; } = string.Empty;
+}
+
+public sealed class LatencyReport
+{
+    public string PrimaryMetricName { get; set; } = string.Empty;
+    public List<LatencySeries> Series { get; set; } = new();
+    public List<LatencyStageBreakdown> Stages { get; set; } = new();
+    public double? MultiOutputSyncSkewMs { get; set; }
+    public string? BottleneckSummary { get; set; }
+    public List<string> UnmeasuredSegments { get; set; } = new();
+    public List<string> Caveats { get; set; } = new();
+
+    public LatencySeries? PrimarySeries => Series.FirstOrDefault(s => s.Name == PrimaryMetricName) ?? Series.FirstOrDefault();
+}
+
+public sealed class StabilityEvent
+{
+    public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
+    public double ElapsedSeconds { get; set; }
+    public string Severity { get; set; } = "Info"; // Info | Warning | Error | Recovery
+    public string Kind { get; set; } = string.Empty; // Anomaly | Crash | Hang | Recovery | Drop | LeakCheck
+    public string Message { get; set; } = string.Empty;
+}
+
+public sealed class StabilityReport
+{
+    public int TotalOperations { get; set; }
+    public int SucceededOperations { get; set; }
+    public int FailedOperations { get; set; }
+    public int CanceledOperations { get; set; }
+    public int CrashCount { get; set; }
+    public int HangCount { get; set; }
+    public int RecoveryAttempts { get; set; }
+    public int RecoverySuccesses { get; set; }
+    public double SuccessRatePercent => TotalOperations > 0 ? (double)SucceededOperations / TotalOperations * 100.0 : 0;
+
+    public double PrivateBytesSlopeMbPerMin { get; set; }
+    public double PrivateBytesSlopeR2 { get; set; }
+    public double HandleSlopePerMin { get; set; }
+    public double ThreadSlopePerMin { get; set; }
+    public double GdiSlopePerMin { get; set; }
+    public double UserObjectSlopePerMin { get; set; }
+    public double? ManagedHeapSlopeMbPerMin { get; set; }
+    public bool ShortWindowUnreliable { get; set; }
+
+    public bool? CleanExitVerified { get; set; }
+    public int? LeakedComOwnersAtExit { get; set; }
+    public int? LeakedSubscriptionsAtExit { get; set; }
+    public int? LeakedMtaCookiesAtExit { get; set; }
+
+    public long AudioDiscontinuities { get; set; }
+    public long AudioOverflowFrames { get; set; }
+    public long AudioUnderrunCount { get; set; }
+
+    public List<StabilityEvent> Timeline { get; set; } = new();
+}
+
+public sealed class GcTelemetrySummary
+{
+    public bool Available { get; set; }
+    public string Source { get; set; } = "Unmeasured"; // NativeControl.status | Unmeasured
+    public long StartAllocatedBytes { get; set; }
+    public long EndAllocatedBytes { get; set; }
+    public long AllocatedDeltaBytes => Math.Max(0, EndAllocatedBytes - StartAllocatedBytes);
+    public double AllocatedBytesPerSecond { get; set; }
+    public long StartManagedHeapBytes { get; set; }
+    public long EndManagedHeapBytes { get; set; }
+    public long LastGcHeapBytes { get; set; }
+    public int Gen0CollectionsDelta { get; set; }
+    public int Gen1CollectionsDelta { get; set; }
+    public int Gen2CollectionsDelta { get; set; }
+    public long UiMessagesDelta { get; set; }
+    public long UiDispatchesDelta { get; set; }
+    public long TimerFiresDelta { get; set; }
+    public long SystemEventsDelta { get; set; }
+}
+
+public sealed class ProcessMetricSummary
+{
+    public double DurationSeconds { get; set; }
+    public int SampleCount { get; set; }
+    public SamplingQuality? SamplingQuality { get; set; }
+    public string ResourceMeanNotes { get; set; } = "Resource means use trapezoidal time weighting; percentiles/dispersion describe collected samples, peaks may miss activity between samples.";
+
+    // Monotonic, ground-truth cumulative CPU time
+    public double TotalCpuTimeMs { get; set; }
+    public double UserCpuTimeMs { get; set; }
+    public double KernelCpuTimeMs { get; set; }
+    public ulong? TotalCpuCycles { get; set; }
+
+    public MetricStatistics CpuPercentMachine { get; set; } = new();
+    public MetricStatistics CpuPercentPerCore { get; set; } = new();
+
+    public MetricStatistics WorkingSetBytes { get; set; } = new();
+    public long WindowMaxWorkingSetBytes { get; set; }
+    public long PeakWorkingSetBytes { get; set; }
+    public MetricStatistics PrivateBytes { get; set; } = new();
+    public MetricStatistics? PrivateWorkingSetBytes { get; set; }
+    public uint PageFaultDelta { get; set; }
+
+    public MetricStatistics ThreadCount { get; set; } = new();
+    public MetricStatistics HandleCount { get; set; } = new();
+    public MetricStatistics GdiObjectCount { get; set; } = new();
+    public MetricStatistics UserObjectCount { get; set; } = new();
+
+    public ulong IoReadBytesTotal { get; set; }
+    public ulong IoWriteBytesTotal { get; set; }
+    public ulong IoReadOpsTotal { get; set; }
+    public ulong IoWriteOpsTotal { get; set; }
+
+    public int? MaxTcpSockets { get; set; }
+    public int? MaxUdpSockets { get; set; }
+    public string NetworkIoNotes { get; set; } = "Per-PID TCP/UDP active socket counts via iphlpapi; byte-level per-PID network counters require elevated ETW unless measured on tool-owned transport.";
+
+    public GcTelemetrySummary? GcTelemetry { get; set; }
+    public string ManagedMemoryNotes { get; set; } = "Unmeasured: External process; managed GC requires NativeControl IPC (SonicRoute 2.00+) or in-proc profiler.";
+
+    public double? StartupLatencyMs { get; set; }
+    public double? ResponseLatencyMs { get; set; }
+
+    // Benchmark tool self-overhead calibration
+    public double MonitorSelfCpuTimeMs { get; set; }
+    public double SamplerReadOverheadMeanMs { get; set; }
+    public string MonitorCpuNotes { get; set; } = "Whole BenchmarkLab process CPU during measurement, including workload generation; SamplerReadOverheadMeanMs isolates per-sample Win32 API read cost.";
+    public string StartupLatencyNotes { get; set; } = "WaitForInputIdle proxy only; does not establish a visible, rendered or data-ready window.";
+    public bool MeasurementValid { get; set; } = true;
+    public string? MeasurementError { get; set; }
+    public bool ProcessExitedDuringMeasurement { get; set; }
+    public double CpuTimePerSecondMs => DurationSeconds > 0 ? TotalCpuTimeMs / DurationSeconds : 0;
+
+    public static ProcessMetricSummary Aggregate(IReadOnlyList<ProcessSample> samples, double durationSeconds, double monitorSelfCpuMs = 0)
+    {
+        if (samples == null || samples.Count == 0)
+        {
             return new ProcessMetricSummary
             {
                 DurationSeconds = durationSeconds,
-                MeasurementValid = samples.Count >= 3 && durationSeconds >= 0.5,
-                SampleCount = samples.Count,
-                TotalCpuTimeMs = totalCpu,
-                UserCpuTimeMs = userCpu,
-                KernelCpuTimeMs = kernelCpu,
-                // The initial endpoint has no interval. Exclude its artificial zero;
-                // the overall mean uses cumulative CPU / actual wall duration below.
-                CpuPercentMachine = CpuStatistics(samples, durationSeconds, totalCpu, Environment.ProcessorCount),
-                CpuPercentPerCore = CpuStatistics(samples, durationSeconds, totalCpu, 1),
-                WorkingSetBytes = MetricStatistics.CalculateTimeWeighted(samples, s => s.WorkingSetBytes, durationSeconds),
-                PeakWorkingSetBytes = peakWs,
-                PrivateBytes = MetricStatistics.CalculateTimeWeighted(samples, s => s.PrivateBytes, durationSeconds),
-                ThreadCount = MetricStatistics.CalculateTimeWeighted(samples, s => s.ThreadCount, durationSeconds),
-                HandleCount = MetricStatistics.CalculateTimeWeighted(samples, s => s.HandleCount, durationSeconds),
-                IoReadBytesTotal = ioReadTotal,
-                IoWriteBytesTotal = ioWriteTotal,
-                IoReadOpsTotal = ioReadOps,
-                IoWriteOpsTotal = ioWriteOps,
+                MeasurementValid = false,
+                MeasurementError = "No samples collected.",
                 MonitorSelfCpuTimeMs = monitorSelfCpuMs
             };
         }
 
-        private static MetricStatistics CpuStatistics(IReadOnlyList<ProcessSample> samples, double seconds, double cpuMs, int cores)
+        var first = samples[0];
+        var last = samples[^1];
+
+        double totalCpu = Math.Max(0, last.TotalCpuTimeMs - first.TotalCpuTimeMs);
+        double userCpu = Math.Max(0, last.UserCpuTimeMs - first.UserCpuTimeMs);
+        double kernelCpu = Math.Max(0, last.KernelCpuTimeMs - first.KernelCpuTimeMs);
+
+        ulong? totalCpuCycles = null;
+        var firstCycles = samples.FirstOrDefault(s => s.CpuCycles.HasValue)?.CpuCycles;
+        var lastCycles = samples.LastOrDefault(s => s.CpuCycles.HasValue)?.CpuCycles;
+        if (firstCycles.HasValue && lastCycles.HasValue && lastCycles.Value >= firstCycles.Value)
+            totalCpuCycles = lastCycles.Value - firstCycles.Value;
+
+        var workingSetStats = MetricStatistics.CalculateTimeWeighted(samples, s => (double)s.WorkingSetBytes, durationSeconds);
+        long windowMaxWs = samples.Max(s => s.WorkingSetBytes);
+        long peakWs = samples.Max(s => s.PeakWorkingSetBytes);
+        if (peakWs == 0) peakWs = windowMaxWs;
+
+        ulong ioReadTotal = last.IoReadBytes >= first.IoReadBytes ? last.IoReadBytes - first.IoReadBytes : 0;
+        ulong ioWriteTotal = last.IoWriteBytes >= first.IoWriteBytes ? last.IoWriteBytes - first.IoWriteBytes : 0;
+        ulong ioReadOps = last.IoReadOps >= first.IoReadOps ? last.IoReadOps - first.IoReadOps : 0;
+        ulong ioWriteOps = last.IoWriteOps >= first.IoWriteOps ? last.IoWriteOps - first.IoWriteOps : 0;
+        uint pageFaultDelta = last.PageFaultCount >= first.PageFaultCount ? last.PageFaultCount - first.PageFaultCount : 0;
+
+        var tcpCounts = samples.Where(s => s.TcpSocketCount.HasValue).Select(s => s.TcpSocketCount!.Value).ToArray();
+        var udpCounts = samples.Where(s => s.UdpSocketCount.HasValue).Select(s => s.UdpSocketCount!.Value).ToArray();
+
+        return new ProcessMetricSummary
         {
-            var values = samples.Skip(1).Select(s => cores == 1 ? s.InstantCpuPercentPerCore : s.InstantCpuPercentMachine).ToArray();
-            var result = MetricStatistics.Calculate(values, seconds);
-            result.Mean = seconds > 0 ? cpuMs / (seconds * 1000) * 100 / cores : 0;
-            return result;
-        }
+            DurationSeconds = durationSeconds,
+            MeasurementValid = samples.Count >= 3 && durationSeconds >= 0.5,
+            SampleCount = samples.Count,
+            TotalCpuTimeMs = totalCpu,
+            UserCpuTimeMs = userCpu,
+            KernelCpuTimeMs = kernelCpu,
+            TotalCpuCycles = totalCpuCycles,
+            CpuPercentMachine = CpuStatistics(samples, durationSeconds, totalCpu, Environment.ProcessorCount),
+            CpuPercentPerCore = CpuStatistics(samples, durationSeconds, totalCpu, 1),
+            WorkingSetBytes = workingSetStats,
+            WindowMaxWorkingSetBytes = windowMaxWs,
+            PeakWorkingSetBytes = peakWs,
+            PrivateBytes = MetricStatistics.CalculateTimeWeighted(samples, s => (double)s.PrivateBytes, durationSeconds),
+            PrivateWorkingSetBytes = MetricStatistics.CalculateTimeWeighted(
+                samples,
+                s => s.PrivateWorkingSetBytes.HasValue ? (double?)s.PrivateWorkingSetBytes.Value : null,
+                durationSeconds),
+            PageFaultDelta = pageFaultDelta,
+            ThreadCount = MetricStatistics.CalculateTimeWeighted(samples, s => (double)s.ThreadCount, durationSeconds),
+            HandleCount = MetricStatistics.CalculateTimeWeighted(samples, s => (double)s.HandleCount, durationSeconds),
+            GdiObjectCount = MetricStatistics.CalculateTimeWeighted(samples, s => (double)s.GdiObjectCount, durationSeconds),
+            UserObjectCount = MetricStatistics.CalculateTimeWeighted(samples, s => (double)s.UserObjectCount, durationSeconds),
+            IoReadBytesTotal = ioReadTotal,
+            IoWriteBytesTotal = ioWriteTotal,
+            IoReadOpsTotal = ioReadOps,
+            IoWriteOpsTotal = ioWriteOps,
+            MaxTcpSockets = tcpCounts.Length > 0 ? tcpCounts.Max() : null,
+            MaxUdpSockets = udpCounts.Length > 0 ? udpCounts.Max() : null,
+            MonitorSelfCpuTimeMs = monitorSelfCpuMs,
+            SamplerReadOverheadMeanMs = samples.Average(s => s.CollectionDurationMs)
+        };
+    }
+
+    private static MetricStatistics CpuStatistics(IReadOnlyList<ProcessSample> samples, double seconds, double cpuMs, int cores)
+    {
+        var eligible = samples.Skip(1).Where(s => !s.IsTrailingShortSample).ToArray();
+        if (eligible.Length == 0) eligible = samples.Skip(1).ToArray();
+        var values = eligible.Select(s => cores == 1 ? s.InstantCpuPercentPerCore : s.InstantCpuPercentMachine).ToArray();
+        var result = MetricStatistics.Calculate(values, seconds);
+        result.Mean = seconds > 0 ? cpuMs / (seconds * 1000) * 100 / cores : 0;
+        return result;
     }
 }

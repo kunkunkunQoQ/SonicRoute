@@ -1,129 +1,151 @@
-using System;
-using System.Collections.Generic;
-using System.IO;
+using System.Text;
 using System.Text.Json;
 using SonicRoute.BenchmarkLab.Core;
-using SonicRoute.BenchmarkLab.Scenarios;
 
-namespace SonicRoute.BenchmarkLab.Storage
+namespace SonicRoute.BenchmarkLab.Storage;
+
+public sealed class StoredBaseline
 {
-    public sealed class StoredBaseline
+    public int SchemaVersion { get; set; } = 5;
+    public MeasurementProtocol? Protocol { get; set; }
+    public string Profile { get; set; } = "";
+    public string Tier { get; set; } = "";
+    public int SampleIntervalMs { get; set; }
+    public double? RequestedDurationSeconds { get; set; }
+    public Dictionary<string, List<ProcessMetricSummary>> Rounds { get; set; } = new();
+    public Dictionary<string, LatencyReport> LatencyReports { get; set; } = new();
+    public Dictionary<string, StabilityReport> StabilityReports { get; set; } = new();
+    public Dictionary<string, List<LatencyReport>> LatencyRounds { get; set; } = new();
+    public Dictionary<string, List<StabilityReport>> StabilityRounds { get; set; } = new();
+    public Dictionary<string, string> TargetFiles { get; set; } = new();
+    public string Name { get; set; } = string.Empty;
+    public DateTime SavedUtc { get; set; } = DateTime.UtcNow;
+    public string TargetPath { get; set; } = string.Empty;
+    public string ExeSha256 { get; set; } = string.Empty;
+    public string Version { get; set; } = string.Empty;
+    public SystemEnvironmentInfo Environment { get; set; } = new();
+    public Dictionary<string, ProcessMetricSummary> Scenarios { get; set; } = new();
+    public Dictionary<string, object> Metadata { get; set; } = new();
+}
+
+public static class BaselineStore
+{
+    public static string DefaultStoreDirectory
     {
-        public int SchemaVersion { get; set; }
-        public MeasurementProtocol? Protocol { get; set; }
-        public string Tier { get; set; } = "";
-        public int SampleIntervalMs { get; set; }
-        public double? RequestedDurationSeconds { get; set; }
-        public Dictionary<string, List<ProcessMetricSummary>> Rounds { get; set; } = new();
-        public Dictionary<string, string> TargetFiles { get; set; } = new();
-        public string Name { get; set; } = string.Empty;
-        public DateTime SavedUtc { get; set; } = DateTime.UtcNow;
-        public string TargetPath { get; set; } = string.Empty;
-        public string ExeSha256 { get; set; } = string.Empty;
-        public string Version { get; set; } = string.Empty;
-        public SystemEnvironmentInfo Environment { get; set; } = new();
-        public Dictionary<string, ProcessMetricSummary> Scenarios { get; set; } = new();
-        public Dictionary<string, object> Metadata { get; set; } = new();
+        get
+        {
+            string? overrideDir = Environment.GetEnvironmentVariable("SONICROUTE_BENCHMARK_BASELINES_DIR");
+            return !string.IsNullOrWhiteSpace(overrideDir)
+                ? Path.GetFullPath(overrideDir)
+                : Path.Combine(BenchmarkJson.ResolveDefaultStateRoot(), "baselines");
+        }
     }
 
-    public static class BaselineStore
+    public static void Save(string name, StoredBaseline baseline, string? customDir = null)
     {
-        private static readonly JsonSerializerOptions JsonOptions = new() { WriteIndented = true };
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Baseline name cannot be empty.", nameof(name));
 
-        public static string DefaultStoreDirectory
+        string dir = customDir ?? DefaultStoreDirectory;
+        Directory.CreateDirectory(dir);
+        string safeName = SanitizeName(name);
+        string path = Path.Combine(dir, $"{safeName}.json");
+
+        if (File.Exists(path))
+            throw new ArgumentException("Baseline capture already exists; choose a new immutable name: " + safeName);
+
+        string json = JsonSerializer.Serialize(baseline, BenchmarkJson.DefaultOptions);
+        string tmp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
         {
-            get
+            File.WriteAllText(tmp, json, new UTF8Encoding(false));
+            File.Move(tmp, path, overwrite: false);
+        }
+        catch (IOException ex) when (File.Exists(path))
+        {
+            throw new ArgumentException("Baseline capture already exists; choose a new immutable name: " + safeName, ex);
+        }
+        finally
+        {
+            try { if (File.Exists(tmp)) File.Delete(tmp); } catch { }
+        }
+    }
+
+    public static StoredBaseline? Load(string name, string? customDir = null, bool allowFilePath = true)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return null;
+        string trimmed = name.Trim();
+        if (trimmed.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
+            trimmed.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            return null;
+
+        string dir = customDir ?? DefaultStoreDirectory;
+        string? path = null;
+
+        if (TrySanitizeName(trimmed, out string safeName))
+        {
+            string storeCandidate = Path.Combine(dir, $"{safeName}.json");
+            if (File.Exists(storeCandidate))
+                path = storeCandidate;
+        }
+
+        if (path == null)
+        {
+            if (allowFilePath
+                && trimmed.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                && CapabilityDetector.IsSafeLocalTargetPath(trimmed)
+                && File.Exists(trimmed))
             {
-                string baseDir = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "baselines");
-                return baseDir;
+                path = trimmed;
             }
-        }
-
-        public static void Save(string name, StoredBaseline baseline, string? customDir = null)
-        {
-            string dir = customDir ?? DefaultStoreDirectory;
-            Directory.CreateDirectory(dir);
-            string safeName = Path.GetInvalidFileNameChars().Aggregate(name, (curr, c) => curr.Replace(c, '_'));
-            string path = Path.Combine(dir, $"{safeName}.json");
-
-            if (File.Exists(path)) throw new ArgumentException("Baseline capture already exists; choose a new immutable name: " + safeName);
-
-            string json = JsonSerializer.Serialize(baseline, JsonOptions);
-            // A name identifies an immutable capture; choose a new name to refresh it.
-            using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-            using var writer = new StreamWriter(stream);
-            writer.Write(json);
-        }
-
-        public static StoredBaseline? Load(string name, string? customDir = null)
-        {
-            // If the name is an executable file path, it's not a stored JSON baseline
-            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ||
-                name.EndsWith(".dll", StringComparison.OrdinalIgnoreCase))
+            else
             {
                 return null;
             }
+        }
 
-            string dir = customDir ?? DefaultStoreDirectory;
-            string safeName = Path.GetInvalidFileNameChars().Aggregate(name, (curr, c) => curr.Replace(c, '_'));
-            string path = Path.Combine(dir, $"{safeName}.json");
+        try { return JsonSerializer.Deserialize<StoredBaseline>(File.ReadAllText(path), BenchmarkJson.DefaultOptions); }
+        catch { return null; }
+    }
 
-            if (!File.Exists(path))
-            {
-                // Try direct path if user supplied a json file path
-                if (File.Exists(name) && name.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-                {
-                    path = name;
-                }
-                else
-                {
-                    return null;
-                }
-            }
+    public static IReadOnlyList<StoredBaseline> ListAll(string? customDir = null)
+    {
+        string dir = customDir ?? DefaultStoreDirectory;
+        var list = new List<StoredBaseline>();
+        if (!Directory.Exists(dir)) return list;
 
+        foreach (var file in Directory.GetFiles(dir, "*.json"))
+        {
             try
             {
-                string json = File.ReadAllText(path);
-                return JsonSerializer.Deserialize<StoredBaseline>(json);
+                var item = JsonSerializer.Deserialize<StoredBaseline>(File.ReadAllText(file), BenchmarkJson.DefaultOptions);
+                if (item != null) list.Add(item);
             }
-            catch
-            {
-                return null;
-            }
+            catch { }
         }
+        return list.OrderByDescending(b => b.SavedUtc).ToList();
+    }
 
-        public static IReadOnlyList<StoredBaseline> ListAll(string? customDir = null)
-        {
-            string dir = customDir ?? DefaultStoreDirectory;
-            var list = new List<StoredBaseline>();
-            if (!Directory.Exists(dir)) return list;
+    public static bool Delete(string name, string? customDir = null)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return false;
+        string dir = customDir ?? DefaultStoreDirectory;
+        string safeName = SanitizeName(name);
+        string path = Path.Combine(dir, $"{safeName}.json");
+        if (File.Exists(path)) { File.Delete(path); return true; }
+        return false;
+    }
 
-            foreach (var file in Directory.GetFiles(dir, "*.json"))
-            {
-                try
-                {
-                    string json = File.ReadAllText(file);
-                    var item = JsonSerializer.Deserialize<StoredBaseline>(json);
-                    if (item != null) list.Add(item);
-                }
-                catch { }
-            }
+    private static bool TrySanitizeName(string name, out string safe)
+    {
+        safe = Path.GetInvalidFileNameChars().Aggregate(name.Trim(), (curr, c) => curr.Replace(c, '_'));
+        return !string.IsNullOrWhiteSpace(safe) && safe is not ("." or "..");
+    }
 
-            return list;
-        }
-
-        public static bool Delete(string name, string? customDir = null)
-        {
-            string dir = customDir ?? DefaultStoreDirectory;
-            string safeName = Path.GetInvalidFileNameChars().Aggregate(name, (curr, c) => curr.Replace(c, '_'));
-            string path = Path.Combine(dir, $"{safeName}.json");
-
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-                return true;
-            }
-            return false;
-        }
+    private static string SanitizeName(string name)
+    {
+        if (!TrySanitizeName(name, out string safe))
+            throw new ArgumentException("Invalid baseline name: " + name, nameof(name));
+        return safe;
     }
 }
