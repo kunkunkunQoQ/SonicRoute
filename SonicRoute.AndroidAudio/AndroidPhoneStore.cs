@@ -52,7 +52,7 @@ public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice,
 internal sealed record AndroidSavedConnection(string Name, AndroidDevice Device, string Address);
 
 /// <summary>Independent phone libraries and a persisted selection; no discovery or idle work.</summary>
-public sealed class AndroidPhoneStore
+public sealed partial class AndroidPhoneStore
 {
     private readonly object _gate = new();
     private readonly Func<string>? _defaultName;

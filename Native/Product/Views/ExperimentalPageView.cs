@@ -53,7 +53,8 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         if (targetId != "exp.cfg.import" || paths.Length == 0 || _configBusy) return;
         string? jsonPath = paths.FirstOrDefault(p =>
             !string.IsNullOrWhiteSpace(p) &&
-            p.EndsWith(".json", StringComparison.OrdinalIgnoreCase) &&
+            (p.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ||
+                p.EndsWith("." + ConfigurationTransfer.Extension, StringComparison.OrdinalIgnoreCase)) &&
             File.Exists(p));
         if (jsonPath != null)
         {
@@ -73,7 +74,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         const float pad = 19f, gap = 14f;
         bool histActive = cfg.ExperimentalMode && cfg.ExecutionHistoryEnabled;
         string limitHint = L10n.T("History.LimitHint");
-        string transferHint = L10n.T("Exp.ConfigTransferHint");
+        string transferHint = L10n.T("Exp.PortableConfigHint");
         string clearHint = L10n.T("Exp.ClearConfigHint");
         (float PollRow, float HistoryRow, float LimitH, float Left, float Right, float TransferH, float ClearH, float Total) Measure(float width)
         {
@@ -248,109 +249,90 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         _scroll.Draw(g, t, hit, "exp.scroll", viewport);
     }
 
-    private void ExportConfig()
+    private async void ExportConfig()
     {
-        string? path = NativeDialogs.Save(actions.OwnerWindow.Handle, "JSON (*.json)|*.json|All files|*.*", "json", L10n.T("Exp.ExportConfig"));
+        if (_configBusy) return;
+        string? path = NativeDialogs.Save(actions.OwnerWindow.Handle, ConfigurationTransfer.Filter,
+            ConfigurationTransfer.Extension, L10n.T("Exp.ExportConfig"));
         if (path == null) return;
-        _configBusy = true;
-        actions.Invalidate();
-        string snapshot = ConfigService.CaptureExportSnapshot();
-        _ = Task.Run(() =>
+        actions.CloseInlineEdit(commit: true);
+        SetConfigBusy(true);
+        string result = "Exp.ExportDone";
+        try { await actions.Host.ExportConfigurationAsync(path).ConfigureAwait(false); }
+        catch (Exception error)
         {
-            bool ok = ConfigService.ExportTo(path, snapshot);
-            actions.Host.TryPost(() =>
-            {
-                _configBusy = false;
-                if (_disposed) return;
-                actions.ShowNotice(L10n.T(ok ? "Exp.ExportDone" : "Exp.TransferFail"));
-                actions.Invalidate();
-            });
-        });
+            ExceptionDiagnostics.Record("Config.Transfer.Export", error);
+            result = "Exp.ExportFailed";
+        }
+        actions.Host.PostContinuation(() => FinishConfigOperation(result));
     }
 
     private void ImportConfig()
     {
-        string? path = NativeDialogs.Open(actions.OwnerWindow.Handle, "JSON (*.json)|*.json|All files|*.*", L10n.T("Exp.ImportConfig"));
+        if (_configBusy) return;
+        string? path = NativeDialogs.Open(actions.OwnerWindow.Handle, ConfigurationTransfer.Filter, L10n.T("Exp.ImportConfig"));
         if (path != null) ImportConfigFromPath(path);
     }
 
-    private void ImportConfigFromPath(string path)
+    private async void ImportConfigFromPath(string path)
     {
         if (_configBusy) return;
-        _configBusy = true;
-        actions.Invalidate();
-        _ = Task.Run(() =>
+        actions.CloseInlineEdit(commit: true);
+        SetConfigBusy(true);
+        try
         {
-            byte[]? prepared = null;
-            AppConfig? preview = null;
-            int missingDevices = 0;
-            int missingApps = 0;
-            try
+            var preview = await Task.Run(() =>
             {
-                prepared = ConfigService.PrepareImport(path);
-                if (prepared != null)
-                {
-                    preview = ConfigService.ReadPreparedConfig(prepared);
-                    if (preview != null)
-                    {
-                        var devIds = new HashSet<string>(
-                            ProductAudio.Devices(Flow.Render).Concat(ProductAudio.Devices(Flow.Capture)).Select(d => d.Id),
-                            StringComparer.OrdinalIgnoreCase);
-                        missingDevices = (preview.DeviceNames?.Keys ?? Enumerable.Empty<string>())
-                            .Concat(preview.HiddenOutputDevices ?? [])
-                            .Concat(preview.HiddenInputDevices ?? [])
-                            .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .Count(id => !AudioService.IsSystemDefault(id) && !devIds.Contains(id));
+                var prepared = ConfigurationTransfer.Read(path);
+                var devices = ProductAudio.Devices(Flow.Render).Concat(ProductAudio.Devices(Flow.Capture))
+                    .Select(device => device.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var config = prepared.Settings;
+                var assignments = config.DeviceNames.Keys.Concat(config.HiddenOutputDevices).Concat(config.HiddenInputDevices)
+                    .Concat(prepared.Playback?.Values.SelectMany(selection => selection.Outputs) ?? [])
+                    .Concat(config.CaptureForwardGains?.Values.SelectMany(gains => gains.Keys) ?? [])
+                    .Concat(prepared.Rules?.SelectMany(rule => rule.CloneSteps()).Select(step => step.TargetDeviceId) ?? []);
+                int missing = assignments.Where(id => !string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id))
+                    .Select(AudioPolicyConfig.UnpackDeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count(id => !devices.Contains(id));
+                return (Prepared: prepared, MissingDevices: missing);
+            }).ConfigureAwait(false);
+            actions.Host.PostContinuation(() => ConfirmImport(preview.Prepared, preview.MissingDevices));
+        }
+        catch (Exception error)
+        {
+            ExceptionDiagnostics.Record("Config.Transfer.Read", error);
+            string result = error is ConfigurationFormatException ? "Exp.ImportIncompatible" : "Exp.ImportInvalid";
+            actions.Host.PostContinuation(() => FinishConfigOperation(result));
+        }
+    }
 
-                        var appNames = new HashSet<string>(
-                            actions.Host.Audio.Apps().Select(a => a.ProcessName ?? ""),
-                            StringComparer.OrdinalIgnoreCase);
-                        missingApps = (preview.AppNames?.Keys ?? Enumerable.Empty<string>())
-                            .Concat(preview.AppIcons?.Keys ?? Enumerable.Empty<string>())
-                            .Concat(preview.HiddenPanelApps ?? [])
-                            .Concat(preview.DisabledAutoSwitchApps ?? [])
-                            .Where(n => !string.IsNullOrWhiteSpace(n))
-                            .Distinct(StringComparer.OrdinalIgnoreCase)
-                            .Count(n => !appNames.Contains(n));
-                    }
-                }
-            }
-            catch { }
+    private async void ConfirmImport(ConfigurationTransfer.Prepared prepared, int missingDevices)
+    {
+        if (_disposed) return;
+        string title = L10n.T("Exp.ImportConfig");
+        string message = string.Format(L10n.T("Exp.ImportConfirm"), prepared.Rules?.Count ?? 0, missingDevices);
+        if (prepared.HasUnsupportedSection) message += "\n\n" + L10n.T("Exp.ImportEdition");
+        if (!NativeDialogs.ConfirmImport(actions.OwnerWindow.Handle, title, message))
+        {
+            SetConfigBusy(false);
+            return;
+        }
 
-            actions.Host.TryPost(() =>
-            {
-                _configBusy = false;
-                if (_disposed) return;
-                if (prepared == null || preview == null)
-                {
-                    actions.ShowNotice(L10n.T("Exp.TransferFail"));
-                    actions.Invalidate();
-                    return;
-                }
+        bool allowScripts = prepared.ScriptRules > 0 && NativeDialogs.Confirm(actions.OwnerWindow.Handle, title,
+            string.Format(L10n.T("Exp.ImportScripts"), prepared.ScriptRules));
+        string? error = await actions.Host.RestoreConfigurationAsync(prepared, allowScripts).ConfigureAwait(false);
+        if (error != null) actions.Host.PostContinuation(() => FinishConfigOperation(error));
+    }
 
-                string msg = string.Format(L10n.T("Exp.ImportPreview"),
-                    preview.Hotkeys?.Count ?? 0,
-                    preview.DeviceNames?.Count ?? 0,
-                    preview.AppNames?.Count ?? 0,
-                    missingDevices,
-                    missingApps);
-                if (!NativeDialogs.ConfirmImport(actions.OwnerWindow.Handle, L10n.T("Exp.ImportConfig"), msg))
-                {
-                    actions.Invalidate();
-                    return;
-                }
+    private void SetConfigBusy(bool value)
+    {
+        _configBusy = value;
+        if (!_disposed) actions.Invalidate();
+    }
 
-                ConfigService.FlushPendingSaves();
-                if (!ConfigService.ApplyImport(prepared))
-                {
-                    actions.ShowNotice(L10n.T("Exp.TransferFail"));
-                    actions.Invalidate();
-                    return;
-                }
-                actions.ShowNotice(L10n.T("Exp.ImportDone"));
-                actions.Host.RestartPreview();
-            });
-        });
+    private void FinishConfigOperation(string result)
+    {
+        SetConfigBusy(false);
+        if (!_disposed) actions.ShowNotice(L10n.T(result));
     }
 
     private void ResetConfig()

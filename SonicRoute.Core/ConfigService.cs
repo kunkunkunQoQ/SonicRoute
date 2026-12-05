@@ -768,6 +768,17 @@ namespace SonicRoute.Core
             return JsonSerializer.Serialize(Load().Snapshot(), WriteContract);
         }
 
+        public static AppConfig ReadTransferConfig(JsonElement document)
+        {
+            var config = document.Deserialize<AppConfig>(ReadContract) ?? throw new JsonException("Expected settings.");
+            config.NormalizeCollections();
+            config.AdditionalFields?.Remove("AutoRules");
+            return config;
+        }
+
+        public static byte[] SerializeTransferConfig(AppConfig config) =>
+            System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(config, WriteContract));
+
         /// <summary>后台导出稳定配置及图片；不把快照替换成运行中的配置对象。</summary>
         public static bool ExportTo(string destPath, string? snapshot = null)
         {

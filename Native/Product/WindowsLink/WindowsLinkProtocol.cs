@@ -32,6 +32,7 @@ internal sealed record WindowsLinkPairing(string Name, string Code, TaskCompleti
 
 [JsonSerializable(typeof(WindowsLinkHello))]
 [JsonSerializable(typeof(WindowsLinkSettings))]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(WindowsLinkApp[]))]
 internal sealed partial class WindowsLinkJson : JsonSerializerContext;
 
@@ -156,11 +157,12 @@ internal static class WindowsLinkProtocol
         catch (ArgumentException) { return null; }
     }
 
-    internal static WindowsLinkSettings Load(string path)
+    internal static WindowsLinkSettings Load(string path, bool requireValid = false)
     {
+        bool exists = File.Exists(path);
         try
         {
-            if (File.Exists(path) && new FileInfo(path).Length <= 2 * 1024 * 1024)
+            if (exists && new FileInfo(path).Length <= 2 * 1024 * 1024)
             {
                 var saved = JsonSerializer.Deserialize(File.ReadAllBytes(path), WindowsLinkJson.Default.WindowsLinkSettings);
                 if (saved is { Trusted.Length: <= MaxPeers } && saved.Trusted.All(IsTrust) &&
@@ -168,8 +170,9 @@ internal static class WindowsLinkProtocol
                     return saved with { Name = Name(saved.Name) };
             }
         }
-        catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException)
+        catch (Exception error) when (!requireValid && (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException))
         { ExceptionDiagnostics.Record("WindowsLink.Settings", error); }
+        if (requireValid && exists) throw new InvalidDataException("Existing Windows Link settings could not be loaded.");
         string machine = Label(Environment.MachineName);
         return new(false, machine.Length == 0 ? "Windows" : machine, []);
 

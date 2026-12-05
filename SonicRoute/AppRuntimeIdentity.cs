@@ -16,19 +16,20 @@ namespace SonicRoute
         internal string ActivateMessageName { get; }
         internal string CommandEdition { get; }
 
-        internal AppRuntimeIdentity(bool packaged, bool legacy)
+        internal AppRuntimeIdentity(bool packaged, bool legacy, string? edition = null)
         {
             if (packaged && legacy) throw new System.ArgumentException("Legacy is not a packaged edition.");
+            edition ??= BuildIdentity.Edition;
             IsPackaged = packaged;
             string? instanceId = System.Environment.GetEnvironmentVariable("SONICROUTE_INSTANCE_ID");
             string instanceSuffix = string.IsNullOrWhiteSpace(instanceId) ? "" : "_" + instanceId.Trim();
-            bool storeLite = packaged && BuildIdentity.Edition == "Lite";
-            string suffix = instanceSuffix + (storeLite ? "_StoreLite" : packaged ? "_Store" : legacy ? "_Legacy" : BuildIdentity.Edition == "Full" ? "_Full" : "");
+            bool storeLite = packaged && edition == "Lite";
+            string suffix = instanceSuffix + (storeLite ? "_StoreLite" : packaged ? "_Store" : legacy ? "_Legacy" : edition == "Full" ? "_Full" : "");
             MutexName = @"Local\SonicRoute" + suffix + "_9NQZGRTPM1NT";
             ActivateSinkTitle = "SonicRoute" + suffix + "_ActivateSink";
             ActivateMessageName = "SonicRoute" + suffix + "_ActivateMain";
             CommandEdition = (string.IsNullOrWhiteSpace(instanceId) ? "" : instanceId.Trim() + "_")
-                + (storeLite ? "StoreLite" : packaged ? "Store" : legacy ? "Legacy" : BuildIdentity.Edition);
+                + (storeLite ? "StoreLite" : packaged ? "Store" : legacy ? "Legacy" : edition);
         }
     }
 }

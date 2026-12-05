@@ -60,7 +60,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
     public bool PostContinuation(Action work) => _window.PostContinuation(work);
     public IDisposable ScheduleOnce(TimeSpan delay, Action work) => _window.ScheduleOnce(delay, work);
 
-    internal int Run(string[] args, string? selector)
+    internal int Run(string[] args, string? selector, string? importMessage = null)
     {
         if (selector == null)
         {
@@ -92,6 +92,8 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
                 case StartupView.Main: _feedback.Publish(FeedbackKind.OpenMain); break;
                 case StartupView.QuickPanel: _feedback.Publish(FeedbackKind.TogglePanel); break;
             }
+            if (importMessage != null)
+                _window.TryPost(() => EnsureMainShell().ShowNotice(L10n.T(importMessage)));
         }
         _instance.Listen(ExecuteRuleAsync, ExecuteControlAsync);
         if (!_window.TryPost(() =>
