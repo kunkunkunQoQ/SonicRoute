@@ -156,7 +156,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         AttachPhone();
         AttachCrossDeviceDrag();
         RefreshData();
-        UpdateSeekAnimationTimer();
+        UpdateSeekTimer();
     }
 
     internal void RepositionForOwner(LayeredWindow owner, bool deferPresentation = false)
@@ -237,7 +237,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             RestartMediaWatch(online);
 
         RebuildDropZones(WidthDip, HeightDip);
-        UpdateSeekAnimationTimer();
+        UpdateSeekTimer();
         if (IsVisible) Invalidate();
     }
 
@@ -336,7 +336,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         if (_airPlaySelected) _airPlay.Attach();
         if (!_airPlaySelected && _activeDevice != null && _mediaCts == null)
             RestartMediaWatch(_activeDevice);
-        UpdateSeekAnimationTimer();
+        UpdateSeekTimer();
     }
 
     protected override void OnPanelClosing()
@@ -389,7 +389,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         base.OnClosed();
     }
 
-    protected override void OnTickAnimation()
+    protected override void OnUpdateTimer()
     {
         if (!IsVisible || _airPlaySelected || _seeking || _mediaState is not { Playing: true, DurationMs: > 0, Speed: > 0 })
         {
@@ -407,7 +407,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         {
             changed = true;
             _seeking = false;
-            UpdateSeekAnimationTimer();
+            UpdateSeekTimer();
         }
         if (_scroll.Dragging)
         {
@@ -530,7 +530,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                     {
                         if (!ReferenceEquals(_mediaCts, cts)) return;
                         _mediaState = state;
-                        UpdateSeekAnimationTimer();
+                        UpdateSeekTimer();
                         if (IsVisible && !_airPlaySelected) Invalidate();
                     });
                 }, token).ConfigureAwait(false);
@@ -544,7 +544,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
                     if (!ReferenceEquals(_mediaCts, cts)) return;
                     _mediaState = null;
                     _connectionQuality = null;
-                    UpdateSeekAnimationTimer();
+                    UpdateSeekTimer();
                     if (IsVisible) Invalidate();
                 });
             }
@@ -579,14 +579,14 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         _artH = 0;
     }
 
-    private void UpdateSeekAnimationTimer()
+    private void UpdateSeekTimer()
     {
         bool shouldRun = IsVisible && !_airPlaySelected && !_seeking
             && _mediaState is { Playing: true, DurationMs: > 0, Speed: > 0 };
         if (shouldRun && !_seekTimerRunning)
         {
             _seekTimerRunning = true;
-            StartAnimationTimer(1000);
+            StartUpdateTimer(1000);
         }
         else if (!shouldRun && _seekTimerRunning)
         {
@@ -598,7 +598,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
     {
         if (!_seekTimerRunning) return;
         _seekTimerRunning = false;
-        StopAnimationTimer();
+        StopUpdateTimer();
     }
 
     protected override string GetWindowTitle() => L10n.T("Phone.AudioWindowTitle");
@@ -1292,7 +1292,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
             {
                 _seeking = false;
                 _seekKey = 0;
-                UpdateSeekAnimationTimer();
+                UpdateSeekTimer();
                 Invalidate();
                 return true;
             }
@@ -1317,7 +1317,7 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         if (_seekKey == 0) return;
         _seekKey = 0;
         _seeking = false;
-        UpdateSeekAnimationTimer();
+        UpdateSeekTimer();
         if (IsVisible) Invalidate();
     }
 
@@ -1337,14 +1337,14 @@ internal sealed class PhoneAudioWindowView : LayeredWindow
         var state = _mediaState;
         var client = _mediaClient;
         var cts = _mediaCts;
-        UpdateSeekAnimationTimer();
+        UpdateSeekTimer();
         if (state?.CanSeek != true || client == null || cts == null || cts.IsCancellationRequested
             || state.Package != _seekPackage || state.Title != _seekTitle) return;
         await RunCompanionCommand(() => client.SeekAsync(state.Package, target, cts.Token), () =>
         {
             if (!ReferenceEquals(_mediaCts, cts) || !ReferenceEquals(_mediaState, state)) return;
             _mediaState = state with { PositionMs = target, ReceivedTimestamp = Stopwatch.GetTimestamp() };
-            UpdateSeekAnimationTimer();
+            UpdateSeekTimer();
         }).ConfigureAwait(false);
     }
 

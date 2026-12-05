@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace SonicRoute.Native.Ui;
 
 internal readonly record struct UiSwitchSegment(string Id, string LabelKey, UiIcon Icon, string? ShortLabelKey = null);
@@ -6,10 +8,19 @@ internal static class UiSegmentedSwitch
 {
     internal const float Padding = 2f;
 
+    internal static void SlideSelection(ref UiTransition transition, int previous, int selected, int milliseconds = 180)
+    {
+        if (previous == selected) return;
+        long now = Stopwatch.GetTimestamp();
+        if (!transition.Running) transition.Set(previous);
+        transition.RetargetSoft(selected, now, LayeredWindow.ClientAreaAnimationsEnabled() ? milliseconds : 0);
+    }
+
     internal static void Draw(
         D2dTarget g, UiThemePalette theme, UiHitMap hit, UiRect track,
         ReadOnlySpan<UiSwitchSegment> segments, ReadOnlySpan<float> widthFractions,
-        int selected, float indicatorPosition, bool vertical = false, bool showLabels = true, bool tooltips = false)
+        int selected, float indicatorPosition, bool vertical = false, bool showLabels = true, bool tooltips = false,
+        bool registerTargets = true)
     {
         g.FillRoundedRect(track, 7f, theme.SurfaceAlt);
         g.DrawRoundedRect(track, 7f, theme.Border, 1f);
@@ -28,6 +39,7 @@ internal static class UiSegmentedSwitch
                 g.FillRoundedRect(cells[i], 5f, theme.NavHover);
         }
 
+        indicatorPosition = Math.Clamp(indicatorPosition, 0f, cells.Length - 1);
         int left = (int)MathF.Floor(indicatorPosition);
         var first = cells[left];
         var next = cells[Math.Min(left + 1, cells.Length - 1)];
@@ -42,9 +54,13 @@ internal static class UiSegmentedSwitch
             var cell = cells[i];
             var segment = segments[i];
             string label = L10n.T(segment.LabelKey);
-            hit.Add(segment.Id, cell, UiCursorKind.Hand, tooltips ? label : null);
-            hit.Describe(segment.Id, label, UiAccessibleRole.PageTab, i == selected);
-            var color = i == selected ? theme.Accent : theme.TextPrimary;
+            if (registerTargets)
+            {
+                hit.Add(segment.Id, cell, UiCursorKind.Hand, tooltips ? label : null);
+                hit.Describe(segment.Id, label, UiAccessibleRole.PageTab, i == selected);
+            }
+            float selection = Math.Clamp(1f - MathF.Abs(indicatorPosition - i), 0f, 1f);
+            var color = UiColor.Blend(theme.TextPrimary, theme.Accent, selection);
             float iconX = showLabels ? cell.X + 4f : cell.CenterX - 6.5f;
             g.DrawIcon(segment.Icon, new UiRect(iconX, cell.CenterY - 6.5f, 13f, 13f), color, 1.6f);
             if (showLabels)

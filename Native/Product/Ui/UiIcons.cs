@@ -38,7 +38,9 @@ internal enum UiIcon
     Phone,
 #if SONICROUTE_PHONE
     Devices,
+    Android,
     AirPlay,
+    Windows,
     Download,
     Folder,
 #endif
@@ -118,7 +120,9 @@ internal static class UiIcons
         UiIcon.Phone => "M7,1 L17,1 Q19,1 19,3 L19,21 Q19,23 17,23 L7,23 Q5,23 5,21 L5,3 Q5,1 7,1 Z M10,3 L14,3 M10,21 L14,21",
 #if SONICROUTE_PHONE
         UiIcon.Devices => "M11,15 H4 Q2,15 2,13 V6 Q2,4 4,4 H17 Q19,4 19,6 M8,15 V20 M5,20 H11 M16,9 H20 Q22,9 22,11 V19 Q22,21 20,21 H16 Q14,21 14,19 V11 Q14,9 16,9 Z",
+        UiIcon.Android => "M2,18 A10,10 0 0 1 22,18 Z M7,9 L4.5,5 M17,9 L19.5,5 M7.5,14 H8.2 M15.8,14 H16.5",
         UiIcon.AirPlay => "M6,18 H4 Q2,18 2,16 V5 Q2,3 4,3 H20 Q22,3 22,5 V16 Q22,18 20,18 H18 M5,22 L12,13 L19,22 Z",
+        UiIcon.Windows => "M3,3 H10 V10 H3 Z M14,3 H21 V10 H14 Z M3,14 H10 V21 H3 Z M14,14 H21 V21 H14 Z",
 #endif
 #if SONICROUTE_PHONE
         UiIcon.Folder => "M2,6 Q2,4 4,4 H9 L12,7 H20 Q22,7 22,9 V18 Q22,20 20,20 H4 Q2,20 2,18 Z",

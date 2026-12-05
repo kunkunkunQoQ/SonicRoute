@@ -23,6 +23,7 @@ namespace SonicRoute.Native.Product.Views;
 internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
 {
     private readonly UiScrollState _scroll = new();
+    private readonly ReleaseNotesView _releaseNotes = new();
     private readonly AliasEditor _aliasEditor = new(actions);
     private readonly Dictionary<string, Action> _clicks = new(StringComparer.Ordinal);
 
@@ -77,6 +78,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
     public void OnDeactivated()
     {
         OnCaptureLost();
+        OnFocusLost();
         if (_subscribedUpdates)
         {
             actions.Host.Updates.Changed -= OnUpdatesChanged;
@@ -88,7 +90,10 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
     public void OnCaptureLost()
     {
         _scroll.EndDrag();
+        _releaseNotes.EndDrag();
     }
+
+    public void OnFocusLost() => _releaseNotes.ClearSelection();
 
     public void OnFilesDropped(string[] paths, string? targetId)
     {
@@ -148,7 +153,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         float padR = _scroll.MaxOffset > 0.5f ? UiMetrics.ScrollBarWidth : 0f;
         float x = viewport.X;
         float w = MathF.Max(240f, viewport.Width - padR);
-        float y = viewport.Y - _scroll.Offset;
+        float renderedOffset = _scroll.Offset;
+        float y = viewport.Y - renderedOffset;
         float startY = y;
 
         void RegisterClick(string id, UiRect r, Action onClick, UiCursorKind cursor = UiCursorKind.Hand)
@@ -189,9 +195,10 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         {
             _scrollToUpdates = false;
             _scroll.Offset = updatesOffset;
-            actions.Invalidate();
         }
         _scroll.Clamp();
+        if (_scroll.Offset != renderedOffset || padR != (_scroll.MaxOffset > .5f ? UiMetrics.ScrollBarWidth : 0f))
+            actions.Invalidate();
         _scroll.Draw(g, t, hit, "st.scroll", viewport);
     }
 
@@ -839,7 +846,6 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
 
         bool showProgress = updates.State is UpdateState.Downloading or UpdateState.Verifying;
         string notes = string.IsNullOrWhiteSpace(_updateNotes) ? (updates.Release?.Notes ?? "") : _updateNotes;
-        bool showNotes = !string.IsNullOrWhiteSpace(notes);
         bool showDownload = !store && updates.Release?.Package != null && !updates.Busy && updates.State != UpdateState.Ready;
         bool showInstall = !store && updates.State == UpdateState.Ready;
         bool showCancel = showProgress;
@@ -850,10 +856,15 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         float innerW = w - pad * 2f;
         float verH = newestLine != null ? 42f : 23f;
         float autoH = store ? 0f : UiPrimitives.MeasureSettingsSwitchHeight(L10n.T("Upd.Automatic"), L10n.T("Upd.AutomaticHint"), innerW);
-        int statusLines = 1 + (outcomeLine != null ? 1 : 0) + (dlLine != null ? 1 : 0) + (errLine != null ? 1 : 0);
-        float statusH = statusLines * 18f + 16f;
+        string combinedStatus = statusLine;
+        if (dlLine != null) combinedStatus += "  " + dlLine;
+        if (outcomeLine != null) combinedStatus += "\n" + outcomeLine;
+        if (errLine != null) combinedStatus += "\n" + errLine;
+        var statusSize = D2dSharedContext.Instance.MeasureText(combinedStatus, UiMetrics.FontFamily, 12f, 400, innerW, 2048f, true);
+        float statusH = MathF.Max(18f * statusSize.LineCount, MathF.Ceiling(statusSize.Height)) + 16f;
         float progH = showProgress ? 16f : 0f;
-        float notesH = showNotes ? Math.Clamp(D2dSharedContext.Instance.MeasureText(notes, UiMetrics.FontFamily, 12f, 400, Math.Max(1f, innerW - 22f), 180f, true).Height + 8f, 28f, 180f) + 13f : 0f;
+        float notesHeight = _releaseNotes.Measure(notes, innerW, viewport.Height);
+        float notesH = notesHeight > 0f ? notesHeight + 13f : 0f;
         float actionsH = showActionRow ? 42f : 0f;
 
         float cardH = pad + 40f + verH + autoH + statusH + progH + notesH + actionsH + pad;
@@ -898,10 +909,6 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
 
         // Status text
         cy += 6f;
-        string combinedStatus = statusLine;
-        if (dlLine != null) combinedStatus += "  " + dlLine;
-        if (outcomeLine != null) combinedStatus += "\n" + outcomeLine;
-        if (errLine != null) combinedStatus += "\n" + errLine;
         g.DrawText(combinedStatus, new UiRect(x + pad, cy, innerW, statusH - 6f),
             updates.State == UpdateState.Failed ? t.Fail : t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
         cy += statusH;
@@ -918,14 +925,10 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
             cy += 16f;
         }
 
-        if (showNotes)
+        if (notesHeight > 0f)
         {
-            var notesRect = new UiRect(x + pad, cy + 5f, innerW, notesH - 13f);
-            const string id = "st.about.notes";
-            UiPrimitives.DrawTextBox(g, t, hit, id, notesRect, notes, focused: actions.ActiveInlineEditTag == id,
-                fontSize: 12f, readOnlyMultiline: true);
-            register(id, notesRect, () => actions.StartInlineEdit(id, notesRect, notes, null, (_, _) => { },
-                selectAll: false, readOnlyMultiline: true), UiCursorKind.IBeam);
+            var notesRect = new UiRect(x + pad, cy + 5f, innerW, notesHeight);
+            _releaseNotes.Draw(g, t, hit, notesRect, OpenUrl, (id, click) => _clicks[id] = click);
             cy += notesH;
         }
 
@@ -1041,22 +1044,23 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
 
     public bool OnPointerMove(float x, float y, bool leftDown)
     {
-        if (leftDown && _scroll.DragMove(y)) return true;
-        return false;
+        return leftDown && (_releaseNotes.OnPointerMove(x, y) || _scroll.DragMove(y));
     }
 
     public bool OnPointerDown(UiPointerEventArgs e, string? targetId)
     {
         if (e.Button != UiMouseButton.Left) return false;
+        bool notesHandled = _releaseNotes.OnPointerDown(e, targetId);
         if (targetId == "st.scroll" && _scroll.BeginDrag(e.Y))
             return true;
 
-        return false;
+        return notesHandled;
     }
 
     public bool OnPointerUp(UiPointerEventArgs e, string? clickId)
     {
         if (e.Button != UiMouseButton.Left) return false;
+        if (_releaseNotes.OnPointerUp()) return true;
         if (_scroll.Dragging)
         {
             _scroll.EndDrag();
@@ -1071,17 +1075,19 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
     public bool OnMouseWheel(float x, float y, float delta, bool horizontal)
     {
         if (horizontal || !_contentRect.Contains(x, y)) return false;
-        _scroll.OnWheel(delta);
+        if (!_releaseNotes.OnWheel(x, y, delta)) _scroll.OnWheel(delta);
         return true;
     }
 
-    public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt) => false;
+    public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt) =>
+        _releaseNotes.HandleCopyKey(vk, ctrl, alt, actions.OwnerWindow.Handle, actions.ShowNotice);
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
         _aliasEditor.Dispose();
+        _releaseNotes.Dispose();
         if (_subscribedUpdates)
         {
             actions.Host.Updates.Changed -= OnUpdatesChanged;

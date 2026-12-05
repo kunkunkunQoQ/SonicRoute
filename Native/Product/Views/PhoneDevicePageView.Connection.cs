@@ -28,10 +28,7 @@ internal sealed partial class PhoneDevicePageView
 
     private float RenderConnectionView(D2dTarget g, UiThemePalette t, float x, float y, float w)
     {
-        float androidWidth = PhoneTextWidth("Android", 13f) + 42f;
-        UiPrimitives.DrawRadioButton(g, t, _hit, "phone.connchoice.android", new UiRect(x, y, androidWidth, 32f), !_airPlayConnectionChoice, "Android", 13f);
-        UiPrimitives.DrawRadioButton(g, t, _hit, "phone.connchoice.airplay", new UiRect(x + androidWidth + 4f, y,
-            PhoneTextWidth("AirPlay", 13f) + 42f, 32f), _airPlayConnectionChoice, "AirPlay", 13f);
+        RenderPlatformTabs(g, t, new UiRect(x, y, w, 32f));
         y += 38f;
 
         if (_airPlayConnectionChoice)

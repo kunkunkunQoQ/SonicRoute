@@ -51,7 +51,6 @@ internal sealed unsafe class InlineEditHost : IDisposable
     private uint _fontDpi;
     private float _fontSizeDip;
     private bool _mono;
-    private bool _readOnlyMultiline;
     private bool _suppressChange;
     private bool _closingPending;
     private bool _composing;
@@ -64,7 +63,6 @@ internal sealed unsafe class InlineEditHost : IDisposable
     private bool _disposed;
 
     public string? ActiveTag { get; private set; }
-    internal bool ReadOnlyMultiline => _readOnlyMultiline;
     public bool IsOpen => _hostHwnd != 0 && _editHwnd != 0;
 
     public event Action<string, string>? TextChanged;
@@ -81,7 +79,6 @@ internal sealed unsafe class InlineEditHost : IDisposable
         bool mono = false,
         bool password = false,
         bool selectAll = false,
-        bool readOnlyMultiline = false,
         int maxLength = 0,
         bool acceptFileDrop = false,
         bool centered = false,
@@ -100,7 +97,6 @@ internal sealed unsafe class InlineEditHost : IDisposable
         ActiveTag = tag;
         _ownerHwnd = ownerHwnd;
         _mono = mono;
-        _readOnlyMultiline = readOnlyMultiline;
         FieldBounds = default;
         _fontSizeDip = fontSizeDip;
         _fontDpi = dpi;
@@ -122,12 +118,12 @@ internal sealed unsafe class InlineEditHost : IDisposable
             throw new Win32Exception(Marshal.GetLastWin32Error());
         Hosts[_hostHwnd] = this;
 
-        uint editStyle = WsChild | WsVisible | (centered ? 1u /* ES_CENTER */ : EsLeft) | (readOnlyMultiline ? 0x00200844u /* WS_VSCROLL | ES_READONLY | ES_AUTOVSCROLL | ES_MULTILINE */ : EsAutoHScroll) | (password ? EsPassword : 0u);
+        uint editStyle = WsChild | WsVisible | (centered ? 1u /* ES_CENTER */ : EsLeft) | EsAutoHScroll | (password ? EsPassword : 0u);
         int editH = Math.Max(16, (int)MathF.Round(fontSizeDip * 1.45f * (dpi / 96f)));
         int editY = 0;
         _suppressChange = true;
         _editHwnd = CreateWindowExW(
-            dropStyle, "EDIT", readOnlyMultiline ? initialText?.ReplaceLineEndings("\r\n") ?? "" : initialText ?? "", editStyle,
+            dropStyle, "EDIT", initialText ?? "", editStyle,
             0, editY, Math.Max(1, widthPx - (int)MathF.Round(22 * dpi / 96f)), editH,
             _hostHwnd, 1001, GetModuleHandleW(null), 0);
         _suppressChange = false;
@@ -176,7 +172,7 @@ internal sealed unsafe class InlineEditHost : IDisposable
     {
         if (!IsOpen || _closingPending) return;
         var text = _textBounds;
-        float lineHeight = _readOnlyMultiline ? text.Height : MathF.Min(text.Height, _fontSizeDip * 1.45f);
+        float lineHeight = MathF.Min(text.Height, _fontSizeDip * 1.45f);
         var line = new UiRect(text.X, text.CenterY - lineHeight / 2, text.Width, lineHeight);
         var view = UiHitMap.Intersect(line, _visibleBounds);
         if (!_layoutSeen || view.IsEmpty)
@@ -362,7 +358,6 @@ internal sealed unsafe class InlineEditHost : IDisposable
                 }
                 break;
 
-            case 0x0138 /* WM_CTLCOLORSTATIC for read-only EDIT */:
             case WmCtlColorEdit:
                 SetTextColor((nint)wParam, host._fgColorRef);
                 SetBkColor((nint)wParam, host._bgColorRef);
@@ -423,11 +418,11 @@ internal sealed unsafe class InlineEditHost : IDisposable
                 bool reverse = GetKeyState(0x10) < 0;
                 nint owner = host._ownerHwnd;
                 host.Close(commit: vk != 27, viaEnter: vk == 13);
-                LayeredWindow.ReturnFromEditor(owner, vk == 9, reverse);
+                LayeredWindow.ReturnPopupFocus(owner, vk == 9, reverse);
                 return 0;
             }
         }
-        else if (msg == WmMouseWheel && !host._readOnlyMultiline)
+        else if (msg == WmMouseWheel)
         {
             LayeredWindow.ScrollFromEditor(host._ownerHwnd, wParam, lParam);
             return 0;

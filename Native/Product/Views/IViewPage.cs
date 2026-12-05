@@ -42,6 +42,7 @@ internal interface IViewHostActions
         Action<ComboChoice> onSelected) => ShowCombo(anchorDip, choices, selectedKey, onSelected, fitChoices: false);
     void ShowCombo(UiRect anchorDip, IReadOnlyList<ComboChoice> choices, string selectedKey,
         Action<ComboChoice> onSelected, bool fitChoices);
+    void ShowNumericCombo(UiRect anchorDip, string label, UiNumericRange range, int value, Func<int, int> onCommit);
     void StartInlineEdit(
         string tag,
         UiRect rectDip,
@@ -51,7 +52,6 @@ internal interface IViewHostActions
         bool mono = false,
         bool password = false,
         bool selectAll = false,
-        bool readOnlyMultiline = false,
         int maxLength = 0,
         bool acceptFileDrop = false,
         bool centered = false);
@@ -81,7 +81,7 @@ internal interface IViewPage : IDisposable
     void ClosePopups() { }
     void OnThemeChanged(UiThemePalette theme) { }
     bool NeedsAnimationTick => false;
-    void TickAnimation() { }
+    bool TickAnimation(long now, float elapsedSeconds) => false;
 }
 
 internal interface IViewDockPage
@@ -89,6 +89,15 @@ internal interface IViewDockPage
     UiDockRail Dock { get; }
     bool NeedsContentAnimationTick => false;
     void RenderDock(D2dTarget g, UiThemePalette theme, UiHitMap hit, float navEdge);
+}
+
+internal interface IViewAnimationPatch
+{
+    bool NeedsAnimationPatch { get; }
+    void FinishAnimationPatches();
+    // Return -1 when an animated control is partially clipped and needs a full paint.
+    int AdvanceAnimationPatches(long now, Span<UiRect> patches);
+    void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch);
 }
 
 // ConfigService owns the existing atomic file and last committed snapshot.

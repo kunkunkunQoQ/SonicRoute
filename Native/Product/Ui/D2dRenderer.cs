@@ -169,15 +169,9 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap);
         bool cache = text.Length <= 160;
         if (cache && _measurements.TryGetValue(key, out var measured)) return measured;
-        EnsureInit();
         nint fmt = GetTextFormat(fontFamily, fontSize, fontWeight, UiTextAlign.Leading, UiVertAlign.Top, wrap, false);
-        nint layout = 0;
-        fixed (char* pText = text)
-        {
-            int hr = ((delegate* unmanaged[Stdcall]<nint, char*, uint, nint, float, float, nint*, int>)Slot(_write, 18))
-                (_write, pText, (uint)text.Length, fmt, MathF.Max(1f, maxWidth), MathF.Max(1f, maxHeight), &layout);
-            if (hr != 0 || layout == 0) return new UiTextSize(0f, fontSize * 1.3f, 1);
-        }
+        nint layout = CreateTextLayout(text, fmt, maxWidth, maxHeight);
+        if (layout == 0) return new UiTextSize(0f, fontSize * 1.3f, 1);
         try
         {
             DWriteTextMetrics metrics = default;
@@ -197,6 +191,17 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         finally
         {
             Release(ref layout);
+        }
+    }
+
+    internal nint CreateTextLayout(string text, nint format, float width, float height)
+    {
+        nint layout = 0;
+        fixed (char* pText = text)
+        {
+            int hr = ((delegate* unmanaged[Stdcall]<nint, char*, uint, nint, float, float, nint*, int>)Slot(_write, 18))
+                (_write, pText, (uint)text.Length, format, MathF.Max(1f, width), MathF.Max(1f, height), &layout);
+            return hr < 0 ? 0 : layout;
         }
     }
 
@@ -504,11 +509,18 @@ internal sealed unsafe class D2dTarget : IDisposable
     private readonly D2dSharedContext _shared;
     private nint _target;
     private nint _brush;
+    private nint _textEffectBrush;
     private nint _layer;
+    private nint _roundMask;
+    private (UiRect Bounds, float Radius) _roundMaskShape;
     private readonly Dictionary<object, BitmapEntry> _bitmaps = new();
     private readonly Queue<object> _bitmapOrder = new();
     private readonly Stack<D2dMatrix3x2> _transformStack = new();
     private D2dMatrix3x2 _currentTransform = D2dMatrix3x2.Identity;
+    private D2dTarget? _snapshotTarget;
+    private nint _snapshotBitmap;
+    private D2dSizeU _snapshotSize;
+    private D2dSizeF _snapshotDipSize;
 
     public D2dTarget(D2dSharedContext shared) => _shared = shared;
 
@@ -521,6 +533,11 @@ internal sealed unsafe class D2dTarget : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, float, float, void>)D2dSharedContext.Slot(_target, 51))(_target, fDpi, fDpi);
         var rc = new D2dWinRect(leftPx, topPx, leftPx + widthPx, topPx + heightPx);
         D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, nint, D2dWinRect*, int>)D2dSharedContext.Slot(_target, 57))(_target, hdc, &rc), "BindDC");
+        BeginTransparentDraw();
+    }
+
+    private void BeginTransparentDraw()
+    {
         ((delegate* unmanaged[Stdcall]<nint, uint, void>)D2dSharedContext.Slot(_target, 32))(_target, 0 /*PER_PRIMITIVE*/);
         ((delegate* unmanaged[Stdcall]<nint, uint, void>)D2dSharedContext.Slot(_target, 34))(_target, 2 /*GRAYSCALE AA for layered surfaces*/);
         _currentTransform = D2dMatrix3x2.Identity;
@@ -556,9 +573,15 @@ internal sealed unsafe class D2dTarget : IDisposable
             Usage = 0,
             MinLevel = 0,
         };
-        nint target = 0, brush = 0, layer = 0;
+        nint target = 0;
         D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, D2dRenderTargetProps*, nint*, int>)D2dSharedContext.Slot(factory, 16))(factory, &props, &target), "CreateDCRenderTarget");
         _target = target;
+        CreateBrushAndLayer();
+    }
+
+    private void CreateBrushAndLayer()
+    {
+        nint brush = 0, layer = 0;
         var color = new D2dColorF(UiColor.White);
         D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, D2dColorF*, nint, nint*, int>)D2dSharedContext.Slot(_target, 8))(_target, &color, 0, &brush), "CreateSolidColorBrush");
         _brush = brush;
@@ -722,12 +745,38 @@ internal sealed unsafe class D2dTarget : IDisposable
         if (string.IsNullOrEmpty(text) || color.A == 0 || rect.IsEmpty) return;
         nint fmt = _shared.GetTextFormat(fontFamily, fontSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
         var box = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
-        uint options = wrap ? 0u : 2u /*D2D1_DRAW_TEXT_OPTIONS_CLIP*/;
+        const uint options = 2u; // D2D1_DRAW_TEXT_OPTIONS_CLIP also bounds wrapped text.
         fixed (char* pText = text)
         {
             ((delegate* unmanaged[Stdcall]<nint, char*, uint, nint, D2dRectF*, nint, uint, uint, void>)D2dSharedContext.Slot(_target, 27))
                 (_target, pText, (uint)text.Length, fmt, &box, SetBrushColor(color), options, 0);
         }
+    }
+
+    internal void DrawTextLayout(UiTextLayout layout, float x, float y, UiColor color,
+        ReadOnlySpan<UiTextRange> accentRanges, UiColor accent)
+    {
+        if (!accentRanges.IsEmpty)
+        {
+            var ink = new D2dColorF(accent);
+            if (_textEffectBrush == 0)
+            {
+                nint brush = 0;
+                D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, D2dColorF*, nint, nint*, int>)D2dSharedContext.Slot(_target, 8))
+                    (_target, &ink, 0, &brush), "Create text effect brush");
+                _textEffectBrush = brush;
+            }
+            else
+                ((delegate* unmanaged[Stdcall]<nint, D2dColorF*, void>)D2dSharedContext.Slot(_textEffectBrush, 8))(_textEffectBrush, &ink);
+
+            foreach (var range in accentRanges) layout.SetDrawingEffect(range, _textEffectBrush);
+        }
+
+        ((delegate* unmanaged[Stdcall]<nint, D2dPoint, nint, nint, uint, void>)D2dSharedContext.Slot(_target, 28))
+            (_target, new D2dPoint(x, y), layout.Handle, SetBrushColor(color), 0);
+
+        // Layouts survive theme changes and render target recreation.
+        foreach (var range in accentRanges) layout.SetDrawingEffect(range, 0);
     }
 
     public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false)
@@ -778,12 +827,84 @@ internal sealed unsafe class D2dTarget : IDisposable
     }
 
     internal void DrawBitmap(nint bitmap, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, bool nearestNeighbor = false)
+        => DrawBitmap(bitmap, new D2dSizeF(widthPx, heightPx), dstRect, opacity, nearestNeighbor);
+
+    private void DrawBitmap(nint bitmap, D2dSizeF size, UiRect dstRect, float opacity, bool nearestNeighbor)
     {
         var dst = new D2dRectF(dstRect.X, dstRect.Y, dstRect.Right, dstRect.Bottom);
-        var src = new D2dRectF(0f, 0f, widthPx, heightPx);
+        var src = new D2dRectF(0f, 0f, size.W, size.H);
         ((delegate* unmanaged[Stdcall]<nint, nint, D2dRectF*, float, uint, D2dRectF*, void>)D2dSharedContext.Slot(_target, 26))
             (_target, bitmap, &dst, opacity, nearestNeighbor ? 0u : 1u, &src);
     }
+
+    internal D2dTarget? BeginSnapshot(UiRect bounds, float dpiScale)
+    {
+        var size = new D2dSizeU((uint)MathF.Round(bounds.Width * dpiScale), (uint)MathF.Round(bounds.Height * dpiScale));
+        if (size.W == 0 || size.H == 0) return null;
+        if (_snapshotBitmap == 0 || size.W != _snapshotSize.W || size.H != _snapshotSize.H ||
+            bounds.Width != _snapshotDipSize.W || bounds.Height != _snapshotDipSize.H)
+        {
+            ReleaseSnapshot();
+            var desired = new D2dSizeF(bounds.Width, bounds.Height);
+            var format = new D2dPixelFormat { Format = 87, AlphaMode = 1 };
+            nint target = 0, bitmap = 0;
+            int hr = ((delegate* unmanaged[Stdcall]<nint, D2dSizeF*, D2dSizeU*, D2dPixelFormat*, uint, nint*, int>)
+                D2dSharedContext.Slot(_target, 12))(_target, &desired, &size, &format, 0, &target);
+            if (hr < 0) return null;
+            _snapshotTarget = new D2dTarget(_shared) { _target = target };
+            hr = ((delegate* unmanaged[Stdcall]<nint, nint*, int>)D2dSharedContext.Slot(target, 57))(target, &bitmap);
+            if (hr < 0)
+            {
+                ReleaseSnapshot();
+                return null;
+            }
+            _snapshotBitmap = bitmap;
+            _snapshotSize = size;
+            _snapshotDipSize = desired;
+            _snapshotTarget.CreateBrushAndLayer();
+        }
+
+        var snapshot = _snapshotTarget!;
+        snapshot.BeginTransparentDraw();
+        snapshot.PushTransform(D2dMatrix3x2.ScaleTranslate(1f, -bounds.X, -bounds.Y));
+        return snapshot;
+    }
+
+    internal bool EndSnapshot()
+    {
+        var snapshot = _snapshotTarget!;
+        snapshot.PopTransform();
+        if (snapshot.EndDraw()) return true;
+        ReleaseSnapshot();
+        return false;
+    }
+
+    internal bool DrawSnapshot(UiRect bounds, float opacity)
+    {
+        if (_snapshotBitmap == 0) return false;
+        DrawBitmap(_snapshotBitmap, _snapshotDipSize, bounds, opacity, nearestNeighbor: false);
+        return true;
+    }
+
+    internal void ReleaseSnapshot()
+    {
+        D2dSharedContext.Release(ref _snapshotBitmap);
+        _snapshotTarget?.Dispose();
+        _snapshotTarget = null;
+    }
+
+    internal void PushOpacityLayer(UiRect bounds, float opacity)
+    {
+        var layer = new D2dLayerParams
+        {
+            ContentBounds = new D2dRectF(bounds.X, bounds.Y, bounds.Right, bounds.Bottom),
+            MaskTransform = D2dMatrix3x2.Identity,
+            Opacity = opacity,
+        };
+        ((delegate* unmanaged[Stdcall]<nint, D2dLayerParams*, nint, void>)D2dSharedContext.Slot(_target, 40))(_target, &layer, 0);
+    }
+
+    internal void PopOpacityLayer() => ((delegate* unmanaged[Stdcall]<nint, void>)D2dSharedContext.Slot(_target, 41))(_target);
 
     public void PushClip(UiRect rect)
     {
@@ -798,16 +919,22 @@ internal sealed unsafe class D2dTarget : IDisposable
 
     public nint PushRoundedLayer(UiRect rect, float radius)
     {
-        float r = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
-        var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), r, r);
-        nint geom = 0;
-        ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint*, int>)D2dSharedContext.Slot(_shared.D2dFactory, 6))(_shared.D2dFactory, &rr, &geom);
-        if (geom == 0) return 0;
+        if (_roundMask == 0 || _roundMaskShape != (rect, radius))
+        {
+            D2dSharedContext.Release(ref _roundMask);
+            float r = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
+            var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), r, r);
+            nint geometry = 0;
+            ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint*, int>)D2dSharedContext.Slot(_shared.D2dFactory, 6))(_shared.D2dFactory, &rr, &geometry);
+            if (geometry == 0) return 0;
+            _roundMask = geometry;
+            _roundMaskShape = (rect, radius);
+        }
 
         var lp = new D2dLayerParams
         {
             ContentBounds = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom),
-            GeometricMask = geom,
+            GeometricMask = _roundMask,
             MaskAntialiasMode = 0,
             MaskTransform = D2dMatrix3x2.Identity,
             Opacity = 1f,
@@ -815,14 +942,13 @@ internal sealed unsafe class D2dTarget : IDisposable
             LayerOptions = 0,
         };
         ((delegate* unmanaged[Stdcall]<nint, D2dLayerParams*, nint, void>)D2dSharedContext.Slot(_target, 40))(_target, &lp, _layer);
-        return geom;
+        return _roundMask;
     }
 
     public void PopRoundedLayer(nint geom)
     {
         if (geom == 0) return;
         ((delegate* unmanaged[Stdcall]<nint, void>)D2dSharedContext.Slot(_target, 41))(_target);
-        D2dSharedContext.Release(ref geom);
     }
 
     public void PushTransform(D2dMatrix3x2 m)
@@ -858,10 +984,13 @@ internal sealed unsafe class D2dTarget : IDisposable
 
     private void ReleaseTargetObjects()
     {
+        ReleaseSnapshot();
         foreach (var e in _bitmaps.Values) { nint tmp = e.Bitmap; D2dSharedContext.Release(ref tmp); }
         _bitmaps.Clear();
         _bitmapOrder.Clear();
+        D2dSharedContext.Release(ref _roundMask);
         D2dSharedContext.Release(ref _layer);
+        D2dSharedContext.Release(ref _textEffectBrush);
         D2dSharedContext.Release(ref _brush);
         D2dSharedContext.Release(ref _target);
     }

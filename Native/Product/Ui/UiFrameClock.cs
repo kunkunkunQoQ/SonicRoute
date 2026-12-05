@@ -1,36 +1,48 @@
+using System.ComponentModel;
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+using Win = SonicRoute.Native.Product.ShellNative;
 
 namespace SonicRoute.Native.Ui;
 
-// The existing UI message pump waits on one timer while any window needs a frame.
-internal sealed unsafe class UiFrameClock
+// One one-shot timer per STA. Post to an HWND so that native move/size loops
+// dispatch frames too. The wait callback never touches window or animation state.
+internal sealed unsafe class UiFrameClock(nint host) : IDisposable
 {
-    [ThreadStatic] private static UiFrameClock? _current;
-    internal static UiFrameClock? Current => _current;
-    private readonly List<LayeredWindow> _windows = new(3);
+    internal const uint FrameMessage = 0x8004;
+    private readonly List<LayeredWindow> _windows = [];
     private nint _timer;
+    private nint _wait;
     private long _armedDeadline;
+    private bool _advancing;
 
-    internal bool HasFrames => _windows.Count != 0;
-
-    internal static void Request(LayeredWindow window)
+    internal void Request(LayeredWindow window)
     {
-        var clock = _current ??= new UiFrameClock();
-        clock._windows.Add(window);
+        _windows.Add(window);
+        UpdateDeadline();
     }
 
-    internal static void Cancel(LayeredWindow window)
+    internal void Cancel(LayeredWindow window)
     {
-        if (_current is not { } clock || !clock._windows.Remove(window) || clock.HasFrames) return;
-        if (clock._timer != 0) CancelWaitableTimer(clock._timer);
-        clock._armedDeadline = 0;
+        if (_windows.Remove(window)) UpdateDeadline();
     }
 
     internal void Advance()
     {
+        if (_advancing) return;
+        _armedDeadline = 0;
+        _advancing = true;
         long now = Stopwatch.GetTimestamp();
-        while (DueWindow(now) is { } window) window.AdvanceFrame(now);
+        try
+        {
+            while (DueWindow(now) is { } window) window.AdvanceFrame(Stopwatch.GetTimestamp());
+        }
+        finally
+        {
+            _advancing = false;
+            UpdateDeadline();
+        }
     }
 
     private LayeredWindow? DueWindow(long now)
@@ -40,56 +52,78 @@ internal sealed unsafe class UiFrameClock
         return null;
     }
 
-    internal void WaitForInput()
+    internal void UpdateDeadline()
     {
+        if (_advancing) return;
+        if (_windows.Count == 0)
+        {
+            if (_armedDeadline != 0)
+            {
+                SetThreadpoolWait(_wait, 0, 0);
+                CancelWaitableTimer(_timer);
+                _armedDeadline = 0;
+            }
+            return;
+        }
+
         long deadline = long.MaxValue;
         foreach (var window in _windows) deadline = Math.Min(deadline, window.NextFrame);
-        long remaining = deadline - Stopwatch.GetTimestamp();
-        if (remaining <= 0) return;
+        if (deadline == _armedDeadline) return;
 
         if (_timer == 0)
         {
             const uint access = 0x00100002; // SYNCHRONIZE | TIMER_MODIFY_STATE
             _timer = CreateWaitableTimerExW(0, null, 2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, access);
             if (_timer == 0) _timer = CreateWaitableTimerExW(0, null, 0, access);
+            if (_timer == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
+        }
+        if (_wait == 0)
+        {
+            _wait = CreateThreadpoolWait(&Wake, host, 0);
+            if (_wait == 0) throw new Win32Exception(Marshal.GetLastPInvokeError());
         }
 
-        nint timer = _timer;
-        if (timer != 0 && deadline != _armedDeadline)
-        {
-            long due = -Math.Max(1, (long)(remaining * (10_000_000d / Stopwatch.Frequency)));
-            if (SetWaitableTimer(timer, in due, 0, 0, 0, false)) _armedDeadline = deadline;
-            else timer = 0;
-        }
-
-        const uint input = 0x04FF; // QS_ALLINPUT
-        const uint available = 4; // MWMO_INPUTAVAILABLE
-        if (timer != 0)
-        {
-            uint wake = MsgWaitForMultipleObjectsEx(1, &timer, uint.MaxValue, input, available);
-            if (wake == 0) _armedDeadline = 0;
-            if (wake != uint.MaxValue) return;
-        }
-        // Keep the message pump responsive if a waitable timer is unavailable.
-        uint timeout = (uint)Math.Ceiling(remaining * (1000d / Stopwatch.Frequency));
-        MsgWaitForMultipleObjectsEx(0, null, timeout, input, available);
+        long remaining = deadline - Stopwatch.GetTimestamp();
+        long due = -Math.Max(1, (long)(remaining * (10_000_000d / Stopwatch.Frequency)));
+        if (!SetWaitableTimer(_timer, in due, 0, 0, 0, false))
+            throw new Win32Exception(Marshal.GetLastPInvokeError());
+        SetThreadpoolWait(_wait, _timer, 0);
+        _armedDeadline = deadline;
     }
 
-    internal static void ReleaseTimer()
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvStdcall)])]
+    private static void Wake(nint instance, nint host, nint wait, uint result) =>
+        Win.PostMessageW(host, FrameMessage, 0, 0);
+
+    public void Dispose()
     {
-        if (_current is not { } clock || clock._timer == 0) return;
-        CloseHandle(clock._timer);
-        clock._timer = 0;
-        clock._armedDeadline = 0;
+        if (_wait != 0)
+        {
+            SetThreadpoolWait(_wait, 0, 0);
+            WaitForThreadpoolWaitCallbacks(_wait, true);
+            CloseThreadpoolWait(_wait);
+            _wait = 0;
+        }
+        if (_timer != 0)
+        {
+            CloseHandle(_timer);
+            _timer = 0;
+        }
+        _windows.Clear();
+        _armedDeadline = 0;
     }
 
     internal static long GetFrameInterval(nint monitor)
     {
         var info = new MonitorInfo { Size = (uint)sizeof(MonitorInfo) };
         var mode = new DisplayMode { Size = (ushort)sizeof(DisplayMode) };
-        uint hz = GetMonitorInfoW(monitor, &info) && EnumDisplaySettingsW(info.DeviceName, -1, &mode)
-            && mode.Frequency > 1 ? mode.Frequency : 60;
-        return Stopwatch.Frequency / Math.Clamp(hz, 24u, 480u);
+        bool found = GetMonitorInfoW(monitor, &info) && EnumDisplaySettingsW(info.DeviceName, -1, &mode)
+            && mode.Frequency > 1;
+        if (!found)
+            found = EnumDisplaySettingsW(null, -1, &mode) && mode.Frequency > 1;
+        // Windows can report its default (0/1) for virtual or unavailable displays.
+        uint hz = found ? mode.Frequency : 60;
+        return Math.Max(1, (long)Math.Round(Stopwatch.Frequency / (double)hz));
     }
 
     [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
@@ -110,10 +144,14 @@ internal sealed unsafe class UiFrameClock
 
     [DllImport("user32.dll")] private static extern bool GetMonitorInfoW(nint monitor, MonitorInfo* info);
     [DllImport("user32.dll")] private static extern bool EnumDisplaySettingsW(char* device, int mode, DisplayMode* settings);
-    [DllImport("user32.dll")] private static extern uint MsgWaitForMultipleObjectsEx(uint count, nint* handles, uint timeout, uint mask, uint flags);
-    [DllImport("kernel32.dll")] private static extern nint CreateWaitableTimerExW(nint attributes, string? name, uint flags, uint access);
-    [DllImport("kernel32.dll")] private static extern bool SetWaitableTimer(nint timer, in long due, int period, nint completion, nint context, bool resume);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern nint CreateWaitableTimerExW(nint attributes, string? name, uint flags, uint access);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern bool SetWaitableTimer(nint timer, in long due, int period, nint completion, nint context, bool resume);
     [DllImport("kernel32.dll")] private static extern bool CancelWaitableTimer(nint timer);
+    [DllImport("kernel32.dll", SetLastError = true)] private static extern nint CreateThreadpoolWait(
+        delegate* unmanaged[Stdcall]<nint, nint, nint, uint, void> callback, nint context, nint environment);
+    [DllImport("kernel32.dll")] private static extern void SetThreadpoolWait(nint wait, nint handle, nint timeout);
+    [DllImport("kernel32.dll")] private static extern void WaitForThreadpoolWaitCallbacks(nint wait, bool cancelPending);
+    [DllImport("kernel32.dll")] private static extern void CloseThreadpoolWait(nint wait);
     [DllImport("kernel32.dll")] private static extern bool CloseHandle(nint handle);
 }
 
@@ -122,6 +160,7 @@ internal struct UiTransition
     private long _start, _duration;
     private float _from, _to;
     private bool _accelerate;
+    private bool _soft;
 
     internal float Value { get; private set; }
     internal bool Running => _duration != 0;
@@ -144,6 +183,14 @@ internal struct UiTransition
         _start = now;
         _duration = milliseconds * Stopwatch.Frequency / 1000;
         _accelerate = accelerate;
+        _soft = false;
+    }
+
+    internal void RetargetSoft(float value, long now, int milliseconds)
+    {
+        if (milliseconds > 0 && Running && _to == value) return;
+        Retarget(value, now, milliseconds);
+        _soft = true;
     }
 
     internal bool Advance(long now)
@@ -156,8 +203,9 @@ internal struct UiTransition
         }
         float t = Math.Clamp((now - _start) / (float)_duration, 0f, 1f);
         float rest = 1f - t;
-        float eased = _accelerate ? t * t : 1f - rest * rest * rest;
+        float eased = _soft ? 1f - rest * rest * rest * rest : _accelerate ? t * t : 1f - rest * rest * rest;
+        float previous = Value;
         Value = _from + (_to - _from) * eased;
-        return true;
+        return !_soft || Value != previous;
     }
 }

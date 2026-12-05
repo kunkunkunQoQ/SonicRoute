@@ -14,7 +14,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     private const uint WmSysCommand = 0x0112;
     private const nuint ScMoveCaption = 0xF012;
-    private const float SidebarDurationMs = 180f;
 
     private readonly ApplicationHost _host;
     private readonly AppConfig _config;
@@ -22,6 +21,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     private readonly Dictionary<MainNavTab, IViewPage> _pages = new();
     private readonly UiHitMap _hit = new();
     private readonly InlineEditHost _inlineEdit = new();
+    private long _pageAnimationAt;
 
     protected override UiHitMap InputMap => _hit;
 
@@ -45,13 +45,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     private UiRect _pageViewport;
     private nint _appIconHandle;
 
-    // Sidebar collapse animation (196 <-> 64 DIP, 180ms CubicOut)
-    private float _sidebarWidth;
-    private float _sidebarStartWidth;
-    private float _sidebarTargetWidth;
-    private long _sidebarAnimStartTicks;
-    private bool _sidebarAnimating;
-
     // Title drag tracking (click toggles sidebar, >=4px drag initiates SC_MOVE)
     private bool _titleTextPressed;
     private bool _titleBarPressed;
@@ -62,6 +55,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     private ReadOnlyWindow? _historyViewer, _licenseViewer;
     private PopupMenuWindow? _activeMenu;
     private ComboPopupWindow? _activeCombo;
+    private NumericSliderPopupWindow? _activeNumericCombo;
     private Action<string>? _inlineTextChanged;
     private Action<string, bool>? _inlineCommitted;
     private UiRect _inlineRectDip;
@@ -81,9 +75,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _config = config;
         _pageFactory = pageFactory;
         _theme = UiThemePalette.Resolve(config);
-        _sidebarWidth = _sidebarTargetWidth = config.MainSidebarCollapsed
-            ? UiMetrics.NavCollapsedWidth
-            : UiMetrics.NavExpandedWidth;
+        ResetNavigationMotion();
 
         Resizable = true;
         ShowInTaskbar = true;
@@ -101,6 +93,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     public bool HasOpenModal =>
         _activeMenu is { IsVisible: true } ||
         _activeCombo is { IsVisible: true } ||
+        _activeNumericCombo is { IsVisible: true } ||
         _activePage is { HasOpenModal: true } ||
         _inlineEdit.IsOpen || _licenseViewer is { IsOpen: true };
     public string? ActiveInlineEditTag => _inlineEdit.ActiveTag;
@@ -177,7 +170,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _licenseViewer?.UpdateTheme();
         _activePage?.OnThemeChanged(theme);
         if (_inlineEdit.IsOpen)
-            _inlineEdit.SetTheme(_inlineEdit.ReadOnlyMultiline ? _theme.SurfaceAlt : _theme.SurfaceBg, _theme.TextPrimary);
+            _inlineEdit.SetTheme(_theme.SurfaceBg, _theme.TextPrimary);
         if (IsVisible) Invalidate();
     }
 
@@ -253,6 +246,14 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }, _host.TryPost, fitChoices);
     }
 
+    public void ShowNumericCombo(UiRect anchorDip, string label, UiNumericRange range, int value, Func<int, int> onCommit)
+    {
+        ClosePopups();
+        if (Handle == 0) return;
+        _activeNumericCombo = NumericSliderPopupWindow.ShowFor(
+            _theme, this, anchorDip, label, range, value, onCommit, _hit.ShowFocus);
+    }
+
     public void StartInlineEdit(
         string tag,
         UiRect rectDip,
@@ -262,7 +263,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         bool mono = false,
         bool password = false,
         bool selectAll = false,
-        bool readOnlyMultiline = false,
         int maxLength = 0,
         bool acceptFileDrop = false,
         bool centered = false)
@@ -283,12 +283,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             initialText,
             rectDip,
             _inlineFontSize,
-            readOnlyMultiline ? _theme.SurfaceAlt : _theme.SurfaceBg,
+            _theme.SurfaceBg,
             _theme.TextPrimary,
             mono,
             password,
             selectAll,
-            readOnlyMultiline,
             maxLength,
             acceptFileDrop,
             centered,
@@ -325,7 +324,10 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_pressedPage != null) OnCaptureLost();
         _pageViewport = default;
         _activePage?.OnDeactivated();
+        var previous = _currentTab;
         _currentTab = tab;
+        if (_activePage != null) BeginNavigationMotion(previous, tab);
+        else ResetNavigationMotion();
         ActivateCurrentPage();
         Invalidate();
     }
@@ -348,9 +350,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         CloseInlineEdit(commit: true);
         ClosePopups();
         _activePage?.OnDeactivated();
-        _sidebarAnimating = false;
-        _sidebarWidth = _sidebarTargetWidth;
-        _modeAnimating = false;
+        ResetNavigationMotion();
+        _modeSlide.Set(SelectedMode);
+        _pageAnimationAt = 0;
         ReleaseRenderResources();
     }
 
@@ -367,18 +369,17 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             CloseInlineEdit(commit: true);
             ClosePopups();
             _activePage?.OnDeactivated();
-            StopAnimationTimer();
-            _modeAnimating = false;
-            _sidebarAnimating = false;
-            _sidebarWidth = _sidebarTargetWidth;
+            _pageAnimationAt = 0;
+            _modeSlide.Set(SelectedMode);
+            ResetNavigationMotion();
+            ReleaseRenderSnapshot();
         }
         else
         {
             InvalidateTheme();
             _activePage?.OnActivated();
             _activePage?.RefreshData();
-            if (_activePage is { NeedsAnimationTick: true })
-                StartAnimationTimer(16);
+            SyncPageAnimation();
             Invalidate();
         }
     }
@@ -394,11 +395,13 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         _titleTextPressed = false;
         _titleBarPressed = false;
+        bool navPress = IsNavigationItem(_hit.ActiveId);
         _hit.ActiveId = null;
+        if (navPress) UpdateNavigationPointer();
         var page = _pressedPage;
         _pressedPage = null;
         page?.OnCaptureLost();
-        SyncPageAnimationTimer();
+        SyncPageAnimation();
         Invalidate();
     }
 
@@ -416,43 +419,72 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }
     }
 
-    protected override void OnTickAnimation()
+    protected override bool HasAnimatedPanelContent =>
+        _modeSlide.Running || _sidebarMotion.Running || PageMotionRunning || _navigationAnimating || _navigationDirty ||
+        _activePage?.NeedsAnimationTick == true ||
+        _activePage is IViewAnimationPatch { NeedsAnimationPatch: true };
+
+    protected override bool AdvancePanelContent(long now)
     {
-        bool fullFrame = _modeAnimating || _sidebarAnimating;
-        bool anyAnim = TickThemeSwitch();
-        if (_sidebarAnimating)
+        bool themeFrame = _modeSlide.Advance(now);
+        bool fullFrame = _sidebarMotion.Advance(now);
+        if (fullFrame)
         {
-            float elapsedMs = (float)(Stopwatch.GetTimestamp() - _sidebarAnimStartTicks) * 1000f / Stopwatch.Frequency;
-            float p = Math.Clamp(elapsedMs / SidebarDurationMs, 0f, 1f);
-            float eased = 1f - MathF.Pow(1f - p, 3f);
-            _sidebarWidth = _sidebarStartWidth + (_sidebarTargetWidth - _sidebarStartWidth) * eased;
-            if (p >= 1f)
-            {
-                _sidebarWidth = _sidebarTargetWidth;
-                _sidebarAnimating = false;
-            }
-            else
-            {
-                anyAnim = true;
-            }
+            float width = _sidebarMotion.Running ? MathF.Round(_sidebarMotion.Value * DpiScale) / DpiScale : _sidebarMotion.Value;
+            fullFrame = width != _sidebarWidth || !_sidebarMotion.Running;
+            _sidebarWidth = width;
         }
+        bool navFrame = AdvanceNavigationItems(now);
+        bool pageFrame = _pageOpacity.Advance(now) | _pageOffset.Advance(now);
+        bool dockFrame = false;
 
         if (_activePage is { NeedsAnimationTick: true } page)
         {
             bool overlayOnly = page is IViewDockPage { NeedsContentAnimationTick: false };
-            page.TickAnimation();
-            anyAnim |= page.NeedsAnimationTick;
-            if (!fullFrame) fullFrame = !overlayOnly || !RefreshRenderOverlay();
+            float elapsedSeconds = _pageAnimationAt == 0 ? 0f
+                : (float)Stopwatch.GetElapsedTime(_pageAnimationAt, now).TotalSeconds;
+            _pageAnimationAt = now;
+            if (page.TickAnimation(now, elapsedSeconds))
+            {
+                fullFrame |= !overlayOnly;
+                dockFrame = overlayOnly;
+            }
         }
+        if (_activePage?.NeedsAnimationTick != true) _pageAnimationAt = 0;
 
-        if (!anyAnim) StopAnimationTimer();
-        if (fullFrame) Invalidate();
+        Span<UiRect> patches = stackalloc UiRect[5];
+        int count = _activePage is IViewAnimationPatch { NeedsAnimationPatch: true } patchPage
+            ? patchPage.AdvanceAnimationPatches(now, patches) : 0;
+        if (fullFrame || count < 0) return true;
+        if (pageFrame)
+        {
+            // End on the live layout so text and borders use native pixel alignment.
+            if (!PageMotionRunning || count != 0 || _pageViewport.IsEmpty || !_hasPageSnapshot || !RenderOverlayBounds.IsEmpty)
+                return true;
+            patches[count++] = _pageViewport;
+        }
+        if (navFrame)
+        {
+            if (_navigationPatch.IsEmpty) return true;
+            patches[count++] = _navigationPatch;
+        }
+        if (themeFrame)
+        {
+            if (_themeSwitchBounds.IsEmpty) return true;
+            patches[count++] = ThemeSwitchPatch;
+        }
+        if (count != 0 && _noticeText != null) return true;
+        return (count != 0 || dockFrame) && !RefreshRenderOverlay(dockFrame, patches[..count]);
     }
 
-    private void SyncPageAnimationTimer()
+    private void SyncPageAnimation()
     {
-        if (_activePage is { NeedsAnimationTick: true }) StartAnimationTimer(16);
-        else if (!_sidebarAnimating && !_modeAnimating) StopAnimationTimer();
+        if (_activePage?.NeedsAnimationTick == true)
+        {
+            if (_pageAnimationAt == 0) _pageAnimationAt = Stopwatch.GetTimestamp();
+            RequestAnimationFrame();
+        }
+        else _pageAnimationAt = 0;
     }
 
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
@@ -492,17 +524,12 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_activePage != null)
         {
             g.PushClip(_pageViewport);
-            _hit.PushClip(_pageViewport);
-            _activePage.Render(g, _theme, _hit, contentRect);
-            _hit.PopClip();
+            RenderMovingPage(g, contentRect, dockPage);
             g.PopClip();
+            if (_activePage is IViewAnimationPatch { NeedsAnimationPatch: true }) RequestAnimationFrame();
         }
 
-        if (dockPage != null)
-        {
-            dockPage.RenderDock(g, _theme, _hit, navClip.Right);
-            DrawNavigation(g, navClip);
-        }
+        if (dockPage != null) DrawNavigation(g, navClip);
 
         if (!string.IsNullOrEmpty(_noticeText))
             RenderNoticeToast(g, widthDip, heightDip, _noticeText);
@@ -517,7 +544,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (bounds.Width <= 0.5f) return;
         g.PushClip(bounds);
         _hit.PushClip(bounds);
-        RenderNavRail(g, bounds);
+        _navigationBounds = bounds;
+        _navigationPatch = new UiRect(bounds.X + 3f, bounds.Y + 12f, MathF.Max(0f, bounds.Width - 6f),
+            20f + ItemOffset((MainNavTab)(NavigationCount - 1)) + UiMetrics.NavItemHeight);
+        DrawNavigationItems(g, registerTargets: true);
+        DrawThemeSwitch(g, bounds);
         _hit.PopClip();
         g.PopClip();
         float edge = bounds.Right - 0.5f;
@@ -605,62 +636,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         g.DrawIcon(icon, iconBox, fg, 1.5f);
     }
 
-    private void RenderNavRail(D2dTarget g, UiRect navRect)
-    {
-        float expanded = (navRect.Width - UiMetrics.NavCollapsedWidth) / (UiMetrics.NavExpandedWidth - UiMetrics.NavCollapsedWidth);
-        float sidePadding = 12f + 2f * expanded;
-        float x = navRect.X + sidePadding;
-        float y = navRect.Y + 22f;
-        float itemW = navRect.Width - 2f * sidePadding;
-
-        DrawNavItem(g, MainNavTab.Apps, L10n.T("Nav.Apps"), UiIcon.Apps, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-        y += UiMetrics.NavItemHeight + 4f;
-#if SONICROUTE_PHONE
-        DrawNavItem(g, MainNavTab.Devices, L10n.T("Phone.Title"), UiIcon.Devices, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-        y += UiMetrics.NavItemHeight + 4f;
-#endif
-        DrawNavItem(g, MainNavTab.Hotkeys, L10n.T("Nav.Hotkeys"), UiIcon.Keyboard, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-        y += UiMetrics.NavItemHeight + 4f;
-        DrawNavItem(g, MainNavTab.Theme, L10n.T("Nav.Theme"), UiIcon.Theme, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-        y += UiMetrics.NavItemHeight + 4f;
-        DrawNavItem(g, MainNavTab.Settings, L10n.T("Nav.Settings"), UiIcon.Settings, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-        y += UiMetrics.NavItemHeight + 4f;
-        DrawNavItem(g, MainNavTab.Automation, L10n.T("Nav.Automation"), UiIcon.Automation, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-
-        if (_config.ExperimentalUnlocked && _config.ExperimentalMode)
-        {
-            y += UiMetrics.NavItemHeight + 8f;
-            DrawNavItem(g, MainNavTab.Experimental, L10n.T("Nav.Experimental"), UiIcon.Experiment, new UiRect(x, y, itemW, UiMetrics.NavItemHeight));
-        }
-
-        DrawThemeSwitch(g, navRect);
-    }
-
-    private void DrawNavItem(D2dTarget g, MainNavTab tab, string label, UiIcon icon, UiRect rect)
-    {
-        string id = "nav." + tab;
-        _hit.Add(id, rect, UiCursorKind.Hand, _config.MainSidebarCollapsed || _sidebarAnimating ? label : null);
-        bool selected = _currentTab == tab;
-        _hit.Describe(id, label, UiAccessibleRole.PageTab, selected);
-        bool hot = _hit.IsHover(id);
-
-        if (selected) g.FillRoundedRect(rect, UiMetrics.NavItemRadius, _theme.NavSelected);
-        else if (hot) g.FillRoundedRect(rect, UiMetrics.NavItemRadius, _theme.NavHover);
-
-        float expanded = Math.Clamp((rect.Width - UiMetrics.NavItemHeight) / (UiMetrics.NavExpandedWidth - 28f - UiMetrics.NavItemHeight), 0f, 1f);
-        float iconInset = (UiMetrics.NavItemHeight - 19f) * .5f;
-        var iconRect = new UiRect(rect.X + iconInset + (14f - iconInset) * expanded, rect.CenterY - 9.5f, 19f, 19f);
-        g.DrawIcon(icon, iconRect, selected ? _theme.Accent : _theme.TextSecondary, 1.8f);
-
-        float textWidth = rect.Width - 52f;
-        if (textWidth > 8f)
-        {
-            var textRect = new UiRect(rect.X + 44f, rect.Y, textWidth, rect.Height);
-            g.DrawText(label, textRect, _theme.TextPrimary.WithAlphaFraction(expanded), UiMetrics.NavFontSize,
-                selected ? 600 : 400, UiTextAlign.Leading, UiVertAlign.Center);
-        }
-    }
-
     private void RenderNoticeToast(D2dTarget g, float widthDip, float heightDip, string text)
     {
         float maxW = MathF.Min(460f, widthDip - 64f);
@@ -699,6 +674,12 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         string? previousHover = _hit.Hovered?.Id;
         bool hoverChanged = _hit.UpdateHover(xDip, yDip);
+        string? hovered = _hit.Hovered?.Id;
+        if (hoverChanged && (IsNavigationItem(previousHover) || IsNavigationItem(hovered)))
+        {
+            UpdateNavigationPointer();
+            hoverChanged = !IsPlainNavigationHover(previousHover) || !IsPlainNavigationHover(hovered);
+        }
         if (_hit.Hovered is { } hit) SetCursorKind(hit.Cursor);
         else SetCursorKind(UiCursorKind.Arrow);
 
@@ -708,27 +689,41 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             if (!leftDown) pageChanged |= dock.UpdateHover(HasOpenModal ? null : _hit.Hovered?.Id);
             if (hoverChanged && IsPlainDockHover(previousHover) && IsPlainDockHover(_hit.Hovered?.Id))
                 hoverChanged = false;
-            SyncPageAnimationTimer();
+            SyncPageAnimation();
         }
-        else if (_pressedPage != null) SyncPageAnimationTimer();
+        else if (_pressedPage != null) SyncPageAnimation();
         if (hoverChanged || pageChanged) Invalidate();
     }
 
     private bool IsPlainDockHover(string? id) =>
         id is null or "canvas.bg" || ActiveDock?.OwnsItem(id) == true;
 
+    private bool IsPlainNavigationHover(string? id) => IsNavigationItem(id) || IsPlainDockHover(id);
+
     protected override void OnPointerLeave()
     {
-        bool redraw = !IsPlainDockHover(_hit.Hovered?.Id);
+        string? previous = _hit.Hovered?.Id;
+        bool redraw = !IsPlainNavigationHover(previous);
         _hit.ClearHover();
+        if (IsNavigationItem(previous)) UpdateNavigationPointer();
         SetCursorKind(UiCursorKind.Arrow);
         if (ActiveDock is { } dock)
         {
             redraw |= dock.UpdateHover(null);
-            SyncPageAnimationTimer();
+            SyncPageAnimation();
         }
-        else redraw = true;
         if (redraw) Invalidate();
+    }
+
+    protected override bool ConsumeMouseActivationClick(int mouseMessage)
+    {
+        if (mouseMessage is not (0x0201 or 0x0203) || _activeNumericCombo is not { IsVisible: true } popup ||
+            !GetCursorPos(out var cursor)) return false;
+        var (x, y) = ScreenToDip(cursor.X, cursor.Y);
+        if (!popup.Anchor.Contains(x, y)) return false;
+        // Consume the opening field's click so activation cannot reopen the dropdown on release.
+        popup.CloseWindow();
+        return true;
     }
 
     protected override void OnPointerDown(UiPointerEventArgs e)
@@ -747,7 +742,12 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             return;
         }
         _hit.ActiveId = hit?.Id;
-        if (hit != null) Invalidate();
+        if (IsNavigationItem(hit?.Id))
+        {
+            _hit.UpdateHover(e.X, e.Y);
+            UpdateNavigationPointer();
+        }
+        else if (hit != null) Invalidate();
 
         if (hit?.Id == "shell.titleToggle")
         {
@@ -783,13 +783,15 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _pressedPage = null;
         var releasedId = _hit.HitTest(e.X, e.Y)?.Id;
         var clickId = releasedId == _hit.ActiveId ? releasedId : null;
-        if (_hit.ActiveId != null) Invalidate();
+        bool navPress = IsNavigationItem(_hit.ActiveId);
+        if (_hit.ActiveId != null && !navPress) Invalidate();
         _hit.ActiveId = null;
+        if (navPress) UpdateNavigationPointer();
 
         if (page != null)
         {
             if (page == _activePage && page.OnPointerUp(e, clickId)) Invalidate();
-            SyncPageAnimationTimer();
+            SyncPageAnimation();
             return;
         }
 
@@ -845,7 +847,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         if (_activePage?.OnMouseWheel(xDip, yDip, delta, horizontal) == true)
         {
-            if (_pressedPage != null) SyncPageAnimationTimer();
+            if (_pressedPage != null) SyncPageAnimation();
             Invalidate();
         }
     }
@@ -855,7 +857,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_activePage?.OnKeyDown(vk, ctrl, shift, alt) == true ||
             (!ctrl && !alt && _hit.TryGetFocus(out var item, out _) && _activePage?.OnFocusedKey(item.Id, vk) == true))
         {
-            if (_pressedPage != null) SyncPageAnimationTimer();
+            if (_pressedPage != null) SyncPageAnimation();
             Invalidate();
             return true;
         }
@@ -879,13 +881,10 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             return;
         }
 
-        _sidebarStartWidth = _sidebarWidth;
-        _sidebarTargetWidth = _config.MainSidebarCollapsed
-            ? UiMetrics.NavCollapsedWidth
-            : UiMetrics.NavExpandedWidth;
-        _sidebarAnimStartTicks = Stopwatch.GetTimestamp();
-        _sidebarAnimating = true;
-        StartAnimationTimer(16);
+        _sidebarMotion.Set(_sidebarWidth);
+        _sidebarMotion.RetargetSoft(SidebarTargetWidth, Stopwatch.GetTimestamp(), ClientAreaAnimationsEnabled() ? SidebarDuration : 0);
+        if (_sidebarMotion.Running) RequestAnimationFrame();
+        else _sidebarWidth = _sidebarMotion.Value;
         Invalidate();
     }
 
@@ -910,7 +909,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         var page = GetPage(_currentTab);
         _activePage = page;
         if (IsVisible) _activePage.OnActivated();
-        if (_activePage.NeedsAnimationTick) StartAnimationTimer(16);
+        _pageAnimationAt = 0;
+        SyncPageAnimation();
     }
 
     private void EnsureValidTab()
@@ -924,6 +924,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_activeMenu is { IsVisible: true }) _activeMenu.CloseWindow();
         _activeMenu = null;
         ComboPopupWindow.Close(ref _activeCombo);
+        _activeNumericCombo?.Dispose();
+        _activeNumericCombo = null;
         _activePage?.ClosePopups();
     }
 

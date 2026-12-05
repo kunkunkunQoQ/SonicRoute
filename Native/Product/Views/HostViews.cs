@@ -14,7 +14,7 @@ internal sealed partial class ApplicationHost
     private MainWindowShell? mainView;
     private QuickPanelWindow? panelView;
     private OsdWindow? osdView;
-    private IDisposable? osdDeadline, osdAnimation, osdIdleRelease, switchDeadline;
+    private IDisposable? osdDeadline, osdIdleRelease, switchDeadline;
     private long switchingSince;
     private bool panelDismissQueued;
     private bool micOsd;
@@ -139,7 +139,6 @@ internal sealed partial class ApplicationHost
         L10n.Instance.PropertyChanged -= RefreshLanguage;
         ConfigService.SaveCompleted -= OnQueuedConfigSaved;
         osdDeadline?.Dispose();
-        osdAnimation?.Dispose();
         osdIdleRelease?.Dispose();
         switchDeadline?.Dispose();
         TrayMenuController.Shared.CloseActive();
@@ -264,9 +263,8 @@ internal sealed partial class ApplicationHost
     {
         osdView ??= new OsdWindow(_config, NotifyAdjustmentChanged);
         osdDeadline?.Dispose();
-        osdAnimation?.Dispose();
         osdIdleRelease?.Dispose();
-        osdDeadline = osdAnimation = osdIdleRelease = null;
+        osdDeadline = osdIdleRelease = null;
         osdView.BeginAdjust(_window.Handle);
     }
     internal void BeginQuickPanelAdjust() => EnsureQuickPanel().BeginAdjust();
@@ -350,8 +348,7 @@ internal sealed partial class ApplicationHost
                     if (switchingSince != 0)
                     {
                         switchingSince = 0;
-                        osdAnimation?.Dispose();
-                        osdAnimation = null;
+                        osdView?.CancelFade();
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
                         else HideOsdWithIdleRelease();
                     }
@@ -393,7 +390,7 @@ internal sealed partial class ApplicationHost
                     {
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
                         else if (osdView is { IsVisible: true })
-                            AnimateOsd(osdView.CurrentAlpha, 0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                            osdView.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
                         else HideOsdWithIdleRelease();
                     }
                     break;
@@ -422,15 +419,15 @@ internal sealed partial class ApplicationHost
     {
         if (osdView == null || osdView.IsDisposed) osdView = new OsdWindow(_config, NotifyAdjustmentChanged);
         osdDeadline?.Dispose();
-        osdAnimation?.Dispose();
+        osdView.CancelFade();
         osdIdleRelease?.Dispose();
-        osdDeadline = osdAnimation = osdIdleRelease = null;
+        osdDeadline = osdIdleRelease = null;
         bool wasVisible = osdView.IsVisible;
         bool animate = !wasVisible && _config.OsdFadeInMs > 0;
         byte alpha = animate ? (byte)24 : (wasVisible ? osdView.CurrentAlpha : (byte)255);
         if (!osdView.ShowOsd(_window.Handle, title, text, alpha, muted, volume) &&
             !osdView.ShowOsd(_window.Handle, title, text, alpha, muted, volume)) return;
-        if (animate || alpha < 255) AnimateOsd(alpha, 255, _config.OsdFadeInMs, static () => { });
+        if (animate || alpha < 255) osdView.FadeTo(255, _config.OsdFadeInMs);
         if (!persistent) osdDeadline = _window.ScheduleOnce(TimeSpan.FromMilliseconds(1100), () =>
         {
             osdDeadline = null;
@@ -456,16 +453,14 @@ internal sealed partial class ApplicationHost
                         else
                         {
                             micOsd = false;
-                            byte cur = osdView?.CurrentAlpha ?? 255;
-                            AnimateOsd(cur, 0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                            osdView?.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
                         }
                     });
                 });
             }
             else
             {
-                byte cur = osdView?.CurrentAlpha ?? 255;
-                AnimateOsd(cur, 0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                osdView?.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
             }
         });
     }
@@ -480,25 +475,6 @@ internal sealed partial class ApplicationHost
             osdIdleRelease = null;
             if (osdView is { IsVisible: false }) osdView.ReleaseIdleResources();
         });
-    }
-
-    private void AnimateOsd(byte from, byte to, int duration, Action completed)
-    {
-        osdAnimation?.Dispose();
-        osdAnimation = null;
-        if (duration <= 0) { osdView?.SetOsdAlpha(to); completed(); return; }
-        long start = Environment.TickCount64;
-        void Frame()
-        {
-            osdAnimation = null;
-            if (osdView == null || !osdView.IsVisible) return;
-            float t = Math.Clamp((Environment.TickCount64 - start) / (float)duration, 0f, 1f);
-            float eased = to > from ? 1f - MathF.Pow(1f - t, 3f) : t * t * t;
-            osdView.SetOsdAlpha((byte)MathF.Round(from + (to - from) * eased));
-            if (t >= 1f) completed();
-            else osdAnimation = _window.ScheduleOnce(TimeSpan.FromMilliseconds(16), Frame);
-        }
-        osdAnimation = _window.ScheduleOnce(TimeSpan.FromMilliseconds(16), Frame);
     }
 
     internal void SetTrayWheelPaused(bool paused)

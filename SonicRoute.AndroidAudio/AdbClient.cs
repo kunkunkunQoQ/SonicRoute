@@ -785,6 +785,7 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
                 .Where(AndroidStreamSettings.IsEncoderName)
                 .Select(x => x!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
             Dictionary<string, AndroidEncoderKind>? kinds = null;
+            Dictionary<(AndroidEncoderMedia, string), AndroidEncoderLimits>? limits = null;
             if (json.RootElement.TryGetProperty("details", out var details) && details.ValueKind == JsonValueKind.Object)
             {
                 kinds = new(StringComparer.Ordinal);
@@ -795,13 +796,35 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
                     bool sw = entry.Value.TryGetProperty("sw", out var swProp) && swProp.ValueKind == JsonValueKind.True;
                     if (hw) kinds[entry.Name] = AndroidEncoderKind.Hardware;
                     else if (sw) kinds[entry.Name] = AndroidEncoderKind.Software;
+                    foreach (var (group, media) in EncoderLimitGroups)
+                    {
+                        if (!entry.Value.TryGetProperty(group, out var info) || info.ValueKind != JsonValueKind.Object)
+                            continue;
+                        var bitRate = ReadEncoderRange(info, "bitrate");
+                        var frameRate = ReadEncoderRange(info, "fps");
+                        if (bitRate != null || frameRate != null)
+                            (limits ??= new())[(media, entry.Name)] = new(bitRate, frameRate);
+                    }
                 }
             }
             var hevc = json.RootElement.TryGetProperty("hevc", out var hevcNames) && hevcNames.ValueKind == JsonValueKind.Array
                 ? Names(hevcNames) : Array.Empty<string>();
-            return new(Names(audio), Names(video), kinds, hevc);
+            return new(Names(audio), Names(video), kinds, hevc) { Limits = limits };
         }
         throw new InvalidDataException("The phone did not return an encoder catalogue.");
+    }
+
+    private static readonly (string Group, AndroidEncoderMedia Media)[] EncoderLimitGroups =
+        [("audio", AndroidEncoderMedia.Opus), ("video", AndroidEncoderMedia.Avc), ("hevc", AndroidEncoderMedia.Hevc)];
+
+    private static AndroidStreamRange? ReadEncoderRange(JsonElement info, string key)
+    {
+        if (info.TryGetProperty(key, out var range) && range.ValueKind == JsonValueKind.Array && range.GetArrayLength() == 2
+            && range[0].ValueKind == JsonValueKind.Number && range[0].TryGetInt32(out int min)
+            && range[1].ValueKind == JsonValueKind.Number && range[1].TryGetInt32(out int max)
+            && min >= 0 && max > 0 && min <= max)
+            return new(min, max);
+        return null;
     }
 
     public async Task<IReadOnlyList<AndroidApp>> AppsAsync(AndroidDevice device, CancellationToken token, IReadOnlyList<string>? packages = null)

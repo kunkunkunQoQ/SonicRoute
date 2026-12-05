@@ -17,7 +17,7 @@ namespace SonicRoute.Native.Product.Views;
 /// <summary>
 /// Device configuration and Android / AirPlay connection page.
 /// </summary>
-internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
+internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IViewAnimationPatch
 {
     private const string PinnedAppGrip = "phone.order:";
     private readonly IViewHostActions _actions;
@@ -78,6 +78,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
     private UiRect _fileBrowserListRect;
 
     // Streaming codec/fps/bitrate settings state
+    private static readonly UiNumericRange AudioBitRateRange = new(AndroidStreamSettings.MinAudioBitRate,
+        AndroidStreamSettings.MaxAudioBitRate, 1000, 1000, "Kbps", [64000, 128000, 192000, 256000, 320000, 512000, 96000]);
+    private static readonly UiNumericRange VideoBitRateRange = new(AndroidStreamSettings.MinVideoBitRate,
+        AndroidStreamSettings.MaxVideoBitRate, 1000000, 100000, "Mbps",
+        [4000000, 16000000, 24000000, 32000000, 50000000, 1000000, 8000000, 12000000, 6000000]);
+    private static readonly UiNumericRange VideoFpsRange = new(AndroidStreamSettings.MinVideoFps,
+        AndroidStreamSettings.MaxVideoFps, 1, 1, "fps", [15, 30, 60, 120, 24]);
     private AndroidStreamSettings _streamSettings = new();
     private string? _streamDeviceKey;
     private AndroidEncoderCatalog? _streamEncoders;
@@ -95,11 +102,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
     public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect);
     public bool NeedsAnimationTick => NeedsContentAnimationTick || Dock.NeedsAnimationTick;
 
-    public void TickAnimation()
-    {
-        _pinnedOrder.TickScroll(_scroll, _visibleDeviceRect);
-        Dock.TickAnimation();
-    }
+    public bool TickAnimation(long now, float elapsedSeconds) =>
+        _pinnedOrder.TickScroll(_scroll, _visibleDeviceRect, elapsedSeconds) | Dock.TickAnimation(now);
 
     public void OnFocusLost()
     {
@@ -136,13 +140,20 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         bool switchProfile = profileId != null && store.Profile.Id != profileId;
         if (_showConnection == connection && _airPlayConnectionChoice == airPlay && !switchProfile) return;
 
+        bool wasConnection = IsConnectionPage;
+        int previousPlatform = SelectedPlatformTab;
         OnCaptureLost();
         CancelViewOperation();
-        if (_active) _actions.CloseInlineEdit(commit: false);
+        if (_active)
+        {
+            _actions.CloseInlineEdit(commit: false);
+            _actions.ClosePopups();
+        }
         CloseCatalog();
         CloseAndroidPicker();
         _showConnection = connection;
         _airPlayConnectionChoice = airPlay;
+        UpdateNavigationSelection(wasConnection, previousPlatform);
         _appCandidates = [];
         _appSearchComplete = false;
         if (switchProfile) store.SelectProfile(profileId!);
@@ -174,6 +185,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
     {
         if (!_active) return;
         _active = false;
+        ResetNavigationSelection();
         CancelViewOperation();
         _actions.CloseInlineEdit(commit: false);
         OnCaptureLost();
@@ -532,12 +544,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         [
             ("phone.stream.audioenc", L10n.T("Phone.StreamEncoder"), GetEncoderSelectedLabel(_streamSettings.AudioEncoder), opus),
             ("phone.stream.audiodec", L10n.T("Phone.StreamDecoder"), (GetAudioDecoderLabel(_streamSettings.AudioDecoder), null), enabled),
-            ("phone.stream.audiobr", L10n.T("Phone.StreamBitRate"), ((_streamSettings.AudioBitRate / 1000.0).ToString("0.##", CultureInfo.InvariantCulture) + " Kbps", null), opus),
+            ("phone.stream.audiobr", L10n.T("Phone.StreamBitRate"), (AudioBitRateRange.Format(_streamSettings.AudioBitRate), null), opus),
             ("phone.stream.audiolat", L10n.T("Phone.StreamAudioLatency"), (GetLatencyLabel(_streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced), null), enabled),
             ("phone.stream.videoenc", L10n.T("Phone.StreamEncoder"), GetEncoderSelectedLabel(videoEncoder), enabled),
             ("phone.stream.videodec", L10n.T("Phone.StreamDecoder"), (GetVideoDecoderLabel(_streamSettings.VideoDecoder), null), enabled),
-            ("phone.stream.videobr", L10n.T("Phone.StreamBitRate"), ((_streamSettings.VideoBitRate / 1000000.0).ToString("0.##", CultureInfo.InvariantCulture) + " Mbps", null), enabled),
-            ("phone.stream.videofps", L10n.T("Phone.StreamFps"), (_streamSettings.MaxFps.ToString(CultureInfo.InvariantCulture) + " fps", null), enabled),
+            ("phone.stream.videobr", L10n.T("Phone.StreamBitRate"), (VideoBitRateRange.Format(_streamSettings.VideoBitRate), null), enabled),
+            ("phone.stream.videofps", L10n.T("Phone.StreamFps"), (VideoFpsRange.Format(_streamSettings.MaxFps), null), enabled),
         ];
 
         Span<UiRect> labels = stackalloc UiRect[8];
@@ -868,13 +880,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         var profile = phone.Store.Profile;
         var online = _activeDevice;
 
-        if (id == "phone.connchoice.android")
+        if (id == AndroidConnectionTab)
         {
             if (_airPlayConnectionChoice)
             {
                 _actions.CloseInlineEdit(commit: false);
                 CancelViewOperation();
                 _airPlayConnectionChoice = false;
+                UpdateNavigationSelection(wasConnection: true, previousPlatform: 1);
                 _scroll.Offset = 0f;
                 UpdateQrPairing();
                 SearchAppCandidates();
@@ -882,13 +895,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
             }
             return true;
         }
-        if (id == "phone.connchoice.airplay")
+        if (id == AirPlayConnectionTab)
         {
             if (!_airPlayConnectionChoice)
             {
                 _actions.CloseInlineEdit(commit: false);
                 CancelViewOperation();
                 _airPlayConnectionChoice = true;
+                UpdateNavigationSelection(wasConnection: true, previousPlatform: 0);
                 _scroll.Offset = 0f;
                 UpdateQrPairing();
                 _actions.Invalidate();
@@ -1464,11 +1478,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         if (id == "phone.stream.audiobr")
         {
             if (_streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder) return true;
-            var choices = BuildNumericChoices([64000, 96000, 128000, 192000, 256000, 320000], _streamSettings.AudioBitRate, 1000, " Kbps");
-            _actions.ShowCombo(anchor, choices, _streamSettings.AudioBitRate.ToString(CultureInfo.InvariantCulture), picked =>
+            var range = LimitRange(AudioBitRateRange, _streamEncoders?.FindRange(AndroidEncoderMedia.Opus, _streamSettings.AudioEncoder));
+            _actions.ShowNumericCombo(anchor, L10n.T("Phone.StreamBitRate"), range, _streamSettings.AudioBitRate, value =>
             {
-                if (int.TryParse(picked.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val))
-                    SaveStreaming(online, _streamSettings with { AudioBitRate = val });
+                if (_streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder)
+                    SaveStreaming(online, _streamSettings with { AudioBitRate = value });
+                return _streamSettings.AudioBitRate;
             });
             return true;
         }
@@ -1486,22 +1501,21 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         }
         if (id == "phone.stream.videobr")
         {
-            var choices = BuildNumericChoices([1000000, 4000000, 6000000, 8000000, 12000000, 16000000, 24000000, 32000000, 50000000],
-                _streamSettings.VideoBitRate, 1000000, " Mbps");
-            _actions.ShowCombo(anchor, choices, _streamSettings.VideoBitRate.ToString(CultureInfo.InvariantCulture), picked =>
+            var range = LimitRange(VideoBitRateRange, FindVideoRange(frameRate: false));
+            _actions.ShowNumericCombo(anchor, L10n.T("Phone.StreamBitRate"), range, _streamSettings.VideoBitRate, value =>
             {
-                if (int.TryParse(picked.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val))
-                    SaveStreaming(online, _streamSettings with { VideoBitRate = val });
-            }, fitChoices: true);
+                SaveStreaming(online, _streamSettings with { VideoBitRate = value });
+                return _streamSettings.VideoBitRate;
+            });
             return true;
         }
         if (id == "phone.stream.videofps")
         {
-            var choices = BuildNumericChoices([15, 24, 30, 60, 120], _streamSettings.MaxFps, 1, " fps");
-            _actions.ShowCombo(anchor, choices, _streamSettings.MaxFps.ToString(CultureInfo.InvariantCulture), picked =>
+            var range = LimitRange(VideoFpsRange, FindVideoRange(frameRate: true));
+            _actions.ShowNumericCombo(anchor, L10n.T("Phone.StreamFps"), range, _streamSettings.MaxFps, value =>
             {
-                if (int.TryParse(picked.Key, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val))
-                    SaveStreaming(online, _streamSettings with { MaxFps = val });
+                SaveStreaming(online, _streamSettings with { MaxFps = value });
+                return _streamSettings.MaxFps;
             });
             return true;
         }
@@ -1556,11 +1570,16 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage
         return choices;
     }
 
-    private static List<ComboChoice> BuildNumericChoices(int[] presets, int selected, int divisor, string unit)
+    private AndroidStreamRange? FindVideoRange(bool frameRate) => UseHevc
+        ? _streamEncoders?.FindRange(AndroidEncoderMedia.Hevc, _streamSettings.HevcEncoder, frameRate)
+        : _streamEncoders?.FindRange(AndroidEncoderMedia.Avc, _streamSettings.VideoEncoder, frameRate);
+
+    private static UiNumericRange LimitRange(UiNumericRange range, AndroidStreamRange? deviceRange)
     {
-        return presets.Append(selected).Distinct().Order().Select(value => new ComboChoice(
-            value.ToString(CultureInfo.InvariantCulture),
-            (value / (double)divisor).ToString("0.##", CultureInfo.InvariantCulture) + unit)).ToList();
+        if (deviceRange is not { } limits) return range;
+        int minimum = Math.Max(range.Minimum, limits.Minimum);
+        int maximum = Math.Min(range.Maximum, limits.Maximum);
+        return minimum <= maximum ? range with { Minimum = minimum, Maximum = maximum } : range;
     }
 
     private (string Text, string? Tooltip) GetEncoderSelectedLabel(string? selected)
