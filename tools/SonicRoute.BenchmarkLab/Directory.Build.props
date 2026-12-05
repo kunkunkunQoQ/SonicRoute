@@ -1,0 +1,2 @@
+<!-- Standalone MSBuild boundary: prevents inheriting repo-root Directory.Build.props (e.g. product Version or UseArtifactsOutput) while keeping CLI ArtifactsPath overrides working cleanly. -->
+<Project />

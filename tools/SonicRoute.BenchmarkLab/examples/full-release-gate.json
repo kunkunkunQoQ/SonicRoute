@@ -1,0 +1,18 @@
+{
+  "Schema": "BenchmarkLab.Config.v2",
+  "Command": "compare",
+  "Baseline": ".\\path\\to\\SonicRoute-baseline.exe",
+  "Candidate": ".\\path\\to\\SonicRoute.exe",
+  "Profile": "full",
+  "Suites": ["performance", "stability", "latency"],
+  "Rounds": 5,
+  "DurationSeconds": 30,
+  "WarmupSeconds": 5,
+  "Iterations": 30,
+  "SampleIntervalMs": 200,
+  "ScenarioTimeoutSeconds": 300,
+  "ThresholdCpuPercent": 5.0,
+  "ThresholdMemPercent": 10.0,
+  "ThresholdLatencyPercent": 15.0,
+  "ExportCsv": true
+}

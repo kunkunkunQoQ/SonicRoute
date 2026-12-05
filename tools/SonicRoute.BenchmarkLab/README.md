@@ -1,123 +1,108 @@
-# SonicRoute BenchmarkLab 1.2
+# SonicRoute BenchmarkLab 2.0
 
-独立的 Windows 进程测量与版本对比工具。保留 compare/ab、run、baseline、scenarios、verify 命令及原报告文件名；不向 SonicRoute 加入探针或后台服务。默认工具使用 .NET 8 x64，可以测量 NET10、NET8 和 Legacy 目标。
+AI 优先、同时支持人工可视化操作的 **SonicRoute 综合性能、稳定性、延迟测试与版本回归平台**。位于仓库 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行），通过自带 `Directory.Build.props` / `Directory.Build.targets` 完全独立于主应用构建配置，可统一测试 Native AOT Full/Lite、Beta、WPF、Legacy 及任意 Windows 可执行目标。
 
-运行工具本身需要 .NET 8 x64 Runtime（Desktop Runtime 也包含所需运行时）；仅装 .NET 10 不会自动满足此要求。工具与目标软件的运行时需求分别检查。
+## 核心能力
 
-## 1.2 新增
+- **正交测试体系**：测试强度（`Light` / `Standard` / `Full` / `Custom`）与测试范围（`Performance` / `Stability` / `Latency`）完全解耦，支持任意组合、功能组快捷选择（`--feature`）以及单场景/单模块专项测试（31 个已注册场景，完整兼容 1.2 全部历史场景 ID）。
+- **真机与底层探针（零第三方依赖）**：
+  - Win32 进程高精度指标：端点累计 CPU、CPU Cycles、私有内存、工作集、窗口峰值工作集、私有工作集、句柄、线程、GDI/USER 对象、磁盘 I/O、per-PID Socket 数。
+  - SonicRoute 2.00+ 隔离诊断管道（`NativeControl` + `SONICROUTE_CANDIDATE_METRICS=1`）：真实 GC 分配率 / 托管堆 / Gen0-2 / UI 消息分发 / 音频转发 `MirrorStatus` / 退出 `ExitReceipt`（COM / 订阅 / MTA 泄漏核验）。
+  - 纯 C# WASAPI 音频测试源与回采探针：自动枚举端点、隔离音频源音量真回读（`ISimpleAudioVolume`）、QPC 同源数字回环脉冲端到端转发延迟与多输出同步偏差测量。
+  - 纯 C# 只读 ADB / 网络探测：绝不启动或重启共享 ADB，支持 ADB RTT、抖动、丢包及 NTP 四时间戳跨设备时钟偏移与误差界（`±RTT/2`）测量。
+- **AI 优先 CLI**：`capabilities`、`scenarios`、`plan`、`run`、`compare`/`ab`、`baseline`（含 `save`/`compare`）、`status`、`cancel`、`report`（含 `summary`/`read`/`finalize`/`rebuild`）、`verify`、`ui`。全部支持 `--key=value`、子命令 `--help`、字符串枚举 UTF-8 JSON、紧凑 AI 摘要、结构化错误对象、配置文件、稳定退出码和取消时部分结果保留。
+- **人工可视化控制台（Visual Studio）**：运行 `SonicRoute.BenchmarkLab ui` 启动仅监听 `127.0.0.1` 的本地控制台，共享同一套测试引擎，提供 6 大视图（测试控制台、环境与设备、实时监控、历史记录、版本与基线、结果报告），支持深浅色模式与一键复制等效 CLI 命令。
+- **离线综合报告与完整 CSV**：单文件离线 `report.html`（零外部 CDN/联网）+ `report.json` + `report.md` + `ai-summary.json` + 最多 8 张规范 CSV 表 + 不可变 `ai-review.json` 评审工作流。
 
-最终细化版：专项默认每侧 5 轮 × 30 秒、预热 5 秒；全量默认 7 轮 × 60 秒、预热 5 秒；轻量为 1 轮 × 3 秒、预热 2 秒。可用 --warmup / --rounds / --duration 覆盖并记录协议。历史基线默认 7 天有效且同名不可覆盖。报告分别显示推荐协议完成度与统计判定。
+## 运行环境与构建
 
-性能观察室新增可点击场景总览、协议完成度、逐轮 CPU 分布 / 中位数 / 极差 / CV，以及置信区间对照门限图；旧报告缺区间时明确显示缺失，单轮不作区间推断。
-
-成品报告首页集中显示整体结论、场景 A/B 并排条形图和 AI 解读；“图表分析”“原始证据”按需展开。图表、CPU、内存、AI、证据等操作采用本地 SVG 线条图标并保留文字。没有新增后台轮询或外部资源。
-
-**AI 报告流程**：compare/run 在输出目录自动写入 `ai-review.json` 待填写模板和 `review-context.json`。执行 AI 直接读取原始报告与只读上下文，填写模板；用户不需要复制材料或导入总结。`report --input <报告目录> --json` 可先准备报告视图；加上 `--finalize` 后工具校验报告指纹、场景和必填字段，生成含原始数据与 AI 总结的 `report.html`、`report-view.json`，并将总结记录到 `ReviewHistory`。用户只需打开成品报告 URL（本机 `file` URL 或已有静态网站 URL）。总结未完成时报告明确显示未完成，finalize 必须失败。规则摘要 `ai-summary.json` 不属于 AI 总结协议。修改总结后可再次 finalize；历史记录保留，相同内容不会重复追加。
-
-- `plan` 在运行前预览场景、轮次、顺序、桌面影响和预计时长，不启动目标。`--scenario idle_empty,target_absent` 按需选择多场景。
-- 同一场景的 A/B 相邻测量，逐轮交换顺序；资源均值按实际采样时间加权，采样延迟可追查。统计区间额外保存结构化方法、标准误、自由度和门限。
-- Schema 3 历史基线绑定有效时长、预热、间隔、场景与 generic 参数；旧基线可读，跨协议不判通过。SonicRoute 多文件包也复核相邻 DLL。
-- **成品报告**：compare 和 run 均生成自带数据的离线 `report.html`，无需联网或网页服务；finalize 后 AI 总结与测量数据一同展示。AI 直接写 `ai-review.json`，用户打开成品报告 URL 阅读。
-- 测量与验证方法见 [TESTING.md](TESTING.md)；1.2 功能范围见 [UPGRADE-v1.2.md](UPGRADE-v1.2.md)。
-- 自检支持 `-Mode Targeted|Light|Full`；性能测量支持 `--mode targeted|light|full`，两者分别留证。
-
-## 本次修正
-
-- CPU 保留原始累计时间，按实际窗口长度比较；总体 CPU 均值由端点差值/时长计算，初始无区间样本不参与瞬时百分位。GetProcessTimes 的 100ns 是表示单位，不保证同等精度。
-- 原有 CPU 30ms 绝对保护值与 5% 相对阈值保留。非零变化低于绝对保护值标记 INCONCLUSIVE，不能解释成零开销或稳定通过。
-- 至少三轮才建立重复性判断。A/B 使用交替轮次差值的描述性 t 区间，并检查区间是否跨越原门限；历史基线使用独立样本区间，不冒称配对。区间用于测量诊断，不证明代码因果关系。
-- 完整报告保留每轮成功/失败、异常、时间序列、观察与负载证据。读取失败、早退、缺失场景、不可比基线不会变成 PASS；单目标失败不保存基线。
-- 线程采样先 Refresh，停止时取消并等待采样任务再释放资源。可取消异步等待替代 Thread.Sleep，结束无需等满采样周期；Attach 的进程禁止通过 Kill 结束。Job 分配失败则结束自建目标并报错。
-- 规则目标去掉错误的 .exe；进程负载使用唯一命名自建探针，存活超过一秒；执行确认读取实际 JSONL，长延时必须出现对应记录。修改规则保持 ID 并原子替换；热键负载采用四个不同绑定，定时负载具有有效且变化的未来计划。
-- SonicRoute 场景通过独立命令管道确认就绪并核验服务端 PID。v1.24 及更早版本没有这个协议，不能确认时保留失败，不假报自动化场景成功。
-- UI 场景验证目标进程实际出现原生主窗口，分别保留托盘/窗口样本阶段；原生窗口可见不等于 WPF 首帧、数据就绪或关闭后资源回收。
-- HTML、AI 和 JSON 区分 PASS / REGRESSION / INCONCLUSIVE；JSON-only 不混入进度。检查参数及输出路径，已有报告目录不覆盖。
-- 默认每 200ms 采样一次，可用 --interval 20..1000 调整；仅测量期间采样，结束即取消等待。相较旧默认 100ms，周期采样次数减半，不代表 CPU 开销必然减半；累计 CPU 仍由端点读取。
-- 报告记录目标 EXE、托管入口及运行时配置的 SHA256，Legacy 同时记录本地 DLL；结束后复核，文件变化即失去可比性。单目标 run_metadata.json 保留测量协议，旧基线可读但不会冒充新协议的有效对照。
-
-## 隔离构建与自检
+- 工具运行时：`.NET 8 SDK / Runtime (x64)`（可测试 `.NET 10 Native AOT`、WPF、`Legacy net48` 及任意原生目标）。
+- 可选浏览器验证：`Node.js 22+` 与 `Microsoft Edge`（自动探测 `Program Files (x86)`、`Program Files` 与 `EDGE_PATH`）。
 
 ```powershell
-./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Targeted -Feature sampling,protocol
-# 轻量：工具自检和纯数据检查，不默认启动浏览器 / 产品
-./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light
-# 页面变化时才追加浏览器验证；需要已安装 Edge 与 Node 22+
-./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Targeted -Feature reports,viewer-ui
-# 全量：全部工具 / 网站检查 + 自建进程 A/A 流程冒烟
-./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Full
-# 显式实际目标冒烟与交付提取；默认不自动寻找或启动用户软件
-./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Scope All -Browser -Target E:/releases/current.exe -DeliveryName benchmarklab-v1.2-20261028
+# 从 tools/SonicRoute.BenchmarkLab 目录隔离构建 Release（在临时目录执行以规避上层 global.json）
+Push-Location ([IO.Path]::GetTempPath())
+try {
+    dotnet build "<repo-root>\tools\SonicRoute.BenchmarkLab\SonicRoute.BenchmarkLab.csproj" -c Release --nologo
+}
+finally {
+    Pop-Location
+}
+
+# 运行隔离自检（工具测试 + Viewer 数据测试，临时目录位于 %TEMP%\SonicRoute.BenchmarkLab.Checks）
+.\Invoke-IsolatedChecks.ps1 -Mode Light
+
+# 含无头 Edge 浏览器界面验证
+.\Invoke-IsolatedChecks.ps1 -Mode Full
 ```
 
-自检包含计算、报告、JSONL、规则身份及真实自建 Windows 子进程；实际软件检查需要显式 --target。
-
-统一入口把构建与临时材料放进 `build-artifacts/benchmarklab/<RunId>`，结束清理并保留 `maintenance/plans/benchmarklab-runs/<RunId>/receipt.json`。直接使用已构建工具时，`verify --output <新目录>` 可保留自检报告；省略时自检临时材料在结束删除。不要在旧根或冻结输入目录中构建工具。
-
-自动 SonicRoute 场景使用独立数据目录及实例身份，关闭自动更新、开机启动和托盘滚轮，避免操作用户音频。这里的空闲结果对应这套受控配置；需要测量托盘滚轮等功能时，应另建明确启用该功能的专项场景。
-
-## 常用命令
-
-先让机器尽量安静，用同一 EXE 做 A/A，再做 A/B。工具不会暂停系统任务或自动消除环境噪声；缓存、调度和后台负载仍需控制。
+## 快速入门
 
 ```powershell
-# 先预览；不要求目标存在，也不启动或修改目标
-SonicRoute.BenchmarkLab plan --mode targeted --feature idle,rules --aa --json
-SonicRoute.BenchmarkLab plan --mode light --aa --json
-SonicRoute.BenchmarkLab plan --mode full --aa --json
-SonicRoute.BenchmarkLab plan --aa --scenario idle_empty,target_absent --suite quick --rounds 3 --duration 30 --json
-# A/A 重复性对照；不能作为软件版本优化结论
-SonicRoute.BenchmarkLab compare --aa --candidate E:/releases/current.exe --suite quick --rounds 3 --duration 30 --output E:/benchmarks/aa-new --json
-# 双版本交替，后台0/10规则和目标不存在
-SonicRoute.BenchmarkLab compare --baseline E:/releases/old.exe --candidate E:/releases/current.exe --suite quick --rounds 3 --duration 30 --output E:/benchmarks/ab-new --quiet
-# 100条规则专项
-SonicRoute.BenchmarkLab compare --baseline E:/releases/old.exe --candidate E:/releases/current.exe --scenario rules_scaling_100 --rounds 3 --duration 30 --json
-# 保存历史基线
-SonicRoute.BenchmarkLab run --target E:/releases/current.exe --suite quick --rounds 3 --duration 30 --save-baseline current-quick --output E:/benchmarks/baseline-new
-# 通用进程，参数直接传给目标，不经 shell 解释
-SonicRoute.BenchmarkLab run --target E:/tests/example.exe --scenario generic_process --args "--test-mode" --duration 10
-# UI、前台、全局热键场景需显式允许，避免测试时干扰工作
-SonicRoute.BenchmarkLab compare --baseline E:/releases/old.exe --candidate E:/releases/current.exe --suite standard --allow-desktop-interaction --rounds 3
-SonicRoute.BenchmarkLab scenarios
-SonicRoute.BenchmarkLab baseline list
-SonicRoute.BenchmarkLab baseline show current-quick
-SonicRoute.BenchmarkLab baseline delete current-quick
+$Lab    = ".\bin\Release\net8.0-windows\SonicRoute.BenchmarkLab.exe"
+$Exe    = ".\path\to\SonicRoute.exe"
+$OldExe = ".\path\to\SonicRoute-baseline.exe"
+
+# 1. 启动可视化测试控制台（人工操作推荐）
+& $Lab ui
+
+# 2. 查看本机环境与场景能力矩阵（可用 --help 查看任一子命令参数）
+& $Lab capabilities --target $Exe
+& $Lab run --help
+
+# 3. 预览测试计划（不启动目标）
+& $Lab plan --target $Exe --profile light --suite performance,latency --json
+
+# 4. 执行轻量性能测试（省略 --profile 时默认 standard 后台安全性能套件）
+& $Lab run --target $Exe --profile light --suite performance --csv
+
+# 5. 执行性能 + 稳定性 + 延迟组合测试
+& $Lab run --target $Exe --profile standard --suite performance,stability,latency --csv
+
+# 6. 单场景、功能组或纯宿主探针（tool_self_overhead / network_transport_latency / android_transport_latency 可省略 --target）
+& $Lab run --target $Exe --profile standard --suite latency --scenario audio_forwarding_latency --csv
+& $Lab run --target $Exe --profile standard --feature audio --timeout 180 --csv
+& $Lab run --scenario tool_self_overhead,network_transport_latency --json
+
+# 7. 使用 JSON 配置文件执行（由配置文件自身指定 Profile 与 Suites）
+& $Lab run --target $Exe --config .\examples\standard-all-suites.json
+
+# 8. 双版本 A/B 回归对比与历史基线
+& $Lab compare --baseline $OldExe --candidate $Exe --profile standard --suite performance,latency --rounds 3 --csv
+& $Lab baseline save "v200-baseline" --from ".\benchmarks\run_xxx" --json
+& $Lab baseline compare "v200-baseline" --candidate $Exe --profile standard --suite performance --rounds 3 --json
+
+# 9. 查询进度 / 安全取消
+& $Lab status
+& $Lab cancel --job <jobId>
+
+# 10. 输出紧凑 AI 摘要、校验 AI Review 并生成最终离线报告
+& $Lab report summary "<报告目录>" --json
+& $Lab report finalize "<报告目录>" --csv --json
 ```
 
---duration 使用小数点，接受有限秒数，最低0.5秒；短窗口用于冒烟，不足以证明低负载性能。默认 CPU 5%、内存10% 门限不变。--rounds 必须为正整数；一轮可留证，但不能作为最终门禁。
+## 目录结构
 
-## 场景范围
-
-| 套件/场景 | 范围 |
-| --- | --- |
-| quick | idle_empty、rules_scaling_10、target_absent；后台场景 |
-| standard | 另含1/100规则、进程负载、主窗口；需允许桌面交互 |
-| automation / optimization | 进程、前台、长延时、规则保存和定时更新；部分需允许桌面交互 |
-| endurance | 后台、100规则和资源趋势；短期斜率不等于证实泄漏 |
-| generic_process | 通用进程；遵循目标自身启动行为，不承诺目标软件的数据或音频副作用隔离 |
-| app_lifecycle_churn / long_delay_step | 自建负载并查实际执行；安全操作针对随机唯一的不存在应用 |
-| rule_save_hotkeys / schedule_rule_churn | 修改规则并确认最新名称已载入；不等于已验证物理热键、冲突或定时到期 |
-| fast_foreground_switch | 必须实际切换成功且记录规则执行；被系统拦截则失败 |
-| window_tray_transitions | 目标 PID 的可见原生主窗口与两段资源；未测首帧或关窗回收 |
-
-SonicRoute 场景使用独立数据与实例 ID，禁用更新、自启动和普通快捷键。仅明确选择交互场景时产生窗口/前台/规则热键负载。规则只尝试控制随机唯一的不存在应用，不写用户音量、默认设备或路由。全局键位和桌面活动仍受 Windows 及正在运行的软件影响。
-
-## 报告与退出码
-
-- report.json：来源、逐轮指标、样本、失败和负载证据；观察器 CPU 是工具全进程在测量期间的 CPU，包含负载生成，不是纯采样器开销。compare/run 同时在输出目录生成 AI review 模板和指纹上下文。
-- report.html：离线展示判定、原始 CPU/时长、门限与限制；不确定状态不显示绿色通过。
-- `report --input <报告目录> --json`：准备报告视图；加 `--finalize` 核验并完成 AI 总结，生成内嵌原始报告数据的 `report.html` 和 `report-view.json`，追加 `ReviewHistory`。该命令不修改原始测量文件。
-- ai-summary.md/json：快速摘要；完整波动与证据见 report.json。
-- run_summary.json / run_evidence.json / run_metadata.json：单目标汇总、逐轮证据、协议与身份；同目录 report.html 内嵌这些数据。Schema 3 保存完整场景协议；旧基线仍可读，缺协议证据时不作为有效门禁。
-
-| 码 | 含义 |
-| --- | --- |
-| 0 | 比较未检出超阈值退化；run 仅表示测量完成 |
-| 1 | 检出有重复性证据的退化 |
-| 2 | 参数、路径或输出目录错误 |
-| 3 | 场景负载、启动、采样或执行失败 |
-| 4 | 证据不足、波动或基线不可比 |
-| 130 | 用户取消，清理自建进程 |
-
-工作集峰值来自进程生命周期，包含预热；托管 GC、硬件功能、首帧及未执行场景不伪造结果。短测和工具自检不等于整版 SonicRoute 性能提升。
-
-参考：[GetProcessTimes](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes)、[WaitForInputIdle](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-waitforinputidle)、[Process.Refresh](https://learn.microsoft.com/en-us/dotnet/api/system.diagnostics.process.refresh)。
+```text
+tools/SonicRoute.BenchmarkLab/
+├── AGENTS.md                   # AI 代理入口规范与铁律
+├── AI-GUIDE.md                 # AI 代理完整实操手册与 JSON Schema
+├── README.md                   # 人工使用与快速入门
+├── TESTING.md                  # 测量方法、延迟口径、统计规则与退出码
+├── Directory.Build.props       # 独立 MSBuild 边界（隔绝主仓库产品版本/输出重定向）
+├── Directory.Build.targets     # 独立 MSBuild 边界（隔绝主仓库产品校验目标）
+├── Invoke-IsolatedChecks.ps1   # 隔离构建、自检与浏览器验证脚本
+├── SonicRoute.BenchmarkLab.csproj
+├── Program.cs                  # AI 优先 CLI 入口
+├── Core/                       # 指标模型、监控器、能力检测、任务与取消管理
+├── Engine/                     # CLI 与 GUI 共享测试调度执行引擎
+├── Helpers/                    # 纯 C# WASAPI / Android ADB / NativeControl 探针
+├── Scenarios/                  # 31 个性能、稳定性、延迟场景与隔离沙箱
+├── Comparison/                 # A/B 交替执行器、统计回归评估、t/Welch 区间
+├── Storage/                    # 基线存储 (Schema v5) 与历史报告目录索引
+├── Reporting/                  # HTML / JSON / Markdown / CSV / AI Review 发布器
+├── Server/                     # 本地 127.0.0.1 Studio 可视化控制台 HTTP+SSE 服务
+├── Viewer/                     # 离线报告 & 6 视图 Studio 前端资源
+├── Verification/               # 自检套件与无头 Edge 浏览器检查
+└── examples/                   # 可直接适配运行的 JSON 配置与 PowerShell 示例
+```

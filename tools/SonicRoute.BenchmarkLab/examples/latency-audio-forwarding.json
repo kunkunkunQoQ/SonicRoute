@@ -1,0 +1,14 @@
+{
+  "Schema": "BenchmarkLab.Config.v2",
+  "Command": "run",
+  "Target": ".\\path\\to\\SonicRoute.exe",
+  "Profile": "standard",
+  "Suites": ["latency"],
+  "Scenarios": ["audio_forwarding_latency", "volume_routing_latency", "startup_ui_latency"],
+  "Rounds": 2,
+  "Iterations": 15,
+  "WarmupSeconds": 2,
+  "SampleIntervalMs": 100,
+  "ScenarioTimeoutSeconds": 180,
+  "ExportCsv": true
+}

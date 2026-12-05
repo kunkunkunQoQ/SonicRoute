@@ -18,7 +18,8 @@ public sealed class OwnedTestDirectory : IDisposable
         RejectLinks(_root);
         DirectoryPath = Path.Combine(_root, name ?? prefix + "_" + Guid.NewGuid().ToString("N"));
         ValidateBoundary();
-        if (Directory.Exists(DirectoryPath) || File.Exists(DirectoryPath)) throw new IOException("Test directory already exists: " + DirectoryPath);
+        if (Directory.Exists(DirectoryPath) || File.Exists(DirectoryPath))
+            throw new IOException("Test directory already exists: " + DirectoryPath);
         Directory.CreateDirectory(DirectoryPath);
         using var marker = new StreamWriter(new FileStream(Path.Combine(DirectoryPath, MarkerName), FileMode.CreateNew));
         marker.Write(_nonce);
@@ -34,7 +35,8 @@ public sealed class OwnedTestDirectory : IDisposable
     private static void RejectLinks(string path)
     {
         for (var current = new DirectoryInfo(path); current != null; current = current.Parent)
-            if ((current.Attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked test directory is not accepted: " + current.FullName);
+            if ((current.Attributes & FileAttributes.ReparsePoint) != 0)
+                throw new IOException("Linked test directory is not accepted: " + current.FullName);
     }
 
     public void Dispose()
@@ -48,19 +50,37 @@ public sealed class OwnedTestDirectory : IDisposable
             string marker = Path.Combine(DirectoryPath, MarkerName);
             if ((File.GetAttributes(marker) & FileAttributes.ReparsePoint) != 0 || File.ReadAllText(marker) != _nonce)
                 throw new IOException("Test ownership marker changed.");
-            var pending = new Stack<string>(); pending.Push(DirectoryPath);
+            var pending = new Stack<string>();
+            var dirsToClear = new List<string> { DirectoryPath };
+            pending.Push(DirectoryPath);
             while (pending.Count > 0)
+            {
                 foreach (string entry in Directory.EnumerateFileSystemEntries(pending.Pop()))
                 {
                     var attributes = File.GetAttributes(entry);
-                    if ((attributes & FileAttributes.ReparsePoint) != 0) throw new IOException("Linked child prevents automatic cleanup: " + entry);
-                    if ((attributes & FileAttributes.Directory) != 0) pending.Push(entry);
+                    if ((attributes & FileAttributes.ReparsePoint) != 0)
+                        throw new IOException("Linked child prevents automatic cleanup: " + entry);
+                    if ((attributes & FileAttributes.Directory) != 0)
+                    {
+                        pending.Push(entry);
+                        dirsToClear.Add(entry);
+                    }
+                    else if ((attributes & FileAttributes.ReadOnly) != 0)
+                    {
+                        File.SetAttributes(entry, attributes & ~FileAttributes.ReadOnly);
+                    }
                 }
+            }
+            for (int i = dirsToClear.Count - 1; i >= 0; i--)
+            {
+                var dirAttrs = File.GetAttributes(dirsToClear[i]);
+                if ((dirAttrs & FileAttributes.ReadOnly) != 0)
+                    File.SetAttributes(dirsToClear[i], dirAttrs & ~FileAttributes.ReadOnly);
+            }
             Directory.Delete(DirectoryPath, recursive: true);
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException)
         {
-            // Preserve the directory for a precise retry instead of hiding cleanup failure.
             Console.Error.WriteLine("CLEANUP_INCOMPLETE " + DirectoryPath + ": " + error.Message);
         }
     }

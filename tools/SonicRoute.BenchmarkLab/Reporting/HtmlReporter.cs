@@ -2,13 +2,12 @@ using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using SonicRoute.BenchmarkLab.Comparison;
+using SonicRoute.BenchmarkLab.Core;
 
 namespace SonicRoute.BenchmarkLab.Reporting;
 
 public static class HtmlReporter
 {
-    // Share the browser-local viewer. The default JSON encoder escapes HTML-sensitive
-    // characters, so imported names cannot close the embedded data script.
     public static string SaveComparisonReport(SuiteComparisonResult result, string outputDir)
     {
         Directory.CreateDirectory(outputDir);
@@ -32,15 +31,30 @@ public static class HtmlReporter
         string html = ReadAsset("index.html")
             .Replace("<link rel=\"stylesheet\" href=\"style.css\">", "<style>" + ReadAsset("style.css") + "</style>")
             .Replace("<script id=\"report-data\" type=\"application/json\">null</script>",
-                "<script id=\"report-data\" type=\"application/json\">" + JsonSerializer.Serialize(data) + "</script>")
+                "<script id=\"report-data\" type=\"application/json\">" + JsonSerializer.Serialize(data, BenchmarkJson.HtmlSafeOptions) + "</script>")
             .Replace("<script src=\"data.js\"></script>", "<script>" + ReadAsset("data.js") + "</script>")
             .Replace("<script src=\"icons.js\"></script>", "<script>" + ReadAsset("icons.js") + "</script>")
+            .Replace("<script src=\"charts.js\"></script>", "<script>" + ReadAsset("charts.js") + "</script>")
             .Replace("<script src=\"workspace.js\"></script>", "<script>" + ReadAsset("workspace.js") + "</script>")
             .Replace("<script src=\"app.js\"></script>", "<script>" + ReadAsset("app.js") + "</script>");
         return html;
     }
 
-    private static string ReadAsset(string file)
+    internal static string CreateStudioDocument(string apiToken)
+    {
+        string html = ReadAsset("studio.html")
+            .Replace("<link rel=\"stylesheet\" href=\"style.css\">", "<style>" + ReadAsset("style.css") + "</style>")
+            .Replace("<link rel=\"stylesheet\" href=\"studio.css\">", "<style>" + ReadAsset("studio.css") + "</style>")
+            .Replace("\"__BENCHMARKLAB_API_TOKEN__\"", JsonSerializer.Serialize(apiToken, BenchmarkJson.HtmlSafeOptions))
+            .Replace("<script src=\"data.js\"></script>", "<script>" + ReadAsset("data.js") + "</script>")
+            .Replace("<script src=\"icons.js\"></script>", "<script>" + ReadAsset("icons.js") + "</script>")
+            .Replace("<script src=\"charts.js\"></script>", "<script>" + ReadAsset("charts.js") + "</script>")
+            .Replace("<script src=\"workspace.js\"></script>", "<script>" + ReadAsset("workspace.js") + "</script>")
+            .Replace("<script src=\"studio.js\"></script>", "<script>" + ReadAsset("studio.js") + "</script>");
+        return html;
+    }
+
+    internal static string ReadAsset(string file)
     {
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("BenchmarkViewer." + file)
             ?? throw new InvalidOperationException("Missing embedded viewer asset: " + file);

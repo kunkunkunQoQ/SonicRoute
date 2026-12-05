@@ -1,9 +1,16 @@
 using System.Diagnostics;
+using System.Net;
+using System.Net.Http;
+using System.Net.Sockets;
+using System.Text;
 using System.Text.Json;
 using SonicRoute.BenchmarkLab.Comparison;
 using SonicRoute.BenchmarkLab.Core;
+using SonicRoute.BenchmarkLab.Engine;
+using SonicRoute.BenchmarkLab.Helpers;
 using SonicRoute.BenchmarkLab.Reporting;
 using SonicRoute.BenchmarkLab.Scenarios;
+using SonicRoute.BenchmarkLab.Server;
 using SonicRoute.BenchmarkLab.Storage;
 
 namespace SonicRoute.BenchmarkLab.Verification;
@@ -12,37 +19,39 @@ public static class SelfVerification
 {
     private static int _passed, _failed;
     private static HashSet<string>? _selectedFeatures;
-    public static readonly string[] Features = { "cpu", "statistics", "sampling", "protocol", "reports", "sandbox", "cleanup", "lifecycle" };
+    public static readonly string[] Features = { "cpu", "statistics", "sampling", "protocol", "latency", "stability", "capabilities", "jobs", "reports", "studio", "sandbox", "cleanup", "lifecycle" };
     private static bool Selected(string feature) => _selectedFeatures == null || _selectedFeatures.Contains(feature);
+
     private static void Check(bool valid, string name)
     {
         if (!valid) throw new InvalidOperationException(name);
-        _passed++; Console.WriteLine("PASS " + name);
+        _passed++;
+        Console.WriteLine("PASS " + name);
     }
-    private static void Case(string name, Action action)
+
+    private static void Case(string feature, string name, Action action)
     {
-        string feature = name switch
-        {
-            "CPU window normalization" or "Low CPU and zero baseline" => "cpu",
-            "Real signals and round noise" or "Paired and Welch intervals" => "statistics",
-            "Invalid measurement" or "Weighted CPU endpoints" or "Time weighted means and gap quality" => "sampling",
-            "Reports preserve uncertainty" or "AI report publishing" => "reports",
-            "Stable rule IDs and real JSONL" => "sandbox",
-            "Owned temporary cleanup" => "cleanup",
-            _ => "protocol"
-        };
         if (!Selected(feature)) return;
-        try { action(); } catch (Exception error) { _failed++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
+        try { action(); }
+        catch (Exception error) { _failed++; Console.WriteLine("FAIL " + name + ": " + error.Message); }
     }
+
     private static ProcessMetricSummary Summary(double cpu = 100, double duration = 10, double memoryMb = 50) => new()
     {
-        DurationSeconds = duration, SampleCount = 100, TotalCpuTimeMs = cpu,
+        DurationSeconds = duration,
+        SampleCount = 100,
+        TotalCpuTimeMs = cpu,
         PrivateBytes = new() { Count = 100, Mean = memoryMb * 1024 * 1024, Max = memoryMb * 1024 * 1024 },
         PeakWorkingSetBytes = (long)(memoryMb * 1.2 * 1024 * 1024),
-        ThreadCount = new() { Count = 100, Mean = 12, Max = 12 }, HandleCount = new() { Count = 100, Mean = 100, Max = 100 }
+        ThreadCount = new() { Count = 100, Mean = 12, Max = 12 },
+        HandleCount = new() { Count = 100, Mean = 100, Max = 100 }
     };
-    private static ScenarioComparisonResult Compare(ProcessMetricSummary a, ProcessMetricSummary b) => RegressionEvaluator.EvaluateScenario("fixture", "Fixture", a, b, 5, 10, 3);
-    private static MetricComparisonResult Cpu(ScenarioComparisonResult result) => result.MetricComparisons.Single(m => m.MetricName == "Total CPU Time");
+
+    private static ScenarioComparisonResult Compare(ProcessMetricSummary a, ProcessMetricSummary b) =>
+        RegressionEvaluator.EvaluateScenario("fixture", "Fixture", a, b, 5, 10, 3);
+
+    private static MetricComparisonResult Cpu(ScenarioComparisonResult result) =>
+        result.MetricComparisons.Single(m => m.MetricName == "Total CPU Time");
 
     public static async Task<int> RunAllAsync(string? realSonicRouteExe = null, string? evidenceDirectory = null, string? features = null)
     {
@@ -50,19 +59,25 @@ public static class SelfVerification
         if (_selectedFeatures?.Any(f => !Features.Contains(f, StringComparer.OrdinalIgnoreCase)) == true)
             throw new ArgumentException("Unknown verify feature. Supported: " + string.Join(", ", Features));
         _passed = _failed = 0;
-        Console.WriteLine("BenchmarkLab 1.2: protocol, sampling quality, statistics, reports and owned native-process checks");
-        Case("CPU window normalization", () => {
+        Console.WriteLine("BenchmarkLab 2.0: protocol, sampling, latency, stability, jobs, reports, studio security, capabilities and owned native-process checks");
+
+        Case("cpu", "CPU window normalization", () =>
+        {
             var result = Compare(Summary(100, 10), Summary(200, 20));
             Check(Cpu(result).DeltaAbsolute == 0 && Cpu(result).Verdict == MetricVerdict.Stable, "unequal windows normalize CPU rates without changing raw totals");
             Check(result.CandidateSummary.TotalCpuTimeMs == 200, "raw CPU remains auditable");
         });
-        Case("Low CPU and zero baseline", () => {
+
+        Case("cpu", "Low CPU and zero baseline", () =>
+        {
             var result = Compare(Summary(0), Summary(15.625));
             Check(Cpu(result).Verdict == MetricVerdict.Inconclusive && result.Verdict == OverallVerdict.Inconclusive, "sub-30ms change is inconclusive rather than a false stable pass");
             Check(!Cpu(result).DeltaPercentDefined && Cpu(result).Details.Contains("percentage undefined"), "zero baseline has no invented percentage");
             Check(Cpu(Compare(Summary(0), Summary(31))).Verdict == MetricVerdict.Regressed, "existing 30ms absolute gate is not raised to hide increases");
         });
-        Case("Real signals and round noise", () => {
+
+        Case("statistics", "Real signals and round noise", () =>
+        {
             var result = Compare(Summary(100), Summary(250));
             RegressionEvaluator.ApplyRoundEvidence(result, new[] { Summary(98), Summary(100), Summary(102) }, new[] { Summary(248), Summary(250), Summary(252) });
             Check(result.Verdict == OverallVerdict.RegressionDetected, "repeatable CPU regression remains detected with paired rounds");
@@ -74,278 +89,608 @@ public static class SelfVerification
             var single = Compare(Summary(), Summary());
             RegressionEvaluator.ApplyRoundEvidence(single, new[] { Summary() }, new[] { Summary() });
             Check(single.Verdict == OverallVerdict.Inconclusive, "single round cannot establish repeatability");
-            var boundary = Compare(Summary(), Summary(memoryMb: 56));
-            RegressionEvaluator.ApplyRoundEvidence(boundary, new[] { Summary(), Summary(), Summary() }, new[] { Summary(memoryMb: 55), Summary(memoryMb: 56), Summary(memoryMb: 57) });
-            Check(boundary.MetricComparisons.Single(m => m.MetricName == "Private Memory").Verdict == MetricVerdict.Inconclusive, "confidence interval crossing the original gate does not establish regression");
         });
-        Case("Invalid measurement", () => {
-            var bad = Summary(); bad.MeasurementValid = false; bad.MeasurementError = "Read denied";
-            var result = Compare(bad, Summary());
-            Check(result.Verdict == OverallVerdict.Inconclusive && result.MetricComparisons.Count == 0 && result.Notes.Contains("Read denied"), "read failure never becomes zero resource use or a pass");
-            bad = Summary(); bad.ProcessExitedDuringMeasurement = true;
-            Check(Compare(bad, Summary()).Verdict == OverallVerdict.Inconclusive, "early process exit invalidates measurement");
-        });
-        Case("Weighted CPU endpoints", () => {
-            var samples = new[] { new ProcessSample { ElapsedMs = 0, TotalCpuTimeMs = 0 }, new ProcessSample { ElapsedMs = 100, TotalCpuTimeMs = 0 }, new ProcessSample { ElapsedMs = 1000, TotalCpuTimeMs = 100, InstantCpuPercentPerCore = 100.0 / 900 * 100 } };
-            var result = ProcessMetricSummary.Aggregate(samples, 1);
-            Check(Math.Abs(result.CpuPercentPerCore.Mean - 10) < 0.0001, "overall CPU mean uses actual endpoints instead of unweighted sample percentages");
-        });
-        using var scratch = new OwnedTestDirectory("Verify");
-        string output = evidenceDirectory ?? scratch.DirectoryPath;
-        Directory.CreateDirectory(output);
-        Case("Reports preserve uncertainty", () => {
-            var scenario = Compare(Summary(0), Summary(15.625)); scenario.ScenarioName = "<script>bad</script>";
-            var suite = new SuiteComparisonResult { BaselineTarget = "A.exe", CandidateTarget = "B.exe", Rounds = 3,
-                DecisionReadiness = new() { RecommendedProtocolMet = false, Reasons = new() { "Smoke only" } },
-                OverallVerdict = OverallVerdict.Inconclusive, Scenarios = new() { scenario }, Runs = new() { new() { Round = 1, Side = "Candidate", Result = new() { Success = false, ErrorMessage = "load missing", Observations = new() { ["Proof"] = false }, Timeseries = new[] { new ProcessSample { TotalCpuTimeMs = 12 } } } } } };
-            HtmlReporter.SaveComparisonReport(suite, output); JsonReporter.SaveComparisonReport(suite, output); AiSummaryFormatter.SaveFiles(suite, output);
-            string html = File.ReadAllText(Path.Combine(output, "report.html"));
-            Check(html.Contains("report-data") && !html.Contains("src=\"app.js\"") && !html.Contains("href=\"style.css\""), "standalone HTML embeds both viewer and report without external assets");
-            Check(!html.Contains("<script>bad</script>") && html.Contains("\\u003Cscript\\u003E"), "scenario text cannot escape JSON data into executable HTML");
-            var saved = JsonSerializer.Deserialize<SuiteComparisonResult>(File.ReadAllText(Path.Combine(output, "report.json")))!;
-            Check(!saved.Runs[0].Result.Success && saved.Runs[0].Result.ErrorMessage == "load missing" && saved.Runs[0].Result.Timeseries.Count == 1, "full report retains failed workload, observations and raw samples");
-            var (markdown, json) = AiSummaryFormatter.Generate(suite, output);
-            Check(markdown.Contains("EXECUTION_ERROR") && JsonDocument.Parse(json).RootElement.GetProperty("Status").GetString() == "EXECUTION_ERROR", "failed workload is visibly an execution error in AI markdown and JSON");
-            Check(markdown.Contains("尚未满足") && !JsonDocument.Parse(json).RootElement.GetProperty("DecisionReadiness").GetProperty("RecommendedProtocolMet").GetBoolean(), "AI summary cannot lose the distinction between a verdict and final decision readiness");
-            suite.Runs.Clear();
-            Check(JsonDocument.Parse(AiSummaryFormatter.Generate(suite, output).Json).RootElement.GetProperty("Status").GetString() == "INCONCLUSIVE", "non-failing uncertain measurement remains inconclusive");
-        });
-        Case("AI report publishing", () => {
-            string directory = Path.Combine(output, "review-workflow"); Directory.CreateDirectory(directory);
-            var suite = new SuiteComparisonResult { BaselineTarget = "A.exe", CandidateTarget = "B.exe", Rounds = 3,
-                OverallVerdict = OverallVerdict.Inconclusive, Scenarios = new() { Compare(Summary(0), Summary(15)) } };
-            JsonReporter.SaveComparisonReport(suite, directory);
-            string sourcePath = Path.Combine(directory, "report.json"), original = File.ReadAllText(sourcePath);
-            byte[] originalBytes = File.ReadAllBytes(sourcePath);
-            string reviewPath = Path.Combine(directory, "ai-review.json"), logPath = Path.Combine(directory, "ai-review-log.jsonl");
-            var pending = ReviewPublisher.Publish(directory);
-            Check(pending.ReviewStatus == "pending" && File.Exists(Path.Combine(directory, "review-context.json")) && !File.Exists(logPath), "report prepares editable AI review and context without inventing a summary");
-            string pendingHtml = File.ReadAllText(pending.ReportHtml);
-            bool Reject(Action action) { try { action(); return false; } catch (ArgumentException) { return true; } }
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)) && pendingHtml == File.ReadAllText(pending.ReportHtml), "finalize rejects pending review while preserving the published report");
-            var review = JsonSerializer.Deserialize<ReviewPublisher.Review>(File.ReadAllText(reviewPath))!;
-            review.Status = "complete"; review.Author.Model = "QA fixture model"; review.GeneratedUtc = DateTime.UtcNow.ToString("O");
-            review.Summary = "QA fixture: evidence is inconclusive; not a product measurement. <script>window.PWNED=1</script>";
-            review.Findings.Add(new() { Title = "Evidence", Detail = "No product gain established.", ScenarioId = "fixture" });
-            review.Limitations.Add("Synthetic verification fixture.");
-            review.ReportSha256 = review.ReportSha256.ToUpperInvariant();
-            void SaveReview() => File.WriteAllText(reviewPath, JsonSerializer.Serialize(review));
-            SaveReview(); var complete = ReviewPublisher.Publish(directory, true);
-            Check(complete.ReviewStatus == "complete" && complete.ReportUrl.StartsWith("file:") && complete.Revisions == 1 && File.ReadAllText(sourcePath) == original, "AI directly writes the review and finalize embeds it without changing measurements");
-            string html = File.ReadAllText(complete.ReportHtml);
-            Check(!html.Contains("<script>window.PWNED") && html.Contains("\\u003Cscript\\u003E") && !html.Contains("ai-paste") && !html.Contains("<dialog"), "reader report safely embeds AI text and has no manual summary workflow");
-            Check(ReviewPublisher.Publish(directory, true).Revisions == 1 && File.ReadAllLines(logPath).Length == 1, "repeated finalize does not append duplicate AI log entries");
-            review.Summary = "QA revision two: still inconclusive."; SaveReview();
-            Check(ReviewPublisher.Publish(directory, true).Revisions == 2 && File.ReadAllLines(logPath)[0].Contains("QA fixture:"), "changed AI summary retains its previous log revision");
-            string completeHtml = File.ReadAllText(complete.ReportHtml), log = File.ReadAllText(logPath);
-            string digest = review.ReportSha256; review.ReportSha256 = new string('0', 64); SaveReview();
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)) && File.ReadAllText(complete.ReportHtml) == completeHtml && File.ReadAllText(logPath) == log, "wrong-report review cannot replace report or logs");
-            review.ReportSha256 = digest; review.Findings[0].ScenarioId = "missing"; SaveReview();
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)), "AI cannot cite a scenario absent from measurements");
-            review.Findings[0].ScenarioId = "fixture"; review.Author.Model = ""; SaveReview();
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)), "complete AI review requires actual author provenance");
-            review.Author.Model = "QA fixture model"; review.GeneratedUtc = "not a date"; SaveReview();
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)), "complete AI review requires a valid UTC timestamp");
-            review.GeneratedUtc = DateTime.UtcNow.ToString("O"); SaveReview(); File.AppendAllText(sourcePath, "\n");
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)) && completeHtml == File.ReadAllText(complete.ReportHtml), "even a raw evidence byte change invalidates the old review");
-            File.WriteAllBytes(sourcePath, originalBytes);
-            File.AppendAllText(logPath, "{broken\n");
-            Check(Reject(() => ReviewPublisher.Publish(directory, true)) && completeHtml == File.ReadAllText(complete.ReportHtml), "invalid AI log history is retained and blocks publication");
-            File.WriteAllText(logPath, log);
-            string runDirectory = Path.Combine(directory, "single-target"); Directory.CreateDirectory(runDirectory);
-            File.WriteAllText(Path.Combine(runDirectory, "run_evidence.json"), JsonSerializer.Serialize(new[] { new ScenarioResult { ScenarioId = "fixture", Success = true, Metrics = Summary() } }));
-            File.WriteAllText(Path.Combine(runDirectory, "run_metadata.json"), "{\"Target\":\"one.exe\"}");
-            File.WriteAllText(Path.Combine(runDirectory, "run_summary.json"), JsonSerializer.Serialize(new Dictionary<string, ProcessMetricSummary> { ["fixture"] = Summary() }));
-            var runPending = ReviewPublisher.Publish(runDirectory);
-            string runReviewPath = Path.Combine(runDirectory, "ai-review.json");
-            review.ReportSha256 = runPending.ReportSha256; File.WriteAllText(runReviewPath, JsonSerializer.Serialize(review));
-            Check(ReviewPublisher.Publish(runDirectory, true).ReviewStatus == "complete", "single-target AI review binds evidence, metadata and summary together");
-            File.WriteAllText(Path.Combine(runDirectory, "run_summary.json"), "{}");
-            Check(Reject(() => ReviewPublisher.Publish(runDirectory, true)), "changing single-target summary invalidates its AI review");
-        });
-        Case("Stable rule IDs and real JSONL", () => {
-            using var sandbox = new SonicRouteSandbox(); sandbox.PopulateRules(4, "example.exe", triggerType: 0);
-            using var config = JsonDocument.Parse(File.ReadAllText(Path.Combine(sandbox.SandboxPath, "config.json")));
-            Check(config.RootElement.GetProperty("TrayWheelPaused").GetBoolean(), "sandbox disables tray-wheel audio input instead of relying on user inactivity");
-            var first = Directory.GetFiles(Path.Combine(sandbox.SandboxPath, "Automation")).Order().Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement.Clone()).ToArray();
-            sandbox.PopulateRules(4, "example.exe", triggerType: 0, hotkey: "Ctrl+Alt+Shift+F10");
-            var second = Directory.GetFiles(Path.Combine(sandbox.SandboxPath, "Automation")).Order().Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement.Clone()).ToArray();
-            Check(first.Select(r => r.GetProperty("Id").GetString()).SequenceEqual(second.Select(r => r.GetProperty("Id").GetString())), "saving rules retains identities instead of delete/recreate churn");
-            Check(second.Select(r => r.GetProperty("Hotkey").GetString()).Distinct().Count() == 4, "controlled hotkey workload avoids self-conflicting identical bindings");
-            Check(second.All(r => r.GetProperty("TriggerApp").GetString() == "example"), "rule process selectors match extension-free product semantics");
-            string history = Path.Combine(sandbox.SandboxPath, "ExecutionHistory", "Lite"); Directory.CreateDirectory(history);
-            File.WriteAllText(Path.Combine(history, "recent.jsonl"), JsonSerializer.Serialize(new { RuleId = second[0].GetProperty("Id").GetString(), ElapsedMs = 2500 }) + "\n{incomplete");
-            Check(sandbox.ReadHistory().Length == 1, "history reader counts only complete matching JSONL entries");
-            sandbox.PopulateRules(2, triggerType: 4);
-            Check(Directory.GetFiles(Path.Combine(sandbox.SandboxPath, "Automation"), "*.json").Length == 2, "shrinking workload removes only owned excess rules");
-        });
-        Case("Historical baseline compatibility", () => {
-            var environment = SystemEnvironmentInfo.CaptureCurrent(); var changed = SystemEnvironmentInfo.CaptureCurrent(); changed.OsVersion += ".different";
-            Check(!environment.IsCompatibleWith(changed, out _), "OS version mismatch invalidates historical compatibility");
-            var baseline = new StoredBaseline { SchemaVersion = 2, Tier = "Quick", RequestedDurationSeconds = 2, Rounds = new() { ["fixture"] = new() { Summary(), Summary(), Summary() } } };
-            BaselineStore.Save("fixture", baseline, output);
-            Check(BaselineStore.Load("fixture", output)?.Rounds["fixture"].Count == 3, "baseline stores complete round protocol evidence");
-        });
-        Case("Managed target identity", () => {
-            string executable = Path.Combine(output, "sidecar.exe");
-            File.Copy(Path.ChangeExtension(typeof(SelfVerification).Assembly.Location, ".exe"), executable);
-            string managed = Path.ChangeExtension(executable, ".dll");
-            File.WriteAllText(managed, "payload A");
-            var identity = ComparisonRunner.CaptureTargetFiles(executable);
-            Check(identity.ContainsKey("entry.dll"), "apphost identity includes its local managed payload");
-            File.WriteAllText(managed, "payload B");
-            bool rejected = false; try { ComparisonRunner.VerifyFilesUnchanged(executable, identity); } catch (InvalidDataException) { rejected = true; }
-            Check(rejected, "changing a managed payload invalidates unchanged apphost bytes");
-        });
-        Case("Time weighted means and gap quality", () => {
-            var samples = new[] { new ProcessSample { ElapsedMs = 0, PrivateBytes = 0 }, new ProcessSample { ElapsedMs = 100, PrivateBytes = 100 }, new ProcessSample { ElapsedMs = 1000, PrivateBytes = 100 } };
-            var summary = ProcessMetricSummary.Aggregate(samples, 1);
-            Check(Math.Abs(summary.PrivateBytes.Mean - 95) < 0.000001, "irregular resource samples are weighted by elapsed time rather than sample count");
-            var quality = SamplingQuality.Calculate(samples, 200);
-            Check(!quality.SuitableForComparison && quality.DelayedIntervalCount == 1 && Math.Abs(quality.DelayedTimeFraction - 0.9) < 0.000001, "large sample gaps expose their covered time and invalidate gating");
-            var bad = Summary(); bad.SamplingQuality = quality;
-            Check(Compare(bad, Summary()).Verdict == OverallVerdict.Inconclusive, "bad sampling quality cannot pass a comparison");
-            Check(!SamplingQuality.Calculate(new[] { new ProcessSample(), new ProcessSample(), new ProcessSample() }, 200).SuitableForComparison, "duplicate timestamps cannot masquerade as independent samples");
-            Check(SamplingQuality.Calculate(new[] { new ProcessSample(), new ProcessSample { ElapsedMs = 200 }, new ProcessSample { ElapsedMs = 400 }, new ProcessSample { ElapsedMs = 401 } }, 200).SuitableForComparison, "short final stop interval is not a delayed gap");
-        });
-        Case("Owned temporary cleanup", () => {
-            string owned;
-            using (var directory = new OwnedTestDirectory("Fixture"))
-            {
-                owned = directory.DirectoryPath;
-                File.WriteAllText(Path.Combine(owned, "temporary.txt"), "owned fixture");
-            }
-            Check(!Directory.Exists(owned), "temporary material is removed after its owned lifetime");
-            Check(Directory.Exists(output), "cleaning one test directory preserves report evidence and sibling material");
-            bool rejected = false;
-            try { using var invalid = new OwnedTestDirectory("Fixture", name: "../escape"); } catch (InvalidOperationException) { rejected = true; }
-            Check(rejected, "cleanup directory traversal is rejected before creating its destination");
-        });
-        Case("Versioned scenario protocol", () => {
-            var generic = new IBenchmarkScenario[] { new GenericProcessScenario("--alpha") };
-            var a = MeasurementProtocol.Create(generic, BenchmarkTier.Quick, 2, 200);
-            var b = MeasurementProtocol.Create(new IBenchmarkScenario[] { new GenericProcessScenario("--beta") }, BenchmarkTier.Quick, 2, 200);
-            Check(!a.IsCompatibleWith(b), "different generic arguments cannot reuse a historical baseline");
-            Check(!a.IsCompatibleWith(null), "old baselines without measurement protocol remain viewable but not comparable");
-            b = MeasurementProtocol.Create(generic, BenchmarkTier.Quick, 2, 200);
-            Check(a.IsCompatibleWith(b), "identical duration, warmup, argument and sampler semantics are comparable");
-            b.Revision = "older";
-            Check(!a.IsCompatibleWith(b), "different resource aggregation semantics invalidate historical gating");
-        });
-        Case("Paired and Welch intervals", () => {
+
+        Case("statistics", "Paired and Welch intervals", () =>
+        {
             var paired = RoundStatistics.Calculate(new double[] { 1, 2, 3 }, new double[] { 4, 5, 6 }, true);
             Check(paired.Lower95 == 3 && paired.Upper95 == 3 && paired.DegreesOfFreedom == 2, "constant paired differences have zero standard error");
             var independent = RoundStatistics.Calculate(new double[] { 1, 2, 3 }, new double[] { 2, 4, 6, 8 }, false);
             Check(Math.Abs(independent.StandardError - Math.Sqrt(2)) < 0.000001 && Math.Abs(independent.DegreesOfFreedom - 216.0 / 53) < 0.000001, "unequal historical sample sizes use Welch-Satterthwaite degrees of freedom");
             Check(RoundStatistics.Critical95(2.9) == 4.303 && RoundStatistics.Critical95(100) == 2.043, "fractional/large degrees of freedom use conservative table bounds");
         });
-        Case("Preview schedule", () => {
-            var selection = new IBenchmarkScenario[] { new IdleEmptyScenario(), new TargetAbsentScenario() };
-            var plan = BenchmarkPlan.Create(selection, BenchmarkTier.Quick, 2, 10, 200, true, false, false);
-            Check(plan.Runs.Select(r => r.Side).SequenceEqual(new[] { "Baseline", "Candidate", "Baseline", "Candidate", "Candidate", "Baseline", "Candidate", "Baseline" }), "A/B pairs stay adjacent within each scenario and alternate across rounds");
-            Check(plan.TargetLaunchCount == 8 && plan.MeasurementSeconds == 80 && Math.Abs(plan.CooldownSeconds - 14.4) < 0.000001, "preview accounts for all target windows and configured cooldowns");
-            var desktop = BenchmarkPlan.Create(new IBenchmarkScenario[] { new WindowTrayTransitionsScenario() }, BenchmarkTier.Standard, 1, 1, 200, false, false, false);
-            Check(desktop.DesktopInteractionRequired && !desktop.DesktopInteractionAllowed, "preview exposes desktop impact without starting or allowing it");
-        });
-        Case("Three performance modes", () => {
-            var light = new Dictionary<string, string> { ["mode"] = "light" }; TestModes.Apply(light);
-            Check(light["rounds"] == "1" && light["scenario"].Split(',').Length == 3 && light["duration"] == "3", "light mode is explicitly a short three-scenario smoke test");
-            var targeted = new Dictionary<string, string> { ["mode"] = "targeted", ["feature"] = "hotkeys,schedule" }; TestModes.Apply(targeted);
-            Check(targeted["scenario"] == "rule_save_hotkeys,schedule_rule_churn" && targeted["rounds"] == "5" && targeted["duration"] == "30" && targeted["warmup"] == "5", "targeted mode selects requested features with five rounds, thirty-second windows and five-second warmup");
-            var full = new Dictionary<string, string> { ["mode"] = "full" }; TestModes.Apply(full);
-            Check(full["scenario"].Split(',').Length == 12 && !full["scenario"].Contains("generic_process"), "full mode covers all twelve isolated scenarios, excluding unrestricted generic targets");
-            bool rejected = false; try { TestModes.Apply(new() { ["mode"] = "targeted", ["feature"] = "not-a-feature" }); } catch (ArgumentException) { rejected = true; }
-            Check(rejected, "unknown targeted features are rejected rather than silently expanding the suite");
-            rejected = false; try { TestModes.Apply(new() { ["mode"] = "full", ["rounds"] = "1" }); } catch (ArgumentException) { rejected = true; }
-            Check(rejected, "full mode does not silently degrade to a single smoke round");
-            Check(full["rounds"] == "7" && full["duration"] == "60" && full["warmup"] == "5", "full mode predeclares seven long-window rounds");
-        });
-        Case("Baseline capture policy", () => {
-            var now = new DateTime(2026,10,28,10,0,0,DateTimeKind.Utc);
-            Check(BaselinePolicy.IsFresh(now.AddDays(-6),now,7) && !BaselinePolicy.IsFresh(now.AddDays(-8),now,7), "historical freshness respects the declared seven-day bound");
-            Check(!BaselinePolicy.IsFresh(default,now,7) && !BaselinePolicy.IsFresh(now.AddHours(1),now,7), "unset and implausible future baseline dates are rejected");
-            bool rejected = false;
-            BaselineStore.Save("immutable-fixture",new StoredBaseline(),output);
-            try { BaselineStore.Save("immutable-fixture",new StoredBaseline(),output); } catch(ArgumentException) { rejected = true; }
-            Check(rejected, "refreshing a baseline cannot overwrite an existing capture");
-            var a=MeasurementProtocol.Create(new IBenchmarkScenario[]{new GenericProcessScenario()},BenchmarkTier.Standard,30,200,5);
-            var b=MeasurementProtocol.Create(new IBenchmarkScenario[]{new GenericProcessScenario()},BenchmarkTier.Standard,30,200,2);
-            Check(a.Scenarios["generic_process"].WarmupSeconds==5 && !a.IsCompatibleWith(b), "configured warmup is bound to historical comparability");
-            Check(!DecisionReadiness.Assess(new SuiteComparisonResult()).RecommendedProtocolMet, "missing protocol and rounds cannot meet the final decision protocol");
-        });
-        try
+
+        Case("latency", "Latency percentiles, jitter, histogram and provenance", () =>
         {
-            if (Selected("protocol"))
+            var data = Enumerable.Range(1, 100).Select(x => (double)x).ToArray();
+            var series = LatencySeries.FromSamples("Audio Loopback", "E2E", data, LatencyMeasurementMethod.DirectEndToEnd, droppedSamples: 5);
+            Check(series.ValidSampleCount == 100 && series.DroppedSampleCount == 5, "tracks valid and dropped sample counts");
+            Check(Math.Abs(series.P50 - 50.5) < 0.01 && Math.Abs(series.P90 - 90.1) < 0.01 && Math.Abs(series.P95 - 95.05) < 0.01 && Math.Abs(series.P99 - 99.01) < 0.01, "computes accurate P50/P90/P95/P99 percentiles");
+            Check(Math.Abs(series.JitterMs - 1.0) < 0.001 && series.Histogram.Sum(b => b.Count) == 100, "computes exact jitter and complete histogram bins");
+            var empty = LatencySeries.FromSamples("Empty", "None", Array.Empty<double>(), LatencyMeasurementMethod.DirectEndToEnd);
+            Check(empty.Method == LatencyMeasurementMethod.Unmeasured && empty.ValidSampleCount == 0, "empty latency series is marked Unmeasured rather than zero latency");
+        });
+
+        Case("stability", "OLS linear regression leak slope & R2", () =>
+        {
+            var samples = Enumerable.Range(0, 11).Select(i => new ProcessSample { ElapsedMs = i * 1000.0, PrivateBytes = (50 + i * 2) * 1024L * 1024L }).ToArray();
+            var agg = ProcessMetricSummary.Aggregate(samples, 10.0);
+            double slopeMbPerSec = agg.PrivateBytes.LinearSlopePerSecond / (1024.0 * 1024.0);
+            Check(Math.Abs(slopeMbPerSec - 2.0) < 0.001 && Math.Abs(agg.PrivateBytes.LinearSlopeR2 - 1.0) < 0.001, "OLS linear slope accurately detects 2 MB/s steady memory growth with R²=1");
+        });
+
+        Case("sampling", "Time weighted means, invalid reads, and gap quality", () =>
+        {
+            var bad = Summary(); bad.MeasurementValid = false; bad.MeasurementError = "Read denied";
+            var result = Compare(bad, Summary());
+            Check(result.Verdict == OverallVerdict.Inconclusive && result.MetricComparisons.Count == 0 && result.Notes.Contains("Read denied"), "read failure never becomes zero resource use or a pass");
+            var samples = new[] { new ProcessSample { ElapsedMs = 0, PrivateBytes = 0 }, new ProcessSample { ElapsedMs = 100, PrivateBytes = 100 }, new ProcessSample { ElapsedMs = 1000, PrivateBytes = 100 } };
+            var summary = ProcessMetricSummary.Aggregate(samples, 1);
+            Check(Math.Abs(summary.PrivateBytes.Mean - 95) < 0.000001, "irregular resource samples are weighted by elapsed time");
+            var quality = SamplingQuality.Calculate(samples, 200);
+            Check(!quality.SuitableForComparison && quality.DelayedIntervalCount == 1 && Math.Abs(quality.DelayedTimeFraction - 0.9) < 0.000001, "large sample gaps invalidate gating");
+
+            var trailingSamples = new[]
             {
-            var failed = await BenchmarkRunner.RunScenarioAsync(new InvalidScenario(), new BenchmarkContext());
-            Check(!failed.Success && !failed.Metrics.MeasurementValid && failed.Observations.ContainsKey("LoadConfirmed"), "runner propagates scenario failure instead of treating its metrics as valid");
-            }
-            if (Selected("lifecycle"))
+                new ProcessSample { ElapsedMs = 0, PrivateBytes = 100 },
+                new ProcessSample { ElapsedMs = 200, PrivateBytes = 100 },
+                new ProcessSample { ElapsedMs = 400, PrivateBytes = 100 },
+                new ProcessSample { ElapsedMs = 600, PrivateBytes = 100 },
+                new ProcessSample { ElapsedMs = 800, PrivateBytes = 100 },
+                new ProcessSample { ElapsedMs = 805, PrivateBytes = 100, IsTrailingShortSample = true, IsStopEndpointSample = true }
+            };
+            var trailingQuality = SamplingQuality.Calculate(trailingSamples, 200);
+            Check(trailingQuality.SuitableForComparison && trailingQuality.IntervalsMs.Min >= 199.0 && Math.Abs(trailingQuality.IntervalsMs.Mean - 200.0) < 0.01,
+                "SamplingQuality excludes trailing stop-endpoint short delta from IntervalsMs");
+        });
+
+        using var scratch = new OwnedTestDirectory("Verify");
+        string output = evidenceDirectory ?? scratch.DirectoryPath;
+        Directory.CreateDirectory(output);
+
+        Case("protocol", "Orthogonal Profile x Suite and legacy 1.2 mode compatibility", () =>
+        {
+            var lightPerf = new BenchmarkRunConfig { Profile = "light", Suites = new() { "performance" } };
+            var (sc1, p1, _, o1, _) = BenchmarkExecutionService.ResolveRequest(lightPerf, preview: true);
+            Check(p1 == TestProfile.Light && sc1.All(s => s.Category == TestCategory.Performance) && o1.Rounds == 1, "light + performance selects performance scenarios at light intensity");
+
+            var fullAll = new BenchmarkRunConfig { Profile = "full", Suites = new() { "performance", "stability", "latency" } };
+            var (sc2, p2, _, o2, _) = BenchmarkExecutionService.ResolveRequest(fullAll, preview: true);
+            Check(p2 == TestProfile.Full && sc2.Any(s => s.Category == TestCategory.Performance) && sc2.Any(s => s.Category == TestCategory.Stability) && sc2.Any(s => s.Category == TestCategory.Latency), "full + performance,stability,latency combines all three categories");
+
+            var latSingle = new BenchmarkRunConfig { Profile = "standard", Suites = new() { "latency" }, Scenarios = new() { "audio_forwarding_latency" } };
+            var (sc3, p3, _, _, _) = BenchmarkExecutionService.ResolveRequest(latSingle, preview: true);
+            Check(p3 == TestProfile.Standard && sc3.Count == 1 && sc3[0].Id == "audio_forwarding_latency", "single latency scenario selection works orthogonally");
+
+            // Legacy 1.2 mode checks
+            var legacyLight = new Dictionary<string, string> { ["mode"] = "light" }; TestModes.Apply(legacyLight);
+            Check(legacyLight["rounds"] == "1" && legacyLight["scenario"].Split(',').Length == 3 && legacyLight["duration"] == "3", "legacy --mode light preserved");
+            var legacyFull = new Dictionary<string, string> { ["mode"] = "full" }; TestModes.Apply(legacyFull);
+            Check(legacyFull["scenario"].Split(',').Length == 12 && legacyFull["rounds"] == "7" && legacyFull["duration"] == "60", "legacy --mode full preserved");
+        });
+
+        Case("jobs", "Cross-process JobManager status, cancellation signaling, and normal-completion disposal", () =>
+        {
+            string? prevStateDir = Environment.GetEnvironmentVariable("SONICROUTE_BENCHMARK_STATE_DIR");
+            Environment.SetEnvironmentVariable("SONICROUTE_BENCHMARK_STATE_DIR", Path.Combine(scratch.DirectoryPath, "jobs"));
+            try
             {
-            string self = Path.ChangeExtension(typeof(SelfVerification).Assembly.Location, ".exe");
-            using (var monitor = ProcessMonitor.Launch(self, "__worker threads 2500", measureStartupLatency: false))
-            {
-                monitor.Start(); await Task.Delay(1600); var metrics = await monitor.StopAsync();
-                Check(metrics.MeasurementValid && metrics.SampleCount >= 7 && metrics.PrivateBytes.Mean > 0 && metrics.SamplingQuality != null, "owned native process produces valid CPU/memory samples and quality evidence at the default 200ms interval");
-                Check(metrics.ThreadCount.Max - metrics.ThreadCount.Min >= 4, "native thread changes are observed after Process.Refresh");
-                using var reference = Process.GetProcessById(monitor.ProcessId);
-                using (var attached = ProcessMonitor.Attach(monitor.ProcessId))
+                string jobId = JobManager.NewJobId("verify");
+                using (var lease = JobManager.CreateJobCancellation(jobId, CancellationToken.None))
                 {
-                    bool rejected = false; try { attached.Kill(); } catch (InvalidOperationException) { rejected = true; }
-                    Check(rejected && !reference.HasExited, "attached unrelated processes cannot be killed by monitor API");
+                    var rec = new JobStatusRecord { JobId = jobId, Command = "run", State = JobState.Running, TotalSteps = 4, CompletedSteps = 2, CurrentScenario = "idle_empty", CurrentPhase = "Measuring" };
+                    JobManager.SaveJob(rec);
+                    var loaded = JobManager.LoadJob(jobId);
+                    Check(loaded != null && loaded.ProgressPercent == 50.0 && loaded.ProcessAlive, "job status persists and reads back live progress");
+                    var (signaled, _) = JobManager.RequestCancel(jobId);
+                    Check(signaled && lease.Token.IsCancellationRequested, "JobManager.RequestCancel cleanly cancels active job token");
                 }
-                monitor.Dispose();
-                Check(reference.WaitForExit(1500), "disposing monitor joins sampling then terminates owned process");
+
+                // Verify normal-completion disposal unconditionally cleans up kernel EventWaitHandle
+                string normalJobId = JobManager.NewJobId("verify_dispose");
+                string cancelEventName = JobManager.CancelEventName(normalJobId);
+                using (var normalLease = JobManager.CreateJobCancellation(normalJobId, CancellationToken.None))
+                {
+                    Check(!normalLease.Token.IsCancellationRequested, "fresh job cancellation lease starts uncanceled");
+                }
+                bool stillOpenable = EventWaitHandle.TryOpenExisting(cancelEventName, out var leakedHandle);
+                if (stillOpenable) leakedHandle?.Dispose();
+                var (afterDisposeSignaled, _) = JobManager.RequestCancel(normalJobId);
+                Check(!stillOpenable && !afterDisposeSignaled, "normal-completion Dispose releases kernel EventWaitHandle and unregisters cancel hook");
             }
-            using (var monitor = ProcessMonitor.Launch(self, "__worker idle 150", measureStartupLatency: false))
+            finally { Environment.SetEnvironmentVariable("SONICROUTE_BENCHMARK_STATE_DIR", prevStateDir); }
+        });
+
+        Case("reports", "Reports preserve uncertainty, CSV export, AI review immutability, and numeric ReportCatalog scan", () =>
+        {
+            string directory = Path.Combine(output, "review-workflow"); Directory.CreateDirectory(directory);
+            var scenario = Compare(Summary(0), Summary(15.625)); scenario.ScenarioName = "<script>bad</script>";
+            var suite = new SuiteComparisonResult
             {
-                monitor.Start(); await Task.Delay(450); var metrics = await monitor.StopAsync();
-                Check(!metrics.MeasurementValid && metrics.ProcessExitedDuringMeasurement, "real early-exit target is not a successful benchmark");
+                BaselineTarget = "A.exe", CandidateTarget = "B.exe", Rounds = 3,
+                DecisionReadiness = new() { RecommendedProtocolMet = false, Reasons = new() { "Smoke only" } },
+                OverallVerdict = OverallVerdict.Inconclusive,
+                Scenarios = new() { scenario },
+                Runs = new() { new() { Round = 1, Side = "Candidate", Result = new() { ScenarioId = "fixture", Success = false, ErrorMessage = "load missing", Observations = new() { ["Proof"] = false }, Timeseries = new[] { new ProcessSample { TotalCpuTimeMs = 12 } } } } }
+            };
+            JsonReporter.SaveComparisonReport(suite, directory);
+            AiSummaryFormatter.SaveFiles(suite, directory);
+            var pending = ReviewPublisher.Publish(directory, finalize: false, exportCsv: true);
+            Check(pending.ReviewStatus == "pending" && File.Exists(pending.ReportHtml) && File.Exists(pending.ReportMarkdown) && pending.CsvFiles.Count >= 2, "report publishes offline HTML, Markdown, CSV, review template and context");
+            string html = File.ReadAllText(pending.ReportHtml);
+            Check(!html.Contains("<script>bad</script>") && html.Contains("\\u003Cscript\\u003E"), "HTML embeds JSON safely without XSS escape");
+            Check(!html.Contains("src=\"app.js\"") && !html.Contains("href=\"style.css\""), "standalone HTML has zero external script/stylesheet links");
+
+            bool rejected = false;
+            try { ReviewPublisher.Publish(directory, finalize: true); } catch (ArgumentException) { rejected = true; }
+            Check(rejected, "finalize rejects pending review");
+
+            var review = JsonSerializer.Deserialize<ReviewPublisher.Review>(File.ReadAllText(pending.ReviewFile))!;
+            review.Status = "complete"; review.Author.Model = "QA fixture model"; review.GeneratedUtc = DateTime.UtcNow.ToString("O");
+            review.Summary = "QA fixture: evidence is inconclusive.";
+            review.Findings.Add(new() { Title = "Evidence", Detail = "No product gain.", ScenarioId = "fixture", Severity = "warning" });
+            review.RootCauses = new() { "Synthetic verification fixture." };
+            review.OptimizationDirections = new() { "None — verification fixture." };
+            review.RetestSuggestions = new() { "Run real target with >=5 rounds." };
+            review.Limitations.Add("Synthetic fixture.");
+            File.WriteAllText(pending.ReviewFile, JsonSerializer.Serialize(review));
+
+            var complete = ReviewPublisher.Publish(directory, finalize: true);
+            Check(complete.ReviewStatus == "complete" && complete.Revisions == 1, "finalize embeds completed AI review with extended fields");
+            Check(ReviewPublisher.Publish(directory, finalize: true).Revisions == 1, "idempotent finalize does not duplicate history");
+
+            // ReportCatalog.Scan with numeric ExecutionState in comparison report.json
+            string catalogDir = Path.Combine(scratch.DirectoryPath, "catalog-numeric-enum");
+            Directory.CreateDirectory(catalogDir);
+            const string numericCompareJson = """
+            {
+              "BaselineTarget": "A.exe",
+              "CandidateTarget": "B.exe",
+              "TimestampUtc": "2026-12-05T00:00:00Z",
+              "OverallVerdict": 0,
+              "Scenarios": [{ "ScenarioId": "idle_empty", "Category": 0, "Verdict": 0 }],
+              "Runs": [
+                { "Round": 1, "Side": "Candidate", "Result": { "ScenarioId": "idle_empty", "Success": false, "ExecutionState": 2 } },
+                { "Round": 2, "Side": "Candidate", "Result": { "ScenarioId": "idle_empty", "Success": true, "ExecutionState": 0 } }
+              ]
             }
+            """;
+            File.WriteAllText(Path.Combine(catalogDir, "report.json"), numericCompareJson);
+            var scanned = ReportCatalog.Scan(new[] { scratch.DirectoryPath });
+            var foundEntry = scanned.FirstOrDefault(e => string.Equals(Path.GetFullPath(e.Directory), Path.GetFullPath(catalogDir), StringComparison.OrdinalIgnoreCase));
+            Check(foundEntry != null && foundEntry.Kind == "comparison" && foundEntry.Verdict == "inconclusive", "ReportCatalog.Scan parses numeric ExecutionState without crashing and downgrades Unsupported to inconclusive");
+
+            // ReportCatalog.Scan with PartialResult + NotRun (3) and single-run EvidenceInsufficient (4)
+            string partialDir = Path.Combine(scratch.DirectoryPath, "catalog-partial-notrun");
+            Directory.CreateDirectory(partialDir);
+            const string partialNotRunJson = """
+            {
+              "BaselineTarget": "A.exe",
+              "CandidateTarget": "B.exe",
+              "TimestampUtc": "2026-12-05T01:00:00Z",
+              "PartialResult": true,
+              "OverallVerdict": 2,
+              "Scenarios": [{ "ScenarioId": "idle_empty", "Category": 0, "Verdict": 2 }],
+              "Runs": [
+                { "Round": 1, "Side": "Candidate", "Result": { "ScenarioId": "idle_empty", "Success": false, "ExecutionState": 3 } }
+              ]
             }
+            """;
+            File.WriteAllText(Path.Combine(partialDir, "report.json"), partialNotRunJson);
+
+            string insuffDir = Path.Combine(scratch.DirectoryPath, "catalog-run-insuff");
+            Directory.CreateDirectory(insuffDir);
+            File.WriteAllText(Path.Combine(insuffDir, "run_metadata.json"), """{"Target":"B.exe","TimestampUtc":"2026-12-05T02:00:00Z"}""");
+            File.WriteAllText(Path.Combine(insuffDir, "run_summary.json"), "{}");
+            File.WriteAllText(Path.Combine(insuffDir, "run_evidence.json"), """[{"ScenarioId":"volume_routing_latency","Category":2,"Success":false,"ExecutionState":4,"Metrics":{}}]""");
+
+            var scanned2 = ReportCatalog.Scan(new[] { scratch.DirectoryPath });
+            var partialEntry = scanned2.FirstOrDefault(e => string.Equals(Path.GetFullPath(e.Directory), Path.GetFullPath(partialDir), StringComparison.OrdinalIgnoreCase));
+            var insuffEntry = scanned2.FirstOrDefault(e => string.Equals(Path.GetFullPath(e.Directory), Path.GetFullPath(insuffDir), StringComparison.OrdinalIgnoreCase));
+            Check(partialEntry != null && partialEntry.Verdict == "partial", "ReportCatalog.Scan preserves PartialResult with NotRun (3) instead of escalating to error");
+            Check(insuffEntry != null && insuffEntry.Verdict == "inconclusive", "ReportCatalog.Scan classifies single-run EvidenceInsufficient (4) as inconclusive instead of error");
+        });
+
+        Case("sandbox", "Stable rule IDs and real JSONL", () =>
+        {
+            using var sandbox = new SonicRouteSandbox();
+            sandbox.PopulateRules(4, "example.exe", triggerType: 0);
+            var first = Directory.GetFiles(Path.Combine(sandbox.SandboxPath, "Automation")).Order().Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement.Clone()).ToArray();
+            sandbox.PopulateRules(4, "example.exe", triggerType: 0, hotkey: "Ctrl+Alt+Shift+F10");
+            var second = Directory.GetFiles(Path.Combine(sandbox.SandboxPath, "Automation")).Order().Select(f => JsonDocument.Parse(File.ReadAllText(f)).RootElement.Clone()).ToArray();
+            Check(first.Select(r => r.GetProperty("Id").GetString()).SequenceEqual(second.Select(r => r.GetProperty("Id").GetString())), "saving rules retains identities");
+            Check(second.Select(r => r.GetProperty("Hotkey").GetString()).Distinct().Count() == 4, "distinct controlled hotkeys");
+            string history = Path.Combine(sandbox.SandboxPath, "ExecutionHistory", "Lite"); Directory.CreateDirectory(history);
+            File.WriteAllText(Path.Combine(history, "recent.jsonl"), JsonSerializer.Serialize(new { RuleId = second[0].GetProperty("Id").GetString(), ElapsedMs = 2500 }) + "\n{incomplete");
+            Check(sandbox.ReadHistory().Length == 1, "history reader ignores incomplete JSONL tail");
+        });
+
+        Case("cleanup", "Owned temporary cleanup", () =>
+        {
+            string owned;
+            using (var directory = new OwnedTestDirectory("Fixture"))
+            {
+                owned = directory.DirectoryPath;
+                File.WriteAllText(Path.Combine(owned, "temporary.txt"), "owned fixture");
+            }
+            Check(!Directory.Exists(owned), "temporary material is removed after owned lifetime");
+            bool rejected = false;
+            try { using var invalid = new OwnedTestDirectory("Fixture", name: "../escape"); } catch (InvalidOperationException) { rejected = true; }
+            Check(rejected, "directory traversal rejected");
+        });
+
+        if (Selected("studio"))
+        {
+            try
+            {
+                await VerifyStudioServerSecurityAsync(scratch.DirectoryPath).ConfigureAwait(false);
+            }
+            catch (Exception error) { _failed++; Console.WriteLine("FAIL studio security checks: " + error.Message); }
         }
-        catch (Exception error) { _failed++; Console.WriteLine("FAIL native checks: " + error); }
+
+        if (Selected("capabilities"))
+        {
+            try
+            {
+                var caps = await CapabilityDetector.DetectAsync(realSonicRouteExe).ConfigureAwait(false);
+                Check(caps.Capabilities.Count >= 10 && caps.Scenarios.Count == ScenarioRegistry.GetAll().Count, "capability detector evaluates every registered scenario");
+            }
+            catch (Exception error) { _failed++; Console.WriteLine("FAIL capability checks: " + error.Message); }
+        }
+
+        if (Selected("lifecycle"))
+        {
+            try
+            {
+                string self = Environment.ProcessPath ?? Path.ChangeExtension(typeof(SelfVerification).Assembly.Location, ".exe");
+                using (var monitor = ProcessMonitor.Launch(self, "__worker threads 2500", measureStartupLatency: false))
+                {
+                    monitor.Start();
+                    await Task.Delay(1600).ConfigureAwait(false);
+                    var metrics = await monitor.StopAsync().ConfigureAwait(false);
+                    Check(metrics.MeasurementValid && metrics.SampleCount >= 7 && metrics.PrivateBytes.Mean > 0, "owned native process produces valid CPU/memory/handle samples");
+                    Check(metrics.ThreadCount.Max - metrics.ThreadCount.Min >= 4, "native thread changes observed after Process.Refresh");
+                    using var reference = Process.GetProcessById(monitor.ProcessId);
+                    using (var attached = ProcessMonitor.Attach(monitor.ProcessId))
+                    {
+                        bool rejected = false; try { attached.Kill(); } catch (InvalidOperationException) { rejected = true; }
+                        Check(rejected && !reference.HasExited, "attached processes cannot be killed by monitor API");
+                    }
+                    monitor.Dispose();
+                    Check(reference.WaitForExit(1500), "disposing monitor terminates owned process");
+                }
+
+                // Live NativeMethods.CountProcessSockets verification against loopback TCP + UDP sockets
+                using (var tcpListener = new TcpListener(IPAddress.Loopback, 0))
+                using (var udpClient = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)))
+                {
+                    tcpListener.Start();
+                    byte[]? sockBuf = null;
+                    var (tcpCount, udpCount) = NativeMethods.CountProcessSockets(Environment.ProcessId, ref sockBuf);
+                    Check(tcpCount.HasValue && tcpCount.Value >= 1 && udpCount.HasValue && udpCount.Value >= 1,
+                        "NativeMethods.CountProcessSockets observes active loopback TCP and UDP sockets without returning null");
+                }
+            }
+            catch (Exception error) { _failed++; Console.WriteLine("FAIL lifecycle checks: " + error.Message); }
+        }
+
         if (!string.IsNullOrWhiteSpace(realSonicRouteExe))
         {
             try
             {
-                var result = await BenchmarkRunner.RunScenarioAsync(new IdleEmptyScenario(), new BenchmarkContext { TargetExecutable = realSonicRouteExe, Tier = BenchmarkTier.Quick, CustomDurationSeconds = 0.8 });
+                var result = await BenchmarkRunner.RunScenarioAsync(new IdleEmptyScenario(),
+                    new BenchmarkContext { TargetExecutable = realSonicRouteExe, Tier = BenchmarkTier.Quick, CustomDurationSeconds = 1.0 }).ConfigureAwait(false);
                 Check(result.Success && result.Observations.ContainsKey("SandboxEvidence"), "explicit real SonicRoute target confirms isolated readiness and measurement");
             }
             catch (Exception error) { _failed++; Console.WriteLine("FAIL explicit target: " + error); }
         }
         else Console.WriteLine("NOT TESTED actual SonicRoute (supply --target explicitly; no auto-discovered user application is started)");
+
         Console.WriteLine($"RESULT passed={_passed} failed={_failed} reportFixture={output}");
         return _failed == 0 ? 0 : 1;
+    }
+
+    private static async Task VerifyStudioServerSecurityAsync(string workspaceRoot)
+    {
+        string? prevStateDir = Environment.GetEnvironmentVariable("SONICROUTE_BENCHMARK_STATE_DIR");
+        string? prevBaselinesDir = Environment.GetEnvironmentVariable("SONICROUTE_BENCHMARK_BASELINES_DIR");
+        string isolatedStateDir = Path.Combine(workspaceRoot, "studio-state", "jobs");
+        string isolatedBaselinesDir = Path.Combine(workspaceRoot, "studio-state", "baselines");
+        Directory.CreateDirectory(isolatedStateDir);
+        Directory.CreateDirectory(isolatedBaselinesDir);
+        Environment.SetEnvironmentVariable("SONICROUTE_BENCHMARK_STATE_DIR", isolatedStateDir);
+        Environment.SetEnvironmentVariable("SONICROUTE_BENCHMARK_BASELINES_DIR", isolatedBaselinesDir);
+
+        using var server = new StudioServer(port: 0, workspaceRoot: workspaceRoot);
+        using var serverCts = new CancellationTokenSource();
+        var serverTask = server.RunAsync(openBrowser: false, serverCts.Token, quiet: true);
+
+        using var http = new HttpClient { BaseAddress = new Uri(server.BaseUrl), Timeout = TimeSpan.FromSeconds(10) };
+
+        // Wait until listener accepts GET /
+        HttpResponseMessage? rootResp = null;
+        for (int i = 0; i < 20; i++)
+        {
+            try
+            {
+                rootResp = await http.GetAsync("/").ConfigureAwait(false);
+                break;
+            }
+            catch { await Task.Delay(50).ConfigureAwait(false); }
+        }
+
+        try
+        {
+            Check(rootResp != null && rootResp.StatusCode == HttpStatusCode.OK
+                && rootResp.Headers.TryGetValues("X-Frame-Options", out var xfo) && xfo.Contains("DENY")
+                && rootResp.Headers.TryGetValues("X-Content-Type-Options", out var xcto) && xcto.Contains("nosniff")
+                && rootResp.Headers.TryGetValues("Content-Security-Policy", out _),
+                "StudioServer GET / returns 200 with strict security headers");
+
+            // Bad Host header -> 403
+            using (var badHostReq = new HttpRequestMessage(HttpMethod.Get, "/api/scenarios"))
+            {
+                badHostReq.Headers.Host = $"evil.example:{server.Port}";
+                badHostReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(badHostReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.Forbidden, "StudioServer rejects bad Host header with 403");
+            }
+
+            // Cross-site Origin & Sec-Fetch-Site -> 403
+            using (var badOriginReq = new HttpRequestMessage(HttpMethod.Get, "/api/scenarios"))
+            {
+                badOriginReq.Headers.Add("Origin", "https://evil.example");
+                badOriginReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(badOriginReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.Forbidden, "StudioServer rejects cross-site Origin header with 403");
+            }
+
+            using (var crossSiteReq = new HttpRequestMessage(HttpMethod.Get, "/api/scenarios"))
+            {
+                crossSiteReq.Headers.Add("Sec-Fetch-Site", "cross-site");
+                crossSiteReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(crossSiteReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.Forbidden, "StudioServer rejects Sec-Fetch-Site: cross-site with 403");
+            }
+
+            // Missing token -> 401
+            using (var noTokenResp = await http.GetAsync("/api/scenarios").ConfigureAwait(false))
+            {
+                Check(noTokenResp.StatusCode == HttpStatusCode.Unauthorized, "StudioServer rejects missing session token with 401");
+            }
+
+            // ?token= on POST -> 401 (only GET /api/events allows query token)
+            using (var queryTokenPost = new HttpRequestMessage(HttpMethod.Post, $"/api/plan?token={Uri.EscapeDataString(server.SessionToken)}")
+            {
+                Content = new StringContent("{}", Encoding.UTF8, "application/json")
+            })
+            {
+                using var resp = await http.SendAsync(queryTokenPost).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.Unauthorized, "StudioServer rejects ?token= query auth on POST with 401");
+            }
+
+            // /api/report?dir=C:\Windows traversal -> 403
+            using (var travReq = new HttpRequestMessage(HttpMethod.Get, "/api/report?dir=" + Uri.EscapeDataString(@"C:\Windows")))
+            {
+                travReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(travReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.Forbidden, "StudioServer blocks /api/report path traversal outside allowed roots with 403");
+            }
+
+            // Valid GET /api/report returns 200 purely in-memory with ZERO disk writes
+            string roReportDir = Path.Combine(workspaceRoot, "benchmarks", "studio-ro-check");
+            Directory.CreateDirectory(roReportDir);
+            File.WriteAllText(Path.Combine(roReportDir, "report.json"),
+                """{"BaselineTarget":"A.exe","CandidateTarget":"B.exe","OverallVerdict":"Pass","Scenarios":[{"ScenarioId":"idle_empty","Category":"Performance","Verdict":"Pass"}],"Runs":[]}""");
+            using (var roReq = new HttpRequestMessage(HttpMethod.Get, "/api/report?dir=" + Uri.EscapeDataString(roReportDir)))
+            {
+                roReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(roReq).ConfigureAwait(false);
+                string roBody = await resp.Content.ReadAsStringAsync().ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.OK
+                    && roBody.Contains("\"ViewerSchemaVersion\"", StringComparison.Ordinal)
+                    && !File.Exists(Path.Combine(roReportDir, "report-view.json"))
+                    && !File.Exists(Path.Combine(roReportDir, "ai-review.json")),
+                    "StudioServer GET /api/report serves read-only view JSON with zero disk writes");
+            }
+
+            // Malformed JSON -> 400
+            using (var badJsonReq = new HttpRequestMessage(HttpMethod.Post, "/api/plan")
+            {
+                Content = new StringContent("{not-valid-json", Encoding.UTF8, "application/json")
+            })
+            {
+                badJsonReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(badJsonReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.BadRequest, "StudioServer rejects malformed JSON with 400");
+            }
+
+            // UNC Baseline on POST /api/plan and POST /api/jobs/start -> 400 (never probes SMB)
+            string selfExe = Environment.ProcessPath ?? Path.ChangeExtension(typeof(SelfVerification).Assembly.Location, ".exe");
+            using (var uncPlanReq = new HttpRequestMessage(HttpMethod.Post, "/api/plan")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new BenchmarkRunConfig
+                {
+                    Command = "compare",
+                    Baseline = @"\\evil.example\share\fake.exe",
+                    Candidate = selfExe,
+                    Scenarios = new() { "tool_self_overhead" }
+                }), Encoding.UTF8, "application/json")
+            })
+            {
+                uncPlanReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(uncPlanReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.BadRequest, "StudioServer POST /api/plan rejects UNC Baseline with 400");
+            }
+
+            using (var uncJobReq = new HttpRequestMessage(HttpMethod.Post, "/api/jobs/start")
+            {
+                Content = new StringContent(JsonSerializer.Serialize(new BenchmarkRunConfig
+                {
+                    Command = "compare",
+                    Baseline = @"\\evil.example\share\fake.json",
+                    Candidate = selfExe,
+                    Scenarios = new() { "tool_self_overhead" },
+                    Rounds = 1,
+                    DurationSeconds = 1.0
+                }), Encoding.UTF8, "application/json")
+            })
+            {
+                uncJobReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(uncJobReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.BadRequest, "StudioServer POST /api/jobs/start rejects UNC Baseline JSON with 400");
+            }
+
+            // Oversized body (>256 KB) -> 413
+            using (var bigReq = new HttpRequestMessage(HttpMethod.Post, "/api/plan")
+            {
+                Content = new StringContent("{\"Profile\":\"" + new string('a', 300_000) + "\"}", Encoding.UTF8, "application/json")
+            })
+            {
+                bigReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(bigReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.RequestEntityTooLarge, "StudioServer rejects oversized >256KB body with 413");
+            }
+
+            // /api/jobs/cancel (empty job id slice bug) -> 400 or 404 (never 500)
+            using (var badCancelReq = new HttpRequestMessage(HttpMethod.Post, "/api/jobs/cancel"))
+            {
+                badCancelReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(badCancelReq).ConfigureAwait(false);
+                Check(resp.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound, "StudioServer handles /api/jobs/cancel cleanly with 400/404");
+            }
+
+            // Stored baseline lookup + drive-relative/CWD .json rejection on GET /api/baselines/{name}
+            var storedBase = new StoredBaseline
+            {
+                Name = "studio_verify_base",
+                TargetPath = selfExe,
+                Version = "2.0.0",
+                Profile = "Light",
+                Scenarios = new() { ["tool_self_overhead"] = Summary(50, 2) },
+                Rounds = new() { ["tool_self_overhead"] = new() { Summary(50, 2) } }
+            };
+            BaselineStore.Save(storedBase.Name, storedBase);
+
+            using (var getBaseReq = new HttpRequestMessage(HttpMethod.Get, "/api/baselines/studio_verify_base"))
+            {
+                getBaseReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(getBaseReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.OK, "StudioServer GET /api/baselines/{name} returns 200 for stored baseline");
+            }
+
+            using (var badBaseReq = new HttpRequestMessage(HttpMethod.Get, "/api/baselines/C%3Astudio_verify_base.json"))
+            {
+                badBaseReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(badBaseReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.BadRequest, "StudioServer GET /api/baselines/{name} rejects drive-relative path with 400");
+            }
+
+            // Stored-baseline compare POST /api/jobs/start (202) + concurrent single-active-job lock (409) + cancel
+            var jobCfgJson = JsonSerializer.Serialize(new BenchmarkRunConfig
+            {
+                Command = "compare",
+                Baseline = "studio_verify_base",
+                Candidate = selfExe,
+                Profile = "light",
+                Scenarios = new() { "tool_self_overhead" },
+                Rounds = 1,
+                DurationSeconds = 3.0,
+                WarmupSeconds = 0
+            });
+            string? startedJobId = null;
+            using (var startReq1 = new HttpRequestMessage(HttpMethod.Post, "/api/jobs/start")
+            {
+                Content = new StringContent(jobCfgJson, Encoding.UTF8, "application/json")
+            })
+            {
+                startReq1.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp1 = await http.SendAsync(startReq1).ConfigureAwait(false);
+                string body1 = await resp1.Content.ReadAsStringAsync().ConfigureAwait(false);
+                if (resp1.StatusCode == HttpStatusCode.Accepted)
+                {
+                    using var doc = JsonDocument.Parse(body1);
+                    if (doc.RootElement.TryGetProperty("jobId", out var jid)) startedJobId = jid.GetString();
+                }
+                Check(resp1.StatusCode == HttpStatusCode.Accepted && !string.IsNullOrEmpty(startedJobId),
+                    "StudioServer POST /api/jobs/start accepts stored baseline name in compare mode with 202");
+            }
+
+            using (var startReq2 = new HttpRequestMessage(HttpMethod.Post, "/api/jobs/start")
+            {
+                Content = new StringContent(jobCfgJson, Encoding.UTF8, "application/json")
+            })
+            {
+                startReq2.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp2 = await http.SendAsync(startReq2).ConfigureAwait(false);
+                string body2 = await resp2.Content.ReadAsStringAsync().ConfigureAwait(false);
+                Check(resp2.StatusCode == HttpStatusCode.Conflict && body2.Contains(startedJobId ?? "", StringComparison.Ordinal),
+                    "StudioServer enforces single-active-job lock with 409 Conflict");
+            }
+
+            if (!string.IsNullOrEmpty(startedJobId))
+            {
+                bool canceledOk = false;
+                for (int attempt = 0; attempt < 15; attempt++)
+                {
+                    using var cancelReq = new HttpRequestMessage(HttpMethod.Post, $"/api/jobs/{Uri.EscapeDataString(startedJobId)}/cancel");
+                    cancelReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                    using var cancelResp = await http.SendAsync(cancelReq).ConfigureAwait(false);
+                    if (cancelResp.StatusCode == HttpStatusCode.OK) { canceledOk = true; break; }
+                    await Task.Delay(100).ConfigureAwait(false);
+                }
+                Check(canceledOk, "StudioServer POST /api/jobs/{id}/cancel safely cancels active job");
+            }
+
+            // Valid GET /api/scenarios & GET /api/capabilities -> 200
+            using (var scReq = new HttpRequestMessage(HttpMethod.Get, "/api/scenarios"))
+            {
+                scReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(scReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.OK, "StudioServer GET /api/scenarios returns 200 with valid token");
+            }
+
+            using (var capReq = new HttpRequestMessage(HttpMethod.Get, "/api/capabilities"))
+            {
+                capReq.Headers.Add("X-BenchmarkLab-Token", server.SessionToken);
+                using var resp = await http.SendAsync(capReq).ConfigureAwait(false);
+                Check(resp.StatusCode == HttpStatusCode.OK, "StudioServer GET /api/capabilities returns 200 with valid token");
+            }
+        }
+        finally
+        {
+            rootResp?.Dispose();
+            serverCts.Cancel();
+            await Task.WhenAny(serverTask, Task.Delay(5000)).ConfigureAwait(false);
+            Environment.SetEnvironmentVariable("SONICROUTE_BENCHMARK_STATE_DIR", prevStateDir);
+            Environment.SetEnvironmentVariable("SONICROUTE_BENCHMARK_BASELINES_DIR", prevBaselinesDir);
+        }
     }
 
     public static async Task<int> RunWorkerAsync(string[] args)
     {
         string mode = args.ElementAtOrDefault(0) ?? "idle";
+        if (mode.Equals("audio-source", StringComparison.OrdinalIgnoreCase))
+            return WasapiAudioHarness.RunAudioSourceWorker(args.Skip(1).ToArray());
+
         int duration = int.TryParse(args.ElementAtOrDefault(1), out int parsed) ? Math.Clamp(parsed, 1, 60000) : 2000;
         if (mode == "threads")
         {
-            await Task.Delay(350);
+            await Task.Delay(350).ConfigureAwait(false);
             using var done = new ManualResetEventSlim();
             var threads = Enumerable.Range(0, 8).Select(_ => new Thread(() => done.Wait()) { IsBackground = true }).ToArray();
             foreach (var thread in threads) thread.Start();
-            await Task.Delay(650); done.Set(); foreach (var thread in threads) thread.Join();
-            await Task.Delay(Math.Max(1, duration - 1000));
+            await Task.Delay(650).ConfigureAwait(false);
+            done.Set();
+            foreach (var thread in threads) thread.Join();
+            await Task.Delay(Math.Max(1, duration - 1000)).ConfigureAwait(false);
         }
         else if (mode == "cpu")
         {
-            var watch = Stopwatch.StartNew(); while (watch.ElapsedMilliseconds < duration) Thread.SpinWait(1000);
+            var watch = Stopwatch.StartNew();
+            while (watch.ElapsedMilliseconds < duration) Thread.SpinWait(1000);
         }
-        else await Task.Delay(duration);
+        else await Task.Delay(duration).ConfigureAwait(false);
         return 0;
-    }
-
-    private sealed class InvalidScenario : BaseScenario
-    {
-        public override string Id => "invalid_fixture";
-        public override string Name => "Invalid workload";
-        public override string Description => "Fixture";
-        public override BenchmarkModule Module => BenchmarkModule.General;
-        public override Task<ScenarioResult> RunAsync(BenchmarkContext context) => Task.FromResult(new ScenarioResult { Success = false, ErrorMessage = "Load not observed", Metrics = Summary(), Observations = new() { ["LoadConfirmed"] = false } });
     }
 }

@@ -1,0 +1,16 @@
+{
+  "Schema": "BenchmarkLab.Config.v2",
+  "Command": "run",
+  "Target": ".\\path\\to\\SonicRoute.exe",
+  "Profile": "custom",
+  "Suites": ["stability"],
+  "Scenarios": ["endurance_leak_trend", "concurrent_ops_cancellation", "audio_forwarding_stability", "config_crash_recovery"],
+  "Rounds": 1,
+  "DurationSeconds": 30,
+  "WarmupSeconds": 3,
+  "Iterations": 20,
+  "Concurrency": 6,
+  "SampleIntervalMs": 200,
+  "ScenarioTimeoutSeconds": 300,
+  "ExportCsv": true
+}

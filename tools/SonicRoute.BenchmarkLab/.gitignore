@@ -1,0 +1,8 @@
+bin/
+obj/
+benchmarks/
+state/
+baselines/
+*.user
+*.suo
+.vs/

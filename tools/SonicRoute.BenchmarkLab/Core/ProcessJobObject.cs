@@ -1,28 +1,34 @@
-using System;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
-namespace SonicRoute.BenchmarkLab.Core
+namespace SonicRoute.BenchmarkLab.Core;
+
+internal sealed class ProcessJobObject : IDisposable
 {
-    /// <summary>
-    /// Encapsulates a Windows Job Object configured with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
-    /// Guarantees that any spawned test processes are automatically terminated by Windows kernel
-    /// when the job object handle is closed or if BenchmarkLab exits unexpectedly.
-    /// </summary>
-    internal sealed class ProcessJobObject : IDisposable
+    private sealed class SafeJobHandle : SafeHandleZeroOrMinusOneIsInvalid
     {
-        private IntPtr _jobHandle;
-        private bool _disposed;
-
-        public ProcessJobObject(string? name = null)
+        public SafeJobHandle(IntPtr handle) : base(ownsHandle: true)
         {
-            _jobHandle = NativeMethods.CreateJobObject(IntPtr.Zero, name);
-            if (_jobHandle == IntPtr.Zero)
-            {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Windows Job Object.");
-            }
+            SetHandle(handle);
+        }
 
+        protected override bool ReleaseHandle() => NativeMethods.CloseHandle(handle);
+    }
+
+    private readonly SafeJobHandle _jobHandle;
+    private int _disposed;
+
+    public ProcessJobObject(string? name = null)
+    {
+        IntPtr rawHandle = NativeMethods.CreateJobObject(IntPtr.Zero, name);
+        if (rawHandle == IntPtr.Zero)
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to create Windows Job Object.");
+
+        _jobHandle = new SafeJobHandle(rawHandle);
+        try
+        {
             var info = new NativeMethods.JOBOBJECT_EXTENDED_LIMIT_INFORMATION
             {
                 BasicLimitInformation = new NativeMethods.JOBOBJECT_BASIC_LIMIT_INFORMATION
@@ -31,58 +37,39 @@ namespace SonicRoute.BenchmarkLab.Core
                 }
             };
 
-            int length = Marshal.SizeOf(typeof(NativeMethods.JOBOBJECT_EXTENDED_LIMIT_INFORMATION));
-            IntPtr ptr = Marshal.AllocHGlobal(length);
-            try
+            unsafe
             {
-                Marshal.StructureToPtr(info, ptr, false);
+                uint length = (uint)sizeof(NativeMethods.JOBOBJECT_EXTENDED_LIMIT_INFORMATION);
                 if (!NativeMethods.SetInformationJobObject(
                     _jobHandle,
                     NativeMethods.JobObjectExtendedLimitInformation,
-                    ptr,
-                    (uint)length))
+                    (IntPtr)(&info),
+                    length))
                 {
                     throw new Win32Exception(Marshal.GetLastWin32Error(), "Failed to set Job Object extended limit information.");
                 }
             }
-            finally
-            {
-                Marshal.FreeHGlobal(ptr);
-            }
         }
-
-        public bool AssignProcess(Process process)
+        catch
         {
-            ObjectDisposedException.ThrowIf(_disposed, this);
-            if (process.HasExited) return false;
-
-            try
-            {
-                return NativeMethods.AssignProcessToJobObject(_jobHandle, process.Handle);
-            }
-            catch
-            {
-                return false;
-            }
+            _jobHandle.Dispose();
+            throw;
         }
+    }
 
-        public void Dispose()
-        {
-            if (!_disposed)
-            {
-                _disposed = true;
-                if (_jobHandle != IntPtr.Zero)
-                {
-                    NativeMethods.CloseHandle(_jobHandle);
-                    _jobHandle = IntPtr.Zero;
-                }
-            }
-            GC.SuppressFinalize(this);
-        }
+    public bool AssignProcess(Process process)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (process.HasExited) return false;
+        try { return NativeMethods.AssignProcessToJobObject(_jobHandle, process.Handle); }
+        catch { return false; }
+    }
 
-        ~ProcessJobObject()
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) == 0)
         {
-            Dispose();
+            _jobHandle.Dispose();
         }
     }
 }
