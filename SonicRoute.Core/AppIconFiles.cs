@@ -102,7 +102,7 @@ namespace SonicRoute.Core
             catch { /* A cleanup failure must not undo a saved setting. */ }
         }
 
-        internal static Dictionary<string, string> ExportAssets(AppConfig config)
+        public static Dictionary<string, string> ExportAssets(AppConfig config)
         {
             var assets = new Dictionary<string, string>(StringComparer.Ordinal);
             foreach (string name in NormalizeMappings(config.AppIcons).Values.Distinct(StringComparer.Ordinal))
@@ -115,7 +115,7 @@ namespace SonicRoute.Core
             foreach (var asset in ReadImportAssets(root, config)) SaveValidatedPng(asset.Key, asset.Value, out _);
         }
 
-        internal static List<KeyValuePair<string, byte[]>> ReadImportAssets(JsonElement root, AppConfig config)
+        public static List<KeyValuePair<string, byte[]>> ReadImportAssets(JsonElement root, AppConfig config)
         {
             if (!root.TryGetProperty("AppIconAssets", out var assets)) return new(); // Old JSON backups remain valid.
             if (assets.ValueKind != JsonValueKind.Object) throw new InvalidDataException("Invalid icon assets.");

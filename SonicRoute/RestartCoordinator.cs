@@ -15,7 +15,7 @@ namespace SonicRoute
         private static string EventName(string token) => @"Local\SonicRoute.Restart." + token;
 
         internal static async Task<bool> TryStartAsync(string executable,
-            Func<ProcessStartInfo, Process?>? start = null, int readyTimeoutMs = 6000)
+            Func<ProcessStartInfo, Process?>? start = null, int readyTimeoutMs = 6000, string? argumentsSuffix = null)
         {
             string token = Guid.NewGuid().ToString("N");
             using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, EventName(token));
@@ -25,6 +25,7 @@ namespace SonicRoute
             try
             {
                 string arguments = Switch + " " + AppInfo.CurrentProcessId + " " + token;
+                if (!string.IsNullOrEmpty(argumentsSuffix)) arguments += " " + argumentsSuffix;
 #if !NET48
                 if (AppRuntimeIdentity.Current.IsPackaged)
                 {
@@ -55,6 +56,8 @@ namespace SonicRoute
                 if (child != null) { child.Exited -= onExit; child.Dispose(); }
             }
         }
+
+        internal static bool IsHandoff(string[] args) => args.Length > 0 && args[0] == Switch;
 
         // Acknowledge only after resources initialize. Wait for the old process to
         // release its single-instance mutex before entering the replacement App.Run.

@@ -38,11 +38,21 @@ internal static partial class Program
     private static int Start(CandidateEnvironment env, string[] args)
     {
         if (args.FirstOrDefault() == "--control" && !env.IsIsolated) { CommandOutput.Write("isolated_profile_required"); return 2; }
+        bool handoff = RestartCoordinator.IsHandoff(args);
         if (!ProductProtocol.BeforeStartup(env, ref args)) return 0;
+        (string Id, bool AllowScripts)? restore = null;
+        if (handoff && args is ["--restore-configuration", var id, var scripts])
+        {
+            if (!Guid.TryParseExact(id, "N", out _) || scripts is not ("allow-scripts" or "disable-scripts")) return 2;
+            restore = (id, scripts == "allow-scripts");
+            args = ["--main"];
+        }
         var mode = ProductProtocol.ParseRule(args, out var selector);
         if (mode == RuleMode.Help)
         {
-            string language = ConfigService.Load().Language;
+            string language = "";
+            try { language = ConfigurationTransfer.ReadLocalSettings().Language; }
+            catch (Exception error) { ExceptionDiagnostics.Record("Config.CliHelp", error); }
             L10n.Instance.SetLanguage(string.IsNullOrWhiteSpace(language) ? HostStartup.DetectSystemLanguage() : language);
             CommandOutput.Write(L10n.T("Auto.CliHelp"));
             return 0;
@@ -70,11 +80,57 @@ internal static partial class Program
             return 6;
         }
 
+        string? importMessage = null;
+        if (restore != null || ConfigurationFiles.RecoveryPending)
+        {
+            using var lease = ConfigurationTransfer.ProfileLease.TryAcquire();
+            if (lease == null)
+            {
+                if (ConfigurationFiles.RecoveryPending)
+                {
+                    NativeDialogs.ShowError(0, BuildIdentity.DisplayName, L10n.T("Exp.ImportProfileBusy"));
+                    return 8;
+                }
+                if (restore is { } busy) ConfigurationTransfer.Discard(busy.Id);
+                importMessage = "Exp.ImportProfileBusy";
+            }
+            else
+            {
+                if (!RecoverConfiguration()) return 8;
+                if (restore is { } settings)
+                {
+                    try
+                    {
+                        ConfigurationTransfer.Apply(settings.Id, settings.AllowScripts);
+                        importMessage = "Exp.ImportRestored";
+                    }
+                    catch (Exception error)
+                    {
+                        ExceptionDiagnostics.Record("Config.Transfer.Apply", error);
+                        // Finish interrupted rollback before any owner can write settings.
+                        if (!RecoverConfiguration()) return 8;
+                        importMessage = "Exp.ImportApplyFailed";
+                    }
+                }
+            }
+        }
         var config = ApplicationHost.LoadSettings(env.IsIsolated);
         bool temporary = mode == RuleMode.Run;
         using var window = new NativeApplicationWindow(env.ActivationTitle, env.ActivationMessage, "", trayEnabled: !temporary);
         using var host = new ApplicationHost(env, window, instance, config);
-        return host.Run(args, temporary ? selector : null);
+        return host.Run(args, temporary ? selector : null, importMessage);
+    }
+
+    private static bool RecoverConfiguration()
+    {
+        try { ConfigurationFiles.RecoverInterrupted(); return true; }
+        catch (Exception error)
+        {
+            ExceptionDiagnostics.Record("Config.Transfer.Rollback", error);
+            NativeDialogs.ShowError(0, BuildIdentity.DisplayName,
+                string.Format(L10n.T("Exp.ImportRollbackPending"), ConfigurationFiles.BackupDirectory));
+            return false;
+        }
     }
 
     internal static int WriteRule(string json)

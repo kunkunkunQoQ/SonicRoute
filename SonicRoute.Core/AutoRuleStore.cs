@@ -325,6 +325,48 @@ namespace SonicRoute.Core
             }
         }
 
+#if NET10_0_OR_GREATER
+        public static byte[] CaptureTransfer()
+        {
+            lock (_lock)
+            {
+                EnsureLoaded();
+                var rules = _cache!.Select(rule => { var copy = rule.Clone(); copy.LastRunKey = ""; return copy; }).ToList();
+                return JsonSerializer.SerializeToUtf8Bytes(rules, PersistenceJsonContext.Default.ListAutoRule);
+            }
+        }
+
+        public static List<AutoRule> ReadTransfer(JsonElement source)
+        {
+            var rules = source.Deserialize(PersistenceJsonContext.Default.ListAutoRule) ?? throw new JsonException("Expected automation rules.");
+            var ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var rule in rules)
+            {
+                if (rule == null || string.IsNullOrWhiteSpace(rule.Id) || !ids.Add(rule.Id))
+                    throw new JsonException("Invalid or duplicate automation rule ID.");
+                rule.LastRunKey = "";
+                rule.SetSteps(rule.CloneSteps());
+            }
+            return rules;
+        }
+
+        public static Dictionary<string, byte[]> SerializeTransfer(List<AutoRule> rules)
+        {
+            var files = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
+            foreach (var rule in rules)
+            {
+                string stem = SanitizeFileName(rule.Name);
+                if (stem.Length > 80) stem = stem[..80].TrimEnd('.', ' ');
+                // Prefix also makes DOS device names safe without changing rule names or IDs.
+                stem = "rule-" + stem;
+                string file = stem + ".json";
+                for (int suffix = 1; files.ContainsKey(file); suffix++) file = $"{stem}({suffix}).json";
+                files.Add(file, JsonSerializer.SerializeToUtf8Bytes(rule, WriteContract));
+            }
+            return files;
+        }
+#endif
+
         /// <summary>按 Id 查规则。</summary>
         public static AutoRule? Find(string id)
         {

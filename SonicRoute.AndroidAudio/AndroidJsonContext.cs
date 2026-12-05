@@ -6,6 +6,7 @@ namespace SonicRoute.AndroidAudio;
 [JsonSerializable(typeof(AndroidAudioSettingsStore.SettingsFile))]
 [JsonSerializable(typeof(AndroidPhoneStore.LegacyFile))]
 [JsonSerializable(typeof(AndroidPhoneStore.PhoneFile))]
+[JsonSerializable(typeof(AndroidPhoneStore.TransferLibrary))]
 internal partial class AndroidSettingsJsonContext : JsonSerializerContext { }
 
 [JsonSourceGenerationOptions(GenerationMode = JsonSourceGenerationMode.Metadata)]

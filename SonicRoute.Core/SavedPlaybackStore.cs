@@ -80,6 +80,17 @@ public static class SavedPlaybackStore
 
     public static bool TryClear() => Update(null, null);
 
+    public static byte[] CaptureTransfer()
+    {
+        lock (Gate) return SerializeTransfer(ReadCurrent(out _, out _));
+    }
+
+    public static Dictionary<string, SavedPlaybackSelection> ReadTransfer(JsonElement source) =>
+        NormalizeEntries(source.Deserialize<Dictionary<string, SavedPlaybackSelection>>(Options));
+
+    public static byte[] SerializeTransfer(Dictionary<string, SavedPlaybackSelection> entries) =>
+        JsonSerializer.SerializeToUtf8Bytes(entries, Options);
+
     private static bool Update(string? appKey, SavedPlaybackSelection? selection)
     {
         lock (Gate)
@@ -155,20 +166,21 @@ public static class SavedPlaybackStore
 
     private static Dictionary<string, SavedPlaybackSelection> ReadFile(string path, out bool exists)
     {
-        var entries = new Dictionary<string, SavedPlaybackSelection>(Keys);
         FileStream stream;
         try { stream = OpenRead(path); }
-        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { exists = false; return entries; }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException) { exists = false; return new(Keys); }
         exists = true;
-        using (stream)
+        using (stream) return NormalizeEntries(JsonSerializer.Deserialize<Dictionary<string, SavedPlaybackSelection>>(stream, Options));
+    }
+
+    private static Dictionary<string, SavedPlaybackSelection> NormalizeEntries(Dictionary<string, SavedPlaybackSelection>? saved)
+    {
+        if (saved == null) throw new JsonException("Expected saved playback selections.");
+        var entries = new Dictionary<string, SavedPlaybackSelection>(Keys);
+        foreach (var item in saved)
         {
-            var saved = JsonSerializer.Deserialize<Dictionary<string, SavedPlaybackSelection>>(stream, Options)
-                ?? throw new JsonException("Expected saved playback selections.");
-            foreach (var item in saved)
-            {
-                if (string.IsNullOrWhiteSpace(item.Key) || item.Value == null) throw new JsonException("Invalid playback selection.");
-                if (item.Value.Outputs.Count > 1) entries[item.Key] = ReuseSelection(item.Key, item.Value);
-            }
+            if (string.IsNullOrWhiteSpace(item.Key) || item.Value == null) throw new JsonException("Invalid playback selection.");
+            if (item.Value.Outputs.Count > 1) entries[item.Key] = ReuseSelection(item.Key, item.Value);
         }
         return entries;
     }

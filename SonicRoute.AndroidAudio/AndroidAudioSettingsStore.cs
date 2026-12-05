@@ -40,8 +40,12 @@ public sealed partial class AndroidAudioSettingsStore
     public string FilePath { get; }
 
     public AndroidAudioSettingsStore(string filePath)
+        : this(filePath, load: true) { }
+
+    private AndroidAudioSettingsStore(string filePath, bool load)
     {
         FilePath = Path.GetFullPath(filePath);
+        if (!load) return;
         string backup = FilePath + ".bak";
         bool hasPrimary = File.Exists(FilePath), hasBackup = File.Exists(backup);
         if (!hasPrimary && !hasBackup) return;
@@ -63,26 +67,80 @@ public sealed partial class AndroidAudioSettingsStore
         {
             using var file = File.OpenRead(path);
             var saved = JsonSerializer.Deserialize(file, AndroidSettingsJsonContext.Default.SettingsFile);
-            if (saved?.Version is not (1 or 2 or 3) || saved.Apps == null) return false;
-            foreach (var entry in saved.Apps)
-            {
-                ValidateSourceKey(entry.Key[(entry.Key.LastIndexOf('\n') + 1)..]);
-                if (entry.Value != null) _apps[entry.Key] = entry.Value with
-                {
-                    Volume = Math.Clamp(entry.Value.Volume, 0, 100),
-                    DisplaySize = entry.Value.DisplaySize?.IsValid() == true ? entry.Value.DisplaySize : null,
-                    WindowSize = entry.Value.WindowSize?.IsValid() == true ? entry.Value.WindowSize : null
-                };
-            }
-            _additionalFields = saved.AdditionalFields;
-            LoadExternalAudio(saved);
-            if (saved.Streams != null)
-                foreach (var entry in saved.Streams)
-                    if (!string.IsNullOrEmpty(entry.Key) && entry.Value != null) _streams[entry.Key] = entry.Value.Normalize();
+            LoadState(saved);
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
         { Trace.WriteLine("Phone audio settings: " + ex.Message); return false; }
+    }
+
+    private void LoadState(SettingsFile? saved)
+    {
+        if (saved?.Version is not (1 or 2 or 3) || saved.Apps == null) throw new JsonException("Unsupported Android audio settings.");
+        foreach (var entry in saved.Apps)
+        {
+            ValidateSourceKey(entry.Key[(entry.Key.LastIndexOf('\n') + 1)..]);
+            if (entry.Value != null) _apps[entry.Key] = entry.Value with
+            {
+                Volume = Math.Clamp(entry.Value.Volume, 0, 100),
+                DisplaySize = entry.Value.DisplaySize?.IsValid() == true ? entry.Value.DisplaySize : null,
+                WindowSize = entry.Value.WindowSize?.IsValid() == true ? entry.Value.WindowSize : null
+            };
+        }
+        _additionalFields = saved.AdditionalFields;
+        LoadExternalAudio(saved);
+        if (saved.Streams != null)
+            foreach (var entry in saved.Streams)
+                if (!string.IsNullOrEmpty(entry.Key) && entry.Value != null) _streams[entry.Key] = entry.Value.Normalize();
+    }
+
+    private static bool IsPortableApp(string key) => key.IndexOf('\n') is var split && (split == -1 || IsSavedPhoneKey(key[..split]));
+
+    private static bool IsPortableOutput(string? id) => !AndroidOutputIdentity.IsPhoneOutput(id)
+        || AndroidOutputIdentity.TryParseDeviceId(id, out string phone, out _) && IsSavedPhoneKey(phone);
+
+    private SettingsFile PortableState()
+    {
+        var apps = _apps.Where(p => IsPortableApp(p.Key)).ToDictionary(p => p.Key, p => p.Value with
+        {
+            OutputId = IsPortableOutput(p.Value.OutputId) ? p.Value.OutputId : null,
+            ResumeOutputs = p.Value.ResumeOutputs?.Where(IsPortableOutput).ToArray()
+        }, StringComparer.Ordinal);
+        var streams = _streams.Where(p => IsSavedPhoneKey(p.Key)).ToDictionary(StringComparer.Ordinal);
+        return FileState(apps, streams) with
+        {
+            ExternalAudio = _externalAudio.Select(p => p with { Outputs = p.Outputs.Where(IsPortableOutput).ToArray() })
+                .Where(p => p.Outputs.Length > 0).ToArray(),
+            AirPlayReceiver = null
+        };
+    }
+
+    internal byte[] CaptureTransfer()
+    {
+        lock (_gate)
+        {
+            if (!_loadedSafely) throw new IOException("Android audio preferences could not be loaded.");
+            return JsonSerializer.SerializeToUtf8Bytes(PortableState(), AndroidSettingsJsonContext.Default.SettingsFile);
+        }
+    }
+
+    internal static byte[] ValidateTransfer(JsonElement source, string filePath)
+    {
+        var imported = new AndroidAudioSettingsStore(filePath, load: false);
+        imported.LoadState(source.Deserialize(AndroidSettingsJsonContext.Default.SettingsFile));
+        return imported.CaptureTransfer();
+    }
+
+    internal static byte[] ApplyTransfer(JsonElement source, string filePath)
+    {
+        var portable = source.Deserialize(AndroidSettingsJsonContext.Default.SettingsFile)
+            ?? throw new JsonException("Invalid Android audio settings.");
+        var local = new AndroidAudioSettingsStore(filePath);
+        if (!local._loadedSafely) throw new IOException("Existing Android audio preferences could not be read.");
+        foreach (var pair in local._apps.Where(p => !IsPortableApp(p.Key))) portable.Apps.TryAdd(pair.Key, pair.Value);
+        foreach (var pair in local._streams.Where(p => !IsSavedPhoneKey(p.Key))) portable.Streams!.TryAdd(pair.Key, pair.Value);
+        return JsonSerializer.SerializeToUtf8Bytes(portable with { AirPlayReceiver = local._airPlayReceiver },
+            AndroidSettingsJsonContext.Default.SettingsFile);
     }
 
     public AndroidAppAudioSettings Get(string package)

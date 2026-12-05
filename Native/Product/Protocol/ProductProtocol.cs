@@ -43,12 +43,20 @@ internal static class ProductProtocol
         => new(BuildIdentity.ProductVersion,
             profile.Edition, onOwner, profile.EnsureInstallTarget);
 
-    internal static Task<bool> RestartAsync() => RestartCoordinator.TryStartAsync(UpdateBootstrap.ExecutablePath, start: info =>
+    internal static Task<bool> RestartAsync() => StartRestartAsync(null);
+
+    internal static Task<bool> RestartWithConfigurationAsync(string id, bool allowScriptRules)
+    {
+        if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Invalid restore ID.");
+        return StartRestartAsync($"--restore-configuration {id} {(allowScriptRules ? "allow-scripts" : "disable-scripts")}");
+    }
+
+    private static Task<bool> StartRestartAsync(string? argumentsSuffix) => RestartCoordinator.TryStartAsync(UpdateBootstrap.ExecutablePath, start: info =>
     {
         info.UseShellExecute = false; // Child inherits the same candidate profile even outside its install directory.
         info.CreateNoWindow = true;
         return Process.Start(info);
-    });
+    }, argumentsSuffix: argumentsSuffix);
 
     // Called on a live host dispatch after service initialization (never while constructing the host).
     internal static async Task ConfirmUpdatedStartupAsync(Action requestExit)

@@ -127,7 +127,7 @@ public sealed partial class AndroidAudioSettingsStore
         return converted.SequenceEqual(_externalAudio) ? _externalAudio : converted.ToArray();
     }
 
-    private static bool IsSavedPhoneKey(string key) => key.StartsWith("device:", StringComparison.Ordinal)
+    internal static bool IsSavedPhoneKey(string key) => key.StartsWith("device:", StringComparison.Ordinal)
         && key.Length > "device:".Length || key.StartsWith("app:", StringComparison.Ordinal) && SrapInvite.IsFingerprint(key[4..]);
 
     private void LoadExternalAudio(SettingsFile saved)
