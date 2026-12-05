@@ -226,13 +226,13 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
         bool allowAnimation = LayeredWindow.ClientAreaAnimationsEnabled();
         if (!allowAnimation || _liftedId == null)
         {
-            Lift(next, animate: allowAnimation && next != OverlayFocusId);
+            Lift(next, allowAnimation && next != OverlayFocusId ? Stopwatch.GetTimestamp() : 0);
             return true;
         }
         bool opening = next == _liftedId;
         if (!opening && _expansion == 0f)
         {
-            Lift(next, animate: true);
+            Lift(next, Stopwatch.GetTimestamp());
             return true;
         }
         if (opening == wasOpening && NeedsAnimationTick) return false;
@@ -241,27 +241,30 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
         return false;
     }
 
-    internal void TickAnimation()
+    internal bool TickAnimation(long now)
     {
-        if (!NeedsAnimationTick) return;
+        if (!NeedsAnimationTick) return false;
         bool opening = _liftedId == _hoverId;
         float duration = opening ? 155f : 105f;
-        float t = Math.Clamp((float)Stopwatch.GetElapsedTime(_animationStarted).TotalMilliseconds / duration, 0f, 1f);
+        float t = Math.Clamp((float)Stopwatch.GetElapsedTime(_animationStarted, now).TotalMilliseconds / duration, 0f, 1f);
         float eased = 1f - (1f - t) * (1f - t) * (1f - t);
-        _expansion = _from + ((opening ? 1f : 0f) - _from) * eased;
-        if (t < 1f) return;
+        float expansion = _from + ((opening ? 1f : 0f) - _from) * eased;
+        bool changed = _expansion != expansion;
+        _expansion = expansion;
+        if (t < 1f) return changed;
         _animationStarted = 0;
-        if (opening) return;
-        Lift(_hoverId, animate: true);
+        if (opening) return changed;
+        Lift(_hoverId, now);
         invalidate();
+        return true;
     }
 
-    private void Lift(string? id, bool animate)
+    private void Lift(string? id, long animationStart)
     {
         _liftedId = id;
         OverlayFocusId = null;
-        _expansion = _from = id == null || animate ? 0f : 1f;
-        _animationStarted = id != null && animate ? Stopwatch.GetTimestamp() : 0;
+        _expansion = _from = id == null || animationStart != 0 ? 0f : 1f;
+        _animationStarted = id == null ? 0 : animationStart;
         _liftedItem = default;
         OverlayBounds = default;
         _hit?.ClearOverlay();
@@ -271,7 +274,7 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
     {
         if (_liftedId == null) return false;
         _hoverId = null;
-        Lift(null, animate: false);
+        Lift(null, 0);
         return true;
     }
 }

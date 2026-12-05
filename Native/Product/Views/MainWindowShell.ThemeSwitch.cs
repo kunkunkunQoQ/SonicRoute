@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
@@ -13,9 +12,11 @@ internal sealed partial class MainWindowShell
         new("shell.mode.dark", "St.ThemeDark", UiIcon.Moon)
     ];
 
-    private bool _modeAnimating;
-    private long _modeStart;
-    private float _modeFrom, _modePosition;
+    private UiTransition _modeSlide;
+    private UiRect _themeSwitchBounds;
+    private UiRect ThemeSwitchPatch => _themeSwitchBounds.Deflate(-1.5f);
+    private bool _themeSwitchVertical, _themeSwitchLabels;
+    private (float System, float Light, float Dark) _themeSwitchWidths;
 
     private int SelectedMode => string.Equals(_config.ThemeMode, "dark", StringComparison.OrdinalIgnoreCase) ? 2
         : string.Equals(_config.ThemeMode, "light", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
@@ -27,22 +28,10 @@ internal sealed partial class MainWindowShell
         if (next < 0 || next == old) return;
         _config.ThemeMode = Modes[next];
         if (!this.CommitSettings()) return;
-        _modeFrom = _modePosition = _modeAnimating ? _modePosition : old;
-        _modeStart = Stopwatch.GetTimestamp();
-        _modeAnimating = ClientAreaAnimationsEnabled();
+        UiSegmentedSwitch.SlideSelection(ref _modeSlide, old, next, milliseconds: 220);
         NotifyThemeChanged();
-        if (_modeAnimating) StartAnimationTimer(16);
+        if (_modeSlide.Running) RequestAnimationFrame();
         Invalidate();
-    }
-
-    private bool TickThemeSwitch()
-    {
-        if (!_modeAnimating) return false;
-        const double durationMs = 150;
-        float remaining = (float)Math.Clamp(1 - Stopwatch.GetElapsedTime(_modeStart).TotalMilliseconds / durationMs, 0, 1);
-        _modePosition = SelectedMode + (_modeFrom - SelectedMode) * remaining * remaining * remaining;
-        _modeAnimating = remaining > 0;
-        return _modeAnimating;
     }
 
     private void DrawThemeSwitch(D2dTarget g, UiRect nav)
@@ -51,7 +40,6 @@ internal sealed partial class MainWindowShell
         float width = rail ? 40f : nav.Width - 16f;
         float height = rail ? 82f : 32f;
         var track = new UiRect(nav.CenterX - width / 2f, nav.Bottom - 12f - height, width, height);
-        int selected = SelectedMode;
         bool showLabels = nav.Width >= 154f;
         Span<float> fractions = stackalloc float[] { .42f, .29f, .29f };
         if (showLabels)
@@ -71,7 +59,34 @@ internal sealed partial class MainWindowShell
             for (int i = 0; i < fractions.Length; ++i)
                 fractions[i] = (fractions[i] + spare) / MathF.Max(available, total);
         }
-        UiSegmentedSwitch.Draw(g, _theme, _hit, track, ThemeSegments, fractions,
-            selected, _modeAnimating ? _modePosition : selected, vertical: rail, showLabels: showLabels, tooltips: true);
+        _themeSwitchBounds = track;
+        _themeSwitchVertical = rail;
+        _themeSwitchLabels = showLabels;
+        _themeSwitchWidths = (fractions[0], fractions[1], fractions[2]);
+        DrawThemeSelector(g, registerTargets: true);
+    }
+
+    protected override void OnRenderAnimationPatch(D2dTarget g, UiRect patch)
+    {
+        if (patch == _pageViewport)
+        {
+            DrawPageMotionPatch(g);
+            return;
+        }
+
+        g.FillRect(new UiRect(0, 0, WidthDip, HeightDip), _theme.WindowBgAlpha);
+        if (patch == _navigationPatch) DrawNavigationItems(g, registerTargets: false);
+        else if (patch == ThemeSwitchPatch) DrawThemeSelector(g, registerTargets: false);
+        else if (_activePage is IViewAnimationPatch page) page.RenderAnimationPatch(g, _theme, patch);
+    }
+
+    private void DrawThemeSelector(D2dTarget g, bool registerTargets)
+    {
+        int selected = SelectedMode;
+        var (system, light, dark) = _themeSwitchWidths;
+        ReadOnlySpan<float> fractions = stackalloc float[] { system, light, dark };
+        UiSegmentedSwitch.Draw(g, _theme, _hit, _themeSwitchBounds, ThemeSegments, fractions, selected,
+            _modeSlide.Running ? _modeSlide.Value : selected, vertical: _themeSwitchVertical,
+            showLabels: _themeSwitchLabels, tooltips: true, registerTargets: registerTargets);
     }
 }

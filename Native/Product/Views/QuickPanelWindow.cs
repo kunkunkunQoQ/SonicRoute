@@ -124,7 +124,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
     private bool _externalPeakSampling;
     private int _externalPeakWakePending;
 #endif
-    private int _timerInterval;
+    private uint _peakTimerInterval;
     private int _draggingRowIdx = -1;
     private bool _draggingMaster;
     private UiRect _draggingSliderRect;
@@ -590,7 +590,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     private void UpdatePeakTimer()
     {
-        int interval = 0;
+        uint interval = 0;
         if (IsVisible && !IsDisposed)
         {
             if (_config.ShowAppPeakMeter && (_peakMeter?.IsSampling == true || _localPeakDecay
@@ -599,10 +599,10 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #endif
                 )) interval = 50;
         }
-        if (_timerInterval == interval) return;
-        StopAnimationTimer();
-        _timerInterval = interval;
-        if (interval != 0) StartAnimationTimer(interval);
+        if (_peakTimerInterval == interval) return;
+        StopUpdateTimer();
+        _peakTimerInterval = interval;
+        if (interval != 0) StartUpdateTimer(interval);
     }
 
     protected override void OnShown()
@@ -619,8 +619,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
         _deviceError = null;
         _deviceReveals.Clear();
         _revealScrollId = null;
-        StopAnimationTimer();
-        _timerInterval = 0;
+        StopUpdateTimer();
+        _peakTimerInterval = 0;
         StopPeakSampling();
         if (_adjustMode)
         {
@@ -642,8 +642,8 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
         _phoneIcons.Clear();
 #endif
-        StopAnimationTimer();
-        _timerInterval = 0;
+        StopUpdateTimer();
+        _peakTimerInterval = 0;
         StopPeakSampling();
         if (_adjustMode)
         {
@@ -667,7 +667,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         if (hadDrag && IsVisible) Invalidate();
     }
 
-    protected override void OnTickAnimation()
+    protected override void OnUpdateTimer()
     {
         if (!IsVisible || IsDisposed)
         {

@@ -48,6 +48,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     private string? _dropRuleId;
     private bool _dropRuleAfter;
     private UiRect _listViewport;
+    private float _ruleRowsOffset;
 
     private readonly UiVerticalReorder<int> _stepOrder = new();
     private UiRect _editorViewport;
@@ -60,30 +61,26 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     private bool _observed;
     private bool _disposed;
 
-    public bool NeedsAnimationTick => _ruleDragging || _stepOrder.NeedsScrollTick(_editorScroll, _editorViewport);
+    public bool NeedsAnimationTick => RuleScrollDirection() != 0 || _stepOrder.NeedsScrollTick(_editorScroll, _editorViewport);
 
-    public void TickAnimation()
+    private int RuleScrollDirection()
     {
-        if (_ruleDragging)
-        {
-            const float edge = 24f;
-            if (_ruleDragPointerY < _listViewport.Y + edge)
-            {
-                _listScroll.Offset -= 8f;
-                _listScroll.Clamp();
-                UpdateRuleDropTarget();
-            }
-            else if (_ruleDragPointerY > _listViewport.Bottom - edge)
-            {
-                _listScroll.Offset += 8f;
-                _listScroll.Clamp();
-                UpdateRuleDropTarget();
-            }
-        }
-        else
-        {
-            _stepOrder.TickScroll(_editorScroll, _editorViewport);
-        }
+        if (!_ruleDragging || _listViewport.IsEmpty) return 0;
+        float edge = MathF.Min(24f, _listViewport.Height / 2f);
+        if (_ruleDragPointerY < _listViewport.Y + edge && _listScroll.Offset > 0f) return -1;
+        if (_ruleDragPointerY > _listViewport.Bottom - edge && _listScroll.Offset < _listScroll.MaxOffset) return 1;
+        return 0;
+    }
+
+    public bool TickAnimation(long now, float elapsedSeconds)
+    {
+        if (!_ruleDragging) return _stepOrder.TickScroll(_editorScroll, _editorViewport, elapsedSeconds);
+        int direction = RuleScrollDirection();
+        if (direction == 0 || elapsedSeconds <= 0f) return false;
+        _listScroll.Offset += direction * 500f * elapsedSeconds;
+        _listScroll.Clamp();
+        UpdateRuleDropTarget();
+        return true;
     }
 
     public void OnActivated()
@@ -300,7 +297,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         }
         else
         {
-            float ry = _listViewport.Y - _listScroll.Offset;
+            _ruleRowsOffset = _listScroll.Offset;
+            float ry = _listViewport.Y - _ruleRowsOffset;
             for (int i = 0; i < filtered.Count; i++)
             {
                 var rule = filtered[i];
@@ -1109,11 +1107,12 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     {
         _dropRuleId = null;
         _dropRuleAfter = false;
+        float y = _ruleDragPointerY + _listScroll.Offset - _ruleRowsOffset;
         foreach (var row in _visibleRuleRows)
         {
             _dropRuleId = row.RuleId;
-            _dropRuleAfter = _ruleDragPointerY >= row.RowRect.CenterY;
-            if (_ruleDragPointerY < row.RowRect.Bottom) break;
+            _dropRuleAfter = y >= row.RowRect.CenterY;
+            if (y < row.RowRect.Bottom) break;
         }
     }
 

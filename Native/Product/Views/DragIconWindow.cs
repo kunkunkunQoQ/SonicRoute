@@ -10,6 +10,7 @@ internal sealed class DragIconWindow : LayeredWindow
     private readonly UiIcon? _fallbackIcon;
     private readonly string _initial;
     private readonly UiColor _text;
+    private int _pointerX, _pointerY;
 
     internal DragIconWindow(NativeAppIconService.IconBitmap? icon, string label, UiColor text, int x, int y, UiIcon? fallbackIcon = null)
         : base(36f, 36f, 36f, 36f)
@@ -19,14 +20,22 @@ internal sealed class DragIconWindow : LayeredWindow
         _initial = string.IsNullOrWhiteSpace(label) ? "♪" : System.Globalization.StringInfo.GetNextTextElement(label);
         _text = text;
         TopMost = ToolWindow = NoActivate = ClickThrough = true;
-        MovePx(x + 14, y + 16);
+        (_pointerX, _pointerY) = (x + 14, y + 16);
+        MovePx(_pointerX, _pointerY);
         EnsureCreated("");
         Show(activate: false);
     }
 
     internal void Follow(int x, int y)
     {
-        if (LeftPx != x + 14 || TopPx != y + 16) MovePx(x + 14, y + 16);
+        (_pointerX, _pointerY) = (x + 14, y + 16);
+        if (LeftPx != _pointerX || TopPx != _pointerY) RequestAnimationFrame();
+    }
+
+    protected override bool AdvancePanelContent(long now)
+    {
+        if (LeftPx != _pointerX || TopPx != _pointerY) MovePx(_pointerX, _pointerY);
+        return false; // The existing icon bitmap follows the latest pointer position.
     }
 
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)

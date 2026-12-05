@@ -20,7 +20,7 @@ internal sealed partial class AppsPageView
 
     public UiDockRail Dock { get; }
     public bool NeedsAnimationTick => Dock.NeedsAnimationTick;
-    public void TickAnimation() => Dock.TickAnimation();
+    public bool TickAnimation(long now, float elapsedSeconds) => Dock.TickAnimation(now);
     private bool ResetDockHover() => Dock.ResetHover();
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {

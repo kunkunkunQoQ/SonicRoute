@@ -5,7 +5,7 @@ param([ValidateSet('Full','Lite')][string]$Edition = 'Full',
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $lab = Split-Path -Parent $repo
-if (!$OutputRoot) { $OutputRoot = Join-Path $lab 'outputs/native-product/editions' }
+if (!$OutputRoot) { $OutputRoot = Join-Path $lab 'outputs/native-product-beta/editions' }
 $OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 if (!$OutputRoot.StartsWith($lab + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Edition artifacts must stay inside the Lab.' }
 function Assert-EditionPath([string]$Path) {

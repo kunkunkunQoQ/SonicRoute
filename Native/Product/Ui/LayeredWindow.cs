@@ -82,7 +82,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private const uint WmDpiChanged = 0x02E0;
     private const uint WmNcCalcSize = 0x0083;
     private const uint WmUserInvalidate = 0x0401;
-    private const uint WmUserAnimationReady = 0x0402;
     private const int GwlExStyle = -20;
 
     private static readonly nint HwndTopMost = new(-1);
@@ -136,7 +135,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private uint _repeatDelay, _repeatInterval;
     private bool _repeatTimer;
     private bool _paintPending;
-    private bool _animTimerActive;
+    private bool _updateTimerActive;
     private UiCursorKind _cursor = UiCursorKind.Arrow;
 
     public nint Handle { get; private set; }
@@ -354,9 +353,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     {
         if (!_visible || Handle == 0) return;
         _visible = false;
+        _paintPending = false;
+        CancelAnimationFrame();
         ReleasePointerCapture();
         ReleaseAccessibility();
-        StopAnimationTimer();
+        StopUpdateTimer();
         ShowWindow(Handle, SwHide);
         if (_panelPresentation) ResetPanelPresentation();
         OnHidden();
@@ -452,7 +453,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         window.OnMouseWheel(point.X / window.DpiScale, point.Y / window.DpiScale, (short)(flags >> 16) / 120f, false);
     }
 
-    internal static void ReturnFromEditor(nint owner, bool advance, bool reverse)
+    internal static void ReturnPopupFocus(nint owner, bool advance, bool reverse)
     {
         if (!Instances.TryGetValue(owner, out var window) || !window.IsVisible) return;
         var foreground = GetForegroundWindow();
@@ -477,7 +478,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     {
         if (!_visible || Handle == 0 || _panelClosing || _paintPending) return;
         _paintPending = true;
-        PostMessageW(Handle, WmUserInvalidate, 0, 0);
+        if (NextFrame == 0) PostMessageW(Handle, WmUserInvalidate, 0, 0);
     }
 
     public void SetCursorKind(UiCursorKind cursor)
@@ -532,17 +533,17 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     internal static bool ClientAreaAnimationsEnabled() =>
         !SystemParametersInfoW(0x1042 /* SPI_GETCLIENTAREAANIMATION */, 0, out uint enabled, 0) || enabled != 0;
 
-    protected void StartAnimationTimer(int intervalMs = 16)
+    // Sampling and progress updates use their own cadence, independent of painting.
+    protected void StartUpdateTimer(uint intervalMs)
     {
-        if (Handle == 0 || _animTimerActive) return;
-        _animTimerActive = true;
-        SetTimer(Handle, 1, (uint)Math.Max(8, intervalMs), 0);
+        if (Handle == 0 || _updateTimerActive) return;
+        _updateTimerActive = SetTimer(Handle, 1, intervalMs, 0) != 0;
     }
 
-    protected void StopAnimationTimer()
+    protected void StopUpdateTimer()
     {
-        if (Handle == 0 || !_animTimerActive) return;
-        _animTimerActive = false;
+        if (Handle == 0 || !_updateTimerActive) return;
+        _updateTimerActive = false;
         KillTimer(Handle, 1);
     }
 
@@ -615,11 +616,14 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     public void RenderNow()
     {
         if (_disposed || !_visible || Handle == 0 || IsMinimized) return;
-        int wPx = WidthPx;
-        int hPx = HeightPx;
-        DrawSurface(wPx, hPx);
+        DrawSurface(WidthPx, HeightPx);
+        PresentCurrentFrame();
+    }
+
+    private void PresentCurrentFrame()
+    {
         if (_panelPresentation) PresentPanelFrame(recalculate: false);
-        else PresentSurface(wPx, hPx, null);
+        else PresentSurface(WidthPx, HeightPx, null);
     }
 
     private void DrawSurface(int wPx, int hPx, bool reserveHeight = false)
@@ -647,16 +651,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             if (_accessibility != null && InputMap is { } map)
                 _accessibility.Publish(map, new UiRect(0, 0, width, height), DpiScale, InputOffsetY,
                     AccessibleFocusId, AccessibleWindowFocused);
-            if (InputMap is { ShowFocus: true } focus && focus.TryGetFocus(out var focused, out var visible) &&
-                focused.Id != RenderOverlayFocusId)
-            {
-                var ring = visible.Offset(0, InputOffsetY).Deflate(1.5f);
-                if (!ring.IsEmpty)
-                {
-                    _target.DrawRoundedRect(ring, 3f, UiColor.White, 2f);
-                    _target.DrawRoundedRect(ring, 3f, UiColor.Black, 1f);
-                }
-            }
+            DrawFocusRing(_target);
         }
         finally
         {
@@ -664,6 +659,16 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             if (_target.EndDraw()) PrepareOverlay(wPx, hPx);
             else ClearOverlayBackground();
         }
+    }
+
+    private void DrawFocusRing(D2dTarget target)
+    {
+        if (InputMap is not { ShowFocus: true } focus || !focus.TryGetFocus(out var focused, out var visible) ||
+            focused.Id == RenderOverlayFocusId) return;
+        var ring = visible.Offset(0, InputOffsetY).Deflate(1.5f);
+        if (ring.IsEmpty) return;
+        target.DrawRoundedRect(ring, 3f, UiColor.White, 2f);
+        target.DrawRoundedRect(ring, 3f, UiColor.Black, 1f);
     }
 
     // The base frame stays available as a small bitmap under a moving overlay.
@@ -712,19 +717,52 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         return drawn;
     }
 
-    protected bool RefreshRenderOverlay()
+    protected bool RefreshRenderOverlay(bool dock, ReadOnlySpan<UiRect> animationPatches)
     {
         if (_paintPending) return true; // The queued full frame will include the overlay.
-        if (!IsVisible || _boundsPending || _overlayBackground == 0) return false;
-        if (!DrawOverlayPatch())
+        if (!IsVisible || _boundsPending) return false;
+        WinRect dirty = default;
+        if (dock)
         {
-            ClearOverlayBackground();
-            return false;
+            if (!DrawOverlayPatch())
+            {
+                ClearOverlayBackground();
+                return false;
+            }
+            dirty = _overlayPixels;
+        }
+        foreach (var patch in animationPatches)
+        {
+            if (_target == null || _memDc == 0) return false;
+            float scale = DpiScale;
+            var r = new WinRect
+            {
+                Left = Math.Clamp((int)MathF.Floor(patch.X * scale), 0, WidthPx),
+                Top = Math.Clamp((int)MathF.Floor(patch.Y * scale), 0, HeightPx),
+                Right = Math.Clamp((int)MathF.Ceiling(patch.Right * scale), 0, WidthPx),
+                Bottom = Math.Clamp((int)MathF.Ceiling(patch.Bottom * scale), 0, HeightPx),
+            };
+            if (r.Right <= r.Left || r.Bottom <= r.Top) return false;
+            _target.BeginDraw(_memDc, r.Right - r.Left, r.Bottom - r.Top, _dpi, r.Left, r.Top);
+            _target.PushTransform(D2dMatrix3x2.ScaleTranslate(1f, -r.Left / scale, -r.Top / scale));
+            bool drawn;
+            try
+            {
+                OnRenderAnimationPatch(_target, patch);
+                DrawFocusRing(_target);
+            }
+            finally
+            {
+                _target.PopTransform();
+                drawn = _target.EndDraw();
+            }
+            if (!drawn) return false;
+            dirty = dirty.Right > dirty.Left ? new WinRect { Left = Math.Min(r.Left, dirty.Left), Top = Math.Min(r.Top, dirty.Top),
+                Right = Math.Max(r.Right, dirty.Right), Bottom = Math.Max(r.Bottom, dirty.Bottom) } : r;
         }
 
         var size = new Size { Cx = WidthPx, Cy = HeightPx };
         var source = new Point();
-        var dirty = _overlayPixels;
         var blend = new BlendFunction { SourceConstantAlpha = _frameAlpha, AlphaFormat = 1 };
         var update = new LayeredWindowUpdate
         {
@@ -740,6 +778,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     }
 
     private void ClearOverlayBackground() => D2dSharedContext.Release(ref _overlayBackground);
+
+    protected void ReleaseRenderSnapshot() => _target?.ReleaseSnapshot();
 
     private bool PresentSurface(int wPx, int hPx, Point* dest)
     {
@@ -783,10 +823,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     protected void ReleaseRenderResources()
     {
         _boundsPending = false;
+        _paintPending = false;
         CancelAnimationFrame();
         _tooltip?.Dispose();
         _tooltip = null;
-        StopAnimationTimer();
+        StopUpdateTimer();
         ClearOverlayBackground();
         _target?.Dispose();
         _target = null;
@@ -814,12 +855,14 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     protected virtual UiRect RenderOverlayBounds => default;
     protected virtual string? RenderOverlayFocusId => null;
     protected virtual void OnRenderOverlay(D2dTarget g) { }
+    protected virtual void OnRenderAnimationPatch(D2dTarget g, UiRect patch) { }
     protected virtual void OnShown() { }
     protected virtual void OnHidden() => ReleaseRenderResources();
     protected virtual bool OnClosing() => true;
     protected virtual void OnClosed() { }
     protected virtual void OnDpiChanged(uint newDpi) { }
-    protected virtual void OnTickAnimation() { }
+    protected virtual void OnAnimationSettingsChanged() { }
+    protected virtual void OnUpdateTimer() { }
     protected virtual int HitTestNonClient(float xDip, float yDip) => 1 /*HTCLIENT*/;
     protected virtual void OnPointerMove(float xDip, float yDip, bool leftDown) { }
     protected virtual void OnPointerLeave() { }
@@ -835,6 +878,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     }
 
     protected virtual bool ActivateFocused(UiHitItem item, UiPointerEventArgs e) => false;
+    protected virtual bool ConsumeMouseActivationClick(int mouseMessage) => false;
     protected virtual void OnPointerDown(UiPointerEventArgs e) { }
     protected virtual void OnPointerUp(UiPointerEventArgs e) { }
     protected virtual void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal) { }
@@ -926,6 +970,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
             case WmMouseActivate:
                 if (win.NoActivate) return 3; /*MA_NOACTIVATE*/
+                if (win.ConsumeMouseActivationClick(unchecked((int)((long)lParam >> 16))))
+                    return 2; /*MA_ACTIVATEANDEAT*/
                 break;
 
             case WmEraseBkgnd:
@@ -947,28 +993,28 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
             case WmPaint:
                 ValidateRect(hwnd, 0);
-                if (!win._presentingBounds && (!win._panelPresentation || win._memDc == 0 || win._paintPending))
+                if (!win._presentingBounds && (win._memDc == 0 || (win.NextFrame == 0 &&
+                    (!win._panelPresentation || win._paintPending))))
                     win.RenderNow();
                 return 0;
 
             case WmUserInvalidate:
-                if (win._visible && win._paintPending) win.RenderNow();
-                return 0;
-
-            case WmUserAnimationReady:
+                if (win._visible && win._paintPending && win.NextFrame == 0) win.RenderNow();
                 return 0;
 
             case WmTimer:
-                if (wParam == 1) win.OnTickAnimation();
+                if (wParam == 1 && win._updateTimerActive) win.OnUpdateTimer();
                 if (wParam == 2 && win._repeatTimer) win.UpdateScrollRepeat(true);
                 return 0;
 
             case 0x001A: // WM_SETTINGCHANGE
                 win.RefreshAnimationSettings();
+                win.OnAnimationSettingsChanged();
+                win.UpdateFrameMonitor(refreshRate: true);
                 break;
 
             case 0x007E: // WM_DISPLAYCHANGE
-                win._frameInterval = win.NextFrame == 0 ? 0 : UiFrameClock.GetFrameInterval(win._frameMonitor);
+                win.UpdateFrameMonitor(refreshRate: true);
                 break;
 
             case WmMove:
@@ -985,6 +1031,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                         win._leftPx = unchecked((short)((long)lParam & 0xFFFF)) - win._frameX;
                         win._topPx = unchecked((short)(((long)lParam >> 16) & 0xFFFF)) - win._frameY;
                     }
+                    win.UpdateFrameMonitor();
                     win.OnMoved(win._leftPx, win._topPx);
                     if (!win._presentingBounds && win.ActiveEditor is { IsOpen: true } editor) editor.FinishLayout(win);
                 }
@@ -997,6 +1044,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
+                        win._paintPending = false;
+                        win.CancelAnimationFrame();
                         win.ReleaseAccessibility();
                         win.OnWindowStateChanged(minimized: true, maximized: false);
                     }
@@ -1015,6 +1064,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 {
                     win._widthDip = pw / win.DpiScale;
                     win._heightDip = ph / win.DpiScale;
+                    win.UpdateFrameMonitor();
                     if (wasMin) win.OnWindowStateChanged(minimized: false, maximized: wParam == 2);
                     win.OnResized(win._widthDip, win._heightDip);
                     if (win._visible && !win._presentingBounds) win.RenderNow();
@@ -1035,7 +1085,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     SetWindowPos(hwnd, 0, rc.Left, rc.Top, Math.Max(1, rc.Right - rc.Left), Math.Max(1, rc.Bottom - rc.Top),
                         SwpNoZOrder | SwpNoActivate);
                     win.OnDpiChanged(newDpi);
-                    if (win.NextFrame != 0) win.UpdateFrameMonitor();
+                    win.UpdateFrameMonitor();
                     if (win._visible) win.RenderNow();
                 }
                 return 0;

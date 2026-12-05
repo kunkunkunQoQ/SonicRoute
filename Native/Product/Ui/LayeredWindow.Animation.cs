@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using SonicRoute.Native.Product;
 
 namespace SonicRoute.Native.Ui;
 
@@ -112,22 +113,31 @@ internal abstract unsafe partial class LayeredWindow
 
     private void RequestAnimationFrame(long now)
     {
-        if (!_visible || Handle == 0 || NextFrame != 0) return;
-        UpdateFrameMonitor();
+        if (!_visible || IsMinimized || Handle == 0 || NextFrame != 0 ||
+            NativeApplicationWindow.FrameClock is not { } clock) return;
+        ReadFrameMonitor(refreshRate: true);
         NextFrame = NextFrameAfter(now);
-        bool wakePump = UiFrameClock.Current?.HasFrames != true;
-        UiFrameClock.Request(this);
-        // GetMessage can dispatch sent messages without returning to the outer pump.
-        if (wakePump) PostMessageW(Handle, WmUserAnimationReady, 0, 0);
+        clock.Request(this);
     }
 
-    private void UpdateFrameMonitor()
+    private bool ReadFrameMonitor(bool refreshRate)
     {
-        var bounds = new WinRect { Left = LeftPx, Top = TopPx, Right = LeftPx + WidthPx, Bottom = TopPx + HeightPx };
+        var bounds = new WinRect { Left = LeftPx + _frameX, Top = TopPx + _frameY,
+            Right = LeftPx + _frameX + WidthPx, Bottom = TopPx + _frameY + HeightPx };
         nint monitor = MonitorFromRect(ref bounds, 2);
-        if (_frameInterval != 0 && monitor == _frameMonitor) return;
+        if (!refreshRate && monitor == _frameMonitor) return false;
         _frameMonitor = monitor;
-        _frameInterval = UiFrameClock.GetFrameInterval(monitor);
+        long interval = UiFrameClock.GetFrameInterval(monitor);
+        if (interval == _frameInterval) return false;
+        _frameInterval = interval;
+        return true;
+    }
+
+    private void UpdateFrameMonitor(bool refreshRate = false)
+    {
+        if (NextFrame == 0 || !ReadFrameMonitor(refreshRate)) return;
+        NextFrame = NextFrameAfter(Stopwatch.GetTimestamp());
+        NativeApplicationWindow.FrameClock?.UpdateDeadline();
     }
 
     private long NextFrameAfter(long now) => now - now % _frameInterval + _frameInterval;
@@ -136,13 +146,26 @@ internal abstract unsafe partial class LayeredWindow
     {
         if (NextFrame == 0) return;
         NextFrame = 0;
-        UiFrameClock.Cancel(this);
+        NativeApplicationWindow.FrameClock?.Cancel(this);
+        if (_paintPending && _visible && !IsMinimized)
+            PostMessageW(Handle, WmUserInvalidate, 0, 0);
     }
 
     internal void AdvanceFrame(long now)
     {
         NextFrame = NextFrameAfter(now);
-        if (!IsVisible)
+        try { DrawAnimationFrame(now); }
+        finally
+        {
+            // Expensive paints may span several refresh slots.
+            long finished = Stopwatch.GetTimestamp();
+            if (NextFrame != 0 && NextFrame <= finished) NextFrame = NextFrameAfter(finished);
+        }
+    }
+
+    private void DrawAnimationFrame(long now)
+    {
+        if (!_visible || IsMinimized)
         {
             CancelAnimationFrame();
             return;
@@ -160,13 +183,16 @@ internal abstract unsafe partial class LayeredWindow
         }
 
         bool contentChanged = !closing && AdvancePanelContent(now);
+        if (!_visible || IsMinimized) return;
         if (!closing && InputMap is { } map) contentChanged |= map.AdvanceInteraction(now);
-        bool positionChanged = RecordPanelFrame();
+        int oldX = _frameX, oldY = _frameY;
+        bool positionChanged = _panelPresentation && RecordPanelFrame();
         bool redraw = contentChanged || _paintPending;
         if (redraw) DrawSurface(WidthPx, HeightPx);
-        if (positionChanged || redraw) PresentPanelFrame(recalculate: false);
+        if (positionChanged || redraw) PresentCurrentFrame();
         if (!moving && !closing && !HasAnimatedPanelContent && InputMap?.HasInteractionAnimation != true)
             CancelAnimationFrame();
+        else if (oldX != _frameX || oldY != _frameY) UpdateFrameMonitor();
     }
 
     private bool RecordPanelFrame()

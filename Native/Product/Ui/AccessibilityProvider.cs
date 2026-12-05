@@ -138,7 +138,7 @@ internal sealed unsafe partial class AccessibleWindow(nint hwnd) : AccessibleEle
             if (rangeValue is double value)
             {
                 if (entry.Item.Range is not { ReadOnly: false } range) return AccessibilityApi.InvalidOperation;
-                if (!double.IsFinite(value) || value < 0 || value > range.Maximum) return unchecked((int)0x80070057);
+                if (!double.IsFinite(value) || value < range.Minimum || value > range.Maximum) return unchecked((int)0x80070057);
             }
         }
         _pending.Enqueue((item, activate, rangeValue));
@@ -327,7 +327,7 @@ internal sealed unsafe partial class AccessibleControl(AccessibleWindow owner, i
     {
         *value = 0;
         if (Entry?.Item.Range is not { } range) return AccessibilityApi.Unavailable;
-        *value = property switch { AccessibilityApi.RangeMaximum => range.Maximum, AccessibilityApi.RangeMinimum => 0,
+        *value = property switch { AccessibilityApi.RangeMaximum => range.Maximum, AccessibilityApi.RangeMinimum => range.Minimum,
             AccessibilityApi.RangeLargeChange => range.LargeChange, AccessibilityApi.RangeSmallChange => range.SmallChange, _ => range.Value };
         return 0;
     }

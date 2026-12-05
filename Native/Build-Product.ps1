@@ -8,7 +8,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
 $workspace = Split-Path -Parent $repository
-if (!$OutputRoot) { $OutputRoot = Join-Path $workspace 'outputs/native-product' }
+if (!$OutputRoot) { $OutputRoot = Join-Path $workspace 'outputs/native-product-beta' }
 $OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 if (!$Dotnet) {
     $userSdk = Join-Path $env:LOCALAPPDATA 'Microsoft/dotnet/dotnet.exe'

@@ -309,7 +309,7 @@ internal sealed class UiScrollState
         if (MaxOffset <= 0.5f || TrackRect.IsEmpty || ContentHeight <= 0f) return default;
         float ratio = Math.Clamp(ViewportHeight / ContentHeight, 0f, 1f);
         float thumbH = MathF.Min(TrackRect.Height, MathF.Max(28f, TrackRect.Height * ratio));
-        float travel = MathF.Max(1f, TrackRect.Height - thumbH);
+        float travel = TrackRect.Height - thumbH;
         float thumbY = TrackRect.Y + travel * (Offset / MaxOffset);
         return new UiRect(TrackRect.X, thumbY, TrackRect.Width, thumbH);
     }
@@ -337,7 +337,8 @@ internal sealed class UiScrollState
     {
         if (!Dragging) return false;
         var thumb = GetThumbRect();
-        float travel = MathF.Max(1f, TrackRect.Height - thumb.Height);
+        float travel = TrackRect.Height - thumb.Height;
+        if (travel <= 0f) return false;
         float dy = yDip - _dragStartY;
         Offset = _dragStartOffset + (dy / travel) * MaxOffset;
         Clamp();
@@ -350,20 +351,22 @@ internal sealed class UiScrollState
     {
         ViewportHeight = viewportRect.Height;
         Clamp();
-        if (MaxOffset <= 0.5f)
+        if (MaxOffset <= 0.5f || viewportRect.IsEmpty)
         {
             TrackRect = default;
             return;
         }
 
-        TrackRect = new UiRect(viewportRect.Right - UiMetrics.ScrollBarWidth, viewportRect.Y + 2f, UiMetrics.ScrollBarWidth, MathF.Max(10f, viewportRect.Height - 4f));
+        float width = MathF.Min(UiMetrics.ScrollBarWidth, viewportRect.Width);
+        float inset = MathF.Min(2f, viewportRect.Height * .25f);
+        TrackRect = new UiRect(viewportRect.Right - width, viewportRect.Y + inset, width, viewportRect.Height - 2f * inset);
         hit.RegisterScroll(this, viewportRect);
         hit.Add(hitId, TrackRect, UiCursorKind.Arrow);
         var thumb = GetThumbRect();
         if (thumb.IsEmpty) return;
 
         bool hot = Dragging || hit.IsHover(hitId);
-        float w = hot ? UiMetrics.ScrollThumbHoverWidth : UiMetrics.ScrollThumbWidth;
+        float w = MathF.Min(width, hot ? UiMetrics.ScrollThumbHoverWidth : UiMetrics.ScrollThumbWidth);
         UiColor col = t.HighContrastScrollInk is UiColor systemInk
             ? (Dragging ? t.HighContrastScrollHighlight : systemInk)
             : Dragging
@@ -679,13 +682,13 @@ internal static class UiPrimitives
 
     public static void DrawTextBox(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string value, string placeholder = "",
-        bool focused = false, bool mono = false, float fontSize = 13f, bool search = false, bool readOnlyMultiline = false,
+        bool focused = false, bool mono = false, float fontSize = 13f, bool search = false,
         bool enabled = true, bool centered = false)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.IBeam);
         hit.DescribeControl(id, rect, placeholder, UiAccessibleRole.TextBox, null, enabled);
         bool hot = enabled && hit.IsHover(id);
-        g.FillRoundedRect(rect, 8f, readOnlyMultiline ? t.SurfaceAlt : t.SurfaceBg);
+        g.FillRoundedRect(rect, 8f, t.SurfaceBg);
         g.DrawRoundedRect(rect, 8f, focused || hot ? t.Accent : t.Border, 1f);
         if (search) g.DrawIcon(UiIcon.Search, new UiRect(rect.X + 10, rect.CenterY - 8, 16, 16), t.TextSecondary);
         var textBox = rect.Deflate(search ? 36f : 11f, 2f, 11f, 2f);
@@ -706,8 +709,7 @@ internal static class UiPrimitives
         {
             var ink = empty ? t.TextSecondary : t.TextPrimary;
             g.DrawText(shown, textBox, enabled ? ink : ink.WithAlphaFraction(0.5f),
-                fontSize, 400, centered ? UiTextAlign.Center : UiTextAlign.Leading, readOnlyMultiline ? UiVertAlign.Top : UiVertAlign.Center,
-                wrap: readOnlyMultiline, ellipsis: !readOnlyMultiline,
+                fontSize, 400, centered ? UiTextAlign.Center : UiTextAlign.Leading, UiVertAlign.Center,
                 fontFamily: mono ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
         }
     }

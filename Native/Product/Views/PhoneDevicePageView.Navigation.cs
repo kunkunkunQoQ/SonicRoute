@@ -10,11 +10,26 @@ internal sealed partial class PhoneDevicePageView
     private const string ConnectTab = "phone.tabs.connect";
     private const string RefreshDevice = "phone.refresh";
     private const string DeviceProfilePrefix = "phone.profile:";
+    private const string AndroidConnectionTab = "phone.connchoice.android";
+    private const string AirPlayConnectionTab = "phone.connchoice.airplay";
+    private const string WindowsConnectionTab = "phone.connchoice.windows";
     private static readonly UiSwitchSegment[] DeviceSegments =
     [
         new(ConfigureTab, "Phone.ConfigureTab", UiIcon.Settings),
         new(ConnectTab, "Phone.ConnectTab", UiIcon.Link)
     ];
+    private static readonly UiSwitchSegment[] PlatformSegments =
+    [
+        new(AndroidConnectionTab, "Android", UiIcon.Android),
+        new(AirPlayConnectionTab, "AirPlay", UiIcon.AirPlay),
+        new(WindowsConnectionTab, "Windows", UiIcon.Windows)
+    ];
+    private readonly float[] _deviceTabWidths = new float[DeviceSegments.Length];
+    private readonly float[] _platformTabWidths = new float[PlatformSegments.Length];
+    private UiRect _deviceTabsBounds, _platformTabsBounds;
+    private UiTransition _deviceTabSlide, _platformTabSlide;
+    private int SelectedDeviceTab => IsConnectionPage ? 1 : 0;
+    private int SelectedPlatformTab => _windowsConnectionChoice ? 2 : _airPlayConnectionChoice ? 1 : 0;
     private UiRect _deviceDockArea;
     private AndroidPhoneProfile[] _deviceProfiles = [];
 
@@ -23,13 +38,10 @@ internal sealed partial class PhoneDevicePageView
         const float gap = 6f, height = 32f;
         string refresh = L10n.T("Apps.Refresh");
         float refreshWidth = PhoneTextWidth(refresh, 12.5f) + 24f;
-        float configureWidth = PhoneTextWidth(L10n.T(DeviceSegments[0].LabelKey), 11f, 600) + 32f;
-        float connectWidth = PhoneTextWidth(L10n.T(DeviceSegments[1].LabelKey), 11f, 600) + 32f;
-        float total = configureWidth + connectWidth;
-        float width = MathF.Min(total + UiSegmentedSwitch.Padding * 2f, area.Width - refreshWidth - gap);
-        int selected = IsConnectionPage ? 1 : 0;
-        UiSegmentedSwitch.Draw(g, theme, _hit, new UiRect(area.X, area.Y, width, height), DeviceSegments,
-            [configureWidth / total, connectWidth / total], selected, selected);
+        _platformTabsBounds = default;
+        _deviceTabsBounds = MeasureNavigationTabs(new UiRect(area.X, area.Y, area.Width - refreshWidth - gap, height),
+            DeviceSegments, _deviceTabWidths);
+        DrawNavigationTabs(g, theme, platform: false, registerTargets: true);
         if (!IsWindowsPage && (!IsConnectionPage || !_airPlayConnectionChoice))
         {
             bool canRefresh = IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
@@ -39,6 +51,78 @@ internal sealed partial class PhoneDevicePageView
 
         return area.Deflate(0f, height + 10f, 0f, 0f);
     }
+
+    private void RenderPlatformTabs(D2dTarget g, UiThemePalette theme, UiRect area)
+    {
+        _platformTabsBounds = MeasureNavigationTabs(area, PlatformSegments, _platformTabWidths);
+        DrawNavigationTabs(g, theme, platform: true, registerTargets: true);
+    }
+
+    private static UiRect MeasureNavigationTabs(UiRect area, ReadOnlySpan<UiSwitchSegment> segments, Span<float> widths)
+    {
+        float total = 0f;
+        for (int i = 0; i < segments.Length; i++)
+        {
+            widths[i] = PhoneTextWidth(L10n.T(segments[i].LabelKey), 11f, 600) + 32f;
+            total += widths[i];
+        }
+        for (int i = 0; i < widths.Length; i++) widths[i] /= total;
+        return area with { Width = MathF.Min(total + UiSegmentedSwitch.Padding * 2f, area.Width) };
+    }
+
+    private void DrawNavigationTabs(D2dTarget g, UiThemePalette theme, bool platform, bool registerTargets)
+    {
+        var bounds = platform ? _platformTabsBounds : _deviceTabsBounds;
+        if (bounds.Width <= 2f * UiSegmentedSwitch.Padding) return;
+        int selected = platform ? SelectedPlatformTab : SelectedDeviceTab;
+        var slide = platform ? _platformTabSlide : _deviceTabSlide;
+        UiSegmentedSwitch.Draw(g, theme, _hit, bounds, platform ? PlatformSegments : DeviceSegments,
+            platform ? _platformTabWidths : _deviceTabWidths, selected, slide.Running ? slide.Value : selected,
+            registerTargets: registerTargets);
+    }
+
+    private void UpdateNavigationSelection(bool wasConnection, int previousPlatform)
+    {
+        if (!_active || !_actions.OwnerWindow.IsVisible)
+        {
+            ResetNavigationSelection();
+            return;
+        }
+        UiSegmentedSwitch.SlideSelection(ref _deviceTabSlide, wasConnection ? 1 : 0, SelectedDeviceTab);
+        if (wasConnection && IsConnectionPage)
+            UiSegmentedSwitch.SlideSelection(ref _platformTabSlide, previousPlatform, SelectedPlatformTab);
+        else _platformTabSlide.Set(SelectedPlatformTab);
+    }
+
+    private void ResetNavigationSelection()
+    {
+        _deviceTabSlide.Set(SelectedDeviceTab);
+        _platformTabSlide.Set(SelectedPlatformTab);
+    }
+
+    public bool NeedsAnimationPatch => _deviceTabSlide.Running || _platformTabSlide.Running;
+
+    public void FinishAnimationPatches() => ResetNavigationSelection();
+
+    public int AdvanceAnimationPatches(long now, Span<UiRect> patches)
+    {
+        int count = 0;
+        if (_deviceTabSlide.Advance(now) && !_deviceTabsBounds.IsEmpty)
+            patches[count++] = _deviceTabsBounds.Deflate(-1.5f);
+        if (_platformTabSlide.Advance(now) && !_platformTabsBounds.IsEmpty)
+        {
+            var visible = UiHitMap.Intersect(_platformTabsBounds, _visibleDeviceRect);
+            if (!visible.IsEmpty)
+            {
+                if (visible != _platformTabsBounds) return -1;
+                patches[count++] = _platformTabsBounds.Deflate(-1.5f);
+            }
+        }
+        return count;
+    }
+
+    public void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch) =>
+        DrawNavigationTabs(g, theme, platform: patch == _platformTabsBounds.Deflate(-1.5f), registerTargets: false);
 
     public UiDockRail Dock { get; }
 
@@ -90,11 +174,14 @@ internal sealed partial class PhoneDevicePageView
 
     private void CompleteDeviceConnection()
     {
+        bool wasConnection = IsConnectionPage;
+        int previousPlatform = SelectedPlatformTab;
         _showConnection = false;
         _airPlayConnectionChoice = false;
         _windowsConnectionChoice = false;
         _windowsConfigId = null;
         _scroll.Offset = 0f;
+        UpdateNavigationSelection(wasConnection, previousPlatform);
     }
 }
 #endif

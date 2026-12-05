@@ -1,4 +1,5 @@
 using System;
+using System.Diagnostics;
 using SonicRoute.Core;
 using SonicRoute.Native.Ui;
 
@@ -20,6 +21,10 @@ internal sealed class OsdWindow : LayeredWindow
     private int _parsedPercent = -1;
     private bool _muted;
     private byte _alpha = 255;
+    private byte _fadeFrom, _fadeTo;
+    private long _fadeStart;
+    private int _fadeDuration;
+    private Action? _fadeCompleted;
 
     private string? _barOwner;
     private float _barProgress;
@@ -88,7 +93,6 @@ internal sealed class OsdWindow : LayeredWindow
 
         UpdateBarTransition(hasVol, sameTarget);
 
-        ResizeDip(width, height);
         EnsureCreated("SonicRoute OSD");
         PositionOnMonitor(width, height);
 
@@ -98,13 +102,14 @@ internal sealed class OsdWindow : LayeredWindow
         }
         else
         {
-            RenderNow();
+            Invalidate();
         }
         return Handle != 0;
     }
 
     internal void BeginAdjust(nint owner = 0)
     {
+        CancelFade();
         if (owner != 0) OwnerHandle = owner;
         _theme = UiThemePalette.Resolve(_config);
         _adjusting = true;
@@ -139,13 +144,32 @@ internal sealed class OsdWindow : LayeredWindow
         Hide();
     }
 
-    internal void SetOsdAlpha(byte alpha)
+    internal void FadeTo(byte alpha, int durationMs, Action? completed = null)
     {
-        _alpha = alpha;
-        if (IsVisible)
+        CancelFade();
+        if (!IsVisible) return;
+        if (durationMs <= 0)
         {
-            RenderNow();
+            if (_alpha != alpha)
+            {
+                _alpha = alpha;
+                Invalidate();
+            }
+            completed?.Invoke();
+            return;
         }
+        _fadeFrom = _alpha;
+        _fadeTo = alpha;
+        _fadeStart = Stopwatch.GetTimestamp();
+        _fadeDuration = durationMs;
+        _fadeCompleted = completed;
+        RequestAnimationFrame();
+    }
+
+    internal void CancelFade()
+    {
+        _fadeDuration = 0;
+        _fadeCompleted = null;
     }
 
     internal void ReleaseIdleResources()
@@ -163,31 +187,46 @@ internal sealed class OsdWindow : LayeredWindow
 
     protected override void OnHidden()
     {
+        CancelFade();
         StopBarAnimation();
         if (_adjusting) EndAdjustFlags();
     }
 
-    protected override void OnTickAnimation()
+    protected override bool HasAnimatedPanelContent => _barAnimating || _fadeDuration > 0;
+
+    protected override bool AdvancePanelContent(long now)
     {
-        if (!_barAnimating || !IsVisible)
+        bool changed = AdvanceBar(now);
+        if (_fadeDuration == 0) return changed;
+
+        float t = Progress(_fadeStart, now, _fadeDuration);
+        float rest = 1f - t;
+        float eased = _fadeTo > _fadeFrom ? 1f - rest * rest * rest : t * t * t;
+        byte alpha = (byte)MathF.Round(_fadeFrom + (_fadeTo - _fadeFrom) * eased);
+        changed |= alpha != _alpha;
+        _alpha = alpha;
+        if (t == 1f)
         {
-            _barAnimating = false;
-            StopAnimationTimer();
-            return;
+            var completed = _fadeCompleted;
+            CancelFade();
+            completed?.Invoke();
         }
+        return changed;
+    }
 
-        float t = Math.Clamp((Environment.TickCount64 - _barStartTicks) / BarDurationMs, 0f, 1f);
-        float eased = 1f - (1f - t) * (1f - t);
-        _barProgress = _barFrom + (_barTarget - _barFrom) * eased;
+    private static float Progress(long start, long now, float durationMs) =>
+        Math.Clamp((float)Stopwatch.GetElapsedTime(start, now).TotalMilliseconds / durationMs, 0f, 1f);
 
-        if (t >= 1f)
-        {
-            _barProgress = _barTarget;
-            _barAnimating = false;
-            StopAnimationTimer();
-        }
-
-        Invalidate();
+    private bool AdvanceBar(long now)
+    {
+        if (!_barAnimating) return false;
+        float t = Progress(_barStartTicks, now, BarDurationMs);
+        float rest = 1f - t;
+        float progress = t == 1f ? _barTarget : _barFrom + (_barTarget - _barFrom) * (1f - rest * rest);
+        bool changed = progress != _barProgress;
+        _barProgress = progress;
+        _barAnimating = t < 1f;
+        return changed;
     }
 
     protected override void OnPointerDown(UiPointerEventArgs e)
@@ -331,39 +370,32 @@ internal sealed class OsdWindow : LayeredWindow
         if (!sameTarget)
         {
             _barAnimating = false;
-            StopAnimationTimer();
             _barOwner = _title;
             _barFrom = _barTarget = _barProgress = nextTarget;
             return;
         }
 
-        if (_barAnimating)
-        {
-            float t = Math.Clamp((Environment.TickCount64 - _barStartTicks) / BarDurationMs, 0f, 1f);
-            float eased = 1f - (1f - t) * (1f - t);
-            _barProgress = _barFrom + (_barTarget - _barFrom) * eased;
-        }
+        long now = Stopwatch.GetTimestamp();
+        AdvanceBar(now);
 
         if (MathF.Abs(nextTarget - _barProgress) <= 0.0005f)
         {
             _barAnimating = false;
-            StopAnimationTimer();
             _barFrom = _barTarget = _barProgress = nextTarget;
             return;
         }
 
         _barFrom = _barProgress;
         _barTarget = nextTarget;
-        _barStartTicks = Environment.TickCount64;
+        _barStartTicks = now;
         _barAnimating = true;
-        StartAnimationTimer(16);
+        RequestAnimationFrame();
     }
 
     private void StopBarAnimation()
     {
         _barAnimating = false;
         _barOwner = null;
-        StopAnimationTimer();
     }
 
     private void CommitDragAdjust()
@@ -453,7 +485,8 @@ internal sealed class OsdWindow : LayeredWindow
 
         x = Math.Clamp(x, workL, Math.Max(workL, workR - widthPx));
         y = Math.Clamp(y, workT, Math.Max(workT, workB - heightPx));
-        SetBoundsPx(x, y, widthDip, heightDip);
+        if (x != LeftPx || y != TopPx || widthDip != WidthDip || heightDip != HeightDip)
+            SetPanelBoundsPx(x, y, widthDip, heightDip);
     }
 
     private static (int Percent, bool Muted) ParseVolumeState(string text)

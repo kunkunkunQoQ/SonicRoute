@@ -20,6 +20,9 @@ public sealed record AndroidStreamSettings(string? AudioEncoder = null, int Audi
     public const string LatencyModeUltraLow = "ultra-low";
     public const string LatencyModeBalanced = "balanced";
     public const string LatencyModeStable = "stable";
+    public const int MinAudioBitRate = 16000, MaxAudioBitRate = 512000;
+    public const int MinVideoBitRate = 100000, MaxVideoBitRate = 50000000;
+    public const int MinVideoFps = 1, MaxVideoFps = 120;
 
     public AndroidStreamSettings Normalize() => this with
     {
@@ -28,9 +31,9 @@ public sealed record AndroidStreamSettings(string? AudioEncoder = null, int Audi
         HevcEncoder = IsEncoderName(HevcEncoder) ? HevcEncoder : null,
         AudioDecoder = AudioDecoder is ConcentusDecoder or RawPcmDecoder ? AudioDecoder : null,
         VideoDecoder = VideoDecoder is WindowsVideoDecoder or SoftwareVideoDecoder or WindowsHevcDecoder ? VideoDecoder : null,
-        AudioBitRate = AudioBitRate is >= 16000 and <= 512000 ? AudioBitRate : 128000,
-        VideoBitRate = VideoBitRate is >= 100000 and <= 50000000 ? VideoBitRate : 4000000,
-        MaxFps = MaxFps is >= 1 and <= 120 ? MaxFps : 30,
+        AudioBitRate = AudioBitRate is >= MinAudioBitRate and <= MaxAudioBitRate ? AudioBitRate : 128000,
+        VideoBitRate = VideoBitRate is >= MinVideoBitRate and <= MaxVideoBitRate ? VideoBitRate : 4000000,
+        MaxFps = MaxFps is >= MinVideoFps and <= MaxVideoFps ? MaxFps : 30,
         AudioLatencyMode = AudioLatencyMode is LatencyModeUltraLow or LatencyModeBalanced or LatencyModeStable
             ? AudioLatencyMode
             : LatencyModeBalanced
@@ -61,9 +64,42 @@ public sealed record AndroidStreamSettings(string? AudioEncoder = null, int Audi
 }
 
 public enum AndroidEncoderKind { Unknown, Hardware, Software }
+public enum AndroidEncoderMedia { Opus, Avc, Hevc }
+
+public readonly record struct AndroidStreamRange(int Minimum, int Maximum);
+public readonly record struct AndroidEncoderLimits(AndroidStreamRange? BitRate, AndroidStreamRange? FrameRate);
 
 public sealed record AndroidEncoderCatalog(
     IReadOnlyList<string> Audio,
     IReadOnlyList<string> Video,
     IReadOnlyDictionary<string, AndroidEncoderKind>? Kinds = null,
-    IReadOnlyList<string>? Hevc = null);
+    IReadOnlyList<string>? Hevc = null)
+{
+    public IReadOnlyDictionary<(AndroidEncoderMedia Media, string Name), AndroidEncoderLimits>? Limits { get; init; }
+
+    public AndroidStreamRange? FindRange(AndroidEncoderMedia media, string? encoder, bool frameRate = false)
+    {
+        if (Limits == null) return null;
+        AndroidStreamRange? Lookup(string name) =>
+            Limits.TryGetValue((media, name), out var limits) ? (frameRate ? limits.FrameRate : limits.BitRate) : null;
+
+        if (encoder != null) return Lookup(encoder);
+        var names = media switch
+        {
+            AndroidEncoderMedia.Opus => Audio,
+            AndroidEncoderMedia.Hevc => Hevc,
+            _ => Video
+        };
+        // Automatic can select any offered encoder. Narrow only with complete metadata
+        // and keep the envelope of the reported bounds.
+        if (names == null || names.Count == 0) return null;
+        int minimum = int.MaxValue, maximum = 0;
+        foreach (string name in names)
+        {
+            if (Lookup(name) is not { } range) return null;
+            minimum = Math.Min(minimum, range.Minimum);
+            maximum = Math.Max(maximum, range.Maximum);
+        }
+        return new(minimum, maximum);
+    }
+}

@@ -68,11 +68,14 @@ internal sealed class UiVerticalReorder<T> where T : notnull
 
     internal bool NeedsScrollTick(UiScrollState scroll, UiRect viewport) => ScrollDirection(scroll, viewport) != 0;
 
-    internal void TickScroll(UiScrollState scroll, UiRect viewport)
+    internal bool TickScroll(UiScrollState scroll, UiRect viewport, float elapsedSeconds)
     {
-        scroll.Offset += ScrollDirection(scroll, viewport) * 10f;
+        int direction = ScrollDirection(scroll, viewport);
+        if (direction == 0 || elapsedSeconds <= 0f) return false;
+        float previous = scroll.Offset;
+        scroll.Offset += direction * 625f * elapsedSeconds;
         scroll.Clamp();
-        Retarget(scroll, viewport);
+        return Retarget(scroll, viewport) || scroll.Offset != previous;
     }
 
     internal bool IsSource(T key) => Dragging && EqualityComparer<T>.Default.Equals(_source, key);

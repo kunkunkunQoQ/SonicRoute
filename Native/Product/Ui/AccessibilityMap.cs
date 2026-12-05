@@ -11,7 +11,7 @@ internal readonly record struct UiAccessibleItem(
     string Id, string Name, UiAccessibleRole Role, UiRect Bounds, bool? Selected, bool Enabled, bool IsPassword,
     UiAccessibleRange? Range = null);
 
-internal readonly record struct UiAccessibleRange(double Value, double Maximum, double SmallChange, double LargeChange,
+internal readonly record struct UiAccessibleRange(double Value, double Minimum, double Maximum, double SmallChange, double LargeChange,
     bool ReadOnly, string? Subject);
 
 internal sealed partial class UiHitMap
@@ -24,12 +24,12 @@ internal sealed partial class UiHitMap
     internal void DisableAccessibility() { _accessibleItems = null; _rangeSetters = null; }
 
     internal void DescribeRange(string id, UiRect bounds, string name, bool enabled, double? value,
-        double maximum, double smallChange, double largeChange, string? subject, Action<string, double> setValue)
+        double maximum, double smallChange, double largeChange, string? subject, Action<string, double> setValue, double minimum = 0)
     {
         if (_accessibleItems == null) return;
         var visible = VisiblePart(bounds);
         if (visible.IsEmpty) return;
-        UiAccessibleRange? range = value.HasValue ? new(Math.Clamp(value.Value, 0, maximum), maximum,
+        UiAccessibleRange? range = value.HasValue ? new(Math.Clamp(value.Value, minimum, maximum), minimum, maximum,
             smallChange, largeChange, !enabled, subject) : null;
         _accessibleItems[id] = new(id, name, UiAccessibleRole.Slider, visible, null, enabled, false, range);
         if (enabled && range != null) (_rangeSetters ??= new(StringComparer.Ordinal))[id] = setValue;
@@ -42,7 +42,7 @@ internal sealed partial class UiHitMap
     internal void SetAccessibleRange(string id, double value)
     {
         if (_accessibleItems == null || !_accessibleItems.TryGetValue(id, out var item) || !item.Enabled ||
-            item.Range is not { ReadOnly: false } range || !double.IsFinite(value) || value < 0 || value > range.Maximum ||
+            item.Range is not { ReadOnly: false } range || !double.IsFinite(value) || value < range.Minimum || value > range.Maximum ||
             _rangeSetters == null || !_rangeSetters.TryGetValue(id, out var setter)) return;
         setter(id, value);
     }

@@ -12,7 +12,7 @@ param(
 )
 $ErrorActionPreference='Stop'
 $workspace=Split-Path -Parent ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')))
-$nativeOutput=Join-Path $workspace 'outputs/native-product'
+$nativeOutput=Join-Path $workspace 'outputs/native-product-beta'
 if(-not $PublishDirectory){
     $PublishDirectory=Join-Path $nativeOutput "candidate/$Edition-x64"
 }

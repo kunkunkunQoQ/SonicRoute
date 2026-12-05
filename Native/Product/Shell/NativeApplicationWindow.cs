@@ -17,6 +17,8 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
     private const uint DispatchMessage = 0x8001, ExitMessage = 0x8002, TrayMessage = 0x8003;
     private const int QueueLimit = 256;
     [ThreadStatic] private static NativeApplicationWindow? current;
+    internal static UiFrameClock? FrameClock => current?.frameClock;
+    private UiFrameClock? frameClock;
     private readonly uint ownerThread = Win.GetCurrentThreadId();
     private readonly nint module = Win.GetModuleHandleW(null);
     private readonly string className = $"SonicRoute.Native.Background.{Environment.ProcessId}";
@@ -72,6 +74,7 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
             // A message-only window would miss Explorer and system broadcasts. Never show or activate this HWND.
             Handle = Win.CreateWindowExW(0x08000080, className, sinkTitle, 0x80000000, 0, 0, 0, 0, 0, 0, module, 0);
             if (Handle == 0) throw LastError("CreateWindowExW");
+            frameClock = new UiFrameClock(Handle);
             if (trayEnabled) RestoreTray();
         }
         catch { Dispose(); throw; }
@@ -117,35 +120,15 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
     internal int Run()
     {
         VerifyOwner();
-        try
+        while (true)
         {
-            while (true)
-            {
-                Win.Message message;
-                if (UiFrameClock.Current is { HasFrames: true } clock)
-                {
-                    clock.Advance();
-                    if (PeekMessageW(out message, 0, 0, 0, 1) == 0)
-                    {
-                        if (clock.HasFrames) clock.WaitForInput();
-                        continue;
-                    }
-                    if (message.Id == 0x0012 /* WM_QUIT */) return unchecked((int)message.W);
-                }
-                else
-                {
-                    int result = Win.GetMessageW(out message, 0, 0, 0);
-                    if (result < 0) throw LastError("GetMessageW");
-                    if (result == 0) return unchecked((int)message.W);
-                }
-                Win.TranslateMessage(in message);
-                Win.DispatchMessageW(in message);
-            }
+            int result = Win.GetMessageW(out var message, 0, 0, 0);
+            if (result < 0) throw LastError("GetMessageW");
+            if (result == 0) return unchecked((int)message.W);
+            Win.TranslateMessage(in message);
+            Win.DispatchMessageW(in message);
         }
-        finally { UiFrameClock.ReleaseTimer(); }
     }
-
-    [DllImport("user32.dll")] private static extern int PeekMessageW(out Win.Message message, nint window, uint min, uint max, uint remove);
 
     internal void RequestExit(int code = 0)
     {
@@ -293,6 +276,9 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
             case 0x10: RequestExit(); return 0;                       // WM_CLOSE
             case 0x16 when w != 0: RequestExit(); break;              // WM_ENDSESSION
             case TrayMessage: OnTrayMessage(w, l); return 0;
+            case UiFrameClock.FrameMessage:
+                if (!closing) frameClock?.Advance();
+                return 0;
             case 0x113:                                              // WM_TIMER
                 if (deadlines.Remove(w, out var action))
                 { Win.KillTimer(Handle, w); TimerCount++; action(); }
@@ -333,6 +319,8 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
         lock (postLock) { closing = true; Monitor.PulseAll(postLock); }
         if (Handle != 0)
         {
+            frameClock?.Dispose();
+            frameClock = null;
             SetInterest(ShellInterest.None);
             StopMouse();
             foreach (int id in hotkeys) Win.UnregisterHotKey(Handle, id);
