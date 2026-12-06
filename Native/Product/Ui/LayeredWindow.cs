@@ -110,7 +110,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private nint _oldBitmap;
     private int _bufWidthPx;
     private int _bufHeightPx;
-    private bool _boundsPending, _resizedSurfaceReady, _presentingBounds;
+    private bool _boundsPending, _pendingBoundsResize, _presentingBounds;
     private nint _overlayBackground;
     private WinRect _overlayPixels;
 
@@ -268,9 +268,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         _topPx = top;
         _widthDip = w / DpiScale;
         _heightDip = h / DpiScale;
-        if (resized) DrawSurface(w, h, reserveHeight: true);
         _boundsPending = true;
-        _resizedSurfaceReady = resized;
+        _pendingBoundsResize |= resized;
         if (!deferPresentation) PresentPanelBounds();
     }
 
@@ -278,11 +277,14 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     {
         if (!_boundsPending) return;
         _boundsPending = false;
-        if (!_resizedSurfaceReady)
+        bool resized = _pendingBoundsResize;
+        _pendingBoundsResize = false;
+        if (!resized)
         {
             MovePx(_leftPx, _topPx);
             return;
         }
+        DrawSurface(WidthPx, HeightPx, reserveHeight: true);
         var dest = new Point { X = _leftPx + _frameX, Y = _topPx + _frameY };
         _presentingBounds = true;
         bool applied;
@@ -823,6 +825,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     protected void ReleaseRenderResources()
     {
         _boundsPending = false;
+        _pendingBoundsResize = false;
         _paintPending = false;
         CancelAnimationFrame();
         _tooltip?.Dispose();
@@ -869,9 +872,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     protected virtual UiHitMap? InputMap => null;
     protected virtual float InputOffsetY => 0;
     protected virtual bool ShowOwnedWindowTooltips => true;
+    protected virtual bool InheritTooltipPolicy => true;
 
     private bool TooltipsAllowedByOwner()
     {
+        if (!InheritTooltipPolicy) return true;
         for (nint owner = OwnerHandle; Instances.TryGetValue(owner, out var window); owner = window.OwnerHandle)
             if (!window.ShowOwnedWindowTooltips) return false;
         return true;
@@ -1126,7 +1131,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win.Handle != hwnd || !win._visible) return 0;
                 var (fieldX, fieldY) = ExtractPoint(lParam, win.DpiScale);
                 if (win.ActiveEditor is { } field && win.InputMap is { } fields &&
-                    fields.HitTest(fieldX, fieldY - win.InputOffsetY) is { Cursor: UiCursorKind.IBeam } textField)
+                    fields.HitTest(fieldX, fieldY - win.InputOffsetY) is { Cursor: UiCursorKind.IBeam, UseInlineEditor: true } textField)
                 {
                     fields.FocusPointer(fieldX, fieldY - win.InputOffsetY);
                     bool sameField = field.IsOpen && field.FieldBounds.Contains(fieldX, fieldY);

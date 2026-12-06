@@ -19,6 +19,8 @@ internal sealed class DesktopMirrorPlayer : IDisposable
     private int _gain = MirrorGainState.DefaultMaximumVolumePercent;
     private long _lastService, _wakeAfter;
     private long _written, _dropped, _emptyAfterStart, _firstWrite, _signalFrames;
+    private Exception? _failure;
+    internal Exception? Failure => Volatile.Read(ref _failure);
     internal string EndpointId { get; private set; } = "";
     internal event Action<Exception>? Failed;
 
@@ -96,6 +98,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         }
         catch (Exception error)
         {
+            Volatile.Write(ref _failure, error);
             if (!_ready.TrySetException(error) && Volatile.Read(ref _closed) == 0) Failed?.Invoke(error);
         }
         finally

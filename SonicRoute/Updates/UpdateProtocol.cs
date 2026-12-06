@@ -63,6 +63,13 @@ namespace SonicRoute.Updates
         internal const string Repository = "https://github.com/kunkunkunQoQ/SonicRoute";
         internal const string LatestApi = "https://api.github.com/repos/kunkunkunQoQ/SonicRoute/releases/latest";
         internal const string ManifestName = "SonicRoute-update.json";
+#if SONICROUTE_BETA
+        internal const string BetaApi = "https://api.github.com/repos/kunkunkunQoQ/SonicRoute/releases";
+        internal const string BetaSuffix = "-beta";
+        internal const bool BetaChannel = true;
+#else
+        internal const bool BetaChannel = false;
+#endif
 #if NET48
         internal const string CurrentRuntime = "net48";
         internal const string RuntimeName = ".NET Framework 4.8";
@@ -105,6 +112,18 @@ namespace SonicRoute.Updates
                 if (m.Groups[i + 1].Success && !int.TryParse(m.Groups[i + 1].Value, out parts[i])) return null;
             return new Version(parts[0], parts[1], parts[2], parts[3]);
         }
+
+        internal static string ReleaseVersionText(string tag)
+        {
+#if SONICROUTE_BETA
+            return tag.StartsWith("v", StringComparison.Ordinal) && tag.EndsWith(BetaSuffix, StringComparison.Ordinal)
+                ? tag.Substring(0, tag.Length - BetaSuffix.Length) : "";
+#else
+            return tag;
+#endif
+        }
+
+        internal static Version? ParseReleaseVersion(string tag) => ParseVersion(ReleaseVersionText(tag));
 
         internal static bool IsHash(string? hash) => hash != null && Regex.IsMatch(hash, "^[a-fA-F0-9]{64}$");
         internal static string Hash(string path) => Hash(path, default);

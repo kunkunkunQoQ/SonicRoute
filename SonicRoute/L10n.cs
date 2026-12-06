@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.IO;
 using System.Linq;
+using System.Threading;
 
 namespace SonicRoute
 {
@@ -16,7 +17,9 @@ namespace SonicRoute
     public sealed class L10n : INotifyPropertyChanged
     {
         public static L10n Instance { get; } = new();
-        public static string CurrentLanguage { get; private set; } = "zh-CN";
+        private static readonly object CacheGate = new();
+        private static string _currentLanguage = "zh-CN";
+        public static string CurrentLanguage => Volatile.Read(ref _currentLanguage);
 
         private static readonly (string Code, string NativeName)[] BuiltinLanguages =
         {
@@ -27,21 +30,32 @@ namespace SonicRoute
 
         /// <summary>支持的 语言代码 → 原生名称：内置 9 语言 + 外置语言目录中的自定义语言。</summary>
         private static (string Code, string NativeName)[]? _supported;
-        public static (string Code, string NativeName)[] SupportedLanguages => _supported ??= BuildSupported();
+        public static (string Code, string NativeName)[] SupportedLanguages
+        {
+            get { lock (CacheGate) return _supported ??= BuildSupported(); }
+        }
 
-        public string this[string key] =>
-            Tables.TryGetValue(CurrentLanguage, out var t) && t.TryGetValue(key, out var v)
-                ? v
-                : (Tables["zh-CN"].TryGetValue(key, out var zh) ? zh : key);
+        public string this[string key]
+        {
+            get
+            {
+                var tables = GetTables();
+                return tables.Active.TryGetValue(key, out var value) ? value
+                    : tables.Fallback.TryGetValue(key, out var fallback) ? fallback : key;
+            }
+        }
 
         public void SetLanguage(string lang)
         {
             if (string.IsNullOrWhiteSpace(lang)) lang = "zh-CN";
             // 未知 code（如附加语言文件被删 / 配置残留 / 换机器）回退 zh-CN
-            lang = SupportedLanguages.FirstOrDefault(x => string.Equals(x.Code, lang, StringComparison.OrdinalIgnoreCase)).Code ?? "zh-CN";
-            if (CurrentLanguage == lang) return;
-            CurrentLanguage = lang;
-            _tables = null;
+            lock (CacheGate)
+            {
+                lang = ResolveLanguage(lang);
+                if (CurrentLanguage == lang) return;
+                Volatile.Write(ref _currentLanguage, lang);
+                Volatile.Write(ref _tables, null);
+            }
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
         }
 
@@ -49,17 +63,31 @@ namespace SonicRoute
 
         public static string T(string key) => Instance[key];
 
-        private static Dictionary<string, Dictionary<string, string>>? _tables;
-        private static Dictionary<string, Dictionary<string, string>> Tables =>
-            _tables ??= BuildTables();
+        private sealed record LanguageTables(Dictionary<string, string> Active, Dictionary<string, string> Fallback);
+        private static LanguageTables? _tables;
 
-        private static Dictionary<string, Dictionary<string, string>> BuildTables()
+        private static LanguageTables GetTables()
         {
-            var t = new Dictionary<string, Dictionary<string, string>>();
-            var cur = CurrentLanguage;
-            t[cur] = LoadLang(cur);
-            if (cur != "zh-CN") t["zh-CN"] = LoadLang("zh-CN");
-            return t;
+            if (Volatile.Read(ref _tables) is { } cached) return cached;
+            lock (CacheGate)
+            {
+                if (_tables is { } current) return current;
+                string code = CurrentLanguage;
+                var active = LoadLang(code);
+                var tables = new LanguageTables(active, code == "zh-CN" ? active : LoadLang("zh-CN"));
+                Volatile.Write(ref _tables, tables);
+                return tables;
+            }
+        }
+
+        private static string ResolveLanguage(string code) => SupportedLanguages
+            .FirstOrDefault(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase)).Code ?? "zh-CN";
+
+        private static void ResetLanguageCache()
+        {
+            _supported = null;
+            _extIndexBuilt = false;
+            Volatile.Write(ref _tables, null);
         }
 
         /// <summary>外置语言目录：%LocalAppData%\SonicRoute\Lang（导入语言文件存放处，优先于内置）。</summary>
@@ -171,7 +199,22 @@ namespace SonicRoute
 #else
             using var stream = assembly.GetManifestResourceStream("SonicRoute.Resources.Lang." + code + ".json");
 #endif
-            return stream == null ? null : LanguageFiles.Read(stream);
+            var entries = stream == null ? null : LanguageFiles.Read(stream);
+#if SONICROUTE_NATIVE_PC && SONICROUTE_PHONE
+            using var windows = assembly.GetManifestResourceStream("SonicRoute.Resources.WindowsLink." + code + ".json");
+            if (windows != null && LanguageFiles.Read(windows) is { } windowsEntries)
+            {
+                entries ??= new Dictionary<string, string>();
+                foreach (var entry in windowsEntries) entries[entry.Key] = entry.Value;
+            }
+            using var bluetooth = assembly.GetManifestResourceStream("SonicRoute.Resources.Bluetooth." + code + ".json");
+            if (bluetooth != null && LanguageFiles.Read(bluetooth) is { } bluetoothEntries)
+            {
+                entries ??= new Dictionary<string, string>();
+                foreach (var entry in bluetoothEntries) entries[entry.Key] = entry.Value;
+            }
+#endif
+            return entries;
         }
 
         private static Dictionary<string, string> ParseLangJson(Stream s) => TranslationEntries(LanguageFiles.Read(s));
@@ -246,10 +289,11 @@ namespace SonicRoute
         /// <summary>导入语言后即时生效（无需重启）：重建外置语言索引、语言列表与语言表缓存并切到目标语言，触发全量绑定刷新。</summary>
         public void ApplyImportedLanguage(string code)
         {
-            _supported = null;
-            _tables = null;
-            _extIndexBuilt = false; // 统一索引随缓存一起重建
-            CurrentLanguage = SupportedLanguages.FirstOrDefault(x => string.Equals(x.Code, code, StringComparison.OrdinalIgnoreCase)).Code ?? "zh-CN";
+            lock (CacheGate)
+            {
+                ResetLanguageCache();
+                Volatile.Write(ref _currentLanguage, ResolveLanguage(code));
+            }
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs("Item[]"));
         }
 
@@ -257,15 +301,12 @@ namespace SonicRoute
         /// 带非空 Lang.Custom 的语言视为"附加语言"：直接出现在语言下拉框（显示名 = Lang.Custom），不显示在自定义语言 UI。</summary>
         public static (string Code, string NativeName)[] ListCustomLanguages()
         {
-            EnsureExtIndex();
-            var list = new List<(string, string)>();
-            foreach (var e in _extEntries)
+            lock (CacheGate)
             {
-                if (_builtinCodes.Contains(e.FileCode)) continue;
-                if (e.CustomName != null) continue; // 附加语言：直接入下拉框，不进自定义 UI
-                list.Add((e.FileCode, e.Native));
+                EnsureExtIndex();
+                return _extEntries.Where(e => !_builtinCodes.Contains(e.FileCode) && e.CustomName == null)
+                    .Select(e => (e.FileCode, e.Native)).ToArray();
             }
-            return list.ToArray();
         }
 
         /// <summary>重命名自定义语言显示名：写回 Lang.NativeName 并重建语言列表缓存。</summary>
@@ -281,8 +322,7 @@ namespace SonicRoute
                 d["Lang.NativeName"] = newName.Trim();
                 LanguageFiles.WriteAtomic(path,
                     LanguageFiles.Serialize(d));
-                _supported = null;
-                _extIndexBuilt = false; // 索引缓存了旧显示名，需重建
+                lock (CacheGate) ResetLanguageCache();
                 return true;
             }
             catch { return false; }
@@ -297,14 +337,14 @@ namespace SonicRoute
                 var path = Path.Combine(ExternalLangDir, code + ".json");
                 if (!File.Exists(path)) return false;
                 File.Delete(path);
-                _supported = null;
-                _tables = null;
-                _extIndexBuilt = false;
-                if (string.Equals(CurrentLanguage, code, StringComparison.OrdinalIgnoreCase))
+                bool changed;
+                lock (CacheGate)
                 {
-                    CurrentLanguage = "zh-CN";
-                    Instance.PropertyChanged?.Invoke(Instance, new PropertyChangedEventArgs("Item[]"));
+                    changed = string.Equals(CurrentLanguage, code, StringComparison.OrdinalIgnoreCase);
+                    if (changed) Volatile.Write(ref _currentLanguage, "zh-CN");
+                    ResetLanguageCache();
                 }
+                if (changed) Instance.PropertyChanged?.Invoke(Instance, new PropertyChangedEventArgs("Item[]"));
                 return true;
             }
             catch { return false; }
@@ -317,9 +357,7 @@ namespace SonicRoute
         public static async Task<(bool Ok, int Restored)> RestoreBuiltinLanguagesAsync()
         {
             var result = await Task.Run(() => LanguageFiles.Restore(ExternalLangDir, BuiltinLanguages.Select(x => x.Code)));
-            _supported = null;
-            _tables = null;
-            _extIndexBuilt = false;
+            lock (CacheGate) ResetLanguageCache();
             return result;
         }
     }

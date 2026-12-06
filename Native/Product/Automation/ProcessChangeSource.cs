@@ -25,7 +25,7 @@ internal sealed class ProcessChangeSource(Action<string?> changed) : IDisposable
         try
         {
             registration = await ProcessTraceSubscription.StartAsync(
-                item => Signal(Path.GetFileNameWithoutExtension(item.ProcessName)),
+                item => Signal(item.ProcessName.Length == 0 ? null : Path.GetFileNameWithoutExtension(item.ProcessName)),
                 hr => { Interlocked.Exchange(ref stopped, 1); Volatile.Write(ref available, 0); Signal(null); }).ConfigureAwait(false);
             Volatile.Write(ref available, Volatile.Read(ref stopped) == 0 && Volatile.Read(ref disposed) == 0 ? 1 : 0);
         }

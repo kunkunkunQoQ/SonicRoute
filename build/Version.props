@@ -2,6 +2,7 @@
   <!-- Shared application and release version. Two or three numeric components. -->
   <PropertyGroup>
     <SonicRouteVersion>2.02</SonicRouteVersion>
+    <SonicRouteReleaseChannel Condition="'$(SonicRouteReleaseChannel)' == ''">Stable</SonicRouteReleaseChannel>
     <SonicRouteNumericVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(SonicRouteVersion)', '^(\d+)\.(\d+)$', '$1.$2.0.0'))</SonicRouteNumericVersion>
     <SonicRouteNumericVersion>$([System.Text.RegularExpressions.Regex]::Replace('$(SonicRouteNumericVersion)', '^(\d+)\.(\d+)\.(\d+)$', '$1.$2.$3.0'))</SonicRouteNumericVersion>
     <Version>$(SonicRouteVersion)</Version>

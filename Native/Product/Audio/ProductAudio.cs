@@ -93,7 +93,7 @@ internal sealed partial class ProductAudio : IDisposable
     internal List<AudioAppInfo> Apps(bool refresh)
         => Apps(refresh, includeOfflineExternal: false);
 
-    internal List<AudioAppInfo> Apps(bool refresh, bool includeOfflineExternal)
+    internal List<AudioAppInfo> Apps(bool refresh, bool includeOfflineExternal = false, bool includeExternal = true)
     {
         List<AudioAppInfo> list;
         lock (_catalogGate)
@@ -109,23 +109,33 @@ internal sealed partial class ProductAudio : IDisposable
                     VisitAll(devices, flow, (pid, state, control) =>
                     {
                         if (state == 2 || pid == 0) return;
-                        var app = catalog.Add(pid, state == 1, Endpoints.DisplayName(control));
+#if SONICROUTE_PHONE
+                        if (flow == Flow.Render && string.Equals(catalog.ProcessName(pid), "svchost", StringComparison.OrdinalIgnoreCase)
+                            && BluetoothEndpoints.IsWindowsMonitor(control)) return;
+#endif
+                        var app = catalog.Add(pid, state == 1, NativeAppNames.SessionLabel(Endpoints.DisplayName(control)));
                         if (app != null && string.IsNullOrWhiteSpace(app.IconPath))
                         {
                             string? iconPath = Endpoints.IconPath(control);
                             if (!string.IsNullOrWhiteSpace(iconPath)) app.IconPath = iconPath;
                         }
                     });
-                _apps = catalog.Sorted();
+                _apps = catalog.Sorted(NativeAppNames.ExecutableLabel);
                 _appsAt = Environment.TickCount64;
                 list = new(_apps);
             }
         }
 #if SONICROUTE_PHONE
-        ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
+        if (includeExternal) ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
 #endif
         return list;
     }
+
+    internal static bool IsLocalQuickPanelApp(AudioAppInfo app, AppConfig config) =>
+        !app.IsExternal && (app.ProcessName == null || !config.HiddenPanelApps.Contains(app.ProcessName, StringComparer.OrdinalIgnoreCase));
+
+    internal static string QuickPanelLabel(AudioAppInfo app, AppConfig config) =>
+        AppDisplayName.Get(app, config);
 
     internal Endpoint[] RenderDevicesWithPhone(AudioAppInfo? app = null, Endpoint[]? windows = null, bool includePhoneCurrent = false)
     {
@@ -137,7 +147,7 @@ internal sealed partial class ProductAudio : IDisposable
         return win;
     }
 
-    private static void VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
+    internal static void VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
     {
         foreach (var item in devices.Active(flow))
         {
@@ -232,9 +242,9 @@ internal sealed partial class ProductAudio : IDisposable
         => _routing.SelectOutputAsync(pid, target);
 
 #if SONICROUTE_PHONE
-    internal Task<ControlReply> SetExternalOutputsAsync(AudioAppInfo app, string[] outputs) =>
+    internal Task<ControlReply> SetExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred = null) =>
         ExternalAudio != null
-            ? ExternalAudio.SetExternalOutputsAsync(app, outputs)
+            ? ExternalAudio.SetExternalOutputsAsync(app, outputs, preferred)
             : Task.FromResult(new ControlReply("error: phone_unavailable"));
 #endif
 

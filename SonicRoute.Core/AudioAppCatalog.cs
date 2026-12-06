@@ -16,12 +16,7 @@ public sealed class AudioAppCatalog
     public AudioAppInfo? Add(uint pid, bool active, string? displayName)
     {
         if (pid == 0 || AudioService.IsInternalApplication(pid, null)) return null;
-        if (!_processes.TryGetValue(pid, out var process))
-        {
-            string? name = ForegroundAppService.GetProcessNameSafe((int)pid);
-            process = (name, name != null || IsAlive(pid));
-            _processes.Add(pid, process);
-        }
+        var process = GetProcess(pid);
         if (!process.Alive || AudioService.IsInternalApplication(pid, process.Name)) return null;
         if (!_apps.TryGetValue(pid, out var app))
             _apps.Add(pid, app = new AudioAppInfo { ProcessId = pid, ProcessName = process.Name });
@@ -30,8 +25,26 @@ public sealed class AudioAppCatalog
         return app;
     }
 
-    public List<AudioAppInfo> Sorted() => _apps.Values.OrderByDescending(app => app.HasActiveSession)
-        .ThenBy(app => app.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+    public string? ProcessName(uint pid) => GetProcess(pid).Name;
+
+    public List<AudioAppInfo> Sorted(Func<AudioAppInfo, string?>? fallbackName = null)
+    {
+        if (fallbackName != null)
+            foreach (var app in _apps.Values)
+                if (string.IsNullOrWhiteSpace(app.DisplayName))
+                    app.DisplayName = fallbackName(app);
+        return _apps.Values.OrderByDescending(app => app.HasActiveSession)
+            .ThenBy(app => app.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
+
+    private (string? Name, bool Alive) GetProcess(uint pid)
+    {
+        if (_processes.TryGetValue(pid, out var process)) return process;
+        string? name = ForegroundAppService.GetProcessNameSafe((int)pid);
+        process = (name, name != null || IsAlive(pid));
+        _processes.Add(pid, process);
+        return process;
+    }
 
     private static bool IsAlive(uint pid)
     {

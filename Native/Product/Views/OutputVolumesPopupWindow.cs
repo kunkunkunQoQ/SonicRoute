@@ -15,6 +15,17 @@ namespace SonicRoute.Native.Product.Views;
 /// </summary>
 internal sealed class OutputVolumesPopupWindow : LayeredWindow
 {
+    private QuickPanelWindow? _panel;
+
+    internal float BackgroundContentHeight => MeasureContentHeight(_rows.Count);
+
+    internal static float MeasureContentHeight(int count) => UiMetrics.OutputPopupHeaderHeight +
+        (count == 0 ? 32f : count * UiMetrics.OutputPopupRowHeight);
+
+    internal static bool IncludesEndpoint(Endpoint endpoint, AppConfig config) =>
+        !string.IsNullOrWhiteSpace(endpoint.Id) && !AudioService.IsSystemDefault(endpoint.Id) &&
+        (!config.PanelOutputVolumesRetainedOnly || config.IsDeviceShown(EDataFlow.eRender, endpoint.PreferenceId));
+
     private static readonly int[] PresetPercentages = [25, 50, 75, 100];
 
     private sealed class OutputDeviceRow
@@ -31,6 +42,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
     private readonly AppConfig _config;
     private readonly Action<string> _selectDefault;
     private readonly Action? _onDeactivatedCheck;
+    private readonly Action _closePanel;
+    protected override bool InheritTooltipPolicy => false;
     private readonly Action<string?, int?, bool?>? _onEndpointStateChanged;
     private readonly UiHitMap _hit = new();
     private readonly UiScrollState _scroll = new();
@@ -53,6 +66,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         ApplicationHost host,
         AppConfig config,
         Action<string> selectDefault,
+        Action closePanel,
         Action? onDeactivatedCheck = null,
         Action<string?, int?, bool?>? onEndpointStateChanged = null)
         : base(UiMetrics.OutputPopupWidth, 160f, 220f, 90f)
@@ -60,6 +74,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         _host = host;
         _config = config;
         _selectDefault = selectDefault;
+        _closePanel = closePanel;
         _onDeactivatedCheck = onDeactivatedCheck;
         _onEndpointStateChanged = onEndpointStateChanged;
         _theme = UiThemePalette.Resolve(config);
@@ -76,12 +91,13 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     internal void ShowForOwner(QuickPanelWindow owner, UiRect? companionOccupiedDip = null)
     {
+        _panel = owner;
         OwnerHandle = owner.Handle;
         _theme = UiThemePalette.Resolve(_config);
         EnsureCreated(L10n.T("Qp.Output"));
         RepositionForOwner(owner, companionOccupiedDip);
         ShowAnimatedPanel(owner, activate: false);
-        RefreshData(owner, companionOccupiedDip);
+        RefreshData();
     }
 
     internal void RepositionForOwner(LayeredWindow owner, UiRect? companionOccupiedDip = null, bool deferPresentation = false)
@@ -99,16 +115,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         float ownerW = UiMetrics.QuickPanelSurfaceWidth; // Surface width (366)
         float ownerH = owner.HeightDip;
 
-        float desiredW = MathF.Min(UiMetrics.OutputPopupWidth, workW * 0.75f);
-        float contentH = UiMetrics.OutputPopupHeaderHeight + (_rows.Count == 0 ? 32f : _rows.Count * UiMetrics.OutputPopupRowHeight);
-        float desiredH = Math.Clamp(contentH, 90f, MathF.Min(ownerH, workH * 0.75f));
-
-        var rect = ArrangeLayout(
-            new UiRect(ownerL, ownerT, ownerW, ownerH),
-            new UiRect(workL, workT, workW, workH),
-            desiredW,
-            desiredH,
-            companionOccupiedDip);
+        var rect = ArrangeLayout(new UiRect(ownerL, ownerT, ownerW, ownerH),
+            new UiRect(workL, workT, workW, workH), BackgroundContentHeight, companionOccupiedDip);
 
         SetPanelBoundsPx((int)MathF.Round(rect.X * s), (int)MathF.Round(rect.Y * s), rect.Width, rect.Height, deferPresentation);
     }
@@ -135,7 +143,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         if (changed && IsVisible) Invalidate();
     }
 
-    internal void RefreshData(LayeredWindow? ownerToReposition = null, UiRect? companionOccupiedDip = null)
+    internal void RefreshData()
     {
         if (_loading || IsDisposed)
         {
@@ -155,8 +163,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 string? defId = devices.Length > 0 ? ProductAudio.DefaultId(Flow.Render) : null;
                 foreach (var dev in devices)
                 {
-                    if (string.IsNullOrWhiteSpace(dev.Id) || AudioService.IsSystemDefault(dev.Id)) continue;
-                    if (_config.PanelOutputVolumesRetainedOnly && !_config.IsDeviceShown(EDataFlow.eRender, dev.PreferenceId)) continue;
+                    if (!IncludesEndpoint(dev, _config)) continue;
                     string name = _config.DeviceNames.GetValueOrDefault(dev.Id, dev.Name);
                     int vol = 0;
                     bool muted = false;
@@ -206,15 +213,13 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
                 int prevCount = _rows.Count;
                 _rows = nextRows;
-                if (ownerToReposition != null && IsVisible && prevCount != _rows.Count)
-                {
-                    RepositionForOwner(ownerToReposition, companionOccupiedDip);
-                }
+                if (IsVisible && prevCount != _rows.Count)
+                    _panel?.RefreshCompanionBounds();
                 if (IsVisible) Invalidate();
                 if (_refreshQueued && IsVisible)
                 {
                     _refreshQueued = false;
-                    RefreshData(ownerToReposition, companionOccupiedDip);
+                    RefreshData();
                 }
             });
         });
@@ -228,12 +233,15 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     protected override void OnPanelClosing() => ClosePresetMenu();
 
+    protected override void OnDpiChanged(uint newDpi) => _panel?.ScheduleSharedBackgroundDpiRefresh();
+
     protected override void OnHidden()
     {
         SubscribeAudio(false);
         ClosePresetMenu();
         CancelActiveDrags();
         base.OnHidden();
+        _host.ReleaseSharedBackgroundIfUnused();
     }
 
     protected override void OnClosed()
@@ -258,16 +266,21 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
     {
         _hit.Clear();
         var outer = new UiRect(0f, 0f, widthDip, heightDip);
-        g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+        g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
+        if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
         g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
 
         const float padX = 14f;
         const float padY = 12f;
 
         var headerRect = new UiRect(padX, padY, widthDip - padX * 2f, 24f);
+        if (g.HasCustomBackdrop)
+            g.FillRoundedRect(headerRect.Deflate(-5f, -3f), 8f, _theme.WindowBgAlpha.WithAlphaFraction(.52f));
         g.DrawText(L10n.T("Qp.Output"), headerRect, _theme.TextSecondary, 12.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         var listRect = new UiRect(padX, headerRect.Bottom + 8f, widthDip - padX * 2f, MathF.Max(20f, heightDip - headerRect.Bottom - 8f - padY));
+        if (g.HasCustomBackdrop)
+            g.FillRoundedRect(listRect.Deflate(-5f, -3f), 8f, _theme.WindowBgAlpha.WithAlphaFraction(.52f));
         _scroll.ViewportHeight = listRect.Height;
         _scroll.ContentHeight = _rows.Count * UiMetrics.OutputPopupRowHeight;
         _scroll.Clamp();
@@ -524,7 +537,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         if (vk == 0x1B /*VK_ESCAPE*/)
         {
             if (HasOpenModal) { ClosePresetMenu(); return true; }
-            Hide();
+            _closePanel();
             _onDeactivatedCheck?.Invoke();
             return true;
         }
@@ -597,22 +610,23 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         });
     }
 
-    private static UiRect ArrangeLayout(UiRect owner, UiRect work, float desiredW, float desiredH, UiRect? occupied)
+    internal static UiRect ArrangeLayout(UiRect owner, UiRect work, float contentHeight, UiRect? occupied)
     {
         const float gap = 6f;
-        float width = MathF.Min(desiredW, work.Width);
-        float height = MathF.Min(desiredH, work.Height);
+        float width = MathF.Min(UiMetrics.OutputPopupWidth, work.Width * .75f);
+        float maxHeight = MathF.Min(owner.Height, work.Height * .75f);
+        float height = Math.Clamp(contentHeight, MathF.Min(90f, maxHeight), maxHeight);
 
-        var spaces = new UiRect[]
-        {
+        ReadOnlySpan<UiRect> spaces =
+        [
             new(work.X, work.Y, work.Width, MathF.Max(0f, owner.Y - gap - work.Y)), // 0: above
             new(MathF.Min(work.Right, owner.Right + gap), work.Y, MathF.Max(0f, work.Right - owner.Right - gap), work.Height), // 1: right
             new(work.X, work.Y, MathF.Max(0f, owner.X - gap - work.X), work.Height), // 2: left
             new(work.X, MathF.Min(work.Bottom, owner.Bottom + gap), work.Width, MathF.Max(0f, work.Bottom - owner.Bottom - gap)), // 3: below
-        };
+        ];
 
         // Exact WPF OutputVolumePopupLayout priority: [3, 0, 1, 2] when companion occupied, [0, 1, 2, 3] otherwise
-        int[] order = occupied.HasValue ? [3, 0, 1, 2] : [0, 1, 2, 3];
+        ReadOnlySpan<int> order = occupied.HasValue ? [3, 0, 1, 2] : [0, 1, 2, 3];
         int chosen = -1;
         float bestArea = -1f;
 

@@ -7,6 +7,7 @@ internal readonly record struct UiSwitchSegment(string Id, string LabelKey, UiIc
 internal static class UiSegmentedSwitch
 {
     internal const float Padding = 2f;
+    internal const int ModeSlideDuration = 220;
 
     internal static void SlideSelection(ref UiTransition transition, int previous, int selected, int milliseconds = 180)
     {

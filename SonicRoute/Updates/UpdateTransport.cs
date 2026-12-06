@@ -76,11 +76,15 @@ namespace SonicRoute.Updates
         internal static UpdateRelease ParseRelease(byte[] json, out Dictionary<string, ReleaseAsset> assets)
         {
             using var doc = JsonDocument.Parse(json);
-            var root = doc.RootElement;
-            if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean())
-                throw new InvalidDataException("Not a stable release.");
+            return ParseRelease(doc.RootElement, out assets);
+        }
+
+        private static UpdateRelease ParseRelease(JsonElement root, out Dictionary<string, ReleaseAsset> assets)
+        {
+            if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean() != UpdateProtocol.BetaChannel)
+                throw new InvalidDataException("Release is outside the update channel.");
             string tag = root.GetProperty("tag_name").GetString() ?? "";
-            if (UpdateProtocol.ParseVersion(tag) == null) throw new InvalidDataException("Not a release version.");
+            if (UpdateProtocol.ParseReleaseVersion(tag) == null) throw new InvalidDataException("Not a release version.");
             var result = new UpdateRelease { Tag = tag, Notes = root.TryGetProperty("body", out var notes) ? notes.GetString() ?? "" : "",
                 Url = UpdateProtocol.Repository + "/releases/tag/" + Uri.EscapeDataString(tag) };
             assets = new Dictionary<string, ReleaseAsset>(StringComparer.Ordinal);
@@ -95,6 +99,31 @@ namespace SonicRoute.Updates
             }
             return result;
         }
+
+#if SONICROUTE_BETA
+        private async Task<JsonElement> ReadBetaReleaseAsync(CancellationToken token)
+        {
+            const int pageSize = 30;
+            for (int page = 1; ; page++)
+            {
+                var json = await ReadAsync($"{UpdateProtocol.BetaApi}?per_page={pageSize}&page={page}",
+                    2 * 1024 * 1024, token).ConfigureAwait(false);
+                using var doc = JsonDocument.Parse(json);
+                JsonElement selected = default;
+                Version? selectedVersion = null;
+                foreach (var entry in doc.RootElement.EnumerateArray())
+                {
+                    if (entry.GetProperty("draft").GetBoolean() || !entry.GetProperty("prerelease").GetBoolean()) continue;
+                    var version = UpdateProtocol.ParseReleaseVersion(entry.GetProperty("tag_name").GetString() ?? "");
+                    if (version == null || version <= selectedVersion) continue;
+                    selected = entry;
+                    selectedVersion = version;
+                }
+                if (selectedVersion != null) return selected.Clone();
+                if (doc.RootElement.GetArrayLength() < pageSize) throw new InvalidDataException("No published Beta release.");
+            }
+        }
+#endif
 
         private async Task<byte[]> MetadataAsync(ReleaseAsset asset, int limit, CancellationToken token)
         {
@@ -112,8 +141,12 @@ namespace SonicRoute.Updates
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             token = timeout.Token;
+#if SONICROUTE_BETA
+            var release = ParseRelease(await ReadBetaReleaseAsync(token).ConfigureAwait(false), out var assets);
+#else
             var release = ParseRelease(await ReadAsync(UpdateProtocol.LatestApi, 2 * 1024 * 1024, token).ConfigureAwait(false), out var assets);
-            if (UpdateProtocol.ParseVersion(release.Tag) <= UpdateProtocol.ParseVersion(current)) return release;
+#endif
+            if (UpdateProtocol.ParseReleaseVersion(release.Tag) <= UpdateProtocol.ParseVersion(current)) return release;
             // Releases made before the update protocol remain readable, but cannot be installed automatically.
             if (!assets.TryGetValue(UpdateProtocol.ManifestName, out var manifestAsset)
                 || !assets.TryGetValue("SHA256SUMS.txt", out var sumsAsset)) return release;
@@ -128,7 +161,7 @@ namespace SonicRoute.Updates
 #endif
             if (manifest == null) throw new InvalidDataException("Empty manifest.");
             if (manifest.SchemaVersion != 1 || (manifest.ProtocolVersion != 1 && manifest.ProtocolVersion != 2)
-                || UpdateProtocol.ParseVersion(manifest.Version) != UpdateProtocol.ParseVersion(release.Tag))
+                || UpdateProtocol.ParseVersion(manifest.Version) != UpdateProtocol.ParseReleaseVersion(release.Tag))
                 throw new InvalidDataException("Unsupported update manifest.");
             // Never reinterpret unpublished, ambiguous dual-runtime protocol-1 manifests.
             // Protocol 2 makes runtime mandatory and makes old clients fail closed.

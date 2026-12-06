@@ -27,6 +27,7 @@
     <Compile Include="../shared/WindowsAudio/PcProcessLoopbackCapture.cs" Link="WindowsAudio/PcProcessLoopbackCapture.cs" />
     <InternalsVisibleTo Include="AndroidAudioChecks" />
     <InternalsVisibleTo Include="FullProbe" />
+    <InternalsVisibleTo Include="WindowsLinkChecks" />
     <InternalsVisibleTo Include="AndroidUiChecks" />
     <InternalsVisibleTo Include="SonicRoute" />
   </ItemGroup>

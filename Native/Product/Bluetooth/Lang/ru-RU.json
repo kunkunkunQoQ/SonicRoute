@@ -1,0 +1,18 @@
+{
+  "Bluetooth.Tab": "Bluetooth",
+  "Bluetooth.Device": "Устройство Bluetooth",
+  "Bluetooth.Enable": "Приём звука по Bluetooth",
+  "Bluetooth.PairGuide": "Сначала выполните сопряжение телефона или источника звука в параметрах Windows. Включите приём и подключите устройство здесь.",
+  "Bluetooth.OpenSettings": "Открыть параметры Bluetooth",
+  "Bluetooth.Unsupported": "Требуется Windows 10 версии 2004 или новее.",
+  "Bluetooth.NoDevices": "Сопряжённые источники звука Bluetooth не найдены.",
+  "Bluetooth.DiscoveryFailed": "Не удалось выполнить поиск источников звука Bluetooth. Попробуйте обновить список.",
+  "Bluetooth.AutoReconnect": "Автоподключение",
+  "Bluetooth.Connecting": "Подключение…",
+  "Bluetooth.Waiting": "Ожидание повторного подключения…",
+  "Bluetooth.Routing": "Воспроизведение через SonicRoute",
+  "Bluetooth.WindowsPlayback": "Воспроизведение через Windows",
+  "Bluetooth.Failed": "Не удалось подключиться",
+  "Bluetooth.Disconnecting": "Отключение…",
+  "Bluetooth.SettingsFailed": "Не удалось открыть параметры Bluetooth в Windows."
+}

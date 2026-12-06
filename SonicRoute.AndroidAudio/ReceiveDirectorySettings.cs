@@ -45,7 +45,7 @@ internal sealed class ReceiveDirectorySettings(string settingsFile)
         return Path.TrimEndingDirectorySeparator(path);
     }
 
-    private static string GetDownloadsFolder()
+    internal static string GetDownloadsFolder(bool requireKnownFolder = false)
     {
         Guid downloads = new("374de290-123f-4565-9164-39c4925e467b");
         // KF_FLAG_DONT_VERIFY also resolves redirected folders without creating or listing them.
@@ -55,7 +55,7 @@ internal sealed class ReceiveDirectorySettings(string settingsFile)
             if (result >= 0 && Marshal.PtrToStringUni(value) is { Length: > 0 } path)
                 return NormalizeReceiveDirectory(path);
             string profile = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
-            if (!string.IsNullOrEmpty(profile)) return NormalizeReceiveDirectory(Path.Combine(profile, "Downloads"));
+            if (!requireKnownFolder && !string.IsNullOrEmpty(profile)) return NormalizeReceiveDirectory(Path.Combine(profile, "Downloads"));
             Marshal.ThrowExceptionForHR(result);
             throw new DirectoryNotFoundException("Windows could not locate the Downloads folder.");
         }

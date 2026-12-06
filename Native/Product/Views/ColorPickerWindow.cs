@@ -1,11 +1,10 @@
 using System;
 using System.Globalization;
-using System.Runtime.InteropServices;
 using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
-internal sealed class ColorPickerWindow : LayeredWindow
+internal sealed class ColorPickerWindow : OwnedEditorWindow
 {
     private const float PickerWidth = 720f;
     private const float PickerHeight = 494f;
@@ -13,26 +12,22 @@ internal sealed class ColorPickerWindow : LayeredWindow
     private static readonly string[] ChannelIds = ["cp.r", "cp.g", "cp.b", "cp.h", "cp.s", "cp.l", "cp.hex"];
     private static readonly string[] LabelKeys = ["Color.Red", "Color.Green", "Color.Blue", "Color.Hue", "Color.Saturation", "Color.Lightness"];
     private UiThemePalette _theme;
-    private readonly LayeredWindow _owner;
     private readonly Action<UiColor> _onAccepted;
     private readonly UiHitMap _hit = new();
     private readonly InlineEditHost _inlineEdit = new();
     private readonly UiRect[] _channels = new UiRect[7];
     private readonly string[] _values = new string[7];
     private UiRect _spectrum, _lightBar;
-    private bool _disabledOwner, _finished;
+    private bool _finished;
     private double _hue, _saturation, _lightness;
     private UiColor _selected;
     private string? _drag, _arrowTarget;
 
     private ColorPickerWindow(LayeredWindow owner, UiThemePalette theme, UiColor initial, Action<UiColor> accepted)
-        : base(PickerWidth, PickerHeight, 220, 220)
+        : base(owner, PickerWidth, PickerHeight, 220, 220)
     {
-        _owner = owner;
         _theme = theme;
         _onAccepted = accepted;
-        ToolWindow = DestroyOnClose = true;
-        OwnerHandle = owner.Handle;
         SelectRgb(initial);
         _inlineEdit.Committed += CommitField;
     }
@@ -40,20 +35,7 @@ internal sealed class ColorPickerWindow : LayeredWindow
     public static ColorPickerWindow Open(LayeredWindow owner, UiThemePalette theme, UiColor initialColor, Action<UiColor> onAccepted)
     {
         var win = new ColorPickerWindow(owner, theme, initialColor, onAccepted);
-        GetMonitorWorkAreaForWindow(owner.Handle, out int l, out int t, out int r, out int b, out uint dpi);
-        float scale = dpi / 96f;
-        int w = (int)MathF.Round(PickerWidth * scale), h = (int)MathF.Round(PickerHeight * scale);
-        int x = Math.Clamp(owner.LeftPx + (owner.WidthPx - w) / 2, l, Math.Max(l, r - w));
-        int y = Math.Clamp(owner.TopPx + (owner.HeightPx - h) / 2, t, Math.Max(t, b - h));
-        win.MovePx(x, y);
-        win.EnsureCreated(L10n.T("Th.ChooseColor"));
-        try
-        {
-            win._disabledOwner = IsWindowEnabled(owner.Handle);
-            if (win._disabledOwner) EnableWindow(owner.Handle, false);
-            win.Show(activate: true);
-        }
-        catch { win.Dispose(); throw; }
+        win.ShowEditor();
         return win;
     }
 
@@ -66,8 +48,6 @@ internal sealed class ColorPickerWindow : LayeredWindow
 
     protected override UiHitMap InputMap => _hit;
     protected override string GetWindowTitle() => L10n.T("Th.ChooseColor");
-    protected override int HitTestNonClient(float xDip, float yDip) =>
-        yDip < 34f && xDip < WidthDip - 52f ? 2 /* HTCAPTION */ : 1;
 
     protected override void OnClosed()
     {
@@ -75,11 +55,6 @@ internal sealed class ColorPickerWindow : LayeredWindow
         _inlineEdit.Dispose();
         _hit.Clear();
         _spectrumPixels = [];
-        if (_disabledOwner && _owner.Handle != 0)
-        {
-            EnableWindow(_owner.Handle, true);
-            if (_owner.IsVisible) _owner.RequestFocus();
-        }
         base.OnClosed();
     }
 
@@ -95,11 +70,7 @@ internal sealed class ColorPickerWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float w, float h)
     {
         _hit.Clear();
-        var surface = new UiRect(0.5f, 0.5f, w - 1, h - 1);
-        g.FillRoundedRect(surface, 8f, _theme.SurfaceBg);
-        g.DrawRoundedRect(surface, 8f, _theme.Border, 1f);
-        g.DrawText(GetWindowTitle(), new UiRect(16, 0, w - 64, 34), _theme.TextPrimary, 14, 600);
-        UiPrimitives.DrawGhostIconButton(g, _theme, _hit, "cp.close", new UiRect(w - 46, 1, 45, 32), UiIcon.Close, 13);
+        DrawEditorChrome(g, _theme, _hit, "cp.close", w, h);
         const float left = 27, right = left + 336 + 24, firstY = 79;
         g.DrawText(L10n.T("Color.Basic"), new UiRect(left + 2, 48, 334, 22), _theme.TextPrimary, 13, 600);
         for (int i = 0; i < Presets.Length; i++)
@@ -142,9 +113,7 @@ internal sealed class ColorPickerWindow : LayeredWindow
         float thumbY = track.Bottom - (float)_lightness * track.Height;
         g.DrawText("◀", new UiRect(_lightBar.Right - 11, thumbY - 8, 12, 16), _theme.TextPrimary, 12, 400, UiTextAlign.Center);
         DrawChannels(g, 3, right, _spectrum.Bottom + 14, w - left - right);
-        var cancel = new UiRect(w - left - 100, h - 20 - 36, 100, 36);
-        UiPrimitives.DrawSecondaryButton(g, _theme, _hit, "cp.ok", cancel.Offset(-110, 0), L10n.T("Color.Confirm"), fontSize: 13, radius: 8);
-        UiPrimitives.DrawSecondaryButton(g, _theme, _hit, "cp.cancel", cancel, L10n.T("Auto.Cancel"), fontSize: 13, radius: 8);
+        DrawEditorButtons(g, _theme, _hit, "cp.ok", "cp.cancel", w, h);
     }
 
     private void DrawChannels(D2dTarget g, int first, float x, float y, float totalWidth)
@@ -356,9 +325,6 @@ internal sealed class ColorPickerWindow : LayeredWindow
         }
         return data;
     }
-
-    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint hwnd);
-    [DllImport("user32.dll")] private static extern bool EnableWindow(nint hwnd, bool enable);
 
     private static UiColor HsvToRgb(double hue, double sat, double val)
     {

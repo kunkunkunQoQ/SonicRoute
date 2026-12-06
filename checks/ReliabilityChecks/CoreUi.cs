@@ -26,7 +26,9 @@ internal static partial class Program
             || typeof(IList).IsAssignableFrom(p.PropertyType)).ToArray();
         File.WriteAllText(path, "{" + string.Join(",", fields.Select(p => "\"" + p.Name + "\":null")) + "}");
         var cfg = ConfigService.Load();
-        Check(fields.Length == 10 && fields.All(p => p.GetValue(cfg) != null), "all ten explicit-null collection fields normalize during actual config loading");
+        Check(fields.Length > 0 && fields.All(p => (p.GetValue(cfg) == null) ==
+            (p.Name is nameof(AppConfig.AdditionalFields) or nameof(AppConfig.CaptureForwardGains))),
+            "explicit-null configuration collections follow their required and optional contracts");
         cfg.Hotkeys["action"] = "Ctrl+F24"; cfg.DeviceNames["device"] = "first";
         Check(ConfigService.TrySave(cfg), "normalized configuration saves successfully");
         string first = File.ReadAllText(path);

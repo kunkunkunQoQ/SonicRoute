@@ -1,9 +1,9 @@
 <!-- Generated via docs/readme/generate.cjs. Release metadata: docs/readme/shared.json. Source version: build/Version.props. Body: renderAI(). Run node docs/readme/generate.cjs to update. -->
-# 🎧 SonicRoute 2.01 (AI / LLM Machine Specification)
+# 🎧 SonicRoute 2.02 (AI / LLM Machine Specification)
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | **🤖 AI**
 
-This guide covers the SonicRoute 2.01 desktop source on master. The Windows v2.01 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. Full adds Android connections and AirPlay to Windows audio routing. [Version notes](docs/release-v2.01.md) · [Windows v2.01 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.01)
+This guide covers the SonicRoute 2.02 desktop source. Full includes Android, AirPlay, Windows Link, and Bluetooth reception. The published Windows v2.01 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. [Version notes](docs/release-v2.02.md) · [Windows v2.01 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.01)
 
 ## 1. Schema, Licensing & Version Scope
 
@@ -13,8 +13,8 @@ SCHEMA_SPEC:
   platform: "Windows 10 2004+ (Build 19041+) | Windows 11 (x64 / win-arm64)"
   process_loopback_min_os: "Windows 10 2004 (build 19041) or later to attempt VAD\\Process_Loopback"
   android_min_os_capture: "The ADB capture helper requires Android 11 (API 30+). The companion app supports Android 10 (API 29+) and uses Android projection consent and the source app capture policy."
-  version: "v2.01 (2.01.0.0)"
-  source_version: "v2.01 (2.01.0.0)"
+  version: "v2.02 (2.02.0.0)"
+  source_version: "v2.02 (2.02.0.0)"
   published_desktop_release: "v2.01"
   published_desktop_date: "2026-12-03"
   wpf_baseline_tag: "v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a)"
@@ -37,6 +37,10 @@ SCHEMA_SPEC:
 
 ```yaml
 FEATURE_STATUS_MATRIX:
+  SONICROUTE_v202:
+    - "Full adds Windows Link for paired PCs on the LAN and Bluetooth A2DP audio reception. Lite retains local PC audio routing and automation."
+    - "Versioned .srconfig backups carry settings, rules, routes, language overrides, icons and theme backgrounds. Full includes portable Android preferences and the Windows Link device name while preserving local trust and receiver settings."
+    - "Navigation and quick-panel motion, shared panel backgrounds with crop editing, selectable update notes and clearer device connection controls."
   SONICROUTE_v201:
     - "Shared WASAPI render pipeline (SharedAudioBuffers, StereoResampler, AudioTiming, CapturedPcm) negotiates IAudioClient3 shared periods with standard stream fallback, QPC + IAudioClock drift correction, and independent per-output error recovery across desktop capture mirrors, Android WASAPI output, and AirPlay."
     - "ProcessLoopbackSupport attempts VAD\\Process_Loopback capture from Windows 10 2004 (build 19041) instead of blocking at build 20348, confirms runtime availability from real activation and PCM packets per capture mode, omits virtual client autoconvert (AUTOCONVERTPCM) with 48 kHz 32-bit IEEE float stereo fallback (FloatToPcm16), and updates SrapPcListening via AvailabilityChanged."
@@ -68,8 +72,6 @@ FEATURE_STATUS_MATRIX:
     - "Android hardware coverage still needed for listening on two physical phone outputs at once, per-app gain on third-party players, BLE/SCO/USB playback, other vendor ROMs and acoustic end-to-end latency. Whole-PC mix playback still needs a physical test with an identifiable source."
     - "Native AOT v2.00 ADB virtual display and routing canvas integration still need full device coverage. See ANDROID_APP_SRAP for the separately verified companion screen viewer."
     - "Native AOT v2.00 physical Apple AirPlay streaming/mirroring, physical ARM64 execution, and signed Store install/upgrade."
-  SEPARATE_BRANCH_UNMERGED:
-    - "Windows Link (LAN PC-to-PC audio and window sharing) is available in the Beta branch. The v2.00 master tree excludes it."
   DISCONTINUED_OR_REMOVED:
     - "NET8 builds (discontinued after v1.29)."
     - "External adb.exe, scrcpy.exe, FFmpeg, and SDL2 binaries (replaced in v1.32 by SonicRoute.AndroidAudio pure C# + sonicroute-catalog.jar)."
@@ -90,7 +92,7 @@ Current Android development takes place in the companion repository. The desktop
 | `Native/Product/Product.csproj` | `net10.0-windows`, `PublishAot=true` | Native AOT WinExe (`Full` / `Lite`) | Reflection JSON off; links shared C# from `SonicRoute/` via `Protocol/Routing/Automation.targets` |
 | `Native/Audio/Audio.csproj` | `net10.0-windows`, `IsAotCompatible` | AOT COM Core Audio, Policy & Loopback | Raw vtable calls + `[GeneratedComInterface]` (`Endpoints`, `Policy`, `ProcessCapture`, `DeviceNotificationHub`) |
 | `SonicRoute.Core/SonicRoute.Core.csproj` | `net10.0-windows;net48` | Shared config, rules, stores, Core Audio models | `PersistenceJsonContext` source-gen on NET10; `System.Text.Json 8.0.5` on `net48` |
-| `SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj` | `net10.0-windows` (`Full` only) | Pure C# ADB, Android A/V, Virtual Display, AirPlay | `Concentus 2.2.2`, `SONICROUTE_NATIVE_LOOPBACK`, embeds `sonicroute-catalog.jar` (`105,554` B) |
+| `SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj` | `net10.0-windows` (`Full` only) | Pure C# ADB, Android A/V, Virtual Display, AirPlay | `Concentus 2.2.2`, `SONICROUTE_NATIVE_LOOPBACK`, embeds `sonicroute-catalog.jar` (`105,840` B) |
 | `StoreInterop/StoreInterop.csproj` | `net10.0-windows` | Packaged MSIX identity, `StartupTask`, AUMID | Embedded `Microsoft.Windows.CsWinRT 2.3.1` (`WinRT.Runtime.dll` stripped for NET10) |
 | `SonicRoute.Legacy/SonicRoute.Legacy.csproj` | `net48`, x64 only | Archived v1.36 Legacy compatibility shell (`WPF` + `NAudio 2.2.1`) | Compiles `..\SonicRoute\**\*.cs` WPF UI; no phone/AirPlay; no Native AOT v2.00 canvas |
 | `SonicRoute/SonicRoute.csproj` | `net10.0-windows` (WPF) | Frozen `v1.36` baseline + shared source pool | Shared logic files (`AutoRule*`, `Hotkey*`, `AppPlayback*`, `LocalAppOutputMirrors`, `Updates/*`) compiled into Native via `.targets` |
@@ -100,10 +102,10 @@ Current Android development takes place in the companion repository. The desktop
 
 ```yaml
 RELEASE_EDITIONS:
-  - { edition: Full, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.01-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, defines: [SONICROUTE_PHONE], nuget: [Concentus 2.2.2, QRCoder 1.7.0, CsWinRT 2.3.1(build)], features: "PC Audio + Android Audio/Files/Clipboard/VirtualDisplay + AirPlay" }
-  - { edition: Full, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.01-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, defines: [SONICROUTE_PHONE], features: "PC Audio + Android + AirPlay" }
-  - { edition: Lite, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.01-Lite-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, features: "PC Audio only (no AndroidAudio/QRCoder)" }
-  - { edition: Lite, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.01-Lite-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, features: "PC Audio only" }
+  - { edition: Full, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.02-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, defines: [SONICROUTE_PHONE], nuget: [Concentus 2.2.2, QRCoder 1.7.0, CsWinRT 2.3.1(build)], features: "PC Audio + Android Audio/Files/Clipboard/VirtualDisplay + AirPlay" }
+  - { edition: Full, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.02-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, defines: [SONICROUTE_PHONE], features: "PC Audio + Android + AirPlay" }
+  - { edition: Lite, runtime: net10_native_aot, architecture: x64, asset: "SonicRoute-v2.02-Lite-x64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, features: "PC Audio only (no AndroidAudio/QRCoder)" }
+  - { edition: Lite, runtime: net10_native_aot, architecture: arm64, asset: "SonicRoute-v2.02-Lite-arm64.exe", deployment: SELF_CONTAINED_NATIVE_EXE, status: EXPERIMENTAL, features: "PC Audio only" }
 RELEASE_METADATA: ["SonicRoute-update.json", "SHA256SUMS.txt"]
 MICROSOFT_STORE:
   - { edition: Store, runtime: net10_native_aot, architecture: x64, manifest: "packaging/Store/AppxManifest.xml", package_id: "8B44F47E.SonicRoute", deployment: MSIX_FULL_NATIVE_EXE, features: "Full + StartupTask + AUMID + AirPlay Inbound Firewall Rules", updates: MICROSOFT_STORE }
@@ -221,7 +223,7 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
       - "The ADB capture helper requires Android 11 (API 30+). The companion uses system projection consent. Protected content and app capture policies can prevent playback capture."
       - "Audio codec/latency settings (Opus via Concentus 2.2.2 vs Raw PCM; Ultra-low / Balanced / Stable) apply per phone on next stream start."
     facts:
-      - "Embedded sonicroute-catalog.jar (105,554 B, SHA-256 verified) runs on Android via app_process for app enumeration, icons, media controls, and audio capture/playback."
+      - "Embedded sonicroute-catalog.jar (105,840 B, SHA-256 verified) runs on Android via app_process for app enumeration, icons, media controls, and audio capture/playback."
       - "AndroidAudioSession supports simultaneous multi-output routing (PC endpoints and/or source phone playback) via IMultiOutputAudioSession + PcmOutputMirrors, plus SIMD PCM16 conversion and optional SmartVolume leveling."
       - "PhoneAudioWindowView (235 DIP companion beside QuickPanel) supports cross-device drag-and-drop (PC apps <-> phone speaker/Bluetooth, Android apps <-> PC shared/exclusive/virtual display) and MediaSession seek/play/skip + album art."
 
@@ -314,11 +316,11 @@ KNOWLEDGE_RETRIEVAL_ROUTER:
       - "Trusted local EXE spawns worker mode to backup, swap, restart, and roll back on failure; fails cleanly on protected paths without silent elevation; user data is never touched."
 
   VERSION_ARCHIVE_AND_CHANGELOG:
-    intent: "Version history from v1.24 through v2.01"
-    keywords: ["changelog", "history", "version", "v2.01", "v1.36", "v1.32", "v1.24", "更新日志", "版本历史"]
+    intent: "Version history from v1.24 through v2.02"
+    keywords: ["changelog", "history", "version", "v2.02", "v1.36", "v1.32", "v1.24", "更新日志", "版本历史"]
     wiki: "09-版本历史.md"
-    source: ["docs/release-v2.01.md", "docs/release-v1.36.md"]
-    symbols: ["v2.01"]
+    source: ["docs/release-v2.02.md", "docs/release-v1.36.md"]
+    symbols: ["v2.02"]
     facts:
       - "v2.01 — Shared WASAPI IAudioClient3 period negotiation, StereoResampler & AudioTiming clock drift recovery, unified Android ADB/App channel mode & DeviceCapabilities menu, cooperative app audio sharing, helper display/audio/wired fallbacks, H.264/HEVC reset, focus-loss key release, failover icon retention, and bounded AndroidCompatibilityLog export."
       - "v2.00 — 全新开始 (A New Beginning, published 2026-11-28). .NET 10 Native AOT + Win32/Direct2D/DirectWrite UI, redesigned Apps routing canvas with volume, mute and ceiling saved per app/output pair, adaptive UiDockRail, unified Devices tab, Windows DNS-SD Android background browse, --control isolated IPC."
@@ -348,7 +350,7 @@ RESOURCE_AND_PERFORMANCE:
 ## 6. Build, Verification & Isolated Testing
 
 ```powershell
-# Build Native AOT Full & Lite (default output: ../outputs/native-product/candidate/<Edition>-<Arch>/)
+# Build Native AOT Full & Lite (default output: ../outputs/native-product-stable/candidate/<Edition>-<Arch>/)
 # Fails if any IL2xxx/IL3xxx trimming/AOT diagnostics appear.
 ./Native/Build-Product.ps1 -Edition Full -Architecture x64
 ./Native/Build-Product.ps1 -Edition Lite -Architecture x64
@@ -374,7 +376,7 @@ dotnet run --project $checks -c Release -- --srap-nearby-vectors "$checks/fixtur
 dotnet run --project $checks -c Release -- --srap-business "$run/business" "$checks/fixtures/srap-business-v1.txt"
 
 # Isolated candidate run (never touches user %LocalAppData%\SonicRoute\ or grabs running hotkeys)
-$exe = "../outputs/native-product/candidate/Full-x64/SonicRoute.exe"
+$exe = "../outputs/native-product-stable/candidate/Full-x64/SonicRoute.exe"
 $env:SONICROUTE_CANDIDATE_ROOT = (Resolve-Path "../outputs/native-product").Path
 $env:SONICROUTE_CANDIDATE_ID = "dev-isolated"
 $env:SONICROUTE_DISABLE_DEFAULT_HOTKEYS = "1"

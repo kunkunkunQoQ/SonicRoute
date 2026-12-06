@@ -31,6 +31,74 @@ internal static partial class PhoneMirrorIsolation
 
     internal static IPcProcessSilenceLease? AcquireLegacy(int pid) => Acquire(pid, false, out _, legacy: true);
 
+    internal static IPcProcessSilenceLease? AcquireSystemPlayback()
+    {
+        using var apartment = new MtaScope();
+        lock (LocalSilenceLeasePool.Gate)
+        {
+            _events ??= new IsolationEvents();
+            ++_users;
+            var leases = new List<IPcProcessSilenceLease>();
+            bool acquired = false;
+            try
+            {
+                _events.Refresh();
+                using var devices = new Endpoints();
+                var outputs = devices.Active(Flow.Render);
+                if (outputs.Count == 0) return null;
+                foreach (var output in outputs)
+                {
+                    string id = output.Id;
+                    if (!_events.Observes(id) || Legacy.OwnsEndpoint(id) || Mirrors.OwnsEndpoint(id) ||
+                        Speakers.AcquireEndpoint(id) is not { } lease) return null;
+                    leases.Add(lease);
+                }
+                var system = new SystemPlaybackLease(leases);
+                acquired = true;
+                return new MonitoredLease(system);
+            }
+            finally
+            {
+                if (!acquired)
+                {
+                    foreach (var lease in leases) lease.Dispose();
+                    ReleaseObserver();
+                }
+            }
+        }
+    }
+
+    private sealed class SystemPlaybackLease : IPcProcessSilenceLease
+    {
+        private readonly List<IPcProcessSilenceLease> _leases;
+        private readonly CancellationTokenSource _invalidated;
+        private readonly IDisposable _topology;
+
+        internal SystemPlaybackLease(List<IPcProcessSilenceLease> leases)
+        {
+            _leases = leases;
+            _invalidated = CancellationTokenSource.CreateLinkedTokenSource(leases.Select(lease => lease.Invalidated).ToArray());
+            try { _topology = ProductAudio.WatchDevices(Invalidate); }
+            catch { _invalidated.Dispose(); throw; }
+        }
+
+        public CancellationToken Invalidated => _invalidated.Token;
+        private void Invalidate()
+        {
+            try { _invalidated.Cancel(); } catch (ObjectDisposedException) { }
+        }
+        public void Release(bool restorePreviousEndpoint) => Dispose();
+        public void Dispose()
+        {
+            try { _topology.Dispose(); }
+            finally
+            {
+                _invalidated.Dispose();
+                foreach (var lease in _leases) lease.Dispose();
+            }
+        }
+    }
+
     internal static IPcProcessSilenceLease? Acquire(int pid, bool allowSpeakerMute, out bool mutedSpeaker, bool legacy = false)
     {
         mutedSpeaker = false;

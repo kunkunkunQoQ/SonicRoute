@@ -260,7 +260,9 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
         DataAvailable?.Invoke();
     }
 
-    public (bool Active, float Peak) ReadMeterPeak()
+    public (bool Active, float Peak) ReadMeterPeak() => ReadMeterPeak(consume: true);
+
+    internal (bool Active, float Peak) ReadMeterPeak(bool consume)
     {
         lock (_gate)
         {
@@ -269,7 +271,7 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
             if (_meterUnreadPeak >= 0f && now - _meterUnreadTick <= MeterPacketHoldMs)
             {
                 peak = _meterUnreadPeak;
-                _meterUnreadPeak = -1f;
+                if (consume) _meterUnreadPeak = -1f;
             }
             else if (_meterActivePeak > 0f && now - _lastNonSilentWriteTick <= 80)
             {

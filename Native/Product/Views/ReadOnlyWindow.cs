@@ -254,14 +254,7 @@ internal sealed class ReadOnlyWindow
         return text.ToString();
     }
 
-    private string FormatApp(string identifier)
-    {
-        const string prefix = "android:";
-        if (!identifier.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return identifier;
-        if (_actions.Config.AppNames.TryGetValue(identifier, out var alias) && !string.IsNullOrWhiteSpace(alias)) return alias;
-        string package = identifier[prefix.Length..].Trim();
-        return package.Length == 0 || package.Equals("sonicroute:device-audio", StringComparison.OrdinalIgnoreCase) ? "Phone" : package;
-    }
+    private string FormatApp(string identifier) => AppDisplayName.Get(identifier, identifier, _actions.Config);
 
     internal void Close() { if (_window != 0) ViewNative.DestroyWindow(_window); }
 

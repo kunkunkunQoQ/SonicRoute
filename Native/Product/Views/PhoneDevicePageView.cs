@@ -35,6 +35,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool _showConnection;
     private bool _airPlayConnectionChoice;
     private bool _busy;
+    private (string ProfileId, DeviceConnectionState State)? _phoneConnectionAction;
     private CancellationTokenSource? _operation;
     private Task _qrTask = Task.CompletedTask;
     private string? _statusMessage;
@@ -94,16 +95,18 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool _hevcLoadStarted;
 
     private bool IsConnectionPage => _showConnection;
-    private bool AndroidConnectionVisible => _active && IsConnectionPage && !_airPlayConnectionChoice;
+    private bool AndroidConnectionVisible => _active && IsConnectionPage && SelectedPlatformTab == 0;
     private bool _pauseWirelessPairing;
     private bool CanShowQr => AndroidConnectionVisible && !_pauseWirelessPairing;
     private bool HasPairingInput => !string.IsNullOrWhiteSpace(_pairAddress) && _pairCode.Length == 6 && _pairCode.All(char.IsAsciiDigit);
     private bool UseHevc => _streamSettings.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder;
-    public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect);
+    public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect)
+        || IsBluetoothPage && _bluetoothSwitch.Running;
     public bool NeedsAnimationTick => NeedsContentAnimationTick || Dock.NeedsAnimationTick;
 
     public bool TickAnimation(long now, float elapsedSeconds) =>
-        _pinnedOrder.TickScroll(_scroll, _visibleDeviceRect, elapsedSeconds) | Dock.TickAnimation(now);
+        _pinnedOrder.TickScroll(_scroll, _visibleDeviceRect, elapsedSeconds) | Dock.TickAnimation(now)
+        | (IsBluetoothPage && _bluetoothSwitch.Advance(now));
 
     public void OnFocusLost()
     {
@@ -134,11 +137,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool CurrentAdb(AndroidDevice device) => AdbToolsSelected && !device.IsApp &&
         AndroidDeviceIdentity.SameTransport(_activeDevice, device) && _actions.Host.Phone.IsSelectedAdbAttachment(device);
 
-    private void SwitchSection(bool connection, bool airPlay = false, string? profileId = null)
+    private void SwitchSection(bool connection, bool airPlay = false, string? profileId = null, bool windows = false,
+        string? windowsId = null, bool bluetooth = false)
     {
         var store = _actions.Host.Phone.Store;
         bool switchProfile = profileId != null && store.Profile.Id != profileId;
-        if (_showConnection == connection && _airPlayConnectionChoice == airPlay && !switchProfile) return;
+        if (_showConnection == connection && _airPlayConnectionChoice == airPlay && !switchProfile &&
+            _windowsConnectionChoice == windows && _windowsConfigId == windowsId && _bluetoothConnectionChoice == bluetooth) return;
 
         bool wasConnection = IsConnectionPage;
         int previousPlatform = SelectedPlatformTab;
@@ -153,7 +158,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         CloseAndroidPicker();
         _showConnection = connection;
         _airPlayConnectionChoice = airPlay;
+        _windowsConnectionChoice = windows;
+        _bluetoothConnectionChoice = bluetooth;
+        _windowsConfigId = windowsId;
+        _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+        if (_active && IsBluetoothPage) _actions.Host.Bluetooth?.QueueDiscovery();
         UpdateNavigationSelection(wasConnection, previousPlatform);
+        if (_active) RefreshWindowsFiles();
         _appCandidates = [];
         _appSearchComplete = false;
         if (switchProfile) store.SelectProfile(profileId!);
@@ -172,10 +183,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _active = true;
         var phone = _actions.Host.Phone;
         phone.Changed += OnPhoneChanged;
+        if (_actions.Host.Windows is { } link)
+        {
+            link.DevicesChanged += OnWindowsDevicesChanged;
+            link.Files.Changed += OnWindowsDevicesChanged;
+            link.Files.Transfers.Changed += OnWindowsTransferChanged;
+        }
+        RefreshWindowsFiles();
 
         phone.StartTracking();
 
-        if (phone.Discovery.CurrentDevices == null && (IsConnectionPage ? !_airPlayConnectionChoice : phone.Store.Profile.LastDevice != null))
+        if (IsBluetoothPage)
+        {
+            _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+            _actions.Host.Bluetooth?.QueueDiscovery();
+        }
+        if (!IsWindowsPage && phone.Discovery.CurrentDevices == null && (IsConnectionPage ? AndroidConnectionVisible : phone.Store.Profile.LastDevice != null))
             _ = phone.RefreshAsync();
         RefreshData();
         if (AndroidConnectionVisible) SearchAppCandidates();
@@ -191,6 +214,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         OnCaptureLost();
         var phone = _actions.Host.Phone;
         phone.Changed -= OnPhoneChanged;
+        if (_actions.Host.Windows is { } link)
+        {
+            link.DevicesChanged -= OnWindowsDevicesChanged;
+            link.Files.Changed -= OnWindowsDevicesChanged;
+            link.Files.Transfers.Changed -= OnWindowsTransferChanged;
+        }
+        DetachWindowsFiles();
         phone.SetPairingPageVisible(false);
 
         _airPlay.Detach();
@@ -217,6 +247,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public void OnFilesDropped(string[] paths, string? targetId)
     {
+        if (IsWindowsPage)
+        {
+            if (targetId == "phone.sendfile" && _active && !_showFileBrowser) SendWindowsFiles(paths);
+            return;
+        }
         if (targetId != "phone.sendfile" || !AdbToolsSelected || !_active || _showCatalog || _showFileBrowser || IsConnectionPage || _activeDevice is not { } online || paths.Length == 0) return;
         var phone = _actions.Host.Phone;
         var profile = phone.Store.Profile;
@@ -246,12 +281,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             CancelEncoderRead();
             _streamDeviceKey = null;
             _activeDevice = online;
-            _showFileBrowser = false;
-            _remoteFiles = Array.Empty<AndroidStorageFile>();
-            _selectedRemoteFiles.Clear();
-            _remoteError = null;
+            if (!IsWindowsPage) CloseAndroidPicker();
             _catalogApps = Array.Empty<AndroidApp>();
-            CancelRemoteList();
             CloseCatalog();
         }
         var cached = phone.Discovery.CurrentDevices ?? [];
@@ -289,13 +320,16 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
+        _deviceConnectionButtons.BeginRender();
         _hit = hit;
         _pinnedOrder.ClearRows();
+        _windowsProfiles = IsConnectionPage ? [] : _actions.Host.Windows?.Devices ?? [];
+        if (_windowsConfigId != null && !_windowsProfiles.Any(peer => peer.Id == _windowsConfigId)) _windowsConfigId = null;
         contentRect = RenderDeviceTabs(g, t, contentRect);
-        _deviceDockArea = !IsConnectionPage && _deviceProfiles.Length > 0 ? contentRect : default;
+        _deviceDockArea = !IsConnectionPage && (_deviceProfiles.Length != 0 || _windowsProfiles.Length != 0) ? contentRect : default;
         if (!_deviceDockArea.IsEmpty)
             contentRect = contentRect.Deflate(UiDockRail.Width - 3f, 0f, 0f, 0f);
-        string? status = IsConnectionPage && (_airPlayConnectionChoice || _nearbyPairing != null) ? null : _statusMessage;
+        string? status = IsWindowsPage || IsConnectionPage && (SelectedPlatformTab != 0 || _nearbyPairing != null) ? null : _statusMessage;
         if (!string.IsNullOrEmpty(status))
         {
             float usable = MathF.Max(1f, contentRect.Width - 8f);
@@ -306,7 +340,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             contentRect = new UiRect(contentRect.X, contentRect.Y, contentRect.Width, MathF.Max(1f, contentRect.Height - height - 8f));
         }
         _visibleDeviceRect = contentRect;
-        if (!IsConnectionPage && _actions.Host.Phone.Store.Profile.LastDevice == null)
+        if (!IsWindowsPage && !IsConnectionPage && _actions.Host.Phone.Store.Profile.LastDevice == null)
         {
             UiPrimitives.DrawCard(g, t, new UiRect(contentRect.X, contentRect.Y, contentRect.Width, 68f));
             g.DrawText(L10n.T("Phone.DetailConnectPhoneFirst"), new UiRect(contentRect.X + 14f, contentRect.Y, contentRect.Width - 28f, 68f),
@@ -327,7 +361,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _hit.PushClip(contentRect);
         float endY = IsConnectionPage
             ? RenderConnectionView(g, t, contentRect.X + 2f, startY, viewW)
-            : RenderConnectedView(g, t, contentRect.X + 2f, startY, viewW);
+            : _windowsConfigId == null ? RenderConnectedView(g, t, contentRect.X + 2f, startY, viewW)
+            : RenderWindowsDeviceConfiguration(g, t, contentRect.X + 2f, startY, viewW, _windowsProfiles.First(peer => peer.Id == _windowsConfigId));
         _hit.PopClip();
         g.PopClip();
 
@@ -355,11 +390,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         g.FillRoundedRect(iconBox, 8f, t.Overlay);
         g.DrawIcon(UiIcon.Phone, iconBox.Deflate(7f), t.TextSecondary, 1.6f);
 
-        string action = L10n.T(online != null ? "Phone.Disconnect"
-            : profile is { AppTrustRevoked: true, LastDevice.IsApp: true } ? "Phone.SrapPairAgain" : "Phone.Reconnect");
-        float actionW = MathF.Max(74f, PhoneTextWidth(action, 12f) + 22f);
-        var more = new UiRect(card.Right - DeviceCardPadding - 28f, y + 32f - DeviceControlHeight / 2f, 28f, DeviceControlHeight);
-        var primary = new UiRect(more.X - 6f - actionW, more.Y, actionW, DeviceControlHeight);
+        string connectTooltip = L10n.T(profile is { AppTrustRevoked: true, LastDevice.IsApp: true }
+            ? "Phone.SrapPairAgain" : "Phone.Reconnect");
+        var more = new UiRect(card.Right - DeviceCardPadding - 28f, card.CenterY - DeviceControlHeight / 2f, 28f, DeviceControlHeight);
+        var primary = DeviceConnectionButtons.AlignRight(more.X - DeviceConnectionButtons.Gap, card.CenterY);
         float nameX = iconBox.Right + 10f;
         float? appActions = online != null ? RenderMediaHeaderActions(g, t, more, nameX, online) : null;
         float nameAreaW = MathF.Max(1f, (appActions ?? primary.X) - nameX - 12f);
@@ -378,8 +412,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         g.DrawText(connection, new UiRect(nameX + 14f, y + 37f, MathF.Max(1f, nameAreaW - 14f), 18f), t.TextSecondary, 11.5f);
         _hit.DescribeText("phone.connection.status", new UiRect(nameX, y + 35f, nameAreaW, 22f), name + " · " + connection);
 
-        if (appActions == null) UiPrimitives.DrawSecondaryButton(g, t, _hit, online == null ? "phone.connect" : "phone.disconnect",
-            primary, action, enabled: !_busy, fontSize: 12f, tooltip: action);
+        if (appActions == null)
+        {
+            var state = _phoneConnectionAction is { } pendingAction && pendingAction.ProfileId == profile.Id
+                ? pendingAction.State
+                : online != null ? DeviceConnectionState.Disconnect : DeviceConnectionState.Connect;
+            _deviceConnectionButtons.Draw(g, t, _hit, online == null ? "phone.connect" : "phone.disconnect",
+                primary, state, enabled: !_busy,
+                tooltip: state == DeviceConnectionState.Connect ? connectTooltip : null);
+        }
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.more", more, "", enabled: !_busy, icon: UiIcon.More,
             tooltip: L10n.T("Phone.DeviceTools"));
         return card.Bottom + DeviceCardGap;
@@ -605,18 +646,20 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return card.Bottom + DeviceCardGap;
     }
 
-    private float RenderFileTransferCard(
-        D2dTarget g,
-        UiThemePalette t,
-        float x,
-        float y,
-        float w,
-        PhonePreview phone,
-        AndroidPhoneProfile profile,
-        AndroidDevice? online)
+    private readonly record struct FileCardData(string? Root, bool CanSend, string RemoteFolder, string LocalFolder,
+        AndroidFileProgress? Transfer, int Queued = 0, bool Windows = false);
+
+    private float RenderFileTransferCard(D2dTarget g, UiThemePalette t, float x, float y, float w,
+        PhonePreview phone, AndroidPhoneProfile profile, AndroidDevice? online) =>
+        RenderFileTransferCard(g, t, x, y, w, new FileCardData(
+            online == null ? null : phone.Operations.FileRoot(online), online != null && phone.Operations.CanWriteFiles(online),
+            AndroidFolderLabel(profile.ReceiveFolder), _pcReceiveFolder.GetReceiveDirectory(),
+            phone.Transfers.Get(profile.Id), phone.QueuedTransferCount(profile.Id)));
+
+    private float RenderFileTransferCard(D2dTarget g, UiThemePalette t, float x, float y, float w, FileCardData files)
     {
-        var transfer = phone.Transfers.Get(profile.Id);
-        int queuedCount = phone.QueuedTransferCount(profile.Id);
+        var transfer = files.Transfer;
+        int queuedCount = files.Queued;
         var entries = _remoteFiles;
 
         if (_showFileBrowser)
@@ -630,14 +673,19 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             float fx = fileCard.X + DeviceCardPadding;
             float fw = fileCard.Width - 2f * DeviceCardPadding;
             float fy = fileCard.Y + DeviceCardPadding;
+            bool windowsSelection = files.Windows && !_choosingPhoneFolder && _remoteFolder.Length != 0;
 
-            bool canUp = online != null && _remoteFolder != phone.Operations.FileRoot(online) && !_remoteLoading;
+            bool canUp = files.Root != null && _remoteFolder != files.Root && !_remoteLoading;
             UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.folderup", new UiRect(fx, fy, 34f, 28f), "..",
-                enabled: online != null && canUp, fontSize: 12f, tooltip: L10n.T("Phone.AndroidParentFolder"));
-            g.DrawText(AndroidFolderLabel(_remoteFolder), new UiRect(fx + 42f, fy, MathF.Max(40f, fw - 82f), 28f),
-                t.TextPrimary, 13f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+                enabled: canUp, fontSize: 12f, tooltip: L10n.T("Phone.AndroidParentFolder"));
+            var pathBox = new UiRect(fx + 42f, fy, MathF.Max(40f, fw - (files.Windows ? 112f : 82f)), 28f);
+            if (files.Windows) RenderWindowsBrowsePath(g, t, pathBox);
+            else g.DrawText(AndroidFolderLabel(_remoteFolder), pathBox, t.TextPrimary, 13f, 600, UiTextAlign.Leading, UiVertAlign.Center);
             UiPrimitives.DrawGhostIconButton(g, t, _hit, "phone.fileclose", new UiRect(fileCard.Right - 40f, fy, 28f, 28f),
                 UiIcon.Close, 13f, tooltip: L10n.T("Phone.FileClose"));
+            if (files.Windows)
+                UiPrimitives.DrawGhostIconButton(g, t, _hit, "phone.filerefresh", new UiRect(fileCard.Right - 71f, fy, 28f, 28f),
+                    UiIcon.Refresh, 13f, enabled: files.Root != null, tooltip: L10n.T("Apps.Refresh"));
             fy += 36f;
 
             var listBox = new UiRect(fx, fy, fw, listViewH);
@@ -657,6 +705,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             else if (!string.IsNullOrEmpty(_remoteError))
             {
                 g.DrawText(_remoteError, inner, t.Fail, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center, wrap: true);
+                _hit.DescribeText("phone.filebrowser.error", inner, _remoteError);
             }
             else if (entries.Count == 0)
             {
@@ -668,15 +717,16 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 float rowW = _fileScroll.MaxOffset > 0.5f ? inner.Width - UiMetrics.ScrollBarWidth - 2f : inner.Width;
                 g.PushClip(inner);
                 _hit.PushClip(inner);
-                for (int i = 0; i < entries.Count; i++)
+                int first = Math.Max(0, (int)(_fileScroll.Offset / rowH));
+                int end = Math.Min(entries.Count, (int)MathF.Ceiling((_fileScroll.Offset + inner.Height) / rowH) + 1);
+                for (int i = first; i < end; i++)
                 {
                     float ry = inner.Y + i * rowH - _fileScroll.Offset;
-                    if (ry + rowH < inner.Y || ry > inner.Bottom) continue;
 
                     var f = entries[i];
                     var rowRect = new UiRect(inner.X, ry, rowW, rowH);
                     string fid = $"phone.rfile:{_remoteFolder}/{f.Name}";
-                    bool selected = !f.Directory && _selectedRemoteFiles.Contains(f.Name);
+                    bool selected = (files.Windows || !f.Directory) && _selectedRemoteFiles.Contains(f.Name);
                     _hit.Add(fid, rowRect, UiCursorKind.Hand, f.Label);
                     if (selected) g.FillRoundedRect(rowRect, 6f, t.NavSelected);
                     else if (_hit.IsHover(fid)) g.FillRoundedRect(rowRect, 6f, t.NavHover);
@@ -685,8 +735,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     if (f.Directory) g.DrawIcon(UiIcon.Folder, icon, t.Overlay, filled: true);
                     g.DrawIcon(f.Directory ? UiIcon.Folder : UiIcon.File, icon, f.Directory ? t.TextPrimary : t.TextSecondary, 1.5f);
                     float textLeft = icon.Right + 10f;
-                    if (!f.Directory)
+                    if (!f.Directory || windowsSelection)
                     {
+                        if (windowsSelection)
+                        {
+                            var cell = new UiRect(rowRect.Right - 33f, rowRect.Y, 30f, rowRect.Height);
+                            string selection = "phone.rcheck:" + f.Name;
+                            _hit.Add(selection, cell, UiCursorKind.Hand, f.Label);
+                            _hit.Describe(selection, f.Label, UiAccessibleRole.CheckBox, selected);
+                        }
                         var cbBox = new UiRect(rowRect.Right - 26f, rowRect.CenterY - 7.5f, 15f, 15f);
                         if (selected)
                         {
@@ -702,10 +759,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     }
                     else g.DrawIcon(UiIcon.ChevronRight, new UiRect(rowRect.Right - 24f, rowRect.CenterY - 7f, 14f, 14f), t.TextSecondary);
 
-                    float rightReserved = f.Directory ? 35f : 102f;
+                    float rightReserved = f.Directory && !windowsSelection ? 35f : 102f;
+                    bool hasDate = files.Windows && f.Modified is > 0 and <= 2650467743999999999L;
                     g.DrawText(f.Label,
-                        new UiRect(textLeft, rowRect.Y, MathF.Max(20f, rowRect.Right - rightReserved - textLeft), rowRect.Height),
+                        new UiRect(textLeft, rowRect.Y, MathF.Max(20f, rowRect.Right - rightReserved - textLeft), hasDate ? 22f : rowRect.Height),
                         t.TextPrimary, 13f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                    if (hasDate)
+                        g.DrawText(DateTime.FromFileTimeUtc(f.Modified).ToLocalTime().ToString("g"),
+                            new UiRect(textLeft, rowRect.Y + 21f, MathF.Max(20f, rowRect.Right - 40f - textLeft), 16f),
+                            t.TextSecondary, 10.5f);
                     if (!f.Directory)
                         g.DrawText(f.SizeText, new UiRect(rowRect.Right - 99f, rowRect.Y, 64f, rowRect.Height),
                             t.TextSecondary, 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
@@ -719,7 +781,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             int selCount = _selectedRemoteFiles.Count;
             string actionBase = L10n.T(_choosingPhoneFolder ? "Phone.AndroidUseFolder" : "Phone.AndroidReceiveToPc");
             string actionText = !_choosingPhoneFolder && selCount > 0 ? $"{actionBase} ({selCount})" : actionBase;
-            bool actionEnabled = !_remoteLoading && _remoteError == null && online != null && (_choosingPhoneFolder || selCount > 0);
+            bool canAct = _choosingPhoneFolder ? !files.Windows || _remoteFolder.Length != 0 : selCount > 0;
+            bool actionEnabled = !_remoteLoading && _remoteError == null && files.Root != null && canAct;
+            if (files.Windows && _windowsMore)
+                UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.filemore", new UiRect(fx, fy, MathF.Min(116f, fw - 172f), 30f),
+                    L10n.T("WindowsLink.File.More"), enabled: !_remoteLoading && files.Root != null, fontSize: 11.5f);
             UiPrimitives.DrawAccentButton(g, t, _hit, "phone.rfileact", new UiRect(fileCard.Right - 180f, fy, 168f, 30f),
                 actionText, enabled: actionEnabled, fontSize: 11.5f);
 
@@ -729,23 +795,24 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _fileBrowserListRect = default;
         bool hasStatus = transfer != null || queuedCount > 0;
         float cw = w - 2f * DeviceCardPadding;
-        var fileRoot = online == null ? null : phone.Operations.FileRoot(online);
-        bool dropEnabled = online != null && phone.Operations.CanWriteFiles(online);
-        string dropText = L10n.T(dropEnabled ? "Phone.FileDropHint" : "Phone.FileOfflineHint");
+        bool dropEnabled = files.CanSend;
+        string dropText = L10n.T(dropEnabled && files.Windows ? "WindowsLink.File.Drop"
+            : dropEnabled ? "Phone.FileDropHint" : "Phone.FileOfflineHint");
         float hintHeight = PhoneTextHeight(dropText, cw - 24f);
         float dropH = MathF.Max(70f, hintHeight + 42f);
-        float fileCardH = 124f + dropH + (hasStatus ? 30f : 0f);
+        float statusHeight = hasStatus ? files.Windows ? 41f : 30f : 0f;
+        float fileCardH = 124f + dropH + statusHeight;
         var card = new UiRect(x, y, w, fileCardH);
         UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
 
         float x0 = card.X + DeviceCardPadding;
         float y0 = card.Y + DeviceCardPadding;
 
-        string browse = L10n.T("Phone.AndroidBrowseFiles");
+        string browse = L10n.T(files.Windows ? "WindowsLink.File.Browse" : "Phone.AndroidBrowseFiles");
         float browseW = MathF.Min(cw * 0.48f, PhoneTextWidth(browse, 12f) + 42f);
         g.DrawText(L10n.T("Phone.Files"), new UiRect(x0, y0, cw - browseW - 6f, DeviceControlHeight), t.TextPrimary, DeviceHeadingSize, 600);
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.browsefiles", new UiRect(x0 + cw - browseW, y0, browseW, DeviceControlHeight),
-            browse, enabled: fileRoot != null, fontSize: 12f, icon: UiIcon.Download);
+            browse, enabled: files.Root != null, fontSize: 12f, icon: UiIcon.Download);
         y0 += DeviceControlHeight + 7f;
 
         var dropRect = new UiRect(x0, y0, cw, dropH);
@@ -757,12 +824,17 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         g.DrawIcon(UiIcon.File, new UiRect(dropRect.CenterX - 9f, iconTop, 18f, 18f), t.TextSecondary, 1.5f);
         g.DrawText(dropText, new UiRect(x0 + 12f, iconTop + 24f, cw - 24f, hintHeight), t.TextSecondary,
             12f, 400, UiTextAlign.Center, UiVertAlign.Center, wrap: true);
+        if (files.Windows)
+            UiPrimitives.DrawGhostIconButton(g, t, _hit, "phone.sendfolder", new UiRect(dropRect.Right - 34f, dropRect.Y + 6f, 28f, 28f),
+                UiIcon.Folder, 15f, enabled: dropEnabled, tooltip: L10n.T("WindowsLink.File.SendFolder"));
         y0 = dropRect.Bottom + 10f;
 
         if (hasStatus)
         {
-            string prog = FormatTransferStatus(transfer, queuedCount);
-            bool running = transfer?.Phase == AndroidFilePhase.Running;
+            string prog = files.Windows ? FormatWindowsTransferStatus(transfer!) : FormatTransferStatus(transfer, queuedCount);
+            bool running = transfer?.Phase is AndroidFilePhase.Running or AndroidFilePhase.Waiting;
+            if (files.Windows)
+                DrawFileProgress(g, t, new UiRect(x0, y0 + 28f, cw, 4f), transfer!, prog);
             g.DrawText(prog, new UiRect(x0, y0, cw - (running ? 76f : 0f), 24f),
                 transfer?.Phase == AndroidFilePhase.Failed ? t.Fail : t.Accent, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             if (running)
@@ -772,7 +844,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             }
         }
 
-        if (hasStatus) y0 += 30f;
+        y0 += statusHeight;
         void DrawFolder(string label, string location, string id, bool enabled)
         {
             string change = L10n.T("Phone.FileChangeFolder");
@@ -791,9 +863,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 _hit.DescribeControl(id, action, label + " · " + change, UiAccessibleRole.Button, null, enabled);
             g.DrawText(change, action, enabled ? t.TextPrimary : t.TextSecondary.WithAlphaFraction(0.55f), 11f, 400, UiTextAlign.Center, UiVertAlign.Center);
         }
-        DrawFolder(L10n.T("Phone.AndroidReceiveFolder"), AndroidFolderLabel(profile.ReceiveFolder), "phone.remotefolder", dropEnabled);
+        DrawFolder(L10n.T(files.Windows ? "WindowsLink.File.RemoteFolder" : "Phone.AndroidReceiveFolder"),
+            files.RemoteFolder, "phone.remotefolder", dropEnabled);
         y0 += 31f;
-        DrawFolder(L10n.T("Phone.FileReceiveFolder"), _pcReceiveFolder.GetReceiveDirectory(), "phone.localfolder", true);
+        DrawFolder(L10n.T("Phone.FileReceiveFolder"), files.LocalFolder, "phone.localfolder", true);
         return card.Bottom + DeviceCardGap;
     }
 
@@ -872,7 +945,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         if (hit is null || hit.Value.Id != clickId) { _actions.Invalidate(); return false; }
         string id = hit.Value.Id;
 
-        if (HandleDeviceNavigation(id)) return true;
+        if (HandleDeviceNavigation(id) || HandleBluetoothAction(id) || HandleWindowsAction(id, hit.Value.Bounds) ||
+            HandleWindowsFileAction(id, hit.Value.Bounds)) return true;
         if (_airPlay.HandleClick(id, hit.Value.Bounds)) return true;
         if (HandleAppDeviceAction(id, hit.Value.Bounds)) return true;
 
@@ -880,34 +954,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var profile = phone.Store.Profile;
         var online = _activeDevice;
 
-        if (id == AndroidConnectionTab)
+        switch (id)
         {
-            if (_airPlayConnectionChoice)
-            {
-                _actions.CloseInlineEdit(commit: false);
-                CancelViewOperation();
-                _airPlayConnectionChoice = false;
-                UpdateNavigationSelection(wasConnection: true, previousPlatform: 1);
-                _scroll.Offset = 0f;
-                UpdateQrPairing();
-                SearchAppCandidates();
-                _actions.Invalidate();
-            }
-            return true;
-        }
-        if (id == AirPlayConnectionTab)
-        {
-            if (!_airPlayConnectionChoice)
-            {
-                _actions.CloseInlineEdit(commit: false);
-                CancelViewOperation();
-                _airPlayConnectionChoice = true;
-                UpdateNavigationSelection(wasConnection: true, previousPlatform: 0);
-                _scroll.Offset = 0f;
-                UpdateQrPairing();
-                _actions.Invalidate();
-            }
-            return true;
+            case AndroidConnectionTab: ShowConnectionPage(); return true;
+            case AirPlayConnectionTab: ShowConnectionPage(airPlay: true); return true;
+            case WindowsConnectionTab: ShowWindowsConnection(); return true;
         }
 
         if (id == "phone.qrrefresh")
@@ -979,7 +1030,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             choices.Add(new("", L10n.T("Phone.ManualConnectAddress")));
             _actions.ShowCombo(hit.Value.Bounds, choices, _savedChoice?.Address ?? "", pick =>
             {
-                if (!_active || !IsConnectionPage || _airPlayConnectionChoice || _busy) return;
+                if (!AndroidConnectionVisible || _busy) return;
                 _savedChoice = _savedConnections.FirstOrDefault(saved => saved.Address == pick.Key);
                 _actions.Invalidate();
                 if (pick.Key.Length == 0)
@@ -1174,7 +1225,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public bool OnFocusedKey(string id, int vk)
     {
-        if (!_showFileBrowser || vk != 0x0D || _remoteLoading || _activeDevice is not { } device) return false;
+        if (!_showFileBrowser || vk != 0x0D || _remoteLoading) return false;
+        if (IsWindowsPage && id.StartsWith("phone.rfile:", StringComparison.Ordinal)) return HandleWindowsFileAction(id, default);
+        if (_activeDevice is not { } device) return false;
         string prefix = "phone.rfile:" + _remoteFolder + "/";
         if (!id.StartsWith(prefix, StringComparison.Ordinal)) return false;
         var file = _remoteFiles.FirstOrDefault(entry => entry.Name == id[prefix.Length..]);
@@ -1186,6 +1239,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
     {
+        if (vk == 0x1B && CancelWindowsPairing()) return true;
+        if (vk == 0x08 && _showFileBrowser && IsWindowsPage && !_remoteLoading && _remoteFolder.Length != 0 &&
+            _actions.ActiveInlineEditTag == null)
+        {
+            GoUpWindows();
+            return true;
+        }
         if (vk == 0x1B && _pinnedOrder.Pressed)
         {
             FinishPinnedOrder(commit: false);
@@ -1262,6 +1322,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private void CloseAndroidPicker()
     {
         CancelRemoteList();
+        CloseWindowsBrowser();
         _showFileBrowser = false;
         _remoteFiles = [];
         _remoteLoading = false;
@@ -1683,6 +1744,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     internal void RefreshFromUser()
     {
+        if (IsWindowsPage) { SearchWindows(); return; }
+        if (IsBluetoothPage) { _actions.Host.Bluetooth?.QueueDiscovery(); return; }
         if (!_active || _busy || (IsConnectionPage && _airPlayConnectionChoice)) return;
         if (_showCatalog && _catalogDevice is { } catalogDevice && CurrentCatalog(catalogDevice))
         {
@@ -1780,10 +1843,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 SetStatus(L10n.T("Phone.Srap.not_paired"), false);
                 break;
             case "phone.connect":
-                RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct));
+                RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct), connection: (profile.Id, DeviceConnectionState.Connecting));
                 break;
             case "phone.disconnect" when online != null:
-                RunBusy(_ => phone.DisconnectAsync(online, unpair: false), "Phone.Disconnected");
+                RunBusy(_ => phone.DisconnectAsync(online, unpair: false), "Phone.Disconnected", connection: (profile.Id, DeviceConnectionState.Disconnecting));
                 break;
             case "phone.unpair":
                 bool confirmed = false;
@@ -1803,6 +1866,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var previous = _operation;
         _operation = null;
         _busy = false;
+        _phoneConnectionAction = null;
         _pauseWirelessPairing = false;
         previous?.Cancel();
         ClearNearbyPairing();
@@ -1810,10 +1874,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     }
 
     private void RunBusy(Func<CancellationToken, Task> op, string? successKey = null, bool openDevice = false, Action<Exception>? failed = null,
-        int timeoutSeconds = 25, bool pauseWirelessPairing = true, Func<string>? completedText = null)
+        int timeoutSeconds = 25, bool pauseWirelessPairing = true, Func<string>? completedText = null,
+        (string ProfileId, DeviceConnectionState State)? connection = null)
     {
         if (_busy || !_active) return;
         _busy = true;
+        _phoneConnectionAction = connection;
         _pauseWirelessPairing = pauseWirelessPairing;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_actions.Host.Phone.Lifetime);
         cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -1845,6 +1911,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     if (!ReferenceEquals(_operation, cts)) return;
                     _operation = null;
                     _busy = false;
+                    _phoneConnectionAction = null;
                     _pauseWirelessPairing = false;
                     if (!_active) return;
                     if (failure != null)

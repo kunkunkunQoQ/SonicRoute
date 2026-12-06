@@ -15,10 +15,14 @@
     <CsWinRTWindowsMetadata Condition="'$(CsWinRTWindowsMetadata)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\Platforms\UAP\10.0.19041.0\Platform.xml')">10.0.19041.0</CsWinRTWindowsMetadata>
     <CsWinRTWindowsMetadata Condition="'$(CsWinRTWindowsMetadata)' == ''">10.0.22621.0</CsWinRTWindowsMetadata>
     <CsWinRTIncludes>Windows.ApplicationModel.StartupTask;Windows.ApplicationModel.IStartupTask;Windows.Foundation</CsWinRTIncludes>
+    <CsWinRTIncludes Condition="'$(SonicRouteEdition)'=='Full'">$(CsWinRTIncludes);Windows.Media.Audio.AudioPlaybackConnection;Windows.Media.Audio.IAudioPlaybackConnection</CsWinRTIncludes>
     <CsWinRTExcludes>Windows;Microsoft;Windows.Foundation.Diagnostics;Windows.Foundation.Numerics;Windows.Foundation.PropertyType</CsWinRTExcludes>
     <AssemblyName>SonicRoute.StoreInterop</AssemblyName>
   </PropertyGroup>
   <ItemGroup><PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.3.1" PrivateAssets="all" /></ItemGroup>
+  <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">
+    <Compile Remove="BluetoothPlayback.cs" />
+  </ItemGroup>
   <!-- cswinrt 2.x response files mishandle non-ASCII output paths. Relative output keeps
        a fresh build reproducible after the experiment moves into a Chinese directory. -->
   <Target Name="UseRelativeEmbeddedProjectionPath" BeforeTargets="CsWinRTGenerateProjection" DependsOnTargets="CsWinRTPrepareProjection">

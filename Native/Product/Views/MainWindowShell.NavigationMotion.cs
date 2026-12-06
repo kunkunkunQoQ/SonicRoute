@@ -309,7 +309,7 @@ internal sealed partial class MainWindowShell
         float radius = IsMaximized ? 0f : UiMetrics.MainCornerRadius;
         var window = new UiRect(0f, 0f, WidthDip, HeightDip);
         nint layer = radius > 0f ? g.PushRoundedLayer(window, radius) : 0;
-        g.FillRoundedRect(window, radius, _theme.WindowBgAlpha);
+        DrawMainBackdrop(g, window, radius, alreadyClipped: layer != 0);
         g.PushClip(_pageViewport);
         DrawPageSnapshot(g);
         g.PopClip();

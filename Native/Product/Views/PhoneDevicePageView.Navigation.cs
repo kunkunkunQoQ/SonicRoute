@@ -12,6 +12,8 @@ internal sealed partial class PhoneDevicePageView
     private const string DeviceProfilePrefix = "phone.profile:";
     private const string AndroidConnectionTab = "phone.connchoice.android";
     private const string AirPlayConnectionTab = "phone.connchoice.airplay";
+    private const string WindowsConnectionTab = "phone.connchoice.windows";
+    private const string BluetoothConnectionTab = "phone.connchoice.bluetooth";
     private static readonly UiSwitchSegment[] DeviceSegments =
     [
         new(ConfigureTab, "Phone.ConfigureTab", UiIcon.Settings),
@@ -20,14 +22,17 @@ internal sealed partial class PhoneDevicePageView
     private static readonly UiSwitchSegment[] PlatformSegments =
     [
         new(AndroidConnectionTab, "Android", UiIcon.Android),
-        new(AirPlayConnectionTab, "AirPlay", UiIcon.AirPlay)
+        new(AirPlayConnectionTab, "AirPlay", UiIcon.AirPlay),
+        new(WindowsConnectionTab, "Windows", UiIcon.Windows),
+        new(BluetoothConnectionTab, "Bluetooth.Tab", UiIcon.Bluetooth)
     ];
     private readonly float[] _deviceTabWidths = new float[DeviceSegments.Length];
     private readonly float[] _platformTabWidths = new float[PlatformSegments.Length];
     private UiRect _deviceTabsBounds, _platformTabsBounds;
     private UiTransition _deviceTabSlide, _platformTabSlide;
+    private DeviceConnectionButtons _deviceConnectionButtons;
     private int SelectedDeviceTab => IsConnectionPage ? 1 : 0;
-    private int SelectedPlatformTab => _airPlayConnectionChoice ? 1 : 0;
+    private int SelectedPlatformTab => _bluetoothConnectionChoice ? 3 : _windowsConnectionChoice ? 2 : _airPlayConnectionChoice ? 1 : 0;
     private UiRect _deviceDockArea;
     private AndroidPhoneProfile[] _deviceProfiles = [];
 
@@ -40,9 +45,10 @@ internal sealed partial class PhoneDevicePageView
         _deviceTabsBounds = MeasureNavigationTabs(new UiRect(area.X, area.Y, area.Width - refreshWidth - gap, height),
             DeviceSegments, _deviceTabWidths);
         DrawNavigationTabs(g, theme, platform: false, registerTargets: true);
-        if (!IsConnectionPage || !_airPlayConnectionChoice)
+        if (!IsWindowsPage && (!IsConnectionPage || !_airPlayConnectionChoice))
         {
-            bool canRefresh = IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
+            bool canRefresh = IsBluetoothPage ? _actions.Host.Bluetooth?.Enabled == true
+                : IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
             UiPrimitives.DrawSecondaryButton(g, theme, _hit, RefreshDevice,
                 new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy);
         }
@@ -98,9 +104,15 @@ internal sealed partial class PhoneDevicePageView
         _platformTabSlide.Set(SelectedPlatformTab);
     }
 
-    public bool NeedsAnimationPatch => _deviceTabSlide.Running || _platformTabSlide.Running;
+    public bool NeedsAnimationPatch => _deviceTabSlide.Running || _platformTabSlide.Running ||
+        _deviceConnectionButtons.Running;
 
-    public void FinishAnimationPatches() => ResetNavigationSelection();
+    public void FinishAnimationPatches()
+    {
+        ResetNavigationSelection();
+        _deviceConnectionButtons.BeginRender(animate: false);
+        _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+    }
 
     public int AdvanceAnimationPatches(long now, Span<UiRect> patches)
     {
@@ -116,7 +128,7 @@ internal sealed partial class PhoneDevicePageView
                 patches[count++] = _platformTabsBounds.Deflate(-1.5f);
             }
         }
-        return count;
+        return _deviceConnectionButtons.Advance(now) ? -1 : count;
     }
 
     public void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch) =>
@@ -133,17 +145,24 @@ internal sealed partial class PhoneDevicePageView
         }
 
         var area = new UiRect(navEdge, _deviceDockArea.Y, _deviceDockArea.Right - navEdge, _deviceDockArea.Height);
-        Dock.Render(g, theme, hit, area, _deviceProfiles.Length, GetDeviceDockItem);
+        Dock.Render(g, theme, hit, area, _deviceProfiles.Length + _windowsProfiles.Length, GetDeviceDockItem);
     }
 
     private UiDockRail.Item GetDeviceDockItem(int index)
     {
+        if (index >= _deviceProfiles.Length)
+        {
+            var peer = _windowsProfiles[index - _deviceProfiles.Length];
+            bool active = _windowsConfigId == peer.Id;
+            return new UiDockRail.Item(DeviceProfilePrefix + WindowsProfile + peer.Id, peer.Name,
+                new UiItemIcon(null, UiIcon.Monitor, GlyphInset: 0.05f), active, active, !peer.Connected, WindowsStatus(peer));
+        }
         var phone = _actions.Host.Phone;
         var profile = _deviceProfiles[index];
         var channels = phone.Connections.Get(profile.LastDevice);
         var device = channels.Device;
         string status = PhoneAppPresentation.ConnectionLabel(profile, device, channels is { Adb: not null, App: not null }, phone.PendingConnection(profile));
-        bool selected = phone.Store.Profile.Id == profile.Id;
+        bool selected = _windowsConfigId == null && phone.Store.Profile.Id == profile.Id;
         return new UiDockRail.Item(DeviceProfilePrefix + profile.Id, phone.Store.GetProfileDisplayName(profile),
             new UiItemIcon(null, UiIcon.Phone, GlyphInset: 0.05f), selected, selected, device == null, status);
     }
@@ -156,7 +175,10 @@ internal sealed partial class PhoneDevicePageView
             case RefreshDevice: RefreshFromUser(); return true;
         }
         if (!id.StartsWith(DeviceProfilePrefix, StringComparison.Ordinal)) return false;
-        ShowConfigurationPage(id[DeviceProfilePrefix.Length..]);
+        string profile = id[DeviceProfilePrefix.Length..];
+        if (profile.StartsWith(WindowsProfile, StringComparison.Ordinal))
+            SwitchSection(connection: false, windowsId: profile[WindowsProfile.Length..]);
+        else ShowConfigurationPage(profile);
         return true;
     }
 
@@ -166,6 +188,9 @@ internal sealed partial class PhoneDevicePageView
         int previousPlatform = SelectedPlatformTab;
         _showConnection = false;
         _airPlayConnectionChoice = false;
+        _windowsConnectionChoice = false;
+        _bluetoothConnectionChoice = false;
+        _windowsConfigId = null;
         _scroll.Offset = 0f;
         UpdateNavigationSelection(wasConnection, previousPlatform);
     }

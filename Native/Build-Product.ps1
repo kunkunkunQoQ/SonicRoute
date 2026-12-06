@@ -3,12 +3,13 @@ param(
     [ValidateSet('Full','Lite')][string]$Edition = 'Full',
     [ValidateSet('x64','arm64')][string]$Architecture = 'x64',
     [string]$OutputRoot, [string]$VsRoot, [string]$ToolCache, [string]$Dotnet,
-    [string]$PublishDirectory
+    [string]$PublishDirectory,
+    [ValidateSet('Stable','Beta')][string]$Channel = 'Stable'
 )
 $ErrorActionPreference = 'Stop'
 $repository = Split-Path -Parent $PSScriptRoot
 $workspace = Split-Path -Parent $repository
-if (!$OutputRoot) { $OutputRoot = Join-Path $workspace 'outputs/native-product' }
+if (!$OutputRoot) { $OutputRoot = Join-Path $workspace "outputs/native-product-$($Channel.ToLowerInvariant())" }
 $OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 if (!$Dotnet) {
     $userSdk = Join-Path $env:LOCALAPPDATA 'Microsoft/dotnet/dotnet.exe'
@@ -31,7 +32,7 @@ Push-Location -LiteralPath $repository
 try {
     . (Join-Path $PSScriptRoot 'Set-Phase1Toolchain.ps1') -Architecture $Architecture -VsRoot $VsRoot -ToolCache $ToolCache
     & $Dotnet publish Native/Product/Product.csproj -c Release -r "win-$Architecture" `
-        "-p:SonicRouteEdition=$Edition" "-p:ArtifactsPath=$build" -p:IlcUseEnvironmentalTools=true -o $publish *> $log
+        "-p:SonicRouteEdition=$Edition" "-p:SonicRouteReleaseChannel=$Channel" "-p:ArtifactsPath=$build" -p:IlcUseEnvironmentalTools=true -o $publish *> $log
     if ($LASTEXITCODE) { Get-Content $log -Tail 20 | Write-Host; throw "Publish failed ($LASTEXITCODE). See $log." }
     if (Select-String -LiteralPath $log -Pattern '\bIL[23]\d{3}\s*:' -Quiet) {
         throw "Review AOT or trimming diagnostics in $log."

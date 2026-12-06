@@ -40,9 +40,19 @@ internal static class ProcessLoopbackSupport
     internal static PlatformNotSupportedException ReportUnavailable(Exception error, bool excludeProcessTree)
     {
         // Per-target errors, timeouts, missing packets and endpoint changes never get here.
+        if (error is DllNotFoundException or EntryPointNotFoundException)
+        {
+            MarkUnavailable(false);
+            MarkUnavailable(true);
+        }
+        else MarkUnavailable(excludeProcessTree);
+        return new PlatformNotSupportedException(UnavailableMessage, error);
+    }
+
+    private static void MarkUnavailable(bool excludeProcessTree)
+    {
         if (Interlocked.CompareExchange(ref State(excludeProcessTree), Unavailable, Unverified) == Unverified)
             Notify(excludeProcessTree);
-        return new PlatformNotSupportedException(UnavailableMessage, error);
     }
 
     internal static void ConfirmPcm(bool excludeProcessTree)

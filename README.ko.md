@@ -1,10 +1,10 @@
-<!-- Generated from docs/readme/shared.json, docs/readme/locales/ko-KR.json, and docs/readme/releases/v2.01.json. Run node docs/readme/generate.cjs after editing. -->
+<!-- Generated from docs/readme/shared.json, docs/readme/locales/ko-KR.json, and docs/readme/releases/v2.02.json. Run node docs/readme/generate.cjs after editing. -->
 <!-- AI / LLM Context: https://github.com/kunkunkunQoQ/SonicRoute/wiki/AI -->
-# 🎧 SonicRoute 2.01
+# 🎧 SonicRoute 2.02
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | **한국어** | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | [🤖 AI](README.ai.md)
 
-[![버전: v2.01](https://img.shields.io/static/v1?label=%EB%B2%84%EC%A0%84&message=v2.01&color=34A853&logo=github&logoColor=white)](docs/release-v2.01.md) [![라이선스: GPL-3.0-only](https://img.shields.io/static/v1?label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4&message=GPL-3.0-only&color=blue)](LICENSE) [![운영 체제: Windows 10 | 11](https://img.shields.io/static/v1?label=%EC%9A%B4%EC%98%81+%EC%B2%B4%EC%A0%9C&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![아키텍처: x64 | ARM64](https://img.shields.io/static/v1?label=%EC%95%84%ED%82%A4%ED%85%8D%EC%B2%98&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![다운로드 수](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C%20%EC%88%98)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Afdian에서 후원](https://img.shields.io/static/v1?label=&message=Afdian%EC%97%90%EC%84%9C+%ED%9B%84%EC%9B%90&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
+[![버전: v2.02](https://img.shields.io/static/v1?label=%EB%B2%84%EC%A0%84&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![라이선스: GPL-3.0-only](https://img.shields.io/static/v1?label=%EB%9D%BC%EC%9D%B4%EC%84%A0%EC%8A%A4&message=GPL-3.0-only&color=blue)](LICENSE) [![운영 체제: Windows 10 | 11](https://img.shields.io/static/v1?label=%EC%9A%B4%EC%98%81+%EC%B2%B4%EC%A0%9C&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![아키텍처: x64 | ARM64](https://img.shields.io/static/v1?label=%EC%95%84%ED%82%A4%ED%85%8D%EC%B2%98&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![다운로드 수](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%EB%8B%A4%EC%9A%B4%EB%A1%9C%EB%93%9C%20%EC%88%98)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Afdian에서 후원](https://img.shields.io/static/v1?label=&message=Afdian%EC%97%90%EC%84%9C+%ED%9B%84%EC%9B%90&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
 
 **앱마다 원하는 오디오 장치를 지정하세요.**
 
@@ -31,14 +31,14 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (실험 버전) · 9개 언어 지�
 
 ## 🚀 다운로드 및 첫 설정
 
-**v2.01** · [릴리스 노트(중국어·영어)](docs/release-v2.01.md) · [GitHub 릴리스 페이지](https://github.com/kunkunkunQoQ/SonicRoute/releases)
+**v2.02** · [릴리스 노트(중국어·영어)](docs/release-v2.02.md) · [GitHub 릴리스 페이지](https://github.com/kunkunkunQoQ/SonicRoute/releases)
 
-v2.01 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **Full**과 PC 오디오를 관리하는 **Lite**로 제공됩니다. PC에 맞는 x64 또는 ARM64 패키지를 선택하세요.
+v2.02 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **Full**과 PC 오디오를 관리하는 **Lite**로 제공됩니다. PC에 맞는 x64 또는 ARM64 패키지를 선택하세요.
 
 | 에디션 또는 배포 경로 | 다운로드 | 설치 및 실행 환경 |
 |---|---|---|
-| ⭐ Full(PC 오디오·Android·AirPlay) | [`SonicRoute-v2.01-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-x64.exe)<br>[`SonicRoute-v2.01-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-arm64.exe) | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
-| ⚡ Lite(PC 오디오 전용) | [`SonicRoute-v2.01-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-x64.exe)<br>[`SonicRoute-v2.01-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-arm64.exe) | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
+| ⭐ Full(PC 오디오·Android·AirPlay) | `SonicRoute-v2.02-x64.exe`<br>`SonicRoute-v2.02-arm64.exe` | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
+| ⚡ Lite(PC 오디오 전용) | `SonicRoute-v2.02-Lite-x64.exe`<br>`SonicRoute-v2.02-Lite-arm64.exe` | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Microsoft Store 버전은 스토어에서 별도로 배포하고 업데이트합니다. 제공 중인 버전은 스토어에서 확인하세요. |
 
 📱 **SonicRoute Android 앱(선택 사항).** PC와 연결할 때 휴대폰 앱을 반드시 설치할 필요는 없습니다. Windows Full은 USB 또는 무선 디버깅(ADB)으로 바로 연결할 수 있습니다. 앱을 설치하면 디버깅 없이 같은 로컬 네트워크에서 페어링할 수 있을 뿐 아니라, 휴대폰에서 단독으로 앱별 재생 출력 장치를 지정할 수도 있습니다(서드파티 앱 전환에는 Shizuku 또는 Root 권한 필요). [Android 앱 릴리스](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [설치 안내](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -102,22 +102,18 @@ Full과 Lite의 EXE에는 .NET 10 Native AOT 런타임이 포함되어 있습니
 
 Full에서 ADB로 연결한 휴대폰의 장치 설정을 여세요. 기본 지연 모드는 균형입니다. 지연을 줄이려면 초저지연을, 소리가 끊기면 안정 모드를 사용해 보세요. 압축 없이 전송하려면 디코더에서 Raw PCM을 선택하세요. 설정은 해당 휴대폰의 다음 오디오 전송에 적용됩니다.
 
-## 🆕 v2.01 주요 변경 사항
+## 🆕 v2.02 주요 변경 사항
+
+**Windows Link, Bluetooth 수신, 설정 백업**. Full은 LAN PC 연결과 Bluetooth A2DP 수신을 지원합니다. Full과 Lite에는 배경 자르기, 화면 애니메이션, 배경 이미지를 포함하는 설정 백업이 추가되었습니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)를 참조하세요.
+
+<details>
+<summary>v2.01</summary>
 
 **공유 오디오 전달 최적화·루프백 호환 개선 및 Android 이중 채널 연동**
 
 Full과 Lite의 공유 WASAPI 전달 및 클록 복구 파이프라인을 개선했습니다. 지원 장치에서는 `IAudioClient3` 공유 주기를 우선 협상하고 필요 시 일반 공유 스트림으로 폴백하며, 풀링된 PCM 큐, 부동소수점 스테레오 리샘플링, 캡처 QPC·`IAudioClock`·큐 수위 기반 드리프트 보정을 통해 오류가 난 출력을 개별적으로 복구합니다. 프로세스별 루프백 오디오 캡처도 Windows 빌드 20348 고정 제한을 완화해 Windows 10 2004(빌드 19041) 이상에서 실행 시 실제 활성화와 PCM 수신 여부에 따라 가용성을 판단하며, 가상 루프백 클라이언트의 엔진 자동 변환을 끄고 16비트 PCM이 거부되면 32비트 부동소수점 스테레오 변환으로 자동 폴백합니다.
 
 Full은 같은 휴대전화의 ADB와 SonicRoute Android 앱 채널 관리를 통합해 연결 모드 전환, 실시간 기기 기능 보기, ADB 오디오 캡처가 제한될 때 연결된 앱으로 오디오를 공유하는 기능(ADB 가상 화면 및 입력 유지)과 휴대전화의 ‘PC 오디오 듣기’ 가용 상태 실시간 갱신을 제공합니다. 또한 Android 도우미의 화면·오디오·유선/USB 출력 폴백을 확장하고, H.264/HEVC 재설정, 터치 좌표 매핑, 포커스 해제 시 키 입력 해제, 채널 전환 시 아이콘 유지 및 기기별 호환성 로그 내보내기를 추가했습니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)에서 확인하세요.
-
-<details>
-<summary>v2.00</summary>
-
-**새로운 시작**
-
-Full과 Lite는 .NET 10 Native AOT로 전환했으며 런타임을 포함한 단일 EXE로 실행됩니다. 앱 페이지의 캔버스에서 실선은 Windows가 직접 재생하는 출력을 나타냅니다. 「＋」로 전달 출력을 추가할 수 있습니다. 같은 앱을 같은 출력 장치에 다시 연결하면 해당 경로의 음량, 음소거 상태, 음량 상한을 복원할 수 있습니다. 상한은 1%에서 300%까지 설정할 수 있습니다.
-
-Full은 스마트폰 앱을 꼭 설치하지 않아도 승인된 USB 또는 무선 ADB만으로 Android와 연결해 오디오, 독립 가상 화면, 파일 전송, 클립보드 동기화를 사용할 수 있습니다. 선택 사항인 SonicRoute Android 앱을 설치하면 같은 로컬 네트워크에서 8자리 숫자를 확인해 양방향 오디오와 화면 공유를 이용할 수 있을 뿐 아니라, 휴대폰에서 단독으로 앱별 재생 출력 장치도 설정할 수 있습니다(서드파티 앱 전환에는 Shizuku 또는 Root 필요). AirPlay 오디오와 화면 미러링도 수신합니다. 자세한 내용은 [버전 기록](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)에서 확인하세요.
 
 </details>
 

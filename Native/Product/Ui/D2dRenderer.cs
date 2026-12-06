@@ -514,6 +514,17 @@ internal sealed unsafe class D2dTarget : IDisposable
     private nint _roundMask;
     private (UiRect Bounds, float Radius) _roundMaskShape;
     private readonly Dictionary<object, BitmapEntry> _bitmaps = new();
+    private Dictionary<WicBackgroundImage, (nint Bitmap, UiRect Source)>? _backgrounds;
+    private UiColor _secondaryInk, _backdropSecondaryInk;
+    internal bool HasCustomBackdrop { get; private set; }
+
+    internal void SetCustomBackdrop(bool active, UiThemePalette theme)
+    {
+        HasCustomBackdrop = active;
+        if (!active) return;
+        _secondaryInk = theme.TextSecondary;
+        _backdropSecondaryInk = theme.BackdropSecondaryText;
+    }
     private readonly Queue<object> _bitmapOrder = new();
     private readonly Stack<D2dMatrix3x2> _transformStack = new();
     private D2dMatrix3x2 _currentTransform = D2dMatrix3x2.Identity;
@@ -743,6 +754,7 @@ internal sealed unsafe class D2dTarget : IDisposable
         string fontFamily = UiMetrics.FontFamily)
     {
         if (string.IsNullOrEmpty(text) || color.A == 0 || rect.IsEmpty) return;
+        if (HasCustomBackdrop && color == _secondaryInk) color = _backdropSecondaryInk;
         nint fmt = _shared.GetTextFormat(fontFamily, fontSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
         var box = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
         const uint options = 2u; // D2D1_DRAW_TEXT_OPTIONS_CLIP also bounds wrapped text.
@@ -811,6 +823,64 @@ internal sealed unsafe class D2dTarget : IDisposable
         DrawBitmap(entry.Bitmap, widthPx, heightPx, dstRect, opacity, nearestNeighbor);
     }
 
+    internal bool DrawBackgroundImage(WicBackgroundImage image, UiRect destination, UiRect viewport)
+    {
+        float sx = destination.Width / image.Width, sy = destination.Height / image.Height;
+        var needed = new UiRect((viewport.X - destination.X) / sx, (viewport.Y - destination.Y) / sy,
+            viewport.Width / sx, viewport.Height / sy);
+        var bitmaps = _backgrounds ??= new();
+        if (!bitmaps.TryGetValue(image, out var entry) || (entry.Source != new UiRect(0, 0, image.Width, image.Height) &&
+            !ContainsSource(entry.Source, needed, image)))
+        {
+            nint bitmap = 0;
+            var source = new UiRect(0, 0, image.Width, image.Height);
+            if (entry.Bitmap == 0)
+            {
+                var iid = WicBackgroundImage.BitmapLockInterface;
+                var props = new D2dBitmapProps
+                {
+                    Format = new D2dPixelFormat { Format = 87, AlphaMode = 1 },
+                    DpiX = 96f, DpiY = 96f,
+                };
+                ((delegate* unmanaged[Stdcall]<nint, Guid*, nint, D2dBitmapProps*, nint*, int>)
+                    D2dSharedContext.Slot(_target, 6))(_target, &iid, image.Lock, &props, &bitmap);
+            }
+            if (bitmap == 0)
+            {
+                // A target in a different resource domain needs its own bitmap. Upload only
+                // the visible source region, with spare pixels for the filter and small resizes.
+                const int bucket = 128;
+                int x = Math.Clamp((int)MathF.Floor((needed.X - 2f) / bucket) * bucket, 0, image.Width - 1);
+                int y = Math.Clamp((int)MathF.Floor((needed.Y - 2f) / bucket) * bucket, 0, image.Height - 1);
+                int right = Math.Clamp((int)MathF.Ceiling((needed.Right + 2f) / bucket) * bucket, x + 1, image.Width);
+                int bottom = Math.Clamp((int)MathF.Ceiling((needed.Bottom + 2f) / bucket) * bucket, y + 1, image.Height);
+                source = new UiRect(x, y, right - x, bottom - y);
+                bitmap = CreateBgraBitmap(image.Pixels + (nint)y * image.Stride + x * 4, right - x, bottom - y, image.Stride);
+                if (bitmap == 0) return false;
+            }
+            if (entry.Bitmap == 0) image.Disposing += ReleaseBackgroundImage;
+            else D2dSharedContext.Release(ref entry.Bitmap);
+            entry = (bitmap, source);
+            bitmaps[image] = entry;
+        }
+
+        var region = entry.Source;
+        DrawBitmap(entry.Bitmap, (int)region.Width, (int)region.Height,
+            new UiRect(destination.X + region.X * sx, destination.Y + region.Y * sy, region.Width * sx, region.Height * sy));
+        return true;
+    }
+
+    private static bool ContainsSource(UiRect source, UiRect needed, WicBackgroundImage image) =>
+        source.X <= Math.Max(0, needed.X - 1) && source.Y <= Math.Max(0, needed.Y - 1) &&
+        source.Right >= Math.Min(image.Width, needed.Right + 1) && source.Bottom >= Math.Min(image.Height, needed.Bottom + 1);
+
+    private void ReleaseBackgroundImage(WicBackgroundImage image)
+    {
+        image.Disposing -= ReleaseBackgroundImage;
+        if (_backgrounds?.Remove(image, out var entry) == true)
+            D2dSharedContext.Release(ref entry.Bitmap);
+    }
+
     internal nint CreateBgraBitmap(nint pixels, int widthPx, int heightPx, int pitch)
     {
         if (_target == 0) return 0;
@@ -865,6 +935,9 @@ internal sealed unsafe class D2dTarget : IDisposable
         }
 
         var snapshot = _snapshotTarget!;
+        snapshot.HasCustomBackdrop = HasCustomBackdrop;
+        snapshot._secondaryInk = _secondaryInk;
+        snapshot._backdropSecondaryInk = _backdropSecondaryInk;
         snapshot.BeginTransparentDraw();
         snapshot.PushTransform(D2dMatrix3x2.ScaleTranslate(1f, -bounds.X, -bounds.Y));
         return snapshot;
@@ -917,7 +990,7 @@ internal sealed unsafe class D2dTarget : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, void>)D2dSharedContext.Slot(_target, 46))(_target);
     }
 
-    public nint PushRoundedLayer(UiRect rect, float radius)
+    public nint PushRoundedLayer(UiRect rect, float radius, float opacity = 1f, bool allocateLayer = false)
     {
         if (_roundMask == 0 || _roundMaskShape != (rect, radius))
         {
@@ -937,11 +1010,11 @@ internal sealed unsafe class D2dTarget : IDisposable
             GeometricMask = _roundMask,
             MaskAntialiasMode = 0,
             MaskTransform = D2dMatrix3x2.Identity,
-            Opacity = 1f,
+            Opacity = opacity,
             OpacityBrush = 0,
             LayerOptions = 0,
         };
-        ((delegate* unmanaged[Stdcall]<nint, D2dLayerParams*, nint, void>)D2dSharedContext.Slot(_target, 40))(_target, &lp, _layer);
+        ((delegate* unmanaged[Stdcall]<nint, D2dLayerParams*, nint, void>)D2dSharedContext.Slot(_target, 40))(_target, &lp, allocateLayer ? 0 : _layer);
         return _roundMask;
     }
 
@@ -982,8 +1055,21 @@ internal sealed unsafe class D2dTarget : IDisposable
         return new D2dMatrix3x2(sCos, sSin, -sSin, sCos, tx, ty);
     }
 
+    internal void ReleaseBackgroundBindings()
+    {
+        if (_backgrounds == null) return;
+        foreach (var image in _backgrounds.Keys) image.Disposing -= ReleaseBackgroundImage;
+        foreach (var entry in _backgrounds.Values)
+        {
+            nint bitmap = entry.Bitmap;
+            D2dSharedContext.Release(ref bitmap);
+        }
+        _backgrounds = null;
+    }
+
     private void ReleaseTargetObjects()
     {
+        ReleaseBackgroundBindings();
         ReleaseSnapshot();
         foreach (var e in _bitmaps.Values) { nint tmp = e.Bitmap; D2dSharedContext.Release(ref tmp); }
         _bitmaps.Clear();

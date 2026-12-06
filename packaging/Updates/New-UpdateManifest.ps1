@@ -1,12 +1,13 @@
 [CmdletBinding()]
 param(
     [Parameter(Mandatory=$true)][string]$AssetsDirectory,
-    [string]$Version=([xml](Get-Content -LiteralPath "$PSScriptRoot/../../build/Version.props" -Raw)).Project.PropertyGroup.SonicRouteVersion
+    [string]$Version=([xml](Get-Content -LiteralPath "$PSScriptRoot/../../build/Version.props" -Raw)).Project.PropertyGroup.SonicRouteVersion,
+    [ValidateSet('Stable','Beta')][string]$Channel='Stable'
 )
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/ReleaseLayout.ps1"
 $assets=(Resolve-Path -LiteralPath $AssetsDirectory).Path
-$matrix=@(Get-ReleaseMatrix $Version)
+$matrix=@(Get-ReleaseMatrix $Version $Channel)
 foreach($name in @('SonicRoute-update.json','SHA256SUMS.txt')){
     if(Test-Path -LiteralPath (Join-Path $assets $name)){throw "Refusing to overwrite existing $name; use a fresh assets directory."}
 }

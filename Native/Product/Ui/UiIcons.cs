@@ -41,6 +41,7 @@ internal enum UiIcon
     Android,
     AirPlay,
     Windows,
+    Bluetooth,
     Download,
     Folder,
 #endif
@@ -75,6 +76,7 @@ internal enum UiIcon
     AutoArrange,
     Minus,
     MicMuted,
+    Unlink,
 }
 
 /// <summary>
@@ -92,6 +94,9 @@ internal static class UiIcons
         UiIcon.PreviousTrack => "M4,3 L7,3 L7,10 L20,3 L20,21 L7,14 L7,21 L4,21 Z",
         UiIcon.NextTrack => "M4,3 L17,10 L17,3 L20,3 L20,21 L17,21 L17,14 L4,21 Z",
         UiIcon.Waiting => "M5,3 L19,3 M5,21 L19,21 M7,3 L7,7 L17,17 L17,21 M17,3 L17,7 L7,17 L7,21",
+#if SONICROUTE_PHONE
+        UiIcon.Bluetooth => "M6,6 L18,17 L12,22 L12,2 L18,7 L6,18",
+#endif
         UiIcon.Edit => "M4,16 L16,4 Q18,2 20,4 Q22,6 20,8 L8,20 L3,21 Z M14,6 L18,10",
         UiIcon.Copy => "M9,8 L19,8 Q21,8 21,10 L21,20 Q21,22 19,22 L9,22 Q7,22 7,20 L7,10 Q7,8 9,8 Z M16,4 L16,2 L3,2 L3,16 L4,16",
         UiIcon.Templates => "M13,4 L5,4 Q3,4 3,6 L3,20 Q3,22 5,22 L16,22 Q18,22 18,20 L18,12 M7,10 L12,10 M7,14 L14,14 M7,18 L12,18 M18,1 L19,4 L22,5 L19,6 L18,9 L17,6 L14,5 L17,4 Z",
@@ -108,6 +113,7 @@ internal static class UiIcons
         UiIcon.Microphone => "M8,5 A4,4 0 0 1 16,5 L16,12 A4,4 0 0 1 8,12 Z M5,10 L5,12 A7,7 0 0 0 19,12 L19,10 M12,19 L12,23 M8,23 L16,23",
         UiIcon.Message => "M3,3 L21,3 L21,17 L10,17 L5,22 L5,17 L3,17 Z M7,8 L17,8 M7,12 L14,12",
         UiIcon.Link => "M10,6 L13,3 Q17,-1 21,3 Q25,7 21,11 L18,14 M14,18 L11,21 Q7,25 3,21 Q-1,17 3,13 L6,10 M8,16 L16,8",
+        UiIcon.Unlink => "M12.5,5.5 L15,3 Q18,0 21,3 Q24,6 21,9 L18.5,11.5 M11.5,18.5 L9,21 Q6,24 3,21 Q0,18 3,15 L5.5,12.5 M8,8 L16,16",
         UiIcon.Terminal => "M2,4 L22,4 L22,20 L2,20 Z M6,8 L10,12 L6,16 M13,16 L18,16",
         UiIcon.Home => "M3,10 L12,2 L21,10 L21,21 L15,21 L15,14 L9,14 L9,21 L3,21 Z",
         UiIcon.Apps => "M3,3 L9,3 L9,9 L3,9 Z M15,3 L21,3 L21,9 L15,9 Z M3,15 L9,15 L9,21 L3,21 Z M15,15 L21,15 L21,21 L15,21 Z",

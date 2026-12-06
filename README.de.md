@@ -1,10 +1,10 @@
-<!-- Generated from docs/readme/shared.json, docs/readme/locales/de-DE.json, and docs/readme/releases/v2.01.json. Run node docs/readme/generate.cjs after editing. -->
+<!-- Generated from docs/readme/shared.json, docs/readme/locales/de-DE.json, and docs/readme/releases/v2.02.json. Run node docs/readme/generate.cjs after editing. -->
 <!-- AI / LLM Context: https://github.com/kunkunkunQoQ/SonicRoute/wiki/AI -->
-# 🎧 SonicRoute 2.01
+# 🎧 SonicRoute 2.02
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | **Deutsch** | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | [🤖 AI](README.ai.md)
 
-[![Version: v2.01](https://img.shields.io/static/v1?label=Version&message=v2.01&color=34A853&logo=github&logoColor=white)](docs/release-v2.01.md) [![Lizenz: GPL-3.0-only](https://img.shields.io/static/v1?label=Lizenz&message=GPL-3.0-only&color=blue)](LICENSE) [![Plattform: Windows 10 | 11](https://img.shields.io/static/v1?label=Plattform&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![Architektur: x64 | ARM64](https://img.shields.io/static/v1?label=Architektur&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Downloads](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=Downloads)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Auf Afdian unterstützen](https://img.shields.io/static/v1?label=&message=Auf+Afdian+unterst%C3%BCtzen&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
+[![Version: v2.02](https://img.shields.io/static/v1?label=Version&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![Lizenz: GPL-3.0-only](https://img.shields.io/static/v1?label=Lizenz&message=GPL-3.0-only&color=blue)](LICENSE) [![Plattform: Windows 10 | 11](https://img.shields.io/static/v1?label=Plattform&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![Architektur: x64 | ARM64](https://img.shields.io/static/v1?label=Architektur&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Downloads](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=Downloads)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Auf Afdian unterstützen](https://img.shields.io/static/v1?label=&message=Auf+Afdian+unterst%C3%BCtzen&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
 
 **Legen Sie für jede App fest, wo ihr Ton zu hören ist.**
 
@@ -31,14 +31,14 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimentell) · Neun Sprachen ·
 
 ## 🚀 Herunterladen und loslegen
 
-**v2.01** · [Versionshinweise (auf Englisch und Chinesisch)](docs/release-v2.01.md) · [GitHub-Releases öffnen](https://github.com/kunkunkunQoQ/SonicRoute/releases)
+**v2.02** · [Versionshinweise (auf Englisch und Chinesisch)](docs/release-v2.02.md) · [GitHub-Releases öffnen](https://github.com/kunkunkunQoQ/SonicRoute/releases)
 
-SonicRoute v2.01 gibt es in zwei Editionen. **Full** ergänzt PC-Audio um Android und AirPlay. **Lite** bietet die Audiofunktionen für den PC. Wählen Sie die zu Ihrem Rechner passende Architektur, x64 oder ARM64.
+SonicRoute v2.02 gibt es in zwei Editionen. **Full** ergänzt PC-Audio um Android und AirPlay. **Lite** bietet die Audiofunktionen für den PC. Wählen Sie die zu Ihrem Rechner passende Architektur, x64 oder ARM64.
 
 | Edition oder Bezugsquelle | Download | Installation und Voraussetzungen |
 |---|---|---|
-| ⭐ Full (PC, Android und AirPlay) | [`SonicRoute-v2.01-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-x64.exe)<br>[`SonicRoute-v2.01-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-arm64.exe) | Portable EXE mit integrierter .NET 10 Native AOT-Laufzeit. Eine separate Laufzeitinstallation ist nicht nötig. |
-| ⚡ Lite (PC-Audio) | [`SonicRoute-v2.01-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-x64.exe)<br>[`SonicRoute-v2.01-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-arm64.exe) | Portable EXE mit integrierter .NET 10 Native AOT-Laufzeit. Eine separate Laufzeitinstallation ist nicht nötig. |
+| ⭐ Full (PC, Android und AirPlay) | `SonicRoute-v2.02-x64.exe`<br>`SonicRoute-v2.02-arm64.exe` | Portable EXE mit integrierter .NET 10 Native AOT-Laufzeit. Eine separate Laufzeitinstallation ist nicht nötig. |
+| ⚡ Lite (PC-Audio) | `SonicRoute-v2.02-Lite-x64.exe`<br>`SonicRoute-v2.02-Lite-arm64.exe` | Portable EXE mit integrierter .NET 10 Native AOT-Laufzeit. Eine separate Laufzeitinstallation ist nicht nötig. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Die Verteilung und Aktualisierung laufen getrennt über den Microsoft Store. Die dort verfügbare Version steht auf der Produktseite. |
 
 📱 **SonicRoute Android-App (optional).** Für die Verbindung zwischen PC und Android ist keine App-Installation nötig – Windows Full verbindet sich auch direkt über USB- oder drahtloses Debugging (ADB). Wenn Sie die App installieren, koppelt sie ohne Debugging im lokalen Netzwerk und lässt sich zudem eigenständig auf dem Smartphone nutzen, um einzelnen Apps ein Wiedergabegerät zuzuweisen (für Drittanbieter-Apps sind Shizuku oder Root erforderlich). [Releases der Android-App](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installationsanleitung](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -102,22 +102,18 @@ SonicRoute reagiert vor allem auf Windows-Ereignisse. Nur wenn nötig, prüft es
 
 Öffnen Sie in Full die Einstellungen des über ADB verbundenen Smartphones. Im Audiobereich stehen „Ausgewogen“, „Sehr geringe Latenz“ und „Stabil“ zur Wahl. Bei Tonaussetzern probieren Sie „Stabil“. Für unkomprimierten Ton wählen Sie „Raw PCM“ anstelle von Opus. Die Einstellungen gelten ab der nächsten Audioübertragung von diesem Gerät.
 
-## 🆕 Neu in v2.01
+## 🆕 Neu in v2.02
+
+**Windows Link, Bluetooth-Empfang und portable Sicherungen.** Full unterstützt die PC-Verbindung im LAN und den Empfang per Bluetooth A2DP. Full und Lite bieten Hintergrundzuschnitt, Animationen und Konfigurationssicherungen mit Hintergrundbildern. Siehe [Versionsverlauf](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
+
+<details>
+<summary>v2.01</summary>
 
 **Verbesserte Audio-Weiterleitung, Loopback-Kompatibilität und vereinte Android-Kanäle**
 
 Full und Lite überarbeiten die gemeinsame WASAPI-Weiterleitung samt Taktwiederherstellung: Wo unterstützt, handelt SonicRoute `IAudioClient3`-Perioden aus und weicht bei Bedarf auf reguläre Shared-Streams aus. Gepoolte PCM-Warteschlangen, Gleitkomma-Stereo-Resampling sowie Driftkorrektur über QPC, `IAudioClock` und Füllstände erlauben zudem die unabhängige Wiederherstellung einzelner gestörter Ausgänge. Die prozessbezogene Loopback-Aufnahme startet Initialisierungsversuche nun bereits ab Windows 10 Version 2004 (Build 19041) anhand der tatsächlichen Aktivierung und PCM-Ausgabe statt einer Sperre bei Build 20348, deaktiviert die engine-seitige Autokonvertierung für virtuelle Loopback-Clients und fällt bei abgelehntem 16-Bit-PCM auf 32-Bit-Float-Stereo zurück.
 
 Full vereint die Verwaltung von ADB und optionaler SonicRoute-Android-App für dasselbe Gerät mit Moduswechsel, Gerätefunktions-Übersicht, kooperativer Audiofreigabe über die App bei eingeschränkter ADB-Audioaufnahme (ADB-Anzeige und Eingabe bleiben aktiv) sowie dynamischer Aktualisierung der Verfügbarkeit von „PC-Ton auf Smartphone“. Ergänzt werden erweiterte Helper-Fallbacks für Bild, Ton und USB-/Kabelausgabe, sauberer H.264/HEVC-Reset, präzise Touch-Zuordnung, Tastenfreigabe bei Fokusverlust, Erhalt von App-Symbolen beim Kanalwechsel sowie ein optionaler Kompatibilitätsbericht. Details finden Sie unter [Versionsverlauf](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
-
-<details>
-<summary>v2.00</summary>
-
-**Ein neuer Anfang**
-
-Full und Lite verwenden .NET 10 Native AOT. Die portablen EXE-Dateien für x64 und ARM64 bringen die Laufzeit mit. Die neue Audio-Arbeitsfläche zeigt die Hauptausgabe und Weiterleitungen einer App. Wird dieselbe App erneut mit demselben Ausgabegerät verbunden, kann SonicRoute Lautstärke, Stummschaltung und Lautstärkeobergrenze der Weiterleitung wiederherstellen. Die Obergrenze lässt sich von 1 % bis 300 % einstellen.
-
-Für die Verbindung zwischen Full und Android ist keine Handy-App erforderlich: Über autorisiertes USB- oder drahtloses ADB stehen Smartphone-Audio, eigenständige virtuelle Bildschirme mit Eingabesteuerung, Dateiübertragung und Zwischenablage direkt bereit. Mit der optionalen SonicRoute-App koppeln Sie Geräte im lokalen Netzwerk per achtstelligem Code für Audio in beide Richtungen sowie Bildschirmfreigabe; auf dem Telefon lässt sie sich zudem eigenständig nutzen, um einzelnen Apps ein Wiedergabegerät zuzuweisen (für Drittanbieter-Apps mit Shizuku oder Root). Full empfängt außerdem AirPlay. Weitere Versionen finden Sie unter [Versionsverlauf](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
 
 </details>
 

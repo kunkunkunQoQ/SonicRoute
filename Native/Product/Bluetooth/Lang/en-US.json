@@ -1,0 +1,18 @@
+{
+  "Bluetooth.Tab": "Bluetooth",
+  "Bluetooth.Device": "Bluetooth device",
+  "Bluetooth.Enable": "Receive Bluetooth audio",
+  "Bluetooth.PairGuide": "Pair your phone or audio source in Windows Settings first. Then enable reception and connect it here.",
+  "Bluetooth.OpenSettings": "Open Bluetooth settings",
+  "Bluetooth.Unsupported": "Requires Windows 10 version 2004 or later.",
+  "Bluetooth.NoDevices": "No paired Bluetooth audio sources found.",
+  "Bluetooth.DiscoveryFailed": "Could not discover Bluetooth audio sources. Try refreshing.",
+  "Bluetooth.AutoReconnect": "Auto reconnect",
+  "Bluetooth.Connecting": "Connecting…",
+  "Bluetooth.Waiting": "Waiting to reconnect…",
+  "Bluetooth.Routing": "Routed by SonicRoute",
+  "Bluetooth.WindowsPlayback": "Playing through Windows",
+  "Bluetooth.Failed": "Connection failed",
+  "Bluetooth.Disconnecting": "Disconnecting…",
+  "Bluetooth.SettingsFailed": "Could not open Windows Bluetooth settings."
+}

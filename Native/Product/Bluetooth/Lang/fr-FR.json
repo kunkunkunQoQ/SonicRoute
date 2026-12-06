@@ -1,0 +1,18 @@
+{
+  "Bluetooth.Tab": "Bluetooth",
+  "Bluetooth.Device": "Appareil Bluetooth",
+  "Bluetooth.Enable": "Recevoir l’audio Bluetooth",
+  "Bluetooth.PairGuide": "Associez d’abord le téléphone ou la source audio dans les paramètres de Windows. Activez ensuite la réception et connectez l’appareil ici.",
+  "Bluetooth.OpenSettings": "Ouvrir les paramètres Bluetooth",
+  "Bluetooth.Unsupported": "Nécessite Windows 10 version 2004 ou ultérieure.",
+  "Bluetooth.NoDevices": "Aucune source audio Bluetooth associée.",
+  "Bluetooth.DiscoveryFailed": "La recherche des sources audio Bluetooth a échoué. Réessayez.",
+  "Bluetooth.AutoReconnect": "Reconnexion automatique",
+  "Bluetooth.Connecting": "Connexion…",
+  "Bluetooth.Waiting": "En attente de reconnexion…",
+  "Bluetooth.Routing": "Lecture via SonicRoute",
+  "Bluetooth.WindowsPlayback": "Lecture via Windows",
+  "Bluetooth.Failed": "Échec de la connexion",
+  "Bluetooth.Disconnecting": "Déconnexion…",
+  "Bluetooth.SettingsFailed": "Impossible d’ouvrir les paramètres Bluetooth de Windows."
+}

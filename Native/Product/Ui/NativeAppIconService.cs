@@ -257,7 +257,7 @@ internal static class NativeAppIconService
         }
     }
 
-    private static string? TryResolveProcessPath(int pid)
+    internal static string? TryResolveProcessPath(int pid)
     {
         nint hProc = OpenProcess(0x1000 /*PROCESS_QUERY_LIMITED_INFORMATION*/, false, (uint)pid);
         if (hProc == 0) return null;

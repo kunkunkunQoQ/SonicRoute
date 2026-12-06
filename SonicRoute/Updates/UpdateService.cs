@@ -16,6 +16,7 @@ namespace SonicRoute.Updates
     internal sealed partial class UpdateService : IDisposable
     {
         private readonly CancellationTokenSource _lifetime = new();
+        private readonly CancellationToken _stopping;
         private CancellationTokenSource? _download;
         private CancellationTokenSource? _automatic;
         private int _disposed;
@@ -32,6 +33,7 @@ namespace SonicRoute.Updates
             Action<string>? validateTarget = null, Func<HttpMessageHandler>? handlerFactory = null)
         {
             _version = version;
+            _stopping = _lifetime.Token;
             _edition = edition;
             _onOwner = onOwner;
             _validateTarget = validateTarget;
@@ -55,20 +57,20 @@ namespace SonicRoute.Updates
             get
             {
                 if (Release == null || NotificationsDismissed) return false;
-                var version = UpdateProtocol.ParseVersion(Release.Tag);
+                var version = UpdateProtocol.ParseReleaseVersion(Release.Tag);
                 return version > UpdateProtocol.ParseVersion(_version) &&
-                    version != UpdateProtocol.ParseVersion(ConfigService.Load().IgnoredUpdateVersion);
+                    version != UpdateProtocol.ParseReleaseVersion(ConfigService.Load().IgnoredUpdateVersion ?? "");
             }
         }
 
         internal async Task StartAsync(Task warmup)
         {
-            if (IsPackaged || _lifetime.IsCancellationRequested) return;
+            if (IsPackaged || _stopping.IsCancellationRequested) return;
             // The update-start handshake reads its outcome after the worker finishes.
             if (UpdateBootstrap.Pending == null) ReadOutcome();
             // Not due: do not allocate cancellation or delay work just to return after warmup.
             if (!AutomaticCheckDue()) return;
-            using var automatic = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+            using var automatic = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
             _automatic = automatic;
             try
             {
@@ -92,19 +94,20 @@ namespace SonicRoute.Updates
 
         internal async Task CheckAsync(bool manual, CancellationToken automaticToken = default)
         {
-            if (IsPackaged || Busy || _lifetime.IsCancellationRequested) return;
+            if (IsPackaged || Busy || _stopping.IsCancellationRequested) return;
             if (manual && DateTime.UtcNow - _lastManual < TimeSpan.FromSeconds(15)) return;
             if (Interlocked.CompareExchange(ref _operation, 1, 0) != 0) return;
             if (manual) { _lastManual = DateTime.UtcNow; NotificationsDismissed = false; }
-            State = UpdateState.Checking; Error = ""; Notify();
             string? notes = null;
             try
             {
+                _stopping.ThrowIfCancellationRequested();
+                State = UpdateState.Checking; Error = ""; Notify();
                 await RecordCheckAsync(manual).ConfigureAwait(false);
                 using var transport = new UpdateTransport(_handlerFactory?.Invoke());
                 var release = await transport.CheckAsync(_edition, UpdateBootstrap.Architecture,
-                    _version, manual ? _lifetime.Token : automaticToken).ConfigureAwait(false);
-                bool newer = UpdateProtocol.ParseVersion(release.Tag) > UpdateProtocol.ParseVersion(_version);
+                    _version, manual ? _stopping : automaticToken).ConfigureAwait(false);
+                bool newer = UpdateProtocol.ParseReleaseVersion(release.Tag) > UpdateProtocol.ParseVersion(_version);
                 notes = newer ? release.Notes : "";
                 // Application state retains only install metadata. Notes belong to the open UI;
                 // its existing WindowUiLifetime/ReleaseDeferredPages release all owning references.
@@ -122,7 +125,7 @@ namespace SonicRoute.Updates
                     }
                 }
             }
-            catch (OperationCanceledException) when (!manual && automaticToken.IsCancellationRequested) { State = UpdateState.Idle; }
+            catch (OperationCanceledException) when (_stopping.IsCancellationRequested || !manual && automaticToken.IsCancellationRequested) { State = UpdateState.Idle; }
             catch (Exception e) { State = UpdateState.Failed; Error = e.GetType().Name + ": " + e.Message; }
             finally { Volatile.Write(ref _operation, 0); Notify(notes); }
         }
@@ -141,25 +144,26 @@ namespace SonicRoute.Updates
         {
             void Record()
             {
-                _lifetime.Token.ThrowIfCancellationRequested();
+                _stopping.ThrowIfCancellationRequested();
                 var config = ConfigService.Load();
                 config.LastUpdateCheckUtc = DateTime.UtcNow;
                 if (manual) config.IgnoredUpdateVersion = "";
                 ConfigService.QueueSave(config);
             }
-            return _onOwner(Record, _lifetime.Token);
+            return _onOwner(Record, _stopping);
         }
 
         internal async Task DownloadAsync()
         {
-            if (IsPackaged || Busy || Release?.Package == null || _lifetime.IsCancellationRequested) return;
             var release = Release;
+            if (IsPackaged || Busy || release?.Package == null || _stopping.IsCancellationRequested) return;
             if (Interlocked.CompareExchange(ref _operation, 1, 0) != 0) return;
-            State = UpdateState.Downloading; Bytes = 0; Error = ""; Notify();
-            using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
-            _download = cancel;
             try
             {
+                using var cancel = CancellationTokenSource.CreateLinkedTokenSource(_stopping);
+                _download = cancel;
+                cancel.Token.ThrowIfCancellationRequested();
+                State = UpdateState.Downloading; Bytes = 0; Error = ""; Notify();
                 string cache = Path.Combine(AppDataRoot.DirectoryPath, "Updates", "downloads");
                 UpdateProtocol.RejectReparsePoints(cache);
                 Directory.CreateDirectory(cache);
@@ -174,7 +178,8 @@ namespace SonicRoute.Updates
             }
             catch (Exception e)
             {
-                State = cancel.IsCancellationRequested ? UpdateState.Cancelled : UpdateState.Failed;
+                State = _stopping.IsCancellationRequested || _download?.IsCancellationRequested == true
+                    ? UpdateState.Cancelled : UpdateState.Failed;
                 Error = e.GetType().Name + ": " + e.Message;
             }
             finally { _download = null; Volatile.Write(ref _operation, 0); Notify(); }
@@ -188,13 +193,14 @@ namespace SonicRoute.Updates
         // Start and positively acknowledge the local helper before asking the main application to exit.
         internal async Task<bool> InstallAsync()
         {
-            if (IsPackaged || Busy || State != UpdateState.Ready || Release == null || _payload == null) return false;
+            if (IsPackaged || Busy || State != UpdateState.Ready || Release == null || _payload == null || _stopping.IsCancellationRequested) return false;
             if (Interlocked.CompareExchange(ref _operation, 1, 0) != 0) return false;
-            State = UpdateState.Preparing; Error = ""; Notify();
             try
             {
+                _stopping.ThrowIfCancellationRequested();
+                State = UpdateState.Preparing; Error = ""; Notify();
                 _validateTarget?.Invoke(UpdateBootstrap.ExecutablePath);
-                return await PrepareAndStartAsync(Release, _payload, AppDataRoot.DirectoryPath, _lifetime.Token).ConfigureAwait(false);
+                return await PrepareAndStartAsync(Release, _payload, AppDataRoot.DirectoryPath, _stopping).ConfigureAwait(false);
             }
             catch (Exception e) { State = UpdateState.Failed; Error = e.GetType().Name + ": " + e.Message; return false; }
             finally { Volatile.Write(ref _operation, 0); Notify(); }
@@ -252,11 +258,12 @@ namespace SonicRoute.Updates
             }
         }
 
-        private void Notify(string? notes = null) { if (!_lifetime.IsCancellationRequested) Changed?.Invoke(notes); }
+        private void Notify(string? notes = null) { if (!_stopping.IsCancellationRequested) Changed?.Invoke(notes); }
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-            _lifetime.Cancel(); CancelDownload(); Changed = null; _lifetime.Dispose();
+            try { _lifetime.Cancel(); }
+            finally { Changed = null; _lifetime.Dispose(); }
         }
     }
 }

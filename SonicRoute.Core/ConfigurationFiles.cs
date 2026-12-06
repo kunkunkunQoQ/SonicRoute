@@ -122,6 +122,8 @@ public static class ConfigurationFiles
         {
             "Automation" or "Lang" => name.EndsWith(".json", StringComparison.OrdinalIgnoreCase),
             "Icons" => AppIconFiles.IsFileName(name),
+            "theme-backgrounds" => name.Length == 38 && name.EndsWith(".image", StringComparison.Ordinal) &&
+                Guid.TryParseExact(name[..32], "N", out _),
             _ => false
         };
     }

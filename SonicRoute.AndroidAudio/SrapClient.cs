@@ -25,10 +25,12 @@ internal sealed class SrapIdentity : IDisposable
     internal byte[] PublicKey { get; }
     internal byte[] Fingerprint { get; }
 
-    internal SrapIdentity(string dataDirectory)
+    internal SrapIdentity(string dataDirectory) : this(dataDirectory, windowsPeer: false) { }
+
+    internal SrapIdentity(string dataDirectory, bool windowsPeer)
     {
         string root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(dataDirectory)).ToUpperInvariant();
-        string name = "SonicRoute.SRAP." + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root)));
+        string name = (windowsPeer ? "SonicRoute.WindowsLink." : "SonicRoute.SRAP.") + Convert.ToHexString(SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(root)));
         var provider = CngProvider.MicrosoftSoftwareKeyStorageProvider;
         using var key = OpenOrCreate();
         signer = new(key);
@@ -38,7 +40,9 @@ internal sealed class SrapIdentity : IDisposable
             Fingerprint = SHA256.HashData(PublicKey);
             var request = new CertificateRequest("CN=SonicRoute Windows", signer, HashAlgorithmName.SHA256);
             request.CertificateExtensions.Add(new X509KeyUsageExtension(X509KeyUsageFlags.DigitalSignature, true));
-            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(new OidCollection { new("1.3.6.1.5.5.7.3.2") }, false));
+            var usage = new OidCollection { new("1.3.6.1.5.5.7.3.2") };
+            if (windowsPeer) usage.Add(new("1.3.6.1.5.5.7.3.1"));
+            request.CertificateExtensions.Add(new X509EnhancedKeyUsageExtension(usage, false));
             var now = DateTimeOffset.UtcNow;
             Certificate = request.CreateSelfSigned(now.AddDays(-1), now.AddYears(2));
         }

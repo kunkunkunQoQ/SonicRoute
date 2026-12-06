@@ -6,7 +6,7 @@ namespace SonicRoute.Native.Product;
 
 // UI requests and WASAPI notifications share one serialized worker in the MTA.
 // The UI reads published scalar values without taking the worker's COM locks.
-internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDisposable
+internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool catalogOnly = false) : IDisposable
 {
     [Flags]
     private enum Work { None = 0, Sample = 1, Sessions = 2, Topology = 4, State = 8, Catalog = 16, Stop = 32 }
@@ -107,8 +107,14 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
             catch (COMException error) { ExceptionDiagnostics.Record("PanelPeakMeter.WatchDevices", error); }
             RefreshOutputs();
         }
-        if ((work & (Work.Topology | Work.Sessions)) != 0)
-            foreach (var output in _outputs.Values) output.RefreshSessions(targets);
+        if ((work & (Work.Topology | Work.Sessions)) != 0 || catalogOnly && (work & (Work.State | Work.Catalog)) != 0)
+            foreach (var output in _outputs.Values) output.RefreshSessions(targets, catalogOnly);
+
+        if (catalogOnly)
+        {
+            changed(this, true);
+            return;
+        }
 
         if ((work & (Work.Topology | Work.Sessions | Work.State)) != 0)
         {
@@ -121,7 +127,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
         for (int i = _active.Count - 1; i >= 0; i--)
         {
             var (session, value) = _active[i];
-            try { value.Next = MathF.Max(value.Next, Math.Clamp(session.Meter.Scalar(3), 0f, 1f)); }
+            try { value.Next = MathF.Max(value.Next, Math.Clamp(session.Meter!.Scalar(3), 0f, 1f)); }
             catch (COMException)
             {
                 session.Failed = true;
@@ -138,6 +144,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
     {
         using var devices = new Endpoints();
         var live = devices.Active(Flow.Render).Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        if (catalogOnly) live.UnionWith(devices.Active(Flow.Capture).Select(d => d.Id));
         foreach (string id in _outputs.Keys.Where(id => !live.Contains(id)).ToArray())
         {
             _outputs[id].Dispose();
@@ -172,21 +179,21 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
     {
         private readonly Dictionary<string, Session> _sessions = new(StringComparer.Ordinal);
 
-        internal void RefreshSessions(Dictionary<int, PeakValue> targets)
+        internal void RefreshSessions(Dictionary<int, PeakValue> targets, bool catalogOnly)
         {
             var live = new HashSet<string>(StringComparer.Ordinal);
             try
             {
-                if (targets.Count != 0)
+                if (catalogOnly || targets.Count != 0)
                     Endpoints.VisitSessions(device, (pid, state, borrowed) =>
                     {
-                        if (state == 2 || !targets.ContainsKey((int)pid)) return;
+                        if (state == 2 || pid == 0 || !catalogOnly && !targets.ContainsKey((int)pid)) return;
                         try
                         {
                             using var identity = borrowed.Query(Endpoints.SessionControl2);
                             string key = Endpoints.SessionId(identity, instance: true);
                             if (!_sessions.ContainsKey(key))
-                                _sessions.Add(key, new Session((int)pid, borrowed, stateChanged));
+                                _sessions.Add(key, new Session((int)pid, borrowed, stateChanged, catalogOnly));
                             live.Add(key);
                         }
                         catch (COMException) { } // The session can disappear while being attached.
@@ -206,7 +213,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
                     uint state = session.Failed ? 2 : session.Control.UInt32(3);
                     if (state != 2 && targets.TryGetValue(session.Pid, out var value))
                     {
-                        var volume = Endpoints.ReadVolume(session.Volume, false);
+                        var volume = Endpoints.ReadVolume(session.Volume!, false);
                         catalogChanged |= session.Muted.HasValue && session.Muted.Value != volume.Muted;
                         session.Muted = volume.Muted;
                         if (state == 1 && !volume.Muted && volume.Level > 0f) active.Add((session, value));
@@ -237,20 +244,24 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
     private sealed class Session : IDisposable
     {
         internal readonly int Pid;
-        internal readonly Com Control, Meter, Volume;
+        internal readonly Com Control;
+        internal readonly Com? Meter, Volume;
         private readonly Subscription _subscription;
         internal bool? Muted;
         internal bool Failed;
 
-        internal Session(int pid, Com borrowed, Action stateChanged)
+        internal Session(int pid, Com borrowed, Action stateChanged, bool catalogOnly)
         {
             Pid = pid;
             Control = borrowed.Query(Endpoints.SessionControl2);
             try
             {
-                Meter = borrowed.Query(ProductAudio.SessionPeakMeter);
-                Volume = borrowed.Query(Endpoints.SimpleVolume);
-                _subscription = Subscription.ForSession(Control, new Notice(stateChanged));
+                if (!catalogOnly)
+                {
+                    Meter = borrowed.Query(ProductAudio.SessionPeakMeter);
+                    Volume = borrowed.Query(Endpoints.SimpleVolume);
+                }
+                _subscription = Subscription.ForSession(Control, new Notice(stateChanged, stateOnly: catalogOnly, metadata: catalogOnly));
             }
             catch
             {
@@ -264,8 +275,8 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed) : IDi
         public void Dispose()
         {
             Unsubscribe(_subscription);
-            Volume.Dispose();
-            Meter.Dispose();
+            Volume?.Dispose();
+            Meter?.Dispose();
             Control.Dispose();
         }
     }

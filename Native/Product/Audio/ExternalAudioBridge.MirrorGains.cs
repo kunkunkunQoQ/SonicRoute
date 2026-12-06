@@ -29,6 +29,7 @@ internal sealed partial class ExternalAudioBridge
     internal MirrorGainState SetMirrorGain(AudioAppInfo app, string sinkId, int? volumePercent, bool? muted,
         bool toggleMute, int? maximumVolumePercent, bool persist)
     {
+        MirrorGainState next;
         lock (CaptureForwardGainPreferences.Gate)
         {
             if (FindSession(app.ExternalSourceId) is not IPhoneAudioSession { State.State: CaptureState.Receiving } session
@@ -36,9 +37,11 @@ internal sealed partial class ExternalAudioBridge
                 return MirrorGainState.Default;
             string? appKey = StableMirrorSourceKey(app.ExternalPreferenceKey);
             string? outputId = CaptureForwardGainPreferences.PersistentOutputId(id);
-            var next = ReadMirrorGain(multi, id, appKey, outputId)
+            next = ReadMirrorGain(multi, id, appKey, outputId)
                 .WithChange(volumePercent, muted, toggleMute, maximumVolumePercent);
             var applied = multi.SetMirrorGain(id, next.VolumePercent, next.Muted);
+            if (RequiresConfirmedOutput(app.ExternalSourceId) && !ReferenceEquals(session, FindSession(app.ExternalSourceId)))
+                return MirrorGainState.Default;
             next = new MirrorGainState(applied.VolumePercent, applied.Muted, next.MaximumVolumePercent);
             if (persist && appKey != null && outputId != null)
             {
@@ -47,8 +50,9 @@ internal sealed partial class ExternalAudioBridge
             }
             else if (maximumVolumePercent.HasValue)
                 _liveMirrorLimits.GetValue(multi, static _ => new(MirrorIds))[id] = next.MaximumVolumePercent;
-            return next;
         }
+        if (persist) _onChanged();
+        return next;
     }
 
     private string? FindMirrorId(AudioAppInfo app, IMultiOutputAudioSession multi, string sinkId) =>

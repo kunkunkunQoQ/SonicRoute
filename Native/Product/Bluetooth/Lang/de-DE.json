@@ -1,0 +1,18 @@
+{
+  "Bluetooth.Tab": "Bluetooth",
+  "Bluetooth.Device": "Bluetooth-Gerät",
+  "Bluetooth.Enable": "Bluetooth-Audio empfangen",
+  "Bluetooth.PairGuide": "Kopple dein Smartphone oder deine Audioquelle zuerst in den Windows-Einstellungen. Aktiviere dann den Empfang und stelle hier die Verbindung her.",
+  "Bluetooth.OpenSettings": "Bluetooth-Einstellungen öffnen",
+  "Bluetooth.Unsupported": "Erfordert Windows 10 Version 2004 oder neuer.",
+  "Bluetooth.NoDevices": "Keine gekoppelten Bluetooth-Audioquellen gefunden.",
+  "Bluetooth.DiscoveryFailed": "Bluetooth-Audioquellen konnten nicht gesucht werden. Bitte aktualisieren.",
+  "Bluetooth.AutoReconnect": "Automatisch verbinden",
+  "Bluetooth.Connecting": "Verbindung wird hergestellt…",
+  "Bluetooth.Waiting": "Warte auf erneute Verbindung…",
+  "Bluetooth.Routing": "Wiedergabe über SonicRoute",
+  "Bluetooth.WindowsPlayback": "Wiedergabe über Windows",
+  "Bluetooth.Failed": "Verbindung fehlgeschlagen",
+  "Bluetooth.Disconnecting": "Verbindung wird getrennt…",
+  "Bluetooth.SettingsFailed": "Die Windows-Bluetooth-Einstellungen konnten nicht geöffnet werden."
+}

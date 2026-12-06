@@ -79,6 +79,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 #if SONICROUTE_PHONE
     private Task _externalOutputs = Task.CompletedTask;
     private bool _phoneSubscribed;
+    private string? _externalPeakSourceId;
+    private float _externalPeak;
+    private int _externalPeakWakePending;
+    private IDisposable? _externalPeakSample;
 #endif
 
     public bool HasOpenModal => _outputPopup is { IsDisposed: false, IsVisible: true };
@@ -107,6 +111,49 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 _actions.Invalidate();
             }
         });
+    }
+
+    private void RefreshExternalPeakTarget()
+    {
+        string? source = _actions.Config.ShowAppPeakMeter && _selectedApp is { IsExternalOffline: false } app
+            ? app.ExternalSourceId : null;
+        SetExternalPeakTarget(source);
+        if (source != null && _externalPeakSample == null) SampleExternalPeak();
+    }
+
+    private void SetExternalPeakTarget(string? source)
+    {
+        if (_externalPeakSourceId == source) return;
+        if (_externalPeakSourceId == null) ExternalAudioBridge.PeakActivity += OnExternalPeakActivity;
+        else if (source == null) ExternalAudioBridge.PeakActivity -= OnExternalPeakActivity;
+        _externalPeakSourceId = source;
+        _externalPeak = 0f;
+        _externalPeakSample?.Dispose();
+        _externalPeakSample = null;
+    }
+
+    private void OnExternalPeakActivity()
+    {
+        if (Interlocked.Exchange(ref _externalPeakWakePending, 1) != 0) return;
+        if (!_actions.Host.TryPost(() =>
+        {
+            Interlocked.Exchange(ref _externalPeakWakePending, 0);
+            if (_externalPeakSample == null) SampleExternalPeak();
+        }))
+            Interlocked.Exchange(ref _externalPeakWakePending, 0);
+    }
+
+    private void SampleExternalPeak()
+    {
+        _externalPeakSample = null;
+        if (!_active || _externalPeakSourceId == null || _actions.Host.Audio.ExternalAudio is not { } bridge) return;
+        var (active, peak) = bridge.ReadPeak(_externalPeakSourceId, consume: false);
+        if (peak != _externalPeak)
+        {
+            _externalPeak = peak;
+            _actions.Invalidate();
+        }
+        if (active) _externalPeakSample = _actions.Host.ScheduleOnce(TimeSpan.FromMilliseconds(50), SampleExternalPeak);
     }
 #endif
 
@@ -142,6 +189,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _wireCache.Clear();
         if (!_actions.Config.ExperimentalMic) ReleaseMicResources();
 #if SONICROUTE_PHONE
+        SetExternalPeakTarget(null);
         if (_phoneSubscribed)
         {
             _phoneSubscribed = false;
@@ -172,6 +220,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     internal void RefreshSettings()
     {
         if (!_active) return;
+#if SONICROUTE_PHONE
+        RefreshExternalPeakTarget();
+#endif
         SortAppsStably(_apps);
         RebuildFilteredApps();
         if (_selectedApp != null && _outputChoicesIdentity == _selectedIdentity)
@@ -351,6 +402,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             app.ProcessName,
             _appIconLoaded) is { } customBitmap)
             return new(customBitmap);
+#if SONICROUTE_PHONE
+        if (app.IsExternal && _actions.Host.Audio.ExternalAudio?.GetExternalIcon(app) is { } externalBitmap)
+            return new(externalBitmap);
+#endif
         if (app.ExternalIconPng is { Length: > 0 } extBytes &&
             NativeAppIconService.GetPngIcon(extBytes, _appIconLoaded) is { } eb)
             return new(eb);
@@ -366,13 +421,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
 
 #if SONICROUTE_PHONE
-        UiIcon? externalIcon = app.ProcessName switch
-        {
-            "airplay:receiver" => UiIcon.AirPlay,
-            "android:sonicroute:device-audio" => UiIcon.Phone,
-            _ => null,
-        };
-        if (externalIcon is { } glyph) return new(null, glyph);
+        if (app.IsExternal && _actions.Host.Audio.ExternalAudio?.GetExternalGlyph(app) is { } glyph)
+            return new(null, glyph);
 #endif
         string initial = label.Length > 0 ? StringInfo.GetNextTextElement(label).ToUpperInvariant() : "?";
         return new(null, Initial: initial);
@@ -552,6 +602,14 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     {
                         if (liveSelected != null)
                         {
+                            if (_selectedApp is { IsExternal: true } old && old.ExternalSourceId != liveSelected.ExternalSourceId)
+                            {
+                                ClosePopups();
+                                CancelCanvasInteraction(commitLayout: false);
+                                _pendingOutputs = null;
+                                _pendingPrimary = null;
+                                _outputEditGen++;
+                            }
                             _selectedApp = liveSelected;
                             if (_interaction != InteractionMode.DraggingAppVolume
                                 && appVolAtRead == _actions.Host.AppVolumeRevision
@@ -586,6 +644,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         }
                     }
 
+#if SONICROUTE_PHONE
+                    RefreshExternalPeakTarget();
+#endif
                     RebuildFilteredApps();
                     if (_selectedApp == null || _outputChoicesIdentity == _selectedIdentity)
                         SyncCanvasNodesAndLayout(autoSelected);
@@ -694,6 +755,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _autoSelectApp = false;
         _selectedIdentity = app.Identity;
         _selectedApp = app;
+#if SONICROUTE_PHONE
+        RefreshExternalPeakTarget();
+#endif
         _selectedVolume = -1;
         _selectedMuted = _mutedByIdentity.GetValueOrDefault(app.Identity);
         // Load the selected app's layout only when its route snapshot is ready.
@@ -710,6 +774,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _autoSelectApp = false;
         _selectedIdentity = null;
         _selectedApp = null;
+#if SONICROUTE_PHONE
+        SetExternalPeakTarget(null);
+#endif
         _selectedVolume = -1;
         _selectedMuted = false;
         _actions.Invalidate();
@@ -1080,7 +1147,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         Task<ControlReply> write;
 #if SONICROUTE_PHONE
         if (app.IsExternal)
-            write = QueueExternalOutputs(app, normalized);
+            write = QueueExternalOutputs(app, normalized, effectivePrimary);
         else
 #endif
         {
@@ -1162,13 +1229,13 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     }
 
 #if SONICROUTE_PHONE
-    private Task<ControlReply> QueueExternalOutputs(AudioAppInfo app, string[] outputs)
+    private Task<ControlReply> QueueExternalOutputs(AudioAppInfo app, string[] outputs, string? preferred = null)
     {
         var previous = _externalOutputs;
         var write = Task.Run(async () =>
         {
             await previous.ConfigureAwait(false);
-            try { return await _actions.Host.Audio.SetExternalOutputsAsync(app, outputs).ConfigureAwait(false); }
+            try { return await _actions.Host.Audio.SetExternalOutputsAsync(app, outputs, preferred).ConfigureAwait(false); }
             catch (Exception ex) { return new ControlReply("error: " + ex.Message); }
         });
         _externalOutputs = write;
@@ -1416,16 +1483,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _actions.CommitSettings(notify: true);
     }
 
-    private string GetAppDisplayLabel(AudioAppInfo app)
-    {
-        if (!string.IsNullOrWhiteSpace(app.ProcessName) &&
-            _actions.Config.AppNames.TryGetValue(app.ProcessName!, out string? custom) &&
-            !string.IsNullOrWhiteSpace(custom))
-        {
-            return custom;
-        }
-        return app.Label;
-    }
+    private string GetAppDisplayLabel(AudioAppInfo app) => AppDisplayName.Get(app, _actions.Config);
 
     private static string GetStableAppKey(AudioAppInfo app)
     {

@@ -228,14 +228,14 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
         Notify(DisplayChanged);
     }
 
-    internal void Disconnect(string sourceId)
+    internal void Disconnect(string? sourceId)
     {
         var session = Volatile.Read(ref _active);
-        if (session?.Receiving is { } source && source.Id == sourceId)
-        {
-            _preferences?.StopExternalAudio(source.PreferenceKey);
-            session.Stop();
-        }
+        if (session == null) return;
+        var source = session.Receiving;
+        if (sourceId != null && source?.Id != sourceId) return;
+        if (source != null) _preferences?.StopExternalAudio(source.PreferenceKey);
+        session.Stop();
     }
 
     internal void ShowMirror() => Volatile.Read(ref _active)?.ShowMirror();

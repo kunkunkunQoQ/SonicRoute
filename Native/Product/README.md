@@ -1,16 +1,16 @@
-# SonicRoute 2.00 Native AOT
+# SonicRoute Native AOT
 
-Full 和 Lite 共用本项目。Full 包含 Android 和 AirPlay，Lite 提供电脑音频功能。桌面窗口、托盘、配置、规则、音频和更新功能均由本项目实现。使用仓库根目录的 `SonicRoute.Native.slnx` 开发。
+Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和蓝牙接收，Lite 提供电脑音频功能。桌面窗口、托盘、配置、规则、音频和更新功能均由本项目实现。使用仓库根目录的 `SonicRoute.Native.slnx` 开发。
 
 ## 编译与启动
 
-在主工作区根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。默认将候选 EXE 写到 `../outputs/native-product/candidate/<版型>-<架构>/`，版型和架构分别使用独立的中间目录。自定义目录用 `-OutputRoot`。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。
+在源码根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。Stable 候选默认写入 `../outputs/native-product-stable/candidate/<版型>-<架构>/`。指定 `-Channel Beta` 可构建 Beta 更新通道，输出到 `../outputs/native-product-beta`。自定义目录用 `-OutputRoot`。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。
 
 ~~~powershell
 & ./Native/Build-Product.ps1 -Edition Full -Architecture x64
 & ./Native/Build-Product.ps1 -Edition Lite -Architecture x64
-$exe = (Resolve-Path '../outputs/native-product/candidate/Full-x64/SonicRoute.exe').Path
-$env:SONICROUTE_CANDIDATE_ROOT = (Resolve-Path '../outputs/native-product').Path
+$exe = (Resolve-Path '../outputs/native-product-stable/candidate/Full-x64/SonicRoute.exe').Path
+$env:SONICROUTE_CANDIDATE_ROOT = (Resolve-Path '../outputs/native-product-stable').Path
 $env:SONICROUTE_CANDIDATE_ID = 'native-200-local'
 $env:SONICROUTE_DISABLE_DEFAULT_HOTKEYS = '1'
 Start-Process -FilePath $exe -WindowStyle Hidden
@@ -20,7 +20,7 @@ Start-Process -FilePath $exe -WindowStyle Hidden
 & $exe --control exit | Out-String
 ~~~
 
-VS Code 提供 Full 与 Lite 的 x64 构建任务，默认任务是 Full。需要带版本名的便携单文件时使用 `packaging/Build-Edition.ps1`，默认输出到 `../outputs/native-product/editions`。该脚本也支持已有的本地程序绑定，日常候选构建可直接使用上面的 Native 脚本。
+VS Code 提供 Full 与 Lite 的 x64 构建任务，默认任务是 Full。需要带版本名的便携单文件时使用 `packaging/Build-Edition.ps1`，Stable 默认输出到 `../outputs/native-product-stable/editions`。该脚本也支持已有的本地程序绑定，日常候选构建可直接使用上面的 Native 脚本。
 
 完整便携候选用 `packaging/Updates/Build-PortableRelease.ps1 -OutputDirectory <新目录>` 构建。Full 和 Lite 的 x64、ARM64 EXE 内置 .NET 10 Native AOT 运行时。四个 EXE 与更新清单 `SonicRoute-update.json`、校验文件 `SHA256SUMS.txt` 共六项资产。普通推送只验证候选，正式发布使用显式手动流程。Full x64 的未签名商店候选单独打包。[发布操作清单](../../packaging/Updates/RELEASE-CHECKLIST.md) · [Store 构建说明](../../packaging/Store/README.md)。
 

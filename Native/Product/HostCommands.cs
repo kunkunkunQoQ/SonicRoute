@@ -57,12 +57,21 @@ internal sealed partial class ApplicationHost
             NotifyAudioVisualChanged, PrepareSavedPhoneOutputsAsync, resident ? ExternalAudioSettings : null);
 #endif
         _audio.Start(resident);
+#if SONICROUTE_PHONE
+        if (resident)
+        {
+            StartWindowsLink();
+            Bluetooth = new BluetoothReceiver(ExternalAudioSettings, DataDirectory, NotifyExternalAudioChanged);
+            if (_audio.ExternalAudio is { } bridge) bridge.Bluetooth = Bluetooth;
+        }
+#endif
         _automation.Start(resident);
         if (resident) { RefreshForegroundInterest(); CurrentApp.Refresh(); }
     }
 
     internal void HandleDeviceSignal()
     {
+        Interlocked.Increment(ref _outputTopologyRevision);
         lock (_deviceRefreshGate)
         {
             _deviceRefreshPending = true;
@@ -74,6 +83,7 @@ internal sealed partial class ApplicationHost
         }
 #if SONICROUTE_PHONE
         phone?.OnDeviceBroadcast();
+        Bluetooth?.QueueDiscovery();
 #endif
     }
 
@@ -153,7 +163,7 @@ internal sealed partial class ApplicationHost
                 int? foreground = request.Args.Length == 0 ? null : int.Parse(request.Args[0], CultureInfo.InvariantCulture);
                 var app = await Task.Run(() => CurrentApp.Resolve(foreground));
                 return new(app == null ? "null" : JsonSerializer.Serialize(
-                    new AppSession(app.ProcessId, app.ProcessName, app.Label, app.HasActiveSession), HostJson.Default.AppSession));
+                    new AppSession(app.ProcessId, app.ProcessName, AppDisplayName.Get(app, _config), app.HasActiveSession), HostJson.Default.AppSession));
             case "route" when request.Args is [var targetPid, "render", var target]:
                 return await CurrentApp.SelectOutputAsync(int.Parse(targetPid, CultureInfo.InvariantCulture),
                     target == "default" ? Core.AudioService.SystemDefaultDeviceId : target);

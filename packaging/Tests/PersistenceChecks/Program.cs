@@ -55,6 +55,9 @@ internal static partial class Program
             else if (type == typeof(bool)) property.SetValue(config, !(bool)property.GetValue(config)!);
             else if (type == typeof(int) || type == typeof(int?)) property.SetValue(config, -17);
             else if (type == typeof(double)) property.SetValue(config, 0.75d);
+            else if (type == typeof(BackgroundImagePosition)) property.SetValue(config, new BackgroundImagePosition(.25f, -.5f));
+            else if (type == typeof(BackgroundPanelPositions))
+                property.SetValue(config, new BackgroundPanelPositions(new(.25f, .5f), new(-.5f, 0), null));
             else if (type == typeof(DateTime)) property.SetValue(config, new DateTime(2026, 10, 23, 1, 2, 3, DateTimeKind.Utc));
             else if (type == typeof(List<string>)) property.SetValue(config, new List<string> { "中文.exe", "value & < >" });
             else if (type == typeof(Dictionary<string, string>)) property.SetValue(config, new Dictionary<string, string> { ["中文"] = "空 格 & <>" });

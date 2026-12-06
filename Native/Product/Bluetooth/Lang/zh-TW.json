@@ -1,0 +1,18 @@
+{
+  "Bluetooth.Tab": "藍牙",
+  "Bluetooth.Device": "藍牙裝置",
+  "Bluetooth.Enable": "藍牙音訊接收",
+  "Bluetooth.PairGuide": "請先在 Windows 設定中配對手機或其他音源。開啟接收後，就能在這裡連線。",
+  "Bluetooth.OpenSettings": "開啟藍牙設定",
+  "Bluetooth.Unsupported": "需要 Windows 10 2004 或更新版本。",
+  "Bluetooth.NoDevices": "找不到已配對的藍牙音源。",
+  "Bluetooth.DiscoveryFailed": "無法搜尋藍牙音源，請重試。",
+  "Bluetooth.AutoReconnect": "自動重新連線",
+  "Bluetooth.Connecting": "正在連線…",
+  "Bluetooth.Waiting": "等待自動重新連線…",
+  "Bluetooth.Routing": "已接入 SonicRoute",
+  "Bluetooth.WindowsPlayback": "由 Windows 播放",
+  "Bluetooth.Failed": "連線失敗",
+  "Bluetooth.Disconnecting": "正在中斷連線…",
+  "Bluetooth.SettingsFailed": "無法開啟 Windows 藍牙設定。"
+}

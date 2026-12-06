@@ -23,7 +23,8 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
     private readonly Action _failed;
     private readonly AndroidAudioSettingsStore? _preferences;
     private readonly Func<string?[], string?[]>? _resolveOutputs;
-    private readonly ExternalAudioPreference? _initial;
+    private ExternalAudioPreference? _initial;
+    private readonly bool _rememberOnlyWhenActive;
     private readonly AndroidPcmSource _pcm = new();
     private readonly PcmOutputMirrors _mirrors;
     private AndroidAudioState _state = new(CaptureState.Starting);
@@ -51,13 +52,18 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         PreferenceKey = preferences == null ? null : preferenceKey;
         if (resolveMirrorGain != null) _mirrors.InitialGain = id => resolveMirrorGain(PreferenceKey, id);
         // A display name is enough for a card, but two senders may share it.
-        if (preferenceKey?.StartsWith(ExternalAudioPreference.AirPlayPrefix + "id:", StringComparison.Ordinal) == true)
-            _initial = preferences?.FindExternalAudio(preferenceKey);
-        if (_initial is { } saved)
-        {
-            _state = _state with { Volume = saved.Volume, Muted = saved.Muted };
-            _pcm.Volume = saved.Muted ? 0 : saved.Volume / 100f;
-        }
+        _rememberOnlyWhenActive = ExternalAudioPreference.IsWindowsKey(preferenceKey);
+        if (preferenceKey?.StartsWith(ExternalAudioPreference.AirPlayPrefix + "id:", StringComparison.Ordinal) == true
+            || ExternalAudioPreference.IsBluetoothKey(preferenceKey))
+            LoadInitialPlayback();
+    }
+
+    private void LoadInitialPlayback()
+    {
+        _initial = _preferences?.FindExternalAudio(PreferenceKey);
+        if (_initial is not { } saved) return;
+        _state = _state with { Volume = saved.Volume, Muted = saved.Muted };
+        _pcm.Volume = saved.Muted ? 0 : saved.Volume / 100f;
     }
 
     internal string Id { get; } = "airplay:" + Guid.NewGuid().ToString("N");
@@ -72,37 +78,36 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
 
     // The sender owns playback. Open the remembered renderers on the first media
     // packet, before any samples can reach a temporary default output.
-    internal async Task PreparePlaybackAsync(CancellationToken token)
+    internal Task PreparePlaybackAsync(CancellationToken token) => PrepareAsync(token, requireOutput: false);
+    internal Task StartConfirmedAsync(CancellationToken token) => PrepareAsync(token, requireOutput: true);
+
+    private async Task PrepareAsync(CancellationToken token, bool requireOutput)
     {
         await _routes.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (_disposed || State.State != CaptureState.Starting || _player != null || !HasSavedOutputs) return;
-            var outputs = _resolveOutputs?.Invoke(_initial!.Outputs) ?? _initial!.Outputs;
+            if (_disposed || State.State != CaptureState.Starting || _player != null || !requireOutput && !HasSavedOutputs) return;
+            if (_rememberOnlyWhenActive) LoadInitialPlayback();
+            var savedOutputs = _initial?.Outputs ?? [null];
+            var outputs = _resolveOutputs?.Invoke(savedOutputs) ?? savedOutputs;
             var (primary, extras) = PcmOutputMirrors.Select(outputs, null);
-            if (primary == null && extras.Length == 0) return;
+            if (!requireOutput && primary == null && extras.Length == 0) return;
             _mirrors.SetLevels(_pcm.Volume, false);
             _mirrors.SetHeaderGain(_pcm.HeaderGain);
             try
             {
-                await _mirrors.ApplyAsync(extras, (pcm, id, cancel) => _createPlayer(pcm, id, cancel), async () =>
-                {
-                    var player = _createPlayer(_pcm, primary, token);
-                    try
-                    {
-                        if (player is AndroidPhonePcmPlayer phone) await phone.VerifyBeforePlaybackAsync(token).ConfigureAwait(false);
-                        if (player is WasapiPcmPlayer wasapi) await wasapi.PlayAndConfirmAsync(token).ConfigureAwait(false);
-                        else { token.ThrowIfCancellationRequested(); player.Play(); }
-                        if (primary == null) _defaultWatch ??= _watchDefault(DefaultChanged);
-                        SetPlayer(player);
-                    }
-                    catch { DisposeQuietly(player); throw; }
-                }, token).ConfigureAwait(false);
+                await PrepareOutputsAsync(primary, extras, token).ConfigureAwait(false);
             }
-            catch (Exception error) when (!token.IsCancellationRequested)
+            catch (Exception error) when (!requireOutput && !token.IsCancellationRequested)
             {
                 System.Diagnostics.Trace.WriteLine("AirPlay output restoration: " + error.GetType().Name);
                 return;
+            }
+            catch (Exception error) when (requireOutput && (primary != null || extras.Length != 0) && !token.IsCancellationRequested)
+            {
+                System.Diagnostics.Trace.WriteLine("External audio output restoration: " + error.GetType().Name);
+                (primary, extras) = (null, []);
+                await PrepareOutputsAsync(primary, extras, token).ConfigureAwait(false);
             }
             Volatile.Write(ref _extraIds, extras);
             _pcm.Mirrors = _mirrors;
@@ -112,14 +117,35 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         finally { _routes.Release(); }
     }
 
+    private Task PrepareOutputsAsync(string? primary, string[] extras, CancellationToken token) =>
+        _mirrors.ApplyAsync(extras, (pcm, id, cancel) => _createPlayer(pcm, id, cancel), async () =>
+        {
+            var player = _createPlayer(_pcm, primary, token);
+            try
+            {
+                if (player is AndroidPhonePcmPlayer phone) await phone.VerifyBeforePlaybackAsync(token).ConfigureAwait(false);
+                if (player is WasapiPcmPlayer wasapi) await wasapi.PlayAndConfirmAsync(token).ConfigureAwait(false);
+                else { token.ThrowIfCancellationRequested(); player.Play(); }
+                if (primary == null) _defaultWatch ??= _watchDefault(DefaultChanged);
+                SetPlayer(player);
+            }
+            catch { DisposeQuietly(player); throw; }
+        }, token);
+
     private void PublishStarted()
     {
-        if (PreferenceKey is { } key)
+        if (!_rememberOnlyWhenActive) RememberPlayback();
+        _changed();
+    }
+
+    internal void RememberPlayback()
+    {
+        if (PreferenceKey is { } key && !_lifetime.IsCancellationRequested)
         {
             var state = State;
-            _preferences!.RememberExternalAudio(new(key, Name, null, state.Volume, state.Muted, _initial?.Outputs ?? [null]));
+            _preferences!.RememberExternalAudio(new(key, Name, null, state.Volume, state.Muted, _initial?.Outputs ?? [null],
+                Visible: !_rememberOnlyWhenActive, Resume: !_rememberOnlyWhenActive && !ExternalAudioPreference.IsBluetoothKey(key)));
         }
-        _changed();
     }
 
     internal void Write(ReadOnlySpan<float> samples, int sampleRate)
@@ -194,15 +220,16 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         float level;
         lock (_gate)
         {
-            if (_disposed || (volume ?? _state.Volume) == _state.Volume && (muted ?? _state.Muted) == _state.Muted) return;
+            if (_disposed || _lifetime.IsCancellationRequested ||
+                (volume ?? _state.Volume) == _state.Volume && (muted ?? _state.Muted) == _state.Muted) return;
             var next = _state with { Volume = volume ?? _state.Volume, Muted = muted ?? _state.Muted };
             level = next.Muted ? 0 : next.Volume / 100f;
             _pcm.Volume = level;
+            _mirrors.SetLevels(level, false);
             Volatile.Write(ref _state, next);
             if (next.State == CaptureState.Receiving)
                 _preferences?.UpdateExternalAudio(PreferenceKey, choice => choice with { Volume = next.Volume, Muted = next.Muted });
         }
-        _mirrors.SetLevels(level, false);
         _changed();
     }
 
@@ -212,10 +239,13 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
     (int VolumePercent, bool Muted) IMultiOutputAudioSession.SetMirrorGain(string id, int? volumePercent, bool? muted, bool toggleMute) =>
         _mirrors.SetGain(id, volumePercent, muted, toggleMute);
     public Task SetOutputAsync(string? endpoint) => Task.Run(() => ChangeOutputsAsync([endpoint]));
+    internal Task SetConfirmedOutputsAsync(string?[] outputs, string? preferred) =>
+        Task.Run(() => ChangeOutputsAsync(outputs, preferred: preferred));
     internal Task SetActiveOutputsAsync(string?[] outputs, Func<bool> stillActive) => Task.Run(() => ChangeOutputsAsync(outputs, stillActive));
     internal Task RestoreOutputsAsync(string?[] outputs, Func<bool> stillActive) => ChangeOutputsAsync(outputs, stillActive, remember: false);
 
-    private async Task ChangeOutputsAsync(string?[] desired, Func<bool>? stillActive = null, bool remember = true)
+    private async Task ChangeOutputsAsync(string?[] desired, Func<bool>? stillActive = null, bool remember = true,
+        string? preferred = null)
     {
         bool changed;
         bool notifyFailed = false;
@@ -228,7 +258,8 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
                 if (_disposed || _state.State != CaptureState.Receiving || _player == null)
                     throw new InvalidOperationException("AirPlay audio has stopped.");
             }
-            changed = await ChangeOutputsLockedAsync(desired).ConfigureAwait(false);
+            changed = await ChangeOutputsLockedAsync(desired, preferred).ConfigureAwait(false);
+            _lifetime.ThrowIfCancellationRequested();
             if (remember)
                 _preferences?.UpdateExternalAudio(PreferenceKey, choice => choice with { Outputs = ((IMultiOutputAudioSession)this).GetOutputs() });
         }
@@ -245,7 +276,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         if (changed) _changed();
     }
 
-    private async Task<bool> ChangeOutputsLockedAsync(string?[] desired)
+    private async Task<bool> ChangeOutputsLockedAsync(string?[] desired, string? preferred = null)
     {
         string? currentPrimary;
         string[] currentExtras;
@@ -254,7 +285,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             currentPrimary = _state.OutputId;
             currentExtras = Volatile.Read(ref _extraIds);
         }
-        var (primary, extras) = PcmOutputMirrors.Select(desired, currentPrimary);
+        var (primary, extras) = PcmOutputMirrors.Select(desired, preferred ?? currentPrimary);
         if (string.Equals(primary, currentPrimary, StringComparison.OrdinalIgnoreCase)
             && extras.Length == currentExtras.Length
             && extras.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(currentExtras))
@@ -299,7 +330,9 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             try { previous.Stop(); }
             catch (Exception ex) when (previous is AndroidPhonePcmPlayer or WasapiPcmPlayer)
             { System.Diagnostics.Trace.WriteLine("AirPlay previous output: " + ex.GetType().Name); }
-            next.Play();
+            if (next is WasapiPcmPlayer wasapi)
+                await wasapi.PlayAndConfirmAsync(_lifetime).ConfigureAwait(false);
+            else next.Play();
         }
         catch
         {
@@ -323,15 +356,21 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
 
     private void SetPlayer(IPcmPlayer next)
     {
-        Volatile.Write(ref _player, next);
-        Volatile.Write(ref _failedPlayer, null);
+        lock (_gate)
+        {
+            Volatile.Write(ref _failedPlayer, null);
+            Volatile.Write(ref _player, next);
+        }
         _mirrors.SetPrimary(next);
         if (next is WasapiPcmPlayer wasapi)
-            wasapi.Failed += _ => QueuePrimaryFallback(next, allowWindowsFallback: false);
+        {
+            wasapi.Failed += _ => QueuePrimaryFallback(next);
+            if (wasapi.Failure != null) QueuePrimaryFallback(next);
+        }
         if (next is AndroidPhonePcmPlayer phone)
         {
-            phone.Failed += _ => QueuePrimaryFallback(phone, allowWindowsFallback: true);
-            if (phone.Failure != null) QueuePrimaryFallback(phone, allowWindowsFallback: true);
+            phone.Failed += _ => QueuePrimaryFallback(phone);
+            if (phone.Failure != null) QueuePrimaryFallback(phone);
         }
     }
 
@@ -351,10 +390,13 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         if (changed) _changed();
     }
 
-    private void QueuePrimaryFallback(IPcmPlayer failedPlayer, bool allowWindowsFallback)
+    private void QueuePrimaryFallback(IPcmPlayer failedPlayer)
     {
-        if (!ReferenceEquals(Volatile.Read(ref _player), failedPlayer) || _lifetime.IsCancellationRequested) return;
-        Volatile.Write(ref _failedPlayer, failedPlayer);
+        lock (_gate)
+        {
+            if (_disposed || !ReferenceEquals(_player, failedPlayer) || _failedPlayer != null || _lifetime.IsCancellationRequested) return;
+            Volatile.Write(ref _failedPlayer, failedPlayer);
+        }
         // Output failure callbacks may run on the renderer's own pump thread. Retire it on a separate worker.
         _ = Task.Run(async () =>
         {
@@ -370,7 +412,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
                     lock (_gate)
                         active = !_disposed && _state.State == CaptureState.Receiving && ReferenceEquals(_player, failedPlayer);
                     if (!active) return;
-                    (changed, failed, cancelled) = await FallbackFromPrimaryLockedAsync(allowWindowsFallback, "AirPlay output fallback").ConfigureAwait(false);
+                    (changed, failed, cancelled) = await FallbackFromPrimaryLockedAsync("External audio output fallback").ConfigureAwait(false);
                 }
                 finally { _routes.Release(); }
             }
@@ -412,7 +454,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
                     if (current is AndroidPhonePcmPlayer active && AndroidDeviceIdentity.Matches(device, active.Device))
                     {
                         Volatile.Write(ref _failedPlayer, active);
-                        var fallback = await FallbackFromPrimaryLockedAsync(allowWindowsFallback: true, "AirPlay phone output fallback").ConfigureAwait(false);
+                        var fallback = await FallbackFromPrimaryLockedAsync("External audio phone output fallback").ConfigureAwait(false);
                         changed |= fallback.Changed;
                         failed = fallback.Failed;
                         cancelled = fallback.Cancelled;
@@ -433,7 +475,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             else if (changed) _changed();
         });
 
-    private async Task<(bool Changed, bool Failed, bool Cancelled)> FallbackFromPrimaryLockedAsync(bool allowWindowsFallback, string tracePrefix)
+    private async Task<(bool Changed, bool Failed, bool Cancelled)> FallbackFromPrimaryLockedAsync(string tracePrefix)
     {
         bool changed = false;
         string[] remaining = _mirrors.IdsSnapshot();
@@ -447,7 +489,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return (changed, false, true); }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine(tracePrefix + ": " + ex.GetType().Name); }
         }
-        if (allowWindowsFallback)
+        if (State.OutputId != null)
         {
             try
             {

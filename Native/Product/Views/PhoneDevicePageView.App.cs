@@ -97,13 +97,19 @@ internal sealed partial class PhoneDevicePageView
 
     private float RenderNearbyPairing(D2dTarget g, UiThemePalette t, float x, float y, float w, NearbyPairing pairing)
     {
+        string guide = L10n.T(pairing.ComparisonCode == null ? "Phone.SrapStartingNearby" :
+            pairing.Confirmation != null ? "Phone.SrapCompareCode" : "Phone.SrapWaitForPhone");
+        return RenderPairingCard(g, t, x, y, w, CandidateLabel(pairing.Service), pairing.ComparisonCode, guide,
+            pairing.Confirmation != null, pairing.MatchAction, pairing.CancelAction, "phone.app.pair");
+    }
+
+    private float RenderPairingCard(D2dTarget g, UiThemePalette t, float x, float y, float w, string title, string? code,
+        string guide, bool needsDecision, string matchAction, string cancelAction, string accessibilityId)
+    {
         const float pad = DeviceCardPadding;
         float inner = MathF.Max(1f, w - 2 * pad);
-        string title = CandidateLabel(pairing.Service);
         float headingHeight = PhoneTextHeight(title, inner, DeviceHeadingSize);
-        bool hasCode = pairing.ComparisonCode != null, needsDecision = pairing.Confirmation != null;
-        string guide = L10n.T(!hasCode ? "Phone.SrapStartingNearby" :
-            needsDecision ? "Phone.SrapCompareCode" : "Phone.SrapWaitForPhone");
+        bool hasCode = code != null;
         float guideHeight = PhoneTextHeight(guide, inner);
         string agree = L10n.T("Phone.SrapCodesMatch"), cancel = L10n.T("Auto.Cancel");
         float agreeW = Math.Min(inner, Math.Max(82f, PhoneTextWidth(agree, 12f, 600) + 24f));
@@ -113,23 +119,23 @@ internal sealed partial class PhoneDevicePageView
         UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
         var heading = new UiRect(x + pad, y + pad, inner, headingHeight);
         g.DrawText(title, heading, t.TextPrimary, DeviceHeadingSize, 600, wrap: true);
-        _hit.DescribeText("phone.app.pair.target", heading, title);
+        _hit.DescribeText(accessibilityId + ".target", heading, title);
         float row = heading.Bottom;
-        if (pairing.ComparisonCode is { } code)
+        if (code != null)
         {
             var number = new UiRect(heading.X, row + 4f, inner, 43f);
             g.DrawText(code, number, t.Accent, 28f, 600, UiTextAlign.Leading, UiVertAlign.Center);
-            _hit.DescribeText("phone.app.pair.comparison", number, code);
+            _hit.DescribeText(accessibilityId + ".comparison", number, code);
             row = number.Bottom;
         }
         var description = new UiRect(heading.X, row + 6f, inner, guideHeight);
         g.DrawText(guide, description, t.TextSecondary, 12f, wrap: true);
-        _hit.DescribeText("phone.app.pair.instruction", description, guide);
+        _hit.DescribeText(accessibilityId + ".instruction", description, guide);
         float actionsY = description.Bottom + 10f;
         if (needsDecision)
-            UiPrimitives.DrawAccentButton(g, t, _hit, pairing.MatchAction, new UiRect(heading.X, actionsY, agreeW, 32f), agree);
+            UiPrimitives.DrawAccentButton(g, t, _hit, matchAction, new UiRect(heading.X, actionsY, agreeW, 32f), agree);
         var dismiss = new UiRect(heading.X + (needsDecision && !stacked ? agreeW + 8f : 0f), actionsY + (stacked ? 40f : 0f), cancelW, 32f);
-        UiPrimitives.DrawSecondaryButton(g, t, _hit, pairing.CancelAction, dismiss, cancel);
+        UiPrimitives.DrawSecondaryButton(g, t, _hit, cancelAction, dismiss, cancel);
         return card.Bottom + DeviceCardGap;
     }
 

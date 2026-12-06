@@ -188,9 +188,10 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             var viewRect = new UiRect(x + pad + 32f, limRect.Bottom + 16f + limitHintH, ButtonW("History.View"), 34f);
             UiPrimitives.DrawSecondaryButton(g, t, hit, "exp.hist.view", viewRect, "", fontSize: 13f);
             g.DrawText(L10n.T("History.View"), viewRect, t.TextPrimary, 13f, 400, UiTextAlign.Center, UiVertAlign.Center);
-            Register("exp.hist.view", viewRect, actions.OpenHistory);
+            Register("exp.hist.view", viewRect, actions.OpenHistory, tip: L10n.T("History.View"));
             var clrRect = new UiRect(viewRect.Right + 8f, viewRect.Y, ButtonW("History.Clear"), 34f);
             UiPrimitives.DrawSecondaryButton(g, t, hit, "exp.hist.clear", clrRect, "", enabled: !_clearingHistory);
+            hit.DescribeControl("exp.hist.clear", clrRect, L10n.T("History.Clear"), UiAccessibleRole.Button, null, !_clearingHistory);
             g.DrawText(L10n.T("History.Clear"), clrRect, _clearingHistory ? t.TextSecondary : t.TextPrimary, 13f, 400, UiTextAlign.Center, UiVertAlign.Center);
             if (!_clearingHistory) Register("exp.hist.clear", clrRect, () =>
             {
@@ -210,7 +211,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
                         if (ok) actions.RefreshHistoryIfOpen();
                     });
                 });
-            });
+            }, tip: L10n.T("History.Clear"));
         }
         y += histH + 14f;
 

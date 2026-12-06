@@ -1,6 +1,8 @@
 using System.Text.Json;
 using SonicRoute.Core;
 using SonicRoute.Core.Models;
+using SonicRoute.Native.Product.Views;
+using SonicRoute.Native.Ui;
 #if SONICROUTE_PHONE
 using SonicRoute.AndroidAudio;
 #endif
@@ -14,13 +16,14 @@ internal static partial class ConfigurationTransfer
     internal const string Extension = "srconfig";
     internal const string Filter = "SonicRoute (*.srconfig)|*.srconfig|JSON (*.json)|*.json";
     private const string Format = "SonicRoute.Configuration";
-    private const int Version = 1;
+    private const int Version = 2;
     private const long MaxBytes = 64L * 1024 * 1024;
+    private const long MaxArchiveBytes = MaxBytes + 2L * (4L * ((ThemeBackgroundResources.MaxFileBytes + 2) / 3));
     private const string PlaybackFile = "playback-outputs.json";
 
     internal sealed record Prepared(byte[] Source, AppConfig Settings, List<AutoRule>? Rules, int ScriptRules,
         Dictionary<string, SavedPlaybackSelection>? Playback, Dictionary<string, byte[]>? Languages,
-        Dictionary<string, byte[]> Icons, bool HasUnsupportedSection)
+        Dictionary<string, byte[]> Icons, Dictionary<Guid, byte[]> Backgrounds, bool HasUnsupportedSection)
     {
 #if SONICROUTE_PHONE
         internal byte[]? AndroidAudio { get; init; }
@@ -42,6 +45,16 @@ internal static partial class ConfigurationTransfer
         settings.AutoStart = settings.AutoStartStore = false;
         settings.AirPlayRequireCode = false;
         var icons = AppIconFiles.ExportAssets(settings);
+        var backgrounds = new Dictionary<Guid, byte[]>();
+        foreach (bool shared in new[] { false, true })
+        {
+            if (BackgroundId(settings, shared) is { } id)
+            {
+                if (backgrounds.ContainsKey(id)) continue;
+                if (ReadBackground(id) is { } image) { backgrounds.Add(id, image); continue; }
+            }
+            SetBackground(settings, shared, null);
+        }
 
         sections.Add("Settings", ConfigService.SerializeTransferConfig(settings));
         sections.Add("Automation", AutoRuleStore.CaptureTransfer());
@@ -67,18 +80,21 @@ internal static partial class ConfigurationTransfer
             writer.WriteStartObject("AppIconAssets");
             foreach (var (key, value) in icons) writer.WriteString(key, value);
             writer.WriteEndObject();
+            writer.WriteStartObject("ThemeBackgroundAssets");
+            foreach (var (key, value) in backgrounds) writer.WriteBase64String(key.ToString("N"), value);
+            writer.WriteEndObject();
             writer.WriteEndObject();
             writer.Flush();
-            if (stream.Length > MaxBytes) throw new InvalidDataException("Configuration backup is too large.");
+            if (stream.Length > MaxArchiveBytes) throw new InvalidDataException("Configuration backup is too large.");
         });
     }
 
-    internal static Prepared Read(string path) => Parse(ReadBytes(path));
+    internal static Prepared Read(string path) => Parse(ReadBytes(path, MaxArchiveBytes));
 
-    private static byte[] ReadBytes(string path)
+    private static byte[] ReadBytes(string path, long limit = MaxBytes)
     {
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-        if (input.Length is <= 0 or > MaxBytes) throw new InvalidDataException("Invalid configuration file size.");
+        if (input.Length <= 0 || input.Length > limit) throw new InvalidDataException("Invalid configuration file size.");
         byte[] bytes = new byte[(int)input.Length];
         input.ReadExactly(bytes);
         if (input.ReadByte() != -1) throw new InvalidDataException("Configuration file changed while reading.");
@@ -95,9 +111,11 @@ internal static partial class ConfigurationTransfer
             if (!names.Add(field.Name)) throw new JsonException("Duplicate configuration section.");
 
         bool portable = root.TryGetProperty("Format", out var format);
+        int number = 0;
         if (portable && (format.ValueKind != JsonValueKind.String || format.GetString() != Format ||
             !root.TryGetProperty("Version", out var version) || version.ValueKind != JsonValueKind.Number ||
-            !version.TryGetInt32(out int number) || number != Version)) throw new ConfigurationFormatException();
+            !version.TryGetInt32(out number) || number is not (1 or Version))) throw new ConfigurationFormatException();
+        if (number < Version && bytes.LongLength > MaxBytes) throw new InvalidDataException("Configuration backup is too large.");
 
         AppConfig settings = ConfigService.ReadTransferConfig(portable ? root.GetProperty("Settings") : root);
         if (!portable && names.Count == (settings.AdditionalFields?.Count ?? 0))
@@ -114,8 +132,9 @@ internal static partial class ConfigurationTransfer
         var icons = AppIconFiles.ReadImportAssets(root, settings).ToDictionary(StringComparer.Ordinal);
         if (portable && settings.AppIcons.Values.Any(name => !icons.ContainsKey(name)))
             throw new JsonException("A required application icon is missing.");
+        var backgrounds = number == Version ? ReadBackgrounds(root, settings) : [];
         int executableRules = rules == null ? 0 : ScriptRuleIds(rules).Count;
-        var result = new Prepared(bytes, settings, rules, executableRules, playback, languages, icons,
+        var result = new Prepared(bytes, settings, rules, executableRules, playback, languages, icons, backgrounds,
             portable && HasUnsupportedSections(root));
 #if SONICROUTE_PHONE
         if (portable && root.TryGetProperty("AndroidAudio", out var androidAudio))
@@ -132,7 +151,7 @@ internal static partial class ConfigurationTransfer
 #if !SONICROUTE_PHONE
         if (root.TryGetProperty("AndroidAudio", out _) || root.TryGetProperty("AndroidPhones", out _)) return true;
 #endif
-#if !SONICROUTE_BETA || !SONICROUTE_PHONE
+#if !SONICROUTE_PHONE
         if (root.TryGetProperty("WindowsLink", out _)) return true;
 #endif
         return false;
@@ -195,6 +214,26 @@ internal static partial class ConfigurationTransfer
             { settings.AppIcons.Remove(app); }
         }
         foreach (var (name, icon) in source.Icons) replacements.Add("Icons/" + name, icon);
+        var restoredImages = new Dictionary<Guid, Guid>();
+        foreach (bool shared in new[] { false, true })
+        {
+            if (BackgroundId(settings, shared) is not { } original)
+            {
+                SetBackground(settings, shared, null);
+                continue;
+            }
+            if (source.Backgrounds.TryGetValue(original, out byte[]? image))
+            {
+                // A local settings backup may still use the original GUID.
+                if (!restoredImages.TryGetValue(original, out var restored))
+                {
+                    restoredImages.Add(original, restored = Guid.NewGuid());
+                    replacements.Add(ThemeBackgroundResources.FolderName + "/" + ThemeBackgroundResources.FileName(restored), image);
+                }
+                SetBackground(settings, shared, restored);
+            }
+            else if (ReadBackground(original) == null) SetBackground(settings, shared, null);
+        }
 
         if (source.Rules is { } rules)
         {
@@ -216,7 +255,8 @@ internal static partial class ConfigurationTransfer
             replacements.Add("android-phone.json", AndroidPhoneStore.ApplyTransfer(source.AndroidPhones, AndroidPhonePath));
 #endif
         using (var json = JsonDocument.Parse(WithoutBom(source.Source)))
-            AddEditionChanges(json.RootElement, replacements);
+            if (json.RootElement.TryGetProperty("Format", out _))
+                AddEditionChanges(json.RootElement, replacements);
         replacements.Add("config.json", ConfigService.SerializeTransferConfig(settings));
         return ConfigurationFiles.Apply(replacements);
     }
@@ -332,10 +372,65 @@ internal static partial class ConfigurationTransfer
 
     private static Dictionary<string, byte[]> ValidateLanguages(JsonElement translations)
     {
+        if (translations.ValueKind != JsonValueKind.Object) throw new JsonException("Invalid language overrides.");
         var result = new Dictionary<string, byte[]>(StringComparer.OrdinalIgnoreCase);
         foreach (var language in translations.EnumerateObject())
             if (!result.TryAdd(language.Name + ".json", ValidateLanguage(language.Name, language.Value)))
                 throw new JsonException("Duplicate language override.");
+        return result;
+    }
+
+    private static Guid? BackgroundId(AppConfig settings, bool shared) =>
+        Guid.TryParseExact(shared ? settings.SharedBackgroundImage : settings.MainBackgroundImage, "N", out var id) ? id : null;
+
+    private static void SetBackground(AppConfig settings, bool shared, Guid? id)
+    {
+        if (shared)
+        {
+            settings.SharedBackgroundImage = id?.ToString("N");
+            if (id == null)
+            {
+                settings.SharedBackgroundPosition = default;
+                settings.SharedBackgroundPanelPositions = default;
+            }
+        }
+        else
+        {
+            settings.MainBackgroundImage = id?.ToString("N");
+            if (id == null) settings.MainBackgroundPosition = default;
+        }
+    }
+
+    private static byte[]? ReadBackground(Guid id)
+    {
+        string path = ThemeBackgroundResources.PathFor(id);
+        ConfigurationFiles.RejectLinks(path);
+        try
+        {
+            byte[] image = ReadBytes(path, ThemeBackgroundResources.MaxFileBytes);
+            return WicBackgroundImage.IsValid(image) ? image : null;
+        }
+        catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or InvalidDataException)
+        { return null; }
+    }
+
+    private static Dictionary<Guid, byte[]> ReadBackgrounds(JsonElement root, AppConfig settings)
+    {
+        if (!root.TryGetProperty("ThemeBackgroundAssets", out var assets) || assets.ValueKind != JsonValueKind.Object)
+            throw new JsonException("Invalid theme background archive.");
+        var expected = new HashSet<Guid>();
+        if (BackgroundId(settings, false) is { } main) expected.Add(main);
+        if (BackgroundId(settings, true) is { } shared) expected.Add(shared);
+        var result = new Dictionary<Guid, byte[]>();
+        foreach (var entry in assets.EnumerateObject())
+        {
+            if (!Guid.TryParseExact(entry.Name, "N", out var id) || !expected.Remove(id) ||
+                entry.Value.ValueKind != JsonValueKind.String || !entry.Value.TryGetBytesFromBase64(out var image) ||
+                image.Length is 0 or > ThemeBackgroundResources.MaxFileBytes || !WicBackgroundImage.IsValid(image))
+                throw new JsonException("Invalid theme background image.");
+            result.Add(id, image);
+        }
+        if (expected.Count != 0) throw new JsonException("A required theme background image is missing.");
         return result;
     }
 

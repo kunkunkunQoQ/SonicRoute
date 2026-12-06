@@ -144,11 +144,7 @@ internal sealed class AirPlayPreview : IDisposable
     internal void ShowMirror() => Volatile.Read(ref _receiver)?.ShowMirror();
     internal void SetMirrorTopmost(bool value) => Volatile.Read(ref _receiver)?.SetMirrorTopmost(value);
     internal void SetMirrorFullscreen(bool value) => Volatile.Read(ref _receiver)?.SetMirrorFullscreen(value);
-    internal void Disconnect(string? expectedSource = null)
-    {
-        if (Source is { } source && (expectedSource == null || expectedSource == source.Id))
-            Volatile.Read(ref _receiver)?.Disconnect(source.Id);
-    }
+    internal void Disconnect(string? expectedSource = null) => Volatile.Read(ref _receiver)?.Disconnect(expectedSource);
 
     private void WatchNetwork(bool enabled)
     {

@@ -9,7 +9,7 @@
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="ViewLifetimeChecks/**/*.cs" />
+    <Compile Remove="ViewLifetimeChecks/**/*.cs;WindowsLinkChecks/**/*.cs" />
     <ProjectReference Include="../../SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj" />
     <PackageReference Include="QRCoder" Version="1.7.0" />
     <EmbeddedResource Include="../../checks/AndroidAudioChecks/fixtures/*.au" LogicalName="FullProbe.%(Filename)%(Extension)" />

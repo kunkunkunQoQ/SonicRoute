@@ -19,6 +19,7 @@ internal sealed partial class PhonePreview : IDisposable
     private readonly Dictionary<string, long> probeTimestamps = new(StringComparer.Ordinal);
     private readonly Dictionary<IVirtualDisplayClient, DisplaySessionWatch> displayWatches = new();
     private readonly Func<AirPlayPreview?>? tryGetAirPlay;
+    private readonly Func<BluetoothReceiver?>? tryGetBluetooth;
     private readonly IMainThread owner;
     private readonly AppConfig config;
     private Task? tracking;
@@ -95,11 +96,12 @@ internal sealed partial class PhonePreview : IDisposable
     internal PhonePreview(string root, NativeApplicationWindow shell, IMainThread owner, AppConfig config,
         Func<int, IPcProcessSilenceLease?>? silenceLocalProcess = null,
         Func<AirPlayPreview?>? tryGetAirPlay = null, AndroidAudioSettingsStore? settings = null,
-        IAdbTransport? adbFixture = null)
+        IAdbTransport? adbFixture = null, Func<BluetoothReceiver?>? tryGetBluetooth = null)
     {
         this.owner = owner;
         this.config = config;
         this.tryGetAirPlay = tryGetAirPlay;
+        this.tryGetBluetooth = tryGetBluetooth;
         token = lifetime.Token;
 
         // ArbitratedAdbTransport is AOT-clean in SonicRoute.AndroidAudio and delegates to external adb.exe on 127.0.0.1:5037
@@ -785,7 +787,9 @@ internal sealed partial class PhonePreview : IDisposable
                 Sources.RemovePhoneAsync(alias),
                 Displays.CloseDeviceAsync(alias),
                 Pc.StopPhoneAsync(alias),
-                tryGetAirPlay?.Invoke()?.Source?.PhoneRemovedAsync(alias) ?? Task.CompletedTask
+                tryGetAirPlay?.Invoke()?.Source?.PhoneRemovedAsync(alias) ?? Task.CompletedTask,
+                tryGetBluetooth?.Invoke()?.PhoneRemovedAsync(alias) ?? Task.CompletedTask,
+                PcRoutingApi.Phones?.Windows?.PhoneRemovedAsync(alias) ?? Task.CompletedTask
             ).ConfigureAwait(false);
         }
         if (removed)
@@ -1323,7 +1327,7 @@ internal sealed partial class ApplicationHost
             var created = new PhonePreview(_environment.DataDirectory, _window, this, _config,
                 _audio.ExternalAudio != null ? _audio.ExternalAudio.AcquireLocalSilenceLease : null,
                 () => HasAirPlay ? AirPlay : null, ExternalAudioSettings,
-                _environment.IsolatedAdbFixturePort() is { } port ? new AdbSocketClient(port) : null);
+                _environment.IsolatedAdbFixturePort() is { } port ? new AdbSocketClient(port) : null, () => Bluetooth);
             created.Changed += OnExternalSourcesChanged;
             created.AudioSourcesChanged += AutoRuleService.ExternalSessionsChanged;
             phone = created;
@@ -1353,6 +1357,12 @@ internal sealed partial class ApplicationHost
         NotifyAudioVisualChanged();
     }
 
+    private void NotifyExternalAudioChanged()
+    {
+        NotifyAudioVisualChanged();
+        AutoRuleService.ExternalSessionsChanged();
+    }
+
     private IDisposable? externalOutputTopology;
     private void EnsureExternalOutputTopology()
     {
@@ -1371,7 +1381,7 @@ internal sealed partial class ApplicationHost
     {
         var settings = ExternalAudioSettings;
         bool hasSavedRoutes = settings.GetSavedSources().Length != 0 || settings.ExternalAudio.Any(p =>
-            p.App != null && p.Resume || p.App == null && settings.AirPlayEnabled && p.Outputs.Any(AndroidOutputIdentity.IsPhoneOutput));
+            p.App != null && p.Resume || p.IsAirPlay && settings.AirPlayEnabled && p.Outputs.Any(AndroidOutputIdentity.IsPhoneOutput));
 
         string clipboardPath = Path.Combine(_environment.DataDirectory, "phone-clipboard.json");
         var preferences = File.Exists(clipboardPath) ? ClipboardPreferences.TryLoad(clipboardPath) : null;
