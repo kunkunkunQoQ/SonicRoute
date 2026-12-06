@@ -13,6 +13,77 @@ internal sealed partial class ApplicationHost
 {
     private MainWindowShell? mainView;
     private QuickPanelWindow? panelView;
+    private ThemeBackgroundResources? _backgroundResources;
+    private Endpoint[]? _previewOutputDevices;
+    private int _outputTopologyRevision;
+    private int _previewOutputRevision = -1;
+    private bool _previewOutputsReading;
+    internal ThemeBackgroundResources Backgrounds => _backgroundResources ??= new(_config);
+
+    internal void RefreshBackgrounds()
+    {
+        panelView?.ApplyBackgroundSettings();
+        ReleaseSharedBackgroundIfUnused();
+        if (mainView is { IsVisible: true }) mainView.Invalidate();
+    }
+
+    internal void ReleaseMainBackground() => _backgroundResources?.ReleaseMain();
+
+    internal void RefreshBackgroundPosition(bool shared)
+    {
+        if (shared) panelView?.InvalidateBackgroundPanels();
+        if (mainView is { IsVisible: true }) mainView.Invalidate();
+    }
+
+    internal void ReleaseSharedBackgroundIfUnused()
+    {
+        if (_backgroundResources is { SharedPreviewVisible: false } backgrounds &&
+            (panelView == null || !panelView.UsesSharedBackground))
+            backgrounds.ReleaseShared();
+    }
+
+    internal SharedPanelBackgroundLayout? GetSharedBackgroundPreviewLayout()
+    {
+        int count = 0;
+        if (_config.QuickPanelShowAllOutputVolumes)
+        {
+            ReadPreviewOutputs();
+            if (_previewOutputDevices == null) return null;
+            foreach (var endpoint in _previewOutputDevices)
+                if (OutputVolumesPopupWindow.IncludesEndpoint(endpoint, _config)) count++;
+        }
+        return QuickPanelWindow.PreviewBackgroundLayout(_config, OutputVolumesPopupWindow.MeasureContentHeight(count));
+    }
+
+    private void ReadPreviewOutputs()
+    {
+        int revision = Volatile.Read(ref _outputTopologyRevision);
+        if (_previewOutputsReading || _previewOutputRevision == revision) return;
+        _previewOutputsReading = true;
+        _previewOutputRevision = revision;
+        _ = Task.Run(() =>
+        {
+            Endpoint[]? outputs = null;
+            try { outputs = ProductAudio.Devices(Flow.Render); }
+            catch (Exception error) { ExceptionDiagnostics.Record("Theme.PreviewOutputs", error); }
+            TryPost(() =>
+            {
+                _previewOutputsReading = false;
+                if (revision == Volatile.Read(ref _outputTopologyRevision))
+                    _previewOutputDevices = outputs ?? _previewOutputDevices ?? [];
+                InvalidateSharedBackgroundPreview();
+            });
+        });
+    }
+
+    internal bool SharedBackgroundPreviewVisible => _backgroundResources?.SharedPreviewVisible == true;
+
+    internal void InvalidateSharedBackgroundPreview()
+    {
+        if (SharedBackgroundPreviewVisible && mainView is { IsVisible: true })
+            mainView.Invalidate();
+    }
+
     private OsdWindow? osdView;
     private IDisposable? osdDeadline, osdIdleRelease, switchDeadline;
     private long switchingSince;
@@ -135,6 +206,7 @@ internal sealed partial class ApplicationHost
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
         ConfigService.SaveCompleted += OnQueuedConfigSaved;
+        if (ThemeBackgroundResources.HasStoredImages) Backgrounds.Clean();
     }
 
     private void StopViews()
@@ -149,6 +221,7 @@ internal sealed partial class ApplicationHost
         mainView?.Dispose();
         panelView?.Dispose();
         osdView?.Dispose();
+        _backgroundResources?.Dispose();
     }
 
     private void OnQueuedConfigSaved(bool saved)

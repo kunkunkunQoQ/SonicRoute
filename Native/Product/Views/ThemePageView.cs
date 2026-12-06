@@ -6,7 +6,7 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
-internal sealed class ThemePageView : IViewPage
+internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 {
     private readonly IViewHostActions _actions;
     private readonly UiScrollState _scroll = new();
@@ -36,15 +36,24 @@ internal sealed class ThemePageView : IViewPage
     public void OnDeactivated()
     {
         FinishSliderDrag(preview: false);
-        if (_pickerWindow is { IsVisible: true }) _pickerWindow.CloseWindow();
-        _pickerWindow = null;
+        ClearBackgroundPress();
+        FinishAnimationPatches();
+        _previewTabsHit = null;
+        CloseEditorWindows();
+        if (_previewShared) UpdateSharedPreviewVisibility(false);
     }
 
     public void OnCaptureLost()
     {
         FinishSliderDrag(preview: false);
+        ClearBackgroundPress();
         _scroll.EndDrag();
         _actions.Invalidate();
+    }
+
+    public void OnFocusLost()
+    {
+        if (ClearBackgroundPress()) _actions.Invalidate();
     }
 
     public void RefreshData() => _actions.Invalidate();
@@ -52,13 +61,16 @@ internal sealed class ThemePageView : IViewPage
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
         _clicks.Clear();
+        _previewTabsBounds = default;
         _viewportRect = contentRect;
         var cfg = _actions.Config;
 
         string pageHint = L10n.T("Th.PageHint");
         float hintH = D2dSharedContext.Instance.MeasureText(pageHint, UiMetrics.FontFamily, 11.5f, 400, contentRect.Width, 60f, wrap: true).Height;
 
-        float card1H = 198f;
+        float accentWidth = contentRect.Width - UiMetrics.ScrollBarWidth - 4f - 2f * AccentCardInset;
+        var accent = MeasureAccentCard(accentWidth);
+        float card1H = accent.Height + 2f * AccentCardVerticalInset;
         float card2H = 148f;
         float headerWidth = contentRect.Width - UiMetrics.ScrollBarWidth - 44f;
         var osdHeader = MeasureActionHeader(headerWidth, "Theme.OsdAppearanceSettings", "Th.OsdHint",
@@ -85,8 +97,13 @@ internal sealed class ThemePageView : IViewPage
         y += hintH + 20f;
 
         var card1 = new UiRect(contentRect.X, y, w, card1H);
-        UiPrimitives.DrawCard(g, t, card1, UiMetrics.CardCornerRadius);
-        RenderAccentCard(g, t, hit, card1.Deflate(18f));
+        bool accentVisible = card1.Bottom > contentRect.Y && card1.Y < contentRect.Bottom;
+        if (_previewShared) UpdateSharedPreviewVisibility(accentVisible);
+        if (accentVisible)
+        {
+            UiPrimitives.DrawCard(g, t, card1, UiMetrics.CardCornerRadius);
+            RenderAccentCard(g, t, hit, card1.Deflate(AccentCardInset, AccentCardVerticalInset), accent);
+        }
         y += card1H + 14f;
 
         var card2 = new UiRect(contentRect.X, y, w, card2H);
@@ -108,59 +125,112 @@ internal sealed class ThemePageView : IViewPage
         _scroll.Draw(g, t, hit, "th.scroll", contentRect);
     }
 
-    private void RenderAccentCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect box)
+    private const float AccentCardInset = 30f;
+    private const float AccentCardVerticalInset = 22f;
+    private const float AccentControlGap = 10f;
+    private const float AccentPreviewGap = 18f;
+    private const float AccentPreviewHeight = 184f;
+    private const float AccentControlsTop = 58f;
+    private const float AccentButtonHeight = 38f;
+    private const float AccentButtonFont = 13.5f;
+    private const float AccentRowGap = 12f;
+    private readonly record struct AccentSizing(string PickLabel, string MainLabel, string QuickLabel,
+        PreviewTabsSizing PreviewTabs, float HexColumnWidth, float PickerColumnWidth, float PreviewWidth,
+        bool PreviewBelow, float Height);
+
+    private static AccentSizing MeasureAccentCard(float width)
     {
-        var boxIn = box.Deflate(14f, 12f);
+        string pick = L10n.T("Th.ChooseColor");
+        string main = L10n.T(MainBackgroundLabel);
+        string quick = L10n.T(QuickBackgroundLabel);
+        float hexMinWidth = MathF.Ceiling(D2dSharedContext.Instance.MeasureText("#FFFFFF", UiMetrics.MonoFontFamily,
+            AccentButtonFont, 400, width, AccentButtonHeight, false).Width) + 52f;
+        float hexColumnWidth = MathF.Max(MeasureButton(main), hexMinWidth);
+        float pickerColumnWidth = MathF.Max(MeasureButton(pick), MeasureButton(quick));
+        float controlsWidth = hexColumnWidth + AccentControlGap + pickerColumnWidth;
+        var tabs = MeasurePreviewTabs(width);
+        float minPreviewWidth = MathF.Max(200f, tabs.RequiredWidth);
+        float roomForPreview = width - AccentPreviewGap - controlsWidth;
+        bool previewBelow = roomForPreview < minPreviewWidth;
+        float previewWidth = previewBelow ? width
+            : Math.Clamp(width * .40f, minPreviewWidth, roomForPreview);
+        float controlsHeight = AccentControlsTop + 2f * AccentButtonHeight + AccentRowGap;
+        float height = previewBelow ? controlsHeight + AccentPreviewGap + AccentPreviewHeight
+            : MathF.Max(controlsHeight, AccentPreviewHeight);
+        return new(pick, main, quick, tabs, hexColumnWidth, pickerColumnWidth, previewWidth, previewBelow, height);
 
-        string pickLabel = L10n.T("Th.ChooseColor");
-        float pickW = MeasureActionButton(pickLabel, boxIn.Width);
-        float previewW = Math.Clamp((boxIn.Width - 14f) / 2.4f, 130f,
-            MathF.Max(130f, boxIn.Width - 14f - 162f - pickW));
-        float leftW = boxIn.Width - previewW - 14f;
+        float MeasureButton(string label)
+        {
+            float textWidth = D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily,
+                AccentButtonFont, 400, width, AccentButtonHeight, false).Width;
+            return MathF.Max(104f, MathF.Ceiling(textWidth) + 42f);
+        }
+    }
 
-        g.DrawText(L10n.T("Th.CustomTitle"), new UiRect(boxIn.X, boxIn.Y, leftW, 20f), t.TextPrimary, 13.5f, 600);
-        g.DrawText(L10n.T("Th.CustomHint"), new UiRect(boxIn.X, boxIn.Y + 22f, leftW, 18f), t.TextSecondary, 11.5f, 400);
+    private void RenderAccentCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AccentSizing sizing)
+    {
+        float leftWidth = sizing.PreviewBelow ? inner.Width : inner.Width - sizing.PreviewWidth - AccentPreviewGap;
+        g.DrawText(L10n.T("Th.CustomTitle"), new UiRect(inner.X, inner.Y, leftWidth, 24f), t.TextPrimary, 16f, 600);
+        g.DrawText(L10n.T("Th.CustomHint"), new UiRect(inner.X, inner.Y + 27f, leftWidth, 20f), t.TextSecondary, 12.5f, 400);
 
-        float rowY = boxIn.Y + 46f;
-        var swatch = new UiRect(boxIn.X, rowY, 54f, 54f);
-        g.FillRoundedRect(swatch, 8f, t.Accent);
+        float columnSpace = MathF.Max(0f, leftWidth - AccentControlGap);
+        float columnScale = MathF.Min(1f, columnSpace / (sizing.HexColumnWidth + sizing.PickerColumnWidth));
+        float rowY = inner.Y + AccentControlsTop;
 
-
-        _hexBoxRect = new UiRect(swatch.Right + 10f, rowY + 10f, 90f, 34f);
-        UiPrimitives.DrawTextBox(g, t, hit, "th.hex", _hexBoxRect, t.Accent.ToHexRgb(), "#2F80ED", _actions.ActiveInlineEditTag == "th.hex", mono: true, fontSize: 12f);
+        _hexBoxRect = new UiRect(inner.X, rowY, sizing.HexColumnWidth * columnScale, AccentButtonHeight);
+        UiPrimitives.DrawTextBox(g, t, hit, "th.hex", _hexBoxRect, t.Accent.ToHexRgb(), "#2F80ED",
+            _actions.ActiveInlineEditTag == "th.hex", mono: true, fontSize: AccentButtonFont, swatch: t.Accent);
         _clicks["th.hex"] = () =>
         {
             _actions.StartInlineEdit("th.hex", _hexBoxRect, t.Accent.ToHexRgb(), null, (val, _) => CommitHex(val), mono: true);
         };
 
-        float pickX = _hexBoxRect.Right + 8f;
-        float pickY = rowY + 10f;
-        if (pickX + pickW > boxIn.X + leftW)
-        {
-            pickX = boxIn.X;
-            pickY = swatch.Bottom + 4f;
-        }
-        var pickBtn = new UiRect(pickX, pickY, MathF.Min(pickW, boxIn.X + leftW - pickX), 34f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.chooseColor", pickBtn, pickLabel, fontSize: 12f, icon: UiIcon.Theme);
+        var pickBtn = new UiRect(_hexBoxRect.Right + AccentControlGap, rowY,
+            sizing.PickerColumnWidth * columnScale, AccentButtonHeight);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.chooseColor", pickBtn, sizing.PickLabel, fontSize: AccentButtonFont, icon: UiIcon.Theme);
         _clicks["th.chooseColor"] = OpenColorPicker;
 
-        var prevRect = new UiRect(boxIn.Right - previewW, boxIn.Y, previewW, MathF.Min(123f, boxIn.Height));
-        RenderThemePreview(g, t, prevRect);
+        float pictureY = rowY + AccentButtonHeight + AccentRowGap;
+        var mainBtn = _hexBoxRect with { Y = pictureY };
+        var quickBtn = pickBtn with { Y = pictureY };
+        RenderBackgroundButton(g, t, hit, mainBtn, sizing.MainLabel, shared: false);
+        RenderBackgroundButton(g, t, hit, quickBtn, sizing.QuickLabel, shared: true);
+
+        var prevRect = sizing.PreviewBelow
+            ? new UiRect(inner.X, inner.Bottom - AccentPreviewHeight, inner.Width, AccentPreviewHeight)
+            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, AccentPreviewHeight);
+        RenderThemePreview(g, t, hit, prevRect, sizing.PreviewTabs);
     }
 
-    private static void RenderThemePreview(D2dTarget g, UiThemePalette t, UiRect rect)
+    private void RenderThemePreview(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect rect, PreviewTabsSizing tabs)
     {
         g.FillRoundedRect(rect, 11f, t.SurfaceAlt);
-        var inner = rect.Deflate(10f);
+        var inner = rect.Deflate(PreviewInset);
+        RenderBackgroundPreviewTabs(g, t, hit, inner, tabs);
 
-        g.DrawText(L10n.T("Th.Preview"), new UiRect(inner.X, inner.Y, inner.Width - 36f, 14f), t.TextPrimary, 10f, 600);
-        for (int i = 0; i < 3; i++)
-            g.FillEllipse(inner.Right - 24f + i * 9f, inner.Y + 7f, 3f, 3f, t.Border);
+        var canvas = inner.Deflate(0f, PreviewSwitchHeight + 8f, 0f, 0f);
+        var layout = GetPreviewLayout(_previewShared);
+        var image = layout.HasValue && HasBackgroundImage(_previewShared) ? _actions.Host.Backgrounds.Get(_previewShared,
+            canvas.Width * _actions.OwnerWindow.DpiScale, canvas.Height * _actions.OwnerWindow.DpiScale) : null;
+        UiPrimitives.DrawGhostIconButton(g, t, hit, EditBackground, new UiRect(inner.Right - 26f, inner.Y, 26f, 26f),
+            UiIcon.Edit, enabled: image != null, tooltip: L10n.T("Th.BgEditCrop"));
+        if (image != null) _clicks[EditBackground] = OpenBackgroundCrop;
+        if (layout is { } ready)
+            BackgroundCropCanvas.Draw(g, t, hit, canvas, ready, _previewShared, image, BackgroundCrops.From(_actions.Config));
+        else
+        {
+            g.FillRoundedRect(canvas, 8f, t.WindowBg);
+            g.DrawRoundedRect(canvas, 8f, t.Border);
+            g.DrawText(L10n.T("Tray.Loading"), canvas, t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+        }
+    }
 
-        var body = new UiRect(inner.X, inner.Y + 20f, inner.Width, MathF.Max(48f, inner.Height - 20f));
-        g.FillRoundedRect(body, 6f, t.SurfaceBg);
-        var bIn = body.Deflate(7f);
+    internal static void DrawMainPreviewControls(D2dTarget g, UiThemePalette t, UiRect frame)
+    {
+        if (frame.Width < 50f || frame.Height < 42f) return;
+        var bIn = frame.Deflate(5f);
 
+        g.PushClip(bIn);
         float navW = MathF.Min(54f, bIn.Width * 0.36f);
         g.FillRoundedRect(new UiRect(bIn.X + 4f, bIn.Y + 6f, navW - 12f, 5f), 2.5f, t.SliderBg);
         var activePill = new UiRect(bIn.X, bIn.Y + 18f, navW - 4f, 16f);
@@ -179,6 +249,7 @@ internal sealed class ThemePageView : IViewPage
         g.FillRoundedRect(new UiRect(mcIn.X, mcIn.Y, 22f, 22f), 4f, t.NavSelected);
         g.FillRoundedRect(new UiRect(mcIn.X + 28f, mcIn.Y + 4f, MathF.Max(10f, mcIn.Width - 30f), 5f), 2.5f, t.SliderBg);
         g.FillRoundedRect(new UiRect(mcIn.X + 28f, mcIn.Y + 13f, MathF.Min(35f, MathF.Max(8f, mcIn.Width - 30f)), 4f), 2f, t.Border);
+        g.PopClip();
     }
 
     private void RenderOpacityCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AppConfig cfg)
@@ -404,6 +475,12 @@ internal sealed class ThemePageView : IViewPage
 
     public bool OnPointerMove(float x, float y, bool leftDown)
     {
+        if (_backgroundPressId != null && !_backgroundKeyboardPress)
+        {
+            var bounds = _backgroundPressId == SharedImageButton ? _sharedImageButtonBounds : _mainImageButtonBounds;
+            if (!leftDown) return ClearBackgroundPress();
+            return (!bounds.Contains(x, y) || !_viewportRect.Contains(x, y)) && CancelBackgroundHold();
+        }
         if (leftDown && _draggingSlider != null)
         {
             ApplySliderDrag(_draggingSlider, x);
@@ -415,6 +492,8 @@ internal sealed class ThemePageView : IViewPage
     public bool OnPointerDown(UiPointerEventArgs e, string? targetId)
     {
         if (e.Button != UiMouseButton.Left) return false;
+        ClearBackgroundPress();
+        if (BeginBackgroundHold(targetId, keyboard: false)) return true;
         if (targetId == "th.scroll" && _scroll.BeginDrag(e.Y)) return true;
 
         _draggingSlider = targetId switch
@@ -436,6 +515,7 @@ internal sealed class ThemePageView : IViewPage
     public bool OnPointerUp(UiPointerEventArgs e, string? clickId)
     {
         if (e.Button != UiMouseButton.Left) return false;
+        if (FinishBackgroundPress(clickId, keyboard: false)) return true;
         if (_draggingSlider != null)
         {
             FinishSliderDrag(preview: true);
@@ -455,6 +535,7 @@ internal sealed class ThemePageView : IViewPage
     {
         if (_viewportRect.Contains(x, y))
         {
+            CancelBackgroundHold();
             _scroll.OnWheel(delta);
             _actions.CloseInlineEdit(commit: true);
             return true;
@@ -462,10 +543,19 @@ internal sealed class ThemePageView : IViewPage
         return false;
     }
 
-    public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt) => false;
+    public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
+    {
+        if (vk == 27) return CancelBackgroundHold(); // Escape
+        if (_backgroundKeyboardPress && (vk != 32 || ctrl || alt) && CancelBackgroundHold())
+            _actions.Invalidate();
+        return false;
+    }
+
+    public bool OnFocusedKeyUp(string? id, int vk) => vk == 32 && FinishBackgroundPress(id, keyboard: true);
 
     public bool OnFocusedKey(string id, int vk)
     {
+        if (vk == 32 && BeginBackgroundHold(id, keyboard: true)) return true; // Space
         var cfg = _actions.Config;
         (double current, double min, double max, double small, double large) = id switch
         {
@@ -656,9 +746,5 @@ internal sealed class ThemePageView : IViewPage
         if (_actions.CommitSettings()) _actions.NotifyThemeChanged();
     }
 
-    public void Dispose()
-    {
-        if (_pickerWindow is { IsVisible: true }) _pickerWindow.CloseWindow();
-        _pickerWindow = null;
-    }
+    public void Dispose() => CloseEditorWindows();
 }

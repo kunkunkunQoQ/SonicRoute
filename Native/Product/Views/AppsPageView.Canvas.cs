@@ -105,9 +105,7 @@ internal sealed partial class AppsPageView
     private float CanvasOriginY => CanvasOrigin(_canvasRect.Y + _panY);
     private float ScreenToWorldX(float sx) => (sx - CanvasOriginX) / _zoom;
     private float ScreenToWorldY(float sy) => (sy - CanvasOriginY) / _zoom;
-    private float WorldToScreenX(float wx) => CanvasOriginX + wx * _zoom;
-    private float WorldToScreenY(float wy) => CanvasOriginY + wy * _zoom;
-    private UiRect WorldToScreen(UiRect r) => new(WorldToScreenX(r.X), WorldToScreenY(r.Y), r.Width * _zoom, r.Height * _zoom);
+    private UiRect WorldToScreen(UiRect r) => CanvasViewport.WorldToScreen(r, CanvasOriginX, CanvasOriginY, _zoom);
 
     private Dictionary<string, RememberedNodePosition> GetRememberedMap(string appKey)
     {
@@ -754,7 +752,7 @@ internal sealed partial class AppsPageView
         hit.Add("canvas.bg", innerClip, _interaction == InteractionMode.PanningCanvas ? UiCursorKind.Hand : UiCursorKind.Arrow);
 
         // Low-contrast subtle dot grid in screen space
-        DrawDotGrid(g, t, innerClip);
+        CanvasViewport.DrawDotGrid(g, t, innerClip, _zoom, _panX, _panY);
 
         // Compute App Node layout & ports BEFORE drawing wires so endpoints are 100% exact on frame 0
         var forwardIds = GetForwardTargetIds(app);
@@ -826,24 +824,6 @@ internal sealed partial class AppsPageView
 
         hit.PopClip();
         g.PopClip();
-    }
-
-    private void DrawDotGrid(D2dTarget g, UiThemePalette t, UiRect clip)
-    {
-        float worldStep = _zoom < 0.72f ? 48f : 24f;
-        float stepPx = worldStep * _zoom;
-        if (stepPx < 10f) return;
-
-        UiColor dotColor = t.Border.WithAlphaFraction(t.IsDark ? 0.55f : 0.75f);
-        float startX = clip.X + ((_panX % stepPx) + stepPx) % stepPx;
-        float startY = clip.Y + ((_panY % stepPx) + stepPx) % stepPx;
-        float dotSize = _zoom >= 0.85f ? 1.5f : 1.25f;
-
-        for (float y = startY; y < clip.Bottom; y += stepPx)
-        {
-            for (float x = startX; x < clip.Right; x += stepPx)
-                g.FillRect(new UiRect(x, y, dotSize, dotSize), dotColor);
-        }
     }
 
     private float GetOuterPortHitReach() =>
@@ -1926,17 +1906,12 @@ internal sealed partial class AppsPageView
             }
             case InteractionMode.DraggingNode:
             {
-                float dxScreen = x - _dragStartScreenX;
-                float dyScreen = y - _dragStartScreenY;
-                if (!_dragMoved && (MathF.Abs(dxScreen) >= 3f || MathF.Abs(dyScreen) >= 3f))
+                bool wasMoving = _dragMoved;
+                if (CanvasViewport.TryDrag(x, y, new(_dragStartScreenX, _dragStartScreenY), ref _dragMoved, out var delta))
                 {
-                    _dragMoved = true;
-                    _actions.CloseInlineEdit(commit: true);
-                }
-                if (_dragMoved)
-                {
-                    float wx = _dragOrigX + dxScreen / _zoom;
-                    float wy = _dragOrigY + dyScreen / _zoom;
+                    if (!wasMoving) _actions.CloseInlineEdit(commit: true);
+                    float wx = _dragOrigX + delta.X / _zoom;
+                    float wy = _dragOrigY + delta.Y / _zoom;
                     if (_dragNodeKey == null)
                     {
                         _appNodeX = wx;

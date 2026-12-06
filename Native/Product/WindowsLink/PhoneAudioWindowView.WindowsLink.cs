@@ -22,13 +22,13 @@ internal sealed partial class PhoneAudioWindowView
     {
         if (_windowsWired || _host.Windows is not { } link) return;
         _windowsWired = true;
-        link.DevicesChanged += OnWindowsCompanionChanged;
+        link.DevicesChanged += OnCompanionDevicesChanged;
         RefreshWindowsSubscription();
     }
 
     private void DetachWindows()
     {
-        if (_windowsWired && _host.Windows is { } link) link.DevicesChanged -= OnWindowsCompanionChanged;
+        if (_windowsWired && _host.Windows is { } link) link.DevicesChanged -= OnCompanionDevicesChanged;
         _windowsWired = false;
         RefreshWindowsSubscription();
     }
@@ -39,25 +39,25 @@ internal sealed partial class PhoneAudioWindowView
         if (ReferenceEquals(peer, _windowsPeer)) return;
         if (_windowsPeer != null)
         {
-            _windowsPeer.CatalogChanged -= OnWindowsCompanionChanged;
+            _windowsPeer.CatalogChanged -= OnCompanionDevicesChanged;
             _windowsPeer.SelectCatalog(false);
         }
         CancelAppDrag();
         _windowsPeer = peer;
         if (peer != null)
         {
-            peer.CatalogChanged += OnWindowsCompanionChanged;
+            peer.CatalogChanged += OnCompanionDevicesChanged;
             peer.SelectCatalog(true);
         }
     }
 
-    private void OnWindowsCompanionChanged()
+    private void OnCompanionDevicesChanged()
     {
         if (Interlocked.Exchange(ref _windowsRefreshPending, 1) != 0) return;
         if (!_host.TryPost(() =>
         {
             Volatile.Write(ref _windowsRefreshPending, 0);
-            if (IsVisible && !IsDisposed && _windowsSelected != null)
+            if (IsVisible && !IsDisposed && (_windowsSelected != null || _linkSelected))
             {
                 RefreshWindowsSubscription();
                 Invalidate();

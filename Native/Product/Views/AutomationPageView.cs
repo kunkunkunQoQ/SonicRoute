@@ -632,7 +632,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         rx = delRect.X - 2f;
         var copyRect = new UiRect(rx - 28f, ty + 2f, 28f, 30f);
         UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.cp.{index}", copyRect, UiIcon.Copy, 14f, tooltip: L10n.T("Auto.Copy"));
-        RegisterBtn($"step.cp.{index}", copyRect, _editorViewport, hit, () => { _editingSteps.Insert(index + 1, step.Clone()); actions.Invalidate(); });
+        RegisterBtn($"step.cp.{index}", copyRect, _editorViewport, hit,
+            () => { _editingSteps.Insert(index + 1, step.Clone()); actions.Invalidate(); }, tooltip: L10n.T("Auto.Copy"));
 
         // Inner params box
         var paramBox = new UiRect(x + pad, ty + 42f, innerW, paramsH);
@@ -788,7 +789,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                     actions.StartInlineEdit(pTag, pathRect, item.Path, null, (s, _) => { item.Path = s.Trim(); actions.Invalidate(); }, acceptFileDrop: true), UiCursorKind.IBeam);
 
                 var brRect = new UiRect(pathRect.Right + 4f, y, 28f, 30f);
-                UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.libr.{li}", brRect, UiIcon.File, 13f);
+                string browseTip = L10n.T("Auto.AddFileTitle");
+                UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.libr.{li}", brRect, UiIcon.File, 13f, tooltip: browseTip);
                 RegisterBtn($"step.{index}.libr.{li}", brRect, _editorViewport, hit, () =>
                 {
                     if (NativeDialogs.Open(actions.OwnerWindow.Handle, L10n.T("Auto.FileFilterAll") + " (*.*)|*.*|" + L10n.T("Auto.FileFilterExe") + " (*.exe)|*.exe") is { } f)
@@ -796,7 +798,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                         item.Path = f;
                         actions.Invalidate();
                     }
-                });
+                }, tooltip: browseTip);
 
                 string openId = $"step.{index}.openwith.{li}";
                 var openRect = new UiRect(brRect.Right + 4f, y, choiceW, 30f);
@@ -808,8 +810,10 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 RegisterBtn(openId, openRect, _editorViewport, hit, () => OpenWithMenu(item, openRect),
                     tooltip: string.IsNullOrEmpty(item.OpenWith) ? L10n.T("Auto.OpenWith") : item.OpenWith);
                 var rmRect = new UiRect(openRect.Right + 2f, y, 28f, 30f);
-                UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.lirm.{li}", rmRect, UiIcon.Close, 13f, iconColor: t.Fail);
-                RegisterBtn($"step.{index}.lirm.{li}", rmRect, _editorViewport, hit, () => { step.LaunchItems.RemoveAt(itemIdx); actions.Invalidate(); });
+                string deleteTip = L10n.T("Auto.Delete");
+                UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.lirm.{li}", rmRect, UiIcon.Close, 13f, iconColor: t.Fail, tooltip: deleteTip);
+                RegisterBtn($"step.{index}.lirm.{li}", rmRect, _editorViewport, hit,
+                    () => { step.LaunchItems.RemoveAt(itemIdx); actions.Invalidate(); }, tooltip: deleteTip);
                 y += 36f;
             }
 
@@ -840,8 +844,10 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                     actions.StartInlineEdit(psTag, pRect, step.ProgramPaths[pathIdx], null, (s, _) => { step.ProgramPaths[pathIdx] = s; actions.Invalidate(); }, mono: true, acceptFileDrop: true), UiCursorKind.IBeam);
 
                 var rmRect = new UiRect(pRect.Right + 4f, y, 28f, 30f);
-                UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.psrm.{pi}", rmRect, UiIcon.Close, 13f, iconColor: t.Fail);
-                RegisterBtn($"step.{index}.psrm.{pi}", rmRect, _editorViewport, hit, () => { step.ProgramPaths.RemoveAt(pathIdx); actions.Invalidate(); });
+                string deleteTip = L10n.T("Auto.Delete");
+                UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.psrm.{pi}", rmRect, UiIcon.Close, 13f, iconColor: t.Fail, tooltip: deleteTip);
+                RegisterBtn($"step.{index}.psrm.{pi}", rmRect, _editorViewport, hit,
+                    () => { step.ProgramPaths.RemoveAt(pathIdx); actions.Invalidate(); }, tooltip: deleteTip);
                 y += 36f;
             }
             var addPathRect = new UiRect(ix, y, 130f, 28f);
@@ -1469,8 +1475,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     private void DrawAppPicker(D2dTarget g, UiThemePalette theme, UiHitMap hit, string id, UiRect rect, string process, float fontSize = 12.5f)
     {
         var app = Array.Find(_apps, a => string.Equals(a.ProcessName, process, StringComparison.OrdinalIgnoreCase));
-        string label = actions.Config.AppNames.TryGetValue(process, out string? alias) && !string.IsNullOrWhiteSpace(alias)
-            ? alias : app?.Label ?? process;
+        string label = app != null ? AppDisplayName.Get(app, actions.Config) : AppDisplayName.Get(process, process, actions.Config);
         ComboAppIcon? icon = app != null ? ComboAppIcon.ForApp(app, actions.Config) :
             string.IsNullOrWhiteSpace(process) ? null : new ComboAppIcon(UiIcon.Application);
         UiPrimitives.DrawComboBox(g, theme, hit, id, rect, label, fontSize: fontSize,
@@ -1507,8 +1512,9 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         {
             string proc = app.ProcessName ?? "";
             if (string.IsNullOrWhiteSpace(proc) || !seen.Add(proc)) continue;
-            string alias = actions.Config.AppNames.TryGetValue(proc, out var a) && !string.IsNullOrWhiteSpace(a) ? a : app.Label;
-            choices.Add(new(proc, $"{alias} ({proc})", AppIcon: ComboAppIcon.ForApp(app, actions.Config)));
+            string label = AppDisplayName.Get(app, actions.Config);
+            if (!app.IsExternal && !string.Equals(label, proc, StringComparison.OrdinalIgnoreCase)) label += $" ({proc})";
+            choices.Add(new(proc, label, AppIcon: ComboAppIcon.ForApp(app, actions.Config)));
         }
         actions.ShowCombo(anchor, choices, current, p => { if (!string.IsNullOrEmpty(p.Key)) onPick(p.Key); });
     }

@@ -361,6 +361,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _modeSlide.Set(SelectedMode);
         _pageAnimationAt = 0;
         ReleaseRenderResources();
+        _host.ReleaseMainBackground();
     }
 
     protected override bool OnClosing()
@@ -380,6 +381,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             _modeSlide.Set(SelectedMode);
             ResetNavigationMotion();
             ReleaseRenderSnapshot();
+            _host.ReleaseMainBackground();
         }
         else
         {
@@ -504,7 +506,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         nint layer = 0;
         if (radius > 0f) layer = g.PushRoundedLayer(windowRect, radius);
 
-        g.FillRoundedRect(windowRect, radius, _theme.WindowBgAlpha);
+        DrawMainBackdrop(g, windowRect, radius, alreadyClipped: layer != 0);
 
         var titleRect = new UiRect(0f, 0f, widthDip, UiMetrics.TitleBarHeight);
         RenderTitleBar(g, titleRect);
@@ -519,14 +521,14 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (dockPage == null) DrawNavigation(g, navClip);
         const float padLeft = 9f;
         float padRight = isApps ? 14f : 26f;
-        float padTop = isApps ? 10f : 20f;
+        float padTop = isApps ? 0f : 20f;
         float padBottom = isApps ? 10f : 20f;
         var contentRect = new UiRect(
             _pageViewport.X + padLeft,
             bodyY + padTop,
             MathF.Max(40f, _pageViewport.Width - padLeft - padRight),
-            MathF.Max(40f, bodyH - padTop - padBottom)).Deflate(1f);
-        // The frozen RootBorder reserves 1 DIP on every side of the content presenter.
+            MathF.Max(40f, bodyH - padTop - padBottom)).Deflate(1f, isApps ? 0f : 1f, 1f, 1f);
+        // The frozen RootBorder reserves 1 DIP on every side of the content presenter; the Apps canvas aligns flush with bodyY.
 
         if (_activePage != null)
         {
@@ -546,11 +548,30 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         g.DrawRoundedRect(new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f), radius, _theme.Border, 1f);
     }
 
+    private void DrawMainBackdrop(D2dTarget g, UiRect bounds, float radius, bool alreadyClipped = false)
+    {
+        var crop = _config.MainBackgroundPosition;
+        float pixelsPerDip = DpiScale / MathF.Min(1f, crop.GetScale());
+        var image = _config.MainBackgroundImage != null
+            ? _host.Backgrounds.Get(shared: false, bounds.Width * pixelsPerDip, bounds.Height * pixelsPerDip)
+            : null;
+        var destination = image == null ? default : BackgroundPainter.ImageDestination(bounds, bounds, bounds,
+            image.AspectRatio, panelPosition: crop);
+        g.SetCustomBackdrop(BackgroundPainter.Paint(g, _theme, image, bounds, destination, radius, alreadyClipped), _theme);
+    }
+
+    private void DrawNavigationBackdrop(D2dTarget g, UiRect bounds)
+    {
+        if (g.HasCustomBackdrop)
+            g.FillRect(bounds, _theme.WindowBgAlpha.WithAlphaFraction(.58f));
+    }
+
     private void DrawNavigation(D2dTarget g, UiRect bounds)
     {
         if (bounds.Width <= 0.5f) return;
         g.PushClip(bounds);
         _hit.PushClip(bounds);
+        DrawNavigationBackdrop(g, bounds);
         _navigationBounds = bounds;
         _navigationPatch = new UiRect(bounds.X + 3f, bounds.Y + 12f, MathF.Max(0f, bounds.Width - 6f),
             20f + ItemOffset((MainNavTab)(NavigationCount - 1)) + UiMetrics.NavItemHeight);
@@ -636,7 +657,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         UiColor fg = (hot && isClose)
             ? UiColor.White
-            : hot ? _theme.TextPrimary : _theme.TextSecondary;
+            : hot ? _theme.TextPrimary : (g.HasCustomBackdrop ? _theme.BackdropSecondaryText : _theme.TextSecondary);
         if (down && !isClose) fg = fg.WithAlphaFraction(0.7f);
 
         var iconBox = new UiRect(rect.CenterX - 5.5f, rect.CenterY - 5.5f, 11f, 11f);
@@ -779,7 +800,10 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         _pressedPage = _pageViewport.Contains(e.X, e.Y) ? _activePage : null;
         if (_pressedPage?.OnPointerDown(e, hit?.Id) == true)
+        {
+            SyncPageAnimation();
             Invalidate();
+        }
     }
 
     protected override void OnPointerUp(UiPointerEventArgs e)
@@ -864,11 +888,20 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_activePage?.OnKeyDown(vk, ctrl, shift, alt) == true ||
             (!ctrl && !alt && _hit.TryGetFocus(out var item, out _) && _activePage?.OnFocusedKey(item.Id, vk) == true))
         {
-            if (_pressedPage != null) SyncPageAnimation();
+            SyncPageAnimation();
             Invalidate();
             return true;
         }
         return false;
+    }
+
+    protected override bool OnKeyUp(int vk)
+    {
+        string? id = _hit.TryGetFocus(out var item, out _) ? item.Id : null;
+        if (_activePage?.OnFocusedKeyUp(id, vk) != true) return false;
+        SyncPageAnimation();
+        Invalidate();
+        return true;
     }
 
     private void OnUpdatesChanged(string? _)

@@ -109,7 +109,7 @@ internal sealed class ReleaseNotesView : IDisposable
         g.DrawRoundedRect(box, 8f, _textFocused || hit.IsHover(Id) ? theme.Accent : theme.Border, 1f);
         _visible = hit.VisiblePart(box);
         if (_visible.IsEmpty) return;
-        hit.Add(Id, box, UiCursorKind.IBeam);
+        hit.Add(Id, box, UiCursorKind.IBeam, useInlineEditor: false);
         hit.Describe(Id, L10n.T("Upd.Changelog"), UiAccessibleRole.TextBox);
         registerClick(Id, () => _textFocused = true);
 

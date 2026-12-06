@@ -157,7 +157,7 @@ internal static class ReleaseNotesMarkdown
                     Bold.Add(RangeFrom(start));
                     plain = i += endBold + 4;
                 }
-                else if (links && (c == '<' || c == 'h') && TryReadAutoLink(rest, out int count, out string link))
+                else if (links && c is ('<' or 'h' or 'H') && TryReadAutoLink(rest, out int count, out string link))
                 {
                     Literal(text[plain..i]);
                     int start = Text.Length;

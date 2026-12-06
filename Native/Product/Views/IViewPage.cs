@@ -71,6 +71,7 @@ internal interface IViewPage : IDisposable
     bool OnPointerUp(UiPointerEventArgs e, string? clickId);
     bool ActivateFocused(UiPointerEventArgs e, string id) => OnPointerUp(e, id);
     bool OnFocusedKey(string id, int vk) => false;
+    bool OnFocusedKeyUp(string? id, int vk) => false;
     bool OnMouseWheel(float x, float y, float delta, bool horizontal);
     bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt);
     void OnFilesDropped(string[] paths) { }

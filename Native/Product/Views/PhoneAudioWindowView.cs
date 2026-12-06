@@ -5,7 +5,6 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using SonicRoute.AirPlay;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
 using SonicRoute.Core.Models;
@@ -24,13 +23,15 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private const string ReturnToPhone = "companion.drop.return";
     private const string DisconnectAirPlay = "companion.drop.airplay";
     private const string AppPrefix = "companion.app:";
-    private const string AirPlayChoiceKey = "__AIRPLAY__";
+    private const string LinkChoiceKey = "__LINK__";
 
     private sealed record DropZoneTarget(string DeviceId, UiRect Bounds, string Title, string Description, AndroidOutputSinkKind Kind);
 
     private readonly ApplicationHost _host;
     private readonly AppConfig _config;
     private readonly Action? _onDeactivatedCheck;
+    private readonly Action _closePanel;
+    protected override bool InheritTooltipPolicy => false;
     private readonly UiHitMap _hit = new();
     private readonly UiScrollState _scroll = new();
     private readonly InlineEditHost _inlineEdit = new();
@@ -51,7 +52,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private UiThemePalette _theme;
     private ComboPopupWindow? _comboPopup;
-    private bool _airPlaySelected;
+    private bool _linkSelected;
     private IReadOnlyList<AndroidAudioSource>? _visibleSources;
     private AndroidDevice? _visibleDevice;
     private AndroidMediaState? _visibleMedia;
@@ -60,7 +61,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private IReadOnlyList<AndroidApp>? _visiblePinned;
     private string _searchText = "";
     private string? _visibleQuery;
-    private bool HasPhoneLibrary => !_airPlaySelected &&
+    private bool HasPhoneLibrary => !_linkSelected &&
         _host.Phone.Store.Profile.LastDevice != null;
     private string? _activeProfileId;
     private AndroidDevice? _activeDevice;
@@ -106,6 +107,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     internal PhoneAudioWindowView(
         ApplicationHost host,
         AppConfig config,
+        Action closePanel,
         Action? onDeactivatedCheck = null)
         : base(UiMetrics.PhoneCompanionWidth, Math.Clamp(config.QuickPanelHeight, 350, 850), UiMetrics.PhoneCompanionWidth, 350f)
     {
@@ -113,6 +115,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _config = config;
         _appIcons = new PhoneAppIconCache(host, 64, Invalidate);
         _onDeactivatedCheck = onDeactivatedCheck;
+        _closePanel = closePanel;
         _theme = UiThemePalette.Resolve(config);
         TopMost = true;
         ToolWindow = true;
@@ -164,17 +167,16 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (owner.Handle == 0) return;
         GetMonitorWorkAreaForWindow(owner.Handle, out int ml, out int mt, out int mr, out int mb, out uint monDpi);
         float s = monDpi / 96f;
-        float workL = ml / s;
-        float workT = mt / s;
-        float workR = mr / s;
-        float workB = mb / s;
-        float workW = workR - workL;
-        float workH = workB - workT;
+        var rect = ArrangeLayout(new UiRect(owner.LeftPx / s, owner.TopPx / s, UiMetrics.QuickPanelSurfaceWidth, owner.HeightDip),
+            new UiRect(ml / s, mt / s, (mr - ml) / s, (mb - mt) / s));
+        SetPanelBoundsPx((int)MathF.Round(rect.X * s), (int)MathF.Round(rect.Y * s), rect.Width, rect.Height, deferPresentation);
+    }
 
-        float ownerL = owner.LeftPx / s;
-        float ownerT = owner.TopPx / s;
-        float ownerW = UiMetrics.QuickPanelSurfaceWidth;
-        float ownerH = owner.HeightDip;
+    internal static UiRect ArrangeLayout(UiRect owner, UiRect work)
+    {
+        float workL = work.X, workT = work.Y, workR = work.Right, workB = work.Bottom;
+        float workW = work.Width, workH = work.Height;
+        float ownerL = owner.X, ownerT = owner.Y, ownerW = owner.Width, ownerH = owner.Height;
 
         const float gap = UiMetrics.PhoneCompanionGap;
         float width = MathF.Min(UiMetrics.PhoneCompanionWidth, workW);
@@ -187,18 +189,18 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         x = Math.Clamp(x, workL, MathF.Max(workL, workR - width));
         float y = Math.Clamp(ownerT, workT, MathF.Max(workT, workB - height));
 
-        SetPanelBoundsPx((int)MathF.Round(x * s), (int)MathF.Round(y * s), width, height, deferPresentation);
+        return new UiRect(x, y, width, height);
     }
 
     internal void RefreshData()
     {
         RefreshWindowsSubscription();
+        RefreshLinkSubscriptions();
         if (_windowsSelected != null)
         {
             DetachPhone();
             StopMediaWatch();
             ClearVisibleApps();
-            _airPlay.Detach();
             _mediaTitleRect = default;
             if (IsVisible) Invalidate();
             return;
@@ -222,9 +224,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _catalogDevice = catalog;
         _capturePermission = channels.App == null ? null : phone.Operations.AppCapture(channels.App);
         _dualConnected = channels.Adb != null && channels.App != null;
-        if (IsVisible && _airPlaySelected) _airPlay.Attach();
-        else _airPlay.Detach();
-        if (_airPlaySelected)
+        if (_linkSelected)
         {
             _activeDevice = online;
             StopMediaWatch();
@@ -261,8 +261,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (drag?.ExternalSourceId?.StartsWith(WindowsLinkReceive.Prefix, StringComparison.Ordinal) == true)
             return HitTestWindowsReturn(drag, x, y);
         if (_windowsSelected != null) return null;
-        if (_airPlaySelected)
-            return drag?.ProcessName == "airplay:receiver" && AirPlayDropBounds(WidthDip, HeightDip).Contains(x, y) ? DisconnectAirPlay : null;
+        if (_linkSelected)
+            return drag?.ProcessName == "airplay:receiver" && LinkPanelBounds(WidthDip, HeightDip).Contains(x, y) ? DisconnectAirPlay : null;
         if (drag?.ProcessName?.StartsWith("android:", StringComparison.Ordinal) == true)
             return OverReturnTarget(screenXPx, screenYPx) ? ReturnToPhone : null;
         EnsureDropGeometry();
@@ -314,7 +314,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         else if (targetDeviceId == DisconnectAirPlay)
         {
             if (_host.HasAirPlay && _host.AirPlay.Source is { } air && air.Id == app.ExternalSourceId)
-                _host.AirPlay.Disconnect();
+                _host.AirPlay.Disconnect(air.Id);
         }
         else _ = RouteExternalAppAsync(app, targetDeviceId);
         if (IsVisible) Invalidate();
@@ -354,8 +354,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         AttachWindows();
         AttachPhone();
         AttachCrossDeviceDrag();
-        if (_airPlaySelected) _airPlay.Attach();
-        if (_windowsSelected == null && !_airPlaySelected && _activeDevice != null && _mediaCts == null)
+        RefreshLinkSubscriptions();
+        if (_windowsSelected == null && !_linkSelected && _activeDevice != null && _mediaCts == null)
             RestartMediaWatch(_activeDevice);
         UpdateSeekTimer();
     }
@@ -365,6 +365,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _inlineEdit.Close(commit: true, viaEnter: false);
         ComboPopupWindow.Close(ref _comboPopup);
     }
+
+    protected override void OnDpiChanged(uint newDpi) => _panel?.ScheduleSharedBackgroundDpiRefresh();
 
     protected override void OnHidden()
     {
@@ -382,11 +384,12 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         ClearArtworkState();
         ClearVisibleApps();
         _appIcons.Clear();
-        _airPlay.Detach();
+        DetachLinkSubscriptions();
         DetachCrossDeviceDrag();
         DetachWindows();
         DetachPhone();
         base.OnHidden();
+        _host.ReleaseSharedBackgroundIfUnused();
     }
 
     protected override void OnClosed()
@@ -405,7 +408,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         ClearArtworkState();
         ClearVisibleApps();
         _appIcons.Clear();
-        _airPlay.Detach();
+        DetachLinkSubscriptions();
         DetachCrossDeviceDrag();
         DetachWindows();
         DetachPhone();
@@ -414,7 +417,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override void OnUpdateTimer()
     {
-        if (!IsVisible || _airPlaySelected || _seeking || _mediaState is not { Playing: true, DurationMs: > 0, Speed: > 0 })
+        if (!IsVisible || _linkSelected || _seeking || _mediaState is not { Playing: true, DurationMs: > 0, Speed: > 0 })
         {
             StopSeekTimer();
             return;
@@ -453,7 +456,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         phone.Changed += OnPhoneChanged;
         phone.StartTracking();
         var profile = phone.Store.Profile;
-        if (!_airPlaySelected && profile is { LastDevice: not null, ManuallyDisconnected: false })
+        if (!_linkSelected && profile is { LastDevice: not null, ManuallyDisconnected: false })
         {
             _openingReconnect = new CancellationTokenSource();
             _ = phone.RefreshInBackgroundAsync(profile.Id, _openingReconnect.Token);
@@ -524,7 +527,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     {
         StopMediaWatch();
         device = _host.Phone.Connections.ForFeature(device, PhoneFeature.Media);
-        if (device == null || !_host.Phone.Operations.CanWatchMedia(device) || !IsVisible || _airPlaySelected) return;
+        if (device == null || !_host.Phone.Operations.CanWatchMedia(device) || !IsVisible || _linkSelected) return;
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_host.Phone.Lifetime, _host.Phone.Connections.OperationToken(device));
         _mediaCts = cts;
@@ -554,7 +557,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                         if (!ReferenceEquals(_mediaCts, cts)) return;
                         _mediaState = state;
                         UpdateSeekTimer();
-                        if (IsVisible && !_airPlaySelected) Invalidate();
+                        if (IsVisible && !_linkSelected) Invalidate();
                     });
                 }, token).ConfigureAwait(false);
             }
@@ -604,7 +607,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private void UpdateSeekTimer()
     {
-        bool shouldRun = IsVisible && !_airPlaySelected && !_seeking
+        bool shouldRun = IsVisible && !_linkSelected && !_seeking
             && _mediaState is { Playing: true, DurationMs: > 0, Speed: > 0 };
         if (shouldRun && !_seekTimerRunning)
         {
@@ -645,15 +648,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         return (Math.Clamp(MathF.Ceiling(title), MediaTitleHeight, 2f * MediaTitleHeight),
             Math.Clamp(MathF.Ceiling(subtitle), MediaSubtitleHeight, 2f * MediaSubtitleHeight));
     }
-    private UiRect AirPlayDropBounds(float w, float h)
-    {
-        float width = w - PanelPaddingX * 2f;
-        float height = _airPlay.MeasureHeight(width - 22f, showHeaderStatus: false) + 22f;
-        return new UiRect(PanelPaddingX, PanelPaddingY, width, MathF.Min(height, MathF.Max(1f, h - PanelPaddingY * 2f - 42f)));
-    }
-
     protected override int HitTestNonClient(float xDip, float yDip) =>
-        !_airPlaySelected && _mediaTitleRect.Contains(xDip, yDip) ? 2 : 1;
+        !_linkSelected && _mediaTitleRect.Contains(xDip, yDip) ? 2 : 1;
 
     private UiRect ComputeDropAreaRect(float widthDip, float heightDip, bool airPlaySelected)
     {
@@ -672,15 +668,15 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private void EnsureDropGeometry()
     {
-        if (_dropAreaRect != ComputeDropAreaRect(WidthDip, HeightDip, _airPlaySelected))
+        if (_dropAreaRect != ComputeDropAreaRect(WidthDip, HeightDip, _linkSelected))
             RebuildDropZones(WidthDip, HeightDip);
     }
 
     private void RebuildDropZones(float widthDip, float heightDip)
     {
         _dropZones.Clear();
-        _dropAreaRect = ComputeDropAreaRect(widthDip, heightDip, _airPlaySelected);
-        if (_windowsSelected != null || _airPlaySelected || _dropAreaRect.IsEmpty) return;
+        _dropAreaRect = ComputeDropAreaRect(widthDip, heightDip, _linkSelected);
+        if (_windowsSelected != null || _linkSelected || _dropAreaRect.IsEmpty) return;
 
         var phone = _host.Phone;
         var profile = phone.Store.Profile;
@@ -728,7 +724,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _hit.Clear();
         _scroll.TrackRect = default;
         var outer = new UiRect(0f, 0f, widthDip, heightDip);
-        g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+        g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
+        if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
         g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
 
         const float padX = PanelPaddingX;
@@ -748,30 +745,9 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             return;
         }
 
-        if (_airPlaySelected)
+        if (_linkSelected)
         {
-            // AirPlay mode isolation: hide Android media controls, fill upper area with AirPlayPane
-            var airBox = AirPlayDropBounds(widthDip, heightDip);
-            if (CrossDeviceDragHost.DraggedApp?.ProcessName == "airplay:receiver")
-            {
-                DrawReturnOverlay(g, airBox, _externalDragHoverZone == DisconnectAirPlay, airPlay: true);
-                RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
-                return;
-            }
-            UiPrimitives.DrawCard(g, _theme, airBox, 10f);
-            var inner = airBox.Deflate(11f);
-            float airH = _airPlay.MeasureHeight(inner.Width, showHeaderStatus: false);
-            _scroll.ViewportHeight = inner.Height;
-            _scroll.ContentHeight = airH;
-            _scroll.Clamp();
-
-            g.PushClip(inner);
-            _hit.PushClip(inner);
-            _airPlay.Render(g, _theme, _hit, new UiRect(inner.X, inner.Y - _scroll.Offset, inner.Width - (_scroll.MaxOffset > 0.5f ? 8f : 0f), airH), showHeaderStatus: false);
-            _hit.PopClip();
-            g.PopClip();
-            _scroll.Draw(g, _theme, _hit, "companion.scroll", inner);
-
+            RenderLinkPanel(g, LinkPanelBounds(widthDip, heightDip));
             RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
             return;
         }
@@ -882,7 +858,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                 L10n.T("Phone.SearchAppsHint"), focused: _inlineEdit.ActiveTag == "companion.search", fontSize: 11.5f, search: true);
         }
 
-        var listRect = ComputeDropAreaRect(widthDip, heightDip, _airPlaySelected);
+        var listRect = ComputeDropAreaRect(widthDip, heightDip, _linkSelected);
 
         if (_dragIcon != null || CrossDeviceDragHost.DraggedApp?.ProcessName?.StartsWith("android:", StringComparison.Ordinal) == true)
         {
@@ -1026,41 +1002,40 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         var footer = new UiRect(padX, footerY, contentW, footerH);
         float right = footer.Right;
         bool windows = _windowsSelected != null;
-        if (!windows && !_airPlaySelected)
+        if (!windows && !_linkSelected)
         {
             var refresh = new UiRect(right - footerH, footerY, footerH, footerH);
             UiPrimitives.DrawSecondaryButton(g, _theme, _hit, "companion.refresh", refresh, "",
                 enabled: _connectionRefresh == null, radius: 8f, icon: UiIcon.Refresh,
-                tooltip: _refreshError ?? L10n.T(online == null && profile.LastDevice != null ? "Phone.Reconnect" : "History.Refresh"));
+                tooltip: _refreshError ?? L10n.T(online == null && profile.LastDevice != null ? "Phone.Reconnect" : "History.Refresh"),
+                translucent: true);
             right = refresh.X - 4f;
         }
         var card = new UiRect(padX, footerY, right - padX, footerH);
         string name = windows ? _host.Windows?.Devices.FirstOrDefault(peer => peer.Id == _windowsSelected)?.Name ?? "Windows"
-            : _airPlaySelected ? "AirPlay" : profile.LastDevice == null
+            : _linkSelected ? L10n.T("Phone.LinkHub") : profile.LastDevice == null
             ? L10n.T("Phone.DeviceSelector") : phone.Store.GetProfileDisplayName(profile);
         string status = windows ? L10n.T(_windowsPeer == null ? "Phone.Disconnected" : "Phone.ConnectedStatus")
-            : _airPlaySelected ? AirPlayReceiverViewControl.GetStageLabel(_host.AirPlay.Status)
+            : _linkSelected ? LinkPanelStatus()
             : L10n.T(_connectionRefresh != null ? "Phone.StatusLoading" : online == null ? "Phone.Disconnected" : "Phone.ConnectedStatus");
-        bool cooperative = !_airPlaySelected && _dualConnected;
-        string connection = windows || _airPlaySelected ? status : PhoneAppPresentation.ConnectionLabel(profile, online, cooperative, phone.PendingConnection(profile));
+        bool cooperative = !_linkSelected && _dualConnected;
+        string connection = windows || _linkSelected ? status : PhoneAppPresentation.ConnectionLabel(profile, online, cooperative, phone.PendingConnection(profile));
         string accessibleName = name + " · " + connection;
-        if (!_airPlaySelected) status = connection;
+        if (!_linkSelected) status = connection;
         _hit.Add("companion.device", card, UiCursorKind.Hand, _refreshError ?? _dropStatusMessage ?? accessibleName);
         _hit.Describe("companion.device", accessibleName, UiAccessibleRole.ComboBox);
-        g.FillRoundedRect(card, 8f, _theme.SurfaceBgAlpha);
+        g.FillRoundedRect(card, 8f, BackgroundPainter.CardSurface(g, _theme.SurfaceBgAlpha));
         g.DrawRoundedRect(card, 8f, _hit.IsHover("companion.device") ? _theme.Accent : _theme.Border);
         var icon = new UiRect(card.X + 7f, card.CenterY - 8f, 16f, 16f);
-        if (!windows && _airPlaySelected && _host.AirPlay.Source != null)
-            _hit.Add("companion.airplaygrip", icon, UiCursorKind.Hand, L10n.T("Phone.AirPlayDragToWindows"));
-        g.DrawIcon(windows ? WindowsLinkUi.DeviceIcon : _airPlaySelected ? UiIcon.AirPlay : UiIcon.Phone, icon, _theme.TextPrimary, 1.5f);
+        g.DrawIcon(windows ? WindowsLinkUi.DeviceIcon : _linkSelected ? UiIcon.Link : UiIcon.Phone, icon, _theme.TextPrimary, 1.5f);
         float statusRight = card.Right - 29f;
         float measuredStatus = D2dSharedContext.Instance.MeasureText(status, UiMetrics.FontFamily, 10f, 400, 400f, footerH, false).Width;
         float statusWidth = Math.Clamp(measuredStatus + 3f, 32f, Math.Max(32f, card.Width * .45f));
-        float statusX = statusRight - statusWidth - (!windows && !_airPlaySelected && online is { IsApp: false } ? 16f : 0f);
+        float statusX = statusRight - statusWidth - (!windows && !_linkSelected && online is { IsApp: false } ? 16f : 0f);
         g.DrawText(name, new UiRect(card.X + 28f, card.Y, MathF.Max(1f, statusX - card.X - 30f), footerH),
             _theme.TextPrimary, 11f, 700);
         float labelLeft = statusX;
-        if (!windows && !_airPlaySelected && online is { IsApp: false })
+        if (!windows && !_linkSelected && online is { IsApp: false })
         {
             var signal = new UiRect(statusX, card.CenterY - 6f, 14f, 12f);
             if (online.IsWifi)
@@ -1252,7 +1227,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override bool ActivateFocused(UiHitItem item, UiPointerEventArgs e)
     {
-        if (_airPlaySelected && _airPlay.HandleClick(item.Id, item.Bounds)) return true;
+        if (_linkSelected && HandleLinkPanelAction(item.Id, item.Bounds)) return true;
 
         switch (item.Id)
         {
@@ -1274,7 +1249,6 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             case "companion.refresh":
                 _ = RefreshConnectionAsync();
                 break;
-            case "companion.airplaygrip":
             case "companion.device":
             case "companion.signal":
                 OpenDeviceSwitcher(item.Bounds);
@@ -1336,7 +1310,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                 return true;
             }
             if (_inlineEdit.IsOpen) { _inlineEdit.Close(false, false); return true; }
-            Hide();
+            _closePanel();
             _onDeactivatedCheck?.Invoke();
             return true;
         }
@@ -1438,7 +1412,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                 refresh.Dispose();
                 if (!ReferenceEquals(_connectionRefresh, refresh)) return;
                 _connectionRefresh = null;
-                if (!IsVisible || _airPlaySelected || phone.Store.Profile.Id != selected.Id) return;
+                if (!IsVisible || _linkSelected || phone.Store.Profile.Id != selected.Id) return;
                 RefreshData();
                 _refreshError = error;
                 // A failed media session can leave a healthy ADB device online. An
@@ -1459,10 +1433,10 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private void OpenPhoneManagementDeepLink()
     {
         var profile = _host.Phone.Store.Profile;
-        string? profileId = _airPlaySelected || profile.LastDevice == null ? null : profile.Id;
+        string? profileId = _linkSelected || profile.LastDevice == null ? null : profile.Id;
         Hide();
         _onDeactivatedCheck?.Invoke();
-        _host.OpenPhoneManagement(profileId, _airPlaySelected);
+        _host.OpenPhoneManagement(profileId, _linkSelected);
     }
 
     private void DrawReturnOverlay(D2dTarget g, UiRect bounds, bool hovered, bool airPlay, bool windows = false)
@@ -1478,7 +1452,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private bool OverReturnTarget(int x, int y)
     {
-        if (!IsPanelOpen || _windowsSelected != null || _airPlaySelected) return false;
+        if (!IsPanelOpen || _windowsSelected != null || _linkSelected) return false;
         var (localX, localY) = ScreenToDip(x, y);
         return ComputeDropAreaRect(WidthDip, HeightDip, false).Contains(localX, localY);
     }
@@ -1591,34 +1565,29 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             if (p.LastDevice == null) continue;
             choices.Add(new(p.Id, phone.Store.GetProfileDisplayName(p)));
         }
-        choices.Add(new(AirPlayChoiceKey, "AirPlay"));
-
         foreach (var peer in _host.Windows?.Devices ?? [])
             if (peer.Connected || peer.Id == _windowsSelected)
                 choices.Add(new(WindowsChoice + peer.Id, peer.Name, WindowsLinkUi.DeviceIcon));
 
+        choices.Add(new(LinkChoiceKey, L10n.T("Phone.LinkHub"), UiIcon.Link));
+
         string selected = _windowsSelected != null ? WindowsChoice + _windowsSelected
-            : _airPlaySelected ? AirPlayChoiceKey : phone.Store.Profile.Id;
-        ShowCombo(anchor, choices, selected, picked =>
-        {
-            CancelConnectionRefresh();
-            CancelOpeningReconnect();
-            _windowsSelected = picked.Key.StartsWith(WindowsChoice, StringComparison.Ordinal) ? picked.Key[WindowsChoice.Length..] : null;
-            if (_windowsSelected != null) _airPlaySelected = false;
-            else if (picked.Key == AirPlayChoiceKey)
-            {
-                _airPlaySelected = true;
-            }
-            else
-            {
-                _airPlaySelected = false;
-                phone.Store.SelectProfile(picked.Key);
-            }
-            ++_commandVersion;
-            _dropStatusMessage = null;
-            _scroll.Offset = 0f;
-            RefreshData();
-        });
+            : _linkSelected ? LinkChoiceKey : phone.Store.Profile.Id;
+        ShowCombo(anchor, choices, selected, picked => SelectDevice(picked.Key));
+    }
+
+    private void SelectDevice(string key)
+    {
+        CancelConnectionRefresh();
+        CancelOpeningReconnect();
+        _windowsSelected = key.StartsWith(WindowsChoice, StringComparison.Ordinal) ? key[WindowsChoice.Length..] : null;
+        _linkSelected = key == LinkChoiceKey;
+        if (_windowsSelected == null && !_linkSelected)
+            _host.Phone.Store.SelectProfile(key);
+        ++_commandVersion;
+        _dropStatusMessage = null;
+        _scroll.Offset = 0f;
+        RefreshData();
     }
 
     private void ShowCombo(UiRect anchorDip, IReadOnlyList<ComboChoice> choices, string selectedKey, Action<ComboChoice> onSelected)

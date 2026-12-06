@@ -20,7 +20,7 @@ namespace SonicRoute.Native.Product.Views;
 /// High-fidelity Direct2D Quick Panel window matching WPF QuickPanelModernWindow 1.36.
 /// Window transitions reuse the layered surface. The peak meter runs only while visible.
 /// </summary>
-internal sealed class QuickPanelWindow : LayeredWindow
+internal sealed partial class QuickPanelWindow : LayeredWindow
 {
     private static readonly int[] PresetPercentages = [25, 50, 75, 100];
     private static readonly StringComparer IdCmp = StringComparer.OrdinalIgnoreCase;
@@ -218,6 +218,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         EnsureCreated(L10n.T("Qp.Panel"));
         if (!IsVisible) ApplyConfiguredBounds();
 
+        UpdateSharedBackgroundLayout();
         ShowAnimatedPanel(animate: animate);
         RefreshData();
         SyncCompanionsVisibility();
@@ -234,6 +235,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         _adjustOrigLeftPx = LeftPx;
         _adjustOrigTopPx = TopPx;
         if (_outputVolumesPopup is { IsPanelOpen: true }) _outputVolumesPopup.Hide();
+        UpdateSharedBackgroundLayout();
         _host.PublishOsd(L10n.T("Exp.PanelPosDragTitle"), L10n.T("Exp.PanelPosHint"), success: true);
         Invalidate();
     }
@@ -634,6 +636,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         CancelActiveInteractions();
         HideCompanions();
         base.OnHidden();
+        _host.ReleaseSharedBackgroundIfUnused();
     }
 
     protected override void OnClosed()
@@ -657,6 +660,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         CancelActiveInteractions();
         DisposeCompanions();
         base.OnClosed();
+        _host.ReleaseSharedBackgroundIfUnused();
     }
 
     protected override void OnCaptureLost()
@@ -720,7 +724,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         // Surface leaves 6 DIP right margin (Width = 366 inside 372 window)
         float surfaceW = MathF.Min(UiMetrics.QuickPanelSurfaceWidth, widthDip);
         var surface = new UiRect(0f, 0f, surfaceW, heightDip);
-        g.FillRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, theme.WindowBgAlpha);
+        g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, theme), theme);
         g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? theme.Accent : theme.Border, _adjustMode ? 2f : 1f);
 
         // Top & bottom resize grips (invisible hit zones)
@@ -1439,7 +1443,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
             int nextX = Math.Clamp(_adjustDragWinStartX + dx, minX, maxX);
             int nextY = Math.Clamp(_adjustDragWinStartY + dy, minY, maxY);
             MovePx(nextX, nextY);
-            RepositionCompanions();
+            RefreshCompanionBounds();
             return;
         }
 
@@ -2373,6 +2377,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         _config.QuickPanelShowAllOutputVolumes = !_config.QuickPanelShowAllOutputVolumes;
         if (!CommitPanelSettings()) return;
         SyncCompanionsVisibility();
+        _host.InvalidateSharedBackgroundPreview();
         Invalidate();
     }
 
@@ -2382,6 +2387,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
         _config.QuickPanelShowPhoneAudio = !_config.QuickPanelShowPhoneAudio;
         if (!CommitPanelSettings()) return;
         SyncCompanionsVisibility();
+        _host.InvalidateSharedBackgroundPreview();
         Invalidate();
     }
 #endif
@@ -2394,7 +2400,7 @@ internal sealed class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
         if (_config.QuickPanelShowPhoneAudio)
         {
-            _phoneCompanion ??= new PhoneAudioWindowView(_host, _config, CheckAutoDismiss);
+            _phoneCompanion ??= new PhoneAudioWindowView(_host, _config, TogglePhoneCompanion, CheckAutoDismiss);
             _phoneCompanion.ShowForOwner(this);
             float s = DpiScale;
             phoneOccupied = new UiRect(_phoneCompanion.LeftPx / s, _phoneCompanion.TopPx / s, _phoneCompanion.WidthDip, _phoneCompanion.HeightDip);
@@ -2407,13 +2413,15 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
         if (_config.QuickPanelShowAllOutputVolumes && !_adjustMode)
         {
-            _outputVolumesPopup ??= new OutputVolumesPopupWindow(_host, _config, SelectSystemDefault, CheckAutoDismiss, OnOutputPopupEndpointChanged);
+            _outputVolumesPopup ??= new OutputVolumesPopupWindow(_host, _config, SelectSystemDefault, ToggleOutputVolumesPopup,
+                CheckAutoDismiss, OnOutputPopupEndpointChanged);
             _outputVolumesPopup.ShowForOwner(this, phoneOccupied);
         }
         else if (_outputVolumesPopup is { IsPanelOpen: true })
         {
             _outputVolumesPopup.Hide();
         }
+        UpdateSharedBackgroundLayout();
     }
 
     private void OnOutputPopupEndpointChanged(string? deviceId, int? volume, bool? muted)
@@ -2436,7 +2444,13 @@ internal sealed class QuickPanelWindow : LayeredWindow
     private void SetGroupBounds(int left, int top, float height)
     {
         SetPanelBoundsPx(left, top, UiMetrics.QuickPanelWindowWidth, height, deferPresentation: true);
+        RefreshCompanionBounds();
+    }
+
+    internal void RefreshCompanionBounds()
+    {
         RepositionCompanions(deferPresentation: true);
+        UpdateSharedBackgroundLayout();
         PresentPanelBounds();
 #if SONICROUTE_PHONE
         _phoneCompanion?.PresentPanelBounds();
@@ -2497,45 +2511,17 @@ internal sealed class QuickPanelWindow : LayeredWindow
 
     internal void ApplyConfiguredBounds()
     {
+        if (!_adjustMode)
+        {
+            var placement = GetConfiguredPlacement(_config);
+            SetGroupBounds(placement.Left, placement.Top, placement.Height);
+            return;
+        }
         GetMonitorWorkAreaForWindow(Handle, out _, out int mt, out _, out int mb, out uint monDpi);
         float s = monDpi / 96f;
         float maxH = MathF.Max(240f, (mb - mt) / s - 16f);
         float h = Math.Clamp(_config.QuickPanelHeight, UiMetrics.QuickPanelMinHeight, UiMetrics.QuickPanelMaxHeight);
-        h = MathF.Min(h, maxH);
-        if (_adjustMode)
-        {
-            SetGroupBounds(LeftPx, TopPx, h);
-            return;
-        }
-        if (string.Equals(_config.QuickPanelPosMode, "custom", StringComparison.OrdinalIgnoreCase)
-            && _config.QuickPanelCustomX >= 0 && _config.QuickPanelCustomY >= 0)
-        {
-            // Restore using primary monitor DPI -> physical pixel probe so multi-DPI coordinates never collide across monitors
-            float ps = PrimaryCoordinateScale();
-            int guessXPx = (int)MathF.Round(_config.QuickPanelCustomX * ps);
-            int guessYPx = (int)MathF.Round(_config.QuickPanelCustomY * ps);
-
-            GetMonitorWorkAreaForPoint(guessXPx, guessYPx, out int cml, out int cmt, out int cmr, out int cmb, out uint cDpi);
-            float cs = cDpi / 96f;
-            int cwPx = (int)MathF.Round(WidthDip * cs);
-            int chPx = (int)MathF.Round(h * cs);
-            int cx = Math.Clamp(guessXPx, cml, Math.Max(cml, cmr - cwPx));
-            int cy = Math.Clamp(guessYPx, cmt, Math.Max(cmt, cmb - chPx));
-            SetGroupBounds(cx, cy, h);
-            return;
-        }
-
-        GetMonitorWorkAreaForPoint(0, 0, out int ml, out mt, out int mr, out mb, out monDpi);
-        s = monDpi / 96f;
-        int wPx = (int)MathF.Round(WidthDip * s);
-        int hPx = (int)MathF.Round(h * s);
-        int xPx = mr - wPx - (int)MathF.Round(12f * s);
-        int yPx = mb - hPx - (int)MathF.Round(10f * s);
-        if (yPx < mt + (int)MathF.Round(6f * s)) yPx = mt + (int)MathF.Round(6f * s);
-
-        xPx = Math.Clamp(xPx, ml, Math.Max(ml, mr - wPx));
-        yPx = Math.Clamp(yPx, mt, Math.Max(mt, mb - hPx));
-        SetGroupBounds(xPx, yPx, h);
+        SetGroupBounds(LeftPx, TopPx, MathF.Min(h, maxH));
     }
 
     private static float PrimaryCoordinateScale()

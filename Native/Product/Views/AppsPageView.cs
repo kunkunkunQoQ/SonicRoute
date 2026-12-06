@@ -1483,16 +1483,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _actions.CommitSettings(notify: true);
     }
 
-    private string GetAppDisplayLabel(AudioAppInfo app)
-    {
-        if (!string.IsNullOrWhiteSpace(app.ProcessName) &&
-            _actions.Config.AppNames.TryGetValue(app.ProcessName!, out string? custom) &&
-            !string.IsNullOrWhiteSpace(custom))
-        {
-            return custom;
-        }
-        return app.Label;
-    }
+    private string GetAppDisplayLabel(AudioAppInfo app) => AppDisplayName.Get(app, _actions.Config);
 
     private static string GetStableAppKey(AudioAppInfo app)
     {

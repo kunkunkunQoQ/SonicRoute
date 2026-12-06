@@ -239,14 +239,14 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         UiPrimitives.DrawComboBox(g, t, hit, "st.lang.combo", comboRect, curLangLabel, showTooltip: false);
         register("st.lang.combo", comboRect, () => OpenLanguageCombo(comboRect), UiCursorKind.Hand);
 
-        float moreTextW = D2dSharedContext.Instance.MeasureText(L10n.T("Exp.MoreOptions"), UiMetrics.FontFamily, 11.5f, 400, innerW, 24f, false).Width + 1f;
-        var langMoreRect = new UiRect(comboRect.Right + 12f, cy + 5f, moreTextW + 18f, 26f);
-        register("st.lang.more", langMoreRect, () => { _langMoreExpanded = !_langMoreExpanded; actions.Invalidate(); }, UiCursorKind.Hand);
-        bool langMoreHot = hit.IsHover("st.lang.more");
-        g.DrawText(L10n.T("Exp.MoreOptions"), new UiRect(langMoreRect.X, langMoreRect.Y, moreTextW, langMoreRect.Height),
-            langMoreHot ? t.AccentHover : t.Accent, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        g.DrawIcon(UiIcon.ChevronDown, new UiRect(langMoreRect.X + moreTextW + 5f, langMoreRect.CenterY - 5f, 10f, 10f),
-            t.Accent, 1.8f, _langMoreExpanded ? 180f : 0f);
+        string moreLabel = L10n.T("Exp.MoreOptions");
+        float moreTextW = D2dSharedContext.Instance.MeasureText(moreLabel, UiMetrics.FontFamily, 12.5f, 600, innerW, 36f, false).Width;
+        float maxMoreW = MathF.Max(1f, innerW - comboW - 12f);
+        float moreBtnW = Math.Clamp(MathF.Ceiling(moreTextW) + 36f, MathF.Min(116f, maxMoreW), maxMoreW);
+        var langMoreRect = new UiRect(comboRect.Right + 12f, cy, moreBtnW, 36f);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.lang.more", langMoreRect, moreLabel,
+            fontSize: 12.5f, radius: UiMetrics.ComboCornerRadius, active: _langMoreExpanded);
+        _clicks["st.lang.more"] = () => { _langMoreExpanded = !_langMoreExpanded; actions.Invalidate(); };
         cy += 42f;
 
         if (_langMoreExpanded)
@@ -875,8 +875,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW - 180f, 34f), UiIcon.Clock, L10n.T("Upd.Title"));
 
         var logRect = new UiRect(x + w - pad - 28f, cy, 28f, 36f);
-        UiPrimitives.DrawGhostIconButton(g, t, hit, "st.about.changelog", logRect, UiIcon.History, 16f);
         register("st.about.changelog", logRect, () => OpenUrl(updates.Release?.Url ?? UpdateProtocol.Repository + "/releases"), UiCursorKind.Hand);
+        UiPrimitives.DrawGhostIconButton(g, t, hit, "st.about.changelog", logRect, UiIcon.History, 16f, tooltip: L10n.T("Upd.Changelog"));
 
         float checkWidth = D2dSharedContext.Instance.MeasureText(L10n.T("St.CheckUpdate"), UiMetrics.FontFamily, 13f, 400, innerW, 36f, false).Width + 29f;
         var chkRect = new UiRect(logRect.X - 4f - checkWidth, cy, checkWidth, 36f);
@@ -1109,9 +1109,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         });
     }
 
-    private string FixedAppLabel(AudioAppInfo app) =>
-        !string.IsNullOrWhiteSpace(app.ProcessName) && actions.Config.AppNames.TryGetValue(app.ProcessName, out var alias) &&
-        !string.IsNullOrWhiteSpace(alias) ? alias : app.Label;
+    private string FixedAppLabel(AudioAppInfo app) => AppDisplayName.Get(app, actions.Config);
 
     private void OnAppPickerIconLoaded() => actions.Host.TryPost(actions.Invalidate);
 
