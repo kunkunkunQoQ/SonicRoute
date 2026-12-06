@@ -52,6 +52,9 @@
         <desktop2:Rule Direction="in" IPProtocol="UDP" Profile="domainAndPrivate" LocalPortMin="319" LocalPortMax="320" />
         <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" LocalPortMin="47120" LocalPortMax="47183" />
         <desktop2:Rule Direction="in" IPProtocol="UDP" Profile="domainAndPrivate" LocalPortMin="47120" LocalPortMax="47183" />
+        <!-- Windows Link LAN discovery and TLS listener. Keep in sync with WindowsLinkProtocol.cs. -->
+        <desktop2:Rule Direction="in" IPProtocol="UDP" Profile="domainAndPrivate" LocalPortMin="41075" LocalPortMax="41075" />
+        <desktop2:Rule Direction="in" IPProtocol="TCP" Profile="domainAndPrivate" LocalPortMin="41076" LocalPortMax="41091" />
       </desktop2:FirewallRules>
     </desktop2:Extension>
   </Extensions>

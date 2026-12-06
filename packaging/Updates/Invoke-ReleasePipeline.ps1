@@ -191,6 +191,7 @@ function Assert-BuildReceipt([string]$OutputDirectory,[string]$Version,[string]$
     $path=Join-Path $OutputDirectory 'build-receipt.json'
     if(!(Test-Path -LiteralPath $path) -or (Get-Item -LiteralPath $path).Length -gt 64KB){throw 'Missing or invalid build receipt. Build a clean candidate before publishing or running a full DryRun.'}
     $receipt=Get-Content -LiteralPath $path -Raw|ConvertFrom-Json
+    if($receipt.PSObject.Properties['channel'] -and $receipt.channel -cne 'Stable'){throw 'Production publishing requires a Stable build receipt.'}
     $source=Get-ReleaseSourceState $root
     if($receipt.schemaVersion -ne 1 -or $receipt.version -cne $Version -or $receipt.commit -cne $CommitSha -or
        $receipt.tree -cne $source.Tree -or $source.Commit -cne $CommitSha -or !$source.Clean -or $receipt.clean -ne $true -or

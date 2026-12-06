@@ -19,7 +19,7 @@ Full 和 Lite 的「应用」画布用实线显示 Windows 原生输出，可以
 ./packaging/Build-Edition.ps1 -Edition Full -Architecture arm64
 ```
 
-默认输出在检出目录相邻的 `outputs/native-product/editions`。版型和架构分开存放。已建立本地安装绑定时，脚本会先校验产物，再处理目标文件替换。未绑定的运行中程序和链接目录不能覆盖。
+Stable 默认输出在检出目录相邻的 `outputs/native-product-stable/editions`。使用 `-Channel Beta` 可生成带 `-beta` 的便携文件及 Beta 更新通道。版型和架构分开存放。已建立本地安装绑定时，脚本会先校验产物，再处理目标文件替换。未绑定的运行中程序和链接目录不能覆盖。
 
 正式候选由 `packaging/Updates/Build-PortableRelease.ps1` 在新目录中生成四个 EXE、`SonicRoute-update.json` 和 `SHA256SUMS.txt`，共六项便携发布资产。Full x64 的未签名商店候选使用 [Store 打包脚本](Store/README.md) 单独生成。普通推送只验证，发布按[操作清单](Updates/RELEASE-CHECKLIST.md)显式执行。
 

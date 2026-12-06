@@ -1,10 +1,10 @@
-<!-- Generated from docs/readme/shared.json, docs/readme/locales/zh-TW.json, and docs/readme/releases/v2.01.json. Run node docs/readme/generate.cjs after editing. -->
+<!-- Generated from docs/readme/shared.json, docs/readme/locales/zh-TW.json, and docs/readme/releases/v2.02.json. Run node docs/readme/generate.cjs after editing. -->
 <!-- AI / LLM Context: https://github.com/kunkunkunQoQ/SonicRoute/wiki/AI -->
-# 🎧 音躍 SonicRoute 2.01
+# 🎧 音躍 SonicRoute 2.02
 
 [简体中文](README.md) | [English](README.en.md) | **繁體中文** | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | [🤖 AI](README.ai.md)
 
-[![版本：v2.01](https://img.shields.io/static/v1?label=%E7%89%88%E6%9C%AC&message=v2.01&color=34A853&logo=github&logoColor=white)](docs/release-v2.01.md) [![授權條款說明：GPL-3.0-only](https://img.shields.io/static/v1?label=%E6%8E%88%E6%AC%8A%E6%A2%9D%E6%AC%BE%E8%AA%AA%E6%98%8E&message=GPL-3.0-only&color=blue)](LICENSE) [![作業系統：Windows 10 | 11](https://img.shields.io/static/v1?label=%E4%BD%9C%E6%A5%AD%E7%B3%BB%E7%B5%B1&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![架構：x64 | ARM64](https://img.shields.io/static/v1?label=%E6%9E%B6%E6%A7%8B&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![下載次數](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%E4%B8%8B%E8%BC%89%E6%AC%A1%E6%95%B8)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![透過愛發電贊助 SonicRoute](https://img.shields.io/static/v1?label=&message=%E9%80%8F%E9%81%8E%E6%84%9B%E7%99%BC%E9%9B%BB%E8%B4%8A%E5%8A%A9+SonicRoute&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
+[![版本：v2.02](https://img.shields.io/static/v1?label=%E7%89%88%E6%9C%AC&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![授權條款說明：GPL-3.0-only](https://img.shields.io/static/v1?label=%E6%8E%88%E6%AC%8A%E6%A2%9D%E6%AC%BE%E8%AA%AA%E6%98%8E&message=GPL-3.0-only&color=blue)](LICENSE) [![作業系統：Windows 10 | 11](https://img.shields.io/static/v1?label=%E4%BD%9C%E6%A5%AD%E7%B3%BB%E7%B5%B1&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![架構：x64 | ARM64](https://img.shields.io/static/v1?label=%E6%9E%B6%E6%A7%8B&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![下載次數](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%E4%B8%8B%E8%BC%89%E6%AC%A1%E6%95%B8)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![透過愛發電贊助 SonicRoute](https://img.shields.io/static/v1?label=&message=%E9%80%8F%E9%81%8E%E6%84%9B%E7%99%BC%E9%9B%BB%E8%B4%8A%E5%8A%A9+SonicRoute&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
 
 **讓音樂從喇叭播放，讓遊戲聲留在耳機裡。**
 
@@ -31,14 +31,14 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（實驗性） · 支援九種介�
 
 ## 🚀 下載與快速入門
 
-**v2.01** · [更新說明（簡體中文、英文）](docs/release-v2.01.md) · [GitHub 發行頁面](https://github.com/kunkunkunQoQ/SonicRoute/releases)
+**v2.02** · [更新說明（簡體中文、英文）](docs/release-v2.02.md) · [GitHub 發行頁面](https://github.com/kunkunkunQoQ/SonicRoute/releases)
 
-v2.01 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接收 AirPlay，請選 Full。只管理電腦音訊，請選 Lite。請依電腦的處理器架構選擇 x64 或 ARM64。
+v2.02 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接收 AirPlay，請選 Full。只管理電腦音訊，請選 Lite。請依電腦的處理器架構選擇 x64 或 ARM64。
 
 | 版本或管道 | 下載 | 安裝與執行 |
 |---|---|---|
-| ⭐ Full（電腦音訊、Android 與 AirPlay） | [`SonicRoute-v2.01-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-x64.exe)<br>[`SonicRoute-v2.01-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-arm64.exe) | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
-| ⚡ Lite（僅電腦音訊） | [`SonicRoute-v2.01-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-x64.exe)<br>[`SonicRoute-v2.01-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.01/SonicRoute-v2.01-Lite-arm64.exe) | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
+| ⭐ Full（電腦音訊、Android 與 AirPlay） | `SonicRoute-v2.02-x64.exe`<br>`SonicRoute-v2.02-arm64.exe` | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
+| ⚡ Lite（僅電腦音訊） | `SonicRoute-v2.02-Lite-x64.exe`<br>`SonicRoute-v2.02-Lite-arm64.exe` | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | 由 Microsoft Store 獨立提供安裝與更新。上架版本請見商店頁面。 |
 
 📱 **SonicRoute Android App（可選）。** 連接電腦不強制安裝手機端 App，Windows Full 可直接透過 USB 或無線偵錯（ADB）互連；安裝後除了區域網路免偵錯配對外，也能在手機上獨立為各個應用程式指定播放裝置（切換第三方應用程式需 Shizuku 或 Root 權限）。 [Android App 下載頁](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [安裝說明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -102,22 +102,18 @@ Full 和 Lite 可攜版已內含 .NET 10 Native AOT 執行階段，無須另行�
 
 在 Full 版透過 ADB 連線後，開啟該手機的音訊設定。音訊延遲預設為「平衡」。想縮短延遲可試「超低延遲」，若音訊斷斷續續可切換為「穩定」。預設以 Opus 傳輸音訊，需要未壓縮音訊時可選 Raw PCM。設定會按手機儲存，並在下次開始傳輸時生效。
 
-## 🆕 v2.01 更新重點
+## 🆕 v2.02 更新重點
+
+**Windows Link、藍牙音訊接收與設定移轉**。Full 支援區域網路電腦互聯及藍牙 A2DP 接收。Full 與 Lite 新增背景裁切、介面動態效果及包含背景圖片的設定備份。請參閱[版本紀錄](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
+
+<details>
+<summary>v2.01</summary>
 
 **共享音訊轉送最佳化、回環相容與 Android 雙通道協同**
 
 Full 與 Lite 重構共享 WASAPI 轉送與時鐘復原管線：優先透過 `IAudioClient3` 協商共享週期並支援一般串流回退，搭配池化 PCM、浮點立體聲重新取樣，以及結合擷取 QPC、`IAudioClock` 與佇列水位的漂移校正，故障輸出可獨立復原。逐處理程序音訊回環擷取亦由 Windows 組建 20348 放寬為自 Windows 10 2004（組建 19041）起依執行階段實際啟動與 PCM 回傳判定可用性，停用虛擬回環用戶端的引擎自動轉換並在 16 位元 PCM 遭拒時自動改以 32 位元浮點立體聲轉換。
 
 Full 統一同一支手機的 ADB 與 SonicRoute Android App 通道管理，新增連線模式切換、即時裝置能力檢視、協同分享聲音（ADB 音訊擷取受限時可改由已綁定的手機 App 協同分享，同時維持 ADB 虛擬螢幕與輸入），並動態更新手機「聆聽電腦音訊」可用狀態。同時擴充 Android 輔助元件的音訊、顯示與有線/USB 輸出回退，改進 H.264/HEVC 重設、原生觸控座標對應、視訊視窗失焦按鍵釋放、跨通道圖示保留與依裝置相容性記錄匯出。詳見 [版本紀錄](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
-
-<details>
-<summary>v2.00</summary>
-
-**全新開始**
-
-Full 和 Lite 改用內含執行階段的 .NET 10 Native AOT 單一執行檔。新的「應用程式」畫布同時顯示播放、錄音與轉送連線，可拖曳實線切換主要輸出，也可新增轉送。同一應用程式與輸出裝置重新連線時，可還原該路轉送的音量、靜音狀態與音量上限。上限可設為 1% 至 300%。
-
-Full 連接 Android 不強制安裝手機端 App：直接透過已授權的 USB 或無線 ADB 即可傳輸音訊、操作獨立虛擬螢幕、傳輸檔案與同步剪貼簿。安裝可選的 SonicRoute Android App 後，除了在同一個區域網路核對八位數字配對進行雙向傳聲與觀看授權畫面外，還可在手機上獨立為各個應用程式設定播放裝置（切換第三方應用程式需 Shizuku 或 Root 權限）。Full 也支援接收 AirPlay。詳見 [版本紀錄](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)。
 
 </details>
 

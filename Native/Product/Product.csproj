@@ -8,7 +8,7 @@
     <AssemblyTitle Condition="'$(SonicRouteEdition)'=='Lite'">SonicRoute Lite</AssemblyTitle>
     <Product>SonicRoute</Product>
     <Description>SonicRoute .NET 10 Native AOT</Description>
-    <DefineConstants Condition="'$(SonicRouteBetaTag)' != ''">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
+    <DefineConstants Condition="'$(SonicRouteReleaseChannel)' == 'Beta'">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
     <PublishAot>true</PublishAot>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
@@ -34,6 +34,7 @@
     <BuiltinLanguage Include="../../SonicRoute/Resources/Lang/*.json" />
     <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="WindowsLink/Lang/*.json" LogicalName="SonicRoute.Resources.WindowsLink.%(Filename)%(Extension)" />
+    <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="Bluetooth/Lang/*.json" LogicalName="SonicRoute.Resources.Bluetooth.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../SonicRoute/SonicRoute.png" LogicalName="SonicRoute.SonicRoute.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">

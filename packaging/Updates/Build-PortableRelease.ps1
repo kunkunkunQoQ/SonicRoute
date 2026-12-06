@@ -1,12 +1,13 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$DotnetPath,[string]$VsRoot,[string]$ToolCache)
+param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$DotnetPath,[string]$VsRoot,[string]$ToolCache,
+      [ValidateSet('Stable','Beta')][string]$Channel='Stable')
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/ReleaseLayout.ps1"
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 if(Test-Path -LiteralPath $output){throw 'Use a fresh output directory; existing builds are never deleted or overwritten.'}
 $version=([xml](Get-Content -LiteralPath "$root/build/Version.props" -Raw)).Project.PropertyGroup.SonicRouteVersion
-$matrix=@(Get-ReleaseMatrix $version)
+$matrix=@(Get-ReleaseMatrix $version $Channel)
 $dotnet=Resolve-ReleaseDotnet $DotnetPath
 $before=Get-ReleaseSourceState $root
 $priorDotnetRoot=$env:DOTNET_ROOT
@@ -16,16 +17,16 @@ Push-Location -LiteralPath $root
 try {
     $env:DOTNET_ROOT=Split-Path -Parent $dotnet
     $assets=Join-Path $output 'assets';New-Item -ItemType Directory -Path $assets -Force|Out-Null
-    & $dotnet build "$root/SonicRoute.Native.slnx" -c Release "-p:ArtifactsPath=$output/solution" --nologo
+    & $dotnet build "$root/SonicRoute.Native.slnx" -c Release "-p:SonicRouteReleaseChannel=$Channel" "-p:ArtifactsPath=$output/solution" --nologo
     if($LASTEXITCODE -ne 0){throw 'Solution Release build failed.'}
     foreach($variant in $matrix){
         if($variant.Edition -in @('Lite','Full')){
             $destination=Join-Path $output "$($variant.Edition.ToLowerInvariant())-$($variant.Framework)-$($variant.Architecture)"
             Write-Host "Publishing $($variant.Asset) ($($variant.Framework), win-$($variant.Architecture))..."
             & "$root/Native/Build-Product.ps1" -Edition $variant.Edition -Architecture $variant.Architecture `
-                -OutputRoot $output -PublishDirectory $destination -Dotnet $dotnet -VsRoot $VsRoot -ToolCache $ToolCache | Out-Null
+                -OutputRoot $output -PublishDirectory $destination -Dotnet $dotnet -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel | Out-Null
             $buildPath=Join-Path $output "build/$($variant.Edition)-$($variant.Architecture)"
-            $restore=Get-Content -LiteralPath (Join-Path $buildPath 'obj/Product/project.assets.json') -Raw | ConvertFrom-Json
+            $restore=Get-Content -LiteralPath (Join-Path $buildPath 'obj/Product/project.assets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
             $libraries=$restore.libraries.PSObject.Properties.Name
             $frameworks=$restore.project.frameworks.PSObject.Properties.Value
             $frameworkReferences=@(foreach($framework in $frameworks){$framework.frameworkReferences.PSObject.Properties.Name})
@@ -47,7 +48,7 @@ try {
             Compress-Archive -LiteralPath $legacyFiles -DestinationPath (Join-Path $assets $variant.Asset)
         }
     }
-    & "$PSScriptRoot/New-UpdateManifest.ps1" -AssetsDirectory $assets -Version $version
+    & "$PSScriptRoot/New-UpdateManifest.ps1" -AssetsDirectory $assets -Version $version -Channel $Channel
     $after=Get-ReleaseSourceState $root
     if($before.Commit -ne $after.Commit -or $before.Tree -ne $after.Tree -or $before.Clean -ne $after.Clean -or
         $before.WorkingSetHash -ne $after.WorkingSetHash){throw 'Source changed during the build; do not publish these artifacts.'}
@@ -56,7 +57,7 @@ try {
         $item=Get-Item -LiteralPath (Join-Path $assets $name)
         @{name=$item.Name;size=$item.Length;sha256=(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()}
     }
-    $receipt=[ordered]@{schemaVersion=1;version=$version;commit=$before.Commit;tree=$before.Tree;clean=$before.Clean;solutionBuildVerified=$true;
+    $receipt=[ordered]@{schemaVersion=1;version=$version;channel=$Channel;commit=$before.Commit;tree=$before.Tree;clean=$before.Clean;solutionBuildVerified=$true;
         workingSetSha256=$before.WorkingSetHash;sdk=(& $dotnet --version|Out-String).Trim();assets=@($receiptAssets)}
     [IO.File]::WriteAllText((Join-Path $output 'build-receipt.json'),($receipt|ConvertTo-Json -Depth 6),[Text.UTF8Encoding]::new($false))
 } finally {$env:DOTNET_ROOT=$priorDotnetRoot;Pop-Location}

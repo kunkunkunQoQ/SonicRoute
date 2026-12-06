@@ -9,7 +9,8 @@ if(Test-Path -LiteralPath $output){throw 'Use a fresh worker-check directory; pr
 $dotnet=Resolve-ReleaseDotnet $DotnetPath
 $version=([xml][IO.File]::ReadAllText("$PSScriptRoot/../../../build/Version.props")).Project.PropertyGroup.SonicRouteVersion
 $project=Join-Path $PSScriptRoot 'WorkerChecks/Checks.csproj'
-$candidate=Join-Path ([IO.Path]::GetFullPath($AssetsDirectory)) "SonicRoute-v$version-Lite-x64.exe"
+$variant=Get-ReleaseMatrix $version | Where-Object { $_.Edition -eq 'Lite' -and $_.Architecture -eq 'x64' }
+$candidate=Join-Path ([IO.Path]::GetFullPath($AssetsDirectory)) $variant.Asset
 if(!(Test-Path -LiteralPath $candidate -PathType Leaf)){throw "Missing Lite x64 candidate: $candidate"}
 New-Item -ItemType Directory -Path $output|Out-Null
 $tfm='net10.0-windows'

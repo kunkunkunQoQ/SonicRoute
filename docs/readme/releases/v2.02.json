@@ -1,0 +1,11 @@
+{
+  "zh-CN": "**Windows Link、蓝牙音频接收与配置迁移**。Full 支持局域网电脑互联及蓝牙 A2DP 接收。Full 与 Lite 增加背景裁切、界面动效和可携带背景图片的配置备份。详见{history}。",
+  "en-US": "**Windows Link, Bluetooth reception, and portable backups.** Full adds LAN PC sharing and Bluetooth A2DP reception. Full and Lite gain background cropping, interface animations, and configuration backups with theme images. See {history}.",
+  "zh-TW": "**Windows Link、藍牙音訊接收與設定移轉**。Full 支援區域網路電腦互聯及藍牙 A2DP 接收。Full 與 Lite 新增背景裁切、介面動態效果及包含背景圖片的設定備份。請參閱{history}。",
+  "ja-JP": "**Windows Link、Bluetooth 受信、設定バックアップ**。Full は LAN 上の PC 連携と Bluetooth A2DP 受信に対応します。Full と Lite には背景の切り抜き、画面アニメーション、背景画像を含む設定バックアップが加わりました。詳しくは{history}を参照してください。",
+  "ko-KR": "**Windows Link, Bluetooth 수신, 설정 백업**. Full은 LAN PC 연결과 Bluetooth A2DP 수신을 지원합니다. Full과 Lite에는 배경 자르기, 화면 애니메이션, 배경 이미지를 포함하는 설정 백업이 추가되었습니다. 자세한 내용은 {history}를 참조하세요.",
+  "de-DE": "**Windows Link, Bluetooth-Empfang und portable Sicherungen.** Full unterstützt die PC-Verbindung im LAN und den Empfang per Bluetooth A2DP. Full und Lite bieten Hintergrundzuschnitt, Animationen und Konfigurationssicherungen mit Hintergrundbildern. Siehe {history}.",
+  "fr-FR": "**Windows Link, réception Bluetooth et sauvegarde portable.** Full permet de relier des PC sur le réseau local et de recevoir de l’audio Bluetooth A2DP. Full et Lite ajoutent le recadrage des fonds, des animations et des sauvegardes de configuration avec les images de thème. Voir {history}.",
+  "es-ES": "**Windows Link, recepción Bluetooth y copias portátiles.** Full incorpora conexiones entre PC en la red local y recepción Bluetooth A2DP. Full y Lite añaden recorte de fondos, animaciones y copias de configuración con imágenes de tema. Consulta {history}.",
+  "ru-RU": "**Windows Link, приём Bluetooth и переносимые резервные копии.** Full поддерживает связь между ПК по локальной сети и приём Bluetooth A2DP. В Full и Lite добавлены обрезка фона, анимации и резервные копии настроек с изображениями темы. См. {history}."
+}

@@ -1,11 +1,11 @@
 param([ValidateSet('Full','Lite')][string]$Edition = 'Full',
       [ValidateSet('x64','arm64')][string]$Architecture = 'x64', [string]$DotnetPath,
       [string]$OutputRoot, [switch]$NoReadyToRun, [string]$LocalBindingDirectory,
-      [string]$VsRoot, [string]$ToolCache)
+      [string]$VsRoot, [string]$ToolCache, [ValidateSet('Stable','Beta')][string]$Channel = 'Stable')
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 $lab = Split-Path -Parent $repo
-if (!$OutputRoot) { $OutputRoot = Join-Path $lab 'outputs/native-product-beta/editions' }
+if (!$OutputRoot) { $OutputRoot = Join-Path $lab "outputs/native-product-$($Channel.ToLowerInvariant())/editions" }
 $OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 if (!$OutputRoot.StartsWith($lab + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Edition artifacts must stay inside the Lab.' }
 function Assert-EditionPath([string]$Path) {
@@ -24,7 +24,7 @@ $env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
 $destination = Join-Path $OutputRoot ($Edition + '-' + $Architecture)
 Assert-EditionPath $destination
 $version = [string]([xml](Get-Content -LiteralPath (Join-Path $repo 'build\Version.props') -Raw)).Project.PropertyGroup.SonicRouteVersion
-$variant = Get-ReleaseMatrix $version | Where-Object { $_.Edition -eq $Edition -and $_.Architecture -eq $Architecture }
+$variant = Get-ReleaseMatrix $version $Channel | Where-Object { $_.Edition -eq $Edition -and $_.Architecture -eq $Architecture }
 $asset = Join-Path $OutputRoot $variant.Asset
 Assert-EditionPath $asset
 Import-Module (Join-Path $PSScriptRoot 'LocalEdition.psm1')
@@ -52,7 +52,7 @@ $log = Join-Path $OutputRoot "build/$Edition-$Architecture/publish.log"
 # -NoReadyToRun remains accepted for callers of the former managed build.
 # NuGet uses the common temp directory for locks on the shared package cache.
 & (Join-Path $repo 'Native/Build-Product.ps1') -Edition $Edition -Architecture $Architecture -Dotnet $dotnet `
-    -OutputRoot $OutputRoot -PublishDirectory $publishDirectory -VsRoot $VsRoot -ToolCache $ToolCache | Out-Null
+    -OutputRoot $OutputRoot -PublishDirectory $publishDirectory -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel | Out-Null
 $temporaryAsset = Join-Path $OutputRoot ($variant.Asset + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 if ($Edition -eq 'Lite' -and (Test-Path -LiteralPath (Join-Path $publishDirectory 'AndroidRuntime'))) { throw 'Lite output contains phone runtime files.' }
 # Only the single executable is distributed; legacy loose files in a reused Full build
