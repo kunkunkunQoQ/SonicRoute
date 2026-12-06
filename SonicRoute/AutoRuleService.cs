@@ -264,6 +264,10 @@ namespace SonicRoute
 
         private static bool IsExternalTrigger(string? name) =>
             name?.StartsWith("android:", StringComparison.OrdinalIgnoreCase) == true ||
+#if SONICROUTE_NATIVE
+            name?.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase) == true ||
+            name?.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase) == true ||
+#endif
             string.Equals(name, "airplay:receiver", StringComparison.OrdinalIgnoreCase);
 
         private static string? ComputeSnapshotTarget(List<AutoRule> rules)

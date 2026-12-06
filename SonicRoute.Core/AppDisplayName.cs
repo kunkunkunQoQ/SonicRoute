@@ -11,10 +11,11 @@ namespace SonicRoute.Core
         /// <summary>可选外部应用标识解析器（例如 Android 包名 / 设备整机音频标识）。</summary>
         public static Func<string, string?>? ExternalNameResolver { get; set; }
 
-        public static string Get(AudioAppInfo app)
+        public static string Get(AudioAppInfo app) => Get(app, ConfigService.Load());
+
+        public static string Get(AudioAppInfo app, AppConfig cfg)
         {
             if (app == null) return "";
-            var cfg = ConfigService.Load();
             var pn = app.ProcessName;
             if (!string.IsNullOrWhiteSpace(pn) &&
                 cfg.AppNames.TryGetValue(pn!, out var n) && !string.IsNullOrWhiteSpace(n))
@@ -30,19 +31,23 @@ namespace SonicRoute.Core
         }
 
         /// <summary>按进程名返回自定义名；无则返回 fallback（外部 android: 标识优先解析为应用/手机名）。</summary>
-        public static string Get(string? processName, string fallback)
+        public static string Get(string? processName, string fallback) => Get(processName, fallback, ConfigService.Load());
+
+        public static string Get(string? processName, string fallback, AppConfig cfg)
         {
-            var cfg = ConfigService.Load();
             if (!string.IsNullOrWhiteSpace(processName) &&
                 cfg.AppNames.TryGetValue(processName!, out var n) && !string.IsNullOrWhiteSpace(n))
                 return n;
-            if (IsAndroidIdentifier(processName))
+            if (IsExternalIdentifier(processName))
             {
                 var resolved = ResolveExternalName(processName!);
                 if (!string.IsNullOrWhiteSpace(resolved)) return resolved!;
-                if (!string.IsNullOrWhiteSpace(fallback) && !IsAndroidIdentifier(fallback))
+                if (!string.IsNullOrWhiteSpace(fallback) && !IsExternalIdentifier(fallback))
                     return fallback;
-                return StripAndroidFallback(processName!);
+                if (IsAndroidIdentifier(processName)) return StripAndroidFallback(processName!);
+                if (processName!.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase)) return "Bluetooth";
+                if (processName.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase)) return "Windows";
+                return "AirPlay";
             }
             return fallback;
         }
@@ -51,12 +56,17 @@ namespace SonicRoute.Core
         public static string FormatIdentifier(string? identifier)
         {
             if (string.IsNullOrWhiteSpace(identifier)) return "";
-            if (!IsAndroidIdentifier(identifier)) return identifier!;
+            if (!IsExternalIdentifier(identifier)) return identifier!;
             return Get(identifier, "");
         }
 
         private static bool IsAndroidIdentifier(string? value) =>
             !string.IsNullOrWhiteSpace(value) && value!.StartsWith(AndroidPrefix, StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsExternalIdentifier(string? value) => IsAndroidIdentifier(value)
+            || value?.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase) == true
+            || value?.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase) == true
+            || string.Equals(value, "airplay:receiver", StringComparison.OrdinalIgnoreCase);
 
         private static string? ResolveExternalName(string identifier)
         {

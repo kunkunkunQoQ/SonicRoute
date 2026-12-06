@@ -745,14 +745,24 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
     }
     private void AttachOutputFailure(IPcmPlayer player, int generation)
     {
-        void FailedExternal(Exception error) => _ = Task.Run(() => RecoverExternalOutputAsync(player, generation, error));
+        int reported = 0;
+        void FailedExternal(Exception error)
+        {
+            if (Interlocked.Exchange(ref reported, 1) == 0)
+                _ = Task.Run(() => RecoverExternalOutputAsync(player, generation, error));
+        }
         void Failed(Exception error)
         {
             if (generation != Volatile.Read(ref _generation) || !ReferenceEquals(_player, player)) return;
+            if (Interlocked.Exchange(ref reported, 1) != 0) return;
             Volatile.Write(ref _renderFailure, error); Log("Audio output: " + error.Message);
             try { _run?.Cancel(); } catch (ObjectDisposedException) { }
         }
-        if (player is WasapiPcmPlayer wasapi) wasapi.Failed += Failed;
+        if (player is WasapiPcmPlayer wasapi)
+        {
+            wasapi.Failed += Failed;
+            if (wasapi.Failure is { } error) Failed(error);
+        }
         else if (player is AndroidPhonePcmPlayer phone)
         {
             phone.Failed += FailedExternal;

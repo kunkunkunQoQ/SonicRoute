@@ -53,7 +53,8 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         if (resolveMirrorGain != null) _mirrors.InitialGain = id => resolveMirrorGain(PreferenceKey, id);
         // A display name is enough for a card, but two senders may share it.
         _rememberOnlyWhenActive = ExternalAudioPreference.IsWindowsKey(preferenceKey);
-        if (preferenceKey?.StartsWith(ExternalAudioPreference.AirPlayPrefix + "id:", StringComparison.Ordinal) == true)
+        if (preferenceKey?.StartsWith(ExternalAudioPreference.AirPlayPrefix + "id:", StringComparison.Ordinal) == true
+            || ExternalAudioPreference.IsBluetoothKey(preferenceKey))
             LoadInitialPlayback();
     }
 
@@ -143,7 +144,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         {
             var state = State;
             _preferences!.RememberExternalAudio(new(key, Name, null, state.Volume, state.Muted, _initial?.Outputs ?? [null],
-                Visible: !_rememberOnlyWhenActive, Resume: !_rememberOnlyWhenActive));
+                Visible: !_rememberOnlyWhenActive, Resume: !_rememberOnlyWhenActive && !ExternalAudioPreference.IsBluetoothKey(key)));
         }
     }
 
@@ -329,7 +330,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             try { previous.Stop(); }
             catch (Exception ex) when (previous is AndroidPhonePcmPlayer or WasapiPcmPlayer)
             { System.Diagnostics.Trace.WriteLine("AirPlay previous output: " + ex.GetType().Name); }
-            if (_rememberOnlyWhenActive && next is WasapiPcmPlayer wasapi)
+            if (next is WasapiPcmPlayer wasapi)
                 await wasapi.PlayAndConfirmAsync(_lifetime).ConfigureAwait(false);
             else next.Play();
         }
@@ -355,15 +356,21 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
 
     private void SetPlayer(IPcmPlayer next)
     {
-        Volatile.Write(ref _player, next);
-        Volatile.Write(ref _failedPlayer, null);
+        lock (_gate)
+        {
+            Volatile.Write(ref _failedPlayer, null);
+            Volatile.Write(ref _player, next);
+        }
         _mirrors.SetPrimary(next);
         if (next is WasapiPcmPlayer wasapi)
-            wasapi.Failed += _ => QueuePrimaryFallback(next, allowWindowsFallback: _rememberOnlyWhenActive);
+        {
+            wasapi.Failed += _ => QueuePrimaryFallback(next);
+            if (wasapi.Failure != null) QueuePrimaryFallback(next);
+        }
         if (next is AndroidPhonePcmPlayer phone)
         {
-            phone.Failed += _ => QueuePrimaryFallback(phone, allowWindowsFallback: true);
-            if (phone.Failure != null) QueuePrimaryFallback(phone, allowWindowsFallback: true);
+            phone.Failed += _ => QueuePrimaryFallback(phone);
+            if (phone.Failure != null) QueuePrimaryFallback(phone);
         }
     }
 
@@ -383,10 +390,13 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         if (changed) _changed();
     }
 
-    private void QueuePrimaryFallback(IPcmPlayer failedPlayer, bool allowWindowsFallback)
+    private void QueuePrimaryFallback(IPcmPlayer failedPlayer)
     {
-        if (!ReferenceEquals(Volatile.Read(ref _player), failedPlayer) || _lifetime.IsCancellationRequested) return;
-        Volatile.Write(ref _failedPlayer, failedPlayer);
+        lock (_gate)
+        {
+            if (_disposed || !ReferenceEquals(_player, failedPlayer) || _failedPlayer != null || _lifetime.IsCancellationRequested) return;
+            Volatile.Write(ref _failedPlayer, failedPlayer);
+        }
         // Output failure callbacks may run on the renderer's own pump thread. Retire it on a separate worker.
         _ = Task.Run(async () =>
         {
@@ -402,7 +412,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
                     lock (_gate)
                         active = !_disposed && _state.State == CaptureState.Receiving && ReferenceEquals(_player, failedPlayer);
                     if (!active) return;
-                    (changed, failed, cancelled) = await FallbackFromPrimaryLockedAsync(allowWindowsFallback, "AirPlay output fallback").ConfigureAwait(false);
+                    (changed, failed, cancelled) = await FallbackFromPrimaryLockedAsync("External audio output fallback").ConfigureAwait(false);
                 }
                 finally { _routes.Release(); }
             }
@@ -444,7 +454,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
                     if (current is AndroidPhonePcmPlayer active && AndroidDeviceIdentity.Matches(device, active.Device))
                     {
                         Volatile.Write(ref _failedPlayer, active);
-                        var fallback = await FallbackFromPrimaryLockedAsync(allowWindowsFallback: true, "AirPlay phone output fallback").ConfigureAwait(false);
+                        var fallback = await FallbackFromPrimaryLockedAsync("External audio phone output fallback").ConfigureAwait(false);
                         changed |= fallback.Changed;
                         failed = fallback.Failed;
                         cancelled = fallback.Cancelled;
@@ -465,7 +475,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             else if (changed) _changed();
         });
 
-    private async Task<(bool Changed, bool Failed, bool Cancelled)> FallbackFromPrimaryLockedAsync(bool allowWindowsFallback, string tracePrefix)
+    private async Task<(bool Changed, bool Failed, bool Cancelled)> FallbackFromPrimaryLockedAsync(string tracePrefix)
     {
         bool changed = false;
         string[] remaining = _mirrors.IdsSnapshot();
@@ -479,7 +489,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { return (changed, false, true); }
             catch (Exception ex) { System.Diagnostics.Trace.WriteLine(tracePrefix + ": " + ex.GetType().Name); }
         }
-        if (allowWindowsFallback && State.OutputId != null)
+        if (State.OutputId != null)
         {
             try
             {

@@ -1,9 +1,62 @@
+using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
 
 namespace SonicRoute.Native.Monitoring;
 
-public readonly record struct ProcessTrace(bool Started, uint ProcessId, string ProcessName);
+public readonly record struct ProcessTrace(bool Started, uint ProcessId, string ProcessName, long Timestamp = 0);
+
+internal sealed class ProcessTraceNames
+{
+    private readonly Dictionary<uint, (long StartedAt, string Name)> _live = [];
+
+    internal void Seed()
+    {
+        lock (_live)
+        {
+            foreach (var process in Process.GetProcesses())
+            {
+                using (process)
+                {
+                    try
+                    {
+                        uint id = checked((uint)process.Id);
+                        if (_live.ContainsKey(id)) continue;
+                        long startedAt = process.StartTime.ToFileTimeUtc();
+                        string name = process.ProcessName;
+                        if (name.Length > 0 && !process.HasExited) _live.Add(id, (startedAt, name + ".exe"));
+                    }
+                    catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
+                        or NotSupportedException or ArgumentException) { }
+                }
+            }
+        }
+    }
+
+    internal ProcessTrace Resolve(ProcessTrace item)
+    {
+        lock (_live)
+        {
+            bool found = _live.TryGetValue(item.ProcessId, out var process);
+            if (item.Started)
+            {
+                if (!found || item.Timestamp >= process.StartedAt)
+                    _live[item.ProcessId] = (item.Timestamp, item.ProcessName);
+                return item;
+            }
+
+            if (found && item.Timestamp != 0 && item.Timestamp >= process.StartedAt)
+            {
+                _live.Remove(item.ProcessId);
+                if (process.StartedAt != 0) return item with { ProcessName = process.Name };
+            }
+            // StopTrace can truncate the image name. A missing or stale association
+            // asks the consumer for a fresh snapshot instead of matching a prefix.
+            return item with { ProcessName = "" };
+        }
+    }
+}
 
 // All interfaces belong to the MTA. WMI owns its callback reference until cancellation.
 // Consumers must return promptly without synchronously waiting for unsubscription; no private worker, queue or sampling timer is needed.
@@ -56,8 +109,11 @@ public sealed partial class ProcessTraceSubscription : IAsyncDisposable
             owner._services = services;
             // Local DCOM with authentication and impersonation; preserve the current user's token.
             Marshal.ThrowExceptionForHR(CoSetProxyBlanket(services, 10, 0, 0, 3, 3, 0, 0));
-            owner.Subscribe(true, changed, stopped);
-            owner.Subscribe(false, changed, stopped);
+            var names = new ProcessTraceNames();
+            void ResolveAndNotify(ProcessTrace item) => changed(names.Resolve(item));
+            owner.Subscribe(true, ResolveAndNotify, stopped);
+            owner.Subscribe(false, ResolveAndNotify, stopped);
+            names.Seed();
             return owner;
         }
         catch { owner.CloseOnMta(); throw; }
@@ -151,17 +207,22 @@ internal sealed partial class ProcessTraceSink(bool start, Action<ProcessTrace> 
                     nint obj = ((nint*)objects)[i];
                     if (obj == 0) continue;
                     var get = (delegate* unmanaged[Stdcall]<nint,char*,int,Variant*,nint,nint,int>)ProcessTraceSubscription.Slot(obj, 4);
-                    Variant name = default, pid = default;
+                    Variant name = default, pid = default, time = default;
                     try
                     {
-                        fixed (char* keyName = "ProcessName", keyPid = "ProcessID")
+                        fixed (char* keyName = "ProcessName", keyPid = "ProcessID", keyTime = "TIME_CREATED")
                         {
                             if (get(obj,keyName,0,&name,0,0) < 0 || name.Type != 8 || name.Value == 0 ||
                                 get(obj,keyPid,0,&pid,0,0) < 0 || (pid.Type != 3 && pid.Type != 19)) continue;
+                            _ = get(obj,keyTime,0,&time,0,0);
                         }
-                        changed(new ProcessTrace(start, unchecked((uint)pid.Value), Marshal.PtrToStringBSTR(name.Value)));
+                        long timestamp = 0;
+                        if (time.Type is 20 or 21) timestamp = (long)time.Value;
+                        else if (time.Type == 8 && time.Value != 0)
+                            long.TryParse(Marshal.PtrToStringBSTR(time.Value), NumberStyles.None, CultureInfo.InvariantCulture, out timestamp);
+                        changed(new ProcessTrace(start, unchecked((uint)pid.Value), Marshal.PtrToStringBSTR(name.Value), timestamp));
                     }
-                    finally { VariantClear(ref name); VariantClear(ref pid); }
+                    finally { VariantClear(ref name); VariantClear(ref pid); VariantClear(ref time); }
                 }
             }
             return 0;

@@ -26,7 +26,9 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
     private readonly AndroidRuntimeBundle? _bundle;
     private readonly string? _runtimeDirectory;
     private readonly IAdbTransport? _explicitTransport;
+    private readonly object _transportGate = new();
     private IAdbTransport? _resolvedTransport;
+    private Task? _transportDisposal;
     private bool _catalogVerified;
     private readonly object _encoderGate = new();
     private readonly Dictionary<string, AndroidEncoderCatalog> _encoderCatalogs = new(StringComparer.Ordinal);
@@ -201,18 +203,12 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
     internal Task<IAdbTransport> ResolveTransportAsync(CancellationToken token)
     {
         token.ThrowIfCancellationRequested();
-        if (_explicitTransport != null) return Task.FromResult(_explicitTransport);
-        var existing = Volatile.Read(ref _resolvedTransport);
-        if (existing != null) return Task.FromResult(existing);
-
-        var created = new ArbitratedAdbTransport(new IPEndPoint(IPAddress.Loopback, 5037));
-        var prior = Interlocked.CompareExchange(ref _resolvedTransport, created, null);
-        if (prior != null)
+        lock (_transportGate)
         {
-            _ = created.DisposeAsync();
-            return Task.FromResult(prior);
+            ObjectDisposedException.ThrowIf(_transportDisposal != null, this);
+            return Task.FromResult(_explicitTransport ??
+                (_resolvedTransport ??= new ArbitratedAdbTransport(new IPEndPoint(IPAddress.Loopback, 5037))));
         }
-        return Task.FromResult<IAdbTransport>(created);
     }
 
     private async Task<T> ExecuteWithTransportAsync<T>(CancellationToken token, Func<IAdbTransport, Task<T>> operation)
@@ -369,24 +365,25 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
         return Task.CompletedTask;
     }
 
-    public void Dispose()
+    public void Dispose() => DisposeAsync().AsTask().GetAwaiter().GetResult();
+
+    public ValueTask DisposeAsync()
     {
-        StopWifiAliasChecksAsync().GetAwaiter().GetResult();
-        var resolved = Interlocked.Exchange(ref _resolvedTransport, null);
-        if (resolved is IAsyncDisposable asyncDisposable)
-            asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
-        else if (resolved is IDisposable disposable)
-            disposable.Dispose();
+        lock (_transportGate)
+            return new ValueTask(_transportDisposal ??= DisposeOwnedTransportAsync());
     }
 
-    public async ValueTask DisposeAsync()
+    private async Task DisposeOwnedTransportAsync()
     {
-        await StopWifiAliasChecksAsync().ConfigureAwait(false);
         var resolved = Interlocked.Exchange(ref _resolvedTransport, null);
-        if (resolved is IAsyncDisposable asyncDisposable)
-            await asyncDisposable.DisposeAsync().ConfigureAwait(false);
-        else if (resolved is IDisposable disposable)
-            disposable.Dispose();
+        try { await StopWifiAliasChecksAsync().ConfigureAwait(false); }
+        finally
+        {
+            if (resolved is IAsyncDisposable asyncDisposable)
+                await asyncDisposable.DisposeAsync().ConfigureAwait(false);
+            else if (resolved is IDisposable disposable)
+                disposable.Dispose();
+        }
     }
 
     private static string FormatDevicesText(IReadOnlyList<AndroidDevice> devices)

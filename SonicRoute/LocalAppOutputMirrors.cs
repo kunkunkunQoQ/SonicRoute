@@ -446,7 +446,15 @@ internal static partial class LocalAppOutputMirrors
 #endif
             );
             var sink = new Sink(id, player);
-            player.Failed += error => RecordAndPruneFailed(sink, error);
+            int reported = 0;
+            void Failed(Exception error)
+            {
+                if (Interlocked.Exchange(ref reported, 1) == 0) RecordAndPruneFailed(sink, error);
+            }
+            player.Failed += Failed;
+#if SONICROUTE_NATIVE_PC
+            if (player.Failure is { } error) Failed(error);
+#endif
             return sink;
         }
 

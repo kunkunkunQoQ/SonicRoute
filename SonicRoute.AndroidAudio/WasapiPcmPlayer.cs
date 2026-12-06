@@ -19,6 +19,7 @@ public sealed partial class WasapiPcmPlayer : IPcmPlayer
     private readonly AndroidWasapiOutput _output;
     private readonly IWasapiPlaybackSource _source;
     public event Action<Exception>? Failed;
+    internal Exception? Failure => _output.Failure;
     internal string EndpointId => _output.EndpointId;
     internal int ActualRequestedLatencyMs => _output.LatencyMs;
     internal double DeviceDefaultPeriodMs => _output.DefaultPeriodMs;
@@ -48,12 +49,14 @@ public sealed partial class WasapiPcmPlayer : IPcmPlayer
         try
         {
             Play();
+            if (Failure is { } failure) throw new IOException("WASAPI render thread stopped", failure);
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(4));
             using var registration = deadline.Token.Register(() => playing.TrySetCanceled());
             try { await playing.Task.ConfigureAwait(false); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested && deadline.IsCancellationRequested)
             { throw new IOException("WASAPI did not start reading playback buffers.", new TimeoutException()); }
+            if (Failure is { } stopped) throw new IOException("WASAPI render thread stopped", stopped);
         }
         finally
         {

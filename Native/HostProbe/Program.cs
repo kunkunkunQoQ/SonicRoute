@@ -21,6 +21,13 @@ internal static class Program
             if (args is ["--read-playback"])
                 return SavedPlaybackStore.ReadAll().TryGetValue("fixture",out var playback) && playback.Preferred=="B" && playback.Outputs.SequenceEqual(new[]{"A","B"}) ? 0 : 3;
             if (args is ["--wait", var ev]) { using var quit = EventWaitHandle.OpenExisting(ev); return quit.WaitOne(15000) ? 0 : 2; }
+            if (args is ["--process-trace", var evidence])
+            {
+                Directory.CreateDirectory(evidence);
+                MonitorProcesses(evidence).GetAwaiter().GetResult();
+                Write(Path.Combine(evidence, "process-trace.json"));
+                return 0;
+            }
             if (NativePackageIdentity.IsPackaged())
             {
                 string path = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "SonicRoute.Phase1.TestIdentity");
@@ -166,13 +173,34 @@ internal static class Program
 
     private static async Task MonitorProcesses(string root)
     {
+        var names = new ProcessTraceNames();
+        _ = names.Resolve(new(true, 123, "OldLongProcess.exe", 100));
+        _ = names.Resolve(new(true, 123, "NewLongProcess.exe", 300));
+        Check("stale stop cannot consume reused PID", names.Resolve(new(false, 123, "OldLongProces", 200)).ProcessName == "");
+        Check("later stop resolves newer process", names.Resolve(new(false, 123, "NewLongProces", 400)).ProcessName == "NewLongProcess.exe");
+        Check("stopped PID association is retired", names.Resolve(new(false, 123, "NewLongProces", 410)).ProcessName == "");
+        string prefix = Guid.NewGuid().ToString("N")[..6];
+        await CheckProcessTraceChild(root, "SRW" + prefix + ".exe", startedBeforeSubscription: false);
+        await CheckProcessTraceChild(root, "SonicRouteProcessTrace-" + prefix + ".exe", startedBeforeSubscription: false);
+        await CheckProcessTraceChild(root, "SonicRoutePreExistingProcess-" + prefix + ".exe", startedBeforeSubscription: true);
+    }
+
+    private static async Task CheckProcessTraceChild(string root, string executable, bool startedBeforeSubscription)
+    {
         string name="Local\\SonicRoute.PhaseOne."+Guid.NewGuid().ToString("N");
         using var quit=new EventWaitHandle(false,EventResetMode.ManualReset,name);
         var started=new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
         var stopped=new TaskCompletionSource<uint>(TaskCreationOptions.RunContinuationsAsynchronously);
         uint wanted=0;
-        string childExe=Path.Combine(root,"SRW"+Guid.NewGuid().ToString("N")[..10]+".exe");
+        string childExe=Path.Combine(root,executable);
         File.Copy(Environment.ProcessPath!,childExe);
+        Process StartChild()
+        {
+            var info=new ProcessStartInfo(childExe){UseShellExecute=false,CreateNoWindow=true};
+            info.ArgumentList.Add("--wait"); info.ArgumentList.Add(name);
+            return Process.Start(info)!;
+        }
+        using var existing = startedBeforeSubscription ? StartChild() : null;
         using var deadline=new CancellationTokenSource(TimeSpan.FromSeconds(12));
         ProcessTraceSubscription sub;
         try
@@ -186,19 +214,19 @@ internal static class Program
             deadline.CancelAfter(Timeout.InfiniteTimeSpan);
         }
         catch(COMException e) when(e.HResult==unchecked((int)0x80041003)||e.HResult==unchecked((int)0x80070005))
-        { Evidence["WMI process trace"]="denied by OS 0x"+e.HResult.ToString("X8");return; }
-        catch(UnauthorizedAccessException e){Evidence["WMI process trace"]="denied by OS 0x"+e.HResult.ToString("X8");return;}
+        { quit.Set(); Evidence["WMI process trace"]="denied by OS 0x"+e.HResult.ToString("X8");return; }
+        catch(UnauthorizedAccessException e){quit.Set(); Evidence["WMI process trace"]="denied by OS 0x"+e.HResult.ToString("X8");return;}
+        catch { quit.Set(); throw; }
         await using(sub)
         {
-            var info=new ProcessStartInfo(childExe){UseShellExecute=false,CreateNoWindow=true};
-            info.ArgumentList.Add("--wait"); info.ArgumentList.Add(name);
-            using var child=Process.Start(info)!;
+            using var child=existing ?? StartChild();
             Volatile.Write(ref wanted,(uint)child.Id);
             try {
-                Check("WMI actual child start",await started.Task.WaitAsync(TimeSpan.FromSeconds(8))==wanted);
+                if (!startedBeforeSubscription)
+                    Check("WMI actual child start",await started.Task.WaitAsync(TimeSpan.FromSeconds(8))==wanted);
             }finally{quit.Set();}
             await child.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(6));
-            Check("WMI actual child stop",await stopped.Task.WaitAsync(TimeSpan.FromSeconds(8))==wanted);
+            Check("WMI actual child stop " + executable,await stopped.Task.WaitAsync(TimeSpan.FromSeconds(8))==wanted);
         }
         Evidence["WMI cancellation"]="completed";
     }

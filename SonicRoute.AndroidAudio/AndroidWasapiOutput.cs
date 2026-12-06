@@ -23,6 +23,7 @@ internal sealed class AndroidWasapiOutput : IDisposable
     internal int LatencyMs { get; private set; }
     internal double DefaultPeriodMs { get; private set; }
     internal RenderStreamFormat StreamFormat { get; private set; }
+    internal Exception? Failure => Volatile.Read(ref _failure);
     internal event Action<Exception>? Failed;
 
     internal AndroidWasapiOutput(IWasapiPlaybackSource source, string? endpoint, Guid? audioSession)
@@ -68,7 +69,7 @@ internal sealed class AndroidWasapiOutput : IDisposable
         }
         catch (Exception ex)
         {
-            lock (_gate) { _failure = ex; _pending?.TrySetException(ex); }
+            lock (_gate) { Volatile.Write(ref _failure, ex); _pending?.TrySetException(ex); }
             if (!_ready.TrySetException(ex)) ThreadPool.QueueUserWorkItem(_ => Failed?.Invoke(ex));
         }
         finally
