@@ -101,6 +101,7 @@ internal sealed class UiThemePalette
     public UiColor SurfaceCard { get; init; }
     public UiColor TextPrimary { get; init; }
     public UiColor TextSecondary { get; init; }
+    internal UiColor BackdropSecondaryText { get; init; }
     public UiColor Border { get; init; }
     public UiColor NavHover { get; init; }
     public UiColor NavSelected { get; init; }
@@ -191,6 +192,7 @@ internal sealed class UiThemePalette
             SurfaceCard = surfaceCard,
             TextPrimary = textPrimary,
             TextSecondary = textSecondary,
+            BackdropSecondaryText = UiColor.Blend(textSecondary, textPrimary, .60),
             Border = border,
             NavHover = navHover,
             NavSelected = navSelected,

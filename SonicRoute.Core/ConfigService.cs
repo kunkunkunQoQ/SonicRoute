@@ -10,6 +10,31 @@ using SonicRoute.Core.Models;
 
 namespace SonicRoute.Core
 {
+    public readonly record struct BackgroundImagePosition(float X, float Y)
+    {
+        public const float MinScale = 0.2f;
+
+        // Zero in the config represents the original crop size, including configs without Scale.
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public float Scale { get; init; }
+
+        public float GetScale() => Scale > 0f && !float.IsInfinity(Scale) ? Math.Max(MinScale, Scale) : 1f;
+
+        public BackgroundImagePosition Clamped() =>
+            new(Clamp(X), Clamp(Y)) { Scale = ToStoredScale(GetScale()) };
+
+        public static float ToStoredScale(float scale) => Math.Abs(scale - 1f) < .0001f ? 0f : scale;
+
+        private static float Clamp(float value) => float.IsNaN(value) || float.IsInfinity(value)
+            ? 0f : Math.Min(1f, Math.Max(-1f, value));
+    }
+
+    public readonly record struct BackgroundPanelPositions(BackgroundImagePosition? Quick, BackgroundImagePosition? Extra,
+        BackgroundImagePosition? Device)
+    {
+        internal BackgroundPanelPositions Clamped() => new(Quick?.Clamped(), Extra?.Clamped(), Device?.Clamped());
+    }
+
     public sealed class CanvasPoint
     {
         public float X { get; set; }
@@ -229,6 +254,14 @@ namespace SonicRoute.Core
         public bool TrayWheelPaused { get; set; } = false;
         /// <summary>窗口/面板背景透明度（60–100，默认 85：适当通透、保持可读）。</summary>
         public int BackgroundOpacity { get; set; } = 85;
+        public string? MainBackgroundImage { get; set; }
+        public string? SharedBackgroundImage { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public BackgroundImagePosition MainBackgroundPosition { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public BackgroundImagePosition SharedBackgroundPosition { get; set; }
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public BackgroundPanelPositions SharedBackgroundPanelPositions { get; set; }
 
         /// <summary>实验模式已解锁（设置页底部点击作者名 5 次触发，持久化后显示实验模式开关）。</summary>
         public bool ExperimentalUnlocked { get; set; }
@@ -324,6 +357,9 @@ namespace SonicRoute.Core
             FixedAppName ??= "";
             AirPlayReceiverName ??= "";
             QuickPanelPosMode ??= "default";
+            MainBackgroundPosition = MainBackgroundPosition.Clamped();
+            SharedBackgroundPosition = SharedBackgroundPosition.Clamped();
+            SharedBackgroundPanelPositions = SharedBackgroundPanelPositions.Clamped();
             OsdPosition ??= "TR";
             HiddenOutputDevices = NormalizeList(HiddenOutputDevices);
             HiddenInputDevices = NormalizeList(HiddenInputDevices);

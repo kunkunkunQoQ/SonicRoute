@@ -50,10 +50,7 @@ internal static partial class Program
         var mode = ProductProtocol.ParseRule(args, out var selector);
         if (mode == RuleMode.Help)
         {
-            string language = "";
-            try { language = ConfigurationTransfer.ReadLocalSettings().Language; }
-            catch (Exception error) { ExceptionDiagnostics.Record("Config.CliHelp", error); }
-            L10n.Instance.SetLanguage(string.IsNullOrWhiteSpace(language) ? HostStartup.DetectSystemLanguage() : language);
+            SetEarlyLanguage();
             CommandOutput.Write(L10n.T("Auto.CliHelp"));
             return 0;
         }
@@ -88,6 +85,7 @@ internal static partial class Program
             {
                 if (ConfigurationFiles.RecoveryPending)
                 {
+                    SetEarlyLanguage();
                     NativeDialogs.ShowError(0, BuildIdentity.DisplayName, L10n.T("Exp.ImportProfileBusy"));
                     return 8;
                 }
@@ -127,10 +125,19 @@ internal static partial class Program
         catch (Exception error)
         {
             ExceptionDiagnostics.Record("Config.Transfer.Rollback", error);
+            SetEarlyLanguage();
             NativeDialogs.ShowError(0, BuildIdentity.DisplayName,
                 string.Format(L10n.T("Exp.ImportRollbackPending"), ConfigurationFiles.BackupDirectory));
             return false;
         }
+    }
+
+    private static void SetEarlyLanguage()
+    {
+        string? language = null;
+        try { language = ConfigurationTransfer.ReadLocalSettings().Language; }
+        catch (Exception error) { ExceptionDiagnostics.Record("Config.EarlyLanguage", error); }
+        L10n.Instance.SetLanguage(string.IsNullOrWhiteSpace(language) ? HostStartup.DetectSystemLanguage() : language);
     }
 
     internal static int WriteRule(string json)

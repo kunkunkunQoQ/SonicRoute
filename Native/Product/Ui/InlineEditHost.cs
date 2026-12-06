@@ -56,6 +56,8 @@ internal sealed unsafe class InlineEditHost : IDisposable
     private bool _composing;
     private string _lastChanged = "";
     private bool _layoutSeen;
+    private bool _shown;
+    private bool _selectAll;
     private UiRect _textBounds, _visibleBounds;
     internal UiRect FieldBounds { get; private set; }
     private (int X, int Y, int W, int H, int ChildX, int ChildY, int ChildW, int ChildH)? _placement;
@@ -104,6 +106,8 @@ internal sealed unsafe class InlineEditHost : IDisposable
         _composing = false;
         _lastChanged = initialText ?? "";
         _layoutSeen = false;
+        _shown = false;
+        _selectAll = selectAll;
         _placement = null;
         _placeholder = "";
         UpdateColors(bg, fg);
@@ -141,11 +145,6 @@ internal sealed unsafe class InlineEditHost : IDisposable
 
         RebuildFont(fontSizeDip, dpi);
         SendMessageW(_editHwnd, EmSetMargins, 3 /*EC_LEFTMARGIN | EC_RIGHTMARGIN*/, 0);
-
-        ShowWindow(_hostHwnd, 5 /*SW_SHOW*/);
-        SetFocus(_editHwnd);
-        int len = (initialText ?? "").Length;
-        SendMessageW(_editHwnd, EmSetSel, selectAll ? 0u : (nuint)len, len);
     }
 
     internal void BeginLayout() => _layoutSeen = false;
@@ -189,11 +188,21 @@ internal sealed unsafe class InlineEditHost : IDisposable
         var end = owner.DipToScreenPx(line.Right, line.Bottom);
         var position = (first.X, first.Y, Math.Max(1, last.X - first.X), Math.Max(1, last.Y - first.Y),
             start.X - first.X, start.Y - first.Y, Math.Max(1, end.X - start.X), Math.Max(1, end.Y - start.Y));
-        if (_placement == position) return;
-        _placement = position;
-        var (x, y, width, height, childX, childY, childWidth, childHeight) = position;
-        SetWindowPos(_hostHwnd, 0, x, y, width, height, 0x0014);
-        SetWindowPos(_editHwnd, 0, childX, childY, childWidth, childHeight, 0x0014);
+        if (_placement != position)
+        {
+            _placement = position;
+            var (x, y, width, height, childX, childY, childWidth, childHeight) = position;
+            SetWindowPos(_hostHwnd, 0, x, y, width, height, 0x0014);
+            SetWindowPos(_editHwnd, 0, childX, childY, childWidth, childHeight, 0x0014);
+        }
+        if (!_shown)
+        {
+            _shown = true;
+            ShowWindow(_hostHwnd, 5 /*SW_SHOW*/);
+            SetFocus(_editHwnd);
+            int len = GetWindowTextLengthW(_editHwnd);
+            SendMessageW(_editHwnd, EmSetSel, _selectAll ? 0u : (nuint)len, len);
+        }
     }
 
     private void RebuildFont(float fontSizeDip, uint dpi)
@@ -263,6 +272,7 @@ internal sealed unsafe class InlineEditHost : IDisposable
     public void Close(bool commit, bool viaEnter)
     {
         _closingPending = false;
+        _shown = false;
         string? tag = ActiveTag;
         string text = commit ? GetText() : "";
         ActiveTag = null;

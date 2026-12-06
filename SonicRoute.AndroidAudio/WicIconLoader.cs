@@ -225,7 +225,7 @@ public static class WicIconLoader
         if (h != 0) DestroyIcon(h);
     }
 
-    private static bool TryCreateFactory(out nint factory)
+    internal static bool TryCreateFactory(out nint factory)
     {
         Guid iid = IidWicImagingFactory;
         Guid clsid2 = ClsidWicImagingFactory2;
