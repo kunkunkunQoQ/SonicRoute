@@ -135,6 +135,7 @@ The Wiki is currently in Chinese.
 ## 📌 Roadmap
 
 - **User experience and interactions.** Planned work focuses on improving overall usability and refining interactions for a smoother, more intuitive everyday experience.
+- **Update cadence notice (2026-12-06).** Updates are temporarily slowed due to studies and exams and are expected to resume around mid-January 2027. Maintenance will not stop, with future updates paced by available time and energy; see [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
 [Share an idea or report an issue](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 

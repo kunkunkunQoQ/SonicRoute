@@ -135,6 +135,7 @@ Das Wiki ist derzeit auf vereinfachtem Chinesisch.
 ## 📌 Roadmap
 
 - **Nutzungserlebnis und Interaktion.** Geplant sind Verbesserungen an Bedienkomfort und Interaktionen, damit sich SonicRoute im Alltag noch flüssiger und intuitiver steuern lässt.
+- **Hinweis zum Entwicklungsrhythmus (06.12.2026).** Wegen Studium und Prüfungen erscheinen neue Updates vorübergehend langsamer; eine Rückkehr zum regulären Rhythmus wird für Mitte Januar 2027 erwartet. Die Pflege wird fortgesetzt und richtet sich nach verfügbarer Zeit und Energie; Details unter [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
 [Idee teilen oder Problem melden](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 

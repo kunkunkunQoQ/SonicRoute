@@ -539,7 +539,7 @@
   "Th.BgSingleImage": "Jeweils ein Bild ablegen.",
   "Th.BgImageFiles": "Bilddateien",
   "Th.BgAllFiles": "Alle Dateien",
-  "Th.BgImportFailed": "Das Hintergrundbild konnte nicht importiert werden. Prüfe, ob die Datei intakt ist und Format und Abmessungen unterstützt werden.",
+  "Th.BgImportFailed": "Das Hintergrundbild konnte nicht importiert werden. Prüfen Sie, ob die Datei intakt ist und Format sowie Abmessungen unterstützt werden.",
   "Th.OsdHint": "Passen Sie Position und Darstellung der Bildschirmhinweise an.",
   "Th.InvalidHex": "Geben Sie eine 6-stellige Hex-Farbe ein, etwa #00FFB0.",
   "Th.OpacityHint": "Passt die Deckkraft der Hintergründe des Hauptfensters, des Schnellpanels und des OSD an.",

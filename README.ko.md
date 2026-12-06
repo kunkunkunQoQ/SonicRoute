@@ -135,6 +135,7 @@ Full은 같은 휴대전화의 ADB와 SonicRoute Android 앱 채널 관리를 �
 ## 📌 로드맵
 
 - **사용 경험 및 인터랙션 개선.** 전반적인 사용 편의성을 높이고 조작감과 인터랙션을 다듬어 일상적으로 더욱 매끄럽고 편하게 쓸 수 있도록 개선할 계획입니다.
+- **업데이트 일정 안내(2026-12-06).** 학업 및 시험 일정으로 당분간 업데이트 속도를 잠시 늦추며, 2027년 1월 중순경 정상 업데이트를 재개할 예정입니다. 프로젝트 유지보수는 중단되지 않으며 향후 주기는 개인 시간과 여건에 맞춰 진행됩니다. 자세한 내용은 [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)를 참고하세요.
 
 [아이디어 공유 또는 문제 제보](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 

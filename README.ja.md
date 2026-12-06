@@ -135,6 +135,7 @@ Full では同一端末の ADB と SonicRoute Android アプリの経路管理�
 ## 📌 ロードマップ
 
 - **使用体験とインタラクション。** 全体的な使い心地を見直し、操作感やインタラクションを改善して、日常的により快適でスムーズに使えるようにする予定です。
+- **開発ペースのお知らせ（2026-12-06）。** 学業および試験のため、当面の更新を一時的に緩やかにしており、2027 年 1 月中旬ごろの再開を予定しています。メンテナンスは継続し、今後の更新頻度は時間と余力に応じて調整します（詳細は [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)）。
 
 [アイデアの共有・問題の報告](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose)。
 

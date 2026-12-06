@@ -60,7 +60,8 @@
     "releaseInfo": "Informations sur la version",
     "roadmapTitle": "Feuille de route",
     "roadmapItems": [
-        "**Expérience utilisateur et interactions.** Les améliorations envisagées visent à optimiser le confort d’utilisation et à affiner les interactions pour rendre l’usage quotidien plus fluide et intuitif."
+        "**Expérience utilisateur et interactions.** Les améliorations envisagées visent à optimiser le confort d’utilisation et à affiner les interactions pour rendre l’usage quotidien plus fluide et intuitif.",
+        "**Annonce sur le rythme des mises à jour (06/12/2026).** En raison des études et des examens, le rythme des mises à jour ralentit temporairement et devrait reprendre vers la mi-janvier 2027. La maintenance se poursuit selon le temps et l’énergie disponibles ; voir {noticeBoard}."
     ],
     "roadmapFeedback": "Partager une idée ou signaler un problème",
     "sponsorTitle": "Soutenir SonicRoute",

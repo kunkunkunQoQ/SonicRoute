@@ -135,6 +135,7 @@ Le Wiki est actuellement en chinois simplifié.
 ## 📌 Feuille de route
 
 - **Expérience utilisateur et interactions.** Les améliorations envisagées visent à optimiser le confort d’utilisation et à affiner les interactions pour rendre l’usage quotidien plus fluide et intuitif.
+- **Annonce sur le rythme des mises à jour (06/12/2026).** En raison des études et des examens, le rythme des mises à jour ralentit temporairement et devrait reprendre vers la mi-janvier 2027. La maintenance se poursuit selon le temps et l’énergie disponibles ; voir [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
 [Partager une idée ou signaler un problème](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 

@@ -60,7 +60,8 @@
     "releaseInfo": "Release information",
     "roadmapTitle": "Roadmap",
     "roadmapItems": [
-        "**User experience and interactions.** Planned work focuses on improving overall usability and refining interactions for a smoother, more intuitive everyday experience."
+        "**User experience and interactions.** Planned work focuses on improving overall usability and refining interactions for a smoother, more intuitive everyday experience.",
+        "**Update cadence notice (2026-12-06).** Updates are temporarily slowed due to studies and exams and are expected to resume around mid-January 2027. Maintenance will not stop, with future updates paced by available time and energy; see {noticeBoard}."
     ],
     "roadmapFeedback": "Share an idea or report an issue",
     "sponsorTitle": "Support SonicRoute",

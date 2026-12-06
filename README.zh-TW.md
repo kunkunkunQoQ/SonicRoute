@@ -135,6 +135,7 @@ Full 統一同一支手機的 ADB 與 SonicRoute Android App 通道管理，新�
 ## 📌 開發規劃
 
 - **使用體驗與互動。** 計畫持續最佳化整體使用體驗並改善操作互動，讓日常使用更流暢順手。
+- **開發節奏公告（2026-12-06）。** 因學業與考試安排，近期更新暫時放緩，預計於 2027 年 1 月中旬恢復正常節奏；專案不會停止維護，後續更新頻率將視個人時間與精力調整，詳見 [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)。
 
 [分享想法或回報問題](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose)。
 

@@ -2,7 +2,7 @@
   "Bluetooth.Tab": "Bluetooth",
   "Bluetooth.Device": "Bluetooth-Gerät",
   "Bluetooth.Enable": "Bluetooth-Audio empfangen",
-  "Bluetooth.PairGuide": "Kopple dein Smartphone oder deine Audioquelle zuerst in den Windows-Einstellungen. Aktiviere dann den Empfang und stelle hier die Verbindung her.",
+  "Bluetooth.PairGuide": "Koppeln Sie Ihr Smartphone oder Ihre Audioquelle zuerst in den Windows-Einstellungen. Aktivieren Sie dann den Empfang und stellen Sie hier die Verbindung her.",
   "Bluetooth.OpenSettings": "Bluetooth-Einstellungen öffnen",
   "Bluetooth.Unsupported": "Erfordert Windows 10 Version 2004 oder neuer.",
   "Bluetooth.NoDevices": "Keine gekoppelten Bluetooth-Audioquellen gefunden.",

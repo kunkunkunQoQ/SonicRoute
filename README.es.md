@@ -135,6 +135,7 @@ La documentación de la wiki está en chino simplificado.
 ## 📌 Hoja de ruta
 
 - **Experiencia de uso e interacción.** Está previsto mejorar la experiencia general y pulir las interacciones para que el manejo diario resulte más fluido e intuitivo.
+- **Aviso sobre el ritmo de actualizaciones (06/12/2026).** Debido a estudios y exámenes, las actualizaciones se ralentizan temporalmente y se prevé retomarlas a mediados de enero de 2027. El proyecto no dejará de mantenerse; el ritmo dependerá del tiempo y la energía disponibles. Más detalles en [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
 [Comparte una idea o informa de un problema](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
 
