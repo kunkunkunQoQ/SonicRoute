@@ -42,6 +42,8 @@ internal static class WindowsLinkProtocol
     internal const int HeaderSize = 21, MaxApps = 64, MaxPeers = 16, MaxStreams = 4;
     internal const int MaxPcm = 4096, MaxIcon = 64 * 64 * 4 + 2, MaxCatalog = 96 * 1024;
     internal const int DiscoveryPort = 41075;
+    // Keep the bounded listener range in sync with the Full Store firewall manifest.
+    internal const int FirstSessionPort = 41076, LastSessionPort = 41091;
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static string Name(string? name)

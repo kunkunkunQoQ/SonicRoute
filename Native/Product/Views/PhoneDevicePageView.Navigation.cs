@@ -13,6 +13,7 @@ internal sealed partial class PhoneDevicePageView
     private const string AndroidConnectionTab = "phone.connchoice.android";
     private const string AirPlayConnectionTab = "phone.connchoice.airplay";
     private const string WindowsConnectionTab = "phone.connchoice.windows";
+    private const string BluetoothConnectionTab = "phone.connchoice.bluetooth";
     private static readonly UiSwitchSegment[] DeviceSegments =
     [
         new(ConfigureTab, "Phone.ConfigureTab", UiIcon.Settings),
@@ -22,14 +23,16 @@ internal sealed partial class PhoneDevicePageView
     [
         new(AndroidConnectionTab, "Android", UiIcon.Android),
         new(AirPlayConnectionTab, "AirPlay", UiIcon.AirPlay),
-        new(WindowsConnectionTab, "Windows", UiIcon.Windows)
+        new(WindowsConnectionTab, "Windows", UiIcon.Windows),
+        new(BluetoothConnectionTab, "Bluetooth.Tab", UiIcon.Bluetooth)
     ];
     private readonly float[] _deviceTabWidths = new float[DeviceSegments.Length];
     private readonly float[] _platformTabWidths = new float[PlatformSegments.Length];
     private UiRect _deviceTabsBounds, _platformTabsBounds;
     private UiTransition _deviceTabSlide, _platformTabSlide;
+    private DeviceConnectionButtons _deviceConnectionButtons;
     private int SelectedDeviceTab => IsConnectionPage ? 1 : 0;
-    private int SelectedPlatformTab => _windowsConnectionChoice ? 2 : _airPlayConnectionChoice ? 1 : 0;
+    private int SelectedPlatformTab => _bluetoothConnectionChoice ? 3 : _windowsConnectionChoice ? 2 : _airPlayConnectionChoice ? 1 : 0;
     private UiRect _deviceDockArea;
     private AndroidPhoneProfile[] _deviceProfiles = [];
 
@@ -44,7 +47,8 @@ internal sealed partial class PhoneDevicePageView
         DrawNavigationTabs(g, theme, platform: false, registerTargets: true);
         if (!IsWindowsPage && (!IsConnectionPage || !_airPlayConnectionChoice))
         {
-            bool canRefresh = IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
+            bool canRefresh = IsBluetoothPage ? _actions.Host.Bluetooth?.Enabled == true
+                : IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
             UiPrimitives.DrawSecondaryButton(g, theme, _hit, RefreshDevice,
                 new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy);
         }
@@ -100,9 +104,15 @@ internal sealed partial class PhoneDevicePageView
         _platformTabSlide.Set(SelectedPlatformTab);
     }
 
-    public bool NeedsAnimationPatch => _deviceTabSlide.Running || _platformTabSlide.Running;
+    public bool NeedsAnimationPatch => _deviceTabSlide.Running || _platformTabSlide.Running ||
+        _deviceConnectionButtons.Running;
 
-    public void FinishAnimationPatches() => ResetNavigationSelection();
+    public void FinishAnimationPatches()
+    {
+        ResetNavigationSelection();
+        _deviceConnectionButtons.BeginRender(animate: false);
+        _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+    }
 
     public int AdvanceAnimationPatches(long now, Span<UiRect> patches)
     {
@@ -118,7 +128,7 @@ internal sealed partial class PhoneDevicePageView
                 patches[count++] = _platformTabsBounds.Deflate(-1.5f);
             }
         }
-        return count;
+        return _deviceConnectionButtons.Advance(now) ? -1 : count;
     }
 
     public void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch) =>
@@ -179,6 +189,7 @@ internal sealed partial class PhoneDevicePageView
         _showConnection = false;
         _airPlayConnectionChoice = false;
         _windowsConnectionChoice = false;
+        _bluetoothConnectionChoice = false;
         _windowsConfigId = null;
         _scroll.Offset = 0f;
         UpdateNavigationSelection(wasConnection, previousPlatform);

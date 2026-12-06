@@ -7,7 +7,7 @@ internal sealed partial class ApplicationHost
     private void StartWindowsLink()
     {
         Windows = new WindowsLink(DataDirectory, _audio, _config, ExternalAudioSettings);
-        Windows.SourcesChanged += NotifyAudioVisualChanged;
+        Windows.SourcesChanged += NotifyExternalAudioChanged;
         Windows.PairingRequested += OnWindowsPairingRequested;
         if (_audio.ExternalAudio is { } bridge) bridge.Windows = Windows;
         if (Windows.Enabled) _ = Task.Run(Windows.RestoreAsync);
@@ -25,7 +25,7 @@ internal sealed partial class ApplicationHost
     private void StopWindowsLink()
     {
         if (Windows is not { } link) return;
-        link.SourcesChanged -= NotifyAudioVisualChanged;
+        link.SourcesChanged -= NotifyExternalAudioChanged;
         link.PairingRequested -= OnWindowsPairingRequested;
         link.DisposeAsync().AsTask().GetAwaiter().GetResult();
         Windows = null;

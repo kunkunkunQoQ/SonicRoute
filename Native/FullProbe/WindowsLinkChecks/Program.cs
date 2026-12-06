@@ -9,6 +9,12 @@ using SonicRoute.Native.Product;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product.Views;
 
+if (args is ["--bluetooth", var bluetoothRoot])
+{
+    await BluetoothChecks.RunAsync(bluetoothRoot);
+    return;
+}
+
 if (args.FirstOrDefault() == "--files")
 {
     await WindowsFileChecks.RunAsync(args[1]);
@@ -538,10 +544,14 @@ static async Task CheckReceiveOnly(string[] args)
     Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", configPath);
     if (receiver)
     {
+        _ = ProcessLoopbackSupport.ReportUnavailable(new COMException("Simulated unsupported include mode", unchecked((int)0x80070032)),
+            excludeProcessTree: false);
+        Check(ProcessLoopbackSupport.CanAttempt(excludeProcessTree: true), "failure in the include mode leaves exclude mode eligible");
         var unavailable = new EntryPointNotFoundException("Simulated missing process loopback export");
         Check(ProcessLoopbackSupport.IsUnsupported(unavailable), "capture failure must disable only the capture direction");
         _ = ProcessLoopbackSupport.ReportUnavailable(unavailable, excludeProcessTree: false);
-        Check(!ProcessLoopbackSupport.CanAttempt(), "source capture is unavailable in the receiver process");
+        Check(!ProcessLoopbackSupport.CanAttempt() && !ProcessLoopbackSupport.CanAttempt(excludeProcessTree: true),
+            "missing loopback export disables both modes in the receiver process");
     }
     var config = new AppConfig();
     config.AppNames["AudioProbe"] = "Receive-only tone";

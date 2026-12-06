@@ -35,6 +35,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool _showConnection;
     private bool _airPlayConnectionChoice;
     private bool _busy;
+    private (string ProfileId, DeviceConnectionState State)? _phoneConnectionAction;
     private CancellationTokenSource? _operation;
     private Task _qrTask = Task.CompletedTask;
     private string? _statusMessage;
@@ -94,16 +95,18 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool _hevcLoadStarted;
 
     private bool IsConnectionPage => _showConnection;
-    private bool AndroidConnectionVisible => _active && IsConnectionPage && !_airPlayConnectionChoice && !_windowsConnectionChoice;
+    private bool AndroidConnectionVisible => _active && IsConnectionPage && SelectedPlatformTab == 0;
     private bool _pauseWirelessPairing;
     private bool CanShowQr => AndroidConnectionVisible && !_pauseWirelessPairing;
     private bool HasPairingInput => !string.IsNullOrWhiteSpace(_pairAddress) && _pairCode.Length == 6 && _pairCode.All(char.IsAsciiDigit);
     private bool UseHevc => _streamSettings.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder;
-    public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect);
+    public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect)
+        || IsBluetoothPage && _bluetoothSwitch.Running;
     public bool NeedsAnimationTick => NeedsContentAnimationTick || Dock.NeedsAnimationTick;
 
     public bool TickAnimation(long now, float elapsedSeconds) =>
-        _pinnedOrder.TickScroll(_scroll, _visibleDeviceRect, elapsedSeconds) | Dock.TickAnimation(now);
+        _pinnedOrder.TickScroll(_scroll, _visibleDeviceRect, elapsedSeconds) | Dock.TickAnimation(now)
+        | (IsBluetoothPage && _bluetoothSwitch.Advance(now));
 
     public void OnFocusLost()
     {
@@ -134,12 +137,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool CurrentAdb(AndroidDevice device) => AdbToolsSelected && !device.IsApp &&
         AndroidDeviceIdentity.SameTransport(_activeDevice, device) && _actions.Host.Phone.IsSelectedAdbAttachment(device);
 
-    private void SwitchSection(bool connection, bool airPlay = false, string? profileId = null, bool windows = false, string? windowsId = null)
+    private void SwitchSection(bool connection, bool airPlay = false, string? profileId = null, bool windows = false,
+        string? windowsId = null, bool bluetooth = false)
     {
         var store = _actions.Host.Phone.Store;
         bool switchProfile = profileId != null && store.Profile.Id != profileId;
         if (_showConnection == connection && _airPlayConnectionChoice == airPlay && !switchProfile &&
-            _windowsConnectionChoice == windows && _windowsConfigId == windowsId) return;
+            _windowsConnectionChoice == windows && _windowsConfigId == windowsId && _bluetoothConnectionChoice == bluetooth) return;
 
         bool wasConnection = IsConnectionPage;
         int previousPlatform = SelectedPlatformTab;
@@ -155,7 +159,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _showConnection = connection;
         _airPlayConnectionChoice = airPlay;
         _windowsConnectionChoice = windows;
+        _bluetoothConnectionChoice = bluetooth;
         _windowsConfigId = windowsId;
+        _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+        if (_active && IsBluetoothPage) _actions.Host.Bluetooth?.QueueDiscovery();
         UpdateNavigationSelection(wasConnection, previousPlatform);
         if (_active) RefreshWindowsFiles();
         _appCandidates = [];
@@ -186,7 +193,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
         phone.StartTracking();
 
-        if (!IsWindowsPage && phone.Discovery.CurrentDevices == null && (IsConnectionPage ? !_airPlayConnectionChoice : phone.Store.Profile.LastDevice != null))
+        if (IsBluetoothPage)
+        {
+            _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+            _actions.Host.Bluetooth?.QueueDiscovery();
+        }
+        if (!IsWindowsPage && phone.Discovery.CurrentDevices == null && (IsConnectionPage ? AndroidConnectionVisible : phone.Store.Profile.LastDevice != null))
             _ = phone.RefreshAsync();
         RefreshData();
         if (AndroidConnectionVisible) SearchAppCandidates();
@@ -308,6 +320,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
+        _deviceConnectionButtons.BeginRender();
         _hit = hit;
         _pinnedOrder.ClearRows();
         _windowsProfiles = IsConnectionPage ? [] : _actions.Host.Windows?.Devices ?? [];
@@ -316,7 +329,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _deviceDockArea = !IsConnectionPage && (_deviceProfiles.Length != 0 || _windowsProfiles.Length != 0) ? contentRect : default;
         if (!_deviceDockArea.IsEmpty)
             contentRect = contentRect.Deflate(UiDockRail.Width - 3f, 0f, 0f, 0f);
-        string? status = IsWindowsPage || IsConnectionPage && (_airPlayConnectionChoice || _nearbyPairing != null) ? null : _statusMessage;
+        string? status = IsWindowsPage || IsConnectionPage && (SelectedPlatformTab != 0 || _nearbyPairing != null) ? null : _statusMessage;
         if (!string.IsNullOrEmpty(status))
         {
             float usable = MathF.Max(1f, contentRect.Width - 8f);
@@ -377,11 +390,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         g.FillRoundedRect(iconBox, 8f, t.Overlay);
         g.DrawIcon(UiIcon.Phone, iconBox.Deflate(7f), t.TextSecondary, 1.6f);
 
-        string action = L10n.T(online != null ? "Phone.Disconnect"
-            : profile is { AppTrustRevoked: true, LastDevice.IsApp: true } ? "Phone.SrapPairAgain" : "Phone.Reconnect");
-        float actionW = MathF.Max(74f, PhoneTextWidth(action, 12f) + 22f);
-        var more = new UiRect(card.Right - DeviceCardPadding - 28f, y + 32f - DeviceControlHeight / 2f, 28f, DeviceControlHeight);
-        var primary = new UiRect(more.X - 6f - actionW, more.Y, actionW, DeviceControlHeight);
+        string connectTooltip = L10n.T(profile is { AppTrustRevoked: true, LastDevice.IsApp: true }
+            ? "Phone.SrapPairAgain" : "Phone.Reconnect");
+        var more = new UiRect(card.Right - DeviceCardPadding - 28f, card.CenterY - DeviceControlHeight / 2f, 28f, DeviceControlHeight);
+        var primary = DeviceConnectionButtons.AlignRight(more.X - DeviceConnectionButtons.Gap, card.CenterY);
         float nameX = iconBox.Right + 10f;
         float? appActions = online != null ? RenderMediaHeaderActions(g, t, more, nameX, online) : null;
         float nameAreaW = MathF.Max(1f, (appActions ?? primary.X) - nameX - 12f);
@@ -400,8 +412,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         g.DrawText(connection, new UiRect(nameX + 14f, y + 37f, MathF.Max(1f, nameAreaW - 14f), 18f), t.TextSecondary, 11.5f);
         _hit.DescribeText("phone.connection.status", new UiRect(nameX, y + 35f, nameAreaW, 22f), name + " · " + connection);
 
-        if (appActions == null) UiPrimitives.DrawSecondaryButton(g, t, _hit, online == null ? "phone.connect" : "phone.disconnect",
-            primary, action, enabled: !_busy, fontSize: 12f, tooltip: action);
+        if (appActions == null)
+        {
+            var state = _phoneConnectionAction is { } pendingAction && pendingAction.ProfileId == profile.Id
+                ? pendingAction.State
+                : online != null ? DeviceConnectionState.Disconnect : DeviceConnectionState.Connect;
+            _deviceConnectionButtons.Draw(g, t, _hit, online == null ? "phone.connect" : "phone.disconnect",
+                primary, state, enabled: !_busy,
+                tooltip: state == DeviceConnectionState.Connect ? connectTooltip : null);
+        }
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.more", more, "", enabled: !_busy, icon: UiIcon.More,
             tooltip: L10n.T("Phone.DeviceTools"));
         return card.Bottom + DeviceCardGap;
@@ -926,7 +945,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         if (hit is null || hit.Value.Id != clickId) { _actions.Invalidate(); return false; }
         string id = hit.Value.Id;
 
-        if (HandleDeviceNavigation(id) || HandleWindowsAction(id, hit.Value.Bounds) ||
+        if (HandleDeviceNavigation(id) || HandleBluetoothAction(id) || HandleWindowsAction(id, hit.Value.Bounds) ||
             HandleWindowsFileAction(id, hit.Value.Bounds)) return true;
         if (_airPlay.HandleClick(id, hit.Value.Bounds)) return true;
         if (HandleAppDeviceAction(id, hit.Value.Bounds)) return true;
@@ -1011,7 +1030,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             choices.Add(new("", L10n.T("Phone.ManualConnectAddress")));
             _actions.ShowCombo(hit.Value.Bounds, choices, _savedChoice?.Address ?? "", pick =>
             {
-                if (!_active || !IsConnectionPage || _airPlayConnectionChoice || _busy) return;
+                if (!AndroidConnectionVisible || _busy) return;
                 _savedChoice = _savedConnections.FirstOrDefault(saved => saved.Address == pick.Key);
                 _actions.Invalidate();
                 if (pick.Key.Length == 0)
@@ -1726,6 +1745,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     internal void RefreshFromUser()
     {
         if (IsWindowsPage) { SearchWindows(); return; }
+        if (IsBluetoothPage) { _actions.Host.Bluetooth?.QueueDiscovery(); return; }
         if (!_active || _busy || (IsConnectionPage && _airPlayConnectionChoice)) return;
         if (_showCatalog && _catalogDevice is { } catalogDevice && CurrentCatalog(catalogDevice))
         {
@@ -1823,10 +1843,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 SetStatus(L10n.T("Phone.Srap.not_paired"), false);
                 break;
             case "phone.connect":
-                RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct));
+                RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct), connection: (profile.Id, DeviceConnectionState.Connecting));
                 break;
             case "phone.disconnect" when online != null:
-                RunBusy(_ => phone.DisconnectAsync(online, unpair: false), "Phone.Disconnected");
+                RunBusy(_ => phone.DisconnectAsync(online, unpair: false), "Phone.Disconnected", connection: (profile.Id, DeviceConnectionState.Disconnecting));
                 break;
             case "phone.unpair":
                 bool confirmed = false;
@@ -1846,6 +1866,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var previous = _operation;
         _operation = null;
         _busy = false;
+        _phoneConnectionAction = null;
         _pauseWirelessPairing = false;
         previous?.Cancel();
         ClearNearbyPairing();
@@ -1853,10 +1874,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     }
 
     private void RunBusy(Func<CancellationToken, Task> op, string? successKey = null, bool openDevice = false, Action<Exception>? failed = null,
-        int timeoutSeconds = 25, bool pauseWirelessPairing = true, Func<string>? completedText = null)
+        int timeoutSeconds = 25, bool pauseWirelessPairing = true, Func<string>? completedText = null,
+        (string ProfileId, DeviceConnectionState State)? connection = null)
     {
         if (_busy || !_active) return;
         _busy = true;
+        _phoneConnectionAction = connection;
         _pauseWirelessPairing = pauseWirelessPairing;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_actions.Host.Phone.Lifetime);
         cts.CancelAfter(TimeSpan.FromSeconds(timeoutSeconds));
@@ -1888,6 +1911,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     if (!ReferenceEquals(_operation, cts)) return;
                     _operation = null;
                     _busy = false;
+                    _phoneConnectionAction = null;
                     _pauseWirelessPairing = false;
                     if (!_active) return;
                     if (failure != null)

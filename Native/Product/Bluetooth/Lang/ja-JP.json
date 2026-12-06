@@ -1,0 +1,18 @@
+{
+  "Bluetooth.Tab": "Bluetooth",
+  "Bluetooth.Device": "Bluetooth デバイス",
+  "Bluetooth.Enable": "Bluetooth 音声の受信",
+  "Bluetooth.PairGuide": "携帯電話などの音源を Windows の設定でペアリングしてください。受信を有効にすると、ここで接続できます。",
+  "Bluetooth.OpenSettings": "Bluetooth 設定を開く",
+  "Bluetooth.Unsupported": "Windows 10 バージョン 2004 以降が必要です。",
+  "Bluetooth.NoDevices": "ペアリング済みの Bluetooth 音源がありません。",
+  "Bluetooth.DiscoveryFailed": "Bluetooth 音源を検索できませんでした。再試行してください。",
+  "Bluetooth.AutoReconnect": "自動再接続",
+  "Bluetooth.Connecting": "接続中…",
+  "Bluetooth.Waiting": "再接続を待機中…",
+  "Bluetooth.Routing": "SonicRoute で再生",
+  "Bluetooth.WindowsPlayback": "Windows で再生",
+  "Bluetooth.Failed": "接続できませんでした",
+  "Bluetooth.Disconnecting": "切断中…",
+  "Bluetooth.SettingsFailed": "Windows の Bluetooth 設定を開けませんでした。"
+}

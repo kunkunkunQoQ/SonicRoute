@@ -23,7 +23,8 @@ internal static partial class ConfigurationTransfer
 
     static partial void ValidateEditionSections(JsonElement root)
     {
-        if (root.TryGetProperty("WindowsLink", out var name)) _ = WindowsLinkProtocol.Name(name.GetString());
+        if (root.TryGetProperty("WindowsLink", out var name) && name.ValueKind != JsonValueKind.String)
+            throw new JsonException("Invalid Windows Link device name.");
     }
 
     static partial void AddEditionChanges(JsonElement root, Dictionary<string, byte[]?> replacements)

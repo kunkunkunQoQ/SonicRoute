@@ -109,9 +109,9 @@ public sealed partial class AndroidAudioSettingsStore
         var streams = _streams.Where(p => IsSavedPhoneKey(p.Key)).ToDictionary(StringComparer.Ordinal);
         return FileState(apps, streams) with
         {
-            ExternalAudio = _externalAudio.Select(p => p with { Outputs = p.Outputs.Where(IsPortableOutput).ToArray() })
+            ExternalAudio = _externalAudio.Where(p => !IsBoundExternalAudio(p)).Select(p => p with { Outputs = p.Outputs.Where(IsPortableOutput).ToArray() })
                 .Where(p => p.Outputs.Length > 0).ToArray(),
-            AirPlayReceiver = null
+            AirPlayReceiver = null, BluetoothReceiver = null
         };
     }
 
@@ -139,9 +139,16 @@ public sealed partial class AndroidAudioSettingsStore
         if (!local._loadedSafely) throw new IOException("Existing Android audio preferences could not be read.");
         foreach (var pair in local._apps.Where(p => !IsPortableApp(p.Key))) portable.Apps.TryAdd(pair.Key, pair.Value);
         foreach (var pair in local._streams.Where(p => !IsSavedPhoneKey(p.Key))) portable.Streams!.TryAdd(pair.Key, pair.Value);
-        return JsonSerializer.SerializeToUtf8Bytes(portable with { AirPlayReceiver = local._airPlayReceiver },
+        var external = local._externalAudio.Where(p => IsBoundExternalAudio(p) || p.Outputs.Any(output => !IsPortableOutput(output)))
+            .Concat((portable.ExternalAudio ?? []).Where(p => !IsBoundExternalAudio(p)))
+            .DistinctBy(p => p.Key).ToArray();
+        return JsonSerializer.SerializeToUtf8Bytes(portable with { ExternalAudio = external, AirPlayReceiver = local._airPlayReceiver,
+            BluetoothReceiver = local._bluetoothReceiver },
             AndroidSettingsJsonContext.Default.SettingsFile);
     }
+
+    private static bool IsBoundExternalAudio(ExternalAudioPreference preference) =>
+        ExternalAudioPreference.IsWindowsKey(preference.Key) || ExternalAudioPreference.IsBluetoothKey(preference.Key);
 
     public AndroidAppAudioSettings Get(string package)
     { lock (_gate) return _apps.TryGetValue(package, out var value) ? value : new(); }
@@ -447,6 +454,7 @@ public sealed partial class AndroidAudioSettingsStore
     {
         public ExternalAudioPreference[]? ExternalAudio { get; init; }
         public AirPlayReceiverPreference? AirPlayReceiver { get; init; }
+        public BluetoothReceiverPreference? BluetoothReceiver { get; init; }
         [System.Text.Json.Serialization.JsonExtensionData]
         public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
     }
@@ -455,6 +463,6 @@ public sealed partial class AndroidAudioSettingsStore
         new(3, apps, streams)
         {
             AdditionalFields = _additionalFields, ExternalAudio = _externalAudio.Length == 0 ? null : _externalAudio,
-            AirPlayReceiver = _airPlayReceiver,
+            AirPlayReceiver = _airPlayReceiver, BluetoothReceiver = _bluetoothReceiver,
         };
 }

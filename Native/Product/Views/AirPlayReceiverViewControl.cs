@@ -11,6 +11,8 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
+internal enum AirPlayReceiverSection { All, Preferences, Activity }
+
 /// <summary>
 /// Reusable Direct2D AirPlay receiver sub-view embedded in PhoneDevicePageView and PhoneAudioWindowView.
 /// </summary>
@@ -105,22 +107,36 @@ internal sealed class AirPlayReceiverViewControl
         });
     }
 
-    internal float MeasureHeight(float width, bool showHeaderStatus = true)
+    private static float MeasureCompactPinHeight(float width)
+    {
+        string label = L10n.T("Phone.AirPlayRequireCode");
+        float textW = MathF.Max(40f, width - 75f);
+        float textH = D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily, 11f, 400, textW, 60f, wrap: true).Height;
+        return MathF.Max(30f, MathF.Ceiling(textH) + 10f);
+    }
+
+    internal float MeasureHeight(float width, AirPlayReceiverSection section = AirPlayReceiverSection.All)
     {
         var status = _host.AirPlay.Status;
+        bool showHeader = section == AirPlayReceiverSection.All;
         bool running = status.Stage is AirPlayStage.Waiting or AirPlayStage.Connected;
         bool changing = status.Stage is AirPlayStage.Starting or AirPlayStage.Stopping;
 
-        float h = 38f;
-        if (!running && !changing)
+        float h = showHeader ? 38f : 0f;
+        if (section != AirPlayReceiverSection.Activity && !running && !changing)
         {
-            h += 14f;
+            if (section == AirPlayReceiverSection.Preferences)
+                return MeasureCompactPinHeight(width);
+
+            if (showHeader) h += 14f;
             bool twoCols = width >= 330f;
             h += twoCols ? 52f : 105f;
             h += 34f;
         }
 
-        string? statusMsg = GetStatusMessage(status);
+        if (section == AirPlayReceiverSection.Preferences) return h;
+
+        string? statusMsg = showHeader || status.Stage != AirPlayStage.Connected ? GetStatusMessage(status) : null;
         if (!string.IsNullOrWhiteSpace(statusMsg))
         {
             var size = D2dSharedContext.Instance.MeasureText(statusMsg, UiMetrics.FontFamily, 12f, 400, width, 120f, wrap: true);
@@ -143,9 +159,10 @@ internal sealed class AirPlayReceiverViewControl
         return h + 4f;
     }
 
-    internal void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect bounds, bool showHeaderStatus = true)
+    internal void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect bounds, AirPlayReceiverSection section = AirPlayReceiverSection.All)
     {
         var status = _host.AirPlay.Status;
+        bool showHeader = section == AirPlayReceiverSection.All;
         bool running = status.Stage is AirPlayStage.Waiting or AirPlayStage.Connected;
         bool changing = status.Stage is AirPlayStage.Starting or AirPlayStage.Stopping;
 
@@ -153,18 +170,17 @@ internal sealed class AirPlayReceiverViewControl
         float x = bounds.X;
         float w = bounds.Width;
 
-        // Header row
-        var iconBox = new UiRect(x, y + 2f, 32f, 32f);
-        g.FillRoundedRect(iconBox, 9f, t.NavSelected);
-        g.DrawIcon(UiIcon.AirPlay, new UiRect(iconBox.X + 7f, iconBox.Y + 7f, 18f, 18f), t.TextPrimary, 1.8f);
-
-        var swRect = new UiRect(x + w - 38f, y + 4f, 38f, 28f);
-        UiPrimitives.DrawSwitch(g, t, hit, $"{_idPrefix}.toggle", swRect, _host.AirPlay.Enabled || status.Stage == AirPlayStage.Starting, enabled: !changing);
-
-        float textX = iconBox.Right + 10f;
-        float textW = MathF.Max(40f, swRect.X - 8f - textX);
-        if (showHeaderStatus)
+        if (showHeader)
         {
+            var iconBox = new UiRect(x, y + 2f, 32f, 32f);
+            g.FillRoundedRect(iconBox, 9f, t.NavSelected);
+            g.DrawIcon(UiIcon.AirPlay, new UiRect(iconBox.X + 7f, iconBox.Y + 7f, 18f, 18f), t.TextPrimary, 1.8f);
+
+            var swRect = new UiRect(x + w - 38f, y + 4f, 38f, 28f);
+            UiPrimitives.DrawSwitch(g, t, hit, $"{_idPrefix}.toggle", swRect, _host.AirPlay.Enabled || status.Stage == AirPlayStage.Starting, enabled: !changing);
+
+            float textX = iconBox.Right + 10f;
+            float textW = MathF.Max(40f, swRect.X - 8f - textX);
             g.DrawText(L10n.T("Phone.AirPlayReceive"), new UiRect(textX, y, textW, 20f),
                 t.TextPrimary, 13.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
@@ -179,20 +195,42 @@ internal sealed class AirPlayReceiverViewControl
             string stageText = GetStageLabel(status);
             g.DrawText(stageText, new UiRect(textX + 10f, y + 19f, MathF.Max(10f, textW - 10f), 16f),
                 t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            y += 38f;
         }
-        else
-        {
-            g.DrawText(L10n.T("Phone.AirPlayReceive"), new UiRect(textX, y, textW, 36f),
-                t.TextPrimary, 13.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
-        }
-        y += 38f;
 
         // Preferences (shown when off or failed)
-        if (!running && !changing)
+        if (section != AirPlayReceiverSection.Activity && !running && !changing)
         {
-            y += 6f;
-            g.DrawLine(x, y, x + w, y, t.Border, 1f, roundCaps: false);
-            y += 8f;
+            if (section == AirPlayReceiverSection.Preferences)
+            {
+                float subH = MathF.Max(30f, bounds.Height);
+                var subRect = new UiRect(x + 24f, y, MathF.Max(60f, w - 21f), subH);
+                float branchX = x + 12f;
+                float branchY = subRect.CenterY;
+                UiColor branchCol = t.TextSecondary.WithAlphaFraction(0.45f);
+                g.DrawLine(branchX, y - 8f, branchX, branchY, branchCol, 1.4f);
+                g.DrawLine(branchX, branchY, subRect.X - 3f, branchY, branchCol, 1.4f);
+
+                g.FillRoundedRect(subRect, 7f, BackgroundPainter.CardSurface(g, t.SurfaceAlt.WithAlpha(t.SurfaceBgAlpha.A)));
+                g.DrawRoundedRect(subRect, 7f, t.Border.WithAlphaFraction(0.7f), 1f);
+
+                string label = L10n.T("Phone.AirPlayRequireCode");
+                string pinId = $"{_idPrefix}.pin";
+                hit.Add(pinId, subRect, UiCursorKind.Hand, label);
+                g.DrawText(label, new UiRect(subRect.X + 7f, subRect.Y + 4f, MathF.Max(20f, w - 75f), subRect.Height - 8f),
+                    t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: true, ellipsis: false);
+                var swRect = new UiRect(x + w - 38f, subRect.CenterY - 12f, 38f, 24f);
+                UiPrimitives.DrawSwitch(g, t, hit, pinId, swRect, _config.AirPlayRequireCode);
+                hit.DescribeControl(pinId, subRect, label, UiAccessibleRole.CheckBox, _config.AirPlayRequireCode, true);
+                return;
+            }
+
+            if (showHeader)
+            {
+                y += 6f;
+                g.DrawLine(x, y, x + w, y, t.Border, 1f, roundCaps: false);
+                y += 8f;
+            }
 
             string currentName = string.IsNullOrWhiteSpace(_config.AirPlayReceiverName) ? AirPlayPreview.DefaultName : _config.AirPlayReceiverName;
             string nameEditTag = $"{_idPrefix}.name";
@@ -232,7 +270,9 @@ internal sealed class AirPlayReceiverViewControl
             y += 34f;
         }
 
-        string? statusMsg = GetStatusMessage(status);
+        if (section == AirPlayReceiverSection.Preferences) return;
+
+        string? statusMsg = showHeader || status.Stage != AirPlayStage.Connected ? GetStatusMessage(status) : null;
         if (!string.IsNullOrWhiteSpace(statusMsg))
         {
             var sz = D2dSharedContext.Instance.MeasureText(statusMsg, UiMetrics.FontFamily, 12f, 400, w, 120f, wrap: true);

@@ -9,6 +9,7 @@ internal sealed partial class PhoneDevicePageView
     private const string WindowsProfile = "windows:";
     private bool _windowsConnectionChoice, _windowsBusy, _windowsSearching, _windowsSearched;
     private string? _windowsConfigId;
+    private (string PeerId, DeviceConnectionState State)? _windowsConnectionAction;
     private WindowsLinkDevice[] _windowsProfiles = [];
     private bool IsWindowsPage => IsConnectionPage ? _windowsConnectionChoice : _windowsConfigId != null;
     private int _windowsNotification;
@@ -43,7 +44,7 @@ internal sealed partial class PhoneDevicePageView
         g.DrawText(label, switchRow.Deflate(0f, 0f, 48f, 0f), theme.TextPrimary, DeviceHeadingSize, 600);
         var toggle = new UiRect(switchRow.Right - 40f, switchRow.CenterY - 12f, 40f, 24f);
         UiPrimitives.DrawSwitch(g, theme, _hit, "windowslink.enable", toggle, link.Listening, !_windowsBusy);
-        _hit.Describe("windowslink.enable", label, UiAccessibleRole.CheckBox, link.Listening, !_windowsBusy);
+        _hit.DescribeControl("windowslink.enable", toggle, label, UiAccessibleRole.CheckBox, link.Listening, !_windowsBusy);
 
         string nameLabel = L10n.T("Phone.DeviceNameAutomation");
         float nameW = MathF.Min(switchRow.Width * .46f, PhoneTextWidth(nameLabel) + 10f);
@@ -110,27 +111,25 @@ internal sealed partial class PhoneDevicePageView
         var icon = new UiRect(x + DeviceCardPadding, y + 13f, 38f, 38f);
         g.FillRoundedRect(icon, 8f, theme.Overlay);
         g.DrawIcon(WindowsLinkUi.DeviceIcon, icon.Deflate(7f), theme.TextSecondary, 1.6f);
-        string action = L10n.T(peer.Connected ? "Phone.Disconnect" : "Phone.ConnectShort");
-        string status = WindowsStatus(peer);
+        var state = WindowsLinkUi.ConnectionState(peer, _windowsConnectionAction);
+        string status = WindowsLinkUi.ConnectionStatus(peer, state);
+        var action = DeviceConnectionButtons.AlignRight(card.Right - DeviceCardPadding, card.CenterY);
         string forget = L10n.T("WindowsLink.Forget");
-        GridButton("windowslink.forget:", forget, card.Right - DeviceCardPadding, out float forgetX, enabled: !_windowsBusy);
-        GridButton(peer.Connected ? "windowslink.disconnect:" : "windowslink.connect:", action, forgetX - 6f, out float actionX,
-            enabled: !_windowsBusy && _actions.Host.Windows?.Listening == true);
+        float forgetWidth = MathF.Min(card.Width * .27f, MathF.Max(54f, PhoneTextWidth(forget) + 18f));
+        var forgetButton = new UiRect(action.X - DeviceConnectionButtons.Gap - forgetWidth,
+            card.CenterY - DeviceControlHeight / 2, forgetWidth, DeviceControlHeight);
+        UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.forget:" + peer.Id,
+            forgetButton, forget, enabled: !_windowsBusy);
+        _deviceConnectionButtons.Draw(g, theme, _hit, (peer.Connected ? "windowslink.disconnect:" : "windowslink.connect:") + peer.Id,
+            action, state, !_windowsBusy && _actions.Host.Windows?.Listening == true);
         float left = icon.Right + 10f;
-        float space = MathF.Max(1f, actionX - left - 8f);
+        float space = MathF.Max(1f, forgetButton.X - left - 8f);
         var heading = new UiRect(left, y + 11f, space, 21f);
         g.DrawText(peer.Name, heading, theme.TextPrimary, DeviceHeadingSize, 600);
         _hit.DescribeText("windowslink.peer:" + peer.Id, heading, peer.Name + " · " + status);
         g.DrawText(status, new UiRect(left, heading.Bottom, space, 18f), theme.TextSecondary, 12f);
         return card.Bottom + DeviceCardGap;
 
-        void GridButton(string prefix, string label, float right, out float start, bool enabled)
-        {
-            float width = MathF.Min(card.Width * .27f, MathF.Max(54f, PhoneTextWidth(label) + 18f));
-            start = right - width;
-            UiPrimitives.DrawSecondaryButton(g, theme, _hit, prefix + peer.Id,
-                new UiRect(start, card.CenterY - DeviceControlHeight / 2, width, DeviceControlHeight), label, enabled: enabled);
-        }
     }
 
     private static string WindowsStatus(WindowsLinkDevice peer) =>
@@ -158,8 +157,8 @@ internal sealed partial class PhoneDevicePageView
             switch (id[..colon])
             {
                 case "windowslink.pair": RunWindows(() => link.PairAsync(target)); break;
-                case "windowslink.connect": RunWindows(() => link.ConnectAsync(target)); break;
-                case "windowslink.disconnect": RunWindows(() => link.DisconnectAsync(target)); break;
+                case "windowslink.connect": RunWindows(() => link.ConnectAsync(target), connection: (target, DeviceConnectionState.Connecting)); break;
+                case "windowslink.disconnect": RunWindows(() => link.DisconnectAsync(target), connection: (target, DeviceConnectionState.Disconnecting)); break;
                 case "windowslink.forget": RunWindows(() => link.ForgetAsync(target)); break;
             }
         }
@@ -180,10 +179,12 @@ internal sealed partial class PhoneDevicePageView
         RunWindows(link.FindAsync, () => { _windowsSearching = false; _windowsSearched = true; });
     }
 
-    private async void RunWindows(Func<Task> work, Action? completed = null)
+    private async void RunWindows(Func<Task> work, Action? completed = null,
+        (string PeerId, DeviceConnectionState State)? connection = null)
     {
         if (_windowsBusy) return;
         _windowsBusy = true;
+        _windowsConnectionAction = connection;
         _actions.Invalidate();
         string? error = null;
         try { await Task.Run(work).ConfigureAwait(false); }
@@ -195,6 +196,7 @@ internal sealed partial class PhoneDevicePageView
         _actions.Host.TryPost(() =>
         {
             _windowsBusy = false;
+            _windowsConnectionAction = null;
             completed?.Invoke();
             if (_windowsConfigId != null && _actions.Host.Windows?.Devices.Any(peer => peer.Id == _windowsConfigId) != true)
                 _windowsConfigId = null;
@@ -210,6 +212,20 @@ internal sealed partial class PhoneDevicePageView
 internal static class WindowsLinkUi
 {
     internal const UiIcon DeviceIcon = UiIcon.Monitor;
+
+    internal static DeviceConnectionState ConnectionState(WindowsLinkDevice peer,
+        (string PeerId, DeviceConnectionState State)? action) =>
+        action is { } pending && pending.PeerId == peer.Id ? pending.State
+            : peer.Connected ? DeviceConnectionState.Disconnect : DeviceConnectionState.Connect;
+
+    internal static string ConnectionStatus(WindowsLinkDevice peer, DeviceConnectionState state) =>
+        L10n.T(state switch
+        {
+            DeviceConnectionState.Connecting => "Phone.ChannelConnecting",
+            DeviceConnectionState.Disconnect => "Phone.ConnectedStatus",
+            DeviceConnectionState.Disconnecting => "Bluetooth.Disconnecting",
+            _ => peer.Paused ? "WindowsLink.Paused" : "Phone.Disconnected",
+        });
 
     internal static string Error(Exception error) => L10n.T(error switch
     {

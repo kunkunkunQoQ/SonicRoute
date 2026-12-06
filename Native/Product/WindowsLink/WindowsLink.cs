@@ -262,7 +262,7 @@ internal sealed class WindowsLink : IAsyncDisposable
         private readonly WindowsLink _owner;
         private readonly object _gate = new();
         private readonly CancellationTokenSource _stop = new();
-        private readonly TcpListener _listener = new(IPAddress.Any, 0);
+        private readonly TcpListener _listener;
         private readonly UdpClient _discovery = new(AddressFamily.InterNetwork);
         private readonly SrapIdentity _identity;
         private readonly SemaphoreSlim _wake = new(0, 1);
@@ -283,9 +283,10 @@ internal sealed class WindowsLink : IAsyncDisposable
         {
             _owner = owner;
             Token = _stop.Token;
+            TcpListener? listener = null;
             try
             {
-                _listener.Start(ConnectionBudget);
+                _listener = listener = StartListener();
                 _port = ((IPEndPoint)_listener.LocalEndpoint).Port;
                 _discovery.Client.ExclusiveAddressUse = false;
                 _discovery.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
@@ -293,7 +294,20 @@ internal sealed class WindowsLink : IAsyncDisposable
                 _identity = new(owner._directory, windowsPeer: true);
                 Id = Convert.ToHexString(_identity.Fingerprint);
             }
-            catch { _listener.Stop(); _discovery.Dispose(); _stop.Dispose(); throw; }
+            catch { listener?.Stop(); _discovery.Dispose(); _stop.Dispose(); throw; }
+        }
+
+        private static TcpListener StartListener()
+        {
+            for (int port = WindowsLinkProtocol.FirstSessionPort; port <= WindowsLinkProtocol.LastSessionPort; port++)
+            {
+                var listener = new TcpListener(IPAddress.Any, port) { ExclusiveAddressUse = true };
+                try { listener.Start(ConnectionBudget); return listener; }
+                catch (SocketException error) when (error.SocketErrorCode is SocketError.AddressAlreadyInUse or SocketError.AccessDenied)
+                { listener.Stop(); }
+                catch { listener.Stop(); throw; }
+            }
+            throw new SocketException((int)SocketError.AddressAlreadyInUse);
         }
 
         internal SrapIdentity Identity => _identity;

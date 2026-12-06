@@ -40,7 +40,7 @@ internal sealed partial class ExternalAudioBridge
             next = ReadMirrorGain(multi, id, appKey, outputId)
                 .WithChange(volumePercent, muted, toggleMute, maximumVolumePercent);
             var applied = multi.SetMirrorGain(id, next.VolumePercent, next.Muted);
-            if (IsWindowsSource(app.ExternalSourceId) && !ReferenceEquals(session, FindSession(app.ExternalSourceId)))
+            if (RequiresConfirmedOutput(app.ExternalSourceId) && !ReferenceEquals(session, FindSession(app.ExternalSourceId)))
                 return MirrorGainState.Default;
             next = new MirrorGainState(applied.VolumePercent, applied.Muted, next.MaximumVolumePercent);
             if (persist && appKey != null && outputId != null)

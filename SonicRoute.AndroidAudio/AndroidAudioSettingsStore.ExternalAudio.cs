@@ -7,6 +7,9 @@ internal sealed record ExternalAudioPreference(string Key, string Name, AndroidA
 {
     internal const string AirPlayPrefix = "airplay-source:";
     internal const string WindowsPrefix = "pc-link:";
+    internal const string BluetoothPrefix = "bluetooth-source:";
+    internal static bool IsBluetoothKey(string? key) => key?.StartsWith(BluetoothPrefix, StringComparison.Ordinal) == true
+        && SrapInvite.IsFingerprint(key[BluetoothPrefix.Length..]);
     internal static string? AndroidKey(AndroidDevice device, string package) =>
         AndroidDeviceIdentity.StableKey(device) != null ? AndroidDeviceIdentity.Key(device) + "\n" + package : null;
     internal static string AirPlayKey(string? senderId, string name) =>
@@ -27,12 +30,25 @@ internal sealed record ExternalAudioPreference(string Key, string Name, AndroidA
 }
 
 internal sealed record AirPlayReceiverPreference(bool Enabled, string Id);
+internal sealed record BluetoothDevicePreference(string Id, bool AutoReconnect, bool Resume);
+internal sealed record BluetoothReceiverPreference(bool Enabled, BluetoothDevicePreference[] Devices);
 
 public sealed partial class AndroidAudioSettingsStore
 {
     // The array order is the card order. An update replaces a slot and keeps its position.
     private ExternalAudioPreference[] _externalAudio = [];
     private AirPlayReceiverPreference? _airPlayReceiver;
+    private BluetoothReceiverPreference? _bluetoothReceiver;
+    internal BluetoothReceiverPreference BluetoothReceiver => Volatile.Read(ref _bluetoothReceiver) ?? new(false, []);
+
+    internal void SetBluetoothReceiver(BluetoothReceiverPreference preference)
+    {
+        lock (_gate)
+        {
+            Volatile.Write(ref _bluetoothReceiver, preference);
+            QueueExternalSave();
+        }
+    }
     internal IReadOnlyList<ExternalAudioPreference> ExternalAudio => Volatile.Read(ref _externalAudio);
     internal bool AirPlayEnabled { get { lock (_gate) return _airPlayReceiver?.Enabled == true; } }
     internal string AirPlayId
@@ -147,6 +163,11 @@ public sealed partial class AndroidAudioSettingsStore
     {
         _airPlayReceiver = saved.AirPlayReceiver is { Id: { Length: 12 } id } && id.All(char.IsAsciiHexDigit)
             ? saved.AirPlayReceiver : null;
+        _bluetoothReceiver = saved.BluetoothReceiver is { } bluetooth ? bluetooth with
+        {
+            Devices = (bluetooth.Devices ?? []).Where(d => d?.Id is { Length: > 0 and <= 1024 })
+                .DistinctBy(d => d.Id, StringComparer.OrdinalIgnoreCase).ToArray()
+        } : null;
         _externalAudio = (saved.ExternalAudio ?? []).Where(choice => choice != null && choice.Name is { Length: <= 1024 }
             && choice.Outputs is { Length: > 0 and <= 128 } && choice.Outputs.All(id => id == null || id.Length <= 1024)
             && (choice.App is { } app
@@ -154,7 +175,8 @@ public sealed partial class AndroidAudioSettingsStore
                     && IsSavedPhoneKey(key[..split]) && key[(split + 1)..] == app.Package
                     && (app.IconPng?.Length ?? 0) <= 131072
                 : (choice.Key is { Length: <= 128 } airPlay && airPlay.StartsWith(ExternalAudioPreference.AirPlayPrefix, StringComparison.Ordinal))
-                    || (ExternalAudioPreference.IsWindowsKey(choice.Key) && !choice.Visible && !choice.Resume)))
+                    || (ExternalAudioPreference.IsWindowsKey(choice.Key) && !choice.Visible && !choice.Resume)
+                    || (ExternalAudioPreference.IsBluetoothKey(choice.Key) && !choice.Resume)))
             .DistinctBy(choice => choice.Key).Select(choice => choice with { Volume = Math.Clamp(choice.Volume, 0, 100) }).ToArray();
     }
 

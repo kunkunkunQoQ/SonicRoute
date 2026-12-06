@@ -219,6 +219,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         _window.CallbackError -= HandleError;
         StopViews();
 #if SONICROUTE_PHONE
+        Bluetooth?.Dispose();
         StopWindowsLink();
 #endif
         StopServices();

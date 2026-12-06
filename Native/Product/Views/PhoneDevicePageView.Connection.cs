@@ -31,12 +31,13 @@ internal sealed partial class PhoneDevicePageView
         RenderPlatformTabs(g, t, new UiRect(x, y, w, 32f));
         y += 38f;
 
+        if (_bluetoothConnectionChoice) return RenderBluetoothConnection(g, t, x, y, w);
         if (_windowsConnectionChoice) return RenderWindowsConnection(g, t, x, y, w);
         if (_airPlayConnectionChoice)
         {
-            var bounds = new UiRect(x, y, w, _airPlay.MeasureHeight(w - 26f, showHeaderStatus: true) + 26f);
+            var bounds = new UiRect(x, y, w, _airPlay.MeasureHeight(w - 26f) + 26f);
             UiPrimitives.DrawCard(g, t, bounds, 12f);
-            _airPlay.Render(g, t, _hit, bounds.Deflate(13f), showHeaderStatus: true);
+            _airPlay.Render(g, t, _hit, bounds.Deflate(13f));
             return bounds.Bottom + 10f;
         }
 
