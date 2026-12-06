@@ -16,7 +16,7 @@
     "featuresTitle": "Das bietet SonicRoute",
     "downloadTitle": "Herunterladen und loslegen",
     "releaseNotes": "Versionshinweise (auf Englisch und Chinesisch)",
-    "downloadIntro": "SonicRoute {release} gibt es in zwei Editionen. **Full** ergänzt PC-Audio um Android und AirPlay. **Lite** bietet die Audiofunktionen für den PC. Wählen Sie die zu Ihrem Rechner passende Architektur, x64 oder ARM64.",
+    "downloadIntro": "SonicRoute {release} gibt es in zwei Editionen. **Full** ergänzt PC-Audio um Windows Link, Bluetooth-Empfang, Android und AirPlay. **Lite** bietet die Audiofunktionen für den PC. Wählen Sie die zu Ihrem Rechner passende Architektur, x64 oder ARM64.",
     "edition": "Edition oder Bezugsquelle",
     "requirements": "Installation und Voraussetzungen",
     "singleExe": "Einzelne EXE",
@@ -89,7 +89,7 @@
         "**Lautstärke für jede Weiterleitung getrennt speichern.** Auf der Arbeitsfläche wechseln Sie den Hauptausgang durch Ziehen der durchgezogenen Linie. Mit + fügen Sie eine Weiterleitung hinzu. SonicRoute speichert Lautstärke, Stummschaltung und Lautstärkeobergrenze für jede Kombination aus App und Ausgabegerät. Klicken Sie mit der rechten Maustaste auf den Lautstärkeregler der Weiterleitung, um die Obergrenze von 1 % bis 300 % einzustellen.",
         "**Die Lautstärke einzelner Apps regeln.** Im Schnellpanel sehen Sie an den Pegelanzeigen, welche Apps gerade Ton ausgeben. Jede App hat einen eigenen Lautstärkeregler. Mit dem Mausrad über dem Symbol im Infobereich ändern Sie die Lautstärke der aktuellen App. Per Tastenkürzel können Sie alle Mikrofone stummschalten und die Stummschaltung wieder aufheben.",
         "**Wiederkehrende Aufgaben automatisieren.** Für Regeln stehen {triggerCount} Auslöser und {actionCount} Aktionen zur Verfügung. Beim Start eines Spiels kann eine Regel zum Headset wechseln und den Sprachchat öffnen. Gespeicherte Regeln lassen sich mit `sr` auch im Terminal oder aus einem Skript ausführen.",
-        "**Android verbinden oder AirPlay empfangen (Full).** Auch ohne installierte Smartphone-App verbindet sich Full direkt über autorisiertes USB- oder drahtloses Debugging (ADB) für Smartphone-Audio, eigenständige virtuelle Bildschirme mit Eingabesteuerung, Dateiübertragung und Zwischenablagesynchronisierung. Optional lässt sich im selben lokalen Netzwerk die SonicRoute Android-App per achtstelligem Code ohne Debugging koppeln, um Audio in beide Richtungen zu übertragen und den freigegebenen Bildschirm anzusehen. Zudem arbeitet die Android-App eigenständig auf dem Telefon und weist Apps gezielt Ausgabegeräte zu (für Drittanbieter-Apps mit Shizuku oder Root). Full empfängt außerdem AirPlay-Audio und Bildschirmspiegelungen von Apple-Geräten."
+        "**Windows-PCs, Bluetooth, Android oder AirPlay verbinden (Full).** Windows Link koppelt zwei Full-PCs im selben LAN für App- oder Systemaudio sowie beidseitige Datei- und Ordnerübertragung (ohne Fenster- oder Bildschirmfreigabe). Über den Bluetooth-A2DP-Empfang (Windows 10 Version 2004+) spielt Ihr PC Audio von gekoppelten Smartphones oder Audioquellen ab. Auch ohne installierte Smartphone-App verbindet sich Full direkt über autorisiertes USB- oder drahtloses Debugging (ADB) für Smartphone-Audio, eigenständige virtuelle Bildschirme mit Eingabesteuerung, Dateiübertragung und Zwischenablagesynchronisierung; optional koppelt sich im selben lokalen Netzwerk die SonicRoute Android-App per achtstelligem Code (und weist auf dem Telefon Apps eigenständig Ausgabegeräte zu, bei Drittanbieter-Apps mit Shizuku oder Root). Full empfängt außerdem AirPlay-Audio und Bildschirmspiegelungen von Apple-Geräten."
     ],
     "developmentTitle": "In Entwicklung für die Full-Edition",
     "developmentNotes": [],
@@ -135,7 +135,7 @@
     "cliTitle": "Automatisierungsregeln über die Befehlszeile ausführen",
     "releaseHighlightsTitle": "Neu in {release}",
     "fullRequirement": "Portable EXE mit integrierter .NET 10 Native AOT-Laufzeit. Eine separate Laufzeitinstallation ist nicht nötig.",
-    "editionFull": "Full (PC, Android und AirPlay)",
+    "editionFull": "Full (PC, Windows Link, Bluetooth, Android und AirPlay)",
     "editionLite": "Lite (PC-Audio)",
     "platformLabel": "Plattform",
     "architectureLabel": "Architektur",

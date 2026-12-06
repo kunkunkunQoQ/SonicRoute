@@ -16,7 +16,7 @@
     "featuresTitle": "What SonicRoute offers",
     "downloadTitle": "Download and get started",
     "releaseNotes": "Release notes (English and Chinese)",
-    "downloadIntro": "{release} comes in two portable editions. Choose **Full** for Windows audio, Android and AirPlay, or **Lite** for Windows audio. Pick x64 or ARM64 to match your PC.",
+    "downloadIntro": "{release} comes in two portable editions. Choose **Full** for Windows audio, Windows Link, Bluetooth reception, Android, and AirPlay, or **Lite** for Windows audio. Pick x64 or ARM64 to match your PC.",
     "edition": "Edition or channel",
     "requirements": "Installation and requirements",
     "singleExe": "Single EXE",
@@ -89,7 +89,7 @@
         "**Save volume settings for each forwarded output.** On the Apps canvas, drag the solid line to change the primary output or click + to add a forwarded output. SonicRoute saves the volume, mute state and volume limit for each combination of app and output device. Right-click a forwarded output’s volume slider to set its limit from 1% to 300%.",
         "**See what’s playing and adjust its volume.** Live level meters show which apps are playing, each with its own volume slider. Scroll over the tray icon to adjust the current app’s volume, or use a hotkey to mute and unmute your microphones.",
         "**Automate routine changes.** Choose one of {triggerCount} triggers and build a sequence from {actionCount} available actions. When a game starts, a rule can switch to your headset and open voice chat. You can also run a saved rule from a terminal or script with `sr`.",
-        "**Connect Android or receive AirPlay (Full).** No phone app installation is required: Windows Full connects directly over authorized USB or wireless ADB for phone audio, interactive app virtual displays, input control, file transfers, and clipboard sync. You can also pair with the optional SonicRoute Android app over your local network using an eight-digit code for two-way audio and view-only screen sharing. On its own, the Android app also lets you set a playback device per app on the phone (third-party apps require Shizuku or Root). Full also receives AirPlay audio and screen mirroring from Apple devices."
+        "**Connect Windows PCs, Bluetooth, Android, or AirPlay (Full).** Windows Link pairs two Full PCs on the same LAN to share per-app or system audio and transfer files and folders both ways (without window or screen sharing). Bluetooth A2DP reception (Windows 10 2004+) routes paired phone or audio sources to local speakers or connected phones. With no phone app required, Full connects directly over authorized USB or wireless ADB for phone audio, interactive app virtual displays, input control, file transfers, and clipboard sync, or pairs with the optional SonicRoute Android app over your LAN for two-way audio, view-only screen sharing, and standalone per-app output switching on the phone (third-party apps require Shizuku or Root). Full also receives AirPlay audio and screen mirroring from Apple devices."
     ],
     "developmentTitle": "In development for Full",
     "developmentNotes": [],
@@ -135,7 +135,7 @@
     "cliTitle": "Run an automation rule from the command line",
     "releaseHighlightsTitle": "What’s new in {release}",
     "fullRequirement": "Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required.",
-    "editionFull": "Full (PC, Android and AirPlay)",
+    "editionFull": "Full (PC, Windows Link, Bluetooth, Android & AirPlay)",
     "editionLite": "Lite (PC audio)",
     "platformLabel": "Platform",
     "architectureLabel": "Architecture",

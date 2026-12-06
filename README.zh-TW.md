@@ -33,12 +33,12 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（實驗性） · 支援九種介�
 
 **v2.02** · [更新說明（簡體中文、英文）](docs/release-v2.02.md) · [GitHub 發行頁面](https://github.com/kunkunkunQoQ/SonicRoute/releases)
 
-v2.02 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接收 AirPlay，請選 Full。只管理電腦音訊，請選 Lite。請依電腦的處理器架構選擇 x64 或 ARM64。
+v2.02 提供 **Full** 和 **Lite** 可攜版。需要 Windows Link、藍牙接收、連接 Android 手機或接收 AirPlay，請選 Full。只管理電腦音訊，請選 Lite。請依電腦的處理器架構選擇 x64 或 ARM64。
 
 | 版本或管道 | 下載 | 安裝與執行 |
 |---|---|---|
-| ⭐ Full（電腦音訊、Android 與 AirPlay） | `SonicRoute-v2.02-x64.exe`<br>`SonicRoute-v2.02-arm64.exe` | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
-| ⚡ Lite（僅電腦音訊） | `SonicRoute-v2.02-Lite-x64.exe`<br>`SonicRoute-v2.02-Lite-arm64.exe` | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
+| ⭐ Full（電腦音訊、Windows Link、藍牙、Android 與 AirPlay） | [`SonicRoute-v2.02-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe)<br>[`SonicRoute-v2.02-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-arm64.exe) | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
+| ⚡ Lite（僅電腦音訊） | [`SonicRoute-v2.02-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe)<br>[`SonicRoute-v2.02-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-arm64.exe) | 單一執行檔，內含 .NET 10 Native AOT 執行階段，無須另外安裝 .NET 執行階段。 |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | 由 Microsoft Store 獨立提供安裝與更新。上架版本請見商店頁面。 |
 
 📱 **SonicRoute Android App（可選）。** 連接電腦不強制安裝手機端 App，Windows Full 可直接透過 USB 或無線偵錯（ADB）互連；安裝後除了區域網路免偵錯配對外，也能在手機上獨立為各個應用程式指定播放裝置（切換第三方應用程式需 Shizuku 或 Root 權限）。 [Android App 下載頁](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [安裝說明](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -60,7 +60,7 @@ v2.02 提供 **Full** 和 **Lite** 可攜版。需要連接 Android 手機或接
 - **分別儲存各路轉送的音量設定。** 在畫布上拖曳實線可切換主要輸出，按「+」可加入轉送。音量、靜音狀態與音量上限會依應用程式和輸出裝置分別儲存。在該路轉送的音量滑桿上按一下滑鼠右鍵，即可將上限設為 1% 至 300%。
 - **查看並調整各個程式的音量。** 快速面板的音量表會顯示哪些程式正在發出聲音。拖曳滑桿可分別調整音量，在系統匣圖示上捲動滑鼠滾輪可調整目前程式的音量。用全域快速鍵即可一次將所有麥克風靜音或解除靜音。
 - **讓例行操作自動執行。** 使用 6 種觸發條件和 39 種動作組合規則，例如啟動遊戲時切換到耳機並調整音量。也可在命令列用 `sr` 執行已儲存的規則。
-- **連接 Android 或接收 AirPlay（Full）。** 無須強制安裝手機端 App，Full 可直接透過已授權的 USB 或無線偵錯（ADB）接管手機音訊、開啟獨立應用程式虛擬螢幕、傳輸檔案與同步剪貼簿；也能搭配可選的 SonicRoute Android App 在同一個區域網路核對八位數字配對，雙向傳輸音訊或觀看經手機授權的投放畫面。這款 App 還可在手機上獨立使用，依應用程式切換播放裝置（需 Shizuku 或 Root 權限）。Full 同時可接收 Apple 裝置的 AirPlay 音訊和螢幕鏡像。
+- **連接 Windows 電腦、藍牙、Android 或接收 AirPlay（Full）。** Windows Link 可在同一區域網路配對另一台 Full 電腦，分享應用程式或整機音訊並雙向傳收檔案與資料夾（不含視窗或螢幕共享）。藍牙接收可接收已配對手機或音源的 A2DP 音訊（Windows 10 2004+）。無須安裝手機端 App，Full 可直接透過已授權的 USB 或無線偵錯（ADB）接管手機音訊、開啟獨立應用程式虛擬螢幕、傳輸檔案與同步剪貼簿；也能搭配可選的 SonicRoute Android App 區域網路配對雙向傳輸音訊或觀看授權投放畫面，並在手機獨立切換應用程式輸出（需 Shizuku 或 Root 權限）。Full 同時可接收 Apple 裝置的 AirPlay 音訊和螢幕鏡像。
 
 ## 🎮 日常使用情境
 

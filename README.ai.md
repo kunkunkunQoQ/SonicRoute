@@ -3,7 +3,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | **🤖 AI**
 
-This guide covers the SonicRoute 2.02 desktop source. Full includes Android, AirPlay, Windows Link, and Bluetooth reception. The published Windows v2.01 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. [Version notes](docs/release-v2.02.md) · [Windows v2.01 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.01)
+This guide covers the SonicRoute 2.02 desktop source. Full includes Android, AirPlay, Windows Link, and Bluetooth reception. The published Windows v2.02 release includes self-contained Native AOT executables for Full and Lite on x64 and ARM64, an update manifest and SHA-256 checksums. [Version notes](docs/release-v2.02.md) · [Windows v2.02 downloads](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
 ## 1. Schema, Licensing & Version Scope
 
@@ -15,8 +15,8 @@ SCHEMA_SPEC:
   android_min_os_capture: "The ADB capture helper requires Android 11 (API 30+). The companion app supports Android 10 (API 29+) and uses Android projection consent and the source app capture policy."
   version: "v2.02 (2.02.0.0)"
   source_version: "v2.02 (2.02.0.0)"
-  published_desktop_release: "v2.01"
-  published_desktop_date: "2026-12-03"
+  published_desktop_release: "v2.02"
+  published_desktop_date: "2026-12-06"
   wpf_baseline_tag: "v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a)"
   repository: "https://github.com/kunkunkunQoQ/SonicRoute"
   android_repository: "https://github.com/kunkunkunQoQ/SonicRoute-App"

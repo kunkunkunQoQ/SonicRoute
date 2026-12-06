@@ -33,12 +33,12 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (실험 버전) · 9개 언어 지�
 
 **v2.02** · [릴리스 노트(중국어·영어)](docs/release-v2.02.md) · [GitHub 릴리스 페이지](https://github.com/kunkunkunQoQ/SonicRoute/releases)
 
-v2.02 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **Full**과 PC 오디오를 관리하는 **Lite**로 제공됩니다. PC에 맞는 x64 또는 ARM64 패키지를 선택하세요.
+v2.02 포터블 패키지는 Windows Link, Bluetooth 수신, Android 연동, AirPlay 수신을 지원하는 **Full**과 PC 오디오를 관리하는 **Lite**로 제공됩니다. PC에 맞는 x64 또는 ARM64 패키지를 선택하세요.
 
 | 에디션 또는 배포 경로 | 다운로드 | 설치 및 실행 환경 |
 |---|---|---|
-| ⭐ Full(PC 오디오·Android·AirPlay) | `SonicRoute-v2.02-x64.exe`<br>`SonicRoute-v2.02-arm64.exe` | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
-| ⚡ Lite(PC 오디오 전용) | `SonicRoute-v2.02-Lite-x64.exe`<br>`SonicRoute-v2.02-Lite-arm64.exe` | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
+| ⭐ Full(PC 오디오·Windows Link·Bluetooth·Android·AirPlay) | [`SonicRoute-v2.02-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe)<br>[`SonicRoute-v2.02-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-arm64.exe) | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
+| ⚡ Lite(PC 오디오 전용) | [`SonicRoute-v2.02-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe)<br>[`SonicRoute-v2.02-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-arm64.exe) | 단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Microsoft Store 버전은 스토어에서 별도로 배포하고 업데이트합니다. 제공 중인 버전은 스토어에서 확인하세요. |
 
 📱 **SonicRoute Android 앱(선택 사항).** PC와 연결할 때 휴대폰 앱을 반드시 설치할 필요는 없습니다. Windows Full은 USB 또는 무선 디버깅(ADB)으로 바로 연결할 수 있습니다. 앱을 설치하면 디버깅 없이 같은 로컬 네트워크에서 페어링할 수 있을 뿐 아니라, 휴대폰에서 단독으로 앱별 재생 출력 장치를 지정할 수도 있습니다(서드파티 앱 전환에는 Shizuku 또는 Root 권한 필요). [Android 앱 릴리스](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [설치 안내](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -60,7 +60,7 @@ v2.02 포터블 패키지는 Android 연동과 AirPlay 수신을 지원하는 **
 - **전달 출력마다 음량 설정을 저장하세요.** 캔버스에서는 실선을 끌어 기본 출력을 바꾸거나 ‘+’로 전달 출력을 추가할 수 있습니다. 음량, 음소거 상태, 음량 상한은 앱과 출력 장치의 조합별로 저장됩니다. 각 전달 출력의 음량 슬라이더를 마우스 오른쪽 버튼으로 클릭하면 상한을 1%에서 300%까지 설정할 수 있습니다.
 - **앱별 볼륨을 바로 조절하세요.** 빠른 패널의 레벨 미터로 소리가 나는 앱을 확인하고 슬라이더로 볼륨을 조절하세요. 알림 영역의 SonicRoute 아이콘 위에서 휠을 굴리면 현재 앱의 볼륨이 바뀝니다. 전역 단축키로 모든 마이크의 음소거를 한꺼번에 켜거나 끌 수도 있습니다.
 - **자주 쓰는 작업을 규칙으로 만드세요.** 실행 조건 6가지와 작업 39가지를 조합해 장치를 바꾸거나 볼륨을 조절하거나 프로그램을 실행할 수 있습니다. 명령줄에서도 `sr`로 저장한 규칙을 실행할 수 있습니다.
-- **Android 연동 및 AirPlay 수신(Full).** 휴대폰 앱을 설치하지 않아도 승인된 USB 또는 무선 ADB만으로 오디오 전송, 독립 가상 화면에서의 앱 조작, 파일 전송, 텍스트 클립보드 동기화를 바로 사용할 수 있습니다. 선택 사항인 SonicRoute Android 앱을 설치하면 같은 로컬 네트워크에서 8자리 숫자를 확인해 디버깅 없이 페어링하고 양방향 오디오와 공유 화면을 이용할 수 있으며, PC 없이 휴대폰에서 앱별 출력 장치를 직접 바꿀 수도 있습니다(서드파티 앱은 Shizuku 또는 Root 필요). Apple 기기의 AirPlay 오디오와 화면 미러링도 수신합니다.
+- **Windows PC·Bluetooth·Android 연결 및 AirPlay 수신(Full).** Windows Link는 같은 LAN의 두 Full PC를 페어링해 앱별 또는 전체 시스템 오디오를 공유하고 파일·폴더를 양방향으로 주고받습니다(화면·창 공유는 미지원). Bluetooth A2DP 수신(Windows 10 2004+)으로 페어링된 휴대폰이나 오디오 소스의 소리를 받을 수 있습니다. 또한 휴대폰 앱을 설치하지 않아도 승인된 USB 또는 무선 ADB로 오디오 전송, 독립 가상 화면 조작, 파일 전송, 클립보드 동기화를 바로 사용할 수 있으며, 선택 사항인 SonicRoute Android 앱으로 디버깅 없는 LAN 페어링과 폰 내 앱별 출력 전환(서드파티 앱은 Shizuku 또는 Root 필요)도 지원합니다. Apple 기기의 AirPlay 오디오와 화면 미러링도 수신합니다.
 
 ## 🎮 활용 예시
 
