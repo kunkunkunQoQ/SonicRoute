@@ -8,10 +8,10 @@
 
 > **更新节奏调整与长期维护说明** · 原文见 [GitHub Issues 公告栏（#14）](https://github.com/kunkunkunQoQ/SonicRoute/issues/14) · [反馈与问题列表](https://github.com/kunkunkunQoQ/SonicRoute/issues)
 
-- **近期暂缓更新**：由于当前需要专注学业与考试备考，SonicRoute 将暂时放缓日常迭代速度，**预计于 2027 年 1 月中旬恢复正常更新**。
-- **长期持续维护**：项目**不会停止维护**，但后续更新节奏将根据个人时间、精力与开发意愿灵活安排。
-- **硬件与能力边界说明**：部分跨设备特性受限于个人测试设备条件（例如开发者暂无 Apple 硬件，AirPlay 物理真机兼容性覆盖有限；设备互联及投送体验仍在逐步演进中）。
-- **其他个人项目计划**：后续空闲时间可能会开发两个闭源个人项目——一个全新的音乐播放器与一个 Minecraft Mod（详见 [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)）。
+- **近期暂缓更新**：由于当前需要应对学业与考试，SonicRoute 的开发与更新不得不暂时放缓，**预计在 2027 年 1 月中旬恢复**。
+- **长期持续维护**：**SonicRoute 不会停止维护**，但后续的更新节奏将更多取决于开发者的空闲时间和个人状态。
+- **硬件与功能规划说明**：部分尚未完善的功能受限于个人精力与硬件条件暂时无法推进（例如手头缺少苹果设备，无法进行充分的实机开发与兼容性测试；设备投放功能仍处于起步阶段），相关想法并未放弃。
+- **其他个人项目计划**：未来还计划开发两个全新个人项目——一款全新的音乐播放器（**采用闭源开发**，暂不公开源代码）与一个 Minecraft Mod（**仍保持开源**），详见 [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)。
 - **反馈与兼容协助**：
   - 功能建议或问题反馈欢迎提交至 [GitHub Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues)，无法打开 Issues 时可发送邮件至 `2090531680@qq.com`（见 [#4](https://github.com/kunkunkunQoQ/SonicRoute/issues/4)），或加入反馈 QQ 群 `935677970`。
   - 如遇 Android 音频或投屏兼容性问题，可在连接设备右上角 `...` 菜单中按需导出「Android 兼容诊断报告」（仅本地手动导出、默认关闭，见 [#17](https://github.com/kunkunkunQoQ/SonicRoute/issues/17)）后附带反馈。
@@ -59,10 +59,10 @@
 
 > **Update cadence adjustment and long-term maintenance** · Source post: [GitHub Issues Notice (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14) · [Issues & Feedback](https://github.com/kunkunkunQoQ/SonicRoute/issues)
 
-- **Temporary slowdown:** Due to schoolwork and upcoming exams, regular SonicRoute updates are temporarily slowed and are expected to resume around **mid-January 2027**.
-- **Continued maintenance:** SonicRoute will **not** be abandoned; future release cadence will follow available time, energy, and personal interest.
-- **Hardware scope:** Testing hardware is limited (for instance, the developer does not own an Apple device for physical AirPlay checks, and cross-device casting features are still maturing).
-- **Other upcoming personal projects:** Spare time may also go toward two new closed-source personal projects—a music player and a Minecraft Mod (see [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)).
+- **Temporary slowdown:** Due to schoolwork and exams, SonicRoute development and updates are temporarily slowed and are expected to resume around **mid-January 2027**.
+- **Continued maintenance:** SonicRoute will **not** stop being maintained; future update cadence will depend more on the developer’s free time and personal bandwidth.
+- **Planned features & hardware limits:** Due to personal energy and hardware limits, some planned work is temporarily on hold (for instance, the developer lacks Apple hardware for thorough physical-device development and compatibility testing, and device casting is still in an early stage), though these plans have not been abandoned.
+- **Upcoming personal projects:** Plans also include two new personal projects—a brand-new music player (**closed-source**, with source code kept private for now) and a Minecraft Mod (**remaining open-source**); see [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 - **Feedback channels:** Use [GitHub Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues), email `2090531680@qq.com` if GitHub is unreachable ([#4](https://github.com/kunkunkunQoQ/SonicRoute/issues/4)), or join QQ group `935677970`. For Android compatibility troubleshooting, you can export an optional local diagnostic report from the device `...` menu (off by default, see [#17](https://github.com/kunkunkunQoQ/SonicRoute/issues/17)).
 
 ## What’s new
