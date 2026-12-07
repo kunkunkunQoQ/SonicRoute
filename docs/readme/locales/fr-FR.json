@@ -1,11 +1,7 @@
 {
-  "performanceLoopback": "Le transfert numérique vers une sortie audio Windows a pris environ {fullDelay} / {liteDelay}.",
-  "performanceRoute": "Windows a confirmé un changement de sortie audio locale en environ {fullDelay} / {liteDelay}.",
-  "performanceTitle": "Performances mesurées",
-  "performanceSummary": "Sous Windows {performanceArch}, {performanceRelease} Full / Lite occupent environ {fullMemory} / {liteMemory} au repos dans la zone de notification et démarrent en {fullStartup} / {liteStartup} environ.",
-  "performanceDetails": "Latence audio et mesures complètes",
-  "performanceMemoryBadge": "Mémoire au repos dans la zone de notification (Full / Lite)",
-  "performanceCpuBadge": "CPU au repos dans la zone de notification (Full / Lite)",
+  "performanceLoopback": "Le transfert du son vers une sortie Windows a pris environ {audioDelay} ms.",
+  "performanceRoute": "Windows a confirmé un changement de sortie audio locale en environ {audioDelay} ms.",
+  "performanceDetails": "Résultats complets",
     "title": "SonicRoute",
     "tagline": "Envoyez le son de chaque application vers l’appareil de votre choix.",
     "intro": "Écoutez la musique sur vos enceintes et gardez le casque pour les jeux et les appels. Depuis la zone de notification de Windows, SonicRoute permet de choisir la sortie et le micro de chaque application et d’en régler le volume.",
@@ -127,13 +123,13 @@
     "faqQuestions": [
         "Quels réglages sont conservés quand je quitte SonicRoute ?",
         "De quel environnement d’exécution chaque édition a-t-elle besoin ?",
-        "Quel est l’effet de SonicRoute sur le processeur et la batterie en arrière-plan ?",
+        "SonicRoute sollicite-t-il le processeur en permanence en arrière-plan ?",
         "Comment régler la latence quand j’écoute le son d’une application Android sur le PC ?"
     ],
     "faqAnswers": [
         "Windows conserve, pour chaque application, la sortie principale du PC et le périphérique d’enregistrement, ainsi que le volume des sessions audio existantes. La lecture sur les sorties supplémentaires s’arrête quand vous quittez SonicRoute. Les raccourcis, les commandes de la zone de notification, l’automatisation, l’audio du téléphone, la recopie d’écran et la synchronisation du presse-papiers nécessitent que SonicRoute reste en cours d’exécution.",
         "Les exécutables portables Full et Lite intègrent .NET 10 Native AOT. Choisissez x64 ou ARM64 selon l’architecture de votre système Windows.",
-        "SonicRoute réagit principalement aux événements de Windows. Il ne vérifie l’état du système une fois par seconde que lorsque c’est nécessaire et libère les données inutiles à la demande. La charge du processeur dépend du PC et des fonctions utilisées.",
+        "Lors de notre test de {performanceRelease} sous Windows, la charge du processeur au repos était d’environ {trayCpu}. Full utilisait environ {fullMemory} de mémoire et Lite environ {liteMemory}.{performanceLatency}{performanceDetails}",
         "Dans Full, ouvrez les paramètres du téléphone connecté par ADB. Dans la rubrique « Audio », choisissez « Équilibré », « Latence minimale » ou « Stable ». En cas de coupures, essayez « Stable ». Pour le son non compressé, choisissez « Raw PCM » au lieu d’Opus. Les réglages s’appliquent à la prochaine transmission audio depuis ce téléphone."
     ],
     "aiPromptTitle": "Référence pour les assistants IA",

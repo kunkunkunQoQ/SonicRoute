@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | **繁體中文** | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | [🤖 AI](README.ai.md)
 
-[![版本：v2.02](https://img.shields.io/static/v1?label=%E7%89%88%E6%9C%AC&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![授權條款說明：GPL-3.0-only](https://img.shields.io/static/v1?label=%E6%8E%88%E6%AC%8A%E6%A2%9D%E6%AC%BE%E8%AA%AA%E6%98%8E&message=GPL-3.0-only&color=blue)](LICENSE) [![作業系統：Windows 10 | 11](https://img.shields.io/static/v1?label=%E4%BD%9C%E6%A5%AD%E7%B3%BB%E7%B5%B1&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![架構：x64 | ARM64](https://img.shields.io/static/v1?label=%E6%9E%B6%E6%A7%8B&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![下載次數](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%E4%B8%8B%E8%BC%89%E6%AC%A1%E6%95%B8)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![透過愛發電贊助 SonicRoute](https://img.shields.io/static/v1?label=&message=%E9%80%8F%E9%81%8E%E6%84%9B%E7%99%BC%E9%9B%BB%E8%B4%8A%E5%8A%A9+SonicRoute&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021) [![系統匣待命記憶體（Full / Lite）](docs/performance/generated/tray-memory.svg)](docs/performance/README.md) [![系統匣待命 CPU（Full / Lite）](docs/performance/generated/tray-cpu.svg)](docs/performance/README.md)
+[![版本：v2.02](https://img.shields.io/static/v1?label=%E7%89%88%E6%9C%AC&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![授權條款說明：GPL-3.0-only](https://img.shields.io/static/v1?label=%E6%8E%88%E6%AC%8A%E6%A2%9D%E6%AC%BE%E8%AA%AA%E6%98%8E&message=GPL-3.0-only&color=blue)](LICENSE) [![作業系統：Windows 10 | 11](https://img.shields.io/static/v1?label=%E4%BD%9C%E6%A5%AD%E7%B3%BB%E7%B5%B1&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![架構：x64 | ARM64](https://img.shields.io/static/v1?label=%E6%9E%B6%E6%A7%8B&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![下載次數](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%E4%B8%8B%E8%BC%89%E6%AC%A1%E6%95%B8)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![透過愛發電贊助 SonicRoute](https://img.shields.io/static/v1?label=&message=%E9%80%8F%E9%81%8E%E6%84%9B%E7%99%BC%E9%9B%BB%E8%B4%8A%E5%8A%A9+SonicRoute&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
 
 **讓音樂從喇叭播放，讓遊戲聲留在耳機裡。**
 
@@ -26,10 +26,6 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（實驗性） · 支援九種介�
 <td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="SonicRoute 2.00 的應用程式音訊路由畫布，實線連到主要播放裝置，虛線連到附加輸出。"></a></td>
 </tr>
 </table>
-
-## 實測效能
-
-v2.02（Windows x64）Full / Lite 在系統匣待命時約用 5.4 MiB / 5.0 MiB 記憶體，啟動到系統匣約需 75 ms / 100 ms。單路音訊轉發到 Windows 輸出端點約需 60 ms / 66 ms。 [音訊延遲與完整實測](docs/performance/README.md)
 
 <a name="downloads"></a>
 
@@ -98,9 +94,9 @@ Windows 會保留應用程式的主要播放裝置、錄音裝置及現有音訊
 
 Full 和 Lite 可攜版已內含 .NET 10 Native AOT 執行階段，無須另行安裝。Microsoft Store 版由商店獨立提供安裝和更新。
 
-**程式在背景執行時會使用多少 CPU 或電力？**
+**SonicRoute 在背景執行時會持續使用 CPU 嗎？**
 
-程式主要依 Windows 通知偵測變更，必要時才會每秒確認一次狀態，並適時清理不再使用的資料。實際的 CPU 使用量和耗電量視系統與使用情況而定。
+Windows 版 v2.02 實測，在系統匣待命時 CPU 使用率約 0%，Full 和 Lite 分別使用約 6 MB 和 5 MB 記憶體。將聲音轉送至 Windows 輸出裝置約需 60–66 毫秒。 [完整實測](docs/performance/README.md)
 
 **使用 ADB 時，如何調整從 Android 手機傳到電腦的音訊延遲？**
 

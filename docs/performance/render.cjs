@@ -162,6 +162,7 @@ const routing = summaries.findLast(entry => entry.run.release === release && rou
 const presentation = {
   release, date: published.utcDay, architecture: current.run.environment.architecture,
   memory: tray.map(row => mib(row.metrics.PrivateWorkingSetBytes.mean) + ' MiB'),
+  memoryMb: tray.map(row => value(row.metrics.PrivateWorkingSetBytes.mean / 1000000, 0) + ' MB'),
   cpu: tray.map(row => percent(row.cpuPercent)),
   startup: tray.map(row => value(row.startupMedianMs, 0) + ' ms'),
   loopback: forwarding.every(Boolean) ? forwarding.map(series => value(median(series.SamplesMs), 0) + ' ms') : null,
@@ -242,21 +243,6 @@ for (const { run, rows } of [...summaries].reverse()) {
 outputs.set('comparison.md', report.join('\n'));
 
 const escape = text => String(text).replace(/[<>&"']/g, ch => ({ '<':'&lt;', '>':'&gt;', '&':'&amp;', '"':'&quot;', "'":'&apos;' })[ch]);
-
-function badge(label, measurement) {
-  const left = label.length * 7 + 16;
-  const right = measurement.length * 7 + 16;
-  const width = left + right;
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="' + width + '" height="20" role="img">\n' +
-    '<title>' + escape(label + ' ' + measurement) + '</title>\n' +
-    '<rect width="' + width + '" height="20" rx="3" fill="#365b80"/>\n' +
-    '<path d="M3 0H' + left + 'V20H3Q0 20 0 17V3Q0 0 3 0" fill="#344252"/>\n' +
-    '<g fill="#fff" text-anchor="middle" font-family="Verdana,sans-serif" font-size="11">' +
-    '<text x="' + left / 2 + '" y="14">' + escape(label) + '</text>' +
-    '<text x="' + (left + right / 2) + '" y="14">' + escape(measurement) + '</text></g>\n</svg>\n';
-}
-outputs.set('tray-memory.svg', badge('Tray RAM · Full / Lite', presentation.memory.join(' / ')));
-outputs.set('tray-cpu.svg', badge('Tray CPU · Full / Lite', presentation.cpu.join(' / ')));
 
 function trend() {
   const panels = [['pwsMiB', 'Private working set (MiB)'], ['cpuPercent', 'Total CPU capacity (%)']];

@@ -1,6 +1,6 @@
 # v2.02 sampler validation
 
-These are the initial attempts on the official v2.02 binaries during development of the sampler. The comparison table and badges use the release run following these checks.
+These are the initial attempts on the official v2.02 binaries during development of the sampler. The comparison table and README FAQ use the release run following these checks.
 
 - An initial launch of the script failed while constructing the report dictionary. Process sampling had yet to begin.
 - [First desktop smoke run](smoke02.json) used one Full launch per view and shorter observation windows.

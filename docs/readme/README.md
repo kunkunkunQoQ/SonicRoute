@@ -9,7 +9,7 @@
 | 排版、徽章、图片尺寸与共同结构 | [generate.cjs](generate.cjs) |
 | 各版本的多语言摘要 | [releases](releases/) 下对应版本的 JSON |
 | 各版本的详细功能与升级说明 | `docs/release-v<版本>.md` |
-| 性能徽章、实测摘要与历史 | [公开性能基准](../performance/README.md) |
+| 常见问题中的性能数据与历史 | [公开性能基准](../performance/README.md) |
 | AI 事实索引 `README.ai.md` | [generate.cjs](generate.cjs) 的 `renderAI()`。实现、参数与路径应对照源码 |
 | 操作步骤、排障和截图 | [Wiki](https://github.com/kunkunkunQoQ/SonicRoute/wiki) 和现有 docs 正文 |
 

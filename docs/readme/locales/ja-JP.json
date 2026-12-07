@@ -1,11 +1,7 @@
 {
-  "performanceLoopback": "Windows の音声出力 1 台への転送は、デジタル計測で約 {fullDelay} / {liteDelay} でした。",
-  "performanceRoute": "本機の音声出力を切り替えて Windows が確認するまで約 {fullDelay} / {liteDelay} でした。",
-  "performanceTitle": "パフォーマンス実測",
-  "performanceSummary": "Windows {performanceArch} で {performanceRelease} の Full / Lite は、タスクトレイ待機時のメモリ使用量が約 {fullMemory} / {liteMemory}、トレイ起動までが約 {fullStartup} / {liteStartup} です。",
-  "performanceDetails": "音声遅延と測定結果の詳細",
-  "performanceMemoryBadge": "タスクトレイ待機時のメモリ（Full / Lite）",
-  "performanceCpuBadge": "タスクトレイ待機時の CPU（Full / Lite）",
+  "performanceLoopback": "Windows の出力先への音声転送には約 {audioDelay} ミリ秒かかりました。",
+  "performanceRoute": "本機の音声出力を切り替えて Windows が確認するまで約 {audioDelay} ミリ秒 でした。",
+  "performanceDetails": "測定結果の詳細",
     "title": "SonicRoute",
     "tagline": "音楽はスピーカーへ、ゲームはヘッドセットへ。",
     "intro": "SonicRoute は Windows の通知領域に常駐するオーディオツールです。アプリごとに再生先とマイクを選べるほか、同じアプリの音声を複数の機器で同時に再生できます。",
@@ -129,13 +125,13 @@
     "faqQuestions": [
         "SonicRoute を終了しても、アプリの出力先や音量は変わりませんか？",
         "各エディションにはどのランタイムが必要ですか？",
-        "常駐中の CPU 使用率やバッテリーへの影響はどの程度ですか？",
+        "SonicRoute は常駐中も CPU を使い続けますか？",
         "Android 端末から PC に送る音声の遅延はどこで調整できますか？"
     ],
     "faqAnswers": [
         "アプリの主な再生先と録音デバイスの設定、および現在のオーディオセッションの音量は Windows に保持されます。複数のデバイスでの同時再生、ショートカットキー、通知領域での操作、自動化、スマートフォンとの音声転送、画面ミラーリング、クリップボードの同期を使うには、SonicRoute を起動したままにしてください。",
         "Full と Lite の EXE には .NET 10 Native AOT のランタイムが含まれています。PC のアーキテクチャに合った版を選んでください。Microsoft Store 版はストアから入手・更新できます。",
-        "通常は Windows の通知を受けて状態を更新し、必要に応じて状態を確認します。CPU 使用率や消費電力は環境と使用中の機能によって変わります。",
+        "Windows 版 {performanceRelease} の実測では、タスクトレイでの待機中に CPU 使用率は約 {trayCpu}、メモリ使用量は Full が約 {fullMemory}、Lite が約 {liteMemory} でした。{performanceLatency}{performanceDetails}",
         "Full で ADB 接続を選び、対象の端末の設定を開きます。音声の遅延モードは「バランス」が既定です。遅れを抑えたいときは「超低遅延」、音が途切れるときは「安定優先」をお試しください。非圧縮で転送するにはデコーダーに Raw PCM を選びます。設定は次回の音声転送から反映されます。"
     ],
     "aiPromptTitle": "AI アシスタント向けの技術資料",

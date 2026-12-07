@@ -1,11 +1,7 @@
 {
-  "performanceLoopback": "单路音频转发到 Windows 输出端点约 {fullDelay} / {liteDelay}。",
-  "performanceRoute": "本机切换音频输出并获得 Windows 确认约 {fullDelay} / {liteDelay}。",
-  "performanceTitle": "实测性能",
-  "performanceSummary": "{performanceRelease}（Windows {performanceArch}）Full / Lite 托盘待机内存约 {fullMemory} / {liteMemory}，启动到托盘约 {fullStartup} / {liteStartup}。",
-  "performanceDetails": "音频延迟与完整实测",
-  "performanceMemoryBadge": "托盘待机内存（Full / Lite）",
-  "performanceCpuBadge": "托盘待机 CPU（Full / Lite）",
+  "performanceLoopback": "把声音转发到 Windows 输出设备约需 {audioDelay} 毫秒。",
+  "performanceRoute": "本机切换音频输出并获得 Windows 确认约 {audioDelay} 毫秒。",
+  "performanceDetails": "完整实测",
     "title": "音跃 SonicRoute",
     "tagline": "让每个应用的声音从你选的设备播放。",
     "intro": "SonicRoute 是一款常驻 Windows 通知区域的音频工具。你可以让音乐从音箱播放、通话走耳机，也可以让同一个应用同时在多个设备上播放。",
@@ -133,7 +129,7 @@
     "faqAnswers": [
         "Windows 会保留应用的主播放设备、录音设备以及现有音频会话的音量。要同时在多个设备上播放，或使用快捷键、托盘控制、自动化、手机音频、屏幕镜像和剪贴板同步，需要保持 SonicRoute 运行。",
         "Full 和 Lite 的便携包内置 .NET 10 Native AOT 运行时，无需额外安装 .NET 运行时。Microsoft Store 版通过商店独立安装和更新。",
-        "SonicRoute 主要依靠系统事件检测变化，必要时才每秒检查一次快照，并按需清理数据。实际 CPU 占用取决于系统和正在使用的功能。",
+        "Windows 版 {performanceRelease} 实测，托盘待机时 CPU 占用约 {trayCpu}，Full 和 Lite 分别用了约 {fullMemory} 和 {liteMemory} 内存。{performanceLatency}{performanceDetails}",
         "在 Full 中通过 ADB 连接手机后，打开设备页的音频设置。默认选项是「平衡」。想缩短延迟可试「超低延迟」，如果声音时断时续，可切换到「稳定」。默认使用 Opus，需要未压缩音频时可选 Raw PCM。设置按手机保存，下次开始传输时生效。"
     ],
     "aiPromptTitle": "供 AI 助手查阅的项目索引",

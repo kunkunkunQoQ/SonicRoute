@@ -1,6 +1,6 @@
 # SonicRoute 公开性能基准 / Release benchmarks
 
-这里记录 GitHub 正式版 Full 和 Lite 的实际资源占用。Beta README 的徽章使用同一轮正式版测试中的托盘待机均值。完整表格包含界面、音频、设备场景、持续运行和未完成的测试。
+这里记录 GitHub 正式版 Full 和 Lite 的实际资源占用。Beta README 的常见问题引用托盘待机均值和音频延迟实测，内存以整数 MB 表示。完整表格包含界面、音频、设备场景、持续运行和未完成的测试。
 
 [完整对比与原始 JSON / All results and raw JSON](generated/comparison.md) · [机器可读汇总 / Machine-readable summary](generated/summary.json) · [托盘历史 / Tray history](generated/history.json)
 
@@ -23,9 +23,9 @@
 每次启动使用全新便携配置和独立实例标识。测量脚本保留产品默认功能，既有的用户实例继续运行。启动读数从创建发布版进程前开始，托盘以通过进程 ID 核验的托盘就绪回复为终点，主界面和快速面板还要求 Windows 可见原生窗口。窗口可见时间是 OS 观测点，时长包含启动调度和检查成本。默认各做三次进程冷启动，磁盘缓存由 Windows 管理，发布数据用中位数。稳态采样在 10 秒预热后开始，默认每 2 秒一次、持续 30 秒。持续运行默认每 10 秒一次。原始数据保留实际间隔。
 
 - **Private Working Set** 是采样时驻留的私有页。**Private Bytes** 是进程私有提交量。脚本分别从 Windows 的 `PROCESS_MEMORY_COUNTERS_EX2` 读取，保留每 PID 的线程数、句柄数和 CPU 时间。汇总的内存、线程和句柄采用按实际间隔计算的梯形时间加权均值，并列出采样最大值。
-- **CPU** 是观察窗口内累计进程 CPU 时间增量，除以实际秒数和宿主逻辑处理器数。徽章显示整机 CPU 容量百分比。显示 0.000% 表示该窗口未记录到 CPU 时间增量。CPU 记录包括在两次采样之间启动并退出的 Job 内子进程。内存、线程和句柄只代表采样时仍在运行的进程。
+- **CPU** 是观察窗口内累计进程 CPU 时间增量，除以实际秒数和宿主逻辑处理器数，结果以整机 CPU 容量的百分比表示。显示 0.000% 表示该窗口未记录到 CPU 时间增量。CPU 记录包括在两次采样之间启动并退出的 Job 内子进程。内存、线程和句柄只代表采样时仍在运行的进程。
 - **相关进程** 从启动前就置于 Windows Job Object 中，并跟踪所有继承 Job 的子进程。外部专用辅助进程可在设备场景中登记 PID。原始记录保留 PID、启动时间、名称和采样失败情况。外部进程变化或不可读时，对应合计均值留空。Windows 共享音频引擎 `audiodg.exe` 的开销另列，供查看整机音频环境。它也处理宿主其他应用的声音。音频测试源的开销随样本另存。
-- **音频转发延迟** 用独立的 BenchmarkLab WASAPI 回采脉冲测量。它从测试源的本机发声时间戳计到输出端点的数字回采，保留每次检测值和漏检计数。数值适用于对应的 Windows 音频路由和端点组合。设备、DAC、空气传播和 Bluetooth 声学延迟需要另外实测。此独立延迟测试使用 BenchmarkLab 的隔离音频配置及诊断计数，CPU 和内存徽章完全由上面的默认配置测试生成。
+- **音频转发延迟** 用独立的 BenchmarkLab WASAPI 回采脉冲测量。它从测试源的本机发声时间戳计到输出端点的数字回采，保留每次检测值和漏检计数。数值适用于对应的 Windows 音频路由和端点组合。设备、DAC、空气传播和 Bluetooth 声学延迟需要另外实测。此独立延迟测试使用 BenchmarkLab 的隔离音频配置及诊断计数，CPU 和内存数据来自上面的默认配置测试。
 - **未测项** 保留 `not-run`、`unsupported`、`inconclusive` 或 `failed` 及原因。对比表保留已收集的部分样本。权限不足、无法读取私有工作集或验证不充分时，用空值。版本趋势只使用相同宿主环境和采样设置的完整托盘数据，每版取最新一次 Full/Lite 配对结果。
 
 ## 新正式版复测 / Repeat for a new release
@@ -67,4 +67,4 @@ node docs/performance/render.cjs --check
 node docs/readme/generate.cjs --check
 ```
 
-The resource runner validates the stable GitHub binaries, starts isolated portable profiles, and records timestamped Private Working Set, Private Bytes, CPU, thread, handle and per-process samples. Run the same scenarios with both editions on a signed-in desktop. Use the same machine, OS build, power plan, devices and timing for version comparisons. For real-device runs, use `-InteractiveDevices` and confirm the workload at both ends. The optional BenchmarkLab pass reports digital audio latency and missed pulses separately. Keep the original JSON when adding new runs. The generator updates all nine READMEs, two badges, the comparison table and the history plot.
+The resource runner validates the stable GitHub binaries, starts isolated portable profiles, and records timestamped Private Working Set, Private Bytes, CPU, thread, handle and per-process samples. Run the same scenarios with both editions on a signed-in desktop. Use the same machine, OS build, power plan, devices and timing for version comparisons. For real-device runs, use `-InteractiveDevices` and confirm the workload at both ends. The optional BenchmarkLab pass reports digital audio latency and missed pulses separately. Keep the original JSON when adding new runs. The generators update the comparison table, the history plot and the FAQ in all nine READMEs.
