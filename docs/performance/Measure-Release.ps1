@@ -17,10 +17,12 @@ param(
     [ValidateRange(1,10)][int]$StartupTrials = 3,
     [switch]$InteractiveDevices,
     [string]$DeviceUnavailableReason = 'A real peer or casting session was not configured for this run.',
-    [string]$EnvironmentNotes = ''
+    [string]$EnvironmentNotes = '',
+    [ValidateRange(0,1000000)][int]$PublicRunOrder = 0
 )
 
 $ErrorActionPreference = 'Stop'
+$null = Get-Command node -ErrorAction Stop
 if (!$IsWindows -or ![Environment]::Is64BitProcess) { throw 'Use 64-bit PowerShell on Windows.' }
 if ([Diagnostics.Process]::GetCurrentProcess().SessionId -eq 0) { throw 'Run from the signed-in Windows desktop.' }
 if ($IntervalSeconds -gt $Seconds -or $SoakIntervalSeconds -gt $SoakSeconds) { throw 'The interval must fit the window.' }
@@ -154,9 +156,14 @@ function Observe([int]$duration, [int]$interval, [string]$scenario, $row) {
 }
 
 function Write-Report($report) {
-    $temporary = Join-Path $root 'run.json.tmp'
-    $report | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $temporary -Encoding utf8NoBOM
-    Move-Item -LiteralPath $temporary -Destination (Join-Path $root 'run.json') -Force
+    $private = Join-Path $root 'run.private.json'
+    $privateTemp = Join-Path $root 'run.private.json.tmp'
+    $publicTemp = Join-Path $root 'run.json.tmp'
+    $report | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $privateTemp -Encoding utf8NoBOM
+    Move-Item -LiteralPath $privateTemp -Destination $private -Force
+    & node (Join-Path $PSScriptRoot 'anonymize.cjs') $private $publicTemp $PublicRunOrder
+    if ($LASTEXITCODE -ne 0) { throw 'Public report anonymization failed.' }
+    Move-Item -LiteralPath $publicTemp -Destination (Join-Path $root 'run.json') -Force
 }
 
 $cpu = @(Get-CimInstance Win32_Processor | Select-Object NumberOfLogicalProcessors)

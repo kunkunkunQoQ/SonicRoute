@@ -2,7 +2,9 @@
   {
     "release": "v2.02",
     "source": "../results/v2.02/baseline.json",
-    "startedUtc": "2026-12-07T15:51:22.9223529Z",
+    "startedUtc": "2026-12-07",
+    "runOrder": 4,
+    "privacyVersion": 1,
     "complete": false,
     "method": {
       "seconds": 30,
@@ -13,15 +15,13 @@
       "warmupSeconds": 10
     },
     "environment": {
-      "os": "Microsoft Windows 11 专业版",
-      "osVersion": "10.0.26300.9457",
-      "osRelease": "26H2",
+      "os": "Windows 11",
+      "osVersion": "10.0.26300",
       "architecture": "x64",
       "logicalProcessors": 16,
-      "memoryBytes": 34142150656,
-      "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
-      "powerShell": "7.6.9",
-      "notes": "Interactive Windows desktop with Explorer, balanced plan, existing Store SonicRoute and Steam present. Fresh portable profiles and default feature settings. File cache not cleared."
+      "memoryGiBApprox": 32,
+      "powerScheme": "Balanced",
+      "notes": "Interactive Windows desktop; background applications present. Fresh portable profiles and default feature settings. File cache not cleared."
     },
     "assets": {
       "Full": {
@@ -123,7 +123,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "35780 SonicRoute-v2.02-x64"
+          "Process-1 SonicRoute-v2.02-x64"
         ]
       },
       {
@@ -211,7 +211,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "44636 SonicRoute-v2.02-Lite-x64"
+          "Process-3 SonicRoute-v2.02-Lite-x64"
         ]
       },
       {
@@ -299,7 +299,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "9536 SonicRoute-v2.02-x64"
+          "Process-4 SonicRoute-v2.02-x64"
         ]
       },
       {
@@ -387,7 +387,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "43096 SonicRoute-v2.02-Lite-x64"
+          "Process-5 SonicRoute-v2.02-Lite-x64"
         ]
       },
       {
@@ -475,7 +475,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "34872 SonicRoute-v2.02-x64"
+          "Process-6 SonicRoute-v2.02-x64"
         ]
       },
       {
@@ -563,7 +563,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "19472 SonicRoute-v2.02-Lite-x64"
+          "Process-7 SonicRoute-v2.02-Lite-x64"
         ]
       },
       {
@@ -651,7 +651,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "24480 SonicRoute-v2.02-x64"
+          "Process-8 SonicRoute-v2.02-x64"
         ]
       },
       {
@@ -739,7 +739,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "11428 SonicRoute-v2.02-Lite-x64"
+          "Process-10 SonicRoute-v2.02-Lite-x64"
         ]
       },
       {
@@ -827,7 +827,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "40736 SonicRoute-v2.02-x64"
+          "Process-13 SonicRoute-v2.02-x64"
         ]
       },
       {
@@ -915,7 +915,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "34536 SonicRoute-v2.02-Lite-x64"
+          "Process-15 SonicRoute-v2.02-Lite-x64"
         ]
       },
       {
@@ -1043,7 +1043,9 @@
   {
     "release": "v2.02",
     "source": "../results/v2.02/soak-full.json",
-    "startedUtc": "2026-12-07T16:01:46.8005755Z",
+    "startedUtc": "2026-12-07",
+    "runOrder": 5,
+    "privacyVersion": 1,
     "complete": true,
     "method": {
       "seconds": 30,
@@ -1054,15 +1056,13 @@
       "warmupSeconds": 10
     },
     "environment": {
-      "os": "Microsoft Windows 11 专业版",
-      "osVersion": "10.0.26300.9457",
-      "osRelease": "26H2",
+      "os": "Windows 11",
+      "osVersion": "10.0.26300",
       "architecture": "x64",
       "logicalProcessors": 16,
-      "memoryBytes": 34142150656,
-      "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
-      "powerShell": "7.6.9",
-      "notes": "Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes."
+      "memoryGiBApprox": 32,
+      "powerScheme": "Balanced",
+      "notes": "Interactive Windows desktop; background applications present. Both edition soak windows ran concurrently using default features and fresh profiles for five minutes."
     },
     "assets": {
       "Full": {
@@ -1158,7 +1158,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "32120 SonicRoute-v2.02-x64"
+          "Process-1 SonicRoute-v2.02-x64"
         ]
       }
     ]
@@ -1166,7 +1166,9 @@
   {
     "release": "v2.02",
     "source": "../results/v2.02/soak-lite.json",
-    "startedUtc": "2026-12-07T16:01:46.8167404Z",
+    "startedUtc": "2026-12-07",
+    "runOrder": 6,
+    "privacyVersion": 1,
     "complete": true,
     "method": {
       "seconds": 30,
@@ -1177,15 +1179,13 @@
       "warmupSeconds": 10
     },
     "environment": {
-      "os": "Microsoft Windows 11 专业版",
-      "osVersion": "10.0.26300.9457",
-      "osRelease": "26H2",
+      "os": "Windows 11",
+      "osVersion": "10.0.26300",
       "architecture": "x64",
       "logicalProcessors": 16,
-      "memoryBytes": 34142150656,
-      "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
-      "powerShell": "7.6.9",
-      "notes": "Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes."
+      "memoryGiBApprox": 32,
+      "powerScheme": "Balanced",
+      "notes": "Interactive Windows desktop; background applications present. Both edition soak windows ran concurrently using default features and fresh profiles for five minutes."
     },
     "assets": {
       "Lite": {
@@ -1281,7 +1281,7 @@
         "peakConcurrentProcesses": 1,
         "jobProcessesCreated": 1,
         "inventory": [
-          "23644 SonicRoute-v2.02-Lite-x64"
+          "Process-1 SonicRoute-v2.02-Lite-x64"
         ]
       }
     ]

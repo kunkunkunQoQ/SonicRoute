@@ -18,8 +18,8 @@ Completed
 | Measurement | Median ms | Valid | Dropped |
 | --- | --- | --- | --- |
 | Single-Output Loopback End-to-End | 65.7 | 20 | 0 |
-| Multi-Output Sink 1 E2E (扬声器 (MIXLINE)) | 65.8 | 20 | 0 |
-| Multi-Output Sink 2 E2E (SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device)) | 55.0 | 20 | 0 |
+| Multi-Output Sink 1 E2E (Endpoint-01) | 65.8 | 20 | 0 |
+| Multi-Output Sink 2 E2E (Endpoint-02) | 55.0 | 20 | 0 |
 | Multi-Output Inter-Device Sync Skew | 10.7 | 20 | 0 |
 | Forwarding Setup Control RTT | 72.5 | 2 | 0 |
 
@@ -32,8 +32,8 @@ Completed
 | Measurement | Median ms | Valid | Dropped |
 | --- | --- | --- | --- |
 | Single-Output Loopback End-to-End | 60.3 | 20 | 0 |
-| Multi-Output Sink 1 E2E (扬声器 (MIXLINE)) | 60.2 | 20 | 0 |
-| Multi-Output Sink 2 E2E (SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device)) | 59.8 | 20 | 0 |
+| Multi-Output Sink 1 E2E (Endpoint-01) | 60.2 | 20 | 0 |
+| Multi-Output Sink 2 E2E (Endpoint-02) | 59.8 | 20 | 0 |
 | Multi-Output Inter-Device Sync Skew | 0.4 | 20 | 0 |
 | Forwarding Setup Control RTT | 80.4 | 2 | 0 |
 
@@ -41,9 +41,9 @@ Completed
 
 [Raw run](../results/v2.02/soak-lite.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
-Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 16 logical CPUs · 31.8 GiB RAM
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM
 
-Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes.
+Interactive Windows desktop; background applications present. Both edition soak windows ran concurrently using default features and fresh profiles for five minutes.
 
 - Lite · 14,036,992 bytes (13.4 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe) · SHA-256 `43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403`
 
@@ -61,9 +61,9 @@ Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam 
 
 [Raw run](../results/v2.02/soak-full.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
-Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 16 logical CPUs · 31.8 GiB RAM
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM
 
-Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes.
+Interactive Windows desktop; background applications present. Both edition soak windows ran concurrently using default features and fresh profiles for five minutes.
 
 - Full · 24,329,728 bytes (23.2 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe) · SHA-256 `60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493`
 
@@ -83,9 +83,9 @@ Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam 
 
 This run was stopped after the following observations were recorded. Its remaining scenarios are absent from this file.
 
-Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 16 logical CPUs · 31.8 GiB RAM
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM
 
-Interactive Windows desktop with Explorer, balanced plan, existing Store SonicRoute and Steam present. Fresh portable profiles and default feature settings. File cache not cleared.
+Interactive Windows desktop; background applications present. Fresh portable profiles and default feature settings. File cache not cleared.
 
 - Full · 24,329,728 bytes (23.2 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe) · SHA-256 `60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493`
 - Lite · 14,036,992 bytes (13.4 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe) · SHA-256 `43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403`

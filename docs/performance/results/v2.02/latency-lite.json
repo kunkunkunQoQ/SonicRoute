@@ -9,7 +9,6 @@
     "sha256": "43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403",
     "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe"
   },
-  "startedUtc": "2026-12-07T16:07:16.1839906Z",
   "runner": "BenchmarkLab 2.0.0",
   "runnerSha256": "5fa15cc695a4f3bca6f72ea2410162b76e3279a9c2d459510dadbe884de69447",
   "rawEvidenceSha256": "28b2e22e6274645ff223c7e723589a106bdd7cab678e64f47abc897cc9035bc0",
@@ -41,18 +40,8 @@
       }
     }
   },
-  "host": {
-    "OperatingSystem": "Microsoft Windows 10.0.26300",
-    "OsVersion": "10.0.26300.0",
-    "OsArchitecture": "X64",
-    "LogicalProcessorCount": 16,
-    "TotalPhysicalMemoryMb": 32560,
-    "DotNetRuntime": ".NET 8.0.30"
-  },
   "trials": [
     {
-      "StartedUtc": "2026-12-07T16:07:16.1902517Z",
-      "CompletedUtc": "2026-12-07T16:07:29.851584Z",
       "ScenarioId": "audio_forwarding_latency",
       "ExecutionState": "Completed",
       "ErrorMessage": null,
@@ -67,7 +56,7 @@
             "ClockDomain": "LocalQpc",
             "ClockOffsetMs": null,
             "ClockUncertaintyMs": null,
-            "Notes": "Source emit QPC -> SonicRoute capture/forward -> WASAPI loopback recapture on '扬声器 (MIXLINE)'.",
+            "Notes": "Source emit QPC -> SonicRoute capture/forward -> WASAPI loopback recapture on 'Endpoint-01'.",
             "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
             "ValidSampleCount": 20,
             "DroppedSampleCount": 0,
@@ -137,7 +126,7 @@
             ]
           },
           {
-            "Name": "Multi-Output Sink 1 E2E (扬声器 (MIXLINE))",
+            "Name": "Multi-Output Sink 1 E2E (Endpoint-01)",
             "Stage": "MultiSink1",
             "Unit": "ms",
             "Method": "DirectEndToEnd",
@@ -214,7 +203,7 @@
             ]
           },
           {
-            "Name": "Multi-Output Sink 2 E2E (SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device))",
+            "Name": "Multi-Output Sink 2 E2E (Endpoint-02)",
             "Stage": "MultiSink2",
             "Unit": "ms",
             "Method": "DirectEndToEnd",
@@ -442,7 +431,7 @@
             "Notes": "SonicRoute MirrorMeasurement.P99DispatchMs (internal QPC)"
           },
           {
-            "StageName": "Render Commit First Signal (...33-3197ce2de64a})",
+            "StageName": "Render Commit First Signal (Endpoint-01)",
             "Method": "InProcessTimestamp",
             "MedianMs": 45.8959,
             "P95Ms": null,
@@ -451,7 +440,7 @@
             "Notes": "DesktopMirrorPlayer FirstSignalMs; SubmittedFrames=485280, Overflows=0"
           },
           {
-            "StageName": "Render Commit First Signal (...75-399b8b8b6d95})",
+            "StageName": "Render Commit First Signal (Endpoint-02)",
             "Method": "InProcessTimestamp",
             "MedianMs": 5145.9153,
             "P95Ms": null,
@@ -483,7 +472,7 @@
           "ClockDomain": "LocalQpc",
           "ClockOffsetMs": null,
           "ClockUncertaintyMs": null,
-          "Notes": "Source emit QPC -> SonicRoute capture/forward -> WASAPI loopback recapture on '扬声器 (MIXLINE)'.",
+          "Notes": "Source emit QPC -> SonicRoute capture/forward -> WASAPI loopback recapture on 'Endpoint-01'.",
           "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
           "ValidSampleCount": 20,
           "DroppedSampleCount": 0,
@@ -554,10 +543,10 @@
         }
       },
       "Observations": {
-        "PrimarySink": "扬声器 (MIXLINE)",
-        "SecondarySink": "SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device)",
+        "PrimarySink": "Endpoint-01",
+        "SecondarySink": "Endpoint-02",
         "SingleMirrorStatus": {
-          "Pid": 36448,
+          "Pid": 1,
           "Active": true,
           "EventDriven": true,
           "Packets": 503,
@@ -569,7 +558,7 @@
           "DispatchAllocatedBytes": 0,
           "Sinks": [
             {
-              "Endpoint": "{0.0.0.00000000}.{2cbe57f5-28a3-473c-8233-3197ce2de64a}",
+              "Endpoint": "Endpoint-01",
               "SubmittedFrames": 241440,
               "OverflowFrames": 0,
               "EmptyAfterStart": 0,
@@ -579,7 +568,7 @@
           ]
         },
         "MultiMirrorStatus": {
-          "Pid": 36448,
+          "Pid": 1,
           "Active": true,
           "EventDriven": true,
           "Packets": 1011,
@@ -591,7 +580,7 @@
           "DispatchAllocatedBytes": 0,
           "Sinks": [
             {
-              "Endpoint": "{0.0.0.00000000}.{2cbe57f5-28a3-473c-8233-3197ce2de64a}",
+              "Endpoint": "Endpoint-01",
               "SubmittedFrames": 485280,
               "OverflowFrames": 0,
               "EmptyAfterStart": 0,
@@ -599,7 +588,7 @@
               "NonSilentPacketFrames": 485280
             },
             {
-              "Endpoint": "{0.0.0.00000000}.{318d45d6-2496-4b0c-b575-399b8b8b6d95}",
+              "Endpoint": "Endpoint-02",
               "SubmittedFrames": 240480,
               "OverflowFrames": 0,
               "EmptyAfterStart": 0,
@@ -611,7 +600,20 @@
         "LoopbackE2eSamples": 20,
         "MultiSyncSkewSamples": 20
       },
-      "MissingCapabilities": []
+      "MissingCapabilities": [],
+      "startedOffsetMs": 7,
+      "durationMs": 13661
     }
-  ]
+  ],
+  "host": {
+    "OperatingSystem": "Windows 11",
+    "OsVersion": "10.0.26300",
+    "OsArchitecture": "x64",
+    "LogicalProcessorCount": 16,
+    "MemoryGiBApprox": 32,
+    "DotNetRuntime": ".NET 8.0"
+  },
+  "startedUtc": "2026-12-07",
+  "runOrder": 8,
+  "privacyVersion": 1
 }

@@ -119,3 +119,6 @@ SonicRoute app/local.properties
 *.p12
 *.jks
 *.keystore
+
+# Private performance evidence (publish only sanitized exports)
+*.private.json

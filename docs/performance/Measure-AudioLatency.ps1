@@ -5,10 +5,12 @@ param(
     [Parameter(Mandatory)][string]$ReleaseRun,
     [Parameter(Mandatory)][string]$AssetDirectory,
     [Parameter(Mandatory)][string]$RunDirectory,
-    [ValidateRange(6,60)][int]$Pulses = 20
+    [ValidateRange(6,60)][int]$Pulses = 20,
+    [ValidateRange(0,1000000)][int]$PublicRunOrder = 0
 )
 
 $ErrorActionPreference = 'Stop'
+$null = Get-Command node -ErrorAction Stop
 $PSNativeCommandUseErrorActionPreference = $false
 $BenchmarkLab = (Get-Item -LiteralPath $BenchmarkLab).FullName
 $assets = (Get-Item -LiteralPath $AssetDirectory).FullName
@@ -58,6 +60,12 @@ foreach ($edition in $release.assets.Keys) {
             exitCode=$exitCode; pulsesPerPhase=$Pulses; trials=@()
             reason=if ($planExit -ne 0) { 'BenchmarkLab could not plan this test.' } else { 'BenchmarkLab produced no latency evidence.' } }
     }
+    $private = Join-Path $directory "latency-$name.private.json"
     $json = Join-Path $directory "latency-$name.json"
-    $published | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $json -Encoding utf8NoBOM
+    $temporary = "$json.tmp"
+    $published | ConvertTo-Json -Depth 20 | Set-Content -LiteralPath $private -Encoding utf8NoBOM
+    & node (Join-Path $PSScriptRoot 'anonymize.cjs') $private $temporary $PublicRunOrder
+    if ($LASTEXITCODE -ne 0) { throw 'Public latency anonymization failed.' }
+    Move-Item -LiteralPath $temporary -Destination $json -Force
+    $PublicRunOrder++
 }

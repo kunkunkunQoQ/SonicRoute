@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 const fs = require('node:fs');
 const path = require('node:path');
+const { verify } = require('./anonymize.cjs');
 
 const output = path.join(__dirname, 'generated');
 const results = path.join(__dirname, 'results');
@@ -32,8 +33,7 @@ function readRun(tag, file) {
       !isNumber(run.environment?.logicalProcessors) || run.environment.logicalProcessors < 1) {
     throw new Error('Invalid run: ' + local);
   }
-  // Do not publish CPU model or physical core topology from legacy inputs.
-  delete run.environment.cpu;
+  verify(run);
   const seen = new Set();
   run.scenarios.forEach(row => {
     const key = row.id + ':' + row.edition;
@@ -45,15 +45,21 @@ function readRun(tag, file) {
   return { ...run, file, source: '../results/' + tag + '/' + file };
 }
 
+for (const dir of fs.readdirSync(results).filter(dir => /^validation-/.test(dir))) {
+  for (const file of fs.readdirSync(path.join(results, dir)).filter(file => file.endsWith('.json'))) {
+    verify(JSON.parse(fs.readFileSync(path.join(results, dir, file), 'utf8')));
+  }
+}
 const versionDirs = fs.readdirSync(results).filter(dir => /^v\d+\.\d+(?:\.\d+)?$/.test(dir));
 const runs = versionDirs.flatMap(tag => fs.readdirSync(path.join(results, tag))
   .filter(file => file.endsWith('.json') && !file.startsWith('latency-'))
   .map(file => readRun(tag, file)));
-runs.sort((a, b) => collator.compare(a.release, b.release) || a.startedUtc.localeCompare(b.startedUtc));
+runs.sort((a, b) => collator.compare(a.release, b.release) || a.startedUtc.localeCompare(b.startedUtc) || a.runOrder - b.runOrder);
 const audioRuns = versionDirs.flatMap(tag => fs.readdirSync(path.join(results, tag))
   .filter(file => /^latency-.+\.json$/.test(file))
   .map(file => {
     const data = JSON.parse(fs.readFileSync(path.join(results, tag, file), 'utf8'));
+    verify(data);
     if (data.schema !== 1 || data.release !== tag || !editions.includes(data.edition) ||
         !Array.isArray(data.trials) ||
         !runs.some(run => run.release === tag && run.assets[data.edition]?.sha256 === data.asset.sha256)) {
@@ -61,7 +67,7 @@ const audioRuns = versionDirs.flatMap(tag => fs.readdirSync(path.join(results, t
     }
     return { ...data, source: '../results/' + tag + '/' + file };
   }));
-audioRuns.sort((a, b) => collator.compare(a.release, b.release) || a.startedUtc.localeCompare(b.startedUtc));
+audioRuns.sort((a, b) => collator.compare(a.release, b.release) || a.startedUtc.localeCompare(b.startedUtc) || a.runOrder - b.runOrder);
 
 function processTotals(sample, metric, field) {
   const processes = sample[field];
@@ -88,10 +94,10 @@ function stats(samples, metric, fields) {
 function sideCpu(samples, field) {
   const first = samples[0][field];
   const last = samples.at(-1)[field];
-  const key = process => process.Pid + ':' + process.StartUtcTicks;
+  const key = process => process.Pid + ':' + process.ProcessInstance;
   const expected = new Map(first.map(process => [key(process), process.Cpu100ns]));
   if (samples.some(sample => sample[field].length !== expected.size ||
-      sample[field].some(process => !isNumber(process.Cpu100ns) || !isNumber(process.StartUtcTicks) || !expected.has(key(process))))) return null;
+      sample[field].some(process => !isNumber(process.Cpu100ns) || !isNumber(process.ProcessInstance) || !expected.has(key(process))))) return null;
   return sum(last.map(process => process.Cpu100ns - expected.get(key(process))));
 }
 
@@ -114,7 +120,7 @@ function describe(run, row) {
   const started = row.startup.map(trial => trial.milliseconds);
   const pidCount = valid ? Math.max(...samples.map(sample => sample.jobActive + sample.externalHelpers.length)) : null;
   const inventory = [...new Set(samples.flatMap(sample => [...sample.processes, ...sample.externalHelpers]
-    .map(p => p.Pid + ' ' + (p.Name ?? '(unavailable)'))))].sort(collator.compare);
+    .map(p => 'Process-' + p.Pid + ' ' + (p.Name ?? '(unavailable)'))))].sort(collator.compare);
   return { edition: row.edition, scenario: row.id, status: row.status, reason: row.reason, samples: samples.length,
     seconds, startupMedianMs: started.length && started.every(isNumber) ? median(started) : null,
     routePolicyMs: row.evidence.routePolicyMilliseconds ?? null,
@@ -126,9 +132,9 @@ function describe(run, row) {
 const summaries = runs.map(run => ({ run, rows: run.scenarios.map(row => describe(run, row)) }));
 
 function vitals(run) {
-  const { architecture, logicalProcessors, osVersion, memoryBytes, powerScheme, notes } = run.environment;
+  const { architecture, logicalProcessors, osVersion, memoryGiBApprox, powerScheme, notes } = run.environment;
   const { seconds, intervalSeconds, warmupSeconds, startupTrials } = run.method;
-  return JSON.stringify({ schema: run.schema, architecture, logicalProcessors, osVersion, memoryBytes, powerScheme,
+  return JSON.stringify({ schema: run.schema, architecture, logicalProcessors, osVersion, memoryGiBApprox, powerScheme,
     notes, seconds, intervalSeconds, warmupSeconds, startupTrials });
 }
 
@@ -180,7 +186,7 @@ const outputs = new Map();
 outputs.set('latest.json', JSON.stringify(presentation, null, 2) + '\n');
 outputs.set('history.json', JSON.stringify(history, null, 2) + '\n');
 outputs.set('summary.json', JSON.stringify(summaries.map(({ run, rows }) => ({
-  release: run.release, source: run.source, startedUtc: run.startedUtc, complete: run.complete,
+  release: run.release, source: run.source, startedUtc: run.startedUtc, runOrder: run.runOrder, privacyVersion: run.privacyVersion, complete: run.complete,
   method: run.method, environment: run.environment, assets: run.assets, scenarios: rows
 })), null, 2) + '\n');
 
@@ -230,7 +236,7 @@ for (const { run, rows } of [...summaries].reverse()) {
     ...(!run.complete ? ['This run was stopped after the following observations were recorded. Its remaining scenarios are absent from this file.', ''] : []),
     publicText(run.environment.os) + ' ' + run.environment.osVersion + ' · ' + run.environment.architecture + ' · ' +
       run.environment.logicalProcessors + ' logical CPUs · ' +
-      (run.environment.memoryBytes / 1073741824).toFixed(1) + ' GiB RAM', '',
+      '~' + run.environment.memoryGiBApprox + ' GiB RAM', '',
     ...(run.environment.notes ? [publicText(run.environment.notes), ''] : []),
     ...Object.entries(run.assets).map(([edition, asset]) => '- ' + edition + ' · ' + asset.bytes.toLocaleString('en-US') +
       ' bytes (' + mib(asset.bytes) + ' MiB) · [release asset](' + asset.url + ') · SHA-256 `' + asset.sha256 + '`'), '',
@@ -263,7 +269,7 @@ function trend() {
     '<g font-family="system-ui,sans-serif" fill="#172b3f">',
     '<text x="24" y="32" font-size="19" font-weight="600">SonicRoute tray history</text>',
     '<text x="24" y="53" font-size="12">' +
-      (history.length === 1 ? 'One release measured under this protocol' : 'Latest completed tray pair per release on the same host and protocol') +
+      (history.length === 1 ? 'One release measured under this protocol' : 'Latest completed tray pair per release with matching public environment and protocol') +
     '</text>',
     ...editions.map((edition, index) => '<text x="' + (570 + index * 80) + '" y="34" font-size="14" fill="' + colors[index] + '">● ' + edition + '</text>')];
   panels.forEach(([metric, label], index) => {
