@@ -96,7 +96,7 @@ Full と Lite の EXE には .NET 10 Native AOT のランタイムが含まれ�
 
 **SonicRoute は常駐中も CPU を使い続けますか？**
 
-Windows 版 v2.02 の実測では、タスクトレイでの待機中に CPU 使用率は約 0%、メモリ使用量は Full が約 6 MB、Lite が約 5 MB でした。Windows の出力先への音声転送には約 60–66 ミリ秒かかりました。 [測定結果の詳細](docs/performance/README.md)
+Windows 版 v2.02 の実測では、タスクトレイでの待機中に CPU 使用率は約 0%でした。クイックパネル表示中のメモリ使用量は Full が約 22 MB、Lite が約 19 MB でした。Windows の出力先への音声転送には約 60–66 ミリ秒かかりました。 [測定結果の詳細](docs/performance/README.md)
 
 **Android 端末から PC に送る音声の遅延はどこで調整できますか？**
 

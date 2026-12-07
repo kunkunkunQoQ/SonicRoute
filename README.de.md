@@ -96,7 +96,7 @@ Die portablen Full- und Lite-EXE-Dateien enthalten die .NET 10 Native AOT-Laufze
 
 **Nutzt SonicRoute im Hintergrund ständig CPU-Leistung?**
 
-Im Windows-Test mit v2.02 lag die CPU-Auslastung beim Warten im Infobereich bei etwa 0%. Full belegte rund 6 MB Arbeitsspeicher und Lite rund 5 MB. Die Audio-Weiterleitung an einen Windows-Ausgang dauerte etwa 60–66 ms. [Vollständige Messwerte](docs/performance/README.md)
+Im Windows-Test mit v2.02 lag die CPU-Auslastung beim Warten im Infobereich bei etwa 0%. Bei geöffnetem Schnellpanel belegte Full rund 22 MB Arbeitsspeicher und Lite rund 19 MB. Die Audio-Weiterleitung an einen Windows-Ausgang dauerte etwa 60–66 ms. [Vollständige Messwerte](docs/performance/README.md)
 
 **Wie stelle ich die Latenz ein, wenn ich Android-Audio am PC höre?**
 

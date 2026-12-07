@@ -129,7 +129,7 @@
     "faqAnswers": [
         "Windows 會保留應用程式的主要播放裝置、錄音裝置及現有音訊工作階段的音量。多裝置同時播放、快速鍵、系統匣操作、自動化、手機音訊、螢幕鏡像與剪貼簿同步都需要 SonicRoute 持續執行。",
         "Full 和 Lite 可攜版已內含 .NET 10 Native AOT 執行階段，無須另行安裝。Microsoft Store 版由商店獨立提供安裝和更新。",
-        "Windows 版 {performanceRelease} 實測，在系統匣待命時 CPU 使用率約 {trayCpu}，Full 和 Lite 分別使用約 {fullMemory} 和 {liteMemory} 記憶體。{performanceLatency}{performanceDetails}",
+        "Windows 版 {performanceRelease} 實測，在系統匣待命時 CPU 使用率約 {trayCpu}。開啟快速面板時，Full 和 Lite 分別使用約 {fullMemory} 和 {liteMemory} 記憶體。{performanceLatency}{performanceDetails}",
         "在 Full 版透過 ADB 連線後，開啟該手機的音訊設定。音訊延遲預設為「平衡」。想縮短延遲可試「超低延遲」，若音訊斷斷續續可切換為「穩定」。預設以 Opus 傳輸音訊，需要未壓縮音訊時可選 Raw PCM。設定會按手機儲存，並在下次開始傳輸時生效。"
     ],
     "aiPromptTitle": "給 AI 助理的技術文件",

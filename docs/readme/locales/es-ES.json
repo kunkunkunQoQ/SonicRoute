@@ -129,7 +129,7 @@
     "faqAnswers": [
         "Windows conserva la salida principal y el dispositivo de grabación que elijas para cada aplicación, así como el volumen de las sesiones de audio existentes. Para reproducir el sonido por varias salidas a la vez, usar los atajos, los controles del área de notificación o la automatización, transmitir audio al móvil o desde él, duplicar la pantalla o sincronizar el portapapeles, SonicRoute debe seguir en ejecución.",
         "Los ejecutables portátiles de Full y Lite incluyen .NET 10 Native AOT. Elige x64 o ARM64 según la arquitectura de tu sistema Windows.",
-        "En la prueba de {performanceRelease} en Windows, el uso de CPU en reposo fue de aproximadamente {trayCpu}. Full usó unos {fullMemory} de memoria y Lite unos {liteMemory}.{performanceLatency}{performanceDetails}",
+        "En la prueba de {performanceRelease} en Windows, el uso de CPU en reposo fue de aproximadamente {trayCpu}. Con el panel rápido abierto, Full usó unos {fullMemory} de memoria y Lite unos {liteMemory}.{performanceLatency}{performanceDetails}",
         "En Full, abre los ajustes del móvil conectado por ADB. En «Audio» puedes elegir «Equilibrado», «Latencia ultrabaja» o «Estable». Si oyes cortes, prueba «Estable». Para transmitir sin compresión, elige «Raw PCM» en lugar de Opus. Los cambios se aplican en la siguiente transmisión desde ese móvil."
     ],
     "aiPromptTitle": "Referencia para asistentes de IA",

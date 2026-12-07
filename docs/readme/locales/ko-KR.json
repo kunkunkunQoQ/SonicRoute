@@ -131,7 +131,7 @@
     "faqAnswers": [
         "앱마다 지정한 주 재생 장치와 녹음 장치는 Windows에 저장되며, 현재 오디오 세션의 볼륨도 유지됩니다. 여러 출력 장치에서 동시에 재생하거나 단축키, 알림 영역 조작, 자동화, 휴대폰 오디오, 화면 미러링, 클립보드 동기화를 사용하려면 SonicRoute를 계속 실행해야 합니다.",
         "Full과 Lite의 EXE에는 .NET 10 Native AOT 런타임이 포함되어 있습니다. PC의 아키텍처에 맞는 패키지를 선택하세요. Microsoft Store 버전의 설치와 업데이트는 스토어에서 처리합니다.",
-        "Windows용 {performanceRelease}를 측정한 결과, 트레이 대기 중 CPU 사용률은 약 {trayCpu}였으며 메모리는 Full이 약 {fullMemory}, Lite가 약 {liteMemory}를 사용했습니다.{performanceLatency}{performanceDetails}",
+        "Windows용 {performanceRelease}를 측정한 결과, 트레이 대기 중 CPU 사용률은 약 {trayCpu}였습니다. 빠른 패널을 열었을 때 메모리는 Full이 약 {fullMemory}, Lite가 약 {liteMemory}를 사용했습니다.{performanceLatency}{performanceDetails}",
         "Full에서 ADB로 연결한 휴대폰의 장치 설정을 여세요. 기본 지연 모드는 균형입니다. 지연을 줄이려면 초저지연을, 소리가 끊기면 안정 모드를 사용해 보세요. 압축 없이 전송하려면 디코더에서 Raw PCM을 선택하세요. 설정은 해당 휴대폰의 다음 오디오 전송에 적용됩니다."
     ],
     "aiPromptTitle": "AI 어시스턴트용 기술 자료",

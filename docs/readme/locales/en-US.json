@@ -129,7 +129,7 @@
     "faqAnswers": [
         "Windows keeps each app’s primary PC playback device, recording device and the volume of existing audio sessions. Playback on additional outputs stops when you exit SonicRoute. Keep SonicRoute running to use hotkeys, tray controls, automation, phone audio, screen mirroring or clipboard sync.",
         "The Full and Lite portable executables include the .NET 10 Native AOT runtime. The Microsoft Store handles installation and updates separately.",
-        "In our Windows test of {performanceRelease}, CPU use was about {trayCpu} while idle in the tray. Full used about {fullMemory} of memory and Lite used {liteMemory}.{performanceLatency}{performanceDetails}",
+        "In our Windows test of {performanceRelease}, CPU use was about {trayCpu} while idle in the tray. With the Quick Panel open, Full used about {fullMemory} of memory and Lite used {liteMemory}.{performanceLatency}{performanceDetails}",
         "In Full, connect the phone over ADB and open its audio settings. The default latency mode is Balanced. Try Ultra-low latency for a shorter delay or Stable if you hear dropouts. Opus is the default. Choose Raw PCM for uncompressed audio. Settings are saved per phone and apply the next time you start an audio stream."
     ],
     "aiPromptTitle": "Using an AI assistant",

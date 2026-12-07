@@ -129,7 +129,7 @@
     "faqAnswers": [
         "Windows behält für jede App den primären PC-Ausgang und das Aufnahmegerät bei. Die Lautstärke bestehender Audiositzungen bleibt ebenfalls erhalten. Die Wiedergabe auf zusätzlichen Ausgängen endet, wenn Sie SonicRoute beenden. Tastenkürzel, die Steuerung im Infobereich, Automatisierung, Smartphone-Audio, Bildschirmspiegelung und der Abgleich der Zwischenablage setzen voraus, dass SonicRoute läuft.",
         "Die portablen Full- und Lite-EXE-Dateien enthalten die .NET 10 Native AOT-Laufzeit. Wählen Sie x64 oder ARM64 passend zu Ihrem Windows-System.",
-        "Im Windows-Test mit {performanceRelease} lag die CPU-Auslastung beim Warten im Infobereich bei etwa {trayCpu}. Full belegte rund {fullMemory} Arbeitsspeicher und Lite rund {liteMemory}.{performanceLatency}{performanceDetails}",
+        "Im Windows-Test mit {performanceRelease} lag die CPU-Auslastung beim Warten im Infobereich bei etwa {trayCpu}. Bei geöffnetem Schnellpanel belegte Full rund {fullMemory} Arbeitsspeicher und Lite rund {liteMemory}.{performanceLatency}{performanceDetails}",
         "Öffnen Sie in Full die Einstellungen des über ADB verbundenen Smartphones. Im Audiobereich stehen „Ausgewogen“, „Sehr geringe Latenz“ und „Stabil“ zur Wahl. Bei Tonaussetzern probieren Sie „Stabil“. Für unkomprimierten Ton wählen Sie „Raw PCM“ anstelle von Opus. Die Einstellungen gelten ab der nächsten Audioübertragung von diesem Gerät."
     ],
     "aiPromptTitle": "Referenz für KI-Assistenten",

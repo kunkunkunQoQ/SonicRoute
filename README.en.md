@@ -96,7 +96,7 @@ The Full and Lite portable executables include the .NET 10 Native AOT runtime. T
 
 **Does SonicRoute keep using CPU in the background?**
 
-In our Windows test of v2.02, CPU use was about 0% while idle in the tray. Full used about 6 MB of memory and Lite used 5 MB. Forwarding audio to a Windows output took about 60–66 ms. [Full test results](docs/performance/README.md)
+In our Windows test of v2.02, CPU use was about 0% while idle in the tray. With the Quick Panel open, Full used about 22 MB of memory and Lite used 19 MB. Forwarding audio to a Windows output took about 60–66 ms. [Full test results](docs/performance/README.md)
 
 **How do I adjust Android audio latency when connected over ADB?**
 

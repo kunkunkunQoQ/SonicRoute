@@ -131,7 +131,7 @@
     "faqAnswers": [
         "アプリの主な再生先と録音デバイスの設定、および現在のオーディオセッションの音量は Windows に保持されます。複数のデバイスでの同時再生、ショートカットキー、通知領域での操作、自動化、スマートフォンとの音声転送、画面ミラーリング、クリップボードの同期を使うには、SonicRoute を起動したままにしてください。",
         "Full と Lite の EXE には .NET 10 Native AOT のランタイムが含まれています。PC のアーキテクチャに合った版を選んでください。Microsoft Store 版はストアから入手・更新できます。",
-        "Windows 版 {performanceRelease} の実測では、タスクトレイでの待機中に CPU 使用率は約 {trayCpu}、メモリ使用量は Full が約 {fullMemory}、Lite が約 {liteMemory} でした。{performanceLatency}{performanceDetails}",
+        "Windows 版 {performanceRelease} の実測では、タスクトレイでの待機中に CPU 使用率は約 {trayCpu}でした。クイックパネル表示中のメモリ使用量は Full が約 {fullMemory}、Lite が約 {liteMemory} でした。{performanceLatency}{performanceDetails}",
         "Full で ADB 接続を選び、対象の端末の設定を開きます。音声の遅延モードは「バランス」が既定です。遅れを抑えたいときは「超低遅延」、音が途切れるときは「安定優先」をお試しください。非圧縮で転送するにはデコーダーに Raw PCM を選びます。設定は次回の音声転送から反映されます。"
     ],
     "aiPromptTitle": "AI アシスタント向けの技術資料",

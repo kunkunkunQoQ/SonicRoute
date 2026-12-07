@@ -129,7 +129,7 @@
     "faqAnswers": [
         "Windows 会保留应用的主播放设备、录音设备以及现有音频会话的音量。要同时在多个设备上播放，或使用快捷键、托盘控制、自动化、手机音频、屏幕镜像和剪贴板同步，需要保持 SonicRoute 运行。",
         "Full 和 Lite 的便携包内置 .NET 10 Native AOT 运行时，无需额外安装 .NET 运行时。Microsoft Store 版通过商店独立安装和更新。",
-        "Windows 版 {performanceRelease} 实测，托盘待机时 CPU 占用约 {trayCpu}，Full 和 Lite 分别用了约 {fullMemory} 和 {liteMemory} 内存。{performanceLatency}{performanceDetails}",
+        "Windows 版 {performanceRelease} 实测，托盘待机时 CPU 占用约 {trayCpu}。打开快速面板时，Full 和 Lite 分别使用约 {fullMemory} 和 {liteMemory} 内存。{performanceLatency}{performanceDetails}",
         "在 Full 中通过 ADB 连接手机后，打开设备页的音频设置。默认选项是「平衡」。想缩短延迟可试「超低延迟」，如果声音时断时续，可切换到「稳定」。默认使用 Opus，需要未压缩音频时可选 Raw PCM。设置按手机保存，下次开始传输时生效。"
     ],
     "aiPromptTitle": "供 AI 助手查阅的项目索引",

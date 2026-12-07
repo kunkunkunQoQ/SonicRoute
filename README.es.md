@@ -96,7 +96,7 @@ Los ejecutables portátiles de Full y Lite incluyen .NET 10 Native AOT. Elige x6
 
 **¿SonicRoute usa CPU continuamente en segundo plano?**
 
-En la prueba de v2.02 en Windows, el uso de CPU en reposo fue de aproximadamente 0%. Full usó unos 6 MB de memoria y Lite unos 5 MB. El sonido tardó unos 60–66 ms en llegar a una salida de Windows. [Resultados completos](docs/performance/README.md)
+En la prueba de v2.02 en Windows, el uso de CPU en reposo fue de aproximadamente 0%. Con el panel rápido abierto, Full usó unos 22 MB de memoria y Lite unos 19 MB. El sonido tardó unos 60–66 ms en llegar a una salida de Windows. [Resultados completos](docs/performance/README.md)
 
 **¿Cómo ajusto la latencia del audio que llega al PC desde Android?**
 

@@ -154,6 +154,11 @@ const history = [...pairsByVersion.values()].map(entry => ({
 const release = current.run.release;
 const published = history.at(-1);
 const tray = trayPair(current);
+const panelPair = entry => editions.map(edition => entry.rows.find(row => row.edition === edition &&
+  row.scenario === 'panel' && row.status === 'measured' && isNumber(row.metrics.PrivateWorkingSetBytes?.mean)));
+const panelRun = summaries.findLast(entry => entry.run.release === release &&
+  vitals(entry.run) === vitals(current.run) && panelPair(entry).every(Boolean));
+const panel = panelRun ? panelPair(panelRun) : null;
 const forwarding = editions.map(edition => audioRuns.findLast(run => run.release === release &&
   run.edition === edition)?.trials.find(trial => trial.ExecutionState === 'Completed')?.Latency?.Series.find(series =>
     series.Stage === 'EndToEndLoopback' && series.Method === 'DirectEndToEnd' &&
@@ -165,6 +170,7 @@ const presentation = {
   release, date: published.utcDay, architecture: current.run.environment.architecture,
   memory: tray.map(row => mib(row.metrics.PrivateWorkingSetBytes.mean) + ' MiB'),
   memoryMb: tray.map(row => value(row.metrics.PrivateWorkingSetBytes.mean / 1000000, 0) + ' MB'),
+  panelMemoryMb: panel ? panel.map(row => value(row.metrics.PrivateWorkingSetBytes.mean / 1000000, 0) + ' MB') : null,
   cpu: tray.map(row => percent(row.cpuPercent)),
   startup: tray.map(row => value(row.startupMedianMs, 0) + ' ms'),
   loopback: forwarding.every(Boolean) ? forwarding.map(series => value(median(series.SamplesMs), 0) + ' ms') : null,

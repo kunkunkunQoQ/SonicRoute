@@ -129,7 +129,7 @@
     "faqAnswers": [
         "Windows conserve, pour chaque application, la sortie principale du PC et le périphérique d’enregistrement, ainsi que le volume des sessions audio existantes. La lecture sur les sorties supplémentaires s’arrête quand vous quittez SonicRoute. Les raccourcis, les commandes de la zone de notification, l’automatisation, l’audio du téléphone, la recopie d’écran et la synchronisation du presse-papiers nécessitent que SonicRoute reste en cours d’exécution.",
         "Les exécutables portables Full et Lite intègrent .NET 10 Native AOT. Choisissez x64 ou ARM64 selon l’architecture de votre système Windows.",
-        "Lors de notre test de {performanceRelease} sous Windows, la charge du processeur au repos était d’environ {trayCpu}. Full utilisait environ {fullMemory} de mémoire et Lite environ {liteMemory}.{performanceLatency}{performanceDetails}",
+        "Lors de notre test de {performanceRelease} sous Windows, la charge du processeur au repos était d’environ {trayCpu}. Lorsque le panneau rapide était ouvert, Full utilisait environ {fullMemory} de mémoire et Lite environ {liteMemory}.{performanceLatency}{performanceDetails}",
         "Dans Full, ouvrez les paramètres du téléphone connecté par ADB. Dans la rubrique « Audio », choisissez « Équilibré », « Latence minimale » ou « Stable ». En cas de coupures, essayez « Stable ». Pour le son non compressé, choisissez « Raw PCM » au lieu d’Opus. Les réglages s’appliquent à la prochaine transmission audio depuis ce téléphone."
     ],
     "aiPromptTitle": "Référence pour les assistants IA",

@@ -6,6 +6,7 @@ const root = path.resolve(__dirname, '../..');
 const shared = JSON.parse(fs.readFileSync(path.join(__dirname, 'shared.json'), 'utf8'));
 const reference = JSON.parse(fs.readFileSync(path.join(__dirname, 'locales/en-US.json'), 'utf8'));
 const performance = JSON.parse(fs.readFileSync(path.join(root, 'docs/performance/generated/latest.json'), 'utf8'));
+if (!Array.isArray(performance.panelMemoryMb) || performance.panelMemoryMb.length !== 2) throw new Error('Missing measured Full/Lite quick-panel memory');
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length && args[0] !== '--check')) throw new Error('Usage: node docs/readme/generate.cjs [--check]');
 const check = args[0] === '--check';
@@ -86,7 +87,7 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     noticesLink: link(text.thirdPartyNotices, 'packaging/AndroidLab/THIRD-PARTY-NOTICES.md'),
     runtime: link('.NET 10 Desktop Runtime', shared.runtime),
     performanceRelease: performance.release,
-    fullMemory: performance.memoryMb[0], liteMemory: performance.memoryMb[1],
+    fullMemory: performance.panelMemoryMb[0], liteMemory: performance.panelMemoryMb[1],
     trayCpu: [...new Set(performance.cpu.map(percent => percent.replace(/\.0+%$/, '%')))].join(' / '),
     audioDelay: delays && [...new Set(delays.map(Number.parseFloat))].sort((a, b) => a - b).join('–'),
     performanceDetails: ' ' + link(text.performanceDetails, 'docs/performance/README.md') };

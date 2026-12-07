@@ -96,7 +96,7 @@ Full 和 Lite 的便携包内置 .NET 10 Native AOT 运行时，无需额外安�
 
 **SonicRoute 在后台运行时会持续占用 CPU 吗？**
 
-Windows 版 v2.02 实测，托盘待机时 CPU 占用约 0%，Full 和 Lite 分别用了约 6 MB 和 5 MB 内存。把声音转发到 Windows 输出设备约需 60–66 毫秒。 [完整实测](docs/performance/README.md)
+Windows 版 v2.02 实测，托盘待机时 CPU 占用约 0%。打开快速面板时，Full 和 Lite 分别使用约 22 MB 和 19 MB 内存。把声音转发到 Windows 输出设备约需 60–66 毫秒。 [完整实测](docs/performance/README.md)
 
 **使用 ADB 时，怎样调节从 Android 手机传到电脑的声音延迟？**
 
