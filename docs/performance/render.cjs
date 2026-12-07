@@ -32,6 +32,8 @@ function readRun(tag, file) {
       !isNumber(run.environment?.logicalProcessors) || run.environment.logicalProcessors < 1) {
     throw new Error('Invalid run: ' + local);
   }
+  // Do not publish CPU model or physical core topology from legacy inputs.
+  delete run.environment.cpu;
   const seen = new Set();
   run.scenarios.forEach(row => {
     const key = row.id + ':' + row.edition;
@@ -124,9 +126,9 @@ function describe(run, row) {
 const summaries = runs.map(run => ({ run, rows: run.scenarios.map(row => describe(run, row)) }));
 
 function vitals(run) {
-  const { architecture, cpu, osVersion, memoryBytes, powerScheme, notes } = run.environment;
+  const { architecture, logicalProcessors, osVersion, memoryBytes, powerScheme, notes } = run.environment;
   const { seconds, intervalSeconds, warmupSeconds, startupTrials } = run.method;
-  return JSON.stringify({ schema: run.schema, architecture, cpu, osVersion, memoryBytes, powerScheme,
+  return JSON.stringify({ schema: run.schema, architecture, logicalProcessors, osVersion, memoryBytes, powerScheme,
     notes, seconds, intervalSeconds, warmupSeconds, startupTrials });
 }
 
@@ -221,7 +223,7 @@ for (const { run, rows } of [...summaries].reverse()) {
     '[Raw run](' + run.source + ') · [Official release](' + run.releaseUrl + ')', '',
     ...(!run.complete ? ['This run was stopped after the following observations were recorded. Its remaining scenarios are absent from this file.', ''] : []),
     publicText(run.environment.os) + ' ' + run.environment.osVersion + ' · ' + run.environment.architecture + ' · ' +
-      run.environment.cpu.map(cpu => cpu.Name).join(', ') + ' · ' + run.environment.logicalProcessors + ' logical CPUs · ' +
+      run.environment.logicalProcessors + ' logical CPUs · ' +
       (run.environment.memoryBytes / 1073741824).toFixed(1) + ' GiB RAM', '',
     ...(run.environment.notes ? [publicText(run.environment.notes), ''] : []),
     ...Object.entries(run.assets).map(([edition, asset]) => '- ' + edition + ' · ' + asset.bytes.toLocaleString('en-US') +

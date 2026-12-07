@@ -159,7 +159,7 @@ function Write-Report($report) {
     Move-Item -LiteralPath $temporary -Destination (Join-Path $root 'run.json') -Force
 }
 
-$cpu = @(Get-CimInstance Win32_Processor | Select-Object Name,NumberOfCores,NumberOfLogicalProcessors)
+$cpu = @(Get-CimInstance Win32_Processor | Select-Object NumberOfLogicalProcessors)
 $os = Get-CimInstance Win32_OperatingSystem
 $computer = Get-CimInstance Win32_ComputerSystem
 $display = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
@@ -169,7 +169,7 @@ $report = [ordered]@{ schema=1; release=$Tag; releaseUrl=$release.html_url; rele
     method=[ordered]@{ seconds=$Seconds; intervalSeconds=$IntervalSeconds; soakSeconds=$SoakSeconds
         soakIntervalSeconds=$SoakIntervalSeconds; startupTrials=$StartupTrials; warmupSeconds=10 }
     environment=[ordered]@{ os=$os.Caption; osVersion="$($os.Version).$($display.UBR)"
-        osRelease=$display.DisplayVersion; architecture=$arch; cpu=$cpu; logicalProcessors=($cpu | Measure-Object NumberOfLogicalProcessors -Sum).Sum
+        osRelease=$display.DisplayVersion; architecture=$arch; logicalProcessors=($cpu | Measure-Object NumberOfLogicalProcessors -Sum).Sum
         memoryBytes=$computer.TotalPhysicalMemory; powerScheme=((& powercfg /getactivescheme) -join ' ').Trim()
         powerShell=$PSVersionTable.PSVersion.ToString(); notes=$EnvironmentNotes }
     stimulus=if ($AudioProbe) { [ordered]@{ file=(Split-Path -Leaf $AudioProbe); sha256=(Get-FileHash -LiteralPath $AudioProbe).Hash.ToLowerInvariant()

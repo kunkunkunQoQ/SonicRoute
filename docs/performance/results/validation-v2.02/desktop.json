@@ -19,13 +19,6 @@
     "osVersion": "10.0.26300.9457",
     "osRelease": "26H2",
     "architecture": "x64",
-    "cpu": [
-      {
-        "Name": "13th Gen Intel(R) Core(TM) i7-13620H",
-        "NumberOfCores": 10,
-        "NumberOfLogicalProcessors": 16
-      }
-    ],
     "logicalProcessors": 16.0,
     "memoryBytes": 34142150656,
     "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",

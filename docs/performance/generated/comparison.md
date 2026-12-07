@@ -41,7 +41,7 @@ Completed
 
 [Raw run](../results/v2.02/soak-lite.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
-Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 13th Gen Intel(R) Core(TM) i7-13620H · 16 logical CPUs · 31.8 GiB RAM
+Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 16 logical CPUs · 31.8 GiB RAM
 
 Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes.
 
@@ -61,7 +61,7 @@ Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam 
 
 [Raw run](../results/v2.02/soak-full.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
-Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 13th Gen Intel(R) Core(TM) i7-13620H · 16 logical CPUs · 31.8 GiB RAM
+Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 16 logical CPUs · 31.8 GiB RAM
 
 Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes.
 
@@ -83,7 +83,7 @@ Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam 
 
 This run was stopped after the following observations were recorded. Its remaining scenarios are absent from this file.
 
-Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 13th Gen Intel(R) Core(TM) i7-13620H · 16 logical CPUs · 31.8 GiB RAM
+Microsoft Windows 11 专业版 10.0.26300.9457 · x64 · 16 logical CPUs · 31.8 GiB RAM
 
 Interactive Windows desktop with Explorer, balanced plan, existing Store SonicRoute and Steam present. Fresh portable profiles and default feature settings. File cache not cleared.
 

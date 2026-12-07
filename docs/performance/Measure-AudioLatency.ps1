@@ -49,7 +49,7 @@ foreach ($edition in $release.assets.Keys) {
             runnerSha256=(Get-FileHash -LiteralPath (Join-Path (Split-Path -Parent $BenchmarkLab) 'SonicRoute.BenchmarkLab.dll')).Hash.ToLowerInvariant()
             rawEvidenceSha256=(Get-FileHash -LiteralPath $reportFile).Hash.ToLowerInvariant()
             exitCode=$exitCode; pulsesPerPhase=$Pulses; protocol=$metadata.Protocol
-            host=$metadata.Environment | Select-Object OperatingSystem,OsVersion,OsArchitecture,CpuModel,LogicalProcessorCount,TotalPhysicalMemoryMb,DotNetRuntime
+            host=$metadata.Environment | Select-Object OperatingSystem,OsVersion,OsArchitecture,LogicalProcessorCount,TotalPhysicalMemoryMb,DotNetRuntime
             trials=@($observations | Select-Object StartedUtc,CompletedUtc,ScenarioId,ExecutionState,ErrorMessage,Latency,Observations,MissingCapabilities) }
     }
     else {

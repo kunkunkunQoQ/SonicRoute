@@ -45,7 +45,6 @@
     "OperatingSystem": "Microsoft Windows 10.0.26300",
     "OsVersion": "10.0.26300.0",
     "OsArchitecture": "X64",
-    "CpuModel": "13th Gen Intel(R) Core(TM) i7-13620H",
     "LogicalProcessorCount": 16,
     "TotalPhysicalMemoryMb": 32560,
     "DotNetRuntime": ".NET 8.0.30"
