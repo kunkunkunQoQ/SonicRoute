@@ -1,0 +1,1310 @@
+[
+  {
+    "release": "v2.02",
+    "source": "../results/v2.02/baseline.json",
+    "startedUtc": "2026-12-07T15:51:22.9223529Z",
+    "complete": false,
+    "method": {
+      "seconds": 30,
+      "intervalSeconds": 2,
+      "soakSeconds": 900,
+      "soakIntervalSeconds": 10,
+      "startupTrials": 3,
+      "warmupSeconds": 10
+    },
+    "environment": {
+      "os": "Microsoft Windows 11 专业版",
+      "osVersion": "10.0.26300.9457",
+      "osRelease": "26H2",
+      "architecture": "x64",
+      "cpu": [
+        {
+          "Name": "13th Gen Intel(R) Core(TM) i7-13620H",
+          "NumberOfCores": 10,
+          "NumberOfLogicalProcessors": 16
+        }
+      ],
+      "logicalProcessors": 16,
+      "memoryBytes": 34142150656,
+      "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
+      "powerShell": "7.6.9",
+      "notes": "Interactive Windows desktop with Explorer, balanced plan, existing Store SonicRoute and Steam present. Fresh portable profiles and default feature settings. File cache not cleared."
+    },
+    "assets": {
+      "Full": {
+        "name": "SonicRoute-v2.02-x64.exe",
+        "bytes": 24329728,
+        "sha256": "60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493",
+        "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe"
+      },
+      "Lite": {
+        "name": "SonicRoute-v2.02-Lite-x64.exe",
+        "bytes": 14036992,
+        "sha256": "43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403",
+        "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe"
+      }
+    },
+    "scenarios": [
+      {
+        "edition": "Full",
+        "scenario": "tray",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.009245,
+        "startupMedianMs": 74.912,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 5645652.930456597,
+            "min": 5619712,
+            "max": 5660672,
+            "first": 5660672,
+            "last": 5619712,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 9102539.953958858,
+            "min": 9048064,
+            "max": 9134080,
+            "first": 9134080,
+            "last": 9048064,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 11.266646994951056,
+            "min": 10,
+            "max": 12,
+            "first": 12,
+            "last": 10,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 290.63332349747554,
+            "min": 290,
+            "max": 291,
+            "first": 291,
+            "last": 290,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0,
+        "jobCpuPercent": 0,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 17832465.334647372,
+              "min": 17649664,
+              "max": 17883136,
+              "first": 17883136,
+              "last": 17649664,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 27783417.666352883,
+              "min": 27553792,
+              "max": 27848704,
+              "first": 27848704,
+              "last": 27553792,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 7.766166742948716,
+              "min": 4,
+              "max": 9,
+              "first": 9,
+              "last": 4,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4100.03126289915,
+              "min": 4087,
+              "max": 4104,
+              "first": 4104,
+              "last": 4087,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "35780 SonicRoute-v2.02-x64"
+        ]
+      },
+      {
+        "edition": "Lite",
+        "scenario": "tray",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.007186,
+        "startupMedianMs": 100.344,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 5235370.634839268,
+            "min": 5222400,
+            "max": 5242880,
+            "first": 5242880,
+            "last": 5222400,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 8408951.39664639,
+            "min": 8380416,
+            "max": 8425472,
+            "first": 8425472,
+            "last": 8380416,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 11.63333177926114,
+            "min": 11,
+            "max": 12,
+            "first": 12,
+            "last": 11,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 290.2666635585222,
+            "min": 289,
+            "max": 291,
+            "first": 291,
+            "last": 289,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0,
+        "jobCpuPercent": 0,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 17667134.576191716,
+              "min": 17649664,
+              "max": 17711104,
+              "first": 17649664,
+              "last": 17707008,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 27578632.937362134,
+              "min": 27553792,
+              "max": 27639808,
+              "first": 27553792,
+              "last": 27635712,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 4.5998015275407695,
+              "min": 4,
+              "max": 6,
+              "first": 4,
+              "last": 6,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4087.5998015275404,
+              "min": 4087,
+              "max": 4089,
+              "first": 4087,
+              "last": 4089,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "44636 SonicRoute-v2.02-Lite-x64"
+        ]
+      },
+      {
+        "edition": "Full",
+        "scenario": "main",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.009161,
+        "startupMedianMs": 307.439,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 28695222.981307603,
+            "min": 28549120,
+            "max": 28876800,
+            "first": 28876800,
+            "last": 28549120,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 84717029.28286786,
+            "min": 84680704,
+            "max": 84738048,
+            "first": 84738048,
+            "last": 84680704,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 28.63346266161857,
+            "min": 28,
+            "max": 29,
+            "first": 29,
+            "last": 28,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 585.9003879848557,
+            "min": 584,
+            "max": 587,
+            "first": 587,
+            "last": 584,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.006508429209333777,
+        "jobCpuPercent": 0.006508429209333777,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 17682982.71624988,
+              "min": 17674240,
+              "max": 17707008,
+              "first": 17707008,
+              "last": 17674240,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 27599128.710508633,
+              "min": 27586560,
+              "max": 27635712,
+              "first": 27635712,
+              "last": 27586560,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 5.233520157394603,
+              "min": 5,
+              "max": 6,
+              "first": 6,
+              "last": 5,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4085.9340806295786,
+              "min": 4085,
+              "max": 4089,
+              "first": 4089,
+              "last": 4085,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "9536 SonicRoute-v2.02-x64"
+        ]
+      },
+      {
+        "edition": "Lite",
+        "scenario": "main",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.001916,
+        "startupMedianMs": 321.139,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 27654843.115857534,
+            "min": 27508736,
+            "max": 27836416,
+            "first": 27836416,
+            "last": 27508736,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 82060231.29368244,
+            "min": 82026496,
+            "max": 82079744,
+            "first": 82079744,
+            "last": 82026496,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 26.63355043724541,
+            "min": 26,
+            "max": 27,
+            "first": 27,
+            "last": 26,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 554.9006513117363,
+            "min": 553,
+            "max": 556,
+            "first": 556,
+            "last": 553,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.003255000447304766,
+        "jobCpuPercent": 0.003255000447304766,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 17673418.608056366,
+              "min": 17661952,
+              "max": 17674240,
+              "first": 17674240,
+              "last": 17674240,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 27584643.418798186,
+              "min": 27557888,
+              "max": 27586560,
+              "first": 27586560,
+              "last": 27586560,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 4.933154952503701,
+              "min": 4,
+              "max": 5,
+              "first": 5,
+              "last": 5,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4085.0000000000005,
+              "min": 4085,
+              "max": 4085,
+              "first": 4085,
+              "last": 4085,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "43096 SonicRoute-v2.02-Lite-x64"
+        ]
+      },
+      {
+        "edition": "Full",
+        "scenario": "panel",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.00097,
+        "startupMedianMs": 296.508,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 21986284.954352345,
+            "min": 21868544,
+            "max": 22130688,
+            "first": 22130688,
+            "last": 21868544,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 71047582.03282094,
+            "min": 71016448,
+            "max": 71065600,
+            "first": 71065600,
+            "last": 71016448,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 30.633423519306216,
+            "min": 30,
+            "max": 31,
+            "first": 31,
+            "last": 30,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 603.2668470386126,
+            "min": 602,
+            "max": 604,
+            "first": 604,
+            "last": 602,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.006510206170000503,
+        "jobCpuPercent": 0.006510206170000503,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 17608704.000000004,
+              "min": 17608704,
+              "max": 17608704,
+              "first": 17608704,
+              "last": 17608704,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 27496448.000000004,
+              "min": 27496448,
+              "max": 27496448,
+              "first": 27496448,
+              "last": 27496448,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 3,
+              "min": 3,
+              "max": 3,
+              "first": 3,
+              "last": 3,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4083.000000000001,
+              "min": 4083,
+              "max": 4083,
+              "first": 4083,
+              "last": 4083,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "34872 SonicRoute-v2.02-x64"
+        ]
+      },
+      {
+        "edition": "Lite",
+        "scenario": "panel",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.001085999999997,
+        "startupMedianMs": 317.654,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 19430373.291838303,
+            "min": 19312640,
+            "max": 19574784,
+            "first": 19574784,
+            "last": 19312640,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 67472862.62969655,
+            "min": 67436544,
+            "max": 67493888,
+            "first": 67493888,
+            "last": 67436544,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 26.633346639518326,
+            "min": 26,
+            "max": 27,
+            "first": 27,
+            "last": 26,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 559.2666932790365,
+            "min": 558,
+            "max": 560,
+            "first": 560,
+            "last": 558,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.003255090499057268,
+        "jobCpuPercent": 0.003255090499057268,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 17608704,
+              "min": 17608704,
+              "max": 17608704,
+              "first": 17608704,
+              "last": 17608704,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 27496448.000000004,
+              "min": 27496448,
+              "max": 27496448,
+              "first": 27496448,
+              "last": 27496448,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 3,
+              "min": 3,
+              "max": 3,
+              "first": 3,
+              "last": 3,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4083.0000000000005,
+              "min": 4083,
+              "max": 4083,
+              "first": 4083,
+              "last": 4083,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "19472 SonicRoute-v2.02-Lite-x64"
+        ]
+      },
+      {
+        "edition": "Full",
+        "scenario": "native-route",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.005544,
+        "startupMedianMs": 188.858,
+        "routePolicyMs": 34.456,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 16531613.62973296,
+            "min": 16420864,
+            "max": 16683008,
+            "first": 16621568,
+            "last": 16429056,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 64082035.86889996,
+            "min": 64045056,
+            "max": 64114688,
+            "first": 64045056,
+            "last": 64057344,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 23.633454754228083,
+            "min": 23,
+            "max": 24,
+            "first": 24,
+            "last": 23,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 471.19847083925555,
+            "min": 468,
+            "max": 473,
+            "first": 468,
+            "last": 470,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.048819103229723146,
+        "jobCpuPercent": 0.048819103229723146,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 21427126.30084307,
+              "min": 18706432,
+              "max": 25645056,
+              "first": 18706432,
+              "last": 18751488,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 31459854.93842338,
+              "min": 28663808,
+              "max": 35794944,
+              "first": 28663808,
+              "last": 28708864,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 11.332999411708714,
+              "min": 9,
+              "max": 15,
+              "first": 9,
+              "last": 9,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4163.561382939766,
+              "min": 4134,
+              "max": 4219,
+              "first": 4134,
+              "last": 4143,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0.05532831699368623
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "24480 SonicRoute-v2.02-x64"
+        ]
+      },
+      {
+        "edition": "Lite",
+        "scenario": "native-route",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.001075999999998,
+        "startupMedianMs": 167.609,
+        "routePolicyMs": 28.683,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 16311776.914045086,
+            "min": 16191488,
+            "max": 16457728,
+            "first": 16457728,
+            "last": 16191488,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 62395322.71372987,
+            "min": 62361600,
+            "max": 62414848,
+            "first": 62414848,
+            "last": 62361600,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 23.633314185131226,
+            "min": 23,
+            "max": 24,
+            "first": 24,
+            "last": 23,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 470.8999425553937,
+            "min": 469,
+            "max": 472,
+            "first": 472,
+            "last": 469,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.032550915840485195,
+        "jobCpuPercent": 0.032550915840485195,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 18769100.978879556,
+              "min": 18763776,
+              "max": 18776064,
+              "first": 18776064,
+              "last": 18763776,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 28726476.97887956,
+              "min": 28721152,
+              "max": 28733440,
+              "first": 28733440,
+              "last": 28721152,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 9,
+              "min": 9,
+              "max": 9,
+              "first": 9,
+              "last": 9,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4158.133304218823,
+              "min": 4157,
+              "max": 4159,
+              "first": 4157,
+              "last": 4159,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "11428 SonicRoute-v2.02-Lite-x64"
+        ]
+      },
+      {
+        "edition": "Full",
+        "scenario": "multi-output",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.000118999999998,
+        "startupMedianMs": 194.271,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 17912822.28763746,
+            "min": 17805312,
+            "max": 18067456,
+            "first": 17981440,
+            "last": 17805312,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 66074907.23133732,
+            "min": 66039808,
+            "max": 66105344,
+            "first": 66039808,
+            "last": 66052096,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 27.633563720197245,
+            "min": 27,
+            "max": 28,
+            "first": 28,
+            "last": 27,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 557.2671274403945,
+            "min": 556,
+            "max": 558,
+            "first": 558,
+            "last": 556,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.20182211610560613,
+        "jobCpuPercent": 0.20182211610560613,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 26587136.000000007,
+              "min": 26587136,
+              "max": 26587136,
+              "first": 26587136,
+              "last": 26587136,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 36892671.99999999,
+              "min": 36892672,
+              "max": 36892672,
+              "first": 36892672,
+              "last": 36892672,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 16,
+              "min": 16,
+              "max": 16,
+              "first": 16,
+              "last": 16,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4282,
+              "min": 4282,
+              "max": 4282,
+              "first": 4282,
+              "last": 4282,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 1.0221313622122632
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "40736 SonicRoute-v2.02-x64"
+        ]
+      },
+      {
+        "edition": "Lite",
+        "scenario": "multi-output",
+        "status": "measured",
+        "reason": null,
+        "samples": 16,
+        "seconds": 30.001082,
+        "startupMedianMs": 167.734,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 17308605.432433937,
+            "min": 17190912,
+            "max": 17453056,
+            "first": 17453056,
+            "last": 17190912,
+            "validSamples": 16
+          },
+          "PrivateBytes": {
+            "mean": 64975804.556399405,
+            "min": 64942080,
+            "max": 64995328,
+            "first": 64995328,
+            "last": 64942080,
+            "validSamples": 16
+          },
+          "Threads": {
+            "mean": 27.633348790553622,
+            "min": 27,
+            "max": 28,
+            "first": 28,
+            "last": 27,
+            "validSamples": 16
+          },
+          "Handles": {
+            "mean": 558.9000463716609,
+            "min": 557,
+            "max": 560,
+            "first": 560,
+            "last": 557,
+            "validSamples": 16
+          }
+        },
+        "cpuPercent": 0.05533654586191258,
+        "jobCpuPercent": 0.05533654586191258,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 26771592.597697385,
+              "min": 26771456,
+              "max": 26775552,
+              "first": 26775552,
+              "last": 26771456,
+              "validSamples": 16
+            },
+            "PrivateBytes": {
+              "mean": 36941960.59769738,
+              "min": 36941824,
+              "max": 36945920,
+              "first": 36945920,
+              "last": 36941824,
+              "validSamples": 16
+            },
+            "Threads": {
+              "mean": 16,
+              "min": 16,
+              "max": 16,
+              "first": 16,
+              "last": 16,
+              "validSamples": 16
+            },
+            "Handles": {
+              "mean": 4299,
+              "min": 4299,
+              "max": 4299,
+              "first": 4299,
+              "last": 4299,
+              "validSamples": 16
+            }
+          },
+          "cpuPercent": 0.5468552767530184
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "34536 SonicRoute-v2.02-Lite-x64"
+        ]
+      },
+      {
+        "edition": "Full",
+        "scenario": "device-link",
+        "status": "not-run",
+        "reason": "No second Windows peer or Android/iOS casting sender was available for the benchmark.",
+        "samples": 0,
+        "seconds": null,
+        "startupMedianMs": null,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": null,
+          "PrivateBytes": null,
+          "Threads": null,
+          "Handles": null
+        },
+        "cpuPercent": null,
+        "jobCpuPercent": null,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": null,
+            "PrivateBytes": null,
+            "Threads": null,
+            "Handles": null
+          },
+          "cpuPercent": null
+        },
+        "peakConcurrentProcesses": null,
+        "jobProcessesCreated": null,
+        "inventory": []
+      },
+      {
+        "edition": "Lite",
+        "scenario": "device-link",
+        "status": "unsupported",
+        "reason": "This feature is Full-only.",
+        "samples": 0,
+        "seconds": null,
+        "startupMedianMs": null,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": null,
+          "PrivateBytes": null,
+          "Threads": null,
+          "Handles": null
+        },
+        "cpuPercent": null,
+        "jobCpuPercent": null,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": null,
+            "PrivateBytes": null,
+            "Threads": null,
+            "Handles": null
+          },
+          "cpuPercent": null
+        },
+        "peakConcurrentProcesses": null,
+        "jobProcessesCreated": null,
+        "inventory": []
+      },
+      {
+        "edition": "Full",
+        "scenario": "casting",
+        "status": "not-run",
+        "reason": "No second Windows peer or Android/iOS casting sender was available for the benchmark.",
+        "samples": 0,
+        "seconds": null,
+        "startupMedianMs": null,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": null,
+          "PrivateBytes": null,
+          "Threads": null,
+          "Handles": null
+        },
+        "cpuPercent": null,
+        "jobCpuPercent": null,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": null,
+            "PrivateBytes": null,
+            "Threads": null,
+            "Handles": null
+          },
+          "cpuPercent": null
+        },
+        "peakConcurrentProcesses": null,
+        "jobProcessesCreated": null,
+        "inventory": []
+      },
+      {
+        "edition": "Lite",
+        "scenario": "casting",
+        "status": "unsupported",
+        "reason": "This feature is Full-only.",
+        "samples": 0,
+        "seconds": null,
+        "startupMedianMs": null,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": null,
+          "PrivateBytes": null,
+          "Threads": null,
+          "Handles": null
+        },
+        "cpuPercent": null,
+        "jobCpuPercent": null,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": null,
+            "PrivateBytes": null,
+            "Threads": null,
+            "Handles": null
+          },
+          "cpuPercent": null
+        },
+        "peakConcurrentProcesses": null,
+        "jobProcessesCreated": null,
+        "inventory": []
+      }
+    ]
+  },
+  {
+    "release": "v2.02",
+    "source": "../results/v2.02/soak-full.json",
+    "startedUtc": "2026-12-07T16:01:46.8005755Z",
+    "complete": true,
+    "method": {
+      "seconds": 30,
+      "intervalSeconds": 2,
+      "soakSeconds": 300,
+      "soakIntervalSeconds": 10,
+      "startupTrials": 3,
+      "warmupSeconds": 10
+    },
+    "environment": {
+      "os": "Microsoft Windows 11 专业版",
+      "osVersion": "10.0.26300.9457",
+      "osRelease": "26H2",
+      "architecture": "x64",
+      "cpu": [
+        {
+          "Name": "13th Gen Intel(R) Core(TM) i7-13620H",
+          "NumberOfCores": 10,
+          "NumberOfLogicalProcessors": 16
+        }
+      ],
+      "logicalProcessors": 16,
+      "memoryBytes": 34142150656,
+      "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
+      "powerShell": "7.6.9",
+      "notes": "Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes."
+    },
+    "assets": {
+      "Full": {
+        "name": "SonicRoute-v2.02-x64.exe",
+        "bytes": 24329728,
+        "sha256": "60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493",
+        "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe"
+      }
+    },
+    "scenarios": [
+      {
+        "edition": "Full",
+        "scenario": "soak",
+        "status": "measured",
+        "reason": null,
+        "samples": 31,
+        "seconds": 300.000116,
+        "startupMedianMs": 234.069,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 5355452.480148987,
+            "min": 5246976,
+            "max": 5459968,
+            "first": 5459968,
+            "last": 5341184,
+            "validSamples": 31
+          },
+          "PrivateBytes": {
+            "mean": 8647408.536257712,
+            "min": 8474624,
+            "max": 8888320,
+            "first": 8888320,
+            "last": 8589312,
+            "validSamples": 31
+          },
+          "Threads": {
+            "mean": 5.383370678430004,
+            "min": 2,
+            "max": 11,
+            "first": 11,
+            "last": 4,
+            "validSamples": 31
+          },
+          "Handles": {
+            "mean": 277.55008159896846,
+            "min": 266,
+            "max": 289,
+            "first": 289,
+            "last": 268,
+            "validSamples": 31
+          }
+        },
+        "cpuPercent": 0.0009765621223959794,
+        "jobCpuPercent": 0.0009765621223959794,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 18097905.5701355,
+              "min": 17674240,
+              "max": 18481152,
+              "first": 17780736,
+              "last": 18280448,
+              "validSamples": 31
+            },
+            "PrivateBytes": {
+              "mean": 28018418.67326297,
+              "min": 27549696,
+              "max": 28450816,
+              "first": 27684864,
+              "last": 28184576,
+              "validSamples": 31
+            },
+            "Threads": {
+              "mean": 6.40008222530154,
+              "min": 3,
+              "max": 11,
+              "first": 5,
+              "last": 5,
+              "validSamples": 31
+            },
+            "Handles": {
+              "mean": 4173.950266035897,
+              "min": 4146,
+              "max": 4203,
+              "first": 4151,
+              "last": 4186,
+              "validSamples": 31
+            }
+          },
+          "cpuPercent": 0.0032552070746532645
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "32120 SonicRoute-v2.02-x64"
+        ]
+      }
+    ]
+  },
+  {
+    "release": "v2.02",
+    "source": "../results/v2.02/soak-lite.json",
+    "startedUtc": "2026-12-07T16:01:46.8167404Z",
+    "complete": true,
+    "method": {
+      "seconds": 30,
+      "intervalSeconds": 2,
+      "soakSeconds": 300,
+      "soakIntervalSeconds": 10,
+      "startupTrials": 3,
+      "warmupSeconds": 10
+    },
+    "environment": {
+      "os": "Microsoft Windows 11 专业版",
+      "osVersion": "10.0.26300.9457",
+      "osRelease": "26H2",
+      "architecture": "x64",
+      "cpu": [
+        {
+          "Name": "13th Gen Intel(R) Core(TM) i7-13620H",
+          "NumberOfCores": 10,
+          "NumberOfLogicalProcessors": 16
+        }
+      ],
+      "logicalProcessors": 16,
+      "memoryBytes": 34142150656,
+      "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
+      "powerShell": "7.6.9",
+      "notes": "Balanced plan, interactive Windows desktop, existing Store SonicRoute and Steam present. Both edition soak windows were sampled concurrently in independent jobs using default features and fresh profiles to complete in five minutes."
+    },
+    "assets": {
+      "Lite": {
+        "name": "SonicRoute-v2.02-Lite-x64.exe",
+        "bytes": 14036992,
+        "sha256": "43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403",
+        "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe"
+      }
+    },
+    "scenarios": [
+      {
+        "edition": "Lite",
+        "scenario": "soak",
+        "status": "measured",
+        "reason": null,
+        "samples": 31,
+        "seconds": 300.001168,
+        "startupMedianMs": 237.258,
+        "routePolicyMs": null,
+        "metrics": {
+          "PrivateWorkingSetBytes": {
+            "mean": 5215914.241726526,
+            "min": 5107712,
+            "max": 5320704,
+            "first": 5320704,
+            "last": 5177344,
+            "validSamples": 31
+          },
+          "PrivateBytes": {
+            "mean": 8017236.443940458,
+            "min": 7839744,
+            "max": 8253440,
+            "first": 8253440,
+            "last": 7925760,
+            "validSamples": 31
+          },
+          "Threads": {
+            "mean": 5.816644688863344,
+            "min": 2,
+            "max": 11,
+            "first": 11,
+            "last": 4,
+            "validSamples": 31
+          },
+          "Handles": {
+            "mean": 278.58337091374256,
+            "min": 266,
+            "max": 289,
+            "first": 289,
+            "last": 268,
+            "validSamples": 31
+          }
+        },
+        "cpuPercent": 0.0016275978298857822,
+        "jobCpuPercent": 0.0016275978298857822,
+        "sharedAudioEngine": {
+          "metrics": {
+            "PrivateWorkingSetBytes": {
+              "mean": 18097905.73515527,
+              "min": 17674240,
+              "max": 18481152,
+              "first": 17780736,
+              "last": 18280448,
+              "validSamples": 31
+            },
+            "PrivateBytes": {
+              "mean": 28018418.753253065,
+              "min": 27549696,
+              "max": 28450816,
+              "first": 27684864,
+              "last": 28184576,
+              "validSamples": 31
+            },
+            "Threads": {
+              "mean": 6.40007540737308,
+              "min": 3,
+              "max": 11,
+              "first": 5,
+              "last": 5,
+              "validSamples": 31
+            },
+            "Handles": {
+              "mean": 4173.950280583575,
+              "min": 4146,
+              "max": 4203,
+              "first": 4151,
+              "last": 4186,
+              "validSamples": 31
+            }
+          },
+          "cpuPercent": 0.0032551956597715644
+        },
+        "peakConcurrentProcesses": 1,
+        "jobProcessesCreated": 1,
+        "inventory": [
+          "23644 SonicRoute-v2.02-Lite-x64"
+        ]
+      }
+    ]
+  }
+]

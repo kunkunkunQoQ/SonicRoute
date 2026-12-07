@@ -25,7 +25,8 @@ internal static class Program
         {
             using var mta = new MtaScope();
             if (args.FirstOrDefault() == "--source")
-                return RunSource(args.Length >= 2 ? Math.Clamp(int.Parse(args[1]), 1, 512) : 16, args.ElementAtOrDefault(2));
+                return RunSource(args.Length >= 2 ? Math.Clamp(int.Parse(args[1]), 1, 512) : 16,
+                    args.ElementAtOrDefault(2), args.Length >= 4 ? Math.Clamp(int.Parse(args[3]), 1, 360) : 12);
             using (var devices = new Endpoints())
             {
                 if (args.FirstOrDefault() == "--watch")
@@ -235,29 +236,40 @@ internal static class Program
         Pass("activation-race","real OS completion, test gate deferred delivery until cancelled wait abandoned; late owned IAudioClient released");
     }
 
-    private static int RunSource(int level, string? endpointId)
+    private static int RunSource(int level, string? endpointId, int durationSeconds)
     {
         using var endpoints = new Endpoints();
-        using var endpoint = endpointId == null ? endpoints.Default(Flow.Render, Role.Multimedia) : endpoints.Open(endpointId);
-        using var render = new PcmRender(endpoint,Guid.NewGuid());
         short[] tone = new short[9600];
         for (int i = 0; i < tone.Length; i += 2)
         {
             // Identifiable low-level 400 Hz signal, emitted by this disposable test session.
             tone[i] = tone[i + 1] = (short)(level * Math.Sin(2 * Math.PI * 400 * (i / 2) / 48000));
         }
-        render.Write(tone);
-        render.Start();
-        Console.WriteLine("READY");
-        Console.Out.Flush();
-        // Parent's EOF also ends playback if the parent exits early.
-        var stop = Task.Run(Console.ReadLine);
         var deadline = Stopwatch.StartNew();
-        while (!stop.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(12))
+        string? policyTarget = null;
+        do
         {
-            render.BufferEvent.WaitOne(100);
+            string? selected = policyTarget ?? endpointId;
+            using var endpoint = string.IsNullOrEmpty(selected)
+                ? endpoints.Default(Flow.Render, Role.Multimedia) : endpoints.Open(selected);
+            using var render = new PcmRender(endpoint, Guid.NewGuid());
             render.Write(tone);
-        }
+            render.Start();
+            Console.WriteLine(policyTarget == null ? "READY" : "ACTIVE " + Endpoints.Id(endpoint));
+            Console.Out.Flush();
+            // EOF and legacy callers' 'stop' command both end playback.
+            var input = Task.Run(Console.ReadLine);
+            while (!input.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(durationSeconds))
+            {
+                render.BufferEvent.WaitOne(100);
+                render.Write(tone);
+            }
+            if (!input.IsCompleted || input.Result != "reopen-policy") break;
+            using var policy = new Policy();
+            string? saved = policy.Read((uint)Environment.ProcessId, Flow.Render, Role.Multimedia);
+            policyTarget = endpoints.Active(Flow.Render)
+                .Single(device => string.Equals(Policy.FullId(device.Id, Flow.Render), saved, StringComparison.OrdinalIgnoreCase)).Id;
+        } while (deadline.Elapsed < TimeSpan.FromSeconds(durationSeconds));
         return 0;
     }
 

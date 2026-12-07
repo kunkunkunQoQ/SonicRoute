@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "Forwarding to one Windows audio output took about {fullDelay} / {liteDelay} in digital loopback.",
+  "performanceRoute": "Windows confirmed a local audio output switch in about {fullDelay} / {liteDelay}.",
+  "performanceTitle": "Measured performance",
+  "performanceSummary": "On Windows {performanceArch}, {performanceRelease} Full / Lite use about {fullMemory} / {liteMemory} while idle in the tray and start in about {fullStartup} / {liteStartup}.",
+  "performanceDetails": "Audio latency and full results",
+  "performanceMemoryBadge": "Tray memory use (Full / Lite)",
+  "performanceCpuBadge": "Tray CPU use (Full / Lite)",
     "title": "SonicRoute",
     "tagline": "Send each app's audio to the device you choose.",
     "intro": "Play music through your speakers while games and calls use your headset. From the Windows system tray, SonicRoute lets you choose a playback device and microphone for each app and adjust its volume.",

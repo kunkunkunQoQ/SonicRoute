@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "Windows の音声出力 1 台への転送は、デジタル計測で約 {fullDelay} / {liteDelay} でした。",
+  "performanceRoute": "本機の音声出力を切り替えて Windows が確認するまで約 {fullDelay} / {liteDelay} でした。",
+  "performanceTitle": "パフォーマンス実測",
+  "performanceSummary": "Windows {performanceArch} で {performanceRelease} の Full / Lite は、タスクトレイ待機時のメモリ使用量が約 {fullMemory} / {liteMemory}、トレイ起動までが約 {fullStartup} / {liteStartup} です。",
+  "performanceDetails": "音声遅延と測定結果の詳細",
+  "performanceMemoryBadge": "タスクトレイ待機時のメモリ（Full / Lite）",
+  "performanceCpuBadge": "タスクトレイ待機時の CPU（Full / Lite）",
     "title": "SonicRoute",
     "tagline": "音楽はスピーカーへ、ゲームはヘッドセットへ。",
     "intro": "SonicRoute は Windows の通知領域に常駐するオーディオツールです。アプリごとに再生先とマイクを選べるほか、同じアプリの音声を複数の機器で同時に再生できます。",

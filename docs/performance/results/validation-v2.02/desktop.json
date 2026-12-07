@@ -1,0 +1,4828 @@
+{
+  "schema": 1,
+  "release": "v2.02",
+  "releaseUrl": "https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02",
+  "releaseCommit": "d0913eba91a7acdc42403971a59416479300d9fb",
+  "startedUtc": "2026-12-07T15:46:26.9503671Z",
+  "finishedUtc": "2026-12-07T15:50:35.9210849Z",
+  "complete": true,
+  "method": {
+    "seconds": 30,
+    "intervalSeconds": 2,
+    "soakSeconds": 1800,
+    "soakIntervalSeconds": 10,
+    "startupTrials": 3,
+    "warmupSeconds": 10
+  },
+  "environment": {
+    "os": "Microsoft Windows 11 专业版",
+    "osVersion": "10.0.26300.9457",
+    "osRelease": "26H2",
+    "architecture": "x64",
+    "cpu": [
+      {
+        "Name": "13th Gen Intel(R) Core(TM) i7-13620H",
+        "NumberOfCores": 10,
+        "NumberOfLogicalProcessors": 16
+      }
+    ],
+    "logicalProcessors": 16.0,
+    "memoryBytes": 34142150656,
+    "powerScheme": "电源方案 GUID: 381b4222-f694-41f0-9685-ff5bb260df2e  (平衡)",
+    "powerShell": "7.6.9",
+    "notes": "Interactive Windows desktop with Explorer, AC balanced plan, existing Store SonicRoute and Steam left running. No user configuration imported, no product feature flags changed. File cache not cleared."
+  },
+  "stimulus": null,
+  "assets": {
+    "Full": {
+      "name": "SonicRoute-v2.02-x64.exe",
+      "bytes": 24329728,
+      "sha256": "60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493",
+      "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe"
+    },
+    "Lite": {
+      "name": "SonicRoute-v2.02-Lite-x64.exe",
+      "bytes": 14036992,
+      "sha256": "43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403",
+      "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe"
+    }
+  },
+  "scenarios": [
+    {
+      "id": "tray",
+      "edition": "Full",
+      "status": "measured",
+      "reason": null,
+      "startup": [
+        {
+          "milliseconds": 197.936,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": null,
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 68.345,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": null,
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 76.529,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": null,
+          "language": "zh-CN"
+        }
+      ],
+      "evidence": {
+        "cleanExit": false
+      },
+      "samples": [
+        {
+          "elapsedSeconds": 9.7E-05,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 2.033359,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 4.056869,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 6.077503,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 8.099242,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 10.114925,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 12.133588,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 14.155182,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 16.168692,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 18.18864,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5623808,
+              "PrivateBytes": 9031680,
+              "Threads": 11,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 20.20577,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5574656,
+              "PrivateBytes": 8937472,
+              "Threads": 9,
+              "Handles": 287,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 22.227994,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5574656,
+              "PrivateBytes": 8937472,
+              "Threads": 9,
+              "Handles": 287,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 24.241116,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5574656,
+              "PrivateBytes": 8937472,
+              "Threads": 9,
+              "Handles": 287,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 26.254833,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5574656,
+              "PrivateBytes": 8937472,
+              "Threads": 9,
+              "Handles": 287,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 28.268164,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5574656,
+              "PrivateBytes": 8937472,
+              "Threads": 9,
+              "Handles": 287,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 30.283437,
+          "jobCpu100ns": 1250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 3416,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322551875181366,
+              "Cpu100ns": 1250000,
+              "PrivateWorkingSetBytes": 5574656,
+              "PrivateBytes": 8937472,
+              "Threads": 9,
+              "Handles": 287,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        }
+      ]
+    },
+    {
+      "id": "tray",
+      "edition": "Lite",
+      "status": "measured",
+      "reason": null,
+      "startup": [
+        {
+          "milliseconds": 675.521,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": null,
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 97.029,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": null,
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 98.646,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": null,
+          "language": "zh-CN"
+        }
+      ],
+      "evidence": {
+        "cleanExit": false
+      },
+      "samples": [
+        {
+          "elapsedSeconds": 2.8E-05,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27947008,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 2.017116,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18030592,
+              "PrivateBytes": 27918336,
+              "Threads": 3,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 4.039509,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 6.058234,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 8.078616,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 10.094226,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 12.106924,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 14.126294,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 16.145771,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 18.163664,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 289,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 20.177506,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 288,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 22.191086,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 288,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 24.209302,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 288,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 26.225457,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 288,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 28.244609,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 288,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 30.262975,
+          "jobCpu100ns": 1406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": null,
+          "processes": [
+            {
+              "Pid": 28772,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322552289015599,
+              "Cpu100ns": 1406250,
+              "PrivateWorkingSetBytes": 5316608,
+              "PrivateBytes": 8228864,
+              "Threads": 12,
+              "Handles": 288,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "edition": "Full",
+      "status": "measured",
+      "reason": null,
+      "startup": [
+        {
+          "milliseconds": 450.138,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "SonicRoute v2.02",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 305.21,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "SonicRoute v2.02",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 297.661,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "SonicRoute v2.02",
+          "language": "zh-CN"
+        }
+      ],
+      "evidence": {
+        "cleanExit": false
+      },
+      "samples": [
+        {
+          "elapsedSeconds": 1E-05,
+          "jobCpu100ns": 5468750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 5468750,
+              "PrivateWorkingSetBytes": 29016064,
+              "PrivateBytes": 84758528,
+              "Threads": 29,
+              "Handles": 587,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 2.028413,
+          "jobCpu100ns": 5468750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 5468750,
+              "PrivateWorkingSetBytes": 29016064,
+              "PrivateBytes": 84758528,
+              "Threads": 29,
+              "Handles": 587,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 4.045926,
+          "jobCpu100ns": 5468750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 5468750,
+              "PrivateWorkingSetBytes": 29016064,
+              "PrivateBytes": 84758528,
+              "Threads": 29,
+              "Handles": 587,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18046976,
+              "PrivateBytes": 27951104,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 6.373543,
+          "jobCpu100ns": 5625000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 5625000,
+              "PrivateWorkingSetBytes": 29016064,
+              "PrivateBytes": 84758528,
+              "Threads": 29,
+              "Handles": 587,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18145280,
+              "PrivateBytes": 28073984,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 8.3936,
+          "jobCpu100ns": 5625000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 5625000,
+              "PrivateWorkingSetBytes": 29016064,
+              "PrivateBytes": 84758528,
+              "Threads": 29,
+              "Handles": 587,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 10.408461,
+          "jobCpu100ns": 5625000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 5625000,
+              "PrivateWorkingSetBytes": 29016064,
+              "PrivateBytes": 84758528,
+              "Threads": 29,
+              "Handles": 587,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 12.422835,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 29511680,
+              "PrivateBytes": 85221376,
+              "Threads": 29,
+              "Handles": 588,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 14.439438,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29511680,
+              "PrivateBytes": 85221376,
+              "Threads": 29,
+              "Handles": 588,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 16.455782,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29511680,
+              "PrivateBytes": 85221376,
+              "Threads": 29,
+              "Handles": 588,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 18.475248,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29511680,
+              "PrivateBytes": 85221376,
+              "Threads": 29,
+              "Handles": 588,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 20.494143,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29491200,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 21.509643,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29491200,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 23.527831,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29491200,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 25.545546,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29491200,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 27.566381,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29491200,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.592241,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.61012,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.623247,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.636281,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.648528,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.661406,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.67465,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.687783,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.700715,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.713933,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.72667,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.74158,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.754085,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.766415,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.779804,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.792417,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.805008,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.817805,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.830782,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.843875,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.856407,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.869652,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.882812,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.896105,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.909358,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.922545,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.935553,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.949337,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.963051,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.976284,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 29.989584,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 30.003145,
+          "jobCpu100ns": 6562500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute v2.02",
+          "processes": [
+            {
+              "Pid": 10876,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322552702595322,
+              "Cpu100ns": 6562500,
+              "PrivateWorkingSetBytes": 29118464,
+              "PrivateBytes": 85172224,
+              "Threads": 28,
+              "Handles": 586,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        }
+      ]
+    },
+    {
+      "id": "main",
+      "edition": "Lite",
+      "status": "measured",
+      "reason": null,
+      "startup": [
+        {
+          "milliseconds": 458.74,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 364.721,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 385.583,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "language": "zh-CN"
+        }
+      ],
+      "evidence": {
+        "cleanExit": false
+      },
+      "samples": [
+        {
+          "elapsedSeconds": 4E-06,
+          "jobCpu100ns": 5781250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5781250,
+              "PrivateWorkingSetBytes": 27918336,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 2.013233,
+          "jobCpu100ns": 5781250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5781250,
+              "PrivateWorkingSetBytes": 27918336,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 4.035327,
+          "jobCpu100ns": 5781250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5781250,
+              "PrivateWorkingSetBytes": 27918336,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 6.05355,
+          "jobCpu100ns": 5781250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5781250,
+              "PrivateWorkingSetBytes": 27918336,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 8.070551,
+          "jobCpu100ns": 5781250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5781250,
+              "PrivateWorkingSetBytes": 27918336,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18132992,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 10.09083,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27918336,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 12.109624,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27611136,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 14.124798,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27611136,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 16.139588,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27611136,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 18.152457,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27611136,
+              "PrivateBytes": 82345984,
+              "Threads": 27,
+              "Handles": 576,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 20.166382,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27590656,
+              "PrivateBytes": 82292736,
+              "Threads": 26,
+              "Handles": 573,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 22.188064,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27590656,
+              "PrivateBytes": 82292736,
+              "Threads": 26,
+              "Handles": 573,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 24.204094,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27590656,
+              "PrivateBytes": 82292736,
+              "Threads": 26,
+              "Handles": 573,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 26.218388,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 27590656,
+              "PrivateBytes": 82292736,
+              "Threads": 26,
+              "Handles": 573,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 28.235692,
+          "jobCpu100ns": 6093750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 6093750,
+              "PrivateWorkingSetBytes": 27590656,
+              "PrivateBytes": 82292736,
+              "Threads": 26,
+              "Handles": 573,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 30.249777,
+          "jobCpu100ns": 6093750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "SonicRoute Lite v2.02",
+          "processes": [
+            {
+              "Pid": 39028,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553116435523,
+              "Cpu100ns": 6093750,
+              "PrivateWorkingSetBytes": 27590656,
+              "PrivateBytes": 82292736,
+              "Threads": 26,
+              "Handles": 573,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        }
+      ]
+    },
+    {
+      "id": "panel",
+      "edition": "Full",
+      "status": "measured",
+      "reason": null,
+      "startup": [
+        {
+          "milliseconds": 469.483,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "设备面板",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 313.819,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "设备面板",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 339.255,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "设备面板",
+          "language": "zh-CN"
+        }
+      ],
+      "evidence": {
+        "cleanExit": false
+      },
+      "samples": [
+        {
+          "elapsedSeconds": 1.3E-05,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 22339584,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 2.023077,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 22339584,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 4.047959,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 22339584,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 6.062292,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 22339584,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 8.076662,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 22339584,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 10.090245,
+          "jobCpu100ns": 5937500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 5937500,
+              "PrivateWorkingSetBytes": 22097920,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 12.106303,
+          "jobCpu100ns": 6093750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6093750,
+              "PrivateWorkingSetBytes": 22097920,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 14.120138,
+          "jobCpu100ns": 6250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6250000,
+              "PrivateWorkingSetBytes": 22097920,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 16.133589,
+          "jobCpu100ns": 6250000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6250000,
+              "PrivateWorkingSetBytes": 22097920,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 18.148086,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22097920,
+              "PrivateBytes": 72650752,
+              "Threads": 31,
+              "Handles": 629,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18128896,
+              "PrivateBytes": 28057600,
+              "Threads": 6,
+              "Handles": 4045,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 20.162526,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22077440,
+              "PrivateBytes": 72601600,
+              "Threads": 30,
+              "Handles": 626,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18087936,
+              "PrivateBytes": 27992064,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 22.18088,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22077440,
+              "PrivateBytes": 72601600,
+              "Threads": 30,
+              "Handles": 626,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18055168,
+              "PrivateBytes": 27955200,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 24.19703,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22077440,
+              "PrivateBytes": 72601600,
+              "Threads": 30,
+              "Handles": 626,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18055168,
+              "PrivateBytes": 27955200,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 26.221856,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22077440,
+              "PrivateBytes": 72601600,
+              "Threads": 30,
+              "Handles": 626,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18055168,
+              "PrivateBytes": 27955200,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 28.246487,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22077440,
+              "PrivateBytes": 72601600,
+              "Threads": 30,
+              "Handles": 626,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18055168,
+              "PrivateBytes": 27955200,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 30.247898,
+          "jobCpu100ns": 6406250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "设备面板",
+          "processes": [
+            {
+              "Pid": 35644,
+              "Name": "SonicRoute-v2.02-x64",
+              "StartUtcTicks": 639322553534456687,
+              "Cpu100ns": 6406250,
+              "PrivateWorkingSetBytes": 22077440,
+              "PrivateBytes": 72601600,
+              "Threads": 30,
+              "Handles": 626,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48800781250,
+              "PrivateWorkingSetBytes": 18055168,
+              "PrivateBytes": 27955200,
+              "Threads": 4,
+              "Handles": 4043,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        }
+      ]
+    },
+    {
+      "id": "panel",
+      "edition": "Lite",
+      "status": "measured",
+      "reason": null,
+      "startup": [
+        {
+          "milliseconds": 428.097,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "快速面板",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 402.026,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "快速面板",
+          "language": "zh-CN"
+        },
+        {
+          "milliseconds": 361.992,
+          "trayRegistered": true,
+          "hotkeysRegistered": 3,
+          "viewTitle": "快速面板",
+          "language": "zh-CN"
+        }
+      ],
+      "evidence": {
+        "cleanExit": false
+      },
+      "samples": [
+        {
+          "elapsedSeconds": 8E-06,
+          "jobCpu100ns": 6875000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 6875000,
+              "PrivateWorkingSetBytes": 20115456,
+              "PrivateBytes": 69324800,
+              "Threads": 27,
+              "Handles": 584,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48804218750,
+              "PrivateWorkingSetBytes": 22364160,
+              "PrivateBytes": 32485376,
+              "Threads": 10,
+              "Handles": 4091,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 2.024624,
+          "jobCpu100ns": 7031250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 7031250,
+              "PrivateWorkingSetBytes": 20115456,
+              "PrivateBytes": 69324800,
+              "Threads": 27,
+              "Handles": 584,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48804531250,
+              "PrivateWorkingSetBytes": 22335488,
+              "PrivateBytes": 32440320,
+              "Threads": 9,
+              "Handles": 4091,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 4.047126,
+          "jobCpu100ns": 7187500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 7187500,
+              "PrivateWorkingSetBytes": 20115456,
+              "PrivateBytes": 69324800,
+              "Threads": 27,
+              "Handles": 584,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48805312500,
+              "PrivateWorkingSetBytes": 22335488,
+              "PrivateBytes": 32440320,
+              "Threads": 9,
+              "Handles": 4091,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 6.071471,
+          "jobCpu100ns": 7656250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 7656250,
+              "PrivateWorkingSetBytes": 20115456,
+              "PrivateBytes": 69324800,
+              "Threads": 27,
+              "Handles": 584,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48806093750,
+              "PrivateWorkingSetBytes": 22335488,
+              "PrivateBytes": 32440320,
+              "Threads": 9,
+              "Handles": 4091,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 8.086659,
+          "jobCpu100ns": 8437500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 8437500,
+              "PrivateWorkingSetBytes": 20119552,
+              "PrivateBytes": 69324800,
+              "Threads": 27,
+              "Handles": 584,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48806562500,
+              "PrivateWorkingSetBytes": 22335488,
+              "PrivateBytes": 32440320,
+              "Threads": 9,
+              "Handles": 4091,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 10.102699,
+          "jobCpu100ns": 8750000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 8750000,
+              "PrivateWorkingSetBytes": 20119552,
+              "PrivateBytes": 69324800,
+              "Threads": 27,
+              "Handles": 584,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48807031250,
+              "PrivateWorkingSetBytes": 22335488,
+              "PrivateBytes": 32440320,
+              "Threads": 9,
+              "Handles": 4091,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 12.124063,
+          "jobCpu100ns": 10312500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 10312500,
+              "PrivateWorkingSetBytes": 20320256,
+              "PrivateBytes": 69529600,
+              "Threads": 27,
+              "Handles": 593,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48808281250,
+              "PrivateWorkingSetBytes": 29495296,
+              "PrivateBytes": 40333312,
+              "Threads": 17,
+              "Handles": 4223,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 14.141649,
+          "jobCpu100ns": 11718750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 11718750,
+              "PrivateWorkingSetBytes": 20512768,
+              "PrivateBytes": 69734400,
+              "Threads": 27,
+              "Handles": 585,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48810000000,
+              "PrivateWorkingSetBytes": 29458432,
+              "PrivateBytes": 40296448,
+              "Threads": 17,
+              "Handles": 4208,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 16.158811,
+          "jobCpu100ns": 12343750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 12343750,
+              "PrivateWorkingSetBytes": 20512768,
+              "PrivateBytes": 69734400,
+              "Threads": 27,
+              "Handles": 585,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48812656250,
+              "PrivateWorkingSetBytes": 29454336,
+              "PrivateBytes": 40292352,
+              "Threads": 17,
+              "Handles": 4208,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 18.174839,
+          "jobCpu100ns": 12343750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 12343750,
+              "PrivateWorkingSetBytes": 20512768,
+              "PrivateBytes": 69734400,
+              "Threads": 27,
+              "Handles": 585,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48814531250,
+              "PrivateWorkingSetBytes": 29417472,
+              "PrivateBytes": 40239104,
+              "Threads": 16,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 20.192893,
+          "jobCpu100ns": 12812500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 12812500,
+              "PrivateWorkingSetBytes": 20492288,
+              "PrivateBytes": 69685248,
+              "Threads": 26,
+              "Handles": 583,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48817968750,
+              "PrivateWorkingSetBytes": 29409280,
+              "PrivateBytes": 40230912,
+              "Threads": 16,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 22.209912,
+          "jobCpu100ns": 13906250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 13906250,
+              "PrivateWorkingSetBytes": 20492288,
+              "PrivateBytes": 69685248,
+              "Threads": 26,
+              "Handles": 583,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48821093750,
+              "PrivateWorkingSetBytes": 29396992,
+              "PrivateBytes": 40206336,
+              "Threads": 15,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 24.231339,
+          "jobCpu100ns": 14218750,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 14218750,
+              "PrivateWorkingSetBytes": 20492288,
+              "PrivateBytes": 69685248,
+              "Threads": 26,
+              "Handles": 583,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48824843750,
+              "PrivateWorkingSetBytes": 29405184,
+              "PrivateBytes": 40214528,
+              "Threads": 15,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 26.249889,
+          "jobCpu100ns": 14531250,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 14531250,
+              "PrivateWorkingSetBytes": 20500480,
+              "PrivateBytes": 69685248,
+              "Threads": 26,
+              "Handles": 583,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48827968750,
+              "PrivateWorkingSetBytes": 29392896,
+              "PrivateBytes": 40202240,
+              "Threads": 15,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 28.268505,
+          "jobCpu100ns": 15000000,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 15000000,
+              "PrivateWorkingSetBytes": 20500480,
+              "PrivateBytes": 69685248,
+              "Threads": 26,
+              "Handles": 583,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48832500000,
+              "PrivateWorkingSetBytes": 29388800,
+              "PrivateBytes": 40198144,
+              "Threads": 15,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        },
+        {
+          "elapsedSeconds": 30.283924,
+          "jobCpu100ns": 15312500,
+          "jobProcessesCreated": 1,
+          "jobActive": 1,
+          "jobTerminated": 0,
+          "viewTitle": "快速面板",
+          "processes": [
+            {
+              "Pid": 27744,
+              "Name": "SonicRoute-v2.02-Lite-x64",
+              "StartUtcTicks": 639322553951736874,
+              "Cpu100ns": 15312500,
+              "PrivateWorkingSetBytes": 20258816,
+              "PrivateBytes": 69685248,
+              "Threads": 26,
+              "Handles": 583,
+              "Error": null
+            }
+          ],
+          "externalHelpers": [],
+          "sharedAudioEngine": [
+            {
+              "Pid": 5088,
+              "Name": "audiodg",
+              "StartUtcTicks": 639319043448603732,
+              "Cpu100ns": 48836250000,
+              "PrivateWorkingSetBytes": 29409280,
+              "PrivateBytes": 40218624,
+              "Threads": 15,
+              "Handles": 4207,
+              "Error": null
+            }
+          ],
+          "stimulus": null
+        }
+      ]
+    }
+  ]
+}

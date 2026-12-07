@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "Windows 오디오 출력 한 곳으로 전달하는 데 디지털 측정 기준 약 {fullDelay} / {liteDelay}가 걸렸습니다.",
+  "performanceRoute": "로컬 오디오 출력 전환을 Windows가 확인하기까지 약 {fullDelay} / {liteDelay}가 걸렸습니다.",
+  "performanceTitle": "성능 측정",
+  "performanceSummary": "Windows {performanceArch}에서 {performanceRelease} Full / Lite의 트레이 대기 메모리는 약 {fullMemory} / {liteMemory}, 트레이 시작 시간은 약 {fullStartup} / {liteStartup}입니다.",
+  "performanceDetails": "오디오 지연 시간 및 전체 측정 결과",
+  "performanceMemoryBadge": "트레이 대기 메모리 (Full / Lite)",
+  "performanceCpuBadge": "트레이 대기 CPU (Full / Lite)",
     "title": "SonicRoute",
     "tagline": "앱마다 원하는 오디오 장치를 지정하세요.",
     "intro": "SonicRoute는 Windows 알림 영역에서 앱별로 소리를 조절할 수 있는 도구입니다. 음악은 스피커로 들으면서 게임과 음성 채팅은 헤드셋으로 들을 수 있습니다.",

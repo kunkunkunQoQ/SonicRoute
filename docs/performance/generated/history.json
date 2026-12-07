@@ -1,0 +1,17 @@
+[
+  {
+    "release": "v2.02",
+    "utcDay": "2026-12-07",
+    "source": "../results/v2.02/baseline.json",
+    "editions": {
+      "Full": {
+        "pwsMiB": 5.384,
+        "cpuPercent": 0
+      },
+      "Lite": {
+        "pwsMiB": 4.993,
+        "cpuPercent": 0
+      }
+    }
+  }
+]

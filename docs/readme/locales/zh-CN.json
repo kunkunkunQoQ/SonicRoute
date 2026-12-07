@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "单路音频转发到 Windows 输出端点约 {fullDelay} / {liteDelay}。",
+  "performanceRoute": "本机切换音频输出并获得 Windows 确认约 {fullDelay} / {liteDelay}。",
+  "performanceTitle": "实测性能",
+  "performanceSummary": "{performanceRelease}（Windows {performanceArch}）Full / Lite 托盘待机内存约 {fullMemory} / {liteMemory}，启动到托盘约 {fullStartup} / {liteStartup}。",
+  "performanceDetails": "音频延迟与完整实测",
+  "performanceMemoryBadge": "托盘待机内存（Full / Lite）",
+  "performanceCpuBadge": "托盘待机 CPU（Full / Lite）",
     "title": "音跃 SonicRoute",
     "tagline": "让每个应用的声音从你选的设备播放。",
     "intro": "SonicRoute 是一款常驻 Windows 通知区域的音频工具。你可以让音乐从音箱播放、通话走耳机，也可以让同一个应用同时在多个设备上播放。",

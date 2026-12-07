@@ -4,7 +4,7 @@
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | **Русский** | [🤖 AI](README.ai.md)
 
-[![Версия: v2.02](https://img.shields.io/static/v1?label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![Лицензия: GPL-3.0-only](https://img.shields.io/static/v1?label=%D0%9B%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F&message=GPL-3.0-only&color=blue)](LICENSE) [![Платформа: Windows 10 | 11](https://img.shields.io/static/v1?label=%D0%9F%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D0%B0&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![Архитектура: x64 | ARM64](https://img.shields.io/static/v1?label=%D0%90%D1%80%D1%85%D0%B8%D1%82%D0%B5%D0%BA%D1%82%D1%83%D1%80%D0%B0&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Загрузки](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Поддержать на Afdian](https://img.shields.io/static/v1?label=&message=%D0%9F%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B0%D1%82%D1%8C+%D0%BD%D0%B0+Afdian&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
+[![Версия: v2.02](https://img.shields.io/static/v1?label=%D0%92%D0%B5%D1%80%D1%81%D0%B8%D1%8F&message=v2.02&color=34A853&logo=github&logoColor=white)](docs/release-v2.02.md) [![Лицензия: GPL-3.0-only](https://img.shields.io/static/v1?label=%D0%9B%D0%B8%D1%86%D0%B5%D0%BD%D0%B7%D0%B8%D1%8F&message=GPL-3.0-only&color=blue)](LICENSE) [![Платформа: Windows 10 | 11](https://img.shields.io/static/v1?label=%D0%9F%D0%BB%D0%B0%D1%82%D1%84%D0%BE%D1%80%D0%BC%D0%B0&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![Архитектура: x64 | ARM64](https://img.shields.io/static/v1?label=%D0%90%D1%80%D1%85%D0%B8%D1%82%D0%B5%D0%BA%D1%82%D1%83%D1%80%D0%B0&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Загрузки](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%D0%97%D0%B0%D0%B3%D1%80%D1%83%D0%B7%D0%BA%D0%B8)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Поддержать на Afdian](https://img.shields.io/static/v1?label=&message=%D0%9F%D0%BE%D0%B4%D0%B4%D0%B5%D1%80%D0%B6%D0%B0%D1%82%D1%8C+%D0%BD%D0%B0+Afdian&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021) [![Память в режиме ожидания (Full / Lite)](docs/performance/generated/tray-memory.svg)](docs/performance/README.md) [![Загрузка ЦП в режиме ожидания (Full / Lite)](docs/performance/generated/tray-cpu.svg)](docs/performance/README.md)
 
 **Выбирайте, куда выводить звук каждого приложения.**
 
@@ -26,6 +26,10 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (экспериментальная
 <td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="Схема маршрутизации SonicRoute 2.00 с соединениями между приложением, устройствами воспроизведения и устройствами записи"></a></td>
 </tr>
 </table>
+
+## Измерения производительности
+
+В Windows x64 версии v2.02 Full / Lite занимают около 5.4 MiB / 5.0 MiB в режиме ожидания в области уведомлений и запускаются примерно за 75 ms / 100 ms. Цифровая передача на один аудиовыход Windows заняла около 60 ms / 66 ms. [Задержка звука и полные результаты](docs/performance/README.md)
 
 <a name="downloads"></a>
 

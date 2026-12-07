@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "Die digitale Weiterleitung an einen Windows-Audioausgang dauerte etwa {fullDelay} / {liteDelay}.",
+  "performanceRoute": "Windows bestätigte einen lokalen Audioausgangswechsel nach etwa {fullDelay} / {liteDelay}.",
+  "performanceTitle": "Gemessene Leistung",
+  "performanceSummary": "Unter Windows {performanceArch} belegt {performanceRelease} Full / Lite im Infobereich rund {fullMemory} / {liteMemory} und startet in etwa {fullStartup} / {liteStartup}.",
+  "performanceDetails": "Audiolatenz und vollständige Messwerte",
+  "performanceMemoryBadge": "Speicher im Infobereich (Full / Lite)",
+  "performanceCpuBadge": "CPU-Last im Infobereich (Full / Lite)",
     "title": "SonicRoute",
     "tagline": "Legen Sie für jede App fest, wo ihr Ton zu hören ist.",
     "intro": "Hören Sie Musik über die Lautsprecher und nutzen Sie das Headset für Spiele und Anrufe. Über das SonicRoute-Symbol im Infobereich von Windows wählen Sie für jede App ein Wiedergabe- und ein Aufnahmegerät und regeln die Lautstärke.",

@@ -1,0 +1,618 @@
+{
+  "schema": 1,
+  "release": "v2.02",
+  "releaseCommit": "d0913eba91a7acdc42403971a59416479300d9fb",
+  "edition": "Full",
+  "asset": {
+    "name": "SonicRoute-v2.02-x64.exe",
+    "bytes": 24329728,
+    "sha256": "60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493",
+    "url": "https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe"
+  },
+  "startedUtc": "2026-12-07T16:07:00.0993934Z",
+  "runner": "BenchmarkLab 2.0.0",
+  "runnerSha256": "5fa15cc695a4f3bca6f72ea2410162b76e3279a9c2d459510dadbe884de69447",
+  "rawEvidenceSha256": "4757f7ea6872854411d9b13fa318119acf7b11d91ec267c8ff1a67429592f452",
+  "exitCode": 0,
+  "pulsesPerPhase": 20,
+  "protocol": {
+    "Revision": "benchmarklab-2.0-unified-v1",
+    "Profile": "Custom",
+    "Tier": "Standard",
+    "Categories": [
+      "Latency"
+    ],
+    "SampleIntervalMs": 200,
+    "Scenarios": {
+      "audio_forwarding_latency": {
+        "Category": "Latency",
+        "Methodology": "DirectEndToEnd",
+        "DurationSeconds": 12,
+        "WarmupSeconds": 3,
+        "Iterations": 20,
+        "Concurrency": 4,
+        "LoadScale": 4,
+        "RuleCount": null,
+        "AllowDesktopInteraction": false,
+        "TargetDeviceSerial": null,
+        "TargetHost": null,
+        "Arguments": "",
+        "Isolated": true
+      }
+    }
+  },
+  "host": {
+    "OperatingSystem": "Microsoft Windows 10.0.26300",
+    "OsVersion": "10.0.26300.0",
+    "OsArchitecture": "X64",
+    "CpuModel": "13th Gen Intel(R) Core(TM) i7-13620H",
+    "LogicalProcessorCount": 16,
+    "TotalPhysicalMemoryMb": 32560,
+    "DotNetRuntime": ".NET 8.0.30"
+  },
+  "trials": [
+    {
+      "StartedUtc": "2026-12-07T16:07:00.1047877Z",
+      "CompletedUtc": "2026-12-07T16:07:13.5193999Z",
+      "ScenarioId": "audio_forwarding_latency",
+      "ExecutionState": "Completed",
+      "ErrorMessage": null,
+      "Latency": {
+        "PrimaryMetricName": "Single-Output Loopback End-to-End",
+        "Series": [
+          {
+            "Name": "Single-Output Loopback End-to-End",
+            "Stage": "EndToEndLoopback",
+            "Unit": "ms",
+            "Method": "DirectEndToEnd",
+            "ClockDomain": "LocalQpc",
+            "ClockOffsetMs": null,
+            "ClockUncertaintyMs": null,
+            "Notes": "Source emit QPC -> SonicRoute capture/forward -> WASAPI loopback recapture on '扬声器 (MIXLINE)'.",
+            "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
+            "ValidSampleCount": 20,
+            "DroppedSampleCount": 0,
+            "P50": 60.26195,
+            "P90": 60.7942,
+            "P95": 60.904615,
+            "P99": 61.037082999999996,
+            "Mean": 60.16071999999999,
+            "Min": 59.5248,
+            "Max": 61.0702,
+            "StdDev": 0.46891033100830193,
+            "JitterMs": 0.4964263157894736,
+            "PacketLossPercent": 0,
+            "Histogram": [
+              {
+                "LowerMs": 59.525,
+                "UpperMs": 59.782,
+                "Count": 7
+              },
+              {
+                "LowerMs": 59.782,
+                "UpperMs": 60.04,
+                "Count": 2
+              },
+              {
+                "LowerMs": 60.04,
+                "UpperMs": 60.298,
+                "Count": 1
+              },
+              {
+                "LowerMs": 60.298,
+                "UpperMs": 60.555,
+                "Count": 6
+              },
+              {
+                "LowerMs": 60.555,
+                "UpperMs": 60.813,
+                "Count": 2
+              },
+              {
+                "LowerMs": 60.813,
+                "UpperMs": 61.07,
+                "Count": 2
+              }
+            ],
+            "SamplesMs": [
+              59.5248,
+              60.3272,
+              60.3117,
+              59.6963,
+              59.6408,
+              60.3871,
+              60.8959,
+              61.0702,
+              60.2224,
+              60.5639,
+              59.556,
+              59.7426,
+              59.7342,
+              60.3394,
+              59.6288,
+              60.0079,
+              60.7829,
+              59.9478,
+              60.533,
+              60.3015
+            ]
+          },
+          {
+            "Name": "Multi-Output Sink 1 E2E (扬声器 (MIXLINE))",
+            "Stage": "MultiSink1",
+            "Unit": "ms",
+            "Method": "DirectEndToEnd",
+            "ClockDomain": "LocalQpc",
+            "ClockOffsetMs": null,
+            "ClockUncertaintyMs": null,
+            "Notes": "",
+            "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
+            "ValidSampleCount": 20,
+            "DroppedSampleCount": 0,
+            "P50": 60.16885,
+            "P90": 60.83868,
+            "P95": 60.858335000000004,
+            "P99": 61.05038699999999,
+            "Mean": 60.180060000000005,
+            "Min": 59.2877,
+            "Max": 61.0984,
+            "StdDev": 0.4998610516407218,
+            "JitterMs": 0.49174736842105354,
+            "PacketLossPercent": 0,
+            "Histogram": [
+              {
+                "LowerMs": 59.288,
+                "UpperMs": 59.589,
+                "Count": 2
+              },
+              {
+                "LowerMs": 59.589,
+                "UpperMs": 59.891,
+                "Count": 3
+              },
+              {
+                "LowerMs": 59.891,
+                "UpperMs": 60.193,
+                "Count": 5
+              },
+              {
+                "LowerMs": 60.193,
+                "UpperMs": 60.495,
+                "Count": 5
+              },
+              {
+                "LowerMs": 60.495,
+                "UpperMs": 60.797,
+                "Count": 2
+              },
+              {
+                "LowerMs": 60.797,
+                "UpperMs": 61.098,
+                "Count": 3
+              }
+            ],
+            "SamplesMs": [
+              61.0984,
+              60.8379,
+              60.0235,
+              59.2877,
+              60.0402,
+              60.098,
+              60.3772,
+              60.0742,
+              59.6008,
+              59.6847,
+              59.9545,
+              59.4111,
+              60.7908,
+              59.6425,
+              60.2397,
+              60.8457,
+              60.3328,
+              60.2748,
+              60.5763,
+              60.4104
+            ]
+          },
+          {
+            "Name": "Multi-Output Sink 2 E2E (SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device))",
+            "Stage": "MultiSink2",
+            "Unit": "ms",
+            "Method": "DirectEndToEnd",
+            "ClockDomain": "LocalQpc",
+            "ClockOffsetMs": null,
+            "ClockUncertaintyMs": null,
+            "Notes": "",
+            "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
+            "ValidSampleCount": 20,
+            "DroppedSampleCount": 0,
+            "P50": 59.834900000000005,
+            "P90": 60.85795,
+            "P95": 61.01547,
+            "P99": 61.063654,
+            "Mean": 60.010374999999996,
+            "Min": 59.1782,
+            "Max": 61.0757,
+            "StdDev": 0.6110043025733601,
+            "JitterMs": 0.6992473684210522,
+            "PacketLossPercent": 0,
+            "Histogram": [
+              {
+                "LowerMs": 59.178,
+                "UpperMs": 59.494,
+                "Count": 4
+              },
+              {
+                "LowerMs": 59.494,
+                "UpperMs": 59.811,
+                "Count": 5
+              },
+              {
+                "LowerMs": 59.811,
+                "UpperMs": 60.127,
+                "Count": 3
+              },
+              {
+                "LowerMs": 60.127,
+                "UpperMs": 60.443,
+                "Count": 2
+              },
+              {
+                "LowerMs": 60.443,
+                "UpperMs": 60.759,
+                "Count": 3
+              },
+              {
+                "LowerMs": 60.759,
+                "UpperMs": 61.076,
+                "Count": 3
+              }
+            ],
+            "SamplesMs": [
+              61.0123,
+              61.0757,
+              59.4984,
+              59.8354,
+              59.1793,
+              59.8344,
+              59.7275,
+              59.1782,
+              59.7733,
+              59.3346,
+              60.3475,
+              59.9076,
+              60.6728,
+              60.4997,
+              59.4774,
+              60.7074,
+              60.1486,
+              59.569,
+              60.8408,
+              59.5876
+            ]
+          },
+          {
+            "Name": "Multi-Output Inter-Device Sync Skew",
+            "Stage": "SyncSkew",
+            "Unit": "ms",
+            "Method": "DirectEndToEnd",
+            "ClockDomain": "LocalQpc",
+            "ClockOffsetMs": null,
+            "ClockUncertaintyMs": null,
+            "Notes": "Absolute arrival time difference |T_sink2 - T_sink1| between two simultaneously forwarded endpoints.",
+            "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
+            "ValidSampleCount": 20,
+            "DroppedSampleCount": 0,
+            "P50": 0.44475,
+            "P90": 0.8575699999999999,
+            "P95": 0.862655,
+            "P99": 0.889331,
+            "Mean": 0.46660500000000005,
+            "Min": 0.0861,
+            "Max": 0.896,
+            "StdDev": 0.28117213209779707,
+            "JitterMs": 0.3397736842105263,
+            "PacketLossPercent": 0,
+            "Histogram": [
+              {
+                "LowerMs": 0.086,
+                "UpperMs": 0.221,
+                "Count": 5
+              },
+              {
+                "LowerMs": 0.221,
+                "UpperMs": 0.356,
+                "Count": 4
+              },
+              {
+                "LowerMs": 0.356,
+                "UpperMs": 0.491,
+                "Count": 1
+              },
+              {
+                "LowerMs": 0.491,
+                "UpperMs": 0.626,
+                "Count": 3
+              },
+              {
+                "LowerMs": 0.626,
+                "UpperMs": 0.761,
+                "Count": 2
+              },
+              {
+                "LowerMs": 0.761,
+                "UpperMs": 0.896,
+                "Count": 5
+              }
+            ],
+            "SamplesMs": [
+              0.0861,
+              0.2378,
+              0.5251,
+              0.5477,
+              0.8609,
+              0.2636,
+              0.6497,
+              0.896,
+              0.1725,
+              0.3501,
+              0.393,
+              0.4965,
+              0.118,
+              0.8572,
+              0.7623,
+              0.1383,
+              0.1842,
+              0.7058,
+              0.2645,
+              0.8228
+            ]
+          },
+          {
+            "Name": "Forwarding Setup Control RTT",
+            "Stage": "ControlSetup",
+            "Unit": "ms",
+            "Method": "DirectEndToEnd",
+            "ClockDomain": "LocalQpc",
+            "ClockOffsetMs": null,
+            "ClockUncertaintyMs": null,
+            "Notes": "",
+            "ConfidenceNote": "Small sample size (N=2): P95 and P99 tail percentiles have high uncertainty (recommend N>=20 for P95, N>=100 for P99).",
+            "ValidSampleCount": 2,
+            "DroppedSampleCount": 0,
+            "P50": 80.3963,
+            "P90": 81.81958,
+            "P95": 81.99749,
+            "P99": 82.139818,
+            "Mean": 80.3963,
+            "Min": 78.6172,
+            "Max": 82.1754,
+            "StdDev": 2.516027348817973,
+            "JitterMs": 3.5581999999999994,
+            "PacketLossPercent": 0,
+            "Histogram": [
+              {
+                "LowerMs": 78.617,
+                "UpperMs": 79.329,
+                "Count": 1
+              },
+              {
+                "LowerMs": 79.329,
+                "UpperMs": 80.04,
+                "Count": 0
+              },
+              {
+                "LowerMs": 80.04,
+                "UpperMs": 80.752,
+                "Count": 0
+              },
+              {
+                "LowerMs": 80.752,
+                "UpperMs": 81.464,
+                "Count": 0
+              },
+              {
+                "LowerMs": 81.464,
+                "UpperMs": 82.175,
+                "Count": 1
+              }
+            ],
+            "SamplesMs": [
+              78.6172,
+              82.1754
+            ]
+          }
+        ],
+        "Stages": [
+          {
+            "StageName": "Capture Activation -> First PCM Packet",
+            "Method": "InProcessTimestamp",
+            "MedianMs": 18.7979,
+            "P95Ms": null,
+            "P99Ms": null,
+            "MeanMs": 18.7979,
+            "Notes": "SonicRoute MirrorMeasurement.StartToFirstPacketMs (internal QPC)"
+          },
+          {
+            "StageName": "PCM Capture -> Sink Queue Dispatch (P99)",
+            "Method": "InProcessTimestamp",
+            "MedianMs": null,
+            "P95Ms": null,
+            "P99Ms": 0.0073,
+            "MeanMs": null,
+            "Notes": "SonicRoute MirrorMeasurement.P99DispatchMs (internal QPC)"
+          },
+          {
+            "StageName": "Render Commit First Signal (...33-3197ce2de64a})",
+            "Method": "InProcessTimestamp",
+            "MedianMs": 43.4229,
+            "P95Ms": null,
+            "P99Ms": null,
+            "MeanMs": 43.4229,
+            "Notes": "DesktopMirrorPlayer FirstSignalMs; SubmittedFrames=477120, Overflows=0"
+          },
+          {
+            "StageName": "Render Commit First Signal (...75-399b8b8b6d95})",
+            "Method": "InProcessTimestamp",
+            "MedianMs": 5043.9115,
+            "P95Ms": null,
+            "P99Ms": null,
+            "MeanMs": 5043.9115,
+            "Notes": "DesktopMirrorPlayer FirstSignalMs; SubmittedFrames=237103, Overflows=0"
+          },
+          {
+            "StageName": "True Digital Loopback End-to-End (Single Sink)",
+            "Method": "DirectEndToEnd",
+            "MedianMs": 60.26195,
+            "P95Ms": 60.904615,
+            "P99Ms": 61.037082999999996,
+            "MeanMs": 60.16071999999999,
+            "Notes": "Valid=20, Dropped=0"
+          }
+        ],
+        "MultiOutputSyncSkewMs": 0.44475,
+        "BottleneckSummary": "Single-output E2E P50=60.26ms, P95=60.90ms, Jitter=0.50ms; internal P99 dispatch=0.007ms; dual-sink sync skew P50=0.44ms.",
+        "UnmeasuredSegments": [],
+        "Caveats": [
+          "DirectEndToEnd loopback recapture measures digital emission -> WASAPI mixer -> VAD\\Process_Loopback capture -> SonicRoute dispatch -> target WASAPI render -> target loopback recapture in the same QPC clock domain (excludes external DAC/speaker/air/microphone acoustic path)."
+        ],
+        "PrimarySeries": {
+          "Name": "Single-Output Loopback End-to-End",
+          "Stage": "EndToEndLoopback",
+          "Unit": "ms",
+          "Method": "DirectEndToEnd",
+          "ClockDomain": "LocalQpc",
+          "ClockOffsetMs": null,
+          "ClockUncertaintyMs": null,
+          "Notes": "Source emit QPC -> SonicRoute capture/forward -> WASAPI loopback recapture on '扬声器 (MIXLINE)'.",
+          "ConfidenceNote": "Moderate sample size (N=20): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
+          "ValidSampleCount": 20,
+          "DroppedSampleCount": 0,
+          "P50": 60.26195,
+          "P90": 60.7942,
+          "P95": 60.904615,
+          "P99": 61.037082999999996,
+          "Mean": 60.16071999999999,
+          "Min": 59.5248,
+          "Max": 61.0702,
+          "StdDev": 0.46891033100830193,
+          "JitterMs": 0.4964263157894736,
+          "PacketLossPercent": 0,
+          "Histogram": [
+            {
+              "LowerMs": 59.525,
+              "UpperMs": 59.782,
+              "Count": 7
+            },
+            {
+              "LowerMs": 59.782,
+              "UpperMs": 60.04,
+              "Count": 2
+            },
+            {
+              "LowerMs": 60.04,
+              "UpperMs": 60.298,
+              "Count": 1
+            },
+            {
+              "LowerMs": 60.298,
+              "UpperMs": 60.555,
+              "Count": 6
+            },
+            {
+              "LowerMs": 60.555,
+              "UpperMs": 60.813,
+              "Count": 2
+            },
+            {
+              "LowerMs": 60.813,
+              "UpperMs": 61.07,
+              "Count": 2
+            }
+          ],
+          "SamplesMs": [
+            59.5248,
+            60.3272,
+            60.3117,
+            59.6963,
+            59.6408,
+            60.3871,
+            60.8959,
+            61.0702,
+            60.2224,
+            60.5639,
+            59.556,
+            59.7426,
+            59.7342,
+            60.3394,
+            59.6288,
+            60.0079,
+            60.7829,
+            59.9478,
+            60.533,
+            60.3015
+          ]
+        }
+      },
+      "Observations": {
+        "PrimarySink": "扬声器 (MIXLINE)",
+        "SecondarySink": "SteelSeries Sonar - Gaming (SteelSeries Sonar Virtual Audio Device)",
+        "SingleMirrorStatus": {
+          "Pid": 22244,
+          "Active": true,
+          "EventDriven": true,
+          "Packets": 493,
+          "CapturedFrames": 236640,
+          "Discontinuities": 0,
+          "FirstPacketMs": 43.4071,
+          "StartToFirstPacketMs": 18.7979,
+          "P99DispatchMs": 0.0075,
+          "DispatchAllocatedBytes": 0,
+          "Sinks": [
+            {
+              "Endpoint": "{0.0.0.00000000}.{2cbe57f5-28a3-473c-8233-3197ce2de64a}",
+              "SubmittedFrames": 236160,
+              "OverflowFrames": 0,
+              "EmptyAfterStart": 0,
+              "FirstSignalMs": 43.4229,
+              "NonSilentPacketFrames": 236160
+            }
+          ]
+        },
+        "MultiMirrorStatus": {
+          "Pid": 22244,
+          "Active": true,
+          "EventDriven": true,
+          "Packets": 994,
+          "CapturedFrames": 477120,
+          "Discontinuities": 0,
+          "FirstPacketMs": 43.4071,
+          "StartToFirstPacketMs": 18.7979,
+          "P99DispatchMs": 0.0073,
+          "DispatchAllocatedBytes": 0,
+          "Sinks": [
+            {
+              "Endpoint": "{0.0.0.00000000}.{2cbe57f5-28a3-473c-8233-3197ce2de64a}",
+              "SubmittedFrames": 477120,
+              "OverflowFrames": 0,
+              "EmptyAfterStart": 0,
+              "FirstSignalMs": 43.4229,
+              "NonSilentPacketFrames": 477120
+            },
+            {
+              "Endpoint": "{0.0.0.00000000}.{318d45d6-2496-4b0c-b575-399b8b8b6d95}",
+              "SubmittedFrames": 237103,
+              "OverflowFrames": 0,
+              "EmptyAfterStart": 0,
+              "FirstSignalMs": 5043.9115,
+              "NonSilentPacketFrames": 237103
+            }
+          ]
+        },
+        "LoopbackE2eSamples": 20,
+        "MultiSyncSkewSamples": 20
+      },
+      "MissingCapabilities": []
+    }
+  ]
+}

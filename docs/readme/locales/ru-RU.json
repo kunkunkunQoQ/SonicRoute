@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "Цифровая передача на один аудиовыход Windows заняла около {fullDelay} / {liteDelay}.",
+  "performanceRoute": "Windows подтвердила переключение локального аудиовыхода примерно за {fullDelay} / {liteDelay}.",
+  "performanceTitle": "Измерения производительности",
+  "performanceSummary": "В Windows {performanceArch} версии {performanceRelease} Full / Lite занимают около {fullMemory} / {liteMemory} в режиме ожидания в области уведомлений и запускаются примерно за {fullStartup} / {liteStartup}.",
+  "performanceDetails": "Задержка звука и полные результаты",
+  "performanceMemoryBadge": "Память в режиме ожидания (Full / Lite)",
+  "performanceCpuBadge": "Загрузка ЦП в режиме ожидания (Full / Lite)",
     "title": "SonicRoute",
     "tagline": "Выбирайте, куда выводить звук каждого приложения.",
     "intro": "SonicRoute управляет звуком приложений из области уведомлений Windows. Например, можно слушать музыку через колонки, а игра и голосовой чат будут звучать в гарнитуре.",

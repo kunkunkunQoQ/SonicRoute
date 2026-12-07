@@ -5,6 +5,7 @@ const path = require('node:path');
 const root = path.resolve(__dirname, '../..');
 const shared = JSON.parse(fs.readFileSync(path.join(__dirname, 'shared.json'), 'utf8'));
 const reference = JSON.parse(fs.readFileSync(path.join(__dirname, 'locales/en-US.json'), 'utf8'));
+const performance = JSON.parse(fs.readFileSync(path.join(root, 'docs/performance/generated/latest.json'), 'utf8'));
 const args = process.argv.slice(2);
 if (args.length > 1 || (args.length && args[0] !== '--check')) throw new Error('Usage: node docs/readme/generate.cjs [--check]');
 const check = args[0] === '--check';
@@ -82,7 +83,12 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     noticeBoard: link('GitHub Issues (#14)', shared.repository + '/issues/14'),
     licenseLink: link('LICENSE', 'LICENSE'),
     noticesLink: link(text.thirdPartyNotices, 'packaging/AndroidLab/THIRD-PARTY-NOTICES.md'),
-    runtime: link('.NET 10 Desktop Runtime', shared.runtime) };
+    runtime: link('.NET 10 Desktop Runtime', shared.runtime),
+    performanceRelease: performance.release, performanceArch: performance.architecture,
+    fullMemory: performance.memory[0], liteMemory: performance.memory[1],
+    fullStartup: performance.startup[0], liteStartup: performance.startup[1],
+    fullDelay: (performance.loopback || performance.routePolicy)?.[0],
+    liteDelay: (performance.loopback || performance.routePolicy)?.[1] };
   const fill = value => value.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (_, key) => {
     if (!(key in variables)) throw new Error('Unknown shared placeholder: ' + key);
     return variables[key];
@@ -95,6 +101,8 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
   ];
   const navigation = shared.languages.map(item => item.locale === language.locale ? `**${item.name}**` : link(item.name, item.file)).join(' | ') + ' | ' + link('🤖 AI', 'README.ai.md');
   const badge = (alt, imageUrl, target) => link(`![${alt}](${imageUrl})`, target);
+  const performanceDoc = 'docs/performance/README.md';
+  const latency = performance.loopback ? text.performanceLoopback : performance.routePolicy ? text.performanceRoute : '';
   const staticBadge = (label, message, color, target, logo = '') => {
     const query = new URLSearchParams({ label, message, color });
     if (logo) {
@@ -116,7 +124,9 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
       staticBadge(text.platformLabel, 'Windows 10 | 11', 'blue', shared.repository),
       staticBadge(text.architectureLabel, 'x64 | ARM64', 'orange', releaseUrl),
       badge(text.downloadCountLabel, `https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=${encodeURIComponent(text.downloadCountLabel)}`, releaseUrl),
-      staticBadge('', text.support, '946CE6', shared.author.afdian, 'afdian')
+      staticBadge('', text.support, '946CE6', shared.author.afdian, 'afdian'),
+      badge(text.performanceMemoryBadge, 'docs/performance/generated/tray-memory.svg', performanceDoc),
+      badge(text.performanceCpuBadge, 'docs/performance/generated/tray-cpu.svg', performanceDoc)
     ].join(' '), '',
     '**' + text.tagline + '**', '', text.intro, '',
     '📥 ' + [link(text.download, releaseUrl), link(text.editionChoice, '#downloads'), link(text.quickStartTitle, '#quick-start'), link(text.guideTitle, wiki(pages.guide)), link(text.sponsorTitle, shared.author.afdian)].join(' · '), '',
@@ -132,6 +142,9 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     `<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="${attr(text.canvasAlt)}"></a></td>`,
     '</tr>',
     '</table>', '',
+    '## ' + text.performanceTitle, '',
+    [fill(text.performanceSummary), latency && fill(latency)].filter(Boolean).join(cjk ? '' : ' ') +
+      ' ' + link(text.performanceDetails, performanceDoc), '',
     '<a name="downloads"></a>', '',
     '## 🚀 ' + text.downloadTitle, '',
     '**' + version + '** · ' + link(text.releaseNotes, versionNotes) + ' · ' + link(text.download, releaseUrl), '',

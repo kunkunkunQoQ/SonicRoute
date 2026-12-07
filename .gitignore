@@ -52,6 +52,7 @@ _attach_tmp.bin
 !/docs/theme-settings.md
 !/docs/release-*.md
 !/docs/readme/
+!/docs/performance/
 !/docs/images/
 /docs/images/*
 !/docs/images/*.png

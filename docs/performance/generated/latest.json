@@ -1,0 +1,25 @@
+{
+  "release": "v2.02",
+  "date": "2026-12-07",
+  "architecture": "x64",
+  "memory": [
+    "5.4 MiB",
+    "5.0 MiB"
+  ],
+  "cpu": [
+    "0.000%",
+    "0.000%"
+  ],
+  "startup": [
+    "75 ms",
+    "100 ms"
+  ],
+  "loopback": [
+    "60 ms",
+    "66 ms"
+  ],
+  "routePolicy": [
+    "34 ms",
+    "29 ms"
+  ]
+}

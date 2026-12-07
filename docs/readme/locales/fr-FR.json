@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "Le transfert numérique vers une sortie audio Windows a pris environ {fullDelay} / {liteDelay}.",
+  "performanceRoute": "Windows a confirmé un changement de sortie audio locale en environ {fullDelay} / {liteDelay}.",
+  "performanceTitle": "Performances mesurées",
+  "performanceSummary": "Sous Windows {performanceArch}, {performanceRelease} Full / Lite occupent environ {fullMemory} / {liteMemory} au repos dans la zone de notification et démarrent en {fullStartup} / {liteStartup} environ.",
+  "performanceDetails": "Latence audio et mesures complètes",
+  "performanceMemoryBadge": "Mémoire au repos dans la zone de notification (Full / Lite)",
+  "performanceCpuBadge": "CPU au repos dans la zone de notification (Full / Lite)",
     "title": "SonicRoute",
     "tagline": "Envoyez le son de chaque application vers l’appareil de votre choix.",
     "intro": "Écoutez la musique sur vos enceintes et gardez le casque pour les jeux et les appels. Depuis la zone de notification de Windows, SonicRoute permet de choisir la sortie et le micro de chaque application et d’en régler le volume.",

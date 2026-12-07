@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "單路音訊轉發到 Windows 輸出端點約需 {fullDelay} / {liteDelay}。",
+  "performanceRoute": "本機切換音訊輸出並取得 Windows 確認約需 {fullDelay} / {liteDelay}。",
+  "performanceTitle": "實測效能",
+  "performanceSummary": "{performanceRelease}（Windows {performanceArch}）Full / Lite 在系統匣待命時約用 {fullMemory} / {liteMemory} 記憶體，啟動到系統匣約需 {fullStartup} / {liteStartup}。",
+  "performanceDetails": "音訊延遲與完整實測",
+  "performanceMemoryBadge": "系統匣待命記憶體（Full / Lite）",
+  "performanceCpuBadge": "系統匣待命 CPU（Full / Lite）",
     "title": "音躍 SonicRoute",
     "tagline": "讓音樂從喇叭播放，讓遊戲聲留在耳機裡。",
     "intro": "SonicRoute 是常駐 Windows 通知區域的音訊工具。您可以分別指定各個應用程式的播放與錄音裝置，也能讓同一個程式的聲音同時從多個裝置播放。",

@@ -1,4 +1,11 @@
 {
+  "performanceLoopback": "El reenvío digital a una salida de audio de Windows tardó unos {fullDelay} / {liteDelay}.",
+  "performanceRoute": "Windows confirmó un cambio de salida de audio local en unos {fullDelay} / {liteDelay}.",
+  "performanceTitle": "Rendimiento medido",
+  "performanceSummary": "En Windows {performanceArch}, {performanceRelease} Full / Lite usan unos {fullMemory} / {liteMemory} en reposo en la bandeja del sistema y arrancan en unos {fullStartup} / {liteStartup}.",
+  "performanceDetails": "Latencia de audio y mediciones completas",
+  "performanceMemoryBadge": "Memoria en reposo en la bandeja (Full / Lite)",
+  "performanceCpuBadge": "CPU en reposo en la bandeja (Full / Lite)",
     "title": "SonicRoute",
     "tagline": "Envía el audio de cada aplicación al dispositivo que elijas.",
     "intro": "SonicRoute te permite controlar el audio de cada aplicación desde el área de notificación de Windows. Puedes escuchar música por los altavoces mientras el juego y el chat de voz suenan por los auriculares.",
