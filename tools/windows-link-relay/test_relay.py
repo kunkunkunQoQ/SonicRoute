@@ -9,7 +9,7 @@ import subprocess
 import tempfile
 import unittest
 
-from relay import ACK, DIAL, LISTEN, Relay, make_listener, server_context
+from relay import ACK, DIAL, LISTEN, LEASE_EXPIRED, Relay, make_listener, server_context
 
 
 @unittest.skipUnless(shutil.which("openssl"), "openssl CLI required to generate ephemeral test certificate")
@@ -69,6 +69,22 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
             w1.close()
             self.assertEqual(await asyncio.wait_for(r2.read(1), 3), b"")
 
+    async def test_control_heartbeat_keeps_independent_file_lane_alive(self):
+        control = [await self.join(DIAL, self.a, self.b), await self.join(LISTEN, self.b, self.a)]
+        files = [await self.join(DIAL, self.a, self.b), await self.join(LISTEN, self.b, self.a)]
+        for pair in (control, files):
+            self.assertEqual([ACK, ACK], await asyncio.gather(*(r.readexactly(1) for r, _ in pair)))
+        # Opaque heartbeat bytes stand in for the encrypted control frame. Transfer
+        # continues for longer than the configured per-lane idle deadline.
+        for _ in range(6):
+            for pair, data in ((control, b"heartbeat"), (files, b"file" * 1024)):
+                pair[0][1].write(data)
+                self.assertEqual(await asyncio.wait_for(pair[1][0].readexactly(len(data)), 0.8), data)
+            await asyncio.sleep(0.25)
+        # Both still open after >1s, then close independently after true inactivity.
+        for pair in (control, files):
+            self.assertEqual(await asyncio.wait_for(pair[1][0].read(1), 2), b"")
+
     async def test_refusals(self):
         for role, own, target, key in [
                 (DIAL, self.a, self.b, os.urandom(32)), (0, self.a, self.b, self.key),
@@ -81,8 +97,10 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         rejected, _ = await self.join(DIAL, self.a, self.b)
         self.assertEqual(await asyncio.wait_for(rejected.read(1), 0.5), b"")
         wrong, _ = await self.join(LISTEN, self.b, os.urandom(32))
-        for reader in [waiting[0][0], waiting[1][0], wrong]:
+        for reader in [waiting[0][0], waiting[1][0]]:
             self.assertEqual(await asyncio.wait_for(reader.read(1), 3), b"")
+        self.assertEqual(await asyncio.wait_for(wrong.readexactly(1), 3), LEASE_EXPIRED)
+        self.assertEqual(await asyncio.wait_for(wrong.read(1), 3), b"")
         self.assertFalse(self.relay.pending)
 
 

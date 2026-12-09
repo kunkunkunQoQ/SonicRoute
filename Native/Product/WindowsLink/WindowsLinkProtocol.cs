@@ -16,7 +16,7 @@ internal enum WindowsLinkMessage : byte
     Hello = 1, Reveal, Approve, Ready, Disconnect, Revoke, Watch, Catalog, GetIcon, Icon,
     Start, Result, Stop, Pcm,
     FileRequest, FileInfo, FilePage, FilePlan, FileItem, FileChunk, FileDigest, FileSaved, FileAck, FileDone, FileError,
-    FileCancel, FileSettings
+    FileCancel, FileSettings, Heartbeat
 }
 
 internal enum WindowsLinkResult : byte { Ok, Unavailable, ExclusiveUnavailable, Busy, Failed }
@@ -100,7 +100,7 @@ internal static class WindowsLinkProtocol
             WindowsLinkMessage.Reveal => 32,
             WindowsLinkMessage.Approve or WindowsLinkMessage.Watch or WindowsLinkMessage.Result => 1,
             WindowsLinkMessage.Ready or WindowsLinkMessage.Disconnect or WindowsLinkMessage.Revoke or
-                WindowsLinkMessage.Stop or WindowsLinkMessage.GetIcon => 0,
+                WindowsLinkMessage.Stop or WindowsLinkMessage.GetIcon or WindowsLinkMessage.Heartbeat => 0,
             WindowsLinkMessage.Catalog => MaxCatalog,
             WindowsLinkMessage.Icon => MaxIcon,
             WindowsLinkMessage.Start => 17,
@@ -115,8 +115,8 @@ internal static class WindowsLinkProtocol
         };
         if (header[0] == 0 || length < 0 || length > limit)
             throw new InvalidDataException("Invalid Windows Link frame.");
-        if (kind > WindowsLinkMessage.FileSettings) return (kind, id, length);
-        bool global = kind is >= WindowsLinkMessage.Hello and <= WindowsLinkMessage.Revoke;
+        if (kind > WindowsLinkMessage.Heartbeat) return (kind, id, length);
+        bool global = kind is >= WindowsLinkMessage.Hello and <= WindowsLinkMessage.Revoke or WindowsLinkMessage.Heartbeat;
         bool variable = kind is WindowsLinkMessage.Hello or WindowsLinkMessage.Catalog or WindowsLinkMessage.Icon or WindowsLinkMessage.Pcm;
         variable |= kind is WindowsLinkMessage.FileRequest or WindowsLinkMessage.FileInfo or WindowsLinkMessage.FilePage or
             WindowsLinkMessage.FilePlan or WindowsLinkMessage.FileItem or WindowsLinkMessage.FileChunk or WindowsLinkMessage.FileSaved;

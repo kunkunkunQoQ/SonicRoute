@@ -52,6 +52,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
     internal string Id { get; private set; } = "";
     internal string Name { get; private set; } = "";
     internal bool Outgoing { get; }
+    internal bool Relayed => _relayed;
     internal CancellationToken Token { get; }
     internal WindowsLinkApp[] Apps => Volatile.Read(ref _apps);
     internal event Action? CatalogChanged;
@@ -166,12 +167,35 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
             CryptographicOperations.ZeroMemory(nonce);
             _network.ClearPairing(this);
         }
-        while (!Token.IsCancellationRequested)
+        // File lanes have independent relay connections but share this control session's
+        // lifetime. Keep the encrypted control lane active even during file-only transfers.
+        Task heartbeat = _relayed ? RelayHeartbeatAsync() : Task.CompletedTask;
+        try
         {
-            var (type, id, payload) = await _reader.ReadAsync(_tls, Token).ConfigureAwait(false);
-            if (_owner.FindTrust(Id) is not { Paused: false }) return;
-            Dispatch(type, id, payload);
+            while (!Token.IsCancellationRequested)
+            {
+                var (type, id, payload) = await _reader.ReadAsync(_tls, Token).ConfigureAwait(false);
+                if (_owner.FindTrust(Id) is not { Paused: false }) return;
+                Dispatch(type, id, payload);
+            }
         }
+        finally
+        {
+            Abort();
+            await heartbeat.ConfigureAwait(false);
+        }
+    }
+
+    private async Task RelayHeartbeatAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+            while (await timer.WaitForNextTickAsync(Token).ConfigureAwait(false))
+                await SendAsync(WindowsLinkMessage.Heartbeat, Guid.Empty, default, Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
+        catch { Abort(); } // a failed control write cannot leave file operations attached to a dead session
     }
 
     private async Task ConfirmAsync(string code, CancellationToken token)
@@ -306,6 +330,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
                     source.Write(payload.Span);
                 break;
             case WindowsLinkMessage.FileSettings:
+            case WindowsLinkMessage.Heartbeat:
                 break;
             default:
                 if (type > WindowsLinkMessage.FileSettings) break;

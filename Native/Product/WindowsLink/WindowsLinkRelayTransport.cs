@@ -22,6 +22,8 @@ internal sealed class WindowsLinkRelayConnection(TcpClient client, SslStream str
     }
 }
 
+internal sealed class WindowsLinkRelayLeaseExpiredException() : IOException("Relay rendezvous lease expired.");
+
 internal static class WindowsLinkRelayTransport
 {
     internal static bool IsValidEndpoint(string? endpoint) => TryEndpoint(endpoint, out _, out _);
@@ -95,6 +97,7 @@ internal static class WindowsLinkRelayTransport
             deadline.CancelAfter(TimeSpan.FromSeconds(25));
             var match = new byte[1];
             await stream.ReadExactlyAsync(match, deadline.Token).ConfigureAwait(false);
+            if (match[0] == 2 && !outgoing) throw new WindowsLinkRelayLeaseExpiredException();
             if (match[0] != 1) throw new IOException("Relay did not match the requested peer.");
             return new(client, stream);
         }

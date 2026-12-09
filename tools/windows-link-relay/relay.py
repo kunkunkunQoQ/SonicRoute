@@ -14,6 +14,7 @@ import ssl
 HEADER = 101
 DIAL, LISTEN = 1, 2
 ACK = b"\x01"
+LEASE_EXPIRED = b"\x02"
 
 
 @dataclass(eq=False)
@@ -95,7 +96,20 @@ class Relay:
             return
         queue.append(slot)
         try:
-            await asyncio.wait_for(slot.matched.wait(), self.wait_seconds)
+            try:
+                await asyncio.wait_for(slot.matched.wait(), self.wait_seconds)
+            except TimeoutError:
+                # A simultaneous match wins over timer expiry; only remove an unmatched
+                # slot before sending a renewal marker (never inject it into a matched TLS pipe).
+                if not slot.matched.is_set():
+                    if slot in queue:
+                        queue.remove(slot)
+                        if not queue and self.pending.get(key) is queue:
+                            del self.pending[key]
+                    if role == LISTEN:
+                        writer.write(LEASE_EXPIRED)
+                        await writer.drain()
+                    return
             await slot.finished.wait()
         finally:
             if slot in queue:

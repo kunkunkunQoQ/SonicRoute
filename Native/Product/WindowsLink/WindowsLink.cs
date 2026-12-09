@@ -302,7 +302,7 @@ internal sealed class WindowsLink : IAsyncDisposable
         private readonly SemaphoreSlim _search = new(1, 1);
         private readonly Dictionary<string, (WindowsLinkCandidate Device, long Seen)> _nearby = new(StringComparer.Ordinal);
         private readonly Dictionary<string, WindowsLinkPeer> _peers = new(StringComparer.Ordinal);
-        private readonly Dictionary<string, Task> _dials = new(StringComparer.Ordinal);
+        private readonly Dictionary<string, DialAttempt> _dials = new(StringComparer.Ordinal);
         private readonly HashSet<string> _remotePaused = new(StringComparer.Ordinal);
         private readonly HashSet<Task> _connections = [];
         private readonly HashSet<Task> _relayConnections = [];
@@ -314,6 +314,18 @@ internal sealed class WindowsLink : IAsyncDisposable
         private Task _accept = Task.CompletedTask, _advertise = Task.CompletedTask, _recover = Task.CompletedTask, _relay = Task.CompletedTask;
         private readonly string? _relayEndpoint, _relayToken;
         private bool RelayEnabled => _relayEndpoint != null && _relayToken != null;
+
+        // Access the candidate set and wakeup only under _gate. The dial worker owns all cancellation.
+        private sealed class DialAttempt
+        {
+            private const int MaxLanAttempts = 2;
+            internal readonly TaskCompletionSource Connected = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            internal readonly HashSet<IPEndPoint> TriedLan = [];
+            internal TaskCompletionSource? RouteChanged;
+
+            internal bool CanTryLan(WindowsLinkCandidate? candidate) => candidate != null &&
+                TriedLan.Count < MaxLanAttempts && !TriedLan.Contains(candidate.Endpoint);
+        }
 
         internal Network(WindowsLink owner)
         {
@@ -407,10 +419,13 @@ internal sealed class WindowsLink : IAsyncDisposable
             WindowsLinkPeer? replaced;
             lock (_gate)
             {
-                if (_closing) return false;
+                if (_closing || ShouldYieldRelayToLan(peer)) return false;
                 _peers.TryGetValue(peer.Id, out replaced);
                 bool preferred = peer.Outgoing == (string.CompareOrdinal(Id, peer.Id) < 0);
-                if (replaced != null && (replaced.Ready || replaced.Outgoing == peer.Outgoing || !preferred)) return false;
+                // Only replace a provisional connection. Direct LAN wins across transports;
+                // the existing fingerprint/direction tie-breaker applies within one transport.
+                if (replaced != null && (replaced.Ready || (replaced.Relayed != peer.Relayed
+                    ? peer.Relayed : replaced.Outgoing == peer.Outgoing || !preferred))) return false;
                 _peers[peer.Id] = peer;
                 _remotePaused.Remove(peer.Id);
             }
@@ -425,6 +440,7 @@ internal sealed class WindowsLink : IAsyncDisposable
                 if (_closing || _peers.GetValueOrDefault(peer.Id) != peer || _owner.FindTrust(peer.Id) is not { Paused: false })
                     throw new IOException("Windows Link connection was superseded.");
                 peer.Ready = true;
+                _dials.GetValueOrDefault(peer.Id)?.RouteChanged?.TrySetResult();
             }
             _owner.NotifyDevices();
         }
@@ -476,17 +492,17 @@ internal sealed class WindowsLink : IAsyncDisposable
             {
                 if (_closing) return Task.FromException(new IOException("Windows Link is off."));
                 if (_peers.GetValueOrDefault(id) is { Ready: true }) return Task.CompletedTask;
-                if (_dials.TryGetValue(id, out var pending)) return pending;
+                if (_dials.TryGetValue(id, out var pending)) return pending.Connected.Task;
                 var candidate = FindCandidate(id);
                 if (candidate == null && (pair || !CanRelay(id))) return Task.FromException(new IOException("The computer is unavailable."));
-                var completion = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-                _dials.Add(id, completion.Task);
-                if (!Track(() => DialCoreAsync(id, candidate, pair, completion)))
+                var attempt = new DialAttempt();
+                _dials.Add(id, attempt);
+                if (!Track(() => DialCoreAsync(id, candidate, pair, attempt)))
                 {
                     _dials.Remove(id);
-                    completion.TrySetException(new IOException("Too many Windows Link connections."));
+                    attempt.Connected.TrySetException(new IOException("Too many Windows Link connections."));
                 }
-                return completion.Task;
+                return attempt.Connected.Task;
             }
         }
 
@@ -499,40 +515,143 @@ internal sealed class WindowsLink : IAsyncDisposable
             return WindowsLinkRelayTransport.ConnectAsync(_relayEndpoint!, _relayToken!, Id, peerId, outgoing, token);
         }
 
-        private async Task DialCoreAsync(string id, WindowsLinkCandidate? target, bool pair, TaskCompletionSource connected)
+        // Call with _gate held. Recheck before claiming the peer, not after sending Ready to the remote.
+        private bool ShouldYieldRelayToLan(WindowsLinkPeer peer) =>
+            peer.Relayed && peer.Outgoing && _dials.TryGetValue(peer.Id, out var dial) && dial.CanTryLan(FindCandidate(peer.Id));
+
+        private async Task DialCoreAsync(string id, WindowsLinkCandidate? initial, bool pair, DialAttempt attempt)
         {
             try
             {
-                if (target != null)
+                while (true)
                 {
-                    using var client = new TcpClient(AddressFamily.InterNetwork);
-                    bool direct = false;
-                    using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token))
+                    Token.ThrowIfCancellationRequested();
+                    WindowsLinkCandidate? target;
+                    TaskCompletionSource? routeChanged = null;
+                    lock (_gate)
                     {
-                        deadline.CancelAfter(TimeSpan.FromSeconds(4));
-                        try
+                        if (_closing || (!pair && _owner.FindTrust(id) is not { Paused: false }))
+                            throw new IOException("Windows Link trust changed or the network is off.");
+                        if (_peers.GetValueOrDefault(id) is { Ready: true })
                         {
-                            if (!IsLocal(target.Endpoint.Address)) throw new IOException("The computer left the local network.");
-                            await client.ConnectAsync(target.Endpoint.Address, target.Endpoint.Port, deadline.Token).ConfigureAwait(false);
-                            direct = true;
+                            attempt.Connected.TrySetResult();
+                            return;
                         }
-                        catch (Exception error) when (!pair && CanRelay(id) && error is (IOException or SocketException or OperationCanceledException))
-                        { /* An unreachable local candidate can fall back; TLS/auth failures must not. */ }
+
+                        target = FindCandidate(id) ?? initial;
+                        initial = null;
+                        if (target != null && attempt.CanTryLan(target)) attempt.TriedLan.Add(target.Endpoint);
+                        else
+                        {
+                            target = null;
+                            if (pair) throw new IOException("Initial Windows Link pairing requires the local network.");
+                            if (!CanRelay(id)) throw new IOException("Windows Link relay is not available.");
+                            attempt.RouteChanged = routeChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                        }
                     }
-                    if (direct)
+
+                    if (target != null)
                     {
-                        await RunPeerAsync(client, id, pair, connected).ConfigureAwait(false);
-                        return;
+                        if (await TryDialLanAsync(id, target, pair, attempt.Connected).ConfigureAwait(false)) return;
+                        continue;
                     }
+
+                    using var relay = await WaitForRelayAsync(id, attempt, routeChanged!).ConfigureAwait(false);
+                    if (relay == null) continue; // a new LAN candidate or another ready session
+                    if (!CanRelay(id)) throw new IOException("Windows Link trust changed.");
+
+                    // Keep provisional relay failures separate from the caller's completion so a
+                    // LAN candidate arriving after the outer match can still take over.
+                    var relayReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    var session = RunPeerAsync(relay.Client, id, false, relayReady, relay.Stream, relayOutgoing: true);
+                    try
+                    {
+                        await Task.WhenAny(relayReady.Task, session).ConfigureAwait(false);
+                        if (!relayReady.Task.IsCompleted) throw new IOException("Windows Link relay did not establish a control session.");
+                        await relayReady.Task.ConfigureAwait(false);
+                        attempt.Connected.TrySetResult();
+                    }
+                    catch (Exception error) when (IsTransportFailure(error) && ShouldRetryLan(id, attempt))
+                    { continue; }
+                    finally { await session.ConfigureAwait(false); }
+                    return;
                 }
-                if (pair) throw new IOException("Initial Windows Link pairing requires the local network.");
-                using var relay = await OpenRelayAsync(id, outgoing: true, Token).ConfigureAwait(false);
-                if (!CanRelay(id)) throw new IOException("Windows Link trust changed.");
-                await RunPeerAsync(relay.Client, id, false, connected, relay.Stream, relayOutgoing: true).ConfigureAwait(false);
             }
-            catch (Exception error) { connected.TrySetException(error); }
+            catch (Exception error) { attempt.Connected.TrySetException(error); }
             finally { lock (_gate) _dials.Remove(id); }
         }
+
+        private bool ShouldRetryLan(string id, DialAttempt attempt)
+        {
+            lock (_gate)
+                return !_closing && (_peers.GetValueOrDefault(id) is { Ready: true } || attempt.CanTryLan(FindCandidate(id)));
+        }
+
+        private async Task<bool> TryDialLanAsync(string id, WindowsLinkCandidate target, bool pair, TaskCompletionSource connected)
+        {
+            using var client = new TcpClient(AddressFamily.InterNetwork);
+            using (var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token))
+            {
+                deadline.CancelAfter(TimeSpan.FromSeconds(4));
+                try
+                {
+                    if (!IsLocal(target.Endpoint.Address)) throw new IOException("The computer left the local network.");
+                    await client.ConnectAsync(target.Endpoint.Address, target.Endpoint.Port, deadline.Token).ConfigureAwait(false);
+                }
+                catch (Exception error) when (!pair && CanRelay(id) && error is (IOException or SocketException or OperationCanceledException))
+                { return false; }
+            }
+            // Never fall back on a direct TLS/authentication failure.
+            await RunPeerAsync(client, id, pair, connected).ConfigureAwait(false);
+            return true;
+        }
+
+        private async Task<WindowsLinkRelayConnection?> WaitForRelayAsync(string id, DialAttempt attempt, TaskCompletionSource routeChanged)
+        {
+            using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            var opening = OpenRelayAsync(id, outgoing: true, stop.Token);
+            bool takeRelay = false;
+            try
+            {
+                while (true)
+                {
+                    await Task.WhenAny(opening, routeChanged.Task).ConfigureAwait(false);
+                    lock (_gate)
+                    {
+                        if (_peers.GetValueOrDefault(id) is { Ready: true } || attempt.CanTryLan(FindCandidate(id)))
+                            return null;
+                        if (opening.IsCompleted)
+                        {
+                            takeRelay = true;
+                            break;
+                        }
+                        // The candidate may have disappeared before we could select it.
+                        attempt.RouteChanged = routeChanged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    }
+                }
+                return await opening.ConfigureAwait(false);
+            }
+            catch (Exception error) when (IsTransportFailure(error) && ShouldRetryLan(id, attempt))
+            { return null; }
+            finally
+            {
+                lock (_gate) attempt.RouteChanged = null;
+                if (!takeRelay)
+                {
+                    // Drain the loser before starting another dial; a match racing the wakeup
+                    // still has an owner and must be closed even if cancellation loses.
+                    try { await stop.CancelAsync().ConfigureAwait(false); }
+                    finally
+                    {
+                        try { (await opening.ConfigureAwait(false)).Dispose(); }
+                        catch (Exception error) when (IsTransportFailure(error)) { }
+                    }
+                }
+            }
+        }
+
+        private static bool IsTransportFailure(Exception error) => error is IOException or SocketException or
+            OperationCanceledException or System.Security.Authentication.AuthenticationException or ObjectDisposedException;
 
         // Every trusted and locally enabled peer gets one passive outbound rendezvous.
         // Renew it after each match, including while control is active: file lanes are independent.
@@ -590,6 +709,15 @@ internal sealed class WindowsLink : IAsyncDisposable
                         delay = 1;
                         continue;
                     }
+                }
+                catch (WindowsLinkRelayLeaseExpiredException)
+                {
+                    // A valid lease elapsed normally. Renew promptly, but bound the rate
+                    // even if a misconfigured relay returns expiry immediately.
+                    delay = 1;
+                    try { await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false); }
+                    catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
+                    continue;
                 }
                 catch (Exception error) when (error is IOException or SocketException or OperationCanceledException
                     or System.Security.Authentication.AuthenticationException or ObjectDisposedException) { }
@@ -734,6 +862,8 @@ internal sealed class WindowsLink : IAsyncDisposable
                 }
                 changed = !_nearby.TryGetValue(ad.Id, out var before) || before.Device != candidate || !Fresh(before.Seen);
                 _nearby[ad.Id] = (candidate, Environment.TickCount64);
+                if (_dials.TryGetValue(ad.Id, out var dial) && dial.RouteChanged is { } change && dial.CanTryLan(candidate))
+                    change.TrySetResult();
             }
             if (changed) _owner.NotifyDevices();
             MaybeDial(ad.Id);

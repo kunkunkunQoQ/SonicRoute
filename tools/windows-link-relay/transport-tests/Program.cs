@@ -125,6 +125,29 @@ try
     }
 
     await Task.WhenAll(ConfirmCanceledConnectionCloses(), CancelWhileWaitingForMatch());
+
+    async Task LeaseExpiry()
+    {
+        try
+        {
+            using var client = await WindowsLinkRelayTransport.ConnectAsync(
+                $"localhost:{port}", token, local, remote, false, deadline.Token);
+            throw new InvalidOperationException("Lease expiry treated as match.");
+        }
+        catch (WindowsLinkRelayLeaseExpiredException)
+        {
+            Console.WriteLine("PASS explicit passive lease expiry distinguished from failure");
+        }
+    }
+    async Task ExpireLease()
+    {
+        using var client = await listener.AcceptTcpClientAsync(deadline.Token);
+        using var stream = new SslStream(client.GetStream());
+        await stream.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, deadline.Token);
+        await stream.ReadExactlyAsync(new byte[101], deadline.Token);
+        await stream.WriteAsync(new byte[] { 2 }, deadline.Token);
+    }
+    await Task.WhenAll(ExpireLease(), LeaseExpiry());
 }
 finally
 {
