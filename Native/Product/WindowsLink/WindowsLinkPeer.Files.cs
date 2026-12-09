@@ -20,7 +20,7 @@ internal sealed partial class WindowsLinkPeer
     internal bool RemoteExtendedFiles { get; private set; }
     internal bool SupportsFiles => Ready && !_fileClosing && _remoteFilePort != 0 && !Token.IsCancellationRequested;
     internal event Action? FileSettingsChanged;
-    internal IPEndPoint? FileEndpoint => SupportsFiles && _client.Client?.RemoteEndPoint is IPEndPoint endpoint
+    internal IPEndPoint? FileEndpoint => !_relayed && SupportsFiles && _client.Client?.RemoteEndPoint is IPEndPoint endpoint
         ? new IPEndPoint(endpoint.Address, _remoteFilePort) : null;
 
     private static SslClientAuthenticationOptions ClientAuthentication(X509Certificate2 certificate, bool files = false) => new()
@@ -36,7 +36,8 @@ internal sealed partial class WindowsLinkPeer
     internal async Task<FileClient> OpenFileAsync(WindowsFileOperation operation, string? folder, WindowsFileEntry[]? entries,
         CancellationToken token)
     {
-        if (_owner.Connected(Id) != this || _owner.FindTrust(Id) is not { Paused: false } || FileEndpoint is not { } endpoint)
+        var endpoint = FileEndpoint;
+        if (_owner.Connected(Id) != this || _owner.FindTrust(Id) is not { Paused: false } || !SupportsFiles || (!_relayed && endpoint == null))
             throw new WindowsFileException(WindowsFileError.Disconnected);
         var request = new WindowsFileRequest(_remoteFileSession, Interlocked.Increment(ref _fileSequence), operation, folder, entries);
         Guid id = Guid.NewGuid();
@@ -47,20 +48,27 @@ internal sealed partial class WindowsLinkPeer
             active = TrackFile(id, token);
         }
 
-        var socket = new TcpClient(AddressFamily.InterNetwork);
+        TcpClient? socket = null;
+        WindowsLinkRelayConnection? relay = null;
         var activeToken = active.Token;
         SslStream? tls = null;
         string stage = "Connect";
         try
         {
+            if (_relayed)
+            {
+                relay = await _network.OpenRelayAsync(Id, outgoing: true, active.Token).ConfigureAwait(false);
+                socket = relay.Client;
+            }
+            else socket = new TcpClient(AddressFamily.InterNetwork);
             socket.NoDelay = true;
             socket.SendBufferSize = WindowsFileLane.ChunkSize;
             socket.Client.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.KeepAlive, true);
             using var handshake = CancellationTokenSource.CreateLinkedTokenSource(active.Token);
             handshake.CancelAfter(TimeSpan.FromSeconds(6));
-            await socket.ConnectAsync(endpoint, handshake.Token).ConfigureAwait(false);
+            if (relay == null) await socket.ConnectAsync(endpoint!, handshake.Token).ConfigureAwait(false);
             stage = "Authenticate";
-            tls = new SslStream(socket.GetStream(), leaveInnerStreamOpen: false, (_, certificate, _, _) =>
+            tls = new SslStream((Stream?)relay?.Stream ?? socket.GetStream(), leaveInnerStreamOpen: false, (_, certificate, _, _) =>
                 WindowsLinkProtocol.CertificateId(certificate) == Id);
             await tls.AuthenticateAsClientAsync(ClientAuthentication(_network.Identity.Certificate, files: true), handshake.Token).ConfigureAwait(false);
             if (!tls.IsMutuallyAuthenticated || !tls.IsEncrypted || _owner.Connected(Id) != this)
@@ -68,7 +76,7 @@ internal sealed partial class WindowsLinkPeer
             if (tls.NegotiatedApplicationProtocol != WindowsFileLane.Protocol)
                 throw new WindowsFileException(WindowsFileError.Unsupported);
             stage = "Request";
-            var client = new FileClient(this, socket, tls, active, id);
+            var client = new FileClient(this, socket, tls, active, id, relay);
             try
             {
                 await client.Lane.WriteJsonAsync(WindowsLinkMessage.FileRequest, request, WindowsFileJson.Default.WindowsFileRequest,
@@ -83,8 +91,9 @@ internal sealed partial class WindowsLinkPeer
                 ? new TimeoutException("Windows Link file " + stage + " timed out.", error) : error;
             if (!token.IsCancellationRequested && !Token.IsCancellationRequested)
                 WindowsFileDiagnostics.Record(stage + "." + operation, failure, folder, id);
-            socket.Dispose();
+            socket?.Dispose();
             tls?.Dispose();
+            relay?.Dispose();
             ReleaseFile(id, active);
             active.Dispose();
             if (!ReferenceEquals(error, failure)) throw failure;
@@ -169,7 +178,7 @@ internal sealed partial class WindowsLinkPeer
     }
 
     internal sealed class FileClient(WindowsLinkPeer peer, TcpClient socket, SslStream stream,
-        CancellationTokenSource operation, Guid id) : IDisposable
+        CancellationTokenSource operation, Guid id, WindowsLinkRelayConnection? relay = null) : IDisposable
     {
         internal WindowsFileLane Lane { get; } = new(stream, operation.Token, id);
         internal CancellationToken Token => operation.Token;
@@ -179,6 +188,7 @@ internal sealed partial class WindowsLinkPeer
             peer.ReleaseFile(id, operation);
             socket.Dispose();
             stream.Dispose();
+            relay?.Dispose();
             Lane.Dispose();
             operation.Dispose();
         }

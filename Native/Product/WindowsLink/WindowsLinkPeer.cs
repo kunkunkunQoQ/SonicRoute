@@ -27,6 +27,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
     private readonly WindowsLink.Network _network;
     private readonly TcpClient _client;
     private readonly string? _expected;
+    private readonly bool _relayed;
     private readonly SslStream _tls;
     private readonly WindowsLinkReader _reader = new();
     private readonly CancellationTokenSource _stop, _writeTimeout;
@@ -51,21 +52,26 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
     internal Task Established => _established.Task;
     internal string Id { get; private set; } = "";
     internal string Name { get; private set; } = "";
-    internal bool Outgoing => _expected != null;
+    internal bool Outgoing { get; }
+    internal bool Relayed => _relayed;
     internal CancellationToken Token { get; }
     internal WindowsLinkApp[] Apps => Volatile.Read(ref _apps);
     internal event Action? CatalogChanged;
 
-    internal WindowsLinkPeer(WindowsLink owner, WindowsLink.Network network, TcpClient client, string? expected)
+    internal WindowsLinkPeer(WindowsLink owner, WindowsLink.Network network, TcpClient client, string? expected,
+        Stream? relayStream = null, bool relayOutgoing = false)
     {
         _owner = owner;
         _network = network;
         _client = client;
         _expected = expected;
+        _relayed = relayStream != null;
+        Outgoing = _relayed ? relayOutgoing : expected != null;
+        if (_relayed && expected == null) throw new ArgumentException("Relayed connections require a pinned peer.");
         _stop = CancellationTokenSource.CreateLinkedTokenSource(network.Token);
         Token = _stop.Token;
         _writeTimeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        _tls = new(client.GetStream(), leaveInnerStreamOpen: false, (_, cert, _, _) =>
+        _tls = new(relayStream ?? client.GetStream(), leaveInnerStreamOpen: false, (_, cert, _, _) =>
         {
             string? id = WindowsLinkProtocol.CertificateId(cert);
             if (id == null || id == network.Id || (expected != null && expected != id)) return false;
@@ -91,6 +97,8 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
         if (Id.Length == 0 || !_tls.IsMutuallyAuthenticated || !_tls.IsEncrypted)
             throw new AuthenticationException("A Windows Link peer certificate is required.");
 
+        if (_relayed && (Id != _expected || _owner.FindTrust(Id) is not { Paused: false }))
+            throw new AuthenticationException("Remote Windows Link requires an existing, enabled pairing.");
         if (_tls.NegotiatedApplicationProtocol == WindowsFileLane.Protocol)
         {
             _client.SendBufferSize = WindowsFileLane.ChunkSize;
@@ -124,6 +132,8 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
                 RemoteExtendedFiles = remote.ExtendedFiles;
             }
             bool pairing = known == null || !remote.Trusted;
+            if (_relayed && (pairing || remote.Pair || requestPairing))
+                throw new AuthenticationException("Remote Windows Link cannot establish or replace trust.");
             if (pairing && !requestPairing && !remote.Pair)
             {
                 if (known != null && !remote.Trusted) _owner.Revoked(Id);
@@ -158,12 +168,35 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
             CryptographicOperations.ZeroMemory(nonce);
             _network.ClearPairing(this);
         }
-        while (!Token.IsCancellationRequested)
+        // File lanes have independent relay connections but share this control session's
+        // lifetime. Keep the encrypted control lane active even during file-only transfers.
+        Task heartbeat = _relayed ? RelayHeartbeatAsync() : Task.CompletedTask;
+        try
         {
-            var (type, id, payload) = await _reader.ReadAsync(_tls, Token).ConfigureAwait(false);
-            if (_owner.FindTrust(Id) is not { Paused: false }) return;
-            Dispatch(type, id, payload);
+            while (!Token.IsCancellationRequested)
+            {
+                var (type, id, payload) = await _reader.ReadAsync(_tls, Token).ConfigureAwait(false);
+                if (_owner.FindTrust(Id) is not { Paused: false }) return;
+                Dispatch(type, id, payload);
+            }
         }
+        finally
+        {
+            Abort();
+            await heartbeat.ConfigureAwait(false);
+        }
+    }
+
+    private async Task RelayHeartbeatAsync()
+    {
+        try
+        {
+            using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
+            while (await timer.WaitForNextTickAsync(Token).ConfigureAwait(false))
+                await SendAsync(WindowsLinkMessage.Heartbeat, Guid.Empty, default, Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
+        catch { Abort(); } // a failed control write cannot leave file operations attached to a dead session
     }
 
     private async Task ConfirmAsync(string code, CancellationToken token)
@@ -298,6 +331,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
                     source.Write(payload.Span);
                 break;
             case WindowsLinkMessage.FileSettings:
+            case WindowsLinkMessage.Heartbeat:
                 break;
             default:
                 if (type > WindowsLinkMessage.FileSettings) break;

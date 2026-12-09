@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "Relé de Internet · Desactivado",
+  "WindowsLink.RelayConfigured": "Relé de Internet · Configurado",
+  "WindowsLink.RelayHelp": "Primero empareja ambos equipos en la misma red local. Para conectarlos a distancia, introduce en ambos la misma dirección de tu servidor de relé y la misma clave hexadecimal de 64 dígitos.",
+  "WindowsLink.RelayEndpoint": "Dirección del relé (host:puerto)",
+  "WindowsLink.RelayToken": "Clave compartida del relé",
+  "WindowsLink.RelaySave": "Guardar",
+  "WindowsLink.RelayClear": "Desactivar y borrar",
   "WindowsLink.Enable": "Conexión con Windows",
   "WindowsLink.Nearby": "PC cercanos",
   "WindowsLink.Find": "Buscar PC",

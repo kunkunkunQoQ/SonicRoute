@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "Internet relay · Off",
+  "WindowsLink.RelayConfigured": "Internet relay · Configured",
+  "WindowsLink.RelayHelp": "Pair both PCs on the same LAN first. For remote use, enter the same self-hosted relay address and 64-digit hexadecimal key on both PCs.",
+  "WindowsLink.RelayEndpoint": "Relay address (host:port)",
+  "WindowsLink.RelayToken": "Shared relay key",
+  "WindowsLink.RelaySave": "Save",
+  "WindowsLink.RelayClear": "Disable and clear",
   "WindowsLink.Enable": "Windows Link",
   "WindowsLink.Nearby": "Nearby PCs",
   "WindowsLink.Find": "Find PCs",

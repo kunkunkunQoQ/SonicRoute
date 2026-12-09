@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "外网中继 · 未启用",
+  "WindowsLink.RelayConfigured": "外网中继 · 已配置",
+  "WindowsLink.RelayHelp": "先在同一局域网内配对两台电脑。要跨网连接，请在两台电脑上填写相同的自建中继地址和 64 位十六进制密钥。",
+  "WindowsLink.RelayEndpoint": "中继地址（主机:端口）",
+  "WindowsLink.RelayToken": "中继共享密钥",
+  "WindowsLink.RelaySave": "保存",
+  "WindowsLink.RelayClear": "停用并清除",
   "WindowsLink.Enable": "Windows 互联",
   "WindowsLink.Nearby": "附近电脑",
   "WindowsLink.Find": "查找电脑",

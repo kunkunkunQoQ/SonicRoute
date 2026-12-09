@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "網際網路中繼 · 未啟用",
+  "WindowsLink.RelayConfigured": "網際網路中繼 · 已設定",
+  "WindowsLink.RelayHelp": "請先在同一區域網路配對兩台電腦。若要跨網路連線，請在兩台電腦上輸入相同的自架中繼位址與 64 碼十六進位金鑰。",
+  "WindowsLink.RelayEndpoint": "中繼位址（主機:連接埠）",
+  "WindowsLink.RelayToken": "中繼共用金鑰",
+  "WindowsLink.RelaySave": "儲存",
+  "WindowsLink.RelayClear": "停用並清除",
   "WindowsLink.Enable": "Windows 互聯",
   "WindowsLink.Nearby": "附近的電腦",
   "WindowsLink.Find": "尋找電腦",

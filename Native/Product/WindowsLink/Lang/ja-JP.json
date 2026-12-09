@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "インターネット中継 · 無効",
+  "WindowsLink.RelayConfigured": "インターネット中継 · 設定済み",
+  "WindowsLink.RelayHelp": "まず同じ LAN 上で 2 台の PC をペアリングします。別のネットワークから接続するには、両方の PC に同じ自前の中継サーバーのアドレスと 64 桁の 16 進数キーを入力してください。",
+  "WindowsLink.RelayEndpoint": "中継アドレス（ホスト:ポート）",
+  "WindowsLink.RelayToken": "中継用共有キー",
+  "WindowsLink.RelaySave": "保存",
+  "WindowsLink.RelayClear": "無効にして消去",
   "WindowsLink.Enable": "Windows 連携",
   "WindowsLink.Nearby": "近くの PC",
   "WindowsLink.Find": "PC を検索",
