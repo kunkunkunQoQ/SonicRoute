@@ -24,7 +24,10 @@ Requirements: Python **3.11+** (no pip dependencies), a DNS name pointing to you
    ```
 
    The default bind is **127.0.0.1**. The explicit bind above exposes the relay on all IPv4 interfaces: select a specific server address instead where possible. The bind value is numeric and IPv6 is also supported. Only permit TCP to the chosen port on the relay host; no UDP discovery or Windows PC listener ports need to be published. If using a reverse proxy, use **TCP passthrough** to this TLS service, not an HTTP proxy.
-3. Pair the two Full PCs on the same LAN first. In Windows Link settings on both PCs, enable Windows Link and open the relay setting. Enter the same relay hostname and port (for example, `relay.example.com:41443`) and 64-digit secret, then save. Saving or clearing the relay setting restarts Windows Link sessions. Existing LAN discovery remains available; new connections prefer LAN, with relay fallback when a direct TCP connection is unavailable. An already connected relay session does not migrate automatically to LAN. Restart the relay after certificate renewal or secret rotation; changing the secret requires updating both PCs. Stop it and remove the server firewall rule to withdraw the service.
+3. On both Full PCs, open **Devices → Connect devices → Windows** and turn on Windows Link. Pair on the same LAN using **Find PCs** and confirm the matching eight digits on both PCs. LAN-only users can stop here.
+4. On both PCs, open **Internet relay (optional)** and save the same relay address (for example, `relay.example.com:41443`) and 64-digit hex key. Do this once, not on every connection. Paired PCs reconnect automatically unless you disconnect manually. Their status shows **Direct (LAN)** or **Via relay** for the current connection. Windows Link prefers a direct route on the next connection when the PC is reachable on the LAN; it does not interrupt a healthy relay session to switch routes.
+
+Changing or removing the relay settings restarts Windows Link and interrupts active links. Restart the relay service after certificate renewal or secret rotation; update both PCs if the secret changes. Stop the relay service and remove the server firewall rule to withdraw it.
 
 ## What the operator can see
 

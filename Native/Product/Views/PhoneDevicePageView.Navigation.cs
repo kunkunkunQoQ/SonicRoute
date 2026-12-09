@@ -155,7 +155,7 @@ internal sealed partial class PhoneDevicePageView
             var peer = _windowsProfiles[index - _deviceProfiles.Length];
             bool active = _windowsConfigId == peer.Id;
             return new UiDockRail.Item(DeviceProfilePrefix + WindowsProfile + peer.Id, peer.Name,
-                new UiItemIcon(null, UiIcon.Monitor, GlyphInset: 0.05f), active, active, !peer.Connected, WindowsStatus(peer));
+                new UiItemIcon(null, UiIcon.Monitor, GlyphInset: 0.05f), active, active, !peer.Connected, WindowsLinkUi.ConnectionStatus(peer));
         }
         var phone = _actions.Host.Phone;
         var profile = _deviceProfiles[index];

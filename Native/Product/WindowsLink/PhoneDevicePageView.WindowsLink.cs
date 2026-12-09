@@ -64,98 +64,134 @@ internal sealed partial class PhoneDevicePageView
         _hit.DescribeControl("windowslink.name", nameBox, nameLabel + " · " + link.Name, UiAccessibleRole.TextBox, null, true);
         y = card.Bottom + DeviceCardGap;
 
-        if (link.Listening && !WindowsLinkCatalog.CanAttemptCapture)
+        var paired = link.Devices;
+        if (link.Listening || paired.Length > 0)
         {
-            string warning = L10n.T("WindowsLink.LocalCaptureUnavailable");
-            float height = PhoneTextHeight(warning, w - 2 * pad);
-            var hint = new UiRect(x + pad, y, w - 2 * pad, height);
-            g.DrawText(warning, hint, theme.TextSecondary, 12f, wrap: true);
-            _hit.DescribeText("windowslink.captureunavailable", hint, warning);
-            y = hint.Bottom + DeviceCardGap;
+            string title = L10n.T("WindowsLink.Paired");
+            var heading = new UiRect(x + pad, y, w - 2 * pad, 24f);
+            g.DrawText(title, heading, theme.TextPrimary, DeviceHeadingSize, 600);
+            _hit.DescribeText("windowslink.paired", heading, title);
+            y = heading.Bottom + 3f;
+            if (paired.Length == 0)
+                y = DrawWindowsHint(g, theme, "windowslink.nonepaired", "WindowsLink.NonePaired", x + pad, y, w - 2 * pad)
+                    + DeviceCardGap;
+            else
+                foreach (var peer in paired) y = RenderWindowsDevice(g, theme, x, y, w, peer);
         }
 
         if (link.Listening)
         {
-            var nearby = link.Nearby;
-            const float rowH = 40f;
-            string title = L10n.T("WindowsLink.Nearby");
-            string findLabel = L10n.T(_windowsSearching ? "WindowsLink.Finding" : "WindowsLink.Find");
-            float findW = MathF.Min(w * .49f, MathF.Max(80f, PhoneTextWidth(findLabel, 12f, 600) + 24f));
-            bool empty = _windowsSearched && !_windowsSearching && nearby.Length == 0;
-            var list = new UiRect(x, y, w, 2 * pad + 36f + rowH * nearby.Length + (empty ? 24f : 0f));
-            UiPrimitives.DrawCard(g, theme, list, DeviceCardRadius);
-            var titleArea = new UiRect(x + pad, y + pad, Math.Max(1f, w - 3 * pad - findW), 32f);
-            g.DrawText(title, titleArea, theme.TextPrimary, DeviceHeadingSize, 600);
-            _hit.DescribeText("windowslink.nearby", titleArea, title);
-            UiPrimitives.DrawAccentButton(g, theme, _hit, "windowslink.find",
-                new UiRect(list.Right - pad - findW, titleArea.Y, findW, 32f), findLabel,
-                enabled: !_windowsSearching && !_windowsBusy);
-            if (empty)
-                g.DrawText(L10n.T("WindowsLink.NoneNearby"), new UiRect(titleArea.X, titleArea.Bottom + 3f, w - 2 * pad, 24f),
-                    theme.TextSecondary, 12f);
-            float row = titleArea.Bottom + 4f;
-            foreach (var peer in nearby)
-            {
-                string device = peer.Name + " · " + peer.Endpoint.Address;
-                UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.pair:" + peer.Id,
-                    new UiRect(titleArea.X, row, w - 2 * pad, 32f), device, enabled: !_windowsBusy, icon: WindowsLinkUi.DeviceIcon);
-                row += rowH;
-            }
-            y = list.Bottom + DeviceCardGap;
+            if (!WindowsLinkCatalog.CanAttemptCapture)
+                y = DrawWindowsHint(g, theme, "windowslink.captureunavailable", "WindowsLink.LocalCaptureUnavailable",
+                    x + pad, y, w - 2 * pad) + DeviceCardGap;
+            y = RenderWindowsDiscovery(g, theme, link.Nearby, x, y, w);
         }
 
-        y = RenderRelaySettings(g, theme, link, x, y, w);
-
-        var paired = link.Devices;
-        if (paired.Length == 0) return y;
-        g.DrawText(L10n.T("WindowsLink.Paired"), new UiRect(x + pad, y, w - 2 * pad, 24f), theme.TextPrimary, DeviceHeadingSize, 600);
-        y += 27f;
-        foreach (var peer in paired) y = RenderWindowsDevice(g, theme, x, y, w, peer);
-        return y;
+        return RenderRelaySettings(g, theme, link, paired.Any(peer => peer.Connected), x, y, w);
     }
 
-    private float RenderRelaySettings(D2dTarget g, UiThemePalette theme, WindowsLink link, float x, float y, float w)
+    private float DrawWindowsHint(D2dTarget g, UiThemePalette theme, string id, string key, float x, float y, float w)
     {
-        const float pad = DeviceCardPadding;
+        string hint = L10n.T(key);
+        var bounds = new UiRect(x, y, w, PhoneTextHeight(hint, w));
+        DrawHint(g, theme, id, bounds, hint);
+        return bounds.Bottom;
+    }
+
+    private void DrawHint(D2dTarget g, UiThemePalette theme, string id, UiRect bounds, string hint)
+    {
+        g.DrawText(hint, bounds, theme.TextSecondary, 12f, vAlign: UiVertAlign.Top, wrap: true, ellipsis: false);
+        _hit.DescribeText(id, bounds, hint);
+    }
+
+    private float RenderWindowsDiscovery(D2dTarget g, UiThemePalette theme, WindowsLinkCandidate[] nearby, float x, float y, float w)
+    {
+        const float pad = DeviceCardPadding, rowH = 40f;
+        float width = Math.Max(1f, w - 2 * pad);
+        string title = L10n.T("WindowsLink.Nearby");
+        string findLabel = L10n.T(_windowsSearching ? "WindowsLink.Finding" : "WindowsLink.Find");
+        float findW = MathF.Min(w * .49f, MathF.Max(80f, PhoneTextWidth(findLabel, 12f, 600) + 24f));
+        string guide = L10n.T("WindowsLink.PairOnLan");
+        string? empty = _windowsSearched && !_windowsSearching && nearby.Length == 0 ? L10n.T("WindowsLink.NoneNearby") : null;
+        var titleArea = new UiRect(x + pad, y + pad, Math.Max(1f, width - pad - findW), 32f);
+        var guideArea = new UiRect(titleArea.X, titleArea.Bottom + 6f, width, PhoneTextHeight(guide, width));
+        float row = guideArea.Bottom + 6f;
+        float emptyH = empty == null ? 0f : PhoneTextHeight(empty, width);
+        var list = new UiRect(x, y, w, row - y + emptyH + rowH * nearby.Length + pad);
+        UiPrimitives.DrawCard(g, theme, list, DeviceCardRadius);
+        g.DrawText(title, titleArea, theme.TextPrimary, DeviceHeadingSize, 600);
+        _hit.DescribeText("windowslink.nearby", titleArea, title);
+        UiPrimitives.DrawAccentButton(g, theme, _hit, "windowslink.find",
+            new UiRect(list.Right - pad - findW, titleArea.Y, findW, 32f), findLabel,
+            enabled: !_windowsSearching && !_windowsBusy);
+        DrawHint(g, theme, "windowslink.pairguide", guideArea, guide);
+        if (empty != null)
+            DrawHint(g, theme, "windowslink.nonenearby", new UiRect(titleArea.X, row, width, emptyH), empty);
+        foreach (var peer in nearby)
+        {
+            string device = peer.Name + " · " + peer.Endpoint.Address;
+            UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.pair:" + peer.Id,
+                new UiRect(titleArea.X, row, width, 32f), device, enabled: !_windowsBusy, icon: WindowsLinkUi.DeviceIcon);
+            row += rowH;
+        }
+        return list.Bottom + DeviceCardGap;
+    }
+
+    private float RenderRelaySettings(D2dTarget g, UiThemePalette theme, WindowsLink link, bool hasActivePeers,
+        float x, float y, float w)
+    {
+        const float pad = DeviceCardPadding, gap = 8f, fieldH = 56f;
         float width = Math.Max(1f, w - 2 * pad);
         string title = L10n.T(link.RelayConfigured ? "WindowsLink.RelayConfigured" : "WindowsLink.RelayOff");
         var toggle = new UiRect(x + pad, y + pad, width, 32f);
-        string help = L10n.T("WindowsLink.RelayHelp");
-        float helpH = _relayExpanded ? PhoneTextHeight(help, width) : 0;
-        float height = 2 * pad + 32f + (_relayExpanded ? helpH + 8f + 2 * 62f + 38f : 0);
-        UiPrimitives.DrawCard(g, theme, new UiRect(x, y, w, height), DeviceCardRadius);
-        UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.relay", toggle, title, enabled: !_windowsBusy);
-        if (_relayExpanded)
-        {
-            var guide = new UiRect(toggle.X, toggle.Bottom + 8f, width, helpH);
-            g.DrawText(help, guide, theme.TextSecondary, 12f, wrap: true);
-            _hit.DescribeText("windowslink.relayhelp", guide, help);
-            string endpoint = _relayEndpointDraft ?? link.RelayEndpoint ?? "";
-            bool reuse = link.RelayConfigured && endpoint == link.RelayEndpoint;
-            float fieldY = guide.Bottom;
-            Field("windowslink.relayendpoint", L10n.T("WindowsLink.RelayEndpoint"), endpoint);
-            Field("windowslink.relaytoken", L10n.T("WindowsLink.RelayToken"), _relayTokenDraft != null || reuse ? "••••••••" : "");
-            bool canSave = WindowsLinkRelayTransport.IsValidEndpoint(endpoint) &&
-                (_relayTokenDraft != null ? WindowsLinkRelayTransport.IsValidToken(_relayTokenDraft) : reuse);
-            float half = (width - 8f) / 2;
-            UiPrimitives.DrawAccentButton(g, theme, _hit, "windowslink.relaysave",
-                new UiRect(toggle.X, fieldY + 6f, half, 32f), L10n.T("WindowsLink.RelaySave"), enabled: !_windowsBusy && canSave);
-            UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.relayclear",
-                new UiRect(toggle.X + half + 8f, fieldY + 6f, half, 32f), L10n.T("WindowsLink.RelayClear"), enabled: !_windowsBusy && link.RelayConfigured);
+        string help = _relayExpanded ? L10n.T("WindowsLink.RelayHelp") : "";
+        string? restart = _relayExpanded && hasActivePeers ? L10n.T("WindowsLink.RelayRestart") : null;
+        float helpH = _relayExpanded ? PhoneTextHeight(help, width) : 0f;
+        float restartH = restart == null ? 0f : PhoneTextHeight(restart, width) + gap;
+        float expandedH = _relayExpanded ? gap + helpH + restartH + gap + 2 * fieldH + gap + 32f : 0f;
+        var card = new UiRect(x, y, w, 2 * pad + toggle.Height + expandedH);
+        UiPrimitives.DrawCard(g, theme, card, DeviceCardRadius);
+        UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.relay", toggle, title, enabled: !_windowsBusy,
+            icon: _relayExpanded ? UiIcon.ChevronUp : UiIcon.ChevronDown);
+        if (!_relayExpanded) return card.Bottom + DeviceCardGap;
 
-            void Field(string id, string label, string display)
-            {
-                var caption = new UiRect(toggle.X, fieldY + 4f, width, 21f);
-                var box = new UiRect(toggle.X, caption.Bottom, width, 32f);
-                bool focused = _actions.ActiveInlineEditTag == id;
-                g.DrawText(label, caption, theme.TextSecondary, 12f);
-                UiPrimitives.DrawTextBox(g, theme, _hit, id, box, focused ? "" : display, focused: focused, enabled: !_windowsBusy);
-                _hit.DescribeControl(id, box, label, UiAccessibleRole.TextBox, null, !_windowsBusy);
-                fieldY += 62f;
-            }
+        var guide = new UiRect(toggle.X, toggle.Bottom + gap, width, helpH);
+        DrawHint(g, theme, "windowslink.relayhelp", guide, help);
+        float fieldY = guide.Bottom + gap;
+        if (restart != null)
+        {
+            var restartArea = new UiRect(toggle.X, fieldY, width, restartH - gap);
+            DrawHint(g, theme, "windowslink.relayrestart", restartArea, restart);
+            fieldY += restartH;
         }
-        return y + height + DeviceCardGap;
+        string endpoint = RelayDraftEndpoint(link);
+        bool keepKey = link.RelayConfigured && endpoint == link.RelayEndpoint;
+        Field("windowslink.relayendpoint", "WindowsLink.RelayEndpoint", endpoint, "relay.example.com:443");
+        Field("windowslink.relaytoken", "WindowsLink.RelayToken", _relayTokenDraft != null || keepKey ? "••••••••" : "");
+        float saveW = link.RelayConfigured ? (width - gap) / 2f : width;
+        UiPrimitives.DrawAccentButton(g, theme, _hit, "windowslink.relaysave",
+            new UiRect(toggle.X, fieldY + gap, saveW, 32f), L10n.T("WindowsLink.RelaySave"), enabled: !_windowsBusy);
+        if (link.RelayConfigured)
+            UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.relayclear",
+                new UiRect(toggle.X + saveW + gap, fieldY + gap, saveW, 32f), L10n.T("WindowsLink.RelayClear"), enabled: !_windowsBusy);
+        return card.Bottom + DeviceCardGap;
+
+        void Field(string id, string key, string display, string placeholder = "")
+        {
+            string label = L10n.T(key);
+            var caption = new UiRect(toggle.X, fieldY, width, 20f);
+            var box = new UiRect(toggle.X, caption.Bottom, width, 32f);
+            bool focused = _actions.ActiveInlineEditTag == id;
+            g.DrawText(label, caption, theme.TextSecondary, 12f);
+            UiPrimitives.DrawTextBox(g, theme, _hit, id, box, focused ? "" : display, placeholder,
+                focused: focused, enabled: !_windowsBusy);
+            _hit.DescribeControl(id, box, label, UiAccessibleRole.TextBox, null, !_windowsBusy,
+                isPassword: id == "windowslink.relaytoken");
+            fieldY += fieldH;
+        }
     }
+
+    private string RelayDraftEndpoint(WindowsLink link) => _relayEndpointDraft ?? link.RelayEndpoint ?? "";
 
     private float RenderWindowsDevice(D2dTarget g, UiThemePalette theme, float x, float y, float w, WindowsLinkDevice peer)
     {
@@ -185,9 +221,6 @@ internal sealed partial class PhoneDevicePageView
 
     }
 
-    private static string WindowsStatus(WindowsLinkDevice peer) =>
-        L10n.T(peer.Connected ? "Phone.ConnectedStatus" : peer.Paused ? "WindowsLink.Paused" : "Phone.Disconnected");
-
     private bool HandleWindowsAction(string id, UiRect bounds)
     {
         if (_actions.Host.Windows is not { } link || !IsWindowsPage || !id.StartsWith("windowslink.", StringComparison.Ordinal)) return false;
@@ -201,28 +234,41 @@ internal sealed partial class PhoneDevicePageView
                 }, selectAll: true, maxLength: 64);
                 return true;
             case "windowslink.relay":
-                if (_relayExpanded) CloseRelayEditor(); else _relayExpanded = true;
+                if (_relayExpanded)
+                {
+                    _actions.CloseInlineEdit(commit: false);
+                    CloseRelayEditor();
+                }
+                else _relayExpanded = true;
                 _actions.Invalidate(); return true;
             case "windowslink.relayendpoint":
-                _actions.StartInlineEdit(id, bounds, _relayEndpointDraft ?? link.RelayEndpoint ?? "", null,
+                _actions.StartInlineEdit(id, bounds, RelayDraftEndpoint(link), null,
                     (value, _) => { _relayEndpointDraft = value.Trim(); _actions.Invalidate(); }, selectAll: true, maxLength: 300);
                 return true;
             case "windowslink.relaytoken":
                 // Never copy a persisted credential into the native edit control.
-                _actions.StartInlineEdit(id, bounds, "", null, (value, _) =>
+                _actions.StartInlineEdit(id, bounds, _relayTokenDraft ?? "", null, (value, _) =>
                 {
-                    _relayTokenDraft = value.Length == 0 ? null : value;
+                    string trimmed = value.Trim();
+                    _relayTokenDraft = trimmed.Length == 0 ? null : trimmed;
                     _actions.Invalidate();
-                }, password: true, maxLength: 65);
+                }, password: true, selectAll: true, maxLength: 256);
                 return true;
             case "windowslink.relaysave":
-                string endpoint = _relayEndpointDraft ?? link.RelayEndpoint ?? "";
+                // Commit an active field before validation, including when invoked from the keyboard.
+                _actions.CloseInlineEdit(commit: true);
+                string endpoint = RelayDraftEndpoint(link);
                 string? token = _relayTokenDraft;
-                if (WindowsLinkRelayTransport.IsValidEndpoint(endpoint) &&
-                    (token != null ? WindowsLinkRelayTransport.IsValidToken(token) : link.RelayConfigured && endpoint == link.RelayEndpoint))
+                if (!WindowsLinkRelayTransport.IsValidEndpoint(endpoint))
+                    _actions.ShowNotice(L10n.T("WindowsLink.RelayInvalidAddress"));
+                else if (token != null ? !WindowsLinkRelayTransport.IsValidToken(token)
+                    : !link.RelayConfigured || endpoint != link.RelayEndpoint)
+                    _actions.ShowNotice(L10n.T("WindowsLink.RelayInvalidKey"));
+                else
                     RunWindows(() => link.SetRelayAsync(endpoint, token), success: CloseRelayEditor);
                 return true;
             case "windowslink.relayclear":
+                _actions.CloseInlineEdit(commit: false);
                 RunWindows(() => link.SetRelayAsync(null, null), success: CloseRelayEditor); return true;
             case "windowslink.find": SearchWindows(); return true;
             case "windowslink.approve": link.Pairing?.Decision.TrySetResult(true); _actions.Invalidate(); return true;
@@ -296,12 +342,13 @@ internal static class WindowsLinkUi
         action is { } pending && pending.PeerId == peer.Id ? pending.State
             : peer.Connected ? DeviceConnectionState.Disconnect : DeviceConnectionState.Connect;
 
-    internal static string ConnectionStatus(WindowsLinkDevice peer, DeviceConnectionState state) =>
+    internal static string ConnectionStatus(WindowsLinkDevice peer, DeviceConnectionState? state = null) =>
         L10n.T(state switch
         {
             DeviceConnectionState.Connecting => "Phone.ChannelConnecting",
-            DeviceConnectionState.Disconnect => "Phone.ConnectedStatus",
             DeviceConnectionState.Disconnecting => "Bluetooth.Disconnecting",
+            _ when peer.Route == WindowsLinkRoute.Lan => "WindowsLink.ConnectedLan",
+            _ when peer.Route == WindowsLinkRoute.Relay => "WindowsLink.ConnectedRelay",
             _ => peer.Paused ? "WindowsLink.Paused" : "Phone.Disconnected",
         });
 

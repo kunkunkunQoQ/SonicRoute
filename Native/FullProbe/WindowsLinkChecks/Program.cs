@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using System.Text.Json;
+using SonicRoute;
 using SonicRoute.AirPlay;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
@@ -12,6 +14,13 @@ using SonicRoute.Native.Product.Views;
 if (args is ["--frames"])
 {
     CheckFrames();
+    return;
+}
+
+if (args is ["--presentation", var presentationRoot])
+{
+    Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", Path.GetFullPath(presentationRoot));
+    CheckPresentation();
     return;
 }
 
@@ -105,7 +114,8 @@ Check(left.Connected(b.Id) == null && right.Connected(a.Id) == null, "one decisi
 second.Decision.TrySetResult(true);
 try { await Task.WhenAll(pairA, pairB); } catch (IOException) { } // Losing simultaneous dial may end before the elected connection.
 await Until(() => left.Connected(b.Id) != null && right.Connected(a.Id) != null, "one authenticated connection per side");
-Check(left.Devices is [{ Connected: true }] && right.Devices is [{ Connected: true }], "one paired identity per side");
+Check(left.Devices is [{ Route: WindowsLinkRoute.Lan }] && right.Devices is [{ Route: WindowsLinkRoute.Lan }],
+    "one paired identity per side, reporting the actual LAN route");
 Console.WriteLine("PASS simultaneous mTLS pairing, eight-digit compare, dual confirmation and persisted trust");
 
 var remote = right.Connected(a.Id)!;
@@ -701,6 +711,38 @@ static async Task CheckPreferenceIdentityAsync(string path)
     Check(renderers.Values.All(output => !output.Active), "disposal releases all fixture playback outputs");
     await read.FlushAsync();
     Console.WriteLine("PASS isolated renderer fallback, PCM fanout, independent mirror mute and resource disposal");
+}
+
+static void CheckPresentation()
+{
+    string[] locales = ["de-DE", "en-US", "es-ES", "fr-FR", "ja-JP", "ko-KR", "ru-RU", "zh-CN", "zh-TW"];
+    string[] keys = ["ConnectedLan", "ConnectedRelay", "PairOnLan", "NonePaired", "RelayOff", "RelayConfigured",
+        "RelayHelp", "RelayEndpoint", "RelayToken", "RelaySave", "RelayClear", "RelayRestart", "RelayInvalidAddress", "RelayInvalidKey"];
+    var pc = new WindowsLinkDevice("fixture", "Fixture PC", WindowsLinkRoute.None, Paused: false);
+    var lan = pc with { Route = WindowsLinkRoute.Lan };
+    var relay = pc with { Route = WindowsLinkRoute.Relay };
+    var paused = pc with { Paused = true };
+    Check(!pc.Connected && !paused.Connected && lan.Connected && relay.Connected, "route controls connected state");
+    foreach (string locale in locales)
+    {
+        L10n.Instance.SetLanguage(locale);
+        using var stream = typeof(WindowsLinkUi).Assembly.GetManifestResourceStream("SonicRoute.Resources.WindowsLink." + locale + ".json");
+        using var translations = JsonDocument.Parse(stream ?? throw new InvalidDataException("Missing Windows Link locale " + locale));
+        foreach (string key in keys.Select(key => "WindowsLink." + key))
+        {
+            var translation = translations.RootElement.GetProperty(key).GetString();
+            Check(!string.IsNullOrWhiteSpace(translation) && L10n.T(key) == translation, "localized key: " + locale + " " + key);
+        }
+        Check(WindowsLinkUi.ConnectionStatus(lan) == L10n.T("WindowsLink.ConnectedLan") &&
+            WindowsLinkUi.ConnectionStatus(relay) == L10n.T("WindowsLink.ConnectedRelay") &&
+            WindowsLinkUi.ConnectionStatus(lan) != WindowsLinkUi.ConnectionStatus(relay), "distinct connected routes: " + locale);
+        Check(WindowsLinkUi.ConnectionStatus(pc) == L10n.T("Phone.Disconnected") &&
+            WindowsLinkUi.ConnectionStatus(paused) == L10n.T("WindowsLink.Paused"), "offline and manual pause: " + locale);
+        Check(WindowsLinkUi.ConnectionStatus(pc, DeviceConnectionState.Connecting) == L10n.T("Phone.ChannelConnecting") &&
+            WindowsLinkUi.ConnectionStatus(relay, DeviceConnectionState.Disconnecting) == L10n.T("Bluetooth.Disconnecting"),
+            "pending action takes precedence over route: " + locale);
+    }
+    Console.WriteLine("PASS Windows Link routes, paused and pending states, and relay setup strings for all nine locales");
 }
 
 static void CheckFrames()
