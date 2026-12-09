@@ -154,6 +154,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _actions.CloseInlineEdit(commit: false);
             _actions.ClosePopups();
         }
+        CloseRelayEditor();
         CloseCatalog();
         CloseAndroidPicker();
         _showConnection = connection;
@@ -211,6 +212,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         ResetNavigationSelection();
         CancelViewOperation();
         _actions.CloseInlineEdit(commit: false);
+        CloseRelayEditor();
         OnCaptureLost();
         var phone = _actions.Host.Phone;
         phone.Changed -= OnPhoneChanged;

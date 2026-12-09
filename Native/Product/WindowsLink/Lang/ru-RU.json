@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "Интернет-ретранслятор · Выкл.",
+  "WindowsLink.RelayConfigured": "Интернет-ретранслятор · Настроен",
+  "WindowsLink.RelayHelp": "Сначала выполните сопряжение двух ПК в одной локальной сети. Для удалённой связи укажите на обоих ПК адрес собственного ретранслятора и один и тот же ключ из 64 шестнадцатеричных цифр.",
+  "WindowsLink.RelayEndpoint": "Адрес ретранслятора (хост:порт)",
+  "WindowsLink.RelayToken": "Общий ключ ретранслятора",
+  "WindowsLink.RelaySave": "Сохранить",
+  "WindowsLink.RelayClear": "Отключить и очистить",
   "WindowsLink.Enable": "Связь с Windows",
   "WindowsLink.Nearby": "Компьютеры поблизости",
   "WindowsLink.Find": "Найти компьютеры",
