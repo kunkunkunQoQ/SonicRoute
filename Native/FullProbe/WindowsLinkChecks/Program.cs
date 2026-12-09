@@ -9,6 +9,12 @@ using SonicRoute.Native.Product;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product.Views;
 
+if (args is ["--frames"])
+{
+    CheckFrames();
+    return;
+}
+
 if (args is ["--bluetooth", var bluetoothRoot])
 {
     await BluetoothChecks.RunAsync(bluetoothRoot);
@@ -710,6 +716,12 @@ static void CheckFrames()
     BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(17), 3840);
     frame.AsSpan(1, 16).Clear();
     Invalid(3840);
+    frame[0] = (byte)WindowsLinkMessage.Heartbeat;
+    BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(17), 0);
+    Check(WindowsLinkProtocol.Header(frame) == (WindowsLinkMessage.Heartbeat, Guid.Empty, 0), "zero-length control heartbeat");
+    Invalid(1);
+    Guid.NewGuid().TryWriteBytes(frame.AsSpan(1, 16));
+    Invalid(0);
     Check(WindowsLinkProtocol.ReadAdvertisement("not a Windows Link packet"u8) == null, "unrecognized UDP ignored");
     Console.WriteLine("PASS protocol frame size, PCM alignment, stream binding and discovery filtering");
 

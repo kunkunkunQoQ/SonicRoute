@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "Relais Internet · Désactivé",
+  "WindowsLink.RelayConfigured": "Relais Internet · Configuré",
+  "WindowsLink.RelayHelp": "Associez les deux PC sur le même réseau local. Pour les connecter à distance, saisissez sur chacun l’adresse de votre propre relais et la même clé de 64 caractères hexadécimaux.",
+  "WindowsLink.RelayEndpoint": "Adresse du relais (hôte:port)",
+  "WindowsLink.RelayToken": "Clé partagée du relais",
+  "WindowsLink.RelaySave": "Enregistrer",
+  "WindowsLink.RelayClear": "Désactiver et effacer",
   "WindowsLink.Enable": "Connexion Windows",
   "WindowsLink.Nearby": "PC à proximité",
   "WindowsLink.Find": "Rechercher des PC",

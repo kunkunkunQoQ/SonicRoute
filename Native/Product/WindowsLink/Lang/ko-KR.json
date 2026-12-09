@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "인터넷 릴레이 · 꺼짐",
+  "WindowsLink.RelayConfigured": "인터넷 릴레이 · 설정됨",
+  "WindowsLink.RelayHelp": "먼저 같은 LAN에서 두 PC를 페어링하세요. 원격으로 연결하려면 두 PC에 직접 호스팅하는 릴레이의 주소와 동일한 64자리 16진수 키를 입력하세요.",
+  "WindowsLink.RelayEndpoint": "릴레이 주소(호스트:포트)",
+  "WindowsLink.RelayToken": "릴레이 공유 키",
+  "WindowsLink.RelaySave": "저장",
+  "WindowsLink.RelayClear": "끄고 지우기",
   "WindowsLink.Enable": "Windows 연결",
   "WindowsLink.Nearby": "주변 PC",
   "WindowsLink.Find": "PC 찾기",

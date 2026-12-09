@@ -16,7 +16,7 @@ internal enum WindowsLinkMessage : byte
     Hello = 1, Reveal, Approve, Ready, Disconnect, Revoke, Watch, Catalog, GetIcon, Icon,
     Start, Result, Stop, Pcm,
     FileRequest, FileInfo, FilePage, FilePlan, FileItem, FileChunk, FileDigest, FileSaved, FileAck, FileDone, FileError,
-    FileCancel, FileSettings
+    FileCancel, FileSettings, Heartbeat
 }
 
 internal enum WindowsLinkResult : byte { Ok, Unavailable, ExclusiveUnavailable, Busy, Failed }
@@ -24,7 +24,12 @@ internal sealed record WindowsLinkHello(int Version, int Capabilities, string Na
     int FileVersion = 0, int FilePort = 0, Guid FileSession = default, bool ExtendedFiles = false);
 internal sealed record WindowsLinkTrust(string Id, string Name, bool Paused = false,
     string? ReceiveFolder = null);
-internal sealed record WindowsLinkSettings(bool Enabled, string Name, WindowsLinkTrust[] Trusted);
+internal sealed record WindowsLinkSettings(bool Enabled, string Name, WindowsLinkTrust[] Trusted,
+    string? RelayEndpoint = null, string? RelayToken = null)
+{
+    // Records otherwise include every positional property when formatted for diagnostics.
+    public override string ToString() => $"WindowsLinkSettings(Enabled={Enabled}, Paired={Trusted?.Length ?? 0}, RelayConfigured={RelayToken != null})";
+}
 internal sealed record WindowsLinkApp(Guid Instance, string Application, string Name, bool CanCapture, Guid Icon, bool DeviceAudio = false);
 internal sealed record WindowsLinkDevice(string Id, string Name, bool Connected, bool Paused);
 internal sealed record WindowsLinkCandidate(string Id, string Name, System.Net.IPEndPoint Endpoint);
@@ -95,7 +100,7 @@ internal static class WindowsLinkProtocol
             WindowsLinkMessage.Reveal => 32,
             WindowsLinkMessage.Approve or WindowsLinkMessage.Watch or WindowsLinkMessage.Result => 1,
             WindowsLinkMessage.Ready or WindowsLinkMessage.Disconnect or WindowsLinkMessage.Revoke or
-                WindowsLinkMessage.Stop or WindowsLinkMessage.GetIcon => 0,
+                WindowsLinkMessage.Stop or WindowsLinkMessage.GetIcon or WindowsLinkMessage.Heartbeat => 0,
             WindowsLinkMessage.Catalog => MaxCatalog,
             WindowsLinkMessage.Icon => MaxIcon,
             WindowsLinkMessage.Start => 17,
@@ -110,8 +115,8 @@ internal static class WindowsLinkProtocol
         };
         if (header[0] == 0 || length < 0 || length > limit)
             throw new InvalidDataException("Invalid Windows Link frame.");
-        if (kind > WindowsLinkMessage.FileSettings) return (kind, id, length);
-        bool global = kind is >= WindowsLinkMessage.Hello and <= WindowsLinkMessage.Revoke;
+        if (kind > WindowsLinkMessage.Heartbeat) return (kind, id, length);
+        bool global = kind is >= WindowsLinkMessage.Hello and <= WindowsLinkMessage.Revoke or WindowsLinkMessage.Heartbeat;
         bool variable = kind is WindowsLinkMessage.Hello or WindowsLinkMessage.Catalog or WindowsLinkMessage.Icon or WindowsLinkMessage.Pcm;
         variable |= kind is WindowsLinkMessage.FileRequest or WindowsLinkMessage.FileInfo or WindowsLinkMessage.FilePage or
             WindowsLinkMessage.FilePlan or WindowsLinkMessage.FileItem or WindowsLinkMessage.FileChunk or WindowsLinkMessage.FileSaved;
@@ -169,7 +174,13 @@ internal static class WindowsLinkProtocol
                 var saved = JsonSerializer.Deserialize(File.ReadAllBytes(path), WindowsLinkJson.Default.WindowsLinkSettings);
                 if (saved is { Trusted.Length: <= MaxPeers } && saved.Trusted.All(IsTrust) &&
                     saved.Trusted.Select(peer => peer.Id).Distinct(StringComparer.Ordinal).Count() == saved.Trusted.Length)
-                    return saved with { Name = Name(saved.Name) };
+                {
+                    if ((saved.RelayEndpoint == null && saved.RelayToken == null) ||
+                        (WindowsLinkRelayTransport.IsValidEndpoint(saved.RelayEndpoint) && WindowsLinkRelayTransport.IsValidToken(saved.RelayToken)))
+                        return saved with { Name = Name(saved.Name) };
+                    // A broken optional relay setting must not discard existing LAN pairings.
+                    if (!requireValid) return saved with { Name = Name(saved.Name), RelayEndpoint = null, RelayToken = null };
+                }
             }
         }
         catch (Exception error) when (!requireValid && (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException))

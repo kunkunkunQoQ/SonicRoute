@@ -1,4 +1,11 @@
 {
+  "WindowsLink.RelayOff": "Internet-Relay · Aus",
+  "WindowsLink.RelayConfigured": "Internet-Relay · Eingerichtet",
+  "WindowsLink.RelayHelp": "Koppeln Sie beide PCs zuerst im selben LAN. Geben Sie für Fernverbindungen auf beiden PCs dieselbe Adresse Ihres eigenen Relay-Servers und denselben 64-stelligen Hex-Schlüssel ein.",
+  "WindowsLink.RelayEndpoint": "Relay-Adresse (Host:Port)",
+  "WindowsLink.RelayToken": "Gemeinsamer Relay-Schlüssel",
+  "WindowsLink.RelaySave": "Speichern",
+  "WindowsLink.RelayClear": "Deaktivieren und löschen",
   "WindowsLink.Enable": "Windows-Verbindung",
   "WindowsLink.Nearby": "PCs in der Nähe",
   "WindowsLink.Find": "PCs suchen",
