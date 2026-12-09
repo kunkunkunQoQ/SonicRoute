@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "Pause system tray wheel controls",
   "Tray.PauseWheelHint": "Wheel controls stay paused even after you restart SonicRoute. Global hotkeys still work.",
   "Tray.SaveFailed": "Could not save; settings were not changed.",
+  "Config.SharedConflict": "Another SonicRoute instance changed the same settings. Restart SonicRoute and try again.",
   "Tray.AppUnavailable": "The target app has exited or its audio session is unavailable.",
   "Tray.SystemOutput": "System default output: {0}",
   "History.Title": "Recent rule runs",

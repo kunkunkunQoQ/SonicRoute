@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "暂停托盘滚轮操作",
   "Tray.PauseWheelHint": "暂停状态会保存，重启后继续生效；全局快捷键仍可使用。",
   "Tray.SaveFailed": "无法保存，设置未更改",
+  "Config.SharedConflict": "另一个 SonicRoute 实例修改了相同的设置。请重启 SonicRoute 后重试。",
   "Tray.AppUnavailable": "目标应用已退出或音频会话不可用",
   "Tray.SystemOutput": "系统默认播放：{0}",
   "History.Title": "最近执行记录",

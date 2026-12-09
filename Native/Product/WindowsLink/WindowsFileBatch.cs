@@ -308,8 +308,17 @@ internal static class WindowsFileBatch
 
         internal void Start(WindowsFilePlan plan)
         {
-            _current = _current with { Phase = AndroidFilePhase.Running, Count = plan.Count, TotalBytes = plan.Length };
-            report(_current);
+            try
+            {
+                _current = _current with
+                {
+                    Phase = AndroidFilePhase.Running,
+                    Count = checked(_current.Count + plan.Count),
+                    TotalBytes = checked(_current.TotalBytes + plan.Length)
+                };
+            }
+            catch (OverflowException error) { throw new WindowsFileException(WindowsFileError.Limit, inner: error); }
+            report(Snapshot());
         }
 
         internal void Item(string name) => _current = _current with { Index = _completed + 1, Text = name };
@@ -336,7 +345,7 @@ internal static class WindowsFileBatch
 
         private AndroidFileProgress Snapshot() => _current with { Bytes = _bytes, Completed = _completed };
 
-        internal AndroidFileProgress Saved(string name) => Snapshot() with { Phase = AndroidFilePhase.Saved, Text = name };
+        internal AndroidFileProgress Saved(string name) => Snapshot() with { Phase = AndroidFilePhase.Saved, Text = _current.Count == 1 ? name : "" };
         internal AndroidFileProgress Failed(Exception error)
         {
             var code = WindowsFileException.From(error);

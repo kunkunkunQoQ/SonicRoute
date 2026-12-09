@@ -16,8 +16,27 @@ internal static class WindowsFileChecks
 {
     private static readonly WindowsFileJson Json = WindowsFileJson.Default;
 
+    private static void CheckProgressAcrossGroups()
+    {
+        var snapshots = new List<AndroidFileProgress>();
+        var progress = new WindowsFileBatch.Progress(true, snapshots.Add);
+        progress.Start(new(2, 12));
+        progress.Item("one"); progress.Add(5); progress.Completed();
+        progress.Item("two"); progress.Add(7); progress.Completed();
+        progress.Start(new(1, 8));
+        Require(snapshots[^1] is { Count: 3, Completed: 2, TotalBytes: 20, Bytes: 12 },
+            "group two retains earlier totals");
+        progress.Item("three"); progress.Add(4);
+        Require(progress.Failed(new IOException()) is { Phase: AndroidFilePhase.Failed, Count: 3,
+            Completed: 2, TotalBytes: 20, Bytes: 16 }, "later failure retains earlier files");
+        progress.Add(4); progress.Completed();
+        Require(progress.Saved("three") is { Phase: AndroidFilePhase.Saved, Count: 3, Completed: 3,
+            TotalBytes: 20, Bytes: 20, Text: "" }, "whole operation result");
+    }
+
     internal static async Task RunAsync(string path)
     {
+        CheckProgressAcrossGroups();
         string root = Path.GetFullPath(path);
         if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any()) throw new IOException("Use an empty test root.");
         Directory.CreateDirectory(root);

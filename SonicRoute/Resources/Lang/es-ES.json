@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "Pausar el control con la rueda en el área de notificación",
   "Tray.PauseWheelHint": "El estado de pausa se guarda y sigue activo tras reiniciar. Los atajos globales siguen funcionando.",
   "Tray.SaveFailed": "No se puede guardar; no se han cambiado los ajustes.",
+  "Config.SharedConflict": "Otra instancia de SonicRoute ha cambiado los mismos ajustes. Reinicia SonicRoute e inténtalo de nuevo.",
   "Tray.AppUnavailable": "La aplicación de destino se ha cerrado o su sesión de audio no está disponible.",
   "Tray.SystemOutput": "Salida predeterminada del sistema: {0}",
   "History.Title": "Historial de ejecuciones recientes",

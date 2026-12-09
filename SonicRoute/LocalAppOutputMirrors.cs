@@ -336,6 +336,7 @@ internal static partial class LocalAppOutputMirrors
     private sealed class Sink(string id, IDisposable player)
     {
         internal readonly string Id = id;
+        internal long DesktopReopenedAt { get; init; }
 #if SONICROUTE_NATIVE_PC
         internal readonly string? GainOutputId = CaptureForwardGainPreferences.PersistentOutputId(id);
 #endif
@@ -438,14 +439,14 @@ internal static partial class LocalAppOutputMirrors
             catch { foreach (var sink in staged) sink.Dispose(); throw; }
         }
 
-        internal Sink CreateDesktopSink(string id)
+        internal Sink CreateDesktopSink(string id, bool reopening = false)
         {
             var player = new DesktopMirrorPlayer(AudioService.IsSystemDefault(id) ? null : id
 #if SONICROUTE_NATIVE_PC
                 , _measurement
 #endif
             );
-            var sink = new Sink(id, player);
+            var sink = new Sink(id, player) { DesktopReopenedAt = reopening ? Stopwatch.GetTimestamp() : 0 };
             int reported = 0;
             void Failed(Exception error)
             {
@@ -462,11 +463,54 @@ internal static partial class LocalAppOutputMirrors
 
         private void RecordAndPruneFailed(Sink sink, Exception error)
         {
+            long failedAt = Stopwatch.GetTimestamp();
             _ = Task.Run(async () =>
             {
                 ExceptionDiagnostics.Record("LocalAppOutputMirrors.Playback", error);
-                await PruneFailed(sink).ConfigureAwait(false);
+                if (sink.DesktopPlayer != null) await RecoverDesktopSinkAsync(sink, failedAt).ConfigureAwait(false);
+                else await PruneFailed(sink).ConfigureAwait(false);
             });
+        }
+
+        private async Task RecoverDesktopSinkAsync(Sink failed, long failedAt)
+        {
+            await Changes.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!Routes.TryGetValue(ProcessId, out var active) || !ReferenceEquals(active, this)
+                    || _stop.IsCancellationRequested || Capture.IsCompleted) return;
+                var current = Sinks;
+                int index = Array.IndexOf(current, failed);
+                if (index < 0) return;
+
+                Sink? replacement = null;
+                // Retire an immediately failing replacement instead of reopening in a loop.
+                if (failed.DesktopReopenedAt == 0 || failedAt - failed.DesktopReopenedAt >= 5 * Stopwatch.Frequency)
+                {
+                    try
+                    {
+                        if (ResolveOutputs([failed.Id], strict: false).Length != 0)
+                            replacement = CreateDesktopSink(failed.Id, reopening: true);
+                    }
+                    catch (Exception error) { ExceptionDiagnostics.Record("LocalAppOutputMirrors.ReopenDesktop", error); }
+                }
+
+                if (replacement != null)
+                {
+                    try
+                    {
+                        if (_stop.IsCancellationRequested || Capture.IsCompleted) return;
+                        var next = current.ToArray();
+                        next[index] = replacement;
+                        Replace(next);
+                    }
+                    finally { if (!Sinks.Contains(replacement)) replacement.Dispose(); }
+                    return;
+                }
+
+                await ReplaceLocalAsync(this, current.Where(sink => !ReferenceEquals(sink, failed)).ToArray()).ConfigureAwait(false);
+            }
+            finally { ReleaseChanges(); }
         }
 
         partial void UpdateIsolation(bool phoneOnly, bool allowSpeakerMute);

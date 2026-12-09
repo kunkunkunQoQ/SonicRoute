@@ -45,6 +45,8 @@ internal static class ProductProtocol
 
     internal static Task<bool> RestartAsync() => StartRestartAsync(null);
 
+    internal static Task<bool> ResetConfigurationOnRestartAsync() => StartRestartAsync("--reset-configuration");
+
     internal static Task<bool> RestartWithConfigurationAsync(string id, bool allowScriptRules)
     {
         if (!Guid.TryParseExact(id, "N", out _)) throw new ArgumentException("Invalid restore ID.");

@@ -13,11 +13,12 @@ import org.sonicroute.android.util.ServerLog;
 
 /**
  * Blocking PCM capture + 48 kHz Opus (or raw PCM) encoder worker.
- * Uses pure blocking {@code AudioRecord.read} and {@code MediaCodec.dequeue*} calls without polling.
+ * Uses blocking {@code AudioRecord.read} and codec input calls; output waits are bounded for shutdown.
  */
 public final class OpusAudioRunner {
     private static final String MIME_OPUS = MediaFormat.MIMETYPE_AUDIO_OPUS;
     private static final int READ_BUFFER_BYTES = PlaybackAudioCapture.MAX_READ_SIZE * 2;
+    private static final long OUTPUT_DEQUEUE_TIMEOUT_US = 100_000L;
 
     private final AudioCaptureSource capture;
     private final PacketWriter writer;
@@ -268,7 +269,9 @@ public final class OpusAudioRunner {
         while (!eos && !stopped) {
             int outputIndex;
             try {
-                outputIndex = codec.dequeueOutputBuffer(outInfo, -1);
+                // A stop may happen between input iterations, leaving no end-of-stream buffer.
+                // Java interruption is not a cancellation mechanism for this native wait.
+                outputIndex = codec.dequeueOutputBuffer(outInfo, OUTPUT_DEQUEUE_TIMEOUT_US);
             } catch (IllegalStateException error) {
                 break;
             }

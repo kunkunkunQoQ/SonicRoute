@@ -91,6 +91,8 @@ internal static partial class AppPlaybackOutputs
         int pid = (int)app.ProcessId;
         return await SerializeAsync(pid, async () =>
         {
+            var identity = PlaybackAppIdentity.Read(pid);
+            string preferred = Endpoint(preferredPrimary);
             // A simple app switch stays on the native OS path. Test saved/mirrored
             // ownership inside the same per-process gate used for explicit selections.
             if (nativeIfUnmanaged && outputs.Length == 1 && !ApplicationAudio.IsPhoneOutputDevice(outputs[0])
@@ -104,7 +106,7 @@ internal static partial class AppPlaybackOutputs
 #if SONICROUTE_NATIVE_PC
                 ApplicationAudio.NotifyRouteChanged(pid);
 #endif
-                return single;
+                return SaveSelection(single);
             }
 #if SONICROUTE_PHONE
             bool reset = selected.Length == 0;
@@ -113,16 +115,17 @@ internal static partial class AppPlaybackOutputs
             string? saved = AudioService.GetPersistedEndpoint(pid, EDataFlow.eRender);
             var before = GetSelected(pid, saved);
 #endif
-            var identity = outputs.Length > 1 || SavedPlaybackStore.ReadAll().Count != 0 ? PlaybackAppIdentity.Read(pid) : null;
-            string preferred = Endpoint(preferredPrimary);
             var result = await ApplyAsync(pid, outputs, preferred, allowSpeakerMute: true).ConfigureAwait(false);
 #if SONICROUTE_PHONE
             if (result.Success && !reset && Volatile.Read(ref _historyEpoch) == epoch)
                 Remember(pid, before.ToArray(), outputs, preferred);
 #endif
-            if (result.Success && !AppPlaybackRestore.Save(pid, identity, outputs, preferred))
-                return (false, unchecked((int)0x80004005), L10n.T("St.SaveFailed"));
-            return result;
+            return SaveSelection(result);
+
+            (bool Success, int HResult, string Message) SaveSelection((bool Success, int HResult, string Message) applied) =>
+                applied.Success && !AppPlaybackRestore.Save(pid, identity, outputs, preferred)
+                    ? (false, unchecked((int)0x80004005), L10n.T("St.SaveFailed"))
+                    : applied;
         }).ConfigureAwait(false);
     }
 

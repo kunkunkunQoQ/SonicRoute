@@ -209,10 +209,22 @@ namespace SonicRoute.Updates
         internal static async Task<bool> PrepareAndStartAsync(UpdateRelease release, string payload, string dataDirectory, CancellationToken cancellation)
         {
             var plan = await Task.Run(() => UpdateInstaller.Prepare(release, payload, UpdateBootstrap.ExecutablePath, dataDirectory), cancellation).ConfigureAwait(false);
-            using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, plan.EventName("ready"));
-            using var process = UpdateBootstrap.Start(plan.Runner, "--update-worker " + UpdateBootstrap.Quote(plan.PlanPath), plan.DataDirectory);
-            if (!await Task.Run(() => ready.WaitOne(10000)).ConfigureAwait(false)) throw new IOException("Update helper did not become ready.");
-            return true;
+            Process? process = null;
+            try
+            {
+                cancellation.ThrowIfCancellationRequested();
+                using var ready = new EventWaitHandle(false, EventResetMode.ManualReset, plan.EventName("ready"));
+                process = UpdateBootstrap.Start(plan.Runner, "--update-worker " + UpdateBootstrap.Quote(plan.PlanPath), plan.DataDirectory);
+                if (!await Task.Run(() => ready.WaitOne(10000)).ConfigureAwait(false)) throw new IOException("Update helper did not become ready.");
+                return true;
+            }
+            catch
+            {
+                // Never delete a helper's files while it might still complete the handshake.
+                try { if (process == null || process.HasExited) ReclaimPrepared(plan.PlanPath, allowLiveParent: true); } catch { }
+                throw;
+            }
+            finally { process?.Dispose(); }
         }
 
         internal void ReadOutcome()
@@ -230,6 +242,35 @@ namespace SonicRoute.Updates
             catch { }
         }
 
+        private static void ReclaimPrepared(string path, bool allowLiveParent)
+        {
+            using var gate = new Mutex(false, UpdateInstaller.GateName(AppRuntimeIdentity.Current.CommandEdition));
+            if (!UpdateBootstrap.TryAcquire(gate, 0)) return;
+            try
+            {
+                var plan = UpdateInstaller.ReadPlan(path);
+                UpdateInstaller.ValidatePlan(plan, plan.Package.Edition, UpdateBootstrap.Architecture);
+                if (plan.Status != "prepared" || !string.Equals(path, plan.PlanPath, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(plan.DataDirectory, AppDataRoot.DirectoryPath, StringComparison.OrdinalIgnoreCase)
+                    || !string.Equals(plan.TargetExe, UpdateBootstrap.ExecutablePath, StringComparison.OrdinalIgnoreCase)
+                    || UpdateInstaller.FindMarker(plan.TargetExe, plan.DataDirectory) != null) return;
+                if (!allowLiveParent)
+                {
+                    try
+                    {
+                        using var parent = Process.GetProcessById(plan.ParentId);
+                        if (!parent.HasExited && parent.StartTime.ToUniversalTime().Ticks == plan.ParentStartTicks) return;
+                    }
+                    catch (ArgumentException) { }
+                }
+                plan.Status = "aborted";
+                UpdateInstaller.WritePlan(plan);
+                UpdateInstaller.SafeDeleteTree(plan.WorkDirectory);
+                UpdateInstaller.SafeDeleteTree(plan.CacheDirectory);
+            }
+            finally { gate.ReleaseMutex(); }
+        }
+
         private static void Cleanup(string downloads, string keep)
         {
             // Only on a user-requested download; bounded to this updater-owned directory, never user data.
@@ -245,9 +286,15 @@ namespace SonicRoute.Updates
                 try
                 {
                     if (DateTime.UtcNow - Directory.GetLastWriteTimeUtc(directory) < TimeSpan.FromDays(7)) continue;
-                    var plan = UpdateInstaller.ReadPlan(Path.Combine(directory, "plan.json"));
+                    string path = Path.Combine(directory, "plan.json");
+                    var plan = UpdateInstaller.ReadPlan(path);
                     UpdateInstaller.ValidatePlan(plan, plan.Package.Edition, plan.Package.Architecture);
-                    if (File.Exists(Path.Combine(plan.TargetDirectory, UpdateInstaller.MarkerName))) continue;
+                    if (plan.Status == "prepared")
+                    {
+                        ReclaimPrepared(path, allowLiveParent: false);
+                        continue;
+                    }
+                    if (UpdateInstaller.FindMarker(plan.TargetExe, plan.DataDirectory) != null) continue;
                     if (plan.Status == "committed" || plan.Status == "rolledBack" || plan.Status == "aborted")
                     {
                         UpdateInstaller.SafeDeleteTree(plan.WorkDirectory);

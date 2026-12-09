@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "Suspendre la molette dans la zone de notification",
   "Tray.PauseWheelHint": "La pause est enregistrée et reste active après le redémarrage. Les raccourcis globaux restent disponibles.",
   "Tray.SaveFailed": "Enregistrement impossible ; paramètres inchangés.",
+  "Config.SharedConflict": "Une autre instance de SonicRoute a modifié les mêmes paramètres. Redémarrez SonicRoute et réessayez.",
   "Tray.AppUnavailable": "Application cible fermée ou session audio indisponible.",
   "Tray.SystemOutput": "Sortie système par défaut : {0}",
   "History.Title": "Historique des exécutions récentes",
