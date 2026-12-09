@@ -33,5 +33,6 @@ jobs:
         with:
           node-version: '24'
           package-manager-cache: false
+      - run: node --test docs/performance/anonymize.test.cjs
       - run: node docs/performance/render.cjs --check
       - run: node docs/readme/generate.cjs --check

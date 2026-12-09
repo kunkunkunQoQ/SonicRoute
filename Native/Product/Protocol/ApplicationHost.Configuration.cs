@@ -42,6 +42,27 @@ internal sealed partial class ApplicationHost
 
     partial void CaptureEditionConfiguration(ref Func<Dictionary<string, byte[]>>? capture);
 
+    internal async Task<string?> ResetConfigurationAsync()
+    {
+        if (Interlocked.CompareExchange(ref _handoff, 1, 0) != 0) return "Exp.ImportRestartFailed";
+        bool ready = false;
+        try
+        {
+            if (ProductProtocol.TransactionActive()) return "Exp.ImportRestartFailed";
+            using (var availability = ConfigurationTransfer.ProfileLease.TryAcquire())
+                if (availability == null) return "Exp.ImportProfileBusy";
+            ready = await ProductProtocol.ResetConfigurationOnRestartAsync().ConfigureAwait(false);
+            if (ready) _window.RequestExit();
+            return ready ? null : "Exp.ImportRestartFailed";
+        }
+        catch (Exception error)
+        {
+            ExceptionDiagnostics.Record("Config.Reset.Restart", error);
+            return "Exp.ImportRestartFailed";
+        }
+        finally { if (!ready) Volatile.Write(ref _handoff, 0); }
+    }
+
     internal async Task<string?> RestoreConfigurationAsync(ConfigurationTransfer.Prepared prepared, bool allowScriptRules)
     {
         if (ProductProtocol.TransactionActive() || Interlocked.CompareExchange(ref _handoff, 1, 0) != 0) return "Exp.ImportRestartFailed";

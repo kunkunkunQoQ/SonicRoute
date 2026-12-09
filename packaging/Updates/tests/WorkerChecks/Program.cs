@@ -178,14 +178,26 @@ internal static class Program
         var plan=UpdateInstaller.Prepare(release,Product,target,data);
         UpdateInstaller.Apply(plan);
         Check("real filesystem replacement with Unicode spaces symbols and renamed EXE",()=>Assert(UpdateProtocol.Hash(target)==release.Package!.Sha256));
+        string other = Path.Combine(Path.GetDirectoryName(target)!, "Other edition.exe");
+        string marker = UpdateInstaller.MarkerPath(target);
+        Check("pending update is scoped to the exact executable", () =>
+        {
+            Assert(UpdateInstaller.HasTransactionMarker(plan) && UpdateInstaller.FindMarker(other, data) == null);
+            Assert(string.Equals(UpdateInstaller.MarkerPath(target.ToUpperInvariant()), marker, StringComparison.OrdinalIgnoreCase));
+        });
+        string legacy = Path.Combine(Path.GetDirectoryName(target)!, UpdateInstaller.LegacyMarkerName);
+        File.Move(marker, legacy);
+        Check("legacy marker remains recoverable and is ignored by the unrelated executable", () =>
+            Assert(UpdateInstaller.HasTransactionMarker(plan) && UpdateInstaller.FindMarker(other, data) == null));
         UpdateInstaller.Rollback(plan);
+        Check("legacy recovery clears its old marker", () => Assert(!File.Exists(legacy)));
         Check("rollback restores exact old bytes and preserves user configuration/rules",()=>Assert(UpdateProtocol.Hash(target)==before&&File.ReadAllText(Path.Combine(data,"Automation","rule.json"))=="rule-preserved"&&File.ReadAllText(Path.Combine(data,"config.json"))=="{\"keep\":true}"));
         var plan2=UpdateInstaller.Prepare(release,Product,target,data);
         using(var locked=new FileStream(target,FileMode.Open,FileAccess.Read,FileShare.Read)) Throws(()=>UpdateInstaller.Apply(plan2));
         UpdateInstaller.Rollback(plan2);
         Check("locked running target fails without losing old executable",()=>Assert(UpdateProtocol.Hash(target)==before));
         var plan3=UpdateInstaller.Prepare(release,Product,target,data); UpdateInstaller.Apply(plan3); UpdateInstaller.Commit(plan3);
-        Check("commit clears pending marker and backup only after confirmation",()=>Assert(!File.Exists(Path.Combine(Path.GetDirectoryName(target)!,UpdateInstaller.MarkerName))&&!Directory.Exists(plan3.WorkDirectory)));
+        Check("commit clears pending marker and backup only after confirmation",()=>Assert(!File.Exists(UpdateInstaller.MarkerPath(target))&&!Directory.Exists(plan3.WorkDirectory)));
         var package=Package(Product); package.Architecture="arm64";
         Throws(()=>UpdateInstaller.StagePayload(package,Product,Path.Combine(Root,"wrong-arch"),release.Tag));
         Check("wrong PE machine rejected independently of manifest filename",()=>{});

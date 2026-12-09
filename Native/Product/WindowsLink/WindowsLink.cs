@@ -533,26 +533,33 @@ internal sealed class WindowsLink : IAsyncDisposable
 
         private async Task RespondAsync()
         {
-            while (!Token.IsCancellationRequested)
+            int receiveFailures = 0;
+            try
             {
-                try
+                while (!Token.IsCancellationRequested)
                 {
-                    var packet = await _discovery.ReceiveAsync(Token).ConfigureAwait(false);
-                    if (Remember(packet, expectQuery: true))
-                        await _discovery.SendAsync(Advertisement(false), packet.RemoteEndPoint, Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException) when (Token.IsCancellationRequested) { return; }
-                catch (ObjectDisposedException) when (Token.IsCancellationRequested) { return; }
-                catch (SocketException error)
-                {
-                    if (Token.IsCancellationRequested) return;
-                    if (error.SocketErrorCode != SocketError.ConnectionReset)
+                    UdpReceiveResult packet;
+                    try { packet = await _discovery.ReceiveAsync(Token).ConfigureAwait(false); }
+                    catch (SocketException error) when (!Token.IsCancellationRequested)
                     {
-                        ExceptionDiagnostics.Record("WindowsLink.Discovery", error);
-                        return;
+                        if (error.SocketErrorCode == SocketError.ConnectionReset) continue;
+                        if (receiveFailures == 0) ExceptionDiagnostics.Record("WindowsLink.DiscoveryReceive", error);
+                        receiveFailures = Math.Min(receiveFailures + 1, 4);
+                        await Task.Delay(125 << receiveFailures, Token).ConfigureAwait(false);
+                        continue;
+                    }
+                    receiveFailures = 0;
+                    if (!Remember(packet, expectQuery: true)) continue;
+                    try { await _discovery.SendAsync(Advertisement(false), packet.RemoteEndPoint, Token).ConfigureAwait(false); }
+                    catch (SocketException error) when (!Token.IsCancellationRequested)
+                    {
+                        if (error.SocketErrorCode != SocketError.ConnectionReset)
+                            ExceptionDiagnostics.Record("WindowsLink.DiscoveryReply", error);
                     }
                 }
             }
+            catch (Exception error) when (Token.IsCancellationRequested &&
+                error is OperationCanceledException or SocketException or ObjectDisposedException) { }
         }
 
         internal async Task FindAsync()

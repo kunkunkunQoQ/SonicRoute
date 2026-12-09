@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "Mausradsteuerung im Infobereich pausieren",
   "Tray.PauseWheelHint": "Die Mausradsteuerung bleibt auch nach einem Neustart von SonicRoute pausiert. Globale Tastenkürzel funktionieren weiterhin.",
   "Tray.SaveFailed": "Speichern nicht möglich; die Einstellungen wurden nicht geändert.",
+  "Config.SharedConflict": "Eine andere SonicRoute-Instanz hat dieselben Einstellungen geändert. Starten Sie SonicRoute neu und versuchen Sie es erneut.",
   "Tray.AppUnavailable": "Die Ziel-App wurde beendet oder ihre Audiositzung ist nicht verfügbar.",
   "Tray.SystemOutput": "Standardausgabegerät: {0}",
   "History.Title": "Letzte Regelausführungen",

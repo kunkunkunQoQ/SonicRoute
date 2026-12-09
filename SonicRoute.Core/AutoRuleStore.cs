@@ -401,6 +401,23 @@ namespace SonicRoute.Core
             }
         }
 
+#if NET10_0_OR_GREATER
+        // The editor does not own enablement or the scheduler's claim metadata.
+        public static void SaveEditedRule(AutoRule rule, string? defaultNamePrefix = null)
+        {
+            lock (_lock)
+            {
+                EnsureLoaded();
+                if (!_byId.TryGetValue(rule.Id, out var path) || _files[path].Rule is not AutoRule current)
+                    throw new IOException("The edited rule no longer exists.");
+                var updated = rule.Clone();
+                updated.Enabled = current.Enabled;
+                updated.LastRunKey = current.LastRunKey;
+                Save(updated, defaultNamePrefix);
+            }
+        }
+#endif
+
         /// <summary>原子保存一条规则：以名称命名，重名追加 (1)(2)…，成功后更新索引与修订号。</summary>
         public static void Save(AutoRule rule, string? defaultNamePrefix = null)
         {

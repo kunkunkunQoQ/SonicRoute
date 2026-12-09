@@ -1326,7 +1326,12 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             _editingRule.ScheduleTime = "08:00";
         }
         _editingRule.SetSteps(_editingSteps);
-        if (!actions.WriteRule(() => AutoRuleStore.Save(_editingRule, L10n.T("Auto.DefaultNamePrefix")))) return;
+        if (!actions.WriteRule(() =>
+        {
+            string prefix = L10n.T("Auto.DefaultNamePrefix");
+            if (_isNewDraft) AutoRuleStore.Save(_editingRule, prefix);
+            else AutoRuleStore.SaveEditedRule(_editingRule, prefix);
+        })) return;
         CancelHotkeyCapture();
         _isNewDraft = false;
         _templateHint = null;

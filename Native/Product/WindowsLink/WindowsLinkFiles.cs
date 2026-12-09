@@ -100,7 +100,6 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
                     requestId = client.Lane.Id;
                     try
                     {
-                        progress = new WindowsFileBatch.Progress(receiving, report);
                         await client.Lane.ExpectAckAsync(client.Token).ConfigureAwait(false);
                         result = root != null
                             ? await WindowsFileBatch.ReceiveAsync(client.Lane, root, selection, progress, client.Token).ConfigureAwait(false)

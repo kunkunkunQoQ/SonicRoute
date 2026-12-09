@@ -39,6 +39,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
     private readonly Dictionary<Guid, (Guid App, WindowsLinkSend Send)> _sending = [];
     private readonly Dictionary<Guid, NativeAppIconService.IconBitmap?> _iconCache = [];
     private readonly HashSet<Guid> _requestedIcons = [];
+    private readonly Dictionary<Guid, int> _iconRetries = [];
     private readonly HashSet<Guid> _pendingIcons = [];
     private IDisposable? _watch;
     private Channel<WindowsLinkApp[]>? _publishing;
@@ -321,6 +322,9 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
         Guid id = needed ? Guid.NewGuid() : _watching;
         _watching = needed ? id : Guid.Empty;
         _requestedIcons.Clear();
+        _iconRetries.Clear();
+        foreach (Guid empty in _iconCache.Where(entry => entry.Value == null).Select(entry => entry.Key).ToArray())
+            _iconCache.Remove(empty);
         _ = SendWatchAsync(id, needed);
     }
 
@@ -394,6 +398,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
             }
             var active = apps.Select(app => app.Icon).Concat(_receiving.Values.Select(source => source.App.Icon)).ToHashSet();
             _requestedIcons.RemoveWhere(key => !active.Contains(key));
+            foreach (var old in _iconRetries.Keys.Where(key => !active.Contains(key)).ToArray()) _iconRetries.Remove(old);
             foreach (var old in _iconCache.Keys.Where(key => !active.Contains(key)).ToArray()) _iconCache.Remove(old);
         }
         if (updatedIcons != null)
@@ -463,12 +468,41 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
         bool updateSource;
         lock (_gate)
         {
-            if (!_requestedIcons.Remove(id)) return;
+            if (!_requestedIcons.Contains(id)) return;
+            int retries = _iconRetries.GetValueOrDefault(id);
+            if (icon == null && _watching != Guid.Empty && retries < 2)
+            {
+                _iconRetries[id] = retries + 1;
+                _ = RetryIconAsync(id, _watching, retries + 1);
+                return;
+            }
+            _requestedIcons.Remove(id);
+            _iconRetries.Remove(id);
             _iconCache[id] = icon;
             updateSource = _receiving.Values.Any(source => source.IsActive && source.App.Icon == id);
         }
         CatalogChanged?.Invoke();
         if (updateSource) _owner.NotifySources();
+    }
+
+    private async Task RetryIconAsync(Guid id, Guid watch, int retry)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(retry == 1 ? 2 : 4), Token).ConfigureAwait(false);
+            lock (_gate)
+                if (_watching != watch || !_requestedIcons.Contains(id) || _iconRetries.GetValueOrDefault(id) != retry) return;
+            await SendAsync(WindowsLinkMessage.GetIcon, id, default, Token).ConfigureAwait(false);
+        }
+        catch
+        {
+            lock (_gate)
+                if (_watching == watch && _iconRetries.GetValueOrDefault(id) == retry)
+                {
+                    _requestedIcons.Remove(id);
+                    _iconRetries.Remove(id);
+                }
+        }
     }
 
     internal Task StartReceivingAsync(WindowsLinkApp app, bool shared)

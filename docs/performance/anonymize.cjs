@@ -65,7 +65,7 @@ function anonymize(input, order = 0) {
     const out = {};
     for (const [k,x] of Object.entries(v)) {
       if (k === 'Pid') {
-        if (x === null || already) out[k]=x;
+        if (x === null) out[k]=x;
         else { if (!pids.has(x)) pids.set(x,pids.size+1); out[k]=pids.get(x); }
       } else if (k === 'StartUtcTicks') {
         if (x === null) out.ProcessInstance=null;

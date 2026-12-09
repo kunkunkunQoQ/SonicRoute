@@ -587,6 +587,10 @@ namespace SonicRoute.Core
             lock (_writeLock)
             {
                 lock (_lock) if (_cache != null) return _cache;
+#if NET10_0_OR_GREATER
+                using var profile = ProfileWriteLease.Acquire();
+                RememberDiskConfig(null);
+#endif
                 // Serialize the one-time read/quarantine with saves and other first-load callers.
                 bool migratedRules = AutoRuleStore.MigrateLegacyIfNeeded();
                 AppConfig cfg;
@@ -614,6 +618,9 @@ namespace SonicRoute.Core
                         {
                             preserved = ConfigPath + ".corrupt-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N");
                             File.Move(ConfigPath, preserved);
+#if NET10_0_OR_GREATER
+                            RememberDiskConfig(null);
+#endif
                             _savesBlocked = false;
                         }
                         catch (Exception preserveError)
@@ -621,7 +628,14 @@ namespace SonicRoute.Core
                     }
                     if (usedBackup && preserved != null && !_savesBlocked)
                     {
-                        try { AtomicFile.WriteAllText(ConfigPath, JsonSerializer.Serialize(cfg, WriteContract)); }
+                        try
+                        {
+                            string recoveredJson = JsonSerializer.Serialize(cfg, WriteContract);
+                            AtomicFile.WriteAllText(ConfigPath, recoveredJson);
+#if NET10_0_OR_GREATER
+                            RememberDiskConfig(recoveredJson);
+#endif
+                        }
                         catch (Exception restoreError) { _savesBlocked = true; ExceptionDiagnostics.Record("Config.RestoreBackup", restoreError); }
                     }
                     LoadWarning = new LoadWarningInfo(preserved, usedBackup, _savesBlocked);
@@ -640,7 +654,11 @@ namespace SonicRoute.Core
 
         private static AppConfig ReadConfig(string path)
         {
-            var cfg = JsonSerializer.Deserialize<AppConfig>(File.ReadAllText(path), ReadContract)
+            string json = File.ReadAllText(path);
+#if NET10_0_OR_GREATER
+            if (string.Equals(path, ConfigPath, StringComparison.Ordinal)) RememberDiskConfig(json);
+#endif
+            var cfg = JsonSerializer.Deserialize<AppConfig>(json, ReadContract)
                 ?? throw new JsonException("The configuration root must be an object.");
             return cfg;
         }
@@ -654,8 +672,15 @@ namespace SonicRoute.Core
 
         private static void WriteConfig(string json)
         {
+#if NET10_0_OR_GREATER
+            using var profile = ProfileWriteLease.Acquire();
+            bool merged = MergeOtherEditionChanges(ref json);
+#endif
             BackupBeforeWrite();
             AtomicFile.WriteAllText(ConfigPath, json);
+#if NET10_0_OR_GREATER
+            RememberDiskConfig(json, merged);
+#endif
         }
 
         public static void Save(AppConfig config)
@@ -665,15 +690,18 @@ namespace SonicRoute.Core
         }
 
         /// <summary>保存并报告是否成功落盘；保留原有内存缓存更新行为。</summary>
-        public static bool TrySave(AppConfig config) => WriteSnapshot(config, restoreOnFailure: false);
+        public static bool TrySave(AppConfig config) => WriteSnapshot(config, restoreOnFailure: false, out _);
 
 #if NET10_0_OR_GREATER
         /// <summary>Owner-thread UI commit. Restore the live object when its replacement cannot be written.</summary>
-        public static bool TryCommit(AppConfig config) => WriteSnapshot(config, restoreOnFailure: true);
+        public static bool TryCommit(AppConfig config) => TryCommit(config, out _);
+        public static bool TryCommit(AppConfig config, out bool sharedConflict) =>
+            WriteSnapshot(config, restoreOnFailure: true, out sharedConflict);
 #endif
 
-        private static bool WriteSnapshot(AppConfig config, bool restoreOnFailure)
+        private static bool WriteSnapshot(AppConfig config, bool restoreOnFailure, out bool sharedConflict)
         {
+            sharedConflict = false;
             // Capture on the settings owner before entering the I/O serialization lock.
             AppConfig snapshot;
             try { snapshot = config.Snapshot(); }
@@ -703,6 +731,7 @@ namespace SonicRoute.Core
                 {
                     ExceptionDiagnostics.Record("Config.Save", ex);
 #if NET10_0_OR_GREATER
+                    sharedConflict = ex is SharedSettingsConflictException;
                     lock (_lock)
                     {
                         if (restoreOnFailure && version == _saveVersion && _committedSnapshot is { } last)
@@ -766,7 +795,17 @@ namespace SonicRoute.Core
                 // This explicit reset is allowed to replace defaults, but retain the previous settings.
                 bool wasBlocked = _savesBlocked;
                 _savesBlocked = false;
-                try { BackupBeforeWrite(); if (File.Exists(ConfigPath)) File.Delete(ConfigPath); }
+                try
+                {
+#if NET10_0_OR_GREATER
+                    using var profile = ProfileWriteLease.Acquire();
+#endif
+                    BackupBeforeWrite();
+                    if (File.Exists(ConfigPath)) File.Delete(ConfigPath);
+#if NET10_0_OR_GREATER
+                    RememberDiskConfig(null);
+#endif
+                }
                 catch (Exception ex)
                 {
                     _savesBlocked = wasBlocked;
@@ -886,8 +925,14 @@ namespace SonicRoute.Core
                     lock (_lock) precedingVersion = _saveVersion;
                     var dir = Path.GetDirectoryName(ConfigPath);
                     if (dir != null) Directory.CreateDirectory(dir);
+#if NET10_0_OR_GREATER
+                    using var profile = ProfileWriteLease.Acquire();
+#endif
                     BackupBeforeWrite();
                     AtomicFile.WriteAllBytes(ConfigPath, ordinary);
+#if NET10_0_OR_GREATER
+                    RememberDiskConfig(System.Text.Encoding.UTF8.GetString(ordinary));
+#endif
                     PublishReplacement(precedingVersion, null, config);
                 }
                 return true;

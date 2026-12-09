@@ -313,16 +313,6 @@ internal sealed partial class ApplicationHost
         if (mainView is { IsVisible: true }) mainView.Invalidate();
     }
 
-    internal void RestartPreview() => _ = RestartViewAsync();
-    private async Task RestartViewAsync()
-    {
-        try
-        {
-            if (await ProductProtocol.RestartAsync().ConfigureAwait(false)) _window.RequestExit();
-        }
-        catch (Exception error) { HandleError(error); }
-    }
-
     internal void OpenProductMain() => _feedback.Publish(FeedbackKind.OpenMain);
 #if SONICROUTE_PHONE
     internal void OpenPhoneManagement(string? profileId, bool airPlay) => EnsureMainShell().OpenPhoneDevice(profileId, airPlay);

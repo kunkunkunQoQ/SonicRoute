@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "暫停系統匣的滾輪操作",
   "Tray.PauseWheelHint": "暫停狀態會儲存，重新啟動後仍會生效；全域快速鍵仍可使用。",
   "Tray.SaveFailed": "無法儲存，設定未變更",
+  "Config.SharedConflict": "另一個 SonicRoute 執行個體修改了相同的設定。請重新啟動 SonicRoute 後再試。",
   "Tray.AppUnavailable": "目標應用程式已結束或音訊工作階段無法使用",
   "Tray.SystemOutput": "系統預設播放：{0}",
   "History.Title": "最近的執行記錄",

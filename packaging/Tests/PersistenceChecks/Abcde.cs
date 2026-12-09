@@ -90,6 +90,43 @@ internal static partial class Program
             rule.Name = "changed metadata"; AutoRuleStore.Save(rule);
             var second = AutoRuleStore.ReadDisplaySnapshot(first.Revision);
             Check(second.Fingerprints![rule.Id] != fingerprint, "rule edit invalidates cached display fingerprint");
+#if NET10_0_OR_GREATER
+            var once = new AutoRule
+            {
+                Id = "once-edit", Name = "Once before editor", Enabled = true,
+                Trigger = AutoRuleTrigger.Schedule, ScheduleMode = 0, ScheduleTime = "12:34"
+            };
+            AutoRuleStore.Save(once);
+            var draft = AutoRuleStore.Find(once.Id)!;
+            Check(AutoRuleStore.ClaimScheduledRun(once, "2026-10-23 12:34") != null, "once fixture claimed");
+            draft.Name = "Once after editor";
+            AutoRuleStore.SaveEditedRule(draft);
+            var stored = AutoRuleStore.Find(once.Id)!;
+            Check(stored.Name == draft.Name && !stored.Enabled && stored.LastRunKey == "2026-10-23 12:34",
+                "saving a stale editor does not re-enable a claimed once rule");
+
+            var live = ConfigService.Load();
+            var external = Disk();
+            external.AppNames["other"] = "other edition";
+            external.HiddenPanelApps.Add("external.exe");
+            File.WriteAllText(ConfigService.ConfigPath, JsonSerializer.Serialize(external));
+            live.FixedAppName = "local edit";
+            Check(ConfigService.TryCommit(live) && Disk().FixedAppName == "local edit"
+                && Disk().AppNames["other"] == "other edition", "different settings merge across editions");
+            live.FixedAppName = "second local edit";
+            Check(ConfigService.TryCommit(live) && Disk().AppNames["other"] == "other edition"
+                && Disk().HiddenPanelApps.Contains("external.exe"),
+                "a subsequent save still preserves the other edition's settings");
+            byte[] beforeConflict = File.ReadAllBytes(ConfigService.ConfigPath);
+            live.AppNames["local"] = "local edition";
+            Check(!ConfigService.TryCommit(live, out bool sharedConflict) && sharedConflict
+                && !live.AppNames.ContainsKey("local") && File.ReadAllBytes(ConfigService.ConfigPath).SequenceEqual(beforeConflict),
+                "conflicting dictionary edit leaves the disk unchanged");
+            live.HiddenPanelApps.Add("local.exe");
+            Check(!ConfigService.TryCommit(live, out sharedConflict) && sharedConflict
+                && !live.HiddenPanelApps.Contains("local.exe") && File.ReadAllBytes(ConfigService.ConfigPath).SequenceEqual(beforeConflict),
+                "conflicting list edit leaves the disk unchanged");
+#endif
             AutoRuleStore.Shutdown();
         }
         finally { ConfigService.FlushPendingSaves(); ConfigService.SaveCompleted -= saved; }

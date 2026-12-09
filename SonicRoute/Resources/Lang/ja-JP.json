@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "通知領域でのホイール操作を一時停止",
   "Tray.PauseWheelHint": "一時停止状態は保存され、再起動後も有効です。グローバルショートカットは引き続き使用できます。",
   "Tray.SaveFailed": "保存できません。設定は変更されていません。",
+  "Config.SharedConflict": "別の SonicRoute インスタンスが同じ設定を変更しました。SonicRoute を再起動してからやり直してください。",
   "Tray.AppUnavailable": "対象アプリは終了したか、オーディオセッションを利用できません。",
   "Tray.SystemOutput": "システム既定の出力：{0}",
   "History.Title": "最近の実行履歴",

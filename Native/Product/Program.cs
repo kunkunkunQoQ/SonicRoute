@@ -41,6 +41,8 @@ internal static partial class Program
         bool handoff = RestartCoordinator.IsHandoff(args);
         if (!ProductProtocol.BeforeStartup(env, ref args)) return 0;
         (string Id, bool AllowScripts)? restore = null;
+        bool reset = handoff && args is ["--reset-configuration"];
+        if (reset) args = ["--main"];
         if (handoff && args is ["--restore-configuration", var id, var scripts])
         {
             if (!Guid.TryParseExact(id, "N", out _) || scripts is not ("allow-scripts" or "disable-scripts")) return 2;
@@ -78,7 +80,7 @@ internal static partial class Program
         }
 
         string? importMessage = null;
-        if (restore != null || ConfigurationFiles.RecoveryPending)
+        if (reset || restore != null || ConfigurationFiles.RecoveryPending)
         {
             using var lease = ConfigurationTransfer.ProfileLease.TryAcquire();
             if (lease == null)
@@ -110,6 +112,8 @@ internal static partial class Program
                         importMessage = "Exp.ImportApplyFailed";
                     }
                 }
+                else if (reset && !ConfigService.TryResetToDefault(out _))
+                    importMessage = "Tray.SaveFailed";
             }
         }
         var config = ApplicationHost.LoadSettings(env.IsIsolated);

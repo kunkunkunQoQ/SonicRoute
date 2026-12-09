@@ -106,12 +106,12 @@ internal static class ViewPersistence
 {
     internal static bool CommitSettings(this IViewHostActions actions, bool notify = false)
     {
-        if (SonicRoute.Core.ConfigService.TryCommit(actions.Config))
+        if (SonicRoute.Core.ConfigService.TryCommit(actions.Config, out bool sharedConflict))
         {
             if (notify) actions.NotifySettingsChanged();
             return true;
         }
-        actions.ShowNotice(L10n.T("Tray.SaveFailed"));
+        actions.ShowNotice(L10n.T(sharedConflict ? "Config.SharedConflict" : "Tray.SaveFailed"));
         actions.Invalidate();
         return false;
     }

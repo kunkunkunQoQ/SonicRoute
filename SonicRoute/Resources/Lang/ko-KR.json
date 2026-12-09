@@ -573,6 +573,7 @@
   "Tray.PauseWheel": "알림 영역 휠 조작 일시 중지",
   "Tray.PauseWheelHint": "일시 중지 상태는 저장되어 재시작 후에도 유지됩니다. 전역 단축키는 계속 사용할 수 있습니다.",
   "Tray.SaveFailed": "저장할 수 없습니다. 설정이 변경되지 않았습니다.",
+  "Config.SharedConflict": "다른 SonicRoute 인스턴스가 같은 설정을 변경했습니다. SonicRoute를 다시 시작한 후 다시 시도하세요.",
   "Tray.AppUnavailable": "대상 앱이 종료되었거나 오디오 세션을 사용할 수 없습니다.",
   "Tray.SystemOutput": "시스템 기본 출력: {0}",
   "History.Title": "최근 실행 기록",

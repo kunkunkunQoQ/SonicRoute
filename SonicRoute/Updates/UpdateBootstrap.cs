@@ -66,10 +66,11 @@ namespace SonicRoute.Updates
             using var gate = new Mutex(false, UpdateInstaller.GateName(gateScope ?? edition));
             bool available = TryAcquire(gate, 0);
             if (available) gate.ReleaseMutex();
-            string marker = Path.Combine(Path.GetDirectoryName(ExecutablePath)!, UpdateInstaller.MarkerName);
+            if (!updated && !available) { alert("Upd.InProgress"); return false; }
+            string? marker = UpdateInstaller.FindMarker(ExecutablePath, dataDirectory);
             if (updated)
             {
-                if (!Guid.TryParseExact(args[1], "N", out _) || available || !File.Exists(marker) || File.ReadAllText(marker) != args[1]) return false;
+                if (!Guid.TryParseExact(args[1], "N", out _) || available || marker == null || File.ReadAllText(marker) != args[1]) return false;
                 var p = UpdateInstaller.ReadPlan(Path.Combine(dataDirectory, "Updates", "transactions", args[1], "plan.json"));
                 UpdateInstaller.ValidatePlan(p, edition, Architecture);
                 validateTarget?.Invoke(p.TargetExe);
@@ -78,8 +79,7 @@ namespace SonicRoute.Updates
                 Pending = p;
                 return true;
             }
-            if (!available) { alert("Upd.InProgress"); return false; }
-            if (File.Exists(marker))
+            if (marker != null)
             {
                 string id = File.ReadAllText(marker);
                 if (!Guid.TryParseExact(id, "N", out _)) { alert("Upd.RecoveryRequired"); return false; }
@@ -122,6 +122,8 @@ namespace SonicRoute.Updates
             bool restart = false;
             try
             {
+                gateOwned = TryAcquire(gate, 0);
+                if (!gateOwned) return;
                 plan = UpdateInstaller.ReadPlan(path);
                 UpdateInstaller.ValidatePlan(plan, edition, Architecture);
                 validateTarget?.Invoke(plan.TargetExe);
@@ -129,12 +131,8 @@ namespace SonicRoute.Updates
                     || !Path.GetFullPath(dataDirectory).Equals(plan.DataDirectory, StringComparison.OrdinalIgnoreCase)
                     || !ExecutablePath.Equals(plan.Runner, StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException("Untrusted worker plan.");
                 validated = true;
-                if ((!recover && plan.Status != "prepared") || (recover &&
-                    (!File.Exists(Path.Combine(plan.TargetDirectory, UpdateInstaller.MarkerName)) ||
-                    File.ReadAllText(Path.Combine(plan.TargetDirectory, UpdateInstaller.MarkerName)) != plan.Id)))
+                if ((!recover && plan.Status != "prepared") || (recover && !UpdateInstaller.HasTransactionMarker(plan)))
                     throw new InvalidDataException("Update transaction is not pending.");
-                gateOwned = TryAcquire(gate, 0);
-                if (!gateOwned) { validated = false; return; }
                 if (!recover)
                 {
                     using var parent = Process.GetProcessById(plan.ParentId);

@@ -49,7 +49,44 @@ namespace SonicRoute.Updates
 
     internal static class UpdateInstaller
     {
-        internal const string MarkerName = ".sonicroute-update.pending";
+        internal const string LegacyMarkerName = ".sonicroute-update.pending";
+
+        internal static string MarkerPath(string targetExe)
+        {
+            using var sha = System.Security.Cryptography.SHA256.Create();
+            var name = System.Text.Encoding.UTF8.GetBytes(Path.GetFileName(targetExe).ToUpperInvariant());
+            return Path.Combine(Path.GetDirectoryName(targetExe)!, ".sonicroute-update-" + UpdateProtocol.Hex(sha.ComputeHash(name)) + ".pending");
+        }
+
+        internal static string? FindMarker(string targetExe, string dataDirectory)
+        {
+            string marker = MarkerPath(targetExe);
+            if (File.Exists(marker)) return marker;
+            string legacy = Path.Combine(Path.GetDirectoryName(targetExe)!, LegacyMarkerName);
+            if (!File.Exists(legacy)) return null;
+            // Ignore an old shared marker only when its journal positively identifies a different executable.
+            try
+            {
+                string id = File.ReadAllText(legacy);
+                if (Guid.TryParseExact(id, "N", out _))
+                {
+                    string cache = Path.Combine(dataDirectory, "Updates", "transactions", id);
+                    var owner = ReadPlan(Path.Combine(cache, "plan.json"));
+                    if (owner.Id == id && string.Equals(owner.CacheDirectory, cache, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(owner.DataDirectory, dataDirectory, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(Path.GetDirectoryName(owner.TargetExe), Path.GetDirectoryName(targetExe), StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(owner.TargetExe, targetExe, StringComparison.OrdinalIgnoreCase)) return null;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException or ArgumentException) { }
+            return File.Exists(legacy) ? legacy : null;
+        }
+
+        internal static bool HasTransactionMarker(InstallPlan plan)
+        {
+            string? marker = FindMarker(plan.TargetExe, plan.DataDirectory);
+            return marker != null && File.ReadAllText(marker) == plan.Id;
+        }
         internal static string GateName(string edition) => @"Local\SonicRoute.UpdateGate." + edition;
 
         internal static void WritePlan(InstallPlan plan)
@@ -168,7 +205,7 @@ namespace SonicRoute.Updates
             plan.CacheDirectory = Path.Combine(plan.DataDirectory, "Updates", "transactions", plan.Id);
             UpdateProtocol.RejectReparsePoints(plan.TargetExe);
             UpdateProtocol.RejectReparsePoints(plan.CacheDirectory);
-            if (File.Exists(Path.Combine(plan.TargetDirectory, MarkerName))) throw new IOException("An update needs recovery first.");
+            if (FindMarker(plan.TargetExe, plan.DataDirectory) != null) throw new IOException("An update needs recovery first.");
             try
             {
                 // Creating staging under the actual executable directory is the write permission check.
@@ -236,7 +273,7 @@ namespace SonicRoute.Updates
             }
             // Journal and marker reach disk before the first replacement. All old files already have backups.
             plan.Status = "installing"; WritePlan(plan);
-            string marker = Path.Combine(plan.TargetDirectory, MarkerName);
+            string marker = MarkerPath(plan.TargetExe);
             using (var stream = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.Read))
             {
                 byte[] id = System.Text.Encoding.ASCII.GetBytes(plan.Id);
@@ -296,8 +333,8 @@ namespace SonicRoute.Updates
 
         private static void DeleteMarker(InstallPlan p)
         {
-            string marker = Path.Combine(p.TargetDirectory, MarkerName);
-            if (File.Exists(marker) && File.ReadAllText(marker) == p.Id) File.Delete(marker);
+            string? marker = FindMarker(p.TargetExe, p.DataDirectory);
+            if (marker != null && File.ReadAllText(marker) == p.Id) File.Delete(marker);
         }
 
         internal static void SafeDeleteTree(string directory)

@@ -336,12 +336,15 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         if (!_disposed) actions.ShowNotice(L10n.T(result));
     }
 
-    private void ResetConfig()
+    private async void ResetConfig()
     {
-        if (!NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Exp.ClearConfig"), L10n.T("Exp.ClearConfigHint")))
+        if (_configBusy ||
+            !NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Exp.ClearConfig"), L10n.T("Exp.ClearConfigHint")))
             return;
-        if (ConfigService.TryResetToDefault(out _)) actions.Host.RestartPreview();
-        else actions.ShowNotice(L10n.T("Tray.SaveFailed"));
+        actions.CloseInlineEdit(commit: true);
+        SetConfigBusy(true);
+        string? error = await actions.Host.ResetConfigurationAsync().ConfigureAwait(false);
+        if (error != null) actions.Host.PostContinuation(() => FinishConfigOperation(error));
     }
 
     public bool OnPointerMove(float x, float y, bool leftDown) => leftDown && _scroll.DragMove(y);

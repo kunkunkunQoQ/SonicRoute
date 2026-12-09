@@ -65,24 +65,30 @@ internal static class AppPlaybackRestore
     internal static bool Save(int pid, PlaybackAppIdentity? app, string[] outputs, string preferred)
     {
         if (app == null) return outputs.Length < 2;
-        if (outputs.Length < 2 && !SavedPlaybackStore.ReadAll().ContainsKey(app.Value.Key)) return true;
-#if SONICROUTE_PHONE
-        string? Persistent(string id) => PhoneRoutingHost.GetPersistentOutputId(id);
-        var stable = outputs.Select(Persistent).ToArray();
-        if (stable.Any(id => id == null)) return false;
-        var ids = stable.Select(id => id!).ToArray();
-        string first = Persistent(preferred) ?? ids.FirstOrDefault() ?? preferred;
-#else
+        var previous = SavedPlaybackStore.ReadAll();
         var ids = outputs;
         string first = preferred;
+#if SONICROUTE_PHONE
+        if (outputs.Length > 1)
+        {
+            string? Persistent(string id) => PhoneRoutingHost.GetPersistentOutputId(id);
+            var stable = outputs.Select(Persistent).ToArray();
+            if (stable.Any(id => id == null)) return false;
+            ids = stable.Select(id => id!).ToArray();
+            first = Persistent(preferred) ?? ids.FirstOrDefault() ?? preferred;
+        }
 #endif
+        // Re-read under the store's interprocess writer lock even with an empty local cache.
         if (!SavedPlaybackStore.TrySave(app.Value.Key, ids, first)) return false;
+        var saved = SavedPlaybackStore.ReadAll();
         lock (Gate)
         {
-            if (SavedPlaybackStore.ReadAll().TryGetValue(app.Value.Key, out var choice))
+            if (saved.TryGetValue(app.Value.Key, out var choice))
+            {
                 AppliedRoutes[pid] = new Applied(app.Value, choice, outputs, true);
-            else AppliedRoutes.Remove(pid);
-            ScheduleScan();
+                ScheduleScan();
+            }
+            else if (AppliedRoutes.Remove(pid) || !ReferenceEquals(previous, saved)) ScheduleScan();
         }
         return true;
     }

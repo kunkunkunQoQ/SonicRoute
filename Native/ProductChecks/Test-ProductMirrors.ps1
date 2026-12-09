@@ -102,6 +102,15 @@ try{
     if($replaced -ne 'ok' -or (MirrorStatus $secondPid).Active){throw 'Manual single-output selection failed to retire the restored mirrors.'}
     $remaining=Get-Content -Raw -LiteralPath $saved|ConvertFrom-Json -AsHashtable
     if($remaining.Count -ne 0){throw 'Manual single selection left a stale saved intent.'}
+    # Model a peer edition publishing the shared file after this host cached an empty snapshot.
+    foreach($singleCommand in @(@{Arguments=@('route',"$secondPid",'render','default')}, @{Arguments=@('outputs-set',"$secondPid",$sentinel,$sentinel)})){
+        $incoming="$saved.other-instance.tmp"
+        Copy-Item -LiteralPath (Join-Path $root 'saved-multi.json') -Destination $incoming
+        [IO.File]::Move($incoming,$saved,$true)
+        if((Control $singleCommand.Arguments) -ne 'ok'){throw 'Single selection after external save failed.'}
+        $remaining=Get-Content -Raw -LiteralPath $saved|ConvertFrom-Json -AsHashtable
+        if($remaining.Count -ne 0){throw "Stale selection not cleared by $($singleCommand.Arguments[0])."}
+    }
     if((Control @('default','render','multimedia')) -ne $default){throw 'System default endpoint changed.'}
     $null=Control (@('outputs-set',"$secondPid",$sentinel,$sentinel)+$extras)
     $activeAtExit=MirrorStatus $secondPid
