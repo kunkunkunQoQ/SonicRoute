@@ -17,7 +17,7 @@ internal sealed partial class ApplicationHost
 #if SONICROUTE_PHONE
         await externalVolumeWrites.ConfigureAwait(false);
 #endif
-        AppConfig snapshot = await OnOwner(() => _config.Snapshot()).ConfigureAwait(false);
+        var resolveSettings = await OnOwner(() => ConfigService.CapturePortableSettings(_config)).ConfigureAwait(false);
         await Task.Run(() =>
         {
             var sections = edition?.Invoke() ?? new Dictionary<string, byte[]>(StringComparer.Ordinal);
@@ -29,7 +29,7 @@ internal sealed partial class ApplicationHost
             if (phones != null || File.Exists(existingPath) || File.Exists(existingPath + ".bak"))
                 sections.Add("AndroidPhones", (phones ?? new(existingPath)).CaptureTransfer());
 #endif
-            ConfigurationTransfer.Export(path, snapshot, sections);
+            ConfigurationTransfer.Export(path, resolveSettings(), sections);
         }).ConfigureAwait(false);
     }
 

@@ -67,9 +67,13 @@ function anonymize(input, order = 0) {
       if (k === 'Pid') {
         if (x === null) out[k]=x;
         else { if (!pids.has(x)) pids.set(x,pids.size+1); out[k]=pids.get(x); }
+      } else if (k === 'ProcessInstance') {
+        if (Object.hasOwn(v, 'StartUtcTicks')) continue; // Raw capture identity wins if both exist.
+        if (x === null) out.ProcessInstance=null;
+        else { const id='alias:'+String(x); if(!instances.has(id))instances.set(id,instances.size+1);out.ProcessInstance=instances.get(id); }
       } else if (k === 'StartUtcTicks') {
         if (x === null) out.ProcessInstance=null;
-        else { const id=String(v.Pid)+':'+String(x); if(!instances.has(id))instances.set(id,instances.size+1);out.ProcessInstance=instances.get(id); }
+        else { const id='raw:'+String(v.Pid)+':'+String(x); if(!instances.has(id))instances.set(id,instances.size+1);out.ProcessInstance=instances.get(id); }
       } else if (k === 'TargetDeviceSerial' || k === 'TargetHost') out[k]=null;
       else if (allowed.has(k)) out[k] = clean(x,k);
     }
