@@ -31,7 +31,11 @@ internal sealed record WindowsLinkSettings(bool Enabled, string Name, WindowsLin
     public override string ToString() => $"WindowsLinkSettings(Enabled={Enabled}, Paired={Trusted?.Length ?? 0}, RelayConfigured={RelayToken != null})";
 }
 internal sealed record WindowsLinkApp(Guid Instance, string Application, string Name, bool CanCapture, Guid Icon, bool DeviceAudio = false);
-internal sealed record WindowsLinkDevice(string Id, string Name, bool Connected, bool Paused);
+internal enum WindowsLinkRoute { None, Lan, Relay }
+internal sealed record WindowsLinkDevice(string Id, string Name, WindowsLinkRoute Route, bool Paused)
+{
+    internal bool Connected => Route != WindowsLinkRoute.None;
+}
 internal sealed record WindowsLinkCandidate(string Id, string Name, System.Net.IPEndPoint Endpoint);
 internal sealed record WindowsLinkPairing(string Name, string Code, TaskCompletionSource<bool> Decision, Action Cancel);
 

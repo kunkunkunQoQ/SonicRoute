@@ -107,8 +107,20 @@ internal sealed class WindowsLink : IAsyncDisposable
     internal string Name => _settings.Name;
     internal WindowsLinkPairing? Pairing => _network?.Pairing;
     internal WindowsLinkCandidate[] Nearby => _network?.Nearby() ?? [];
-    internal WindowsLinkDevice[] Devices => _settings.Trusted.Select(peer => new WindowsLinkDevice(peer.Id, peer.Name,
-        _network?.Connected(peer.Id) != null, peer.Paused)).ToArray();
+    internal WindowsLinkDevice[] Devices
+    {
+        get
+        {
+            var network = _network;
+            return _settings.Trusted.Select(peer => new WindowsLinkDevice(peer.Id, peer.Name,
+                network?.Connected(peer.Id) switch
+                {
+                    { Relayed: true } => WindowsLinkRoute.Relay,
+                    not null => WindowsLinkRoute.Lan,
+                    _ => WindowsLinkRoute.None,
+                }, peer.Paused)).ToArray();
+        }
+    }
     internal WindowsLinkPeer? Connected(string id) => _network?.Connected(id);
     internal IEnumerable<WindowsLinkReceive> Sources => _sources.Values.Where(source => source.IsActive);
     internal Task PhoneRemovedAsync(AndroidDevice device) =>
