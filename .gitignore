@@ -86,9 +86,6 @@ SonicRoute.wiki/
 /HANDOFF.md
 /NATIVE-AOT-HANDOFF.md
 /Native/Product/Parity/
-/SonicRoute app/docs/codex-*.md
-/SonicRoute app/docs/verified-handoff-*.md
-/SonicRoute app/docs/windows-android-audit.md
 /packaging/ARCHITECTURE-REVIEW-*.md
 /packaging/DEVELOPMENT-HANDOFF.md
 /packaging/MEMORY-PLAN.md
@@ -111,7 +108,6 @@ SonicRoute.wiki/
 Thumbs.db
 .DS_Store
 **/.gradle/
-SonicRoute app/local.properties
 .env
 .env.*
 !.env.example

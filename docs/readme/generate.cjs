@@ -289,7 +289,7 @@ function renderAI(shared) {
     '```', '',
     '## 3. Architecture, Tech Stack & Editions', '',
     `The Android companion (API 29+, target 35) is optional for PC connections (Windows Full connects over USB or wireless ADB without requiring a companion APK) and also runs standalone on-device to route individual phone apps to chosen playback outputs (speaker, Bluetooth, wired/USB) or dual outputs using Shizuku or direct Root. It ships a signed APK and SHA-256 checksums in its own repository. Moving from an early debug build to the signed release requires uninstalling the debug build, which clears its local pairings and settings. [Android ${shared.androidRelease} APK and checksums](${androidReleases}/tag/${shared.androidRelease}) · [Installation guide](${androidInstall})`, '',
-    `Current Android development takes place in the companion repository. The desktop tree retains the original source snapshot under \`SonicRoute app/\`. [Android source](${shared.androidRepository}) · [Android project README](${shared.androidRepository}/blob/main/README.md) · [Windows connection guide](${wiki(pages.deviceGuide)})`, '',
+    `Android source and development documentation live in the companion repository. [Android source](${shared.androidRepository}) · [Android project README](${shared.androidRepository}/blob/main/README.md) · [Windows connection guide](${wiki(pages.deviceGuide)})`, '',
     '### 3.1 Solution & Project Topology', '',
     '| Solution / Project | Target & Mode | Role | Notes |',
     '|---|---|---|---|',
