@@ -132,15 +132,20 @@ public final class AudioOutputBridge {
         return result.isEmpty() ? "default" : result;
     }
 
-    static String bluetoothSinkKey(AudioDeviceInfo device) {
+    private static String bluetoothAddress(AudioDeviceInfo device) {
         String address = safeAddress(device);
+        return "00:00:00:00:00:00".equals(address) || "02:00:00:00:00:00".equals(address) ? "" : address.toUpperCase(Locale.ROOT);
+    }
+
+    static String bluetoothSinkKey(AudioDeviceInfo device) {
+        String address = bluetoothAddress(device);
         String name = safeProductName(device, address);
         String token = (!address.isEmpty() && !"00:00:00:00:00:00".equals(address)) ? address : name;
         return "bt:" + normalizeToken(token);
     }
 
     static String bluetoothNameAliasKey(AudioDeviceInfo device) {
-        String address = safeAddress(device);
+        String address = bluetoothAddress(device);
         String name = safeProductName(device, address);
         return "bt:" + normalizeToken(name);
     }
@@ -170,7 +175,6 @@ public final class AudioOutputBridge {
 
         AudioDeviceInfo speaker = null;
         Map<String, AudioDeviceInfo> bluetoothSinks = new LinkedHashMap<>();
-        Set<String> seenBluetoothNames = new HashSet<>();
         Map<String, AudioDeviceInfo> wiredSinks = new LinkedHashMap<>();
         Map<String, AudioDeviceInfo> usbSinks = new LinkedHashMap<>();
 
@@ -179,12 +183,6 @@ public final class AudioOutputBridge {
             int type = d.getType();
             if (type == AudioDeviceInfo.TYPE_BUILTIN_SPEAKER && speaker == null) {
                 speaker = d;
-            } else if (isPrimaryBluetoothSinkType(type)) {
-                String key = bluetoothSinkKey(d);
-                String nameKey = safeProductName(d, safeAddress(d)).toLowerCase(Locale.ROOT);
-                if (!bluetoothSinks.containsKey(key) && seenBluetoothNames.add(nameKey)) {
-                    bluetoothSinks.put(key, d);
-                }
             } else if (isWiredSinkType(type)) {
                 String key = accessorySinkKey("wired", d, "有线音频设备");
                 if (!wiredSinks.containsKey(key)) wiredSinks.put(key, d);
@@ -193,18 +191,22 @@ public final class AudioOutputBridge {
                 if (!usbSinks.containsKey(key)) usbSinks.put(key, d);
             }
         }
-        // Only fall back to SCO when no primary A2DP/BLE sink exists and the product name was not already added.
-        if (bluetoothSinks.isEmpty()) {
-            for (AudioDeviceInfo d : devices) {
-                if (d == null || !d.isSink()) continue;
-                if (isFallbackBluetoothSinkType(d.getType())) {
-                    String key = bluetoothSinkKey(d);
-                    String nameKey = safeProductName(d, safeAddress(d)).toLowerCase(Locale.ROOT);
-                    if (!bluetoothSinks.containsKey(key) && seenBluetoothNames.add(nameKey)) {
-                        bluetoothSinks.put(key, d);
-                    }
-                }
-            }
+        List<AudioDeviceInfo> primary = new ArrayList<>();
+        List<AudioDeviceInfo> fallback = new ArrayList<>();
+        for (AudioDeviceInfo d : devices) {
+            if (d == null || !d.isSink()) continue;
+            if (isPrimaryBluetoothSinkType(d.getType())) primary.add(d);
+            else if (isFallbackBluetoothSinkType(d.getType())) fallback.add(d);
+        }
+        List<AudioDeviceInfo> selected = primary.isEmpty() ? fallback : primary;
+        Set<String> addressedNames = new HashSet<>();
+        for (AudioDeviceInfo d : selected)
+            if (!bluetoothAddress(d).isEmpty()) addressedNames.add(safeProductName(d, bluetoothAddress(d)).toLowerCase(Locale.ROOT));
+        for (AudioDeviceInfo d : selected) {
+            String address = bluetoothAddress(d);
+            if (address.isEmpty() && addressedNames.contains(safeProductName(d, address).toLowerCase(Locale.ROOT))) continue;
+            String key = bluetoothSinkKey(d);
+            if (!bluetoothSinks.containsKey(key)) bluetoothSinks.put(key, d);
         }
 
         try {
@@ -219,7 +221,7 @@ public final class AudioOutputBridge {
 
             for (Map.Entry<String, AudioDeviceInfo> entry : bluetoothSinks.entrySet()) {
                 AudioDeviceInfo bt = entry.getValue();
-                String address = safeAddress(bt);
+                String address = bluetoothAddress(bt);
                 String name = safeProductName(bt, address);
                 JSONObject btJson = new JSONObject();
                 btJson.put("key", entry.getKey());
@@ -278,23 +280,29 @@ public final class AudioOutputBridge {
         }
         if (targetKey.startsWith("bt:")) {
             List<AudioDeviceInfo> primaryBt = new ArrayList<>();
-            AudioDeviceInfo fallback = null;
+            List<AudioDeviceInfo> fallbackBt = new ArrayList<>();
             for (AudioDeviceInfo d : devices) {
                 if (d == null || !d.isSink()) continue;
-                int type = d.getType();
-                if (isPrimaryBluetoothSinkType(type)) {
-                    primaryBt.add(d);
-                    if (bluetoothSinkKey(d).equalsIgnoreCase(targetKey)
-                        || bluetoothNameAliasKey(d).equalsIgnoreCase(targetKey)) {
-                        return d;
-                    }
-                } else if (isFallbackBluetoothSinkType(type) && fallback == null
-                    && (bluetoothSinkKey(d).equalsIgnoreCase(targetKey)
-                        || bluetoothNameAliasKey(d).equalsIgnoreCase(targetKey))) {
-                    fallback = d;
-                }
+                if (isPrimaryBluetoothSinkType(d.getType())) primaryBt.add(d);
+                else if (isFallbackBluetoothSinkType(d.getType())) fallbackBt.add(d);
             }
-            if (fallback != null && primaryBt.isEmpty()) return fallback;
+            List<AudioDeviceInfo> candidates = primaryBt.isEmpty() ? fallbackBt : primaryBt;
+            Map<String, AudioDeviceInfo> aliases = new LinkedHashMap<>();
+            for (AudioDeviceInfo d : candidates) {
+                String key = bluetoothSinkKey(d);
+                if (key.equalsIgnoreCase(targetKey) && !bluetoothAddress(d).isEmpty()) return d;
+                if (key.equalsIgnoreCase(targetKey) || bluetoothNameAliasKey(d).equalsIgnoreCase(targetKey))
+                    aliases.putIfAbsent(key.toLowerCase(Locale.ROOT), d);
+            }
+            if (aliases.size() == 1) return aliases.values().iterator().next();
+            // A redacted duplicate must not make a unique addressed alias ambiguous.
+            AudioDeviceInfo identified = null;
+            for (AudioDeviceInfo d : aliases.values()) {
+                if (bluetoothAddress(d).isEmpty()) continue;
+                if (identified != null) return null;
+                identified = d;
+            }
+            return identified;
         } else if (targetKey.startsWith("wired:")) {
             for (AudioDeviceInfo d : devices) {
                 if (d == null || !d.isSink() || !isWiredSinkType(d.getType())) continue;

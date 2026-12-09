@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Threading;
 
 namespace SonicRoute.Updates
@@ -109,6 +110,20 @@ namespace SonicRoute.Updates
             catch (AbandonedMutexException) { return true; }
         }
 
+        private static bool CanRestartOriginal(InstallPlan plan)
+        {
+            if (UpdateInstaller.FindMarker(plan.TargetExe, plan.DataDirectory) != null
+                || !plan.Originals.Any(old => old.Name == "SonicRoute.exe" && old.Exists)) return false;
+            foreach (var old in plan.Originals)
+            {
+                string target = Path.Combine(plan.TargetDirectory, plan.DestinationName(old.Name));
+                UpdateProtocol.RejectReparsePoints(target);
+                if (old.Exists) UpdateProtocol.Verify(target, old.Sha256, old.Size);
+                else if (File.Exists(target) || Directory.Exists(target)) return false;
+            }
+            return true;
+        }
+
         private static void RunWorker(string path, bool recover, string dataDirectory, string edition, string instanceMutex, string? gateScope, Action<string>? validateTarget)
         {
             InstallPlan? plan = null;
@@ -119,6 +134,7 @@ namespace SonicRoute.Updates
             Process? child = null;
             EventWaitHandle? finished = null;
             bool validated = false;
+            bool parentExited = false;
             bool restart = false;
             try
             {
@@ -140,6 +156,7 @@ namespace SonicRoute.Updates
                         || !parent.MainModule!.FileName!.Equals(plan.TargetExe, StringComparison.OrdinalIgnoreCase)) throw new IOException("Update parent changed.");
                     using (var ready = EventWaitHandle.OpenExisting(plan.EventName("ready"))) ready.Set();
                     if (!parent.WaitForExit(30000)) throw new IOException("The running application did not exit.");
+                    parentExited = true;
                 }
                 instanceOwned = TryAcquire(instance, 10000);
                 if (!instanceOwned) throw new IOException("Another application instance is still running.");
@@ -182,7 +199,8 @@ namespace SonicRoute.Updates
                     try
                     {
                         plan.Error = error.GetType().Name + ": " + error.Message;
-                        if (plan.Status == "prepared") plan.Status = "aborted";
+                        bool abortedBeforeApply = plan.Status == "prepared";
+                        if (abortedBeforeApply) plan.Status = "aborted";
                         if (plan.Status == "starting" && (child == null || child.HasExited))
                         {
                             instance.Dispose(); instance = new Mutex(false, instanceMutex);
@@ -192,7 +210,7 @@ namespace SonicRoute.Updates
                         // Never restore over a process that may still be using the installed files.
                         if (plan.Status == "installing" && instanceOwned) UpdateInstaller.Rollback(plan);
                         UpdateInstaller.WritePlan(plan);
-                        restart = plan.Status == "rolledBack";
+                        restart = plan.Status == "rolledBack" || (abortedBeforeApply && parentExited && instanceOwned && CanRestartOriginal(plan));
                     }
                     catch { /* Leave the journal and backups intact for explicit/startup recovery. */ }
                 }

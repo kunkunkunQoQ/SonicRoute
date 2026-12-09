@@ -95,8 +95,19 @@ internal static partial class Program
         await SrapClient.WriteAsync(peer, "response", new() { ["status"] = "done", ["result"] = new JsonObject {
             ["packageName"] = "org.sonicroute.app", ["playing"] = true } }, ct, SrapClient.Text(secondRead, "id"), parent);
         Check(await changing == true, "the fresh revision supplies the test player's state");
-        var nextRevision = initialRevision + 2;
-        foreach (string op in new[] { "media.get", "media.control" })
+        var watch = session.RequestAsync("media.get", "media.control", new JsonObject { ["watchId"] = Guid.NewGuid().ToString("D") }, ct);
+        var firstWatch = await SrapClient.ReadAsync(peer, ct);
+        await SrapClient.WriteAsync(peer, "response", Stale(), ct, SrapClient.Text(firstWatch, "id"), parent);
+        await SrapClient.WriteAsync(peer, "capabilities", new() { ["capabilityRevision"] = initialRevision + 2,
+            ["entries"] = new JsonArray(Capability(true)) }, ct, session: parent);
+        var retriedWatch = await SrapClient.ReadAsync(peer, ct);
+        Check(JsonElement.DeepEquals(SrapClient.Body(firstWatch).GetProperty("params"), SrapClient.Body(retriedWatch).GetProperty("params")),
+            "subscription registration retries the same watch after revision mismatch");
+        await SrapClient.WriteAsync(peer, "response", new() { ["status"] = "done", ["result"] = new JsonObject { ["players"] = new JsonArray() } },
+            ct, SrapClient.Text(retriedWatch, "id"), parent);
+        await watch;
+        var nextRevision = initialRevision + 3;
+        foreach (string op in new[] { "media.control" })
         {
             var parameters = op == "media.get" ? new JsonObject { ["watchId"] = Guid.NewGuid().ToString("D") } :
                 new JsonObject { ["sessionKey"] = Guid.NewGuid().ToString("D"), ["action"] = "pause" };
@@ -109,7 +120,7 @@ internal static partial class Program
             try { await oneShot.WaitAsync(TimeSpan.FromSeconds(2), ct); }
             catch (SrapException ex) when (ex.WireReason == "capability_revision_mismatch") { stale = true; }
             Check(stale && SrapClient.Text(SrapClient.Body(request), "op") == op,
-                "a player write or subscription returns its original stale result");
+                "a player write returns its original stale result");
         }
         var bad = SrapReadPackageStateAsync(session, "bin.mt.plus", ct);
         var badRequest = await SrapClient.ReadAsync(peer, ct);

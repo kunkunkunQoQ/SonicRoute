@@ -60,12 +60,25 @@ public sealed record AndroidOutputSink(
         return null;
     }
 
+    private static string? StableBluetoothAddress(AndroidOutputSink sink)
+    {
+        static string? Valid(string? value)
+        {
+            if (value == null || value.Length != 17 || value == "00:00:00:00:00:00" || value == "02:00:00:00:00:00") return null;
+            for (int i = 0; i < value.Length; i++)
+                if (i % 3 == 2 ? value[i] != ':' : !Uri.IsHexDigit(value[i])) return null;
+            return value.ToUpperInvariant();
+        }
+        return Valid(sink.Address) ?? (sink.Key?.StartsWith("bt:", StringComparison.OrdinalIgnoreCase) == true ? Valid(sink.Key[3..]) : null);
+    }
+
     public static IReadOnlyList<AndroidOutputSink> NormalizeList(IEnumerable<AndroidOutputSink>? outputs)
     {
         var list = new List<AndroidOutputSink>();
         if (outputs != null)
         {
-            foreach (var sink in outputs)
+            var candidates = outputs.ToArray();
+            foreach (var sink in candidates)
             {
                 if (sink == null || sink.Kind == AndroidOutputSinkKind.Current || string.IsNullOrWhiteSpace(sink.Key)) continue;
                 string key = sink.Key.Trim();
@@ -77,7 +90,7 @@ public sealed record AndroidOutputSink(
                     })) continue;
                 if (key.Equals("current", StringComparison.OrdinalIgnoreCase)) continue;
                 string? address = sink.Address?.Trim();
-                if (string.IsNullOrEmpty(address) || address.Equals("00:00:00:00:00:00", StringComparison.OrdinalIgnoreCase))
+                if (string.IsNullOrEmpty(address) || (address.Equals("00:00:00:00:00:00", StringComparison.OrdinalIgnoreCase) || sink.Kind == AndroidOutputSinkKind.Bluetooth && address.Equals("02:00:00:00:00:00", StringComparison.OrdinalIgnoreCase)))
                     address = null;
                 else if (address.Length > 64) address = address[..64];
                 string name = (sink.Name ?? "").Trim();
@@ -101,16 +114,24 @@ public sealed record AndroidOutputSink(
                     continue;
                 }
 
+                if (normalized.Kind == AndroidOutputSinkKind.Bluetooth && StableBluetoothAddress(normalized) == null
+                    && candidates.Any(s => s != null && s.Kind == AndroidOutputSinkKind.Bluetooth
+                        && !string.IsNullOrWhiteSpace(s.Key) && s.Key.Trim().Length <= 128
+                        && !s.Key.Trim().Equals("current", StringComparison.OrdinalIgnoreCase) && StableBluetoothAddress(s) != null
+                        && string.Equals(s.Name?.Trim(), normalized.Name, StringComparison.OrdinalIgnoreCase))) continue;
                 int existingIdx = list.FindIndex(s =>
                     s.Kind == normalized.Kind &&
                     (string.Equals(s.Key, normalized.Key, StringComparison.OrdinalIgnoreCase) ||
                      normalized.Kind == AndroidOutputSinkKind.Bluetooth &&
-                     string.Equals(s.Name, normalized.Name, StringComparison.OrdinalIgnoreCase)));
+                     (StableBluetoothAddress(s) is { } left && StableBluetoothAddress(normalized) is { } right
+                         ? left == right
+                         : string.Equals(s.Name, normalized.Name, StringComparison.OrdinalIgnoreCase))));
                 if (existingIdx >= 0)
                 {
                     var existing = list[existingIdx];
-                    bool preferNew = (existing.AndroidDeviceType == 7 && normalized.AndroidDeviceType != 7)
-                        || (existing.Address == null && normalized.Address != null && normalized.AndroidDeviceType != 7);
+                    bool preferNew = (StableBluetoothAddress(existing) == null || StableBluetoothAddress(normalized) != null)
+                        && ((existing.AndroidDeviceType == 7 && normalized.AndroidDeviceType != 7)
+                        || (existing.Address == null && normalized.Address != null && normalized.AndroidDeviceType != 7));
                     if (normalized.Kind == AndroidOutputSinkKind.Bluetooth && preferNew)
                         list[existingIdx] = normalized;
                     continue;

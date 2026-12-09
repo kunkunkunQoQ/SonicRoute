@@ -33,6 +33,29 @@ namespace SonicRoute.Core
 
         private static List<AutoRule>? _cache;
         private static readonly object _lock = new();
+        private sealed class MutationLease : IDisposable
+        {
+            private readonly Mutex mutex;
+            internal MutationLease()
+            {
+                using var sha = System.Security.Cryptography.SHA256.Create();
+                string key = BitConverter.ToString(sha.ComputeHash(System.Text.Encoding.UTF8.GetBytes(
+                    Path.GetFullPath(RulesDir).ToUpperInvariant()))).Replace("-", "");
+                mutex = new Mutex(false, @"Global\SonicRoute.Automation." + key);
+                try
+                {
+                    try { if (!mutex.WaitOne(TimeSpan.FromSeconds(2))) throw new IOException("Automation profile is busy."); }
+                    catch (AbandonedMutexException) { }
+                }
+                catch { mutex.Dispose(); throw; }
+            }
+            public void Dispose()
+            {
+                try { mutex.ReleaseMutex(); }
+                finally { mutex.Dispose(); }
+            }
+        }
+
         private sealed class Entry
         {
             internal AutoRule? Rule;
@@ -390,6 +413,8 @@ namespace SonicRoute.Core
         {
             lock (_lock)
             {
+                using var lease = new MutationLease();
+                _cache = null;
                 EnsureLoaded();
                 if (!_byId.TryGetValue(expected.Id, out var path) || _files[path].Rule is not AutoRule current
                     || !SameSchedule(expected, current) || string.Equals(current.LastRunKey, dueKey, StringComparison.Ordinal)) return null;
@@ -407,6 +432,8 @@ namespace SonicRoute.Core
         {
             lock (_lock)
             {
+                using var lease = new MutationLease();
+                _cache = null;
                 EnsureLoaded();
                 if (!_byId.TryGetValue(rule.Id, out var path) || _files[path].Rule is not AutoRule current)
                     throw new IOException("The edited rule no longer exists.");
@@ -424,17 +451,20 @@ namespace SonicRoute.Core
             if (rule == null || string.IsNullOrWhiteSpace(rule.Id)) return;
             lock (_lock)
             {
+                using var lease = new MutationLease();
+                _cache = null;
                 Directory.CreateDirectory(RulesDir);
                 EnsureLoaded();
                 var oldPaths = _files.Where(p => p.Value.Rule?.Id == rule.Id).Select(p => p.Key).ToList();
                 if (string.IsNullOrWhiteSpace(rule.Name) && defaultNamePrefix != null)
                 {
                     string prefix = SanitizeFileName(defaultNamePrefix.Trim());
+                    prefix = BoundFileName(prefix, 80, 100);
                     var names = new HashSet<string>(_cache!.Where(r => r.Id != rule.Id).Select(r => (r.Name ?? "").Trim()), StringComparer.OrdinalIgnoreCase);
                     for (int index = 1; ; index++)
                     {
                         string candidate = prefix + index.ToString(System.Globalization.CultureInfo.InvariantCulture);
-                        string path = Path.Combine(RulesDir, candidate + ".json");
+                        string path = Path.Combine(RulesDir, SanitizeFileName(candidate) + ".json");
                         if (names.Contains(candidate) || (File.Exists(path) && !oldPaths.Contains(path, StringComparer.OrdinalIgnoreCase))) continue;
                         rule.Name = candidate;
                         break;
@@ -460,12 +490,29 @@ namespace SonicRoute.Core
             }
         }
 
+        public static AutoRule? ToggleEnabled(string id)
+        {
+            lock (_lock)
+            {
+                using var lease = new MutationLease();
+                _cache = null;
+                EnsureLoaded();
+                if (!_byId.TryGetValue(id, out var path) || _files[path].Rule is not AutoRule current) return null;
+                var updated = current.Clone();
+                updated.Enabled = !updated.Enabled;
+                Save(updated);
+                return updated;
+            }
+        }
+
         /// <summary>删除一条规则：按 Id 定位文件删除并失效缓存。</summary>
         public static void Delete(string id)
         {
             if (string.IsNullOrWhiteSpace(id)) return;
             lock (_lock)
             {
+                using var lease = new MutationLease();
+                _cache = null;
                 try
                 {
                     EnsureLoaded();
@@ -494,9 +541,23 @@ namespace SonicRoute.Core
         private static string SanitizeFileName(string name)
         {
             if (string.IsNullOrWhiteSpace(name)) return "rule";
-            var invalid = Path.GetInvalidFileNameChars();
+            var invalid = Path.GetInvalidFileNameChars().Concat("<>:\"/\\|?*").ToArray();
             var s = new string(name.Where(c => !invalid.Contains(c)).ToArray()).TrimEnd('.', ' ');
-            return string.IsNullOrWhiteSpace(s) ? "rule" : s;
+            s = BoundFileName(s, 160, 180);
+            if (string.IsNullOrWhiteSpace(s)) return "rule";
+            string stem = s.Split('.')[0].TrimEnd(' ').ToUpperInvariant();
+            if (stem is "CON" or "PRN" or "AUX" or "NUL" or "CONIN$" or "CONOUT$"
+                || (stem.Length == 4 && (stem.StartsWith("COM", StringComparison.Ordinal) || stem.StartsWith("LPT", StringComparison.Ordinal))
+                    && "123456789¹²³".IndexOf(stem[3]) >= 0)) s = "_" + s;
+            return s;
+        }
+
+        private static string BoundFileName(string value, int maxChars, int maxBytes)
+        {
+            int length = Math.Min(value.Length, maxChars);
+            while (length > 0 && (char.IsHighSurrogate(value[length - 1])
+                || System.Text.Encoding.UTF8.GetByteCount(value.Substring(0, length)) > maxBytes)) length--;
+            return value.Substring(0, length).TrimEnd('.', ' ');
         }
 
         /// <summary>
@@ -506,8 +567,10 @@ namespace SonicRoute.Core
         /// </summary>
         internal static bool MigrateLegacyIfNeeded()
         {
+            lock (_lock)
             try
             {
+                using var lease = new MutationLease();
                 string marker = Path.Combine(RulesDir, ".legacy-import");
                 bool resume = File.Exists(marker);
                 if (!resume && Directory.Exists(RulesDir) && Directory.EnumerateFiles(RulesDir, "*.json").Any()) return true;

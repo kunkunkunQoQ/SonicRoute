@@ -61,7 +61,7 @@ internal static class ProductProtocol
     }, argumentsSuffix: argumentsSuffix);
 
     // Called on a live host dispatch after service initialization (never while constructing the host).
-    internal static async Task ConfirmUpdatedStartupAsync(Action requestExit)
+    internal static async Task ConfirmUpdatedStartupAsync(Action requestExit, Action readOutcome)
     {
         if (UpdateBootstrap.Pending is not { } plan) return;
         try
@@ -71,7 +71,8 @@ internal static class ProductProtocol
             using var finished = EventWaitHandle.OpenExisting(plan.EventName("finished"));
             started.Set();
             int signal = await Task.Run(() => WaitHandle.WaitAny([finished, stop], 90000)).ConfigureAwait(false);
-            if (signal == 1) requestExit();
+            if (signal == 0) readOutcome();
+            else if (signal == 1) requestExit();
             else if (signal == WaitHandle.WaitTimeout)
                 throw new TimeoutException("Pending update worker did not finish.");
         }

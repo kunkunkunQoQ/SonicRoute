@@ -73,6 +73,13 @@ internal static partial class Program
             AndroidOutputSinkKind.Bluetooth, AndroidOutputSinkKind.Wired, AndroidOutputSinkKind.Wired, AndroidOutputSinkKind.Usb,
             AndroidOutputSinkKind.Usb]), "known output kinds survive; current is virtual and unknown types are ignored");
         Check(outputs[3].Name == outputs[4].Name && outputs[3].Key != outputs[4].Key, "same-name wired devices retain distinct keys");
+        var twins = AndroidOutputSink.NormalizeList([
+            new("bt:11:22:33:44:55:66", AndroidOutputSinkKind.Bluetooth, 1, 7, "Twins", "11:22:33:44:55:66"),
+            new("bt:11:22:33:44:55:66", AndroidOutputSinkKind.Bluetooth, 2, 8, "Twins", "11:22:33:44:55:66"),
+            new("bt:11:22:33:44:55:77", AndroidOutputSinkKind.Bluetooth, 3, 8, "Twins", "11:22:33:44:55:77"),
+            new("bt:Twins", AndroidOutputSinkKind.Bluetooth, 4, 8, "Twins", "02:00:00:00:00:00")]);
+        Check(twins.Count == 3 && twins[1].AndroidDeviceId == 2 && twins[2].AndroidDeviceId == 3,
+            "same-name addressed Bluetooth sinks stay distinct and matching SCO is collapsed");
         foreach (string phoneKey in new[] { "device:fixture", "endpoint:[fe80::1%3]:4567", "device:bt", "device:wired", "device:usb" })
             foreach (string sink in outputs.Select(s => s.Key).Append("current"))
                 Check(AndroidOutputIdentity.TryParseDeviceId(AndroidOutputIdentity.FormatDeviceId(phoneKey, sink),
