@@ -625,9 +625,12 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         // Right step buttons: Delete | Copy
         float rx = x + w - pad;
         var delRect = new UiRect(rx - 68f, ty, 68f, 34f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, $"step.del.{index}", delRect, L10n.T("Auto.Delete"),
-            icon: UiIcon.Delete, danger: true, fontSize: 12f);
-        RegisterBtn($"step.del.{index}", delRect, _editorViewport, hit, () => { _editingSteps.RemoveAt(index); actions.Invalidate(); });
+        if (_editingSteps.Count > 1)
+        {
+            UiPrimitives.DrawSecondaryButton(g, t, hit, $"step.del.{index}", delRect, L10n.T("Auto.Delete"),
+                icon: UiIcon.Delete, danger: true, fontSize: 12f);
+            RegisterBtn($"step.del.{index}", delRect, _editorViewport, hit, () => { if (_editingSteps.Count > 1) { _editingSteps.RemoveAt(index); actions.Invalidate(); } });
+        }
 
         rx = delRect.X - 2f;
         var copyRect = new UiRect(rx - 28f, ty + 2f, 28f, 30f);
@@ -654,8 +657,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         if (step.Action == AutoRuleAction.ExecuteRule) h += 40f;
         if (step.Action == AutoRuleAction.LaunchProgram)
         {
-            var items = step.EffectiveLaunchItems();
-            h += 40f + items.Count * 36f + 36f;
+            h += 40f + step.LaunchItems.Count * 36f + 36f;
         }
         else if (step.Action == AutoRuleAction.RunPowerShell)
         {
@@ -763,8 +765,6 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
         if (step.Action == AutoRuleAction.LaunchProgram)
         {
-            if (step.LaunchItems.Count == 0 && step.ProgramPaths.Count > 0)
-                step.LaunchItems = step.EffectiveLaunchItems();
 
             g.DrawText(L10n.T("Auto.LaunchMode"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             var lmRect = new UiRect(ix, y, MathF.Min(200f, iw), 32f);
@@ -813,7 +813,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 string deleteTip = L10n.T("Auto.Delete");
                 UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.{index}.lirm.{li}", rmRect, UiIcon.Close, 13f, iconColor: t.Fail, tooltip: deleteTip);
                 RegisterBtn($"step.{index}.lirm.{li}", rmRect, _editorViewport, hit,
-                    () => { step.LaunchItems.RemoveAt(itemIdx); actions.Invalidate(); }, tooltip: deleteTip);
+                    () => { step.LaunchItems.RemoveAt(itemIdx); step.ProgramPaths.Clear(); actions.Invalidate(); }, tooltip: deleteTip);
                 y += 36f;
             }
 
@@ -1256,10 +1256,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
     private void ToggleRuleEnabled(string id)
     {
-        var rule = AutoRuleStore.Find(id);
-        if (rule == null) return;
-        rule.Enabled = !rule.Enabled;
-        if (!actions.WriteRule(() => AutoRuleStore.Save(rule))) return;
+        AutoRule? rule = null;
+        if (!actions.WriteRule(() => rule = AutoRuleStore.ToggleEnabled(id)) || rule == null) return;
         if (_editingRule?.Id == id) _editingRule.Enabled = rule.Enabled;
         actions.Host.ViewSettingsChanged();
         LoadRules();
@@ -1359,6 +1357,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     {
         message = "";
         if (_editingRule == null) return false;
+        if (_editingSteps.Count == 0) { message = L10n.T("Auto.AddAction"); return false; }
         if (_editingRule.Trigger == AutoRuleTrigger.Hotkey && string.IsNullOrWhiteSpace(_editingRule.Hotkey))
         { message = L10n.T("Auto.HotkeyRequired"); return false; }
         if (_editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit

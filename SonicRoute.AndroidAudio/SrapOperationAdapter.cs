@@ -230,7 +230,7 @@ internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTra
     {
         if (!device.IsApp) return await adb.TestRouteAsync(device, target, token).ConfigureAwait(false);
         var session = Require(device);
-        uint stream = await session.StartTrackAsync("current", token).ConfigureAwait(false);
+        uint stream = await session.StartTrackAsync(target, token).ConfigureAwait(false);
         try { return SrapClient.Text(await session.RouteTrackAsync(stream, target, token).ConfigureAwait(false), "actualKey")!; }
         finally
         {

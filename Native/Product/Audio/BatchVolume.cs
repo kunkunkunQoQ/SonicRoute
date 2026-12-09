@@ -13,12 +13,20 @@ internal sealed partial class ProductAudio
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
             List<Com> volumes = [];
+            Dictionary<uint, bool> internalByPid = new();
+            bool IsInternal(uint p)
+            {
+                if (!internalByPid.TryGetValue(p, out bool result))
+                    internalByPid[p] = result = Core.AudioService.IsInternalApplication(p,
+                        p <= int.MaxValue ? Core.ForegroundAppService.GetProcessNameSafe((int)p) : null);
+                return result;
+            }
             try
             {
                 using var devices = new Endpoints();
                 VisitAll(devices, flow, (p, state, control) =>
                 {
-                    if (state != 2 && (pid == null || p == pid) && p != 0 && !Core.AudioService.IsInternalApplication(p, null))
+                    if (state != 2 && (pid == null || p == pid) && p != 0 && !IsInternal(p))
                         volumes.Add(control.Query(Endpoints.SimpleVolume));
                 });
                 bool? target = mute;

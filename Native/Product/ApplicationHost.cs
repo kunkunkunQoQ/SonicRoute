@@ -98,7 +98,8 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         _instance.Listen(ExecuteRuleAsync, ExecuteControlAsync);
         if (!_window.TryPost(() =>
         {
-            _ = ProductProtocol.ConfirmUpdatedStartupAsync(() => _window.RequestExit());
+            if (selector == null) _ = _updates.StartAsync(Task.CompletedTask);
+            _ = ProductProtocol.ConfirmUpdatedStartupAsync(() => _window.RequestExit(), _updates.ReadOutcome);
             if (selector != null) _ = RunTemporaryAsync(selector);
         })) throw new InvalidOperationException("Startup dispatch failed.");
         return _window.Run();

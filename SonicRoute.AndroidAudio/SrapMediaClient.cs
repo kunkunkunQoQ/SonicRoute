@@ -31,14 +31,7 @@ internal sealed class SrapMediaClient(SrapPhoneTransport transport) : IPhoneMedi
                 if (!ReferenceEquals(session, transport.Session(device))) throw new SrapException("stale_session");
                 if (!session.Capabilities.Allows("media.control")) throw new SrapException("permission_lost");
                 JsonObject parameters = first ? new() { ["watchId"] = watchId } : new();
-                JsonElement snapshot;
-                try { snapshot = await session.RequestAsync("media.get", "media.control", parameters, watching.Token).ConfigureAwait(false); }
-                catch (SrapException error) when (error.Code == "stale_session" && session.Capabilities.Allows("media.control")
-                    && ReferenceEquals(session, transport.Session(device)))
-                {
-                    // A concurrent capability change can invalidate a read. Retry that read once.
-                    snapshot = await session.RequestAsync("media.get", "media.control", parameters, watching.Token).ConfigureAwait(false);
-                }
+                JsonElement snapshot = await session.RequestAsync("media.get", "media.control", parameters, watching.Token).ConfigureAwait(false);
                 first = false;
                 if (!snapshot.TryGetProperty("players", out var items) || items.ValueKind != JsonValueKind.Array || items.GetArrayLength() > 16)
                     throw new SrapException("invalid_argument");

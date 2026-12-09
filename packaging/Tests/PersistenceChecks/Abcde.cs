@@ -90,6 +90,14 @@ internal static partial class Program
             rule.Name = "changed metadata"; AutoRuleStore.Save(rule);
             var second = AutoRuleStore.ReadDisplaySnapshot(first.Revision);
             Check(second.Fingerprints![rule.Id] != fingerprint, "rule edit invalidates cached display fingerprint");
+            var unusualRules = new[] { new AutoRule { Id = "reserved-stem", Name = "NUL" },
+                new AutoRule { Id = "long-stem", Name = new string('一', 250) } };
+            foreach (var unusual in unusualRules)
+            {
+                AutoRuleStore.Save(unusual);
+                Check(AutoRuleStore.Find(unusual.Id)?.Name == unusual.Name, "safe filename preserves display name: " + unusual.Id);
+                AutoRuleStore.Delete(unusual.Id);
+            }
 #if NET10_0_OR_GREATER
             var once = new AutoRule
             {
