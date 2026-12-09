@@ -21,7 +21,16 @@ internal sealed class DesktopMirrorPlayer : IDisposable
     private long _written, _dropped, _emptyAfterStart, _firstWrite, _signalFrames;
     private Exception? _failure;
     internal Exception? Failure => Volatile.Read(ref _failure);
-    internal string EndpointId { get; private set; } = "";
+    private string _endpointId = "";
+    internal string EndpointId => Volatile.Read(ref _endpointId);
+    internal int DeliveryGain
+    {
+        get
+        {
+            int gain = Volatile.Read(ref _gain);
+            return Volatile.Read(ref _closed) != 0 || Failure != null ? -1 : (gain & MuteBit) != 0 ? 0 : gain;
+        }
+    }
     internal event Action<Exception>? Failed;
 
     internal DesktopMirrorPlayer(string? endpointId, MirrorMeasurement measurement)
@@ -77,7 +86,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 try
                 {
                     using var endpoint = requested == null ? endpoints.Default(Flow.Render, Role.Multimedia) : endpoints.Open(requested);
-                    EndpointId = Endpoints.Id(endpoint);
+                    Volatile.Write(ref _endpointId, Endpoints.Id(endpoint));
                     using var output = new PcmRender(endpoint, Guid.Empty, preferMix: true);
                     using var clock = output.OpenClock();
                     using var playback = new Playback(this, output);

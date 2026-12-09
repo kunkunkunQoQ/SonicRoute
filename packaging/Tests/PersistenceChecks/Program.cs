@@ -274,6 +274,11 @@ internal static partial class Program
 #endif
             if (string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY")))
                 throw new InvalidOperationException("Set an isolated data directory before exercising persistence.");
+#if NET10_0_OR_GREATER
+            if (args.Length == 1 && args[0] is "shared-profile-busy" or "shared-profile-export")
+                SharedProfileChecks(args[0] == "shared-profile-busy");
+            else
+#endif
             if (args.Length > 0 && args[0] == "abcde") Abcde();
             else if (args.Length > 0 && args[0] == "shutdown") ShutdownCallbacks();
             else if (args.Length > 0 && args[0] == "legacy") Legacy(); else Checks();

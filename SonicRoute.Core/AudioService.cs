@@ -219,7 +219,24 @@ namespace SonicRoute.Core
         public static bool IsInternalApplication(uint processId, string? processName) =>
             (processId != 0 && processId == (uint)AppInfo.CurrentProcessId)
             || string.Equals(processName, "SonicRoute", StringComparison.OrdinalIgnoreCase)
-            || string.Equals(processName, "SonicRoute.exe", StringComparison.OrdinalIgnoreCase);
+            || string.Equals(processName, "SonicRoute.exe", StringComparison.OrdinalIgnoreCase)
+            || IsPortableProductName(processName);
+
+        // Accept shipped Full/Lite executables, not arbitrary "SonicRoute-*" apps.
+        private static bool IsPortableProductName(string? name)
+        {
+            const string prefix = "SonicRoute-v";
+            if (name == null || !name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) return false;
+            if (name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) name = name.Substring(0, name.Length - 4);
+            int suffix = name.IndexOf('-', prefix.Length);
+            if (suffix <= prefix.Length) return false;
+            var architecture = name.Substring(suffix + 1);
+            if (architecture.StartsWith("Lite-", StringComparison.OrdinalIgnoreCase)) architecture = architecture.Substring(5);
+            if (!string.Equals(architecture, "x64", StringComparison.OrdinalIgnoreCase)
+                && !string.Equals(architecture, "arm64", StringComparison.OrdinalIgnoreCase)) return false;
+            var version = name.Substring(prefix.Length, suffix - prefix.Length);
+            return version.All(c => c == '.' || c is >= '0' and <= '9') && Version.TryParse(version, out _);
+        }
 
         /// <summary>枚举当前有音频会话的应用（所有播放/录音设备，按 PID 去重）。带 1 秒缓存，
         /// 避免语言切换 / 快速面板 / 托盘滚轮等场景并发重复枚举导致音频子系统卡顿。

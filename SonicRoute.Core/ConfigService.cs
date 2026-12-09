@@ -588,7 +588,8 @@ namespace SonicRoute.Core
             {
                 lock (_lock) if (_cache != null) return _cache;
 #if NET10_0_OR_GREATER
-                using var profile = ProfileWriteLease.Acquire();
+                using var profile = ProfileWriteLease.TryAcquire();
+                if (profile == null) return LoadWhileProfileIsBusy();
                 RememberDiskConfig(null);
 #endif
                 // Serialize the one-time read/quarantine with saves and other first-load callers.
@@ -674,7 +675,7 @@ namespace SonicRoute.Core
         {
 #if NET10_0_OR_GREATER
             using var profile = ProfileWriteLease.Acquire();
-            bool merged = MergeOtherEditionChanges(ref json);
+            bool merged = MergeOtherEditionChanges(ref json, _committedSnapshot, _diskConfig, _diskIncludesSharedChanges);
 #endif
             BackupBeforeWrite();
             AtomicFile.WriteAllText(ConfigPath, json);
@@ -840,7 +841,12 @@ namespace SonicRoute.Core
         public static string CaptureExportSnapshot()
         {
             // This explicit capture runs on the same owner as settings edits.
+#if NET10_0_OR_GREATER
+            var resolve = CapturePortableSettings(Load());
+            return JsonSerializer.Serialize(resolve(), WriteContract);
+#else
             return JsonSerializer.Serialize(Load().Snapshot(), WriteContract);
+#endif
         }
 
         public static AppConfig ReadTransferConfig(JsonElement document)

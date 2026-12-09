@@ -35,3 +35,7 @@ execution history has a separate compact, write-only NET10 generated contract;
 `SerializationChecks` verifies its JSONL format, original reader and language files.
 Unknown fields in imported config backups still pass through
 the existing `JsonDocument` transfer path.
+
+Shared-profile regressions (NET 10): run the checks with `shared-profile-busy` and
+`shared-profile-export`, each in a fresh process and an empty
+`SONICROUTE_DATA_DIRECTORY`. The first fixture holds the actual named writer mutex.

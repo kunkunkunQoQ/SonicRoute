@@ -126,17 +126,13 @@ internal static partial class LocalAppOutputMirrors
                 long before = measure ? Stopwatch.GetTimestamp() : 0;
                 long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
                 var outputs = Sinks;
-                // Logical default and explicit destinations can resolve to the same
-                // physical render endpoint. Keep both selections, but send PCM once.
+                // Keep logical gains independent. Fold aliases to ONE PCM writer per
+                // physical endpoint; a muted alias must not silence an audible one.
                 for (int i = 0; i < outputs.Length; i++)
                 {
-                    if (outputs[i].DesktopPlayer is not { } desktop) continue;
-                    string id = desktop.EndpointId;
-                    bool duplicate = false;
-                    for (int j = 0; j < i; j++)
-                        if (outputs[j].DesktopPlayer is { } earlier && Ids.Equals(earlier.EndpointId, id))
-                        { duplicate = true; break; }
-                    if (!duplicate) desktop.Write(pcm);
+                    int winner = MirrorAliasPolicy.Winner(outputs, i,
+                        static s => s.DesktopPlayer?.EndpointId, static s => s.DesktopPlayer?.DeliveryGain ?? -1);
+                    if (winner >= 0) outputs[winner].DesktopPlayer!.Write(pcm);
                 }
 #if SONICROUTE_PHONE
                 PushToPhones(outputs, pcm, ref phoneScratch);
