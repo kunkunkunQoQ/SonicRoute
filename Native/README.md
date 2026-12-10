@@ -1,6 +1,6 @@
 # SonicRoute 阶段 1 验证目标
 
-1.37 的开发和 Full/Lite 构建从 [产品入口](Product/README.md) 开始。以下命令用于独立探针和基准验证。
+当前 Full 和 Lite 使用 `SonicRoute.Native.slnx` 开发，构建方式见 [Native AOT 产品入口](Product/README.md)。以下命令用于独立探针和基准验证。旧 WPF 解决方案和便携发布配置可在 [v1.36 源码](https://github.com/kunkunkunQoQ/SonicRoute/tree/v1.36) 查阅。
 
 阶段 1 以 `3d9f9e1` 为基准。探针使用 .NET 10 SDK、Windows SDK 与对应架构的 MSVC linker/CRT，Native AOT 编译器和运行时包统一为 10.0.15。桌面程序、WPF 对照夹具和 Native AOT 探针分别使用各自的入口。
 

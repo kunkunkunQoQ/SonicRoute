@@ -1,4 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- WPF compatibility checks and Android Lab. Current Full/Lite packages build from Native/Product. -->
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <StartupObject>SonicRoute.Program</StartupObject>
@@ -52,15 +53,6 @@
     <Compile Include="../shared/WindowsAudio/*.cs" Exclude="../shared/WindowsAudio/Win32Native.cs;../shared/WindowsAudio/ProcessCaptureIdentity.cs;../shared/WindowsAudio/PcProcessLoopbackCapture.cs;../shared/WindowsAudio/ProcessLoopbackSupport.cs" Link="WindowsAudio/%(Filename)%(Extension)" />
     <EmbeddedResource Include="..\build\FullRelease.files.json" LogicalName="SonicRoute.FullRelease.files.json" />
   </ItemGroup>
-
-  <!--
-    发布命令（RID 必须走命令行，不能用 pubxml 里的 RuntimeIdentifier）：
-      x64   ：dotnet publish SonicRoute/SonicRoute.csproj -c Release -r win-x64   -p:PublishProfile=win-x64
-      ARM64 ：dotnet publish SonicRoute/SonicRoute.csproj -c Release -r win-arm64 -p:PublishProfile=win-arm64
-    原因：命令行 -r 是全局属性，会流向 ProjectReference，使 SonicRoute.Core 与主程序同架构；
-          写在 pubxml 里的 RuntimeIdentifier 是普通属性、不会流向 Core，会把 Core 编成 x64，
-          产生混合架构产物并触发 CS8012「引用程序集面向的是另一个处理器」。
-  -->
 
   <Import Project="../shared/WindowsAudio/WindowsAudio.props" Condition="'$(SonicRouteEdition)' == 'Lite'" />
 </Project>
