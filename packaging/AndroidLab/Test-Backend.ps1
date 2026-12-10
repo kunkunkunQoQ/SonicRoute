@@ -1,6 +1,4 @@
-param([ValidateSet('modules','catalog','catalog-retained','connection-state','live','package','media')][string]$Mode = 'modules',[int]$Seconds = 120,
-    [ValidatePattern('^[A-Za-z0-9_-]+$')][string]$OutputName = 'SonicRoute-Android-Perf-x64', [switch]$Direct,
-    [ValidateSet('.pending','.next')][string]$StagingSlot = '.pending')
+param([ValidateSet('modules','catalog','catalog-retained','connection-state','live','media')][string]$Mode = 'modules',[int]$Seconds = 120)
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 $labRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
@@ -14,10 +12,6 @@ $log = Join-Path $labRoot ('outputs\backend-' + $Mode + '-' + (Get-Date -Format 
 $testArgs = @()
 if ($Mode -ne 'modules') { $testArgs = @(('--' + $Mode),(Join-Path $repositoryRoot 'AndroidRuntime'),(Join-Path $labRoot ('outputs\' + $Mode + '-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.json'))) }
 if ($Mode -eq 'live') { $testArgs += @('cn.wenyu.bodian',"$Seconds") }
-if ($Mode -eq 'package') {
-    $testArgs[1] = Join-Path $labRoot ('outputs\' + $OutputName)
-    if (!$Direct) { $testArgs[1] = Join-Path $testArgs[1] $StagingSlot }
-}
 & $dotnetExe run --project $project -c Debug -p:UseSharedCompilation=false -- @testArgs *> $log
 $testExit = $LASTEXITCODE
 Get-Content -LiteralPath $log -Tail 28

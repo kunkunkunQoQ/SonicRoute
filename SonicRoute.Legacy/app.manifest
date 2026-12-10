@@ -3,7 +3,7 @@
   <!-- Build injects the version from build/Version.props into an obj copy. -->
   <assemblyIdentity version="0.0.0.0" name="SonicRoute.Legacy.app" />
 
-  <!-- 权限：普通用户即可，不要求管理员（与 .NET 8 版本一致） -->
+  <!-- Legacy 以启动者权限运行。 -->
   <trustInfo xmlns="urn:schemas-microsoft-com:asm.v2">
     <security>
       <requestedPrivileges xmlns="urn:schemas-microsoft-com:asm.v3">

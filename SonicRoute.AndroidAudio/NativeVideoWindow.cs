@@ -405,7 +405,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         if (_isMirrorMode && _iconPng is not { Length: > 0 })
         {
             _iconPng = null;
-            // Keep caption clean without generic Win32 icon, matching mirror_resize.h.
+            // Hide the generic Win32 icon in the mirror window caption.
             SendMessage(hwnd, WmSetIcon, IconBig, 0);
             SendMessage(hwnd, WmSetIcon, IconSmall, 0);
             SetWindowPos(hwnd, 0, 0, 0, 0, 0, SwpNoZOrder | SwpNoActivate | 0x0002 | 0x0001 | SwpFrameChanged);

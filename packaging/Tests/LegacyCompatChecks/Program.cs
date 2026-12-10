@@ -29,14 +29,16 @@ internal static class Program
         finally { field.SetValue(null, old); }
         string data = Environment.GetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY") ?? throw new Exception("Missing isolated data");
         string edition = "LegacyProbe_" + Guid.NewGuid().ToString("N"), mutex = "Local\\" + edition;
-        var before = (Func<string[], string, string, bool, string, Action<string>, bool>)Delegate.CreateDelegate(
-            typeof(Func<string[], string, string, bool, string, Action<string>, bool>), Bootstrap.GetMethod("BeforeStartup", StaticPrivate)!);
+        var before = (Func<string[], string, string, bool, string, Action<string>, string?, Action<string>?, bool>)
+            Delegate.CreateDelegate(typeof(Func<string[], string, string, bool, string, Action<string>, string?, Action<string>?, bool>),
+                Bootstrap.GetMethod("BeforeStartup", StaticPrivate)!);
         var alerts = new List<string>();
-        Check(before(Array.Empty<string>(), data, edition, false, mutex, alerts.Add) && alerts.Count == 0, "actual ordinary bootstrap accepts isolated current executable");
-        Check(before(Array.Empty<string>(), data, edition, true, mutex, alerts.Add), "packaged normal startup bypass remains intact");
-        Check(!before(new[] { "--update-worker", "missing-plan" }, data, edition, true, mutex, alerts.Add) && alerts.Last() == "Upd.Store", "packaged worker remains blocked");
-        Check(!before(new[] { "--update-bogus" }, data, edition, false, mutex, alerts.Add), "unknown internal update argument remains blocked");
-        Check(!before(new[] { "--update-start", "invalid-guid" }, data, edition, false, mutex, alerts.Add), "invalid startup handshake remains blocked");
+        bool BeforeStartup(string[] args, bool packaged) => before(args, data, edition, packaged, mutex, alerts.Add, null, null);
+        Check(BeforeStartup(Array.Empty<string>(), false) && alerts.Count == 0, "actual ordinary bootstrap accepts isolated current executable");
+        Check(BeforeStartup(Array.Empty<string>(), true), "packaged normal startup bypass remains intact");
+        Check(!BeforeStartup(new[] { "--update-worker", "missing-plan" }, true) && alerts.Last() == "Upd.Store", "packaged worker remains blocked");
+        Check(!BeforeStartup(new[] { "--update-bogus" }, false), "unknown internal update argument remains blocked");
+        Check(!BeforeStartup(new[] { "--update-start", "invalid-guid" }, false), "invalid startup handshake remains blocked");
         Console.WriteLine("PASS total=" + Count);
     }
     static void PathPerf()

@@ -69,9 +69,7 @@
   <ItemGroup>
     <Resource Include="..\SonicRoute\SonicRoute.png" Link="SonicRoute.png" />
     <Resource Include="..\SonicRoute\SonicRoute.ico" Link="SonicRoute.ico" />
-    <!-- LogicalName 显式指定为 SonicRoute.Resources.Lang.<code>.json：
-         L10n 通过 typeof(L10n).Assembly.GetManifestResourceStream("SonicRoute.Resources.Lang.zh-CN.json") 读取，
-         名称必须与 .NET 8 版本完全一致，否则 9 语言全部回退空表 -->
+    <!-- L10n 按 SonicRoute.Resources.Lang.<code>.json 查找内嵌语言表。 -->
     <EmbeddedResource Include="..\SonicRoute\Resources\Lang\*.json">
       <Link>Resources\Lang\%(Filename)%(Extension)</Link>
       <LogicalName>SonicRoute.Resources.Lang.%(Filename)%(Extension)</LogicalName>

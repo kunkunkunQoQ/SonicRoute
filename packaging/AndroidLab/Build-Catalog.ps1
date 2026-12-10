@@ -16,6 +16,11 @@ $classes = Join-Path $work 'classes'
 $stubs = Join-Path $work 'stubs'
 $dex = Join-Path $work 'dex'
 $runtime = Join-Path $repositoryRoot 'AndroidRuntime'
+$catalogName = 'sonicroute-catalog.jar'
+$manifestPath = Join-Path $repositoryRoot 'SonicRoute.AndroidAudio/AndroidRuntime.files.json'
+$runtimeFiles = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+$catalog = @($runtimeFiles | Where-Object Path -CEQ $catalogName)
+if ($catalog.Count -ne 1) { throw 'Expected exactly one catalogue entry in the runtime manifest.' }
 New-Item -ItemType Directory -Path $classes,$stubs,$dex,$runtime -Force | Out-Null
 $jdkBin = if ($JdkBinDirectory) { [IO.Path]::GetFullPath($JdkBinDirectory) } elseif ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME 'bin' } else { 'C:\Program Files\BellSoft\LibericaJDK-21\bin' }
 $androidJar = Join-Path $reference $sdkFiles[0]
@@ -48,6 +53,29 @@ if ($LASTEXITCODE -ne 0) { throw 'Catalogue compilation failed' }
 $helperClasses = @(Get-ChildItem -LiteralPath $classes -Filter '*.class' -File -Recurse | ForEach-Object FullName)
 & (Join-Path $jdkBin 'java.exe') -cp (Join-Path $reference $sdkFiles[1]) com.android.tools.r8.D8 @d8Args @helperClasses
 if ($LASTEXITCODE -ne 0) { throw 'Catalogue dex failed' }
-& (Join-Path $jdkBin 'jar.exe') --create --date=2026-01-01T00:00:00Z --file (Join-Path $runtime 'sonicroute-catalog.jar') -C $dex classes.dex
+$catalogJar = Join-Path $work $catalogName
+& (Join-Path $jdkBin 'jar.exe') --create --date=2026-01-01T00:00:00Z --file $catalogJar -C $dex classes.dex
 if ($LASTEXITCODE -ne 0) { throw 'Catalogue archive failed' }
+$catalog[0].Bytes = (Get-Item -LiteralPath $catalogJar).Length
+$catalog[0].SHA256 = (Get-FileHash -LiteralPath $catalogJar).Hash
+$generatedManifest = Join-Path $work 'AndroidRuntime.files.json'
+$manifestJson = ConvertTo-Json -InputObject @($runtimeFiles) -Depth 6
+[IO.File]::WriteAllText($generatedManifest, $manifestJson + "`n", [Text.UTF8Encoding]::new($false))
 $copied | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $work 'catalog-sdk-manifest.json') -Encoding utf8
+
+$publishedJar = Join-Path $runtime $catalogName
+$previousJar = Join-Path $work 'previous-catalog.jar'
+if (Test-Path -LiteralPath $publishedJar -PathType Leaf) {
+    Copy-Item -LiteralPath $publishedJar -Destination $previousJar
+}
+try {
+    Copy-Item -LiteralPath $catalogJar -Destination $publishedJar -Force
+    [IO.File]::Replace($generatedManifest, $manifestPath, (Join-Path $work 'previous-runtime-manifest.json'))
+} catch {
+    if (Test-Path -LiteralPath $previousJar -PathType Leaf) {
+        Copy-Item -LiteralPath $previousJar -Destination $publishedJar -Force
+    } else {
+        [IO.File]::Delete($publishedJar)
+    }
+    throw
+}

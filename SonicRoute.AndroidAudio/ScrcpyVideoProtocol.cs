@@ -125,7 +125,7 @@ public static class ScrcpyControlMessageWriter
     public const byte TypeExpandSettingsPanel = 6;
     public const byte TypeSetDisplayPower = 10;
     public const byte TypeStartApp = 16;
-    public const byte TypeResizeDisplay = 18; // packaging/AndroidLab/native/resize_packet.h
+    public const byte TypeResizeDisplay = 18; // v1.36 lab protocol: native/resize_packet.h
     public const byte TypeInjectGamepadState = 19;
     public const byte TypeRequestSyncFrame = 20;
 
@@ -692,7 +692,7 @@ public static class VideoCoordinateMapper
     }
 }
 
-/// <summary>Matches <c>packaging/AndroidLab/native/flex_resize.h</c> geometry &amp; 100ms debounce logic.</summary>
+/// <summary>Implements the v1.36 lab geometry and 100 ms debounce for independent virtual displays.</summary>
 public static class FlexResizeMath
 {
     public const int MinSide = 240;
@@ -752,7 +752,7 @@ public static class FlexResizeMath
     }
 }
 
-/// <summary>Matches <c>packaging/AndroidLab/native/mirror_resize.h</c> aspect-locked mirror geometry.</summary>
+/// <summary>Implements the v1.36 lab aspect-locked geometry for display mirroring.</summary>
 public static class MirrorAspectMath
 {
     public const int MinClientWidth = 96;
@@ -845,7 +845,7 @@ public static class MirrorAspectMath
     }
 }
 
-/// <summary>Matches <c>packaging/AndroidLab/native/ime_routing.h</c> Win32 IME gating rules.</summary>
+/// <summary>Applies the v1.36 lab Win32 IME routing rules.</summary>
 public sealed class ImeKeyRouter
 {
     private readonly HashSet<uint> _blockedScancodes = [];

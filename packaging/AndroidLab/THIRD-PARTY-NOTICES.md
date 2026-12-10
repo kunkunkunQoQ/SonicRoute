@@ -20,7 +20,7 @@ Current project licensing and historical component notices are separated below. 
 | Historical Android platform-tools / ADB | [Complete aggregate notice from v1.31](https://github.com/kunkunkunQoQ/SonicRoute/blob/v1.31/AndroidRuntime/ADB-NOTICE.txt) |
 | Historical scrcpy audio server | [Apache 2.0](https://github.com/kunkunkunQoQ/SonicRoute/blob/v1.31/AndroidRuntime/SCRCPY-LICENSE.txt) |
 | Historical modified scrcpy video client/server | [Apache 2.0](https://github.com/kunkunkunQoQ/SonicRoute/blob/v1.31/packaging/AndroidLab/video-licenses/scrcpy-LICENSE.txt) |
-| Historical scrcpy lab integration patches (`packaging/AndroidLab/native/`) | Apache 2.0 (see file headers) |
+| Historical scrcpy lab integration patches | [Apache 2.0 notices in the v1.36 source headers](https://github.com/kunkunkunQoQ/SonicRoute/tree/v1.36/packaging/AndroidLab/native) |
 | Historical FFmpeg libraries | [LGPL 2.1 or later](https://github.com/kunkunkunQoQ/SonicRoute/blob/v1.31/packaging/AndroidLab/video-licenses/FFmpeg-LICENSE.txt) |
 | Historical SDL2 | [zlib license](https://github.com/kunkunkunQoQ/SonicRoute/blob/v1.31/packaging/AndroidLab/video-licenses/SDL2-LICENSE.txt) |
 | Historical zlib | [zlib license](https://github.com/kunkunkunQoQ/SonicRoute/blob/v1.31/packaging/AndroidLab/video-licenses/zlib-LICENSE.txt) |
@@ -44,7 +44,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 - **2.00 Windows Full and Lite** include the .NET 10 Native AOT runtime and embedded C#/WinRT projection. Their notices are available offline in Settings under GPL-3.0. [Runtime and C#/WinRT notices](../Licenses/Windows-runtime.txt)
 - **2.00 Full** also includes the QRCoder and Concentus notices, Windows drawing dependency notices, and the AirPlay compatibility and AAC notices. [QRCoder](QRCoder-LICENSE.txt) · [Concentus](#concentus-222) · [Windows drawing](../Licenses/Windows-drawing.txt) · [PlayFair](../../SonicRoute.AndroidAudio/AirPlay/Compatibility/NOTICE.md) · [AAC](../../SonicRoute.AndroidAudio/AirPlay/AacEld.NOTICE.md)
 - **Historical WPF and net48** graphs also included System.Management, NAudio and the net48 System.Text.Json package. Their notices continue to apply to those distributions.
-- **Historical `packaging/AndroidLab/native/` integration patches and helpers**: Files carrying `SPDX-License-Identifier: Apache-2.0` (including `virtual_resize.patch`, `OwnedAppMonitor.java`, `OwnedDisplayPolicy.java`, `PairingControl.java`, `PhoneDisplaySizing.java`, `UnicodeInputBridge.java`, `flex_resize.h`, `ime_routing.h`, `mirror_resize.h`, and `resize_packet.h`) remain under **Apache-2.0** and are not relicensed.
+- **Historical scrcpy integration patches and helpers** carrying `SPDX-License-Identifier: Apache-2.0` (including `virtual_resize.patch`, `OwnedAppMonitor.java`, `OwnedDisplayPolicy.java`, `PairingControl.java`, `PhoneDisplaySizing.java`, `UnicodeInputBridge.java`, `flex_resize.h`, `ime_routing.h`, `mirror_resize.h`, and `resize_packet.h`) remain under **Apache-2.0**. [v1.36 source archive](https://github.com/kunkunkunQoQ/SonicRoute/tree/v1.36/packaging/AndroidLab/native)
 
 ## Concentus 2.2.2
 

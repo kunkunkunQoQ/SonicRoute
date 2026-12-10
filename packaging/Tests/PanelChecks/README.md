@@ -38,17 +38,16 @@ It renders light/dark product controls
 offscreen. Playback state uses managed read-only fixtures; route reads target
 missing PIDs, and no real audio is written or capture state queried.
 
-Build each runtime separately (default NET10):
+Build each runtime separately. The default target is `net10.0-windows`. Select `net48` to run the checks against Legacy.
 
 ```powershell
-dotnet build packaging/Tests/PanelChecks/Checks.csproj -c Release -p:PanelTestFramework=net8.0-windows
+dotnet build packaging/Tests/PanelChecks/Checks.csproj -c Release -p:PanelTestFramework=net48
 ```
 
-Use `net10.0-windows`, `net8.0-windows`, or `net48`. The custom property is needed
-for restore as well as compilation. Lite and Legacy share the product package ID;
-restoring both references in one multi-target graph can omit the executable from
-the test runtime dependency manifest. Run each DLL with its matching installed
-runtime host, or `PanelRemovalChecks.exe` for Framework.
+Set `PanelTestFramework` for both restore and compilation when selecting Legacy.
+Build Lite and Legacy separately so the test runtime dependency manifest includes
+the correct product executable. Use the .NET 10 Desktop Runtime for `net10.0-windows`
+checks and `PanelRemovalChecks.exe` with .NET Framework 4.8 for Legacy.
 
 `--tray-hit-only` checks the actual product tray identity and Shell rectangle path
 on the current Windows desktop. It briefly adds its own temporary notification

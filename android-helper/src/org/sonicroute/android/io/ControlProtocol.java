@@ -12,7 +12,7 @@ import java.nio.charset.StandardCharsets;
 
 /**
  * Binary control protocol reader (client -> server) and device message writer (server -> client)
- * matching {@code ScrcpyControlMessageWriter} and {@code resize_packet.h}.
+ * matching {@code ScrcpyControlMessageWriter} and the v1.36 lab resize packet layout.
  */
 public final class ControlProtocol {
     public static final int TYPE_INJECT_KEYCODE = 0;
