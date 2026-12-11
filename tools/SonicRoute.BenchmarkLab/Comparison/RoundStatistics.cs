@@ -86,7 +86,7 @@ public static class RoundStatistics
         return values.Sum(v => (v - mean) * (v - mean)) / (values.Count - 1);
     }
 
-    private static (double Iqr, double Mad, bool HasOutlier) ComputeRobustDispersion(IReadOnlyList<double> values)
+    internal static (double Iqr, double Mad, bool HasOutlier) ComputeRobustDispersion(IReadOnlyList<double> values)
     {
         var sorted = values.OrderBy(v => v).ToArray();
         double q1 = MetricStatistics.Percentile(sorted, 0.25);
@@ -110,6 +110,8 @@ public static class RoundStatistics
             outlier = sorted.Any(v => Math.Abs(v - med) > bound);
         }
 
+        else if (sorted.Length >= 4)
+            outlier = sorted.Any(v => Math.Abs(v - med) > 1e-12);
         return (iqr, mad, outlier);
     }
 
@@ -173,19 +175,28 @@ public static class RoundStatistics
 
         if (m <= 16)
         {
-            int totalMasks = 1 << m;
-            int extreme = 0;
-            for (int mask = 0; mask < totalMasks; mask++)
+            // Midranks are integers or half-integers, so doubling gives exact DP indices.
+            // Repeated ranks still represent separate observations/sign choices.
+            int twiceTotal = (int)(2 * totalRank);
+            int twiceObserved = (int)(2 * obsMinW);
+            Span<int> ways = stackalloc int[twiceTotal + 1];
+            ways.Clear();
+            ways[0] = 1;
+            int max = 0;
+            foreach (double rank in ranks)
             {
-                double sumPos = 0;
-                for (int bit = 0; bit < m; bit++)
-                {
-                    if ((mask & (1 << bit)) != 0) sumPos += ranks[bit];
-                }
-                double w = Math.Min(sumPos, totalRank - sumPos);
-                if (w <= obsMinW + 1e-9) extreme++;
+                int step = (int)(2 * rank);
+                for (int sum = max; sum >= 0; sum--)
+                    ways[sum + step] += ways[sum];
+                max += step;
             }
-            return Math.Clamp((double)extreme / totalMasks, 0.0, 1.0);
+
+            int extreme = 0;
+            for (int sum = 0; sum <= twiceTotal; sum++)
+                if (Math.Min(sum, twiceTotal - sum) <= twiceObserved)
+                    extreme += ways[sum];
+
+            return (double)extreme / (1 << m);
         }
 
         double meanW = m * (m + 1.0) / 4.0;

@@ -126,23 +126,30 @@ public static class Program
         for (int i = 0; i < args.Length; i++)
         {
             string a = args[i];
-            if (a.Equals("--args", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
-            if (a.StartsWith("--args=", StringComparison.OrdinalIgnoreCase)) continue;
-            if (a.Equals("--json", StringComparison.OrdinalIgnoreCase)
-                || a.Equals("--json=true", StringComparison.OrdinalIgnoreCase)
-                || a.Equals("--json=1", StringComparison.OrdinalIgnoreCase)
-                || a.Equals("--json=yes", StringComparison.OrdinalIgnoreCase))
+            if (!a.StartsWith('-')) continue;
+            string option = a.TrimStart('-');
+            if (option.Equals("args", StringComparison.OrdinalIgnoreCase)) { i++; continue; }
+
+            int equals = option.IndexOf('=');
+            if (equals < 0)
             {
-                wantsJson = true;
+                if (option.Equals("json", StringComparison.OrdinalIgnoreCase)) wantsJson = true;
             }
-            else if (a.Equals("--json=false", StringComparison.OrdinalIgnoreCase)
-                || a.Equals("--json=0", StringComparison.OrdinalIgnoreCase)
-                || a.Equals("--json=no", StringComparison.OrdinalIgnoreCase))
+            else if (option.AsSpan(0, equals).Equals("json", StringComparison.OrdinalIgnoreCase)
+                && TryParseFlagValue(option[(equals + 1)..], out bool enabled))
             {
-                wantsJson = false;
+                wantsJson = enabled;
             }
         }
         return wantsJson;
+    }
+
+    private static bool TryParseFlagValue(string value, out bool enabled)
+    {
+        enabled = value.Equals("true", StringComparison.OrdinalIgnoreCase) || value == "1"
+            || value.Equals("yes", StringComparison.OrdinalIgnoreCase);
+        return enabled || value.Equals("false", StringComparison.OrdinalIgnoreCase) || value == "0"
+            || value.Equals("no", StringComparison.OrdinalIgnoreCase);
     }
 
     private static void WriteJsonError(int exitCode, string errorType, string message)
@@ -166,7 +173,7 @@ public static class Program
     private static void PrintHelp()
     {
         Console.WriteLine(@"================================================================================");
-        Console.WriteLine(@"  SonicRoute BenchmarkLab 2.0 - AI 优先 & 可视化综合测试与回归平台");
+        Console.WriteLine(@"  SonicRoute BenchmarkLab 2.1 - AI 优先 & 可视化综合测试与回归平台");
         Console.WriteLine(@"================================================================================");
         Console.WriteLine(@"用法: SonicRoute.BenchmarkLab <command> [options]");
         Console.WriteLine(@"      SonicRoute.BenchmarkLab <command> --help   查看单个子命令详细参数");
@@ -279,7 +286,8 @@ public static class Program
                 break;
             case "report":
                 Console.WriteLine(@"用法: SonicRoute.BenchmarkLab report --input <dir> [--summary | --read | --finalize] [--csv] [--format csv] [--json]");
-                Console.WriteLine(@"      SonicRoute.BenchmarkLab report <summary|read|finalize|rebuild> <dir> [--csv] [--json]");
+                Console.WriteLine(@"      SonicRoute.BenchmarkLab report <summary|read|finalize|rebuild|share> <dir> [--csv] [--json]");
+                Console.WriteLine(@"      SonicRoute.BenchmarkLab report share <dir> [--output <fresh-dir>] [--json]");
                 Console.WriteLine(@"模式说明:");
                 Console.WriteLine(@"  --summary / summary   输出紧凑 AI 摘要（去除 Timeseries/SamplesMs/样板注释，保留关键指标、延迟分段、稳定性斜率与 ReportSha256）");
                 Console.WriteLine(@"  --read    / read      只读输出 report-view.json（不写盘；可附加 --csv 导出 CSV）");
@@ -403,7 +411,7 @@ public static class Program
             return 0;
         }
 
-        Console.WriteLine($"Registered BenchmarkLab 2.0 scenarios ({list.Count} total):");
+        Console.WriteLine($"Registered BenchmarkLab 2.1 scenarios ({list.Count} total):");
         Console.WriteLine();
         Console.WriteLine($"{"ID",-30} {"Category",-12} {"Module",-11} {"Method",-20} {"Name"}");
         Console.WriteLine(new string('-', 110));
@@ -434,7 +442,7 @@ public static class Program
             return 0;
         }
 
-        Console.WriteLine($"BenchmarkLab 2.0 Plan: mode={plan.Mode}, profile={plan.Profile}, categories=[{string.Join(",", plan.Categories)}], rounds={plan.Rounds}, launches={plan.TargetLaunchCount}");
+        Console.WriteLine($"BenchmarkLab 2.1 Plan: mode={plan.Mode}, profile={plan.Profile}, categories=[{string.Join(",", plan.Categories)}], rounds={plan.Rounds}, launches={plan.TargetLaunchCount}");
         Console.WriteLine($"Estimated: measure {plan.MeasurementSeconds:F1}s + warmup {plan.WarmupSeconds:F1}s + cooldown {plan.CooldownSeconds:F1}s = {plan.PlannedSecondsExcludingStartupReadinessAndWorkloadOverruns:F1}s");
         foreach (var p in plan.Preconditions)
             Console.WriteLine($"  [{p.Status,-12}] {p.ScenarioId,-28} ({p.Category}) — {p.Reason}");
@@ -682,25 +690,24 @@ public static class Program
         using var metaDoc = JsonDocument.Parse(File.ReadAllText(metaPath, Encoding.UTF8));
         var meta = metaDoc.RootElement;
 
-        if (meta.TryGetProperty("PartialResult", out var prEl) && prEl.ValueKind == JsonValueKind.True)
+        if (!meta.TryGetProperty("PartialResult", out var prEl) || prEl.ValueKind != JsonValueKind.False)
             throw new ArgumentException("Cannot save a partial/canceled run as a stored baseline.");
-        if (meta.TryGetProperty("SourceFilesUnchanged", out var suEl) && suEl.ValueKind == JsonValueKind.False)
+        if (!meta.TryGetProperty("SourceFilesUnchanged", out var suEl) || suEl.ValueKind != JsonValueKind.True)
             throw new ArgumentException("Cannot save a run whose target files changed during execution as a stored baseline.");
 
         if (evidence.Count == 0 || summaries.Count == 0)
             throw new ArgumentException("Run directory contains no scenario evidence to promote.");
-        if (evidence.Any(r => !r.Success && r.ExecutionState != ScenarioExecutionState.Unsupported))
-            throw new ArgumentException("Cannot save a run with failed or inconclusive scenarios as a stored baseline.");
-        if (evidence.All(r => r.ExecutionState == ScenarioExecutionState.Unsupported))
-            throw new ArgumentException("Cannot save an all-Unsupported run as a stored baseline.");
-        if (evidence.Any(r => r.Success && r.Metrics.SamplingQuality?.SuitableForComparison == false))
-            throw new ArgumentException("Cannot save a run with unsuitable sampling quality (>20% delayed gaps) as a stored baseline.");
+        if (!meta.TryGetProperty("Rounds", out var count) || !count.TryGetInt32(out int rounds) || rounds < 1
+            || evidence.Any(r => !r.Success || r.ExecutionState != ScenarioExecutionState.Completed || !r.Metrics.MeasurementValid
+                || r.Metrics.ProcessExitedDuringMeasurement || (!RegressionEvaluator.IsEnvironmentProbeScenario(r.ScenarioId)
+                    && (!r.Metrics.HasProcessCounters || r.Metrics.SamplingQuality?.SuitableForComparison != true
+                        || r.Metrics.SampleCount != r.Timeseries.Count || r.Metrics.SampleCount < 3)))
+            || evidence.GroupBy(r => r.ScenarioId).Any(g => g.Count() != rounds))
+            throw new ArgumentException("Baseline requires all scheduled rounds with verified workloads and usable counter evidence.");
 
-        var eligibleEvidence = evidence.Where(r => r.ExecutionState != ScenarioExecutionState.Unsupported).ToList();
-        var eligibleIds = eligibleEvidence.Select(r => r.ScenarioId).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var filteredSummaries = summaries
-            .Where(kv => eligibleIds.Contains(kv.Key))
-            .ToDictionary(kv => kv.Key, kv => kv.Value, StringComparer.OrdinalIgnoreCase);
+        var eligibleEvidence = evidence;
+        var filteredSummaries = evidence.GroupBy(r => r.ScenarioId)
+            .ToDictionary(g => g.Key, g => BenchmarkRunner.AverageSummaries(g.Select(r => r.Metrics).ToList()));
 
         string target = meta.TryGetProperty("Target", out var tEl) && tEl.ValueKind == JsonValueKind.String ? tEl.GetString() ?? "" : "";
         string profile = meta.TryGetProperty("Profile", out var pEl) && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() ?? "" : "";
@@ -715,21 +722,32 @@ public static class Program
         var targetFiles = meta.TryGetProperty("TargetFiles", out var tfEl) && tfEl.ValueKind == JsonValueKind.Object
             ? JsonSerializer.Deserialize<Dictionary<string, string>>(tfEl.GetRawText(), BenchmarkJson.DefaultOptions) ?? new()
             : new Dictionary<string, string>();
-        var env = meta.TryGetProperty("Environment", out var envEl) && envEl.ValueKind == JsonValueKind.Object
-            ? JsonSerializer.Deserialize<SystemEnvironmentInfo>(envEl.GetRawText(), BenchmarkJson.DefaultOptions) ?? SystemEnvironmentInfo.CaptureCurrent()
-            : SystemEnvironmentInfo.CaptureCurrent();
-
-        string exeSha = targetFiles.TryGetValue("executable", out var sha) && !string.IsNullOrWhiteSpace(sha)
-            ? sha
-            : (CapabilityDetector.IsSafeLocalTargetPath(target) && File.Exists(target) ? ComparisonRunner.ComputeFileSha256(target) : "");
-
-        string version = eligibleEvidence.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.TargetVersion))?.TargetVersion ?? "";
-        if (string.IsNullOrWhiteSpace(version) && CapabilityDetector.IsSafeLocalTargetPath(target) && File.Exists(target))
+        if (!meta.TryGetProperty("Environment", out var envEl) || envEl.ValueKind != JsonValueKind.Object
+            || !HasHistoricalEnvironment(envEl))
+            throw new ArgumentException("Cannot save a stored baseline without the original measurement environment.");
+        SystemEnvironmentInfo env;
+        try
         {
-            try { version = FileVersionInfo.GetVersionInfo(target).FileVersion ?? "Unknown"; }
-            catch { version = "Unknown"; }
+            env = envEl.Deserialize<SystemEnvironmentInfo>(BenchmarkJson.DefaultOptions)
+                ?? throw new ArgumentException("Cannot save a stored baseline without the original measurement environment.");
         }
-        if (string.IsNullOrWhiteSpace(version)) version = "Unknown";
+        catch (JsonException)
+        {
+            throw new ArgumentException("Cannot save a stored baseline with invalid measurement environment data.");
+        }
+
+        if (protocol == null || !protocol.IsCompatibleWith(protocol) || protocol.SampleIntervalMs != sampleIntervalMs
+            || !protocol.Scenarios.Keys.ToHashSet().SetEquals(filteredSummaries.Keys)
+            || env.CapturedUtc == default || env.Calibration?.Consistent != true || env.AudioDevicesUnchanged == false)
+            throw new ArgumentException("Missing or inconsistent protocol, scenario coverage, measurement time or calibration.");
+
+        if (!targetFiles.TryGetValue("executable", out var exeSha) || exeSha == null || exeSha.Length != 64
+            || !exeSha.All(char.IsAsciiHexDigit))
+            throw new ArgumentException("Cannot save a stored baseline without the historical executable SHA-256 in TargetFiles.");
+
+        string version = eligibleEvidence.FirstOrDefault(e => !string.IsNullOrWhiteSpace(e.TargetVersion))?.TargetVersion
+            ?? (meta.TryGetProperty("TargetVersion", out var versionEl) && versionEl.ValueKind == JsonValueKind.String
+                ? versionEl.GetString() ?? "" : "");
 
         var latRounds = eligibleEvidence.Where(r => r.Latency != null)
             .GroupBy(r => r.ScenarioId)
@@ -768,6 +786,23 @@ public static class Program
 
         BaselineStore.Save(name, stored);
         return stored;
+    }
+
+    private static bool HasHistoricalEnvironment(JsonElement environment)
+    {
+        foreach (string key in new[] { "MachineName", "OsVersion", "OsArchitecture", "ProcessArchitecture", "CpuModel" })
+        {
+            if (!environment.TryGetProperty(key, out var value) || value.ValueKind != JsonValueKind.String
+                || string.IsNullOrWhiteSpace(value.GetString())
+                || value.GetString()!.Trim().StartsWith("Unknown", StringComparison.OrdinalIgnoreCase))
+                return false;
+        }
+        return environment.TryGetProperty("LogicalProcessorCount", out var cores) && cores.ValueKind == JsonValueKind.Number
+            && cores.TryGetInt32(out int count) && count > 0
+            && environment.TryGetProperty("OsBuild", out var osBuild) && osBuild.ValueKind == JsonValueKind.Number
+            && osBuild.TryGetInt32(out int build) && build > 0
+            && environment.TryGetProperty("TotalPhysicalMemoryMb", out var memory) && memory.ValueKind == JsonValueKind.Number
+            && memory.TryGetInt64(out long totalMemory) && totalMemory > 0;
     }
 
     private static void RejectReparsePoints(string path)
@@ -857,7 +892,20 @@ public static class Program
     {
         var opts = ParseReportOptions(args);
         if (!opts.TryGetValue("input", out var input) || string.IsNullOrWhiteSpace(input))
-            throw new ArgumentException("report requires --input <report directory> (or 'report <summary|read|finalize|rebuild> <dir>').");
+            throw new ArgumentException("report requires --input <report directory> (or 'report <summary|read|finalize|rebuild|share> <dir>').");
+
+        if (opts.ContainsKey("share"))
+        {
+            if (opts.ContainsKey("read") || opts.ContainsKey("summary") || opts.ContainsKey("finalize")
+                || opts.ContainsKey("csv") || opts.ContainsKey("format"))
+                throw new ArgumentException("Use 'report share' separately; it does not rebuild local files or export raw CSV.");
+            if (!CapabilityDetector.IsSafeLocalTargetPath(input))
+                throw new ArgumentException("Use a safe, local source directory for the shared report.");
+            ShareReportWriter.Write(input, opts.GetValueOrDefault("output"), opts.ContainsKey("json"));
+            return 0;
+        }
+        if (opts.ContainsKey("output"))
+            throw new ArgumentException("report --output is only supported by 'report share'.");
 
         bool isRead = opts.ContainsKey("read");
         bool isSummary = opts.ContainsKey("summary");
@@ -1183,14 +1231,14 @@ public static class Program
     private static Dictionary<string, string> ParseReportOptions(string[] args)
     {
         var flags = new HashSet<string>(["json", "finalize", "read", "summary", "csv"], StringComparer.OrdinalIgnoreCase);
-        var values = new HashSet<string>(["input", "format"], StringComparer.OrdinalIgnoreCase);
+        var values = new HashSet<string>(["input", "format", "output"], StringComparer.OrdinalIgnoreCase);
 
         string? subAction = null;
         var rest = args;
         if (args.Length > 0 && !args[0].StartsWith('-'))
         {
             string candidate = args[0].ToLowerInvariant();
-            if (candidate is "read" or "summary" or "finalize" or "rebuild")
+            if (candidate is "read" or "summary" or "finalize" or "rebuild" or "share")
             {
                 subAction = candidate;
                 rest = args.Skip(1).ToArray();
@@ -1202,6 +1250,7 @@ public static class Program
         if (subAction == "read") dict["read"] = "true";
         else if (subAction == "summary") dict["summary"] = "true";
         else if (subAction == "finalize") dict["finalize"] = "true";
+        else if (subAction == "share") dict["share"] = "true";
         else if (subAction == "rebuild" && (dict.ContainsKey("read") || dict.ContainsKey("summary") || dict.ContainsKey("finalize")))
             throw new ArgumentException("Cannot combine 'report rebuild' with --read, --summary, or --finalize.");
 
@@ -1247,12 +1296,10 @@ public static class Program
                     string inlineVal = trimmed[(eqIdx + 1)..];
                     if (flags.Contains(key))
                     {
-                        if (inlineVal.Equals("true", StringComparison.OrdinalIgnoreCase) || inlineVal == "1" || inlineVal.Equals("yes", StringComparison.OrdinalIgnoreCase))
-                            dict[key] = "true";
-                        else if (inlineVal.Equals("false", StringComparison.OrdinalIgnoreCase) || inlineVal == "0" || inlineVal.Equals("no", StringComparison.OrdinalIgnoreCase))
-                            dict.Remove(key);
-                        else
+                        if (!TryParseFlagValue(inlineVal, out bool enabled))
                             throw new ArgumentException($"Flag --{key} expects true or false, got '{inlineVal}'.");
+                        if (enabled) dict[key] = "true";
+                        else dict.Remove(key);
                         continue;
                     }
                     if (!values.Contains(key)) throw new ArgumentException("Unknown option: " + arg);

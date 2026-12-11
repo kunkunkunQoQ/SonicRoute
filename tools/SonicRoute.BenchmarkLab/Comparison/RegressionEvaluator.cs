@@ -47,6 +47,7 @@ public sealed class ScenarioComparisonResult
     public string ExecutionState { get; set; } = "Completed";
     public ProcessMetricSummary BaselineSummary { get; set; } = new();
     public ProcessMetricSummary CandidateSummary { get; set; } = new();
+    public bool LatencyEvidenceIncomplete { get; set; }
     public LatencyReport? BaselineLatency { get; set; }
     public LatencyReport? CandidateLatency { get; set; }
     public StabilityReport? BaselineStability { get; set; }
@@ -60,7 +61,7 @@ public sealed class SuiteComparisonResult
 {
     public int SchemaVersion { get; set; } = 4;
     public MeasurementProtocol? Protocol { get; set; }
-    public string ToolVersion { get; set; } = "2.0.0";
+    public string ToolVersion { get; set; } = "2.1.0";
     public string Profile { get; set; } = "Standard";
     public List<string> Categories { get; set; } = new();
     public DecisionReadiness? DecisionReadiness { get; set; }
@@ -109,18 +110,15 @@ public static class RegressionEvaluator
     private const int HandleNoiseFloor = 8;
     private const int ThreadNoiseFloor = 2;
     private const double LatencyNoiseFloorMs = 1.5;
+    private const int MinLatencyRoundSamples = 3;
+    private const int MinP95RoundSamples = 20;
     private const double MemorySlopeNoiseFloorMbPerMin = 0.5;
-    private const string EnvironmentProbeNote = "EnvironmentProbe: host-only network/ADB probe does not launch target binary; informational only and excluded from binary A/B regression gating.";
+    private const string EnvironmentProbeNote = "EnvironmentProbe: observer, network or ADB diagnostics do not exercise a verified product workload; informational only and excluded from binary A/B regression gating.";
 
     public static bool IsEnvironmentProbeScenario(string scenarioId, ProcessMetricSummary? baseline = null, ProcessMetricSummary? candidate = null)
     {
-        if (!scenarioId.Equals("network_transport_latency", StringComparison.OrdinalIgnoreCase)
-            && !scenarioId.Equals("android_transport_latency", StringComparison.OrdinalIgnoreCase))
-            return false;
-
-        bool hasProcessMetrics = (baseline != null && (baseline.PrivateBytes.Mean > 0 || baseline.TotalCpuTimeMs > 0))
-            || (candidate != null && (candidate.PrivateBytes.Mean > 0 || candidate.TotalCpuTimeMs > 0));
-        return !hasProcessMetrics;
+        return scenarioId is "network_transport_latency" or "android_transport_latency"
+            or "tool_self_overhead" or "android_session_perf" or "android_reconnect_stability";
     }
 
     public static ScenarioComparisonResult EvaluateScenario(
@@ -153,7 +151,8 @@ public static class RegressionEvaluator
             CandidateStability = candidateStability
         };
 
-        if (!baseline.MeasurementValid || baseline.ProcessExitedDuringMeasurement || baseline.SampleCount < 3 || baseline.DurationSeconds < 0.5)
+        bool isEnvProbe = IsEnvironmentProbeScenario(scenarioId);
+        if (!baseline.MeasurementValid || baseline.ProcessExitedDuringMeasurement || (!isEnvProbe && (baseline.SampleCount < 3 || baseline.DurationSeconds < 0.5)))
         {
             result.Verdict = OverallVerdict.Inconclusive;
             result.ExecutionState = "EvidenceInsufficient";
@@ -161,7 +160,7 @@ public static class RegressionEvaluator
             return result;
         }
 
-        if (!candidate.MeasurementValid || candidate.ProcessExitedDuringMeasurement || candidate.SampleCount < 3 || candidate.DurationSeconds < 0.5)
+        if (!candidate.MeasurementValid || candidate.ProcessExitedDuringMeasurement || (!isEnvProbe && (candidate.SampleCount < 3 || candidate.DurationSeconds < 0.5)))
         {
             result.Verdict = OverallVerdict.Inconclusive;
             result.ExecutionState = "EvidenceInsufficient";
@@ -177,7 +176,6 @@ public static class RegressionEvaluator
             return result;
         }
 
-        bool isEnvProbe = IsEnvironmentProbeScenario(scenarioId, baseline, candidate);
         bool hasRegression = false;
 
         // Performance resource metrics (skip pure synthetic zero-process transport probes if PrivateBytes == 0 on both)
@@ -208,6 +206,15 @@ public static class RegressionEvaluator
             result.MetricComparisons.Add(peakWsComp);
             if (peakWsComp.Verdict == MetricVerdict.Regressed) hasRegression = true;
 
+            if (baseline.WindowMaxWorkingSetBytes > 0 && candidate.WindowMaxWorkingSetBytes > 0)
+            {
+                var sampledPeak = CompareMetric("Window Max Working Set", "Performance", "MiB",
+                    baseline.WindowMaxWorkingSetBytes / 1048576d, candidate.WindowMaxWorkingSetBytes / 1048576d,
+                    memoryThresholdPercent, MemoryNoiseFloorBytes / 1048576d, lowerIsBetter: true);
+                result.MetricComparisons.Add(sampledPeak);
+                if (sampledPeak.Verdict == MetricVerdict.Regressed) hasRegression = true;
+            }
+
             var handleComp = CompareMetric("Handle Count", "Performance", "handles",
                 baseline.HandleCount.Mean, candidate.HandleCount.Mean,
                 thresholdPercent: 15.0, absoluteNoiseFloor: HandleNoiseFloor, lowerIsBetter: true);
@@ -230,26 +237,46 @@ public static class RegressionEvaluator
             }
         }
 
-        // Latency comparisons (match strictly by series Name so heterogeneous targets never compare unrelated metrics)
+        // A secondary metric cannot substitute for an unavailable primary metric.
+        bool expectsLatency = baselineLatency != null || candidateLatency != null
+            || string.Equals(category, "Latency", StringComparison.OrdinalIgnoreCase);
         var (bLat, cLat) = ResolveMatchedLatencySeries(baselineLatency, candidateLatency);
-        if (bLat != null && cLat != null && bLat.ValidSampleCount > 0 && cLat.ValidSampleCount > 0)
+        if (bLat != null && cLat != null)
         {
-            var p50Comp = CompareMetric($"Latency P50 ({bLat.Name})", "Latency", "ms", bLat.P50, cLat.P50, latencyThresholdPercent, LatencyNoiseFloorMs, lowerIsBetter: true);
-            var p95Comp = CompareMetric($"Latency P95 ({bLat.Name})", "Latency", "ms", bLat.P95, cLat.P95, latencyThresholdPercent, LatencyNoiseFloorMs * 1.5, lowerIsBetter: true);
-            var jitterComp = CompareMetric($"Latency Jitter ({bLat.Name})", "Latency", "ms", bLat.JitterMs, cLat.JitterMs, latencyThresholdPercent * 1.5, LatencyNoiseFloorMs, lowerIsBetter: true);
-            result.MetricComparisons.AddRange([p50Comp, p95Comp, jitterComp]);
-            if (p50Comp.Verdict == MetricVerdict.Regressed || p95Comp.Verdict == MetricVerdict.Regressed || jitterComp.Verdict == MetricVerdict.Regressed)
-                hasRegression = true;
+            double clockBound = (bLat.ClockUncertaintyMs ?? 0) + (cLat.ClockUncertaintyMs ?? 0);
+            var p50Comp = CompareMetric($"Latency P50 ({bLat.Name})", "Latency", "ms", bLat.P50, cLat.P50, latencyThresholdPercent, Math.Max(LatencyNoiseFloorMs, clockBound), lowerIsBetter: true);
+            var p95Comp = CompareMetric($"Latency P95 ({bLat.Name})", "Latency", "ms", bLat.P95, cLat.P95, latencyThresholdPercent, Math.Max(LatencyNoiseFloorMs * 1.5, clockBound), lowerIsBetter: true);
+            var jitterComp = CompareMetric($"Latency Jitter ({bLat.Name})", "Latency", "ms", bLat.JitterMs, cLat.JitterMs, latencyThresholdPercent * 1.5, Math.Max(LatencyNoiseFloorMs, clockBound), lowerIsBetter: true);
+            MetricComparisonResult[] latencyMetrics = bLat.JitterAvailable && cLat.JitterAvailable
+                ? [p50Comp, p95Comp, jitterComp] : [p50Comp, p95Comp];
+            result.MetricComparisons.AddRange(latencyMetrics);
+            foreach (var metric in latencyMetrics)
+            {
+                int minimum = MinimumLatencySamples(metric.MetricName);
+                if (bLat.ValidSampleCount < minimum || cLat.ValidSampleCount < minimum)
+                {
+                    metric.Verdict = MetricVerdict.Inconclusive;
+                    metric.Details += $"; descriptive only; minimum {minimum} valid samples per round for this metric";
+                }
+                if (metric.Verdict == MetricVerdict.Regressed) hasRegression = true;
+            }
+        }
+        else if (expectsLatency)
+        {
+            result.LatencyEvidenceIncomplete = true;
+            result.Notes = AppendNote(result.Notes,
+                "Primary latency is missing, invalid, ambiguous or uses a different method, clock domain or unit. No secondary measurement substituted.");
         }
 
         // Stability comparisons
         if (baselineStability != null && candidateStability != null)
         {
-            if (baselineStability.TotalOperations > 0 && candidateStability.TotalOperations > 0)
+            if (baselineStability.NonCanceledSuccessPercent is double baseSuccess && candidateStability.NonCanceledSuccessPercent is double candidateSuccess)
             {
                 var srComp = CompareMetric("Operation Success Rate", "Stability", "%",
-                    baselineStability.SuccessRatePercent, candidateStability.SuccessRatePercent,
+                    baseSuccess, candidateSuccess,
                     thresholdPercent: 2.0, absoluteNoiseFloor: 1.0, lowerIsBetter: false);
+                srComp.Details += " Denominator excludes separately reported client cancellations.";
                 result.MetricComparisons.Add(srComp);
                 if (srComp.Verdict == MetricVerdict.Regressed) hasRegression = true;
             }
@@ -275,12 +302,12 @@ public static class RegressionEvaluator
         if (isEnvProbe)
         {
             ApplyEnvironmentProbeInformationalClamp(result);
-            result.Verdict = result.MetricComparisons.Count > 0 ? OverallVerdict.Pass : OverallVerdict.Inconclusive;
+            result.Verdict = OverallVerdict.Inconclusive;
             return result;
         }
 
         result.Verdict = hasRegression ? OverallVerdict.RegressionDetected
-            : result.MetricComparisons.Count == 0 || result.MetricComparisons.Any(m => m.Verdict == MetricVerdict.Inconclusive)
+            : result.LatencyEvidenceIncomplete || result.MetricComparisons.Count == 0 || result.MetricComparisons.Any(m => m.Verdict == MetricVerdict.Inconclusive)
                 ? OverallVerdict.Inconclusive
                 : OverallVerdict.Pass;
         return result;
@@ -304,6 +331,7 @@ public static class RegressionEvaluator
             {
                 "Total CPU Time" => s => s.CpuTimePerSecondMs * result.BaselineSummary.DurationSeconds,
                 "Private Memory" => s => s.PrivateBytes.Mean / (1024 * 1024),
+                "Window Max Working Set" => s => s.WindowMaxWorkingSetBytes > 0 ? s.WindowMaxWorkingSetBytes / 1048576d : double.NaN,
                 "Peak Working Set" => s => s.PeakWorkingSetBytes / (1024.0 * 1024.0),
                 "Handle Count" => s => s.HandleCount.Mean,
                 "Thread Count" => s => s.ThreadCount.Mean,
@@ -333,23 +361,40 @@ public static class RegressionEvaluator
             }
             else if (metric.MetricGroup == "Latency")
             {
+                // Keep nulls in their original round position. Removing them can pair A round 1 with B round 2.
                 var baseLatList = storedBaselineLatencyRounds is { Count: > 0 }
-                    ? storedBaselineLatencyRounds
-                    : baselineFullRuns?.Select(r => r.Latency).Where(l => l != null).Cast<LatencyReport>().ToList();
-                var candLatList = candidateFullRuns?.Select(r => r.Latency).Where(l => l != null).Cast<LatencyReport>().ToList();
+                    ? storedBaselineLatencyRounds.Cast<LatencyReport?>().ToArray()
+                    : baselineFullRuns?.Select(r => r.Latency).ToArray();
+                var candLatList = candidateFullRuns?.Select(r => r.Latency).ToArray();
 
-                if (baseLatList == null || candLatList == null || (paired && baseLatList.Count != candLatList.Count) || baseLatList.Count < 3 || candLatList.Count < 3)
+                if (baseLatList == null || candLatList == null
+                    || baseLatList.Length != baseline.Count || candLatList.Length != candidate.Count
+                    || (paired && baseLatList.Length != candLatList.Length) || baseLatList.Length < 3 || candLatList.Length < 3)
                 {
                     metric.Verdict = MetricVerdict.Inconclusive;
-                    metric.Details += "; fewer than three matched rounds, repeatability not established";
+                    metric.Details += "; latency evidence is missing for one or more declared rounds";
                     continue;
                 }
                 Func<LatencySeries, double> latSel = metric.MetricName.StartsWith("Latency P50", StringComparison.Ordinal) ? s => s.P50
                     : metric.MetricName.StartsWith("Latency P95", StringComparison.Ordinal) ? s => s.P95
                     : s => s.JitterMs;
                 string? targetSeriesName = ExtractLatencySeriesName(metric.MetricName);
-                aValues = baseLatList.Select(l => FindLatencySeries(l, targetSeriesName) is { ValidSampleCount: > 0 } ps ? latSel(ps) : double.NaN).ToArray();
-                bValues = candLatList.Select(l => FindLatencySeries(l, targetSeriesName) is { ValidSampleCount: > 0 } ps ? latSel(ps) : double.NaN).ToArray();
+                var (expectedBaseline, expectedCandidate) = ResolveMatchedLatencySeries(result.BaselineLatency, result.CandidateLatency);
+                var aSeries = baseLatList.Select(l => ReadComparablePrimary(l, expectedBaseline, targetSeriesName)).ToArray();
+                var bSeries = candLatList.Select(l => ReadComparablePrimary(l, expectedCandidate, targetSeriesName)).ToArray();
+                int minimum = MinimumLatencySamples(metric.MetricName);
+                if (aSeries.Concat(bSeries).Any(s => s == null || s.ValidSampleCount < minimum
+                    || (metric.MetricName.StartsWith("Latency Jitter", StringComparison.Ordinal) && !s.JitterAvailable)))
+                {
+                    metric.Verdict = MetricVerdict.Inconclusive;
+                    metric.Details += $"; each round must record the same primary method and at least {minimum} valid samples";
+                    continue;
+                }
+                double baselineBound = aSeries.Max(s => s!.ClockUncertaintyMs ?? 0);
+                double candidateBound = bSeries.Max(s => s!.ClockUncertaintyMs ?? 0);
+                metric.AbsoluteNoiseFloor = Math.Max(metric.AbsoluteNoiseFloor, baselineBound + candidateBound);
+                aValues = aSeries.Select(s => latSel(s!)).ToArray();
+                bValues = bSeries.Select(s => latSel(s!)).ToArray();
             }
             else if (metric.MetricGroup == "Stability")
             {
@@ -358,7 +403,7 @@ public static class RegressionEvaluator
                     : baselineFullRuns?.Select(r => r.Stability).Where(s => s != null).Cast<StabilityReport>().ToList();
                 var candStabList = candidateFullRuns?.Select(r => r.Stability).Where(s => s != null).Cast<StabilityReport>().ToList();
 
-                if (baseStabList == null || candStabList == null || (paired && baseStabList.Count != candStabList.Count) || baseStabList.Count < 3 || candStabList.Count < 3)
+                if (baseStabList == null || candStabList == null || baseStabList.Count != baseline.Count || candStabList.Count != candidate.Count || (paired && baseStabList.Count != candStabList.Count) || baseStabList.Count < 3 || candStabList.Count < 3)
                 {
                     metric.Verdict = MetricVerdict.Inconclusive;
                     metric.Details += "; fewer than three matched rounds, repeatability not established";
@@ -366,7 +411,7 @@ public static class RegressionEvaluator
                 }
                 Func<StabilityReport, double>? stabSel = metric.MetricName switch
                 {
-                    "Operation Success Rate" => s => s.TotalOperations > 0 ? s.SuccessRatePercent : double.NaN,
+                    "Operation Success Rate" => s => s.NonCanceledSuccessPercent ?? double.NaN,
                     "Private Memory Slope" => s => s.ShortWindowUnreliable ? double.NaN : Math.Max(0.0, s.PrivateBytesSlopeMbPerMin),
                     _ => null
                 };
@@ -401,7 +446,7 @@ public static class RegressionEvaluator
                 : metric.MetricName switch
                 {
                     "Total CPU Time" => CpuTimeNoiseFloorMs,
-                    "Private Memory" or "Peak Working Set" => 2.0,
+                    "Private Memory" or "Peak Working Set" or "Window Max Working Set" => 2.0,
                     "Handle Count" => HandleNoiseFloor,
                     "Thread Count" => ThreadNoiseFloor,
                     "Operation Success Rate" => 1.0,
@@ -462,45 +507,49 @@ public static class RegressionEvaluator
         if (isEnvProbe)
         {
             ApplyEnvironmentProbeInformationalClamp(result);
-            result.Verdict = result.MetricComparisons.Count > 0 ? OverallVerdict.Pass : OverallVerdict.Inconclusive;
+            result.Verdict = OverallVerdict.Inconclusive;
             return;
         }
 
         result.Verdict = result.MetricComparisons.Any(m => m.Verdict == MetricVerdict.Regressed) ? OverallVerdict.RegressionDetected
-            : result.MetricComparisons.Count == 0 || result.MetricComparisons.Any(m => m.Verdict == MetricVerdict.Inconclusive) ? OverallVerdict.Inconclusive : OverallVerdict.Pass;
+            : result.LatencyEvidenceIncomplete || result.MetricComparisons.Count == 0 || result.MetricComparisons.Any(m => m.Verdict == MetricVerdict.Inconclusive) ? OverallVerdict.Inconclusive : OverallVerdict.Pass;
     }
 
     private static (LatencySeries? Baseline, LatencySeries? Candidate) ResolveMatchedLatencySeries(
-        LatencyReport? baselineLatency,
-        LatencyReport? candidateLatency)
+        LatencyReport? baselineLatency, LatencyReport? candidateLatency)
     {
-        if (baselineLatency == null || candidateLatency == null) return (null, null);
-
-        var bPrimary = baselineLatency.PrimarySeries;
-        if (bPrimary is { ValidSampleCount: > 0 })
-        {
-            var cMatch = candidateLatency.Series.FirstOrDefault(s =>
-                s.ValidSampleCount > 0 && string.Equals(s.Name, bPrimary.Name, StringComparison.OrdinalIgnoreCase));
-            if (cMatch != null) return (bPrimary, cMatch);
-        }
-
-        var cPrimary = candidateLatency.PrimarySeries;
-        if (cPrimary is { ValidSampleCount: > 0 })
-        {
-            var bMatch = baselineLatency.Series.FirstOrDefault(s =>
-                s.ValidSampleCount > 0 && string.Equals(s.Name, cPrimary.Name, StringComparison.OrdinalIgnoreCase));
-            if (bMatch != null) return (bMatch, cPrimary);
-        }
-
-        foreach (var bSeries in baselineLatency.Series.Where(s => s.ValidSampleCount > 0))
-        {
-            var cMatch = candidateLatency.Series.FirstOrDefault(s =>
-                s.ValidSampleCount > 0 && string.Equals(s.Name, bSeries.Name, StringComparison.OrdinalIgnoreCase));
-            if (cMatch != null) return (bSeries, cMatch);
-        }
-
-        return (null, null);
+        var a = ReadComparablePrimary(baselineLatency, null, baselineLatency?.PrimaryMetricName);
+        var b = ReadComparablePrimary(candidateLatency, a, baselineLatency?.PrimaryMetricName);
+        return a != null && b != null ? (a, b) : (null, null);
     }
+
+    internal static bool SameLatencyIdentity(LatencySeries a, LatencySeries b) =>
+        string.Equals(a.Name, b.Name, StringComparison.OrdinalIgnoreCase)
+        && a.Method == b.Method && string.Equals(a.CaptureFormat, b.CaptureFormat, StringComparison.Ordinal)
+        && (a.Stage != "PairedDigitalOnsets" || !string.IsNullOrEmpty(a.CaptureFormat))
+        && !string.IsNullOrWhiteSpace(a.Unit) && string.Equals(a.Unit, b.Unit, StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(a.Stage) && string.Equals(a.Stage, b.Stage, StringComparison.OrdinalIgnoreCase)
+        && !string.IsNullOrWhiteSpace(a.ClockDomain) && string.Equals(a.ClockDomain, b.ClockDomain, StringComparison.OrdinalIgnoreCase);
+
+    private static LatencySeries? ReadComparablePrimary(LatencyReport? report, LatencySeries? expected, string? expectedName)
+    {
+        if (report == null || string.IsNullOrWhiteSpace(expectedName)
+            || !string.Equals(report.PrimaryMetricName, expectedName, StringComparison.OrdinalIgnoreCase))
+            return null;
+        var matches = report.Series.Where(s => string.Equals(s.Name, expectedName, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+        if (matches.Length != 1) return null;
+        var s = matches[0];
+        if (s.ValidSampleCount <= 0 || s.Method == LatencyMeasurementMethod.Unmeasured
+            || !SameLatencyIdentity(s, s) || (expected != null && !SameLatencyIdentity(expected, s))
+            || !double.IsFinite(s.P50) || s.P50 < 0 || !double.IsFinite(s.P95) || s.P95 < s.P50
+            || !double.IsFinite(s.JitterMs) || s.JitterMs < 0
+            || (s.ClockUncertaintyMs is double uncertainty && (!double.IsFinite(uncertainty) || uncertainty < 0))
+            || (s.Method == LatencyMeasurementMethod.CrossDeviceEstimated && s.ClockUncertaintyMs == null)) return null;
+        return s;
+    }
+
+    private static int MinimumLatencySamples(string metricName) =>
+        metricName.StartsWith("Latency P95", StringComparison.Ordinal) ? MinP95RoundSamples : MinLatencyRoundSamples;
 
     private static string? ExtractLatencySeriesName(string metricName)
     {
@@ -511,16 +560,8 @@ public static class RegressionEvaluator
         return null;
     }
 
-    private static LatencySeries? FindLatencySeries(LatencyReport report, string? targetSeriesName)
-    {
-        if (!string.IsNullOrWhiteSpace(targetSeriesName))
-            return report.Series.FirstOrDefault(s => string.Equals(s.Name, targetSeriesName, StringComparison.OrdinalIgnoreCase));
-        return report.PrimarySeries;
-    }
-
     private static bool ShouldForceCpuFloorInconclusive(MetricComparisonResult cpuComp) =>
         cpuComp.Verdict == MetricVerdict.Stable
-        && cpuComp.DeltaAbsolute != 0
         && Math.Abs(cpuComp.DeltaAbsolute) <= CpuTimeNoiseFloorMs
         && Math.Abs(cpuComp.BaselineValue) * cpuComp.ThresholdPercent / 100.0 < CpuTimeNoiseFloorMs;
 
@@ -528,8 +569,7 @@ public static class RegressionEvaluator
     {
         foreach (var metric in result.MetricComparisons)
         {
-            if (metric.Verdict is MetricVerdict.Regressed or MetricVerdict.Improved or MetricVerdict.Inconclusive)
-                metric.Verdict = MetricVerdict.Stable;
+            metric.Verdict = MetricVerdict.Inconclusive;
             if (!metric.Details.Contains("EnvironmentProbe", StringComparison.Ordinal))
                 metric.Details += "; [EnvironmentProbe: host-only probe, informational only, excluded from binary A/B regression gate]";
         }

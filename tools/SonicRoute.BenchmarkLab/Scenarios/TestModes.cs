@@ -10,7 +10,9 @@ public static class TestModes
     {
         ["idle"] = new[] { "idle_empty" },
         ["startup"] = new[] { "cold_warm_startup", "startup_ui_latency" },
-        ["rules"] = new[] { "rules_scaling_1", "rules_scaling_10", "rules_scaling_100", "target_absent" },
+        ["rules"] = new[] { "rules_scaling_1", "rules_scaling_10", "rules_scaling_100" },
+        ["rule-load"] = new[] { "rules_scaling_10" },
+        ["rule-command"] = new[] { RuleCommandDispatchScenario.ScenarioId },
         ["process"] = new[] { "app_lifecycle_churn" },
         ["foreground"] = new[] { "fast_foreground_switch" },
         ["delay"] = new[] { "long_delay_step" },
@@ -112,19 +114,19 @@ public static class TestModes
             if (options.TryGetValue("feature", out var feature))
             {
                 if (options.ContainsKey("scenario")) throw new ArgumentException("Choose --feature or --scenario, not both.");
-                options["scenario"] = string.Join(',', ExpandFeatureSpec(feature, "performance feature"));
+                options["scenario"] = string.Join(',', ExpandConfiguredFeatureSpec(options, feature, "performance feature"));
             }
             else if (!options.ContainsKey("scenario"))
                 throw new ArgumentException("Targeted mode requires --feature <names> or --scenario <ids>.");
         }
         else if (mode == "light")
         {
-            options["scenario"] = "idle_empty,rules_scaling_10,target_absent";
+            options["scenario"] = "idle_empty,rules_scaling_10";
         }
         else
         {
-            // Preserve legacy 1.2 full set of 12 classic isolated scenarios when legacy --mode full is invoked
-            options["scenario"] = string.Join(',', ScenarioRegistry.LegacyTwelveIds);
+            // Preserve each distinct classic workload once when legacy --mode full is invoked
+            options["scenario"] = string.Join(',', ScenarioRegistry.LegacyDistinctIds);
         }
 
         options["suite"] = mode == "light" ? "quick" : "standard";
@@ -151,13 +153,24 @@ public static class TestModes
         return ids.Distinct(StringComparer.OrdinalIgnoreCase).ToList();
     }
 
+    private static IEnumerable<string> ExpandConfiguredFeatureSpec(
+        Dictionary<string, string> options, string feature, string label = "feature")
+    {
+        var ids = ExpandFeatureSpec(feature, label);
+        if (!options.ContainsKey("rule-count")) return ids;
+        // With one count override, the 1/10/100 presets produce precisely the
+        // same workload. Keep one generic preset and the other distinct tests.
+        return ids.Select(id => ScenarioRegistry.GetById(id) is RulesScalingScenario ? "rules_scaling_10" : id)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+    }
+
     private static void ApplyProfileDefaults(Dictionary<string, string> options, TestProfile profile, bool isCompare)
     {
         if (options.TryGetValue("feature", out var feature) && !string.IsNullOrWhiteSpace(feature))
         {
             if (options.TryGetValue("scenario", out var existingScenario) && !string.IsNullOrWhiteSpace(existingScenario))
                 throw new ArgumentException("Choose --feature or --scenario, not both.");
-            options["scenario"] = string.Join(',', ExpandFeatureSpec(feature));
+            options["scenario"] = string.Join(',', ExpandConfiguredFeatureSpec(options, feature));
         }
 
         // Only default rounds here; duration, warmup, iterations, concurrency, and load-scale fall back

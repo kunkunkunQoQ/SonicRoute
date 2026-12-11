@@ -15,6 +15,8 @@ public sealed class TargetBinaryInfo
     public string Version { get; set; } = string.Empty;
     public string Edition { get; set; } = "Unknown"; // Full | Lite | Legacy | Generic
     public bool IsSonicRoute { get; set; }
+    public bool SupportsIsolation => IsSonicRoute && System.Version.TryParse(Version.Split('+')[0].Split('-')[0], out var v)
+        && v >= new System.Version(1, 25);
     public bool IsNativeAotLikely { get; set; }
     public bool SupportsNativeControlLikely { get; set; }
     public bool SupportsPhoneFeatures { get; set; }
@@ -44,7 +46,7 @@ public sealed class ScenarioCapabilityStatus
 
 public sealed class CapabilityReport
 {
-    public string ToolVersion { get; set; } = "2.0.0";
+    public string ToolVersion { get; set; } = "2.1.0";
     public DateTime CapturedUtc { get; set; } = DateTime.UtcNow;
     public SystemEnvironmentInfo Environment { get; set; } = new();
     public TargetBinaryInfo? Target { get; set; }
@@ -79,18 +81,22 @@ public static class CapabilityDetector
         string? targetExe = null,
         string? workspaceRoot = null,
         bool allowDesktopInteraction = false,
-        CancellationToken token = default)
+        CancellationToken token = default,
+        bool discoverTargets = true,
+        IReadOnlyList<IBenchmarkScenario>? requested = null)
     {
         var env = SystemEnvironmentInfo.CaptureCurrent();
-        var endpoints = WasapiAudioHarness.EnumerateEndpoints();
-        var android = await AndroidProbe.ProbeAdbAsync(token).ConfigureAwait(false);
+        bool audio = requested == null || requested.Any(s => SystemEnvironmentInfo.IsAudioScenario(s.Id)
+            || s.RequiredCapabilities.Any(c => c.Contains("audio_", StringComparison.Ordinal)));
+        bool adb = requested == null || requested.Any(s => s.RequiredCapabilities.Contains("adb_device"));
+        var endpoints = audio ? WasapiAudioHarness.EnumerateEndpoints() : [];
+        var android = adb ? await AndroidProbe.ProbeAdbAsync(token).ConfigureAwait(false) : new AndroidProbeSnapshot();
         var renderEndpoints = endpoints.Where(e => e.Flow == "Render").ToList();
         var captureEndpoints = endpoints.Where(e => e.Flow == "Capture").ToList();
         var authorizedAndroid = android.Devices.Where(d => d.IsAuthorized).ToList();
 
-        TargetBinaryInfo? targetInfo = !string.IsNullOrWhiteSpace(targetExe) ? InspectTarget(targetExe) : null;
-        string root = ResolveWorkspaceRoot(workspaceRoot);
-        var discovered = DiscoverWorkspaceTargets(root);
+        TargetBinaryInfo? targetInfo = !string.IsNullOrWhiteSpace(targetExe) ? InspectTarget(targetExe, includeHash: requested == null) : null;
+        var discovered = discoverTargets ? DiscoverWorkspaceTargets(ResolveWorkspaceRoot(workspaceRoot)) : [];
 
         bool interactiveDesktop = System.Environment.UserInteractive;
         string? edgePath = ResolveEdgePath();
@@ -98,19 +104,19 @@ public static class CapabilityDetector
 
         var caps = new List<CapabilityItem>
         {
-            new() { Id = "os_process_counters", Name = "Windows 进程资源计数器", Available = true, Details = $"{env.OperatingSystem} ({env.LogicalProcessorCount} 逻辑核)" },
-            new() { Id = "process_loopback", Name = "WASAPI 进程环回采集 (VAD\\Process_Loopback)", Available = env.SupportsProcessLoopback, Details = $"Windows Build {env.OsBuild} (需要 >= 19041)" },
-            new() { Id = "audio_render_endpoint", Name = "活动音频播放端点", Available = renderEndpoints.Count >= 1, Details = $"检测到 {renderEndpoints.Count} 个活动播放端点" },
-            new() { Id = "multi_audio_endpoints", Name = "多路独立音频输出端点 (>=2)", Available = renderEndpoints.Count >= 2, Details = renderEndpoints.Count >= 2 ? $"检测到 {renderEndpoints.Count} 个活动播放端点，支持单路/多路转发对比" : "需要至少 2 个活动播放端点才能测量多路转发与同步偏差" },
-            new() { Id = "audio_capture_endpoint", Name = "活动音频采集/麦克风端点", Available = captureEndpoints.Count >= 1, Details = $"检测到 {captureEndpoints.Count} 个活动采集端点" },
-            new() { Id = "desktop_interaction", Name = "桌面/窗口/热键交互权限", Available = interactiveDesktop && allowDesktopInteraction, Details = !interactiveDesktop ? "当前非交互会话" : allowDesktopInteraction ? "已显式启用 --allow-desktop-interaction" : "需要显式传递 --allow-desktop-interaction（避免干扰桌面工作）" },
-            new() { Id = "adb_server", Name = "本地 ADB 服务 (127.0.0.1:5037)", Available = android.AdbServerReachable, Details = android.AdbServerReachable ? $"已监听 {android.AdbServerVersion}" : "未检测到运行中的本地 ADB 服务（只读探测，不自动启动）" },
-            new() { Id = "adb_device", Name = "已授权 Android 真机/模拟器", Available = authorizedAndroid.Count > 0, Details = authorizedAndroid.Count > 0 ? string.Join(", ", authorizedAndroid.Select(d => $"{d.Serial}({d.Transport}/{d.Model})")) : "未检测到已授权的 Android 设备" },
-            new() { Id = "sonic_route_isolation", Name = "SonicRoute 隔离沙箱支持", Available = targetInfo == null || targetInfo.IsSonicRoute, Details = targetInfo == null ? "未指定目标（默认假设 SonicRoute 1.25+）" : !targetInfo.Exists ? (targetInfo.Note ?? "目标路径不存在或被安全策略拒绝") : targetInfo.IsSonicRoute ? $"{targetInfo.Edition} v{targetInfo.Version}" : "通用非 SonicRoute 可执行文件" },
-            new() { Id = "native_control_ipc", Name = "SonicRoute 2.00+ NativeControl 诊断管道", Available = targetInfo == null || targetInfo.SupportsNativeControlLikely, Details = targetInfo == null ? "未指定目标（SonicRoute 2.00+ Native AOT 支持）" : targetInfo.SupportsNativeControlLikely ? "检测到 Native AOT 2.x/1.37+ 候选，支持 --control IPC 与 GC/Mirror 遥测" : "目标可能为旧版 WPF/Legacy 或通用程序，不支持 NativeControl 诊断管道" },
-            new() { Id = "phone_edition", Name = "SonicRoute Full 手机/AirPlay 功能", Available = targetInfo == null || targetInfo.SupportsPhoneFeatures, Details = targetInfo == null ? "需使用 Full 版本" : targetInfo.SupportsPhoneFeatures ? "Full 版本（含 Android/AirPlay 模块）" : $"{targetInfo.Edition} 版本不包含手机模块" },
-            new() { Id = "network_probe", Name = "本地/局域网网络 RTT 探测", Available = true, Details = "支持 TCP 连接 RTT / 抖动 / 丢包 / ICMP 探测" },
-            new() { Id = "headless_browser", Name = "无头浏览器验收 (Microsoft Edge)", Available = edgeAvailable, Details = edgeAvailable ? edgePath! : "未找到 Microsoft Edge（可通过 EDGE_PATH 指定）" }
+            new() { Id = "os_process_counters", Name = "系统资源监控", Available = true, Details = $"{env.OperatingSystem}（{env.LogicalProcessorCount} 线程）" },
+            new() { Id = "process_loopback", Name = "按应用抓取音频", Available = env.SupportsProcessLoopback, Details = $"Windows Build {env.OsBuild}（需要 19041 或更高）" },
+            new() { Id = "audio_render_endpoint", Name = "音频输出设备", Available = renderEndpoints.Count >= 1, Details = $"检测到 {renderEndpoints.Count} 个可用输出设备" },
+            new() { Id = "multi_audio_endpoints", Name = "多个音频输出设备（2 个及以上）", Available = renderEndpoints.Count >= 2, Details = renderEndpoints.Count >= 2 ? $"检测到 {renderEndpoints.Count} 个可用输出设备，可测试多路转发" : "至少需要 2 个可用音频输出设备，才能测试多路音频转发" },
+            new() { Id = "audio_capture_endpoint", Name = "音频输入 / 麦克风设备", Available = captureEndpoints.Count >= 1, Details = $"检测到 {captureEndpoints.Count} 个可用输入设备" },
+            new() { Id = "desktop_interaction", Name = "桌面窗口与快捷键操作", Available = interactiveDesktop && allowDesktopInteraction, Details = !interactiveDesktop ? "当前不是桌面交互环境" : allowDesktopInteraction ? "已允许测试时操作窗口和快捷键" : "默认关闭；如需测试窗口切换或快捷键，请在高级设置中勾选允许" },
+            new() { Id = "adb_server", Name = "手机调试服务 (ADB)", Available = android.AdbServerReachable, Details = android.AdbServerReachable ? $"已运行（{android.AdbServerVersion}）" : "未检测到运行中的 ADB 服务（不会自动启动）" },
+            new() { Id = "adb_device", Name = "已连接的手机 (Android)", Available = authorizedAndroid.Count > 0, Details = authorizedAndroid.Count > 0 ? string.Join(", ", authorizedAndroid.Select(d => $"{d.Model}({d.Transport}/{d.Serial})")) : "未检测到已授权的手机" },
+            new() { Id = "sonic_route_isolation", Name = "独立隔离运行", Available = targetInfo == null || targetInfo.SupportsIsolation, Details = targetInfo == null ? "未选择程序（默认支持 SonicRoute 1.25 及以上）" : !targetInfo.Exists ? (targetInfo.Note ?? "找不到该程序文件或路径不可用") : targetInfo.SupportsIsolation ? $"{targetInfo.Edition} v{targetInfo.Version}（使用独立目录，不影响日常配置）" : "无法确认该程序支持独立目录隔离运行" },
+            new() { Id = "native_control_ipc", Name = "程序内部状态读取", Available = targetInfo == null || targetInfo.SupportsNativeControlLikely, Details = targetInfo == null ? "未选择程序（SonicRoute 2.00 及以上支持）" : targetInfo.SupportsNativeControlLikely ? "支持读取程序内部的内存回收与转发状态" : "该版本不支持读取内部状态，将只记录系统级资源占用" },
+            new() { Id = "phone_edition", Name = "手机与投屏功能 (Full 版)", Available = targetInfo == null || targetInfo.SupportsPhoneFeatures, Details = targetInfo == null ? "需要 Full 完整版" : targetInfo.SupportsPhoneFeatures ? "Full 完整版（包含手机与投屏功能）" : $"当前为 {targetInfo.Edition} 版，不含手机功能" },
+            new() { Id = "network_probe", Name = "局域网延迟测速", Available = true, Details = "支持测试局域网连接速度和波动" },
+            new() { Id = "headless_browser", Name = "浏览器界面检查 (Edge)", Available = edgeAvailable, Details = edgeAvailable ? edgePath! : "未找到 Microsoft Edge" }
         };
 
         var report = new CapabilityReport
@@ -125,7 +131,7 @@ public static class CapabilityDetector
             DiscoveredTargets = discovered
         };
 
-        foreach (var scenario in ScenarioRegistry.GetAll())
+        foreach (var scenario in requested ?? ScenarioRegistry.GetAll())
         {
             var eval = EvaluateScenario(scenario, report, allowDesktopInteraction);
             report.Scenarios.Add(eval);
@@ -157,17 +163,17 @@ public static class CapabilityDetector
         {
             status = "Unsupported";
             var details = missing.Select(m => report.Capabilities.FirstOrDefault(c => c.Id == m)?.Details ?? m);
-            reason = "缺少必要能力: " + string.Join("; ", details);
+            reason = "暂不能运行：" + string.Join("；", details);
         }
         else if (needsDesktopFlag)
         {
             status = "RequiresFlag";
-            reason = "涉及窗口/前台/热键操作，需显式启用 --allow-desktop-interaction";
+            reason = "会操作窗口或快捷键，需先在高级设置中勾选「允许操作桌面窗口和快捷键」";
         }
         else
         {
             status = "Supported";
-            reason = "当前环境满足全部前置条件";
+            reason = "可以直接运行";
         }
 
         return new ScenarioCapabilityStatus
@@ -222,7 +228,7 @@ public static class CapabilityDetector
         }
     }
 
-    public static TargetBinaryInfo InspectTarget(string path, string? label = null)
+    public static TargetBinaryInfo InspectTarget(string path, string? label = null, bool includeHash = true)
     {
         if (!IsSafeLocalTargetPath(path))
         {
@@ -255,7 +261,7 @@ public static class CapabilityDetector
 
         var fi = new FileInfo(full);
         info.SizeBytes = fi.Length;
-        try
+        if (includeHash) try
         {
             using var sha = SHA256.Create();
             using var fs = File.OpenRead(full);
@@ -270,8 +276,11 @@ public static class CapabilityDetector
                 ? vi.FileVersion
                 : !string.IsNullOrWhiteSpace(vi.ProductVersion) ? vi.ProductVersion : "Unknown";
             string comments = vi.Comments ?? "";
-            string desc = (vi.FileDescription ?? "") + " " + (vi.ProductName ?? "") + " " + info.FileName;
-            info.IsSonicRoute = desc.Contains("SonicRoute", StringComparison.OrdinalIgnoreCase);
+            string productIdentity = (vi.FileDescription ?? "") + " " + (vi.ProductName ?? "");
+            string desc = productIdentity + " " + info.FileName;
+            // File names are discoverable, but a renamed executable is not a verified SonicRoute target.
+            info.IsSonicRoute = productIdentity.Contains("SonicRoute", StringComparison.OrdinalIgnoreCase)
+                && !productIdentity.Contains("BenchmarkLab", StringComparison.OrdinalIgnoreCase);
 
             bool hasManagedSidecar = File.Exists(Path.ChangeExtension(full, ".dll"))
                 || File.Exists(Path.ChangeExtension(full, ".runtimeconfig.json"));
@@ -384,6 +393,7 @@ public static class CapabilityDetector
         // 1. High-signal well-known generic output layouts under workspaceRoot
         var priorityCandidates = new (string RelPath, string Label)[]
         {
+            (@"运行版\SonicRoute.exe", "当前运行版"),
             (@"outputs\native-product\candidate\Full-x64\SonicRoute.exe", "Native AOT Candidate Full x64"),
             (@"outputs\native-product\candidate\Lite-x64\SonicRoute.exe", "Native AOT Candidate Lite x64"),
             (@"outputs\native-product\candidate-v3\Full-x64\SonicRoute.exe", "Native AOT Candidate-v3 Full x64"),
@@ -396,7 +406,7 @@ public static class CapabilityDetector
         {
             string full = Path.GetFullPath(Path.Combine(workspaceRoot, rel));
             if (File.Exists(full) && seen.Add(full))
-                results.Add(InspectTarget(full, label));
+                results.Add(InspectTarget(full, label, includeHash: false));
         }
 
         // 2. Bounded scan of generic relative build/artifact directories under workspaceRoot
@@ -461,7 +471,7 @@ public static class CapabilityDetector
                 string rel = full.StartsWith(workspaceRoot, StringComparison.OrdinalIgnoreCase)
                     ? Path.GetRelativePath(workspaceRoot, full)
                     : Path.Combine(labelPrefix, Path.GetFileName(Path.GetDirectoryName(full) ?? ""), fileName);
-                results.Add(InspectTarget(full, rel.Replace('\\', '/')));
+                results.Add(InspectTarget(full, rel.Replace('\\', '/'), includeHash: false));
             }
 
             if (remainingDepth == 0) return;

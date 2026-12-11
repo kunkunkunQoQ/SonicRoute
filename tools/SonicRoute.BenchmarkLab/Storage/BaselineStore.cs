@@ -28,7 +28,7 @@ public sealed class StoredBaseline
     public Dictionary<string, object> Metadata { get; set; } = new();
 }
 
-public static class BaselineStore
+public static partial class BaselineStore
 {
     public static string DefaultStoreDirectory
     {

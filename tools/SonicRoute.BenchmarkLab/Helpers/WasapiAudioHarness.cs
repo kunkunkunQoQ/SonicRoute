@@ -33,6 +33,7 @@ public static class WasapiAudioHarness
     private const uint AUDCLNT_STREAMFLAGS_EVENTCALLBACK = 0x00040000;
     private const uint AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM = 0x80000000;
     private const uint AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY = 0x08000000;
+    private const uint AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY = 0x1;
     private const uint AUDCLNT_BUFFERFLAGS_SILENT = 0x2;
     private const uint AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR = 0x4;
     private const int AUDCLNT_S_BUFFER_EMPTY = 0x08890001;
@@ -453,7 +454,9 @@ public static class WasapiAudioHarness
                     extraFlags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
                 }
 
-                Guid sessionGuid = Guid.Empty;
+                // Separate audio session per worker. Do not persist the fixture's volume.
+                Guid sessionGuid = Guid.NewGuid();
+                extraFlags |= 0x00080000; // AUDCLNT_STREAMFLAGS_NOPERSIST
                 bool useEventCallback = true;
                 int initHr = client.Initialize(
                     AUDCLNT_SHAREMODE_SHARED,
@@ -595,6 +598,7 @@ public static class WasapiAudioHarness
 
                     if (Volatile.Read(ref stopFlag) != 0) break;
 
+                    long paddingQpc = Stopwatch.GetTimestamp();
                     if (client.GetCurrentPadding(out uint padding) != 0) break;
                     uint available = bufferFrames > padding ? bufferFrames - padding : 0;
                     if (available == 0) continue;
@@ -608,8 +612,7 @@ public static class WasapiAudioHarness
                         {
                             pulseRemainingFrames = pulseLengthFrames;
                             phase = 0; // Crisp deterministic 1 kHz onset right at frame 0
-                            long qpcNow = Stopwatch.GetTimestamp();
-                            playoutQpc = qpcNow + (long)Math.Round(padding * qpcTicksPerFrame);
+                            playoutQpc = paddingQpc + (long)Math.Round(padding * qpcTicksPerFrame);
                         }
 
                         WriteAudioFrames(
@@ -758,25 +761,27 @@ public static class WasapiAudioHarness
 
     /// <summary>
     /// Opens a WASAPI loopback capture stream on a render endpoint and waits for a 1 kHz pulse
-    /// whose amplitude exceeds threshold after minEmitQpc, returning exact arrival QPC timestamp
-    /// anchored to WASAPI packet pu64QpcPosition + onset frame offset.
+    /// whose candidate onset is followed by a confirmed 1 kHz tone in contiguous, timestamped frames.
     /// </summary>
     public sealed class LoopbackPulseDetector : IDisposable
     {
         private readonly string _endpointId;
         private readonly float _threshold;
         private readonly CancellationTokenSource _cts = new();
-        private readonly ManualResetEventSlim _pulseEvent = new(false);
+        private sealed record Observation(long Since, TaskCompletionSource<long?> Result);
+        private Observation? _observation;
+        public int? SampleRate { get; private set; }
         private readonly Thread _thread;
         private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        private long _armedAfterQpc = long.MaxValue;
-        private long _detectedQpc;
+
         private float _peakObserved;
+        private int _rejectedTimestampPackets;
         private int _disposed;
 
         public string EndpointId => _endpointId;
         public string? InitError { get; private set; }
         public float PeakObserved => Volatile.Read(ref _peakObserved);
+        public int RejectedTimestampPackets => Volatile.Read(ref _rejectedTimestampPackets);
 
         public LoopbackPulseDetector(string endpointId, float threshold = 0.015f)
         {
@@ -799,37 +804,23 @@ public static class WasapiAudioHarness
                 InitError ??= $"Loopback capture initialization timed out after {timeoutMs}ms.";
                 return false;
             }
-            catch (OperationCanceledException)
-            {
-                return false;
-            }
         }
 
-        public void Arm(long minEmitQpc = 0)
+        public void Arm(long minQpc)
         {
-            Volatile.Write(ref _armedAfterQpc, long.MaxValue);
-            _pulseEvent.Reset();
-            Volatile.Write(ref _detectedQpc, 0);
             Volatile.Write(ref _peakObserved, 0f);
-            Volatile.Write(ref _armedAfterQpc, minEmitQpc);
+            var observation = new Observation(minQpc, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            Interlocked.Exchange(ref _observation, observation)?.Result.TrySetResult(null);
         }
 
-        public long? WaitForPulse(int timeoutMs, CancellationToken token)
-        {
-            long existing = Volatile.Read(ref _detectedQpc);
-            if (existing > 0) return existing;
+        public void Disarm() => Interlocked.Exchange(ref _observation, null)?.Result.TrySetResult(null);
 
-            try
-            {
-                if (_pulseEvent.Wait(timeoutMs, token))
-                {
-                    long ts = Volatile.Read(ref _detectedQpc);
-                    return ts > 0 ? ts : null;
-                }
-            }
-            catch (OperationCanceledException) { }
-            catch (ObjectDisposedException) { }
-            return null;
+        public async Task<long?> WaitForPulseAsync(int timeoutMs, CancellationToken token)
+        {
+            var active = Volatile.Read(ref _observation);
+            if (active == null) return null;
+            try { return await active.Result.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), token).ConfigureAwait(false); }
+            catch (TimeoutException) { return null; }
         }
 
         private void CaptureLoop(CancellationToken token)
@@ -839,6 +830,7 @@ public static class WasapiAudioHarness
             IMMDevice? device = null;
             IAudioClient? client = null;
             IAudioCaptureClient? capture = null;
+            using var ready = new AutoResetEvent(false);
             IntPtr formatPtr = IntPtr.Zero;
 
             try
@@ -854,7 +846,11 @@ public static class WasapiAudioHarness
                     throw new NotSupportedException($"Unsupported WASAPI loopback mix format ({parsed.BitsPerSample}-bit).");
 
                 Guid session = Guid.Empty;
-                Marshal.ThrowExceptionForHR(client.Initialize(AUDCLNT_SHAREMODE_SHARED, AUDCLNT_STREAMFLAGS_LOOPBACK, 200_000, 0, formatPtr, ref session));
+                SampleRate = (int)parsed.SampleRate;
+                Marshal.ThrowExceptionForHR(client.Initialize(AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 1_000_000, 0, formatPtr, ref session));
+                Marshal.ThrowExceptionForHR(client.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
+                using var wake = token.Register(() => ready.Set());
 
                 Guid iidCap = IID_IAudioCaptureClient;
                 Marshal.ThrowExceptionForHR(client.GetService(ref iidCap, out var capObj));
@@ -863,73 +859,65 @@ public static class WasapiAudioHarness
                 _ready.TrySetResult(true);
 
                 double qpcTicksPerFrame = (double)Stopwatch.Frequency / parsed.SampleRate;
-                double hnsToQpcScale = Stopwatch.Frequency / 10_000_000.0;
-                long maxQpcDriftTicks = Stopwatch.Frequency; // 1s sanity guard against bogus driver QPC
+
+                var verifier = new PulseToneVerifier((int)parsed.SampleRate, Stopwatch.Frequency, _threshold);
+                Observation? verifierArm = null;
 
                 while (!token.IsCancellationRequested)
                 {
-                    if (capture.GetNextPacketSize(out uint packetFrames) != 0) break;
+                    ready.WaitOne();
+                    if (token.IsCancellationRequested) break;
+                    Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out uint packetFrames));
                     while (packetFrames > 0 && !token.IsCancellationRequested)
                     {
-                        int bufHr = capture.GetBuffer(out IntPtr data, out uint numFrames, out uint flags, out _, out ulong qpcPosition100ns);
+                        int bufHr = capture.GetBuffer(out IntPtr data, out uint numFrames, out uint flags, out ulong devicePosition, out ulong qpcPosition100ns);
                         if (bufHr == AUDCLNT_S_BUFFER_EMPTY) break;
-                        if (bufHr < 0) break;
+                        Marshal.ThrowExceptionForHR(bufHr);
 
                         try
                         {
                             long nowQpc = Stopwatch.GetTimestamp();
-                            long armed = Volatile.Read(ref _armedAfterQpc);
-                            if (armed != long.MaxValue && Volatile.Read(ref _detectedQpc) == 0
-                                && (flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0 && numFrames > 0 && data != IntPtr.Zero)
+                            var observation = Volatile.Read(ref _observation);
+                            long armed = observation?.Since ?? long.MaxValue;
+                            if (!ReferenceEquals(verifierArm, observation))
                             {
-                                long packetDurationTicks = (long)Math.Round(numFrames * qpcTicksPerFrame);
-                                long packetStartQpc;
-                                if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) == 0 && qpcPosition100ns > 0)
+                                verifier.BreakContinuity();
+                                verifierArm = observation;
+                            }
+
+                            if (observation != null && !observation.Result.Task.IsCompleted)
+                            {
+                                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || numFrames == 0 || data == IntPtr.Zero)
                                 {
-                                    long converted = Stopwatch.Frequency == 10_000_000L
-                                        ? (long)qpcPosition100ns
-                                        : (long)Math.Round(qpcPosition100ns * hnsToQpcScale);
-                                    packetStartQpc = Math.Abs(nowQpc - converted) <= maxQpcDriftTicks
-                                        ? converted
-                                        : nowQpc - packetDurationTicks;
+                                    verifier.BreakContinuity();
+                                }
+                                else if (!TryGetPacketStartQpc(flags, qpcPosition100ns, nowQpc, Stopwatch.Frequency, out long packetStartQpc))
+                                {
+                                    Interlocked.Increment(ref _rejectedTimestampPackets);
+                                    verifier.BreakContinuity();
                                 }
                                 else
                                 {
-                                    packetStartQpc = nowQpc - packetDurationTicks;
-                                }
-
-                                long packetEndQpc = packetStartQpc + packetDurationTicks;
-                                if (packetEndQpc >= armed)
-                                {
-                                    int startFrame = 0;
-                                    if (packetStartQpc < armed)
-                                    {
-                                        double offsetFrames = (armed - packetStartQpc) / qpcTicksPerFrame;
-                                        startFrame = (int)Math.Clamp(Math.Floor(offsetFrames), 0, (int)numFrames - 1);
-                                    }
-
-                                    int hitFrame = DetectPulseFrame(data, numFrames, startFrame, parsed, _threshold, out float peak);
+                                    verifier.BeginPacket(devicePosition, numFrames, packetStartQpc);
+                                    int startFrame = packetStartQpc < armed
+                                        ? (int)Math.Clamp(Math.Ceiling((armed - packetStartQpc) / qpcTicksPerFrame), 0, (int)numFrames)
+                                        : 0;
+                                    long? verifiedOnset = ScanPacket(data, numFrames, startFrame, packetStartQpc, qpcTicksPerFrame, parsed,
+                                        verifier, out float peak);
                                     if (peak > Volatile.Read(ref _peakObserved))
                                         Volatile.Write(ref _peakObserved, peak);
-
-                                    if (hitFrame >= 0)
-                                    {
-                                        long arrivalQpc = packetStartQpc + (long)Math.Round(hitFrame * qpcTicksPerFrame);
-                                        if (arrivalQpc >= armed && Interlocked.CompareExchange(ref _detectedQpc, arrivalQpc, 0) == 0)
-                                        {
-                                            _pulseEvent.Set();
-                                        }
-                                    }
+                                    // Completion belongs to this arm only, even if the next attempt already began.
+                                    if (verifiedOnset is long arrivalQpc && arrivalQpc >= armed)
+                                        observation.Result.TrySetResult(arrivalQpc);
                                 }
                             }
                         }
-                        finally { capture.ReleaseBuffer(numFrames); }
+                        finally { Marshal.ThrowExceptionForHR(capture.ReleaseBuffer(numFrames)); }
 
-                        if (capture.GetNextPacketSize(out packetFrames) != 0) break;
+                        Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out packetFrames));
                     }
 
-                    // Wakes immediately on Dispose/Cancel while reliably polling silent WASAPI loopback endpoints.
-                    token.WaitHandle.WaitOne(2);
+
                 }
 
                 try { client.Stop(); } catch { }
@@ -950,56 +938,133 @@ public static class WasapiAudioHarness
             }
         }
 
-        private static unsafe int DetectPulseFrame(
-            IntPtr ptr,
-            uint frames,
-            int startFrame,
-            ParsedWaveFormat fmt,
-            float threshold,
-            out float peakOut)
+        // GetBuffer reports the first frame's QPC in 100 ns units, not Stopwatch ticks.
+        internal static bool TryGetPacketStartQpc(uint flags, ulong position100ns, long nowQpc, long frequency, out long packetStartQpc)
         {
-            peakOut = 0f;
-            int firstHitFrame = -1;
-            int channels = fmt.Channels;
-            int totalFrames = (int)frames;
+            packetStartQpc = 0;
+            if ((flags & (AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR | AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)) != 0
+                || position100ns == 0 || nowQpc <= 0 || frequency <= 0)
+                return false;
 
-            for (int f = startFrame; f < totalFrames; f++)
+            double converted = position100ns * (frequency / 10_000_000.0);
+            if (converted <= 0 || converted > (double)nowQpc + 1 || ((double)nowQpc - converted) > frequency || converted >= long.MaxValue)
+                return false;
+
+            packetStartQpc = (long)Math.Round(converted);
+            return packetStartQpc > 0;
+        }
+
+        private static unsafe long? ScanPacket(
+            IntPtr ptr, uint frames, int startFrame, long packetStartQpc, double ticksPerFrame,
+            ParsedWaveFormat fmt, PulseToneVerifier verifier, out float peak)
+        {
+            peak = 0;
+            for (int frame = startFrame; frame < (int)frames; frame++)
             {
-                float framePeak = ReadFrameMaxAbs(ptr, f, channels, fmt.SampleFormat);
-                if (framePeak > peakOut) peakOut = framePeak;
-                if (firstHitFrame < 0 && framePeak >= threshold)
-                    firstHitFrame = f;
+                float framePeak = ReadFrameMaxAbs(ptr, frame, fmt.Channels, fmt.SampleFormat);
+                peak = Math.Max(peak, framePeak);
+                if (!verifier.HasCandidate && framePeak < verifier.Threshold)
+                    continue;
+
+                double mono = ReadFrameMono(ptr, frame, fmt.Channels, fmt.SampleFormat);
+                long frameQpc = packetStartQpc + (long)Math.Round(frame * ticksPerFrame);
+                if (verifier.PushFrame(mono, framePeak, frameQpc) is long onset)
+                    return onset;
+            }
+            return null;
+        }
+
+        /// <summary>
+        /// Two consecutive 2 ms windows must each contain 1 kHz energy. No packet-tail fallback:
+        /// retain a pending candidate only across adjacent device frames with consistent QPC.
+        /// This is a tone detector, not a unique watermark or an acoustic timestamp.
+        /// </summary>
+        internal sealed class PulseToneVerifier
+        {
+            internal const int ConfirmationMs = 4;
+            private const double MinToneRatio = 0.55;
+            private readonly double _coefficient;
+            private readonly int _halfFrames;
+            private readonly double _ticksPerFrame;
+            private readonly double _continuityTolerance;
+            private ulong? _nextDevicePosition;
+            private double _expectedPacketQpc;
+            private long? _onsetQpc;
+            private int _framesInHalf;
+            private int _verifiedHalves;
+            private double _s1, _s2, _sumSquares;
+
+            internal PulseToneVerifier(int sampleRate, long stopwatchFrequency, float threshold)
+            {
+                if (sampleRate < 4_000) throw new ArgumentOutOfRangeException(nameof(sampleRate));
+                if (stopwatchFrequency <= 0) throw new ArgumentOutOfRangeException(nameof(stopwatchFrequency));
+                if (!float.IsFinite(threshold) || threshold <= 0) throw new ArgumentOutOfRangeException(nameof(threshold));
+                Threshold = threshold;
+                _halfFrames = Math.Max(8, (int)Math.Round(sampleRate * (ConfirmationMs / 2.0) / 1000.0));
+                _coefficient = 2 * Math.Cos(2 * Math.PI * 1000.0 / sampleRate);
+                _ticksPerFrame = (double)stopwatchFrequency / sampleRate;
+                _continuityTolerance = Math.Max(_ticksPerFrame * 2, stopwatchFrequency * 0.0005);
             }
 
-            if (firstHitFrame < 0)
-                return -1;
+            internal float Threshold { get; }
+            internal bool HasCandidate => _onsetQpc.HasValue;
 
-            // Verify 1 kHz spectral concentration via Goertzel when enough tail frames exist (>= 24 frames)
-            // so faint 50/60Hz hum or 440Hz background bleed does not false-trigger.
-            int availableAfterHit = totalFrames - firstHitFrame;
-            if (availableAfterHit >= 24)
+            internal void BeginPacket(ulong devicePosition, uint frames, long startQpc)
             {
-                int windowFrames = Math.Min(availableAfterHit, Math.Max(48, fmt.SampleRate / 100));
-                double w = 2.0 * Math.PI * 1000.0 / fmt.SampleRate;
-                double coeff = 2.0 * Math.Cos(w);
-                double s1 = 0, s2 = 0, totalSq = 0;
+                if (_nextDevicePosition != devicePosition || Math.Abs(startQpc - _expectedPacketQpc) > _continuityTolerance)
+                    ResetCandidate();
+                _nextDevicePosition = devicePosition <= ulong.MaxValue - frames ? devicePosition + frames : null;
+                _expectedPacketQpc = startQpc + frames * _ticksPerFrame;
+            }
 
-                for (int i = 0; i < windowFrames; i++)
+            internal void BreakContinuity()
+            {
+                _nextDevicePosition = null;
+                ResetCandidate();
+            }
+
+            internal long? PushFrame(double sample, float peak, long frameQpc)
+            {
+                if (!_onsetQpc.HasValue)
                 {
-                    double x = ReadFrameMono(ptr, firstHitFrame + i, channels, fmt.SampleFormat);
-                    totalSq += x * x;
-                    double s0 = x + coeff * s1 - s2;
-                    s2 = s1;
-                    s1 = s0;
+                    if (!float.IsFinite(peak) || peak < Threshold) return null;
+                    _onsetQpc = frameQpc;
+                }
+                if (!double.IsFinite(sample))
+                {
+                    ResetCandidate();
+                    return null;
                 }
 
-                double power1k = s1 * s1 + s2 * s2 - coeff * s1 * s2;
-                double energyRatio = totalSq > 1e-12 ? (2.0 * power1k) / (windowFrames * totalSq) : 0.0;
-                if (energyRatio < 0.25)
-                    return -1;
+                double s0 = sample + _coefficient * _s1 - _s2;
+                _s2 = _s1;
+                _s1 = s0;
+                _sumSquares += sample * sample;
+                if (++_framesInHalf < _halfFrames) return null;
+
+                double power = _s1 * _s1 + _s2 * _s2 - _coefficient * _s1 * _s2;
+                double ratio = _sumSquares > 1e-12 ? 2 * power / (_halfFrames * _sumSquares) : 0;
+                // Require sustained amplitude as well as tone concentration; a click plus faint ambient 1 kHz is not enough.
+                if (ratio < MinToneRatio || _sumSquares / _halfFrames < Threshold * Threshold / 8.0)
+                {
+                    ResetCandidate();
+                    return null;
+                }
+                _framesInHalf = 0;
+                _s1 = _s2 = _sumSquares = 0;
+                if (++_verifiedHalves < 2) return null;
+
+                long? onset = _onsetQpc;
+                ResetCandidate();
+                return onset;
             }
 
-            return firstHitFrame;
+            private void ResetCandidate()
+            {
+                _onsetQpc = null;
+                _framesInHalf = _verifiedHalves = 0;
+                _s1 = _s2 = _sumSquares = 0;
+            }
         }
 
         private static unsafe float ReadFrameMaxAbs(IntPtr ptr, int frameIndex, int channels, AudioSampleFormat format)
@@ -1110,7 +1175,7 @@ public static class WasapiAudioHarness
             if (joined)
             {
                 try { _cts.Dispose(); } catch { }
-                try { _pulseEvent.Dispose(); } catch { }
+                Disarm();
             }
         }
     }

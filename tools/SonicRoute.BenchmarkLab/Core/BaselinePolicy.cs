@@ -63,7 +63,7 @@ public sealed class DecisionReadiness
         if (result.MinimumRounds < 5) result.Reasons.Add("Fewer than five predeclared rounds per side; exploratory or smoke evidence.");
         if (durationBasedSummaries.Length > 0 && result.ShortestWindowSeconds < 29)
             result.Reasons.Add("Less than a 30-second requested window on duration-based scenarios (one-second scheduling tolerance).");
-        if (suite.Protocol == null || suite.Protocol.Scenarios.Count == 0 || suite.Protocol.Scenarios.Values.Any(s => s.WarmupSeconds < 1.5))
+        if (suite.Protocol == null || suite.Protocol.Scenarios.Count == 0 || suite.Protocol.Scenarios.Any(s => IsDurationBasedScenario(s.Key, s.Value) && s.Value.WarmupSeconds < 1.5))
             result.Reasons.Add("Warmup below 1.5 seconds or missing.");
         if (!suite.SourceFilesUnchanged || suite.Runs.Any(r => !r.Result.Success && r.Result.ExecutionState != ScenarioExecutionState.Unsupported))
             result.Reasons.Add("Source identity or workload failed.");

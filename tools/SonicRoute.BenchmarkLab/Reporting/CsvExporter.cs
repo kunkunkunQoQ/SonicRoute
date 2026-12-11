@@ -13,55 +13,44 @@ public static class CsvExporter
 
     public static List<string> ExportFromDirectory(string reportDirectory)
     {
+        string dir = Path.GetFullPath(reportDirectory);
+        return ExportInputs(dir, ReviewPublisher.ReadInputsForDigest(dir));
+    }
+
+    internal static List<string> ExportInputs(string normalizedDir, ReviewPublisher.Inputs inputs)
+    {
         var written = new List<string>();
-        string normalizedDir = Path.GetFullPath(reportDirectory);
-        RejectLinks(normalizedDir);
-        string compareJson = Path.Combine(normalizedDir, "report.json");
-        string runEvidence = Path.Combine(normalizedDir, "run_evidence.json");
         string csvDir = Path.Combine(normalizedDir, "csv");
-
-        if (File.Exists(compareJson))
+        RejectLinks(csvDir);
+        Directory.CreateDirectory(csvDir);
+        RejectLinks(csvDir);
+        List<(int Order, int Round, string Side, ScenarioResult Result)> tuples;
+        if (inputs.Name == "report.json")
         {
-            RejectLinks(compareJson);
-            var suite = JsonSerializer.Deserialize<SuiteComparisonResult>(
-                File.ReadAllText(compareJson, Encoding.UTF8), BenchmarkJson.DefaultOptions);
-            if (suite != null)
-            {
-                RejectLinks(csvDir);
-                Directory.CreateDirectory(csvDir);
-                RejectLinks(csvDir);
-                var tuples = suite.Runs.Select(r => (r.Order, r.Round, r.Side, r.Result)).ToList();
-                written.Add(WriteComparisonSummaryCsv(suite, Path.Combine(csvDir, "comparison_summary.csv")));
-                written.Add(WriteRunsCsv(tuples, Path.Combine(csvDir, "runs_summary.csv")));
-                written.Add(WriteTimeseriesCsv(tuples, Path.Combine(csvDir, "timeseries.csv")));
-                ExportExtendedTables(tuples, csvDir, written);
-            }
+            var suite = inputs.ComparisonResult;
+            tuples = suite.Runs.Select(r => (r.Order, r.Round, r.Side, r.Result)).ToList();
+            written.Add(WriteComparisonSummaryCsv(suite, Path.Combine(csvDir, "comparison_summary.csv")));
         }
-        else if (File.Exists(runEvidence))
+        else
         {
-            RejectLinks(runEvidence);
-            var results = JsonSerializer.Deserialize<List<ScenarioResult>>(
-                File.ReadAllText(runEvidence, Encoding.UTF8), BenchmarkJson.DefaultOptions);
-            if (results != null && results.Count > 0)
+            var results = inputs.Evidence;
+            var perScenarioRound = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+            tuples = new List<(int Order, int Round, string Side, ScenarioResult Result)>(results.Count);
+            for (int idx = 0; idx < results.Count; idx++)
             {
-                RejectLinks(csvDir);
-                Directory.CreateDirectory(csvDir);
-                RejectLinks(csvDir);
-                var perScenarioRound = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-                var tuples = new List<(int Order, int Round, string Side, ScenarioResult Result)>(results.Count);
-                for (int idx = 0; idx < results.Count; idx++)
-                {
-                    var r = results[idx];
-                    string key = r.ScenarioId ?? "";
-                    int round = perScenarioRound.TryGetValue(key, out int prev) ? prev + 1 : 1;
-                    perScenarioRound[key] = round;
-                    tuples.Add((idx + 1, round, "Candidate", r));
-                }
-
-                written.Add(WriteRunsCsv(tuples, Path.Combine(csvDir, "runs_summary.csv")));
-                written.Add(WriteTimeseriesCsv(tuples, Path.Combine(csvDir, "timeseries.csv")));
-                ExportExtendedTables(tuples, csvDir, written);
+                var r = results[idx];
+                string key = r.ScenarioId ?? "";
+                int round = perScenarioRound.TryGetValue(key, out int prev) ? prev + 1 : 1;
+                perScenarioRound[key] = round;
+                tuples.Add((idx + 1, round, "Candidate", r));
             }
+
+        }
+        if (tuples.Count > 0)
+        {
+            written.Add(WriteRunsCsv(tuples, Path.Combine(csvDir, "runs_summary.csv")));
+            written.Add(WriteTimeseriesCsv(tuples, Path.Combine(csvDir, "timeseries.csv")));
+            ExportExtendedTables(tuples, csvDir, written);
         }
 
         return written.Where(p => !string.IsNullOrEmpty(p)).ToList();
@@ -140,16 +129,17 @@ public static class CsvExporter
         {
             var m = r.Metrics;
             var ps = r.Latency?.PrimarySeries;
-            long windowMaxWs = m.WindowMaxWorkingSetBytes > 0 ? m.WindowMaxWorkingSetBytes : m.PeakWorkingSetBytes;
+            long windowMaxWs = m.WindowMaxWorkingSetBytes;
+            string Counter(double value) => m.HasProcessCounters ? Fmt(value) : "";
             AppendRow(sb,
                 FmtInt(order), FmtInt(round), EscText(side), EscText(r.ScenarioId),
                 EscText(r.Category.ToString()), EscText(r.ExecutionState.ToString()), r.Success ? "true" : "false",
-                Fmt(m.DurationSeconds), Fmt(m.TotalCpuTimeMs), Fmt(m.CpuTimePerSecondMs),
+                Fmt(m.DurationSeconds), Counter(m.TotalCpuTimeMs), Counter(m.CpuTimePerSecondMs),
                 m.TotalCpuCycles.HasValue ? m.TotalCpuCycles.Value.ToString(CultureInfo.InvariantCulture) : "",
-                Fmt(m.PrivateBytes.Mean / 1048576.0), Fmt(m.WorkingSetBytes.Mean / 1048576.0),
-                Fmt(m.PeakWorkingSetBytes / 1048576.0), Fmt(windowMaxWs / 1048576.0),
-                Fmt(m.HandleCount.Mean), Fmt(m.ThreadCount.Mean), Fmt(m.GdiObjectCount.Mean), Fmt(m.UserObjectCount.Mean),
-                Fmt(m.MonitorSelfCpuTimeMs),
+                Counter(m.PrivateBytes.Mean / 1048576.0), Counter(m.WorkingSetBytes.Mean / 1048576.0),
+                Counter(m.PeakWorkingSetBytes / 1048576.0), Counter(windowMaxWs / 1048576.0),
+                Counter(m.HandleCount.Mean), Counter(m.ThreadCount.Mean), m.GdiObjectCount.Count > 0 ? Fmt(m.GdiObjectCount.Mean) : "", m.UserObjectCount.Count > 0 ? Fmt(m.UserObjectCount.Mean) : "",
+                FmtNullable(m.MonitorSelfCpuTimeMs),
                 ps is { ValidSampleCount: > 0 } ? Fmt(ps.P50) : "",
                 ps is { ValidSampleCount: > 0 } ? Fmt(ps.P95) : "",
                 r.Stability is { TotalOperations: > 0 } ? Fmt(r.Stability.SuccessRatePercent) : "",
@@ -174,10 +164,10 @@ public static class CsvExporter
             {
                 AppendRow(sb,
                     FmtInt(order), FmtInt(round), EscText(side), EscText(r.ScenarioId),
-                    Fmt(s.ElapsedMs), Fmt(s.TotalCpuTimeMs), Fmt(s.InstantCpuPercentPerCore),
+                    Fmt(s.ElapsedMs), Fmt(s.TotalCpuTimeMs), FmtNullable(s.InstantCpuPercentPerCore),
                     s.PrivateBytes.ToString(CultureInfo.InvariantCulture),
                     s.WorkingSetBytes.ToString(CultureInfo.InvariantCulture),
-                    FmtInt(s.HandleCount), FmtInt(s.ThreadCount), FmtInt(s.GdiObjectCount), FmtInt(s.UserObjectCount),
+                    FmtInt(s.HandleCount), FmtInt(s.ThreadCount), FmtNullable(s.GdiObjectCount), FmtNullable(s.UserObjectCount),
                     s.IoReadBytes.ToString(CultureInfo.InvariantCulture),
                     s.IoWriteBytes.ToString(CultureInfo.InvariantCulture),
                     Fmt(s.CollectionDurationMs));
@@ -244,8 +234,8 @@ public static class CsvExporter
                     hasSamples ? Fmt(series.Mean) : "",
                     hasSamples ? Fmt(series.Min) : "",
                     hasSamples ? Fmt(series.Max) : "",
-                    hasSamples ? Fmt(series.StdDev) : "",
-                    hasSamples ? Fmt(series.JitterMs) : "",
+                    series.ValidSampleCount > 1 ? Fmt(series.StdDev) : "",
+                    series.JitterAvailable ? Fmt(series.JitterMs) : "",
                     FmtNullable(series.ClockOffsetMs), FmtNullable(series.ClockUncertaintyMs),
                     FmtNullable(r.Latency.MultiOutputSyncSkewMs), EscText(series.Notes));
             }
@@ -302,19 +292,19 @@ public static class CsvExporter
             AppendRow(sb,
                 FmtInt(order), FmtInt(round), EscText(side), EscText(r.ScenarioId),
                 FmtInt(st.TotalOperations), FmtInt(st.SucceededOperations), FmtInt(st.FailedOperations), FmtInt(st.CanceledOperations),
-                Fmt(st.SuccessRatePercent),
+                st.TotalOperations > 0 ? Fmt(st.SuccessRatePercent) : "",
                 FmtInt(st.CrashCount), FmtInt(st.HangCount), FmtInt(st.RecoveryAttempts), FmtInt(st.RecoverySuccesses),
-                Fmt(st.PrivateBytesSlopeMbPerMin), Fmt(st.PrivateBytesSlopeR2),
-                Fmt(st.HandleSlopePerMin), Fmt(st.ThreadSlopePerMin), Fmt(st.GdiSlopePerMin), Fmt(st.UserObjectSlopePerMin),
+                st.ShortWindowUnreliable ? "" : Fmt(st.PrivateBytesSlopeMbPerMin), st.ShortWindowUnreliable ? "" : FmtNullable(st.PrivateBytesSlopeR2),
+                st.ShortWindowUnreliable ? "" : Fmt(st.HandleSlopePerMin), st.ShortWindowUnreliable ? "" : Fmt(st.ThreadSlopePerMin), st.ShortWindowUnreliable ? "" : FmtNullable(st.GdiSlopePerMin), st.ShortWindowUnreliable ? "" : FmtNullable(st.UserObjectSlopePerMin),
                 FmtNullable(st.ManagedHeapSlopeMbPerMin),
                 st.ShortWindowUnreliable ? "true" : "false",
                 st.CleanExitVerified.HasValue ? (st.CleanExitVerified.Value ? "true" : "false") : "",
                 st.LeakedComOwnersAtExit.HasValue ? FmtInt(st.LeakedComOwnersAtExit.Value) : "",
                 st.LeakedSubscriptionsAtExit.HasValue ? FmtInt(st.LeakedSubscriptionsAtExit.Value) : "",
                 st.LeakedMtaCookiesAtExit.HasValue ? FmtInt(st.LeakedMtaCookiesAtExit.Value) : "",
-                st.AudioDiscontinuities.ToString(CultureInfo.InvariantCulture),
-                st.AudioOverflowFrames.ToString(CultureInfo.InvariantCulture),
-                st.AudioUnderrunCount.ToString(CultureInfo.InvariantCulture));
+                st.AudioCountersObserved ? st.AudioDiscontinuities.ToString(CultureInfo.InvariantCulture) : "",
+                st.AudioCountersObserved ? st.AudioOverflowFrames.ToString(CultureInfo.InvariantCulture) : "",
+                st.AudioCountersObserved ? st.AudioUnderrunCount.ToString(CultureInfo.InvariantCulture) : "");
         }
 
         WriteAtomicUtf8Bom(path, sb.ToString());

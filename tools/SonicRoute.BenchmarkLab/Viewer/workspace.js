@@ -189,9 +189,48 @@
     const svgEl = (tag, attrs, txt) => { const n = document.createElementNS('http://www.w3.org/2000/svg', tag); for (const [k, v] of Object.entries(attrs || {})) n.setAttribute(k, String(v)); if (txt !== undefined) n.textContent = txt; return n; };
     const cssVar = (name, fallback) => getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
     const badge = (status, label) => {
-      const names = { stable: '稳定', pass: '未检出退化', improved: '改善', regression: '退化', inconclusive: '证据不足', error: '执行失败', measured: '已测量', unmeasured: '未测量', unsupported: '不支持', notrun: '未执行', partial: '部分结果' };
+      const names = { stable: '稳定', pass: '通过', improved: '变好', regression: '变差', inconclusive: '待确认', error: '出错', measured: '已测', unmeasured: '未测', unsupported: '不支持', notrun: '未运行', partial: '部分结果' };
       return el('span', 'badge ' + status, label || names[status] || status);
     };
+    const CATEGORY_ZH = { Performance: '性能', Stability: '稳定性', Latency: '延迟' };
+    const MODULE_ZH = {
+      All: '全部', General: '基础运行', Automation: '自动化规则', Hotkey: '快捷键', Ui: '界面与托盘',
+      Audio: '音频管理', Forwarding: '音频转发', Android: '手机连接', Network: '网络传输', Self: '工具自身',
+      Startup: '启动', SelfOverhead: '工具自身'
+    };
+    const PROFILE_ZH = { Light: '轻量', Standard: '标准', Full: '完整', Custom: '自定义' };
+    const EXEC_STATE_ZH = { Completed: '已完成', Failed: '失败', Unsupported: '不支持', NotRun: '未运行', EvidenceInsufficient: '数据不足' };
+    const CLOCK_ZH = {
+      LocalQpc: '本机高精度计时', QPC: '本机高精度计时', StopwatchQpc: '本机高精度计时',
+      CrossDeviceClockSynced: '跨设备同步计时', HostWallClock: '本机系统时间', DeviceWallClock: '设备时间',
+      Unmeasured: '未测', NotApplicable: '无'
+    };
+    const METHOD_HINT = {
+      '真实端到端': '从触发操作到确认生效的完整耗时',
+      '软件内部时间戳': '程序内部记录的耗时',
+      '系统代理指标': '根据 Windows 系统状态推算的近似耗时',
+      '跨设备时钟估算': '结合网络往返估算的跨设备耗时',
+      '未测量 / 不支持': '当前环境未能测得'
+    };
+    const METRIC_ZH = {
+      'Total CPU Time': 'CPU 总耗时',
+      'CPU Cycles': 'CPU 周期数',
+      'Private Memory': '独占内存',
+      'Peak Working Set': '历史最高内存',
+      'Window Max Working Set': '测试期峰值内存',
+      'Handle Count': '句柄数',
+      'Thread Count': '线程数',
+      'Operation Success Rate': '操作成功率',
+      'Private Memory Slope': '内存增长速度',
+      'Input-idle Proxy Latency': '窗口就绪耗时（系统估算）'
+    };
+    const SEVERITY_ZH = { critical: '重要', warning: '注意', improvement: '变好', info: '说明' };
+    const categoryZh = c => CATEGORY_ZH[c] || String(c || '');
+    const moduleZh = m => MODULE_ZH[m] || String(m || '');
+    const profileZh = p => PROFILE_ZH[p] || String(p || '标准');
+    const execStateZh = s => EXEC_STATE_ZH[s] || String(s || '');
+    const clockZh = c => CLOCK_ZH[c] || String(c || '本机高精度计时');
+    const metricNameZh = n => METRIC_ZH[n] || String(n || '');
 
     const state = {
       model: null,
@@ -253,10 +292,10 @@
     }
 
     function comparisonLabel(m) {
-      if (m.kind !== 'comparison') return '单目标基线测量';
-      if (D.get(m.source, 'IsAaControl')) return 'A/A 对照';
+      if (m.kind !== 'comparison') return '单版本测试';
+      if (D.get(m.source, 'IsAaControl')) return '同版本重复测试';
       if (D.get(m.source, 'UsesStoredBaseline')) return '历史基线对比';
-      return 'A/B 对比';
+      return '双版本对比';
     }
 
     function setModel(model) {
@@ -288,12 +327,12 @@
 
     function renderReviewInto(container, stateBadgeEl) {
       const m = state.model, review = m.review;
-      if (stateBadgeEl) stateBadgeEl.textContent = review ? 'AI 已完成' : '待 AI 填写';
+      if (stateBadgeEl) stateBadgeEl.textContent = review ? '已生成' : '暂未生成';
       container.replaceChildren();
       if (!review) {
         container.append(
-          el('p', 'ai-summary-text', m.demo ? '合成示例布局预览：真实测试报告由执行 AI 阅读原始数据后直接写入分析。' : '原始测量数据已完整保存，AI 分析尚未写入（ai-review.json 处于 pending 状态）。'),
-          el('p', 'panel-footnote', '使用 `SonicRoute.BenchmarkLab report --input <报告目录> --finalize --json` 校验并嵌入 AI 分析；AI 分析绝不会修改原始测量数据或统计判定。')
+          el('p', 'ai-summary-text', m.demo ? '这是示例页面预览；真实测试后可由 AI 阅读原始数据生成解读。' : '测试数据已保存，暂未生成 AI 文字解读。'),
+          el('p', 'panel-footnote', '如需补充 AI 解读，可对报告目录运行 `report --finalize` 写入；文字解读不会改动原始测试数据。')
         );
         return;
       }
@@ -304,11 +343,19 @@
           const item = el('article', 'finding');
           const head = el('div', 'stage-head');
           head.append(el('h3', '', f.Title));
-          if (f.Severity) head.append(badge(f.Severity === 'critical' ? 'regression' : f.Severity === 'warning' ? 'inconclusive' : f.Severity === 'improvement' ? 'improved' : 'measured', f.Severity));
+          if (f.Severity) {
+            const sevKey = String(f.Severity).toLowerCase();
+            head.append(badge(sevKey === 'critical' ? 'regression' : sevKey === 'warning' ? 'inconclusive' : sevKey === 'improvement' ? 'improved' : 'measured', SEVERITY_ZH[sevKey] || f.Severity));
+          }
           item.append(head, el('p', '', f.Detail));
-          if (f.EvidenceRef) item.append(el('small', 'muted', '证据引用: ' + f.EvidenceRef));
+          if (f.EvidenceRef) {
+            const ref = el('small', 'muted', '数据来源：' + f.EvidenceRef);
+            ref.style.display = 'block';
+            ref.style.marginTop = '6px';
+            item.append(ref);
+          }
           if (f.ScenarioId) {
-            const btn = el('button', 'text-button', '跳转查看场景图表 →');
+            const btn = el('button', 'text-button', '查看该项目图表 →');
             btn.type = 'button';
             btn.onclick = () => jumpScenario(f.ScenarioId);
             item.append(btn);
@@ -320,8 +367,8 @@
       const noteBuckets = [
         ['可能原因', review.RootCauses || []],
         ['优化方向', review.OptimizationDirections || []],
-        ['结论边界与限制', review.Limitations || []],
-        ['建议与复测项目', [...(review.Recommendations || []), ...(review.RetestSuggestions || [])]]
+        ['注意事项与限制', review.Limitations || []],
+        ['后续建议', [...(review.Recommendations || []), ...(review.RetestSuggestions || [])]]
       ].filter(([, arr]) => arr.length > 0);
       if (noteBuckets.length) {
         const notes = el('div', 'review-notes');
@@ -336,32 +383,32 @@
         container.append(notes);
       }
       const dt = new Date(review.GeneratedUtc);
-      container.append(el('p', 'panel-footnote', `AI 作者: ${review.Author.Model} · 生成时间: ${Number.isNaN(dt.getTime()) ? review.GeneratedUtc : dt.toLocaleString('zh-CN', { hour12: false })} · SHA-256 绑定原数据`));
+      container.append(el('p', 'panel-footnote', `解读来源：${review.Author.Model} · 生成时间：${Number.isNaN(dt.getTime()) ? review.GeneratedUtc : dt.toLocaleString('zh-CN', { hour12: false })}`));
     }
 
     function renderOverview() {
       const m = state.model, status = m.status;
       const messages = {
-        pass: ['未检出超过门限的退化', '仅适用于本次协议与宿主环境条件；请结合逐轮波动与覆盖范围评估。', 'PASS'],
-        regression: ['检测到显著退化', '存在重复性统计证据表明资源或延迟退化。请查看「版本对比」与「延迟/性能分析」。', 'REGRESSION'],
-        inconclusive: ['证据不足或存在不支持项，无法判定通过', '采样波动、轮次不足、跨协议或不支持场景均不能视为通过。', 'INCONCLUSIVE'],
-        error: ['存在执行失败', '目标启动、负载校验或文件完整性校验失败；已保留现场证据用于排查。', 'EXECUTION ERROR'],
-        partial: ['测试已中断，保留部分结果', '任务被安全取消或提前结束，已完成部分的数据仍可供分析，但不能作为发布门禁。', 'PARTIAL'],
-        unsupported: ['所选场景在当前环境全部不支持', '请检查能力检测结果（如外设/多音频端点/ADB 真机/桌面权限）。', 'UNSUPPORTED'],
-        notrun: ['场景未执行', '任务在执行前取消或所有场景均未启动。', 'NOT RUN'],
-        measured: ['单目标综合测量完成', '已完整采集性能、稳定性与延迟指标；如需判断改善或退化，请与基线版本对比。', 'MEASURED']
+        pass: ['性能稳定，未发现变差', '在本次测试环境和配置下，各项指标均未超过变差阈值；具体波动可点开下方项目查看。', '通过'],
+        regression: ['发现性能变差', '多轮测试显示部分资源占用或延迟明显升高，请在「版本对比」查看具体项目。', '有退化'],
+        inconclusive: ['暂时无法下结论', '部分项目波动较大、测试轮数不足或当前环境不支持，不能直接判定通过。', '待确认'],
+        error: ['测试过程中出错', '部分项目未能正常启动或完成，已保留错误记录，请在「原始数据」中排查。', '出错'],
+        partial: ['测试提前中止（已保留部分结果）', '已完成的项目数据仍可参考，但不建议作为最终对比结论。', '部分结果'],
+        unsupported: ['所选项目在当前环境暂不支持', '请在「本机环境」查看原因（例如缺少第二个音频设备、未连接手机或未允许操作桌面）。', '不支持'],
+        notrun: ['测试尚未运行', '任务在开始前已被取消，没有生成测试数据。', '未运行'],
+        measured: ['测试完成', '已记录当前版本的运行数据。如果想看比旧版快了还是慢了，请使用「版本对比」。', '已完成']
       };
       const msg = messages[status] || messages.inconclusive;
       const banner = byId('verdict-banner');
       banner.className = 'verdict-banner' + (status === 'error' || status === 'regression' ? ' error' : status === 'unsupported' || status === 'notrun' ? ' slate' : status === 'inconclusive' || status === 'partial' || status === 'measured' ? ' warn' : '');
-      byId('verdict-title').textContent = m.demo ? '合成示例报告（仅用于展示界面）' : D.get(m.source, 'IsAaControl') && status !== 'error' ? 'A/A 重复性对照（不作产品优化结论）' : msg[0];
-      byId('verdict-description').textContent = m.demo ? '以下所有数据均为合成示例，不代表 SonicRoute 实测性能。' : msg[1];
-      byId('verdict-pill').textContent = m.demo ? 'SYNTHETIC DEMO' : msg[2];
+      byId('verdict-title').textContent = m.demo ? '示例报告（非真实测试数据）' : D.get(m.source, 'IsAaControl') && status !== 'error' ? '同版本重复测试（仅检查数据稳定性）' : msg[0];
+      byId('verdict-description').textContent = m.demo ? '以下数字均为演示数据，仅用于预览页面效果，不代表 SonicRoute 实际表现。' : msg[1];
+      byId('verdict-pill').textContent = m.demo ? '示例' : msg[2];
       I.set(byId('verdict-icon'), status === 'error' || status === 'regression' ? 'warning' : status === 'pass' ? 'check' : 'help', 26);
 
       const completion = byId('report-completion');
       if (completion) {
-        completion.textContent = m.demo ? '合成示例 · 非实测' : m.review ? 'AI 总结已完成' : 'AI 总结待完成';
+        completion.textContent = m.demo ? '示例数据 · 非实测' : m.review ? 'AI 解读已生成' : '暂无 AI 解读';
         completion.className = 'completion-label' + (m.review ? ' complete' : '');
       }
 
@@ -369,13 +416,16 @@
       facts.replaceChildren();
       const failedCount = m.runs.filter(r => r.status === 'error').length;
       const unsupCount = m.scenarios.filter(s => s.unsupported).length;
-      const cats = [...new Set(m.scenarios.map(s => s.category))];
+      const cats = [...new Set(m.scenarios.map(s => categoryZh(s.category)))];
       const env = m.environment || {};
+      const runSub = (failedCount || unsupCount)
+        ? `次实测 · 出错 ${failedCount} / 不支持 ${unsupCount}`
+        : '次实测 · 全部正常完成';
       const factItems = [
-        ['chart', String(m.scenarios.length), `测试场景 (${cats.join(' / ') || 'Performance'})`],
-        ['clock', String(m.runs.length), `次测量 · 失败 ${failedCount} / 不支持 ${unsupCount}`],
-        ['cpu', (env.LogicalProcessorCount || '—') + ' 核', (env.CpuModel || 'Windows 宿主').slice(0, 34)],
-        ['shield', m.profile || 'Standard', comparisonLabel(m)]
+        ['chart', String(m.scenarios.length), `项测试（${cats.join(' / ') || '性能'}）`],
+        ['clock', String(m.runs.length), runSub],
+        ['cpu', (env.LogicalProcessorCount || '—') + ' 线程', (env.CpuModel || '本机 CPU').slice(0, 34)],
+        ['shield', profileZh(m.profile || 'Standard'), comparisonLabel(m)]
       ];
       for (const [ic, v, lbl] of factItems) {
         const card = el('div', 'report-fact');
@@ -406,23 +456,23 @@
       for (const { s, a, b } of rows) {
         const btn = el('button', 'landscape-row'); btn.type = 'button';
         const name = el('span', 'landscape-name', D.scenarioLabel(s.id));
-        name.append(document.createElement('br'), el('span', 'small-tag', s.category), document.createTextNode(' '), badge(s.verdict));
+        name.append(document.createElement('br'), el('span', 'small-tag', categoryZh(s.category)), document.createTextNode(' '), badge(s.verdict));
         const bars = el('span', 'landscape-bars');
         for (const [side, v] of [['A', a], ['B', b]]) {
           if (side === 'A' && state.model.kind === 'run') continue;
           const line = el('span', 'landscape-line'), track = el('span', 'landscape-track'), fill = el('span', 'landscape-fill' + (side === 'A' ? ' a' : ''));
           fill.style.width = v === null || s.unsupported ? '0%' : Math.max(1, Math.min(100, v / max * 100)) + '%';
           track.append(fill);
-          line.append(el('span', '', side), track, el('span', 'landscape-number', s.unsupported ? '不支持' : v === null ? '未测量' : fmt(v, 2) + ' ' + unit));
+          line.append(el('span', '', side), track, el('span', 'landscape-number', s.unsupported ? '不支持' : v === null ? '未测' : fmt(v, 2) + ' ' + unit));
           bars.append(line);
         }
         const dInfo = deltaDisplay(a, b, unit, 2, true);
         const chg = el('span', 'landscape-delta' + (s.unsupported ? ' neutral' : dInfo.cls ? ' ' + dInfo.cls : ''), s.unsupported ? 'N/A' : dInfo.text);
-        const subText = s.unsupported ? '环境不支持'
-          : state.model.kind === 'run' ? '单目标实测'
-          : a === null ? '缺少基线'
-          : isStored ? '相对历史基线'
-          : 'B 相对 A';
+        const subText = s.unsupported ? '暂不支持'
+          : state.model.kind === 'run' ? '单版本实测'
+          : a === null ? '无基线'
+          : isStored ? '对比历史基线'
+          : '对比基线 A';
         chg.append(el('small', '', subText));
         btn.append(name, bars, chg);
         btn.onclick = () => jumpScenario(s.id);
@@ -432,7 +482,7 @@
 
     function renderCoverage() {
       const m = state.model;
-      byId('coverage-count').textContent = `${m.scenarios.length} 个场景 · ${m.runs.length} 次测量`;
+      byId('coverage-count').textContent = `共 ${m.scenarios.length} 项 · ${m.runs.length} 次实测`;
       const counts = { pass: 0, regression: 0, inconclusive: 0, error: 0, unsupported: 0, notrun: 0, measured: 0 };
       for (const s of m.scenarios) {
         const failed = m.runs.some(r => r.scenarioId === s.id && r.status === 'error');
@@ -448,14 +498,14 @@
         notrun: cssVar('--slate', '#7d8e9a'),
         measured: cssVar('--accent', '#3f7e60')
       };
-      const names = { pass: '未检出退化', regression: '退化', inconclusive: '证据不足', error: '失败', unsupported: '不支持', notrun: '未执行', measured: '已测量' };
+      const names = { pass: '通过', regression: '变差', inconclusive: '待确认', error: '出错', unsupported: '不支持', notrun: '未运行', measured: '已测' };
       const box = byId('coverage-visual'); box.replaceChildren();
       const bar = el('div', 'coverage-bar'), legend = el('div', 'coverage-labels');
       for (const [k, n] of Object.entries(counts)) if (n) {
         const seg = el('span'); seg.style.width = (n / Math.max(1, m.scenarios.length) * 100) + '%'; seg.style.background = colors[k];
         bar.append(seg);
         const lbl = el('span'), dot = el('i'); dot.style.background = colors[k];
-        lbl.append(dot, document.createTextNode(`${n} ${names[k]}`));
+        lbl.append(dot, document.createTextNode(`${n} 项${names[k]}`));
         legend.append(lbl);
       }
       box.append(bar, legend);
@@ -463,14 +513,22 @@
       const grid = byId('scenario-overview'); grid.replaceChildren();
       for (const s of m.scenarios) {
         const card = el('button', 'scene-card' + (s.id === currentScenario()?.id ? ' selected' : '')); card.type = 'button';
-        card.append(el('strong', '', D.scenarioLabel(s.id)), el('span', 'small-tag', s.category), document.createTextNode(' '), badge(s.verdict));
-        const lat = s.candidateLatency?.PrimarySeries || D.get(s.candidateLatency, 'Series')?.[0];
+        card.append(el('strong', '', D.scenarioLabel(s.id)), el('span', 'small-tag', categoryZh(s.category)), document.createTextNode(' '), badge(s.verdict));
+        const primaryName = D.get(s.candidateLatency, 'PrimaryMetricName');
+        const matches = (D.get(s.candidateLatency, 'Series') || []).filter(row => primaryName && D.get(row, 'Name') === primaryName);
+        const lat = matches.length === 1 ? matches[0] : null;
         const cpu = cpuRate(s.candidate);
-        const sub = s.unsupported ? '未运行（环境不支持）'
-          : s.executionState === 'NotRun' ? '未执行'
-          : lat && (D.num(D.get(lat, 'ValidSampleCount')) ?? 0) > 0 ? `P50 ${fmt(D.get(lat, 'P50'), 2)} ms · P95 ${fmt(D.get(lat, 'P95'), 2)} ms`
+        const sub = s.unsupported ? '当前环境不支持'
+          : s.executionState === 'NotRun' ? '未运行'
+          : lat && (D.num(D.get(lat, 'ValidSampleCount')) ?? 0) > 0 ? `中位 ${fmt(D.get(lat, 'P50'), 2)} ms · P95 ${fmt(D.get(lat, 'P95'), 2)} ms`
           : cpu === null ? 'CPU —' : `CPU ${fmt(cpu, 2)} ms/s`;
         card.append(el('small', '', sub));
+        const dispersion = s.candidate?.RoundDispersion;
+        const d = lat ? dispersion?.PrimaryP50Ms : dispersion?.CpuMsPerSecond;
+        if (d) card.append(el('small', '', `共 ${d.Rounds} 轮 · 范围 ${fmt(d.Min, 2)}–${fmt(d.Max, 2)}${lat ? ' ms' : ' ms/s'}${d.OutlierFlag ? ' · 含波动较大轮次' : ''}`));
+        if (lat) card.append(el('small', '', `${D.methodLabel(lat.Method)} · 有效样本 ${lat.ValidSampleCount}/${lat.ValidSampleCount + lat.DroppedSampleCount}`));
+        const problem = m.runs.find(r => r.scenarioId === s.id && r.status !== 'measured' && r.error);
+        if (problem) card.append(el('small', '', problem.error.slice(0, 160)));
         card.onclick = () => jumpScenario(s.id);
         grid.append(card);
       }
@@ -480,13 +538,25 @@
       const readiness = D.get(m.source, 'DecisionReadiness');
       const intervalMs = D.num(D.get(p, 'SampleIntervalMs'));
       const chips = [
-        ['Profile: ' + (m.profile || 'Standard'), false],
-        ['采样间隔: ' + (intervalMs === null ? '—' : fmt(intervalMs, 0) + ' ms'), false],
-        ['协议版本: ' + (D.get(p, 'Revision') || '旧版/缺失'), !p],
-        [readiness ? (D.get(readiness, 'RecommendedProtocolMet') ? '推荐决策协议已满足' : '未满足推荐发布门禁协议') : '单目标测量协议', !!(readiness && !D.get(readiness, 'RecommendedProtocolMet'))]
+        ['模式：' + profileZh(m.profile || 'Standard'), false, ''],
+        ['记录间隔：' + (intervalMs === null ? '—' : fmt(intervalMs, 0) + ' ms'), false, ''],
+        [readiness ? (D.get(readiness, 'RecommendedProtocolMet') ? '达到正式对比标准' : '暂未达到正式对比标准（仅供参考）') : comparisonLabel(m), !!(readiness && !D.get(readiness, 'RecommendedProtocolMet')), '']
       ];
-      for (const [txt, warn] of chips) strip.append(el('span', 'protocol-chip' + (warn ? ' warn' : ''), txt));
-      byId('decision-guidance').textContent = m.warnings.slice(0, 3).join(' · ') || '点击任意场景查看详细时间序列、延迟分布、稳定性趋势和原始证据。';
+      if (!p) chips.push(['旧版数据格式', true, '缺少完整测试协议信息']);
+      const clock = m.environment?.Calibration;
+      if (clock) chips.push([
+        clock.Consistent ? '计时校准正常' : '计时校准偏差 ' + fmt(clock.WallDisagreementMs, 2) + ' ms',
+        !clock.Consistent,
+        'QPC 与 UTC 耗时差 ' + fmt(clock.WallDisagreementMs, 2) + ' ms'
+      ]);
+      const load = m.environment?.HostLoadBeforeRun;
+      if (load) chips.push(['测试前电脑 CPU：' + fmt(load.BusyCpuPercent, 1) + '%', load.BusyCpuPercent >= 30, '测试开始前整机 CPU 占用率']);
+      for (const [txt, warn, tip] of chips) {
+        const chip = el('span', 'protocol-chip' + (warn ? ' warn' : ''), txt);
+        if (tip) chip.title = tip;
+        strip.append(chip);
+      }
+      byId('decision-guidance').textContent = m.warnings.slice(0, 3).join(' · ') || '点击任意卡片可查看该项目的详细曲线和数据。';
     }
 
     function renderFilters() {
@@ -497,11 +567,11 @@
       if (state.view === 'evidence') {
         const allSc = document.createElement('option');
         allSc.value = '__all__';
-        allSc.textContent = '全部场景';
+        allSc.textContent = '全部测试项';
         scSel.append(allSc);
       }
       for (const s of list) {
-        const o = document.createElement('option'); o.value = s.id; o.textContent = `[${s.category}] ${D.scenarioLabel(s.id)}`;
+        const o = document.createElement('option'); o.value = s.id; o.textContent = `[${categoryZh(s.category)}] ${D.scenarioLabel(s.id)}`;
         scSel.append(o);
       }
       if (state.view === 'evidence') {
@@ -512,7 +582,7 @@
       scSel.value = state.scenario;
 
       const rSel = byId('round-select'); rSel.replaceChildren();
-      const allOpt = document.createElement('option'); allOpt.value = 'all'; allOpt.textContent = '全部轮次'; rSel.append(allOpt);
+      const allOpt = document.createElement('option'); allOpt.value = 'all'; allOpt.textContent = '全部轮数'; rSel.append(allOpt);
       const roundSource = state.scenario === '__all__'
         ? state.model.runs.filter(r => state.category === 'all' || r.category === state.category)
         : state.model.runs.filter(r => r.scenarioId === state.scenario);
@@ -541,10 +611,11 @@
 
       const box = byId('metric-grid'); box.replaceChildren();
       const cards = [
-        { label: 'CPU 时间 / 秒', val: cpuRate, unit: 'ms/s', icon: 'cpu', d: 2 },
-        { label: '私有内存均值', val: s => { const v = D.metric(s, 'PrivateBytes'); return v === null ? null : v / MB; }, unit: 'MB', icon: 'memory', d: 1 },
-        { label: '工作集峰值', val: s => { const v = D.num(D.get(s, 'PeakWorkingSetBytes')); return v === null ? null : v / MB; }, unit: 'MB', icon: 'layers', d: 1 },
-        { label: '句柄 / 线程', val: s => D.metric(s, 'HandleCount'), extraVal: s => D.metric(s, 'ThreadCount'), unit: '句柄', extraUnit: '线程', icon: 'handles', d: 0 }
+        { label: 'CPU 消耗', val: cpuRate, unit: 'ms/s', icon: 'cpu', d: 2 },
+        { label: '独占内存（均值）', val: s => { const v = D.metric(s, 'PrivateBytes'); return v === null ? null : v / MB; }, unit: 'MB', icon: 'memory', d: 1 },
+        { label: '测试期峰值内存', val: s => { const v = D.num(D.get(s, 'WindowMaxWorkingSetBytes')); return v === null ? null : v / MB; }, unit: 'MB', icon: 'layers', d: 1 },
+        { label: '程序历史最高内存', val: s => { const v = D.num(D.get(s, 'PeakWorkingSetBytes')); return v === null ? null : v / MB; }, unit: 'MB', icon: 'layers', d: 1 },
+        { label: '句柄 / 线程数', val: s => D.metric(s, 'HandleCount'), extraVal: s => D.metric(s, 'ThreadCount'), unit: '句柄', extraUnit: '线程', icon: 'handles', d: 0 }
       ];
       for (const c of cards) {
         const va = c.val(a), vb = c.val(b);
@@ -570,10 +641,10 @@
               : `${prefix}${va === null ? '—' : fmt(va, c.d) + ' ' + c.unit}`;
             detail.append(document.createTextNode(baseText));
           } else {
-            detail.append(document.createTextNode('当前筛选无基线样本'));
+            detail.append(document.createTextNode('当前筛选无基线数据'));
           }
         } else {
-          detail.append(document.createTextNode('单目标实测'));
+          detail.append(document.createTextNode(c.unit === 'ms/s' && vb !== null ? `约合 ${fmt(vb / 10, 2)}% 单核` : '单版本实测'));
         }
         card.append(head, val, detail);
         box.append(card);
@@ -596,9 +667,9 @@
           .filter(p => p.x !== null && p.y !== null).map(p => ({ x: p.x / 1000, y: isMem ? p.y / MB : p.y }))
       })).filter(s => s.points.length > 1);
 
-      byId('chart-subtitle').textContent = `${D.scenarioLabel(sc.id)} · ${state.round === 'all' ? '全部轮次' : '第 ' + state.round + ' 轮'} · ${unit}`;
-      byId('chart-note').textContent = state.metric === 'cpu' ? 'CPU 曲线为相邻采样区间瞬时单核占用率；卡片均值按总累计 CPU / 实测时长计算。' : '曲线按各轮开始时间相对对齐，非并发运行。';
-      if (!series.length) { container.append(el('div', 'chart-empty', '当前场景未采集进程资源时间序列。')); return; }
+      byId('chart-subtitle').textContent = `${D.scenarioLabel(sc.id)} · ${state.round === 'all' ? '全部轮数' : '第 ' + state.round + ' 轮'} · ${unit}`;
+      byId('chart-note').textContent = state.metric === 'cpu' ? '曲线显示实时 CPU 占用（单核百分比）；上方卡片显示整段测试的平均消耗。' : '多轮测试按各自开始时间对齐叠加显示，方便对比走势。';
+      if (!series.length) { container.append(el('div', 'chart-empty', '当前项目没有记录资源变化曲线。')); return; }
 
       let maxX = 1, maxY = 0;
       for (const s of series) for (const p of s.points) { maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
@@ -703,8 +774,8 @@
       const statsA = D.distribution(pts.filter(p => p.side === 'Baseline').map(p => p.value));
       const statsB = D.distribution(pts.filter(p => p.side === 'Candidate').map(p => p.value));
       const parts = [];
-      if (statsA.count) parts.push(`基线 A 中位数 ${fmt(statsA.median, 2)} ms/s (范围 ${fmt(statsA.min, 2)}–${fmt(statsA.max, 2)})`);
-      if (statsB.count) parts.push(`待测 B 中位数 ${fmt(statsB.median, 2)} ms/s · 范围 ${fmt(statsB.min, 2)}–${fmt(statsB.max, 2)} · CV ${statsB.cv === null ? '—' : fmt(statsB.cv * 100) + '%'}`);
+      if (statsA.count) parts.push(`基线 A 中位数 ${fmt(statsA.median, 2)} ms/s（范围 ${fmt(statsA.min, 2)}–${fmt(statsA.max, 2)}）`);
+      if (statsB.count) parts.push(`待测 B 中位数 ${fmt(statsB.median, 2)} ms/s · 范围 ${fmt(statsB.min, 2)}–${fmt(statsB.max, 2)} · 波动 ${statsB.cv === null ? '—' : fmt(statsB.cv * 100) + '%'}`);
       byId('round-statistics').textContent = parts.join(' | ');
     }
 
@@ -719,23 +790,23 @@
       const gdi = D.metric(cand, 'GdiObjectCount');
       const usr = D.metric(cand, 'UserObjectCount');
 
-      const selfCpuText = selfCpu === null ? '—' : `${fmt(selfCpu, 2)} ms` + (readOh === null ? '' : ` (单次采样读取 ${fmt(readOh, 3)} ms)`);
+      const selfCpuText = selfCpu === null ? '—' : `${fmt(selfCpu, 2)} ms` + (readOh === null ? '' : `（每次记录耗时 ${fmt(readOh, 3)} ms）`);
       const ioText = `${ioR === null ? '—' : fmt(ioR / 1024, 1) + ' KB'} / ${ioW === null ? '—' : fmt(ioW / 1024, 1) + ' KB'}`;
       const gdiText = `${gdi === null ? '—' : fmt(gdi, 0)} / ${usr === null ? '—' : fmt(usr, 0)}`;
       const gcAlloc = gc && D.get(gc, 'Available') ? D.num(D.get(gc, 'AllocatedBytesPerSecond')) : null;
       const gcText = gc && D.get(gc, 'Available')
-        ? `Δ${gcAlloc === null ? '—' : fmt(gcAlloc / 1024, 1) + ' KB/s'} · GC 0/1/2=${D.get(gc, 'Gen0CollectionsDelta', 0)}/${D.get(gc, 'Gen1CollectionsDelta', 0)}/${D.get(gc, 'Gen2CollectionsDelta', 0)}`
-        : '未支持/未采集';
+        ? `每秒 ${gcAlloc === null ? '—' : fmt(gcAlloc / 1024, 1) + ' KB'} · 回收 0/1/2代=${D.get(gc, 'Gen0CollectionsDelta', 0)}/${D.get(gc, 'Gen1CollectionsDelta', 0)}/${D.get(gc, 'Gen2CollectionsDelta', 0)}`
+        : '未采集';
 
       const items = [
-        ['有效轮次 / 状态', `${runs.filter(r => r.success).length} / ${runs.length} (${sc.executionState})`],
-        ['工具自身 CPU 开销', selfCpuText],
-        ['磁盘 I/O (读 / 写)', ioText],
-        ['GDI / USER 句柄均值', gdiText],
-        ['托管堆 / GC 分配 (NativeControl)', gcText]
+        ['有效轮数', `${runs.filter(r => r.success).length} / ${runs.length}（${execStateZh(sc.executionState)}）`],
+        ['测试工具自身耗用 CPU', selfCpuText],
+        ['磁盘读写（读 / 写）', ioText],
+        ['界面对象数 (GDI / USER)', gdiText],
+        ['内存分配与回收 (GC)', gcText]
       ];
       for (const [k, v] of items) { const row = el('div', 'quality-item'); row.append(el('span', '', k), el('strong', '', v)); box.append(row); }
-      byId('quality-note').textContent = D.get(cand, 'ManagedMemoryNotes') || '资源均值按实际采样间隔梯形时间加权。';
+      byId('quality-note').textContent = D.get(cand, 'ManagedMemoryNotes') || '以上均值为整段测试期间的时间加权平均。';
     }
 
     function renderPerfSummaryTable() {
@@ -781,7 +852,7 @@
         const link = el('button', 'text-button', r.name); link.type = 'button'; link.style.marginTop = '0';
         link.onclick = () => { state.scenario = r.s.id; render(); };
         const tdName = el('td'); tdName.append(link);
-        tr.append(tdName, el('td', '', r.category),
+        tr.append(tdName, el('td', '', categoryZh(r.category)),
           el('td', '', r.cpu === null ? '—' : fmt(r.cpu, 2)),
           el('td', '', r.priv === null ? '—' : fmt(r.priv, 1)),
           el('td', '', r.ws === null ? '—' : fmt(r.ws, 1)),
@@ -794,12 +865,13 @@
     }
 
     function aggregateStability(reports) {
-      let totalOps = 0, okOps = 0, crashes = 0, hangs = 0, recOk = 0, recAll = 0;
+      let totalOps = 0, okOps = 0, canceled = 0, crashes = 0, hangs = 0, recOk = 0, recAll = 0;
       const cleanChecks = [];
       for (const st of reports) {
         if (!st) continue;
         totalOps += D.num(D.get(st, 'TotalOperations')) || 0;
         okOps += D.num(D.get(st, 'SucceededOperations')) || 0;
+        canceled += D.num(D.get(st, 'CanceledOperations')) || 0;
         crashes += D.num(D.get(st, 'CrashCount')) || 0;
         hangs += D.num(D.get(st, 'HangCount')) || 0;
         recOk += D.num(D.get(st, 'RecoverySuccesses')) || 0;
@@ -807,7 +879,7 @@
         const ce = D.get(st, 'CleanExitVerified');
         if (ce !== null && ce !== undefined) cleanChecks.push(Boolean(ce));
       }
-      return { totalOps, okOps, crashes, hangs, recOk, recAll, cleanChecks };
+      return { totalOps, okOps, canceled, crashes, hangs, recOk, recAll, cleanChecks, count: reports.length };
     }
 
     function renderStability() {
@@ -826,22 +898,22 @@
         [
           isComparison ? '待测 B 操作成功率' : '操作成功率',
           cAgg.totalOps > 0 ? fmt(cAgg.okOps / cAgg.totalOps * 100, 1) + '%' : '—',
-          `${cAgg.okOps} / ${cAgg.totalOps} 次操作` + (bAgg && bAgg.totalOps > 0 ? ` · 基线 A ${fmt(bAgg.okOps / bAgg.totalOps * 100, 1)}% (${bAgg.okOps}/${bAgg.totalOps})` : '')
+          `${cAgg.okOps} / ${cAgg.totalOps} 次操作 · 取消 ${cAgg.canceled} 次` + (bAgg && bAgg.totalOps > 0 ? ` · 基线 A ${fmt(bAgg.okOps / bAgg.totalOps * 100, 1)}% (${bAgg.okOps}/${bAgg.totalOps})` : '')
         ],
         [
           isComparison ? '待测 B 崩溃 / 卡死' : '崩溃 / 卡死',
-          `${cAgg.crashes} / ${cAgg.hangs}`,
-          (cAgg.crashes + cAgg.hangs === 0 ? '零异常退出/无响应' : '存在严重稳定性异常') + (bAgg ? ` · 基线 A ${bAgg.crashes} / ${bAgg.hangs}` : '')
+          cAgg.count ? `${cAgg.crashes} / ${cAgg.hangs}` : '—',
+          !cAgg.count ? '暂无稳定性数据' : (cAgg.crashes + cAgg.hangs === 0 ? '测试期间未发生崩溃或卡死' : '测试期间发生了崩溃或卡死') + (bAgg ? ` · 基线 A ${bAgg.crashes} / ${bAgg.hangs}` : '')
         ],
         [
-          isComparison ? '待测 B 故障恢复' : '故障恢复',
+          isComparison ? '待测 B 自动恢复' : '自动恢复',
           cAgg.recAll > 0 ? `${cAgg.recOk} / ${cAgg.recAll}` : '—',
-          '自动恢复与回滚验证' + (bAgg && bAgg.recAll > 0 ? ` · 基线 A ${bAgg.recOk} / ${bAgg.recAll}` : '')
+          '异常后自动恢复次数' + (bAgg && bAgg.recAll > 0 ? ` · 基线 A ${bAgg.recOk} / ${bAgg.recAll}` : '')
         ],
         [
-          '退出 COM / 订阅泄漏检查',
-          cAgg.cleanChecks.length ? (cAgg.cleanChecks.every(Boolean) ? '0 泄漏' : '检出残留') : '未启用',
-          'NativeControl ExitReceipt' + (bAgg && bAgg.cleanChecks.length ? ` · 基线 A ${bAgg.cleanChecks.every(Boolean) ? '0 泄漏' : '检出残留'}` : '')
+          '退出清理检查',
+          cAgg.cleanChecks.includes(false) ? '有未释放资源' : cAgg.count && cAgg.cleanChecks.length === cAgg.count ? '清理干净' : '未记录',
+          '检查退出时是否有对象或监听残留' + (bAgg && bAgg.cleanChecks.length ? ` · 基线 A ${bAgg.cleanChecks.every(Boolean) ? '清理干净' : '有残留'}` : '')
         ]
       ];
       for (const [title, val, sub] of cards) {
@@ -865,12 +937,12 @@
         tdSt.append(isBase ? badge('measured', '基线') : badge(sc.verdict));
         if (st && D.get(st, 'ShortWindowUnreliable') === true) {
           const sw = badge('inconclusive', '短窗不可靠');
-          sw.title = '测量窗口较短，线性斜率易受瞬态波动影响，仅供参考';
+          sw.title = '测试时间较短，增长趋势可能不准，仅供参考';
           tdSt.append(document.createTextNode(' '), sw);
         }
 
         if (!st) {
-          tr.append(tdName, el('td', '', sc.unsupported ? '环境不支持' : '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), tdSt);
+          tr.append(tdName, el('td', '', sc.unsupported ? '暂不支持' : '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), el('td', '', '—'), tdSt);
           body.append(tr);
           return;
         }
@@ -880,18 +952,18 @@
         const subs = D.get(st, 'LeakedSubscriptionsAtExit');
         const mta = D.get(st, 'LeakedMtaCookiesAtExit');
         const comTxt = cleanExit === null ? '未记录'
-          : cleanExit ? '通过 (COM=0, Sub=0, MTA=0)'
-          : `泄漏 (COM=${comOwners ?? '?'}, Sub=${subs ?? '?'}, MTA=${mta ?? '?'})`;
+          : cleanExit ? '清理干净 (0 残留)'
+          : `有残留 (COM=${comOwners ?? '?'}, 订阅=${subs ?? '?'}, MTA=${mta ?? '?'})`;
 
         const tdSlope = el('td', '', `${fmt(D.get(st, 'PrivateBytesSlopeMbPerMin'), 3)} (R²=${fmt(D.get(st, 'PrivateBytesSlopeR2'), 2)})`);
         tr.append(
           tdName,
-          el('td', '', `${D.get(st, 'TotalOperations', 0)} (${fmt(D.get(st, 'SuccessRatePercent'), 1)}%)`),
+          el('td', '', `${D.get(st, 'TotalOperations', 0)} (${fmt(D.get(st, 'SuccessRatePercent'), 1)}%) · 取消 ${D.get(st, 'CanceledOperations', 0)}`),
           el('td', '', `${D.get(st, 'CrashCount', 0)} / ${D.get(st, 'HangCount', 0)}`),
           el('td', '', `${D.get(st, 'RecoverySuccesses', 0)} / ${D.get(st, 'RecoveryAttempts', 0)}`),
           tdSlope,
           el('td', '', `${fmt(D.get(st, 'HandleSlopePerMin'), 1)} / ${fmt(D.get(st, 'ThreadSlopePerMin'), 1)} / ${fmt(D.get(st, 'GdiSlopePerMin'), 1)}`),
-          el('td', '', `断续 ${D.get(st, 'AudioDiscontinuities', 0)} · 溢出 ${D.get(st, 'AudioOverflowFrames', 0)} · 欠载 ${D.get(st, 'AudioUnderrunCount', 0)}`),
+          el('td', '', `断续 ${D.get(st, 'AudioDiscontinuities') ?? '—'} · 溢出 ${D.get(st, 'AudioOverflowFrames') ?? '—'} · 欠载 ${D.get(st, 'AudioUnderrunCount') ?? '—'}`),
           el('td', '', comTxt),
           tdSt
         );
@@ -910,12 +982,12 @@
         }
       }
       if (!body.children.length) {
-        const tr = el('tr'), td = el('td', 'muted', '本次测试未包含稳定性类别场景。'); td.colSpan = 9; tr.append(td); body.append(tr);
+        const tr = el('tr'), td = el('td', 'muted', '本次测试未包含稳定性项目。'); td.colSpan = 9; tr.append(td); body.append(tr);
       }
 
       const tl = byId('stability-timeline'); tl.replaceChildren();
       byId('stability-event-count').textContent = `${events.length} 条记录`;
-      if (!events.length) { tl.append(el('p', 'muted', '无异常或恢复事件记录。')); return; }
+      if (!events.length) { tl.append(el('p', 'muted', '测试期间没有发生异常或恢复事件。')); return; }
       for (const ev of events) {
         const row = el('div', 'timeline-item');
         const sev = String(D.get(ev, 'Severity', 'Info')).toLowerCase();
@@ -981,10 +1053,10 @@
         const jitDelta = valid && baseValid ? deltaDisplay(D.get(bs, 'JitterMs'), D.get(s, 'JitterMs'), 'ms', 2, true) : null;
 
         const latCards = [
-          { title: 'P50 中位延迟', val: valid ? fmt(D.get(s, 'P50'), 2) + ' ms' : '未测得', delta: p50Delta, sub: baseValid ? `基线 A ${fmt(D.get(bs, 'P50'), 2)} ms · ${D.methodLabel(D.get(s, 'Method'))}` : D.methodLabel(D.get(s, 'Method')) },
-          { title: 'P95 / P99 尾延迟', val: valid ? `${fmt(D.get(s, 'P95'), 2)} / ${fmt(D.get(s, 'P99'), 2)} ms` : '未测得', delta: p95Delta, sub: baseValid ? `基线 A ${fmt(D.get(bs, 'P95'), 2)} / ${fmt(D.get(bs, 'P99'), 2)} ms` : `最大 ${valid ? fmt(D.get(s, 'Max'), 2) + ' ms' : '—'}` },
-          { title: '平均抖动 (Jitter)', val: valid ? fmt(D.get(s, 'JitterMs'), 2) + ' ms' : '—', delta: jitDelta, sub: baseValid ? `基线 A ${fmt(D.get(bs, 'JitterMs'), 2)} ms · σ=${fmt(D.get(s, 'StdDev'), 2)} ms` : `标准差 ${valid ? fmt(D.get(s, 'StdDev'), 2) + ' ms' : '—'}` },
-          { title: '有效 / 丢弃样本', val: `${D.get(s, 'ValidSampleCount', 0)} / ${D.get(s, 'DroppedSampleCount', 0)}`, delta: null, sub: `时钟域: ${D.get(s, 'ClockDomain', 'LocalQpc')}` + (baseValid ? ` · 基线 ${D.get(bs, 'ValidSampleCount', 0)}/${D.get(bs, 'DroppedSampleCount', 0)}` : '') }
+          { title: '常见耗时（中位 P50）', val: valid ? fmt(D.get(s, 'P50'), 2) + ' ms' : '未测得', delta: p50Delta, sub: baseValid ? `基线 A ${fmt(D.get(bs, 'P50'), 2)} ms · ${D.methodLabel(D.get(s, 'Method'))}` : D.methodLabel(D.get(s, 'Method')) },
+          { title: '较慢情况（P95 / P99）', val: valid ? `${fmt(D.get(s, 'P95'), 2)} / ${fmt(D.get(s, 'P99'), 2)} ms` : '未测得', delta: p95Delta, sub: baseValid ? `基线 A ${fmt(D.get(bs, 'P95'), 2)} / ${fmt(D.get(bs, 'P99'), 2)} ms` : `最大 ${valid ? fmt(D.get(s, 'Max'), 2) + ' ms' : '—'}` },
+          { title: '耗时波动（抖动）', val: valid ? fmt(D.get(s, 'JitterMs'), 2) + ' ms' : '—', delta: jitDelta, sub: baseValid ? `基线 A ${fmt(D.get(bs, 'JitterMs'), 2)} ms · 标准差 ${fmt(D.get(s, 'StdDev'), 2)} ms` : `标准差 ${valid ? fmt(D.get(s, 'StdDev'), 2) + ' ms' : '—'}` },
+          { title: '有效样本 / 丢弃', val: `${D.get(s, 'ValidSampleCount', 0)} / ${D.get(s, 'DroppedSampleCount', 0)}`, delta: null, sub: `计时来源：${clockZh(D.get(s, 'ClockDomain', 'LocalQpc'))}` + (baseValid ? ` · 基线 ${D.get(bs, 'ValidSampleCount', 0)}/${D.get(bs, 'DroppedSampleCount', 0)}` : '') }
         ];
         for (const c of latCards) {
           const card = el('article', 'metric-card');
@@ -1004,9 +1076,9 @@
         ].filter(Boolean);
         byId('latency-bottleneck').textContent = notes.join(' · ');
       } else {
-        byId('latency-histogram').replaceChildren(el('div', 'chart-empty', '本次报告不包含延迟测试数据。'));
-        byId('latency-stages').replaceChildren(el('div', 'chart-empty', '无分段耗时数据。'));
-        byId('latency-bottleneck').textContent = '运行 `--suite latency` 可采集启动、音量、路由、音频转发、ADB 与网络延迟分布。';
+        byId('latency-histogram').replaceChildren(el('div', 'chart-empty', '本次测试未包含延迟项目。'));
+        byId('latency-stages').replaceChildren(el('div', 'chart-empty', '暂无分环节耗时数据。'));
+        byId('latency-bottleneck').textContent = '勾选「延迟」测试后，即可查看启动、音量、音频转发和网络等耗时分布。';
       }
 
       const tbody = byId('latency-table-body'); tbody.replaceChildren();
@@ -1023,12 +1095,18 @@
         const conf = D.get(s, 'ConfidenceNote');
         if (conf) tdName.append(el('span', 'confidence', conf));
 
-        const tdMeth = el('td'); tdMeth.append(el('span', 'method-tag', D.methodLabel(D.get(s, 'Method'))));
+        const mText = D.methodLabel(D.get(s, 'Method'));
+        const mTag = el('span', 'method-tag', mText);
+        if (METHOD_HINT[mText]) mTag.title = METHOD_HINT[mText];
+        const tdMeth = el('td'); tdMeth.append(mTag);
+        const rawClock = D.get(s, 'ClockDomain', 'LocalQpc');
+        const tdClock = el('td', '', clockZh(rawClock));
+        tdClock.title = String(rawClock || '');
         tr.append(
           tdSc,
           tdName,
           tdMeth,
-          el('td', '', D.get(s, 'ClockDomain', 'LocalQpc')),
+          tdClock,
           el('td', '', `${D.get(s, 'ValidSampleCount', 0)} / ${D.get(s, 'DroppedSampleCount', 0)}`),
           el('td', '', valid ? fmt(D.get(s, 'P50'), 2) + ' ms' : '—'),
           el('td', '', valid ? fmt(D.get(s, 'P90'), 2) + ' ms' : '—'),
@@ -1056,9 +1134,9 @@
         }
       }
       if (!tbody.children.length) {
-        const tr = el('tr'), td = el('td', 'muted', '暂无延迟序列数据。'); td.colSpan = 12; tr.append(td); tbody.append(tr);
+        const tr = el('tr'), td = el('td', 'muted', '暂无延迟数据。'); td.colSpan = 12; tr.append(td); tbody.append(tr);
       }
-      byId('latency-unmeasured').textContent = allUnmeasured.length ? '显式标明的未测量 / 边界段: ' + allUnmeasured.join(' | ') : '所有已启用延迟指标均标明真实测量口径。';
+      byId('latency-unmeasured').textContent = allUnmeasured.length ? '以下环节本次未测到（不含在数字内）：' + allUnmeasured.join(' | ') : '以上延迟均已标明实际测量方式。';
     }
 
     function renderComparison() {
@@ -1070,8 +1148,10 @@
         for (const m of sc.comparisons) {
           const tr = el('tr');
           const unit = m.unit ? ' ' + m.unit : '';
+          const tdMetric = el('td', '', metricNameZh(m.name));
+          tdMetric.title = m.name;
           tr.append(
-            el('td', '', m.name),
+            tdMetric,
             el('td', '', m.a === null ? '—' : fmt(m.a, 2) + unit),
             el('td', '', m.b === null ? '—' : fmt(m.b, 2) + unit)
           );
@@ -1083,7 +1163,7 @@
           if (m.interval) {
             const lo = D.num(D.get(m.interval, 'Lower95')), hi = D.num(D.get(m.interval, 'Upper95'));
             if (lo !== null && hi !== null) {
-              td.append(el('span', 'confidence', `95% CI [${fmt(lo, 2)}, ${fmt(hi, 2)}]${unit}`));
+              td.append(el('span', 'confidence', `常见波动区间 [${fmt(lo, 2)}, ${fmt(hi, 2)}]${unit}`));
             }
           }
           tr.append(td); body.append(tr);
@@ -1099,7 +1179,7 @@
         if (ciRows.length && state.round === 'all') {
           const W = Math.max(300, box.clientWidth || 420), H = Math.max(170, ciRows.length * 38 + 42), L = 128, R = 20, w = W - L - R;
           box.style.height = H + 'px';
-          const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '95% 置信区间对照决策门限' });
+          const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': '变化幅度与允许范围图' });
           const x = v => L + (Math.max(-3, Math.min(3, v)) + 3) / 6 * w;
           const bandColor = cssVar('--accent-soft', '#e6f1eb');
           const textColor = cssVar('--muted', '#607065');
@@ -1125,21 +1205,22 @@
             const unit = m.unit ? ' ' + m.unit : '';
 
             const g = svgEl('g');
-            g.append(svgEl('title', {}, `${m.name}: 均值差 ${fmt(mean, 2)}${unit} · 95% CI [${fmt(lo, 2)}, ${fmt(hi, 2)}]${unit} · 门限 ±${fmt(lim, 2)}${unit}`));
-            g.append(svgEl('text', { x: 0, y: y + 3, fill: textColor, 'font-size': 10 }, m.name.slice(0, 18)));
+            const label = metricNameZh(m.name);
+            g.append(svgEl('title', {}, `${label}: 平均变化 ${fmt(mean, 2)}${unit} · 常见波动区间 [${fmt(lo, 2)}, ${fmt(hi, 2)}]${unit} · 允许范围 ±${fmt(lim, 2)}${unit}`));
+            g.append(svgEl('text', { x: 0, y: y + 3, fill: textColor, 'font-size': 10 }, label.slice(0, 14)));
             g.append(svgEl('line', { x1: x(loN), x2: x(hiN), y1: y, y2: y, stroke: col, 'stroke-width': 3, 'stroke-linecap': 'round' }));
             g.append(svgEl('circle', { cx: x(meanN), cy: y, r: 4, fill: col }));
 
             if (loN < -3) {
               const lx = x(-3);
               const arrowL = svgEl('polygon', { points: `${lx - 6},${y} ${lx + 1},${y - 4} ${lx + 1},${y + 4}`, fill: col });
-              arrowL.append(svgEl('title', {}, `下界超出 -3× 门限 (${fmt(loN, 1)}×)`));
+              arrowL.append(svgEl('title', {}, `下界超出 -3 倍允许范围 (${fmt(loN, 1)}×)`));
               g.append(arrowL);
             }
             if (hiN > 3) {
               const rx = x(3);
               const arrowR = svgEl('polygon', { points: `${rx + 6},${y} ${rx - 1},${y - 4} ${rx - 1},${y + 4}`, fill: col });
-              arrowR.append(svgEl('title', {}, `上界超出 +3× 门限 (${fmt(hiN, 1)}×)`));
+              arrowR.append(svgEl('title', {}, `上界超出 +3 倍允许范围 (${fmt(hiN, 1)}×)`));
               g.append(arrowR);
             }
             svg.append(g);
@@ -1150,20 +1231,20 @@
           box.append(svg);
         } else {
           box.style.height = '';
-          box.append(el('div', 'chart-empty', state.round !== 'all' ? '单轮筛选不计算统计区间。' : '当前报告无多轮结构化置信区间（需 >=3 轮对比）。'));
+          box.append(el('div', 'chart-empty', state.round !== 'all' ? '查看单轮数据时不显示多轮波动区间，请切回「全部轮数」。' : '至少对比 3 轮以上才会显示波动区间图。'));
         }
       } else {
-        const tr = el('tr'), td = el('td', 'muted', state.model.kind === 'run' ? '单目标测量报告，无版本对比项。请执行 `compare` 命令进行 A/B 对比。' : '当前场景无对比指标。');
+        const tr = el('tr'), td = el('td', 'muted', state.model.kind === 'run' ? '本次是单版本测试，没有对比数据；如需对比，请在「开始测试」的高级设置中选择「双版本对比」。' : '该项目暂无对比指标。');
         td.colSpan = 4; tr.append(td); body.append(tr);
         box.style.height = '';
-        box.append(el('div', 'chart-empty', '无版本对比统计区间。'));
+        box.append(el('div', 'chart-empty', '单版本测试没有对比图。'));
       }
 
       const buckets = byId('comparison-buckets'); buckets.replaceChildren();
       const regs = D.get(state.model.source, 'RegressionsSummary') || [];
       const imps = D.get(state.model.source, 'ImprovementsSummary') || [];
       const lims = state.model.warnings || [];
-      for (const [title, items] of [['退化项 (Regressions)', regs], ['显著改善项 (Improvements)', imps], ['限制与不确定项', lims]]) {
+      for (const [title, items] of [['变差的项目', regs], ['变好的项目', imps], ['注意事项与限制', lims]]) {
         const card = el('div', 'finding');
         card.append(el('h3', '', title + ` (${items.length})`));
         if (!items.length) card.append(el('p', 'muted', '无'));
@@ -1176,8 +1257,8 @@
       renderReviewInto(byId('ai-content'), byId('ai-state'));
       const box = byId('review-log'); box.replaceChildren();
       const revs = state.model.reviewHistory || [];
-      byId('review-revision-count').textContent = `${revs.length} 次修订记录`;
-      if (!revs.length) { box.append(el('p', 'muted', '尚无已完成的 AI 评审修订记录。')); return; }
+      byId('review-revision-count').textContent = `${revs.length} 条记录`;
+      if (!revs.length) { box.append(el('p', 'muted', '暂无历史版本记录。')); return; }
       for (const entry of [...revs].reverse()) {
         const det = el('details');
         det.append(el('summary', '', `第 ${entry.Number} 版 · ${entry.Review.Author.Model} · ${entry.Review.GeneratedUtc}`));
@@ -1212,11 +1293,11 @@
         const scCnt = D.num(D.get(run.metrics, 'SampleCount'));
 
         tr.append(
-          el('td', '', `#${run.order} · R${run.round ?? '—'}`),
+          el('td', '', `#${run.order} · 第 ${run.round ?? '—'} 轮`),
           el('td', '', D.scenarioLabel(run.scenarioId)),
-          el('td', '', run.category),
+          el('td', '', categoryZh(run.category)),
           tdSide,
-          el('td', '', dur === null ? '—' : fmt(dur, 2) + ' s'),
+          el('td', '', dur === null ? '—' : fmt(dur, 2) + ' 秒'),
           el('td', '', cpu === null ? '—' : fmt(cpu, 2) + ' ms'),
           el('td', '', priv === null ? '—' : fmt(priv / MB, 1) + ' MB'),
           el('td', '', scCnt === null ? '—' : fmt(scCnt, 0)),
@@ -1229,10 +1310,10 @@
           detailTr.hidden = true;
           const detailTd = el('td'); detailTd.colSpan = 9;
           if (run.error) {
-            const errP = el('p', 'run-error-line', '错误 / 原因: ' + run.error);
+            const errP = el('p', 'run-error-line', '错误原因：' + run.error);
             detailTd.append(errP);
           }
-          const metaLine = el('p', 'muted', `ExecutionState: ${run.executionState} · Module: ${run.module}`);
+          const metaLine = el('p', 'muted', `执行状态：${execStateZh(run.executionState)} · 功能分类：${moduleZh(run.module)}`);
           detailTd.append(metaLine);
           const obsPre = el('pre', 'run-obs-pre', JSON.stringify({ Observations: run.observations || {}, SamplingQuality: run.quality || null }, null, 2));
           detailTd.append(obsPre);
@@ -1324,12 +1405,12 @@
       const m = state.model;
       byId('dataset-title').textContent = m.title;
       const tag = byId('data-tag');
-      tag.textContent = m.demo ? '合成示例' : m.kind === 'comparison' ? (D.get(m.source, 'UsesStoredBaseline') ? '历史基线对比' : '版本对比') : '单目标综合测试';
+      tag.textContent = m.demo ? '示例数据' : m.kind === 'comparison' ? (D.get(m.source, 'UsesStoredBaseline') ? '历史基线对比' : '版本对比') : '单版本测试';
       tag.className = 'dataset-tag' + (!m.demo ? ' real' : '');
-      const pTag = byId('profile-tag'); if (pTag) pTag.textContent = 'Profile · ' + (m.profile || 'Standard');
+      const pTag = byId('profile-tag'); if (pTag) pTag.textContent = '模式：' + profileZh(m.profile || 'Standard');
       const dt = new Date(m.timestamp);
       byId('dataset-date').textContent = !m.timestamp || Number.isNaN(dt.getTime()) ? m.sourceName : dt.toLocaleString('zh-CN', { hour12: false });
-      const binding = byId('report-binding'); if (binding) binding.textContent = m.reportHash ? 'SHA-256 ' + m.reportHash.slice(0, 12) : '本地离线报告';
+      const binding = byId('report-binding'); if (binding) binding.textContent = m.reportHash ? '校验码 ' + m.reportHash.slice(0, 12) : '本地离线报告';
 
       for (const lg of rootEl.querySelectorAll('.legend, .landscape-legend')) {
         lg.hidden = m.kind !== 'comparison';

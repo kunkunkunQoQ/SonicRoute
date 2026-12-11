@@ -147,7 +147,17 @@ public sealed class BenchmarkRunner
         ScenarioResult result;
         try
         {
-            result = await scenario.RunAsync(runContext).ConfigureAwait(false);
+            context.CancellationToken.ThrowIfCancellationRequested();
+            var check = context.Capabilities == null ? null
+                : CapabilityDetector.EvaluateScenario(scenario, context.Capabilities, context.AllowDesktopInteraction);
+            result = check is { Status: not "Supported" } ? new ScenarioResult
+            {
+                ScenarioId = scenario.Id, ScenarioName = scenario.Name, Methodology = scenario.Methodology,
+                ExecutionState = ScenarioExecutionState.Unsupported, TargetPath = context.TargetExecutable,
+                Profile = context.Profile, Tier = context.Tier, ErrorMessage = check.Reason,
+                MissingCapabilities = check.MissingCapabilities
+            } : await scenario.RunAsync(runContext).ConfigureAwait(false);
+            timeoutCts.Token.ThrowIfCancellationRequested();
         }
         catch (OperationCanceledException) when (context.CancellationToken.IsCancellationRequested)
         {
@@ -207,21 +217,54 @@ public sealed class BenchmarkRunner
             return result;
         }
 
-        if (!result.Metrics.MeasurementValid || result.Metrics.ProcessExitedDuringMeasurement || result.Metrics.SampleCount < 3 || result.Metrics.DurationSeconds < 0.5)
+        context.CancellationToken.ThrowIfCancellationRequested();
+        bool process = scenario.RequiresTargetExecutable || scenario.Id == "tool_self_overhead";
+        var measured = result.Metrics;
+        bool invalidWindow = process && (measured.SampleCount < 3 || measured.DurationSeconds < 0.5
+            || measured.SamplingQuality?.SuitableForComparison != true || !measured.HasProcessCounters);
+        if (measured.ProcessExitedDuringMeasurement || result.Stability?.CleanExitVerified == false)
         {
             result.Success = false;
-            if (result.ExecutionState == ScenarioExecutionState.Completed)
-                result.ExecutionState = ScenarioExecutionState.EvidenceInsufficient;
-            result.ErrorMessage ??= result.Metrics.MeasurementError ?? "Process exited or insufficient samples collected.";
+            result.ExecutionState = ScenarioExecutionState.Failed;
+            result.ErrorMessage ??= measured.ProcessExitedDuringMeasurement ? "Target exited during observation." : "Exit receipt reports leaked resources.";
+        }
+        if (result.Success && (!measured.MeasurementValid || invalidWindow || result.Stability is { CleanExitVerified: null }))
+        {
+            result.Success = false;
+            result.ExecutionState = ScenarioExecutionState.EvidenceInsufficient;
+            result.ErrorMessage ??= measured.MeasurementError ?? (result.Stability is { CleanExitVerified: null }
+                ? "Missing or incomplete exit receipt." : "Missing counters or unsuitable sampling window.");
         }
         if (!result.Success)
         {
-            result.Metrics.MeasurementValid = false;
-            result.Metrics.MeasurementError = result.ErrorMessage ?? "Scenario workload was not verified.";
+            measured.MeasurementValid = false;
+            measured.MeasurementError ??= result.ErrorMessage ?? "Scenario workload was not verified.";
             if (result.ExecutionState == ScenarioExecutionState.Completed)
                 result.ExecutionState = ScenarioExecutionState.Failed;
         }
         return result;
+    }
+
+    private static double? AllOrMissing(IEnumerable<double?> observations)
+    {
+        var data = observations.ToArray();
+        return data.All(v => v.HasValue) ? data.Average() : null;
+    }
+
+    private static MetricStatistics Combine(IEnumerable<MetricStatistics> source)
+    {
+        var a = source.ToArray();
+        if (a.Any(s => s.Count == 0)) return new();
+        return new MetricStatistics
+        {
+            Count = a.Sum(s => s.Count), Mean = a.Average(s => s.Mean), Median = a.Average(s => s.Median),
+            P90 = a.Average(s => s.P90), P95 = a.Average(s => s.P95), P99 = a.Average(s => s.P99),
+            Min = a.Min(s => s.Min), Max = a.Max(s => s.Max),
+            StartValue = a.Average(s => s.StartValue), EndValue = a.Average(s => s.EndValue),
+            Delta = a.Average(s => s.Delta), TrendDelta = a.Average(s => s.TrendDelta),
+            TrendPerSecond = a.Average(s => s.TrendPerSecond), LinearSlopePerSecond = a.Average(s => s.LinearSlopePerSecond),
+            LinearSlopeR2 = a.Average(s => s.LinearSlopeR2), StandardDeviation = a.Average(s => s.StandardDeviation)
+        };
     }
 
     public static ProcessMetricSummary AverageSummaries(IReadOnlyList<ProcessMetricSummary> summaries)
@@ -229,6 +272,8 @@ public sealed class BenchmarkRunner
         if (summaries == null || summaries.Count == 0)
             return new ProcessMetricSummary { MeasurementValid = false, MeasurementError = "No rounds." };
         if (summaries.Count == 1) return summaries[0];
+        bool completeCounters = summaries.All(s => s.HasProcessCounters);
+        var spread = completeCounters ? RoundDispersion.Describe(summaries) : null;
 
         var gcValid = summaries.Where(s => s.GcTelemetry?.Available == true).Select(s => s.GcTelemetry!).ToList();
         var privWsValid = summaries.Where(s => s.PrivateWorkingSetBytes != null).Select(s => s.PrivateWorkingSetBytes!).ToList();
@@ -244,178 +289,61 @@ public sealed class BenchmarkRunner
             .Distinct());
         string? normalizedError = string.IsNullOrWhiteSpace(joinedError) ? null : joinedError;
 
-        var aggregatedSq = new SamplingQuality
+        var aggregatedSq = sqValid.Count == summaries.Count ? new SamplingQuality
         {
-            RequestedIntervalMs = sqValid.FirstOrDefault()?.RequestedIntervalMs ?? 200,
-            IntervalsMs = sqValid.Count > 0 ? new MetricStatistics
-            {
-                Count = (int)Math.Round(sqValid.Average(q => q.IntervalsMs.Count)),
-                Mean = sqValid.Average(q => q.IntervalsMs.Mean),
-                Median = sqValid.Average(q => q.IntervalsMs.Median),
-                P90 = sqValid.Average(q => q.IntervalsMs.P90),
-                P95 = sqValid.Average(q => q.IntervalsMs.P95),
-                P99 = sqValid.Average(q => q.IntervalsMs.P99),
-                Min = sqValid.Min(q => q.IntervalsMs.Min),
-                Max = sqValid.Max(q => q.IntervalsMs.Max)
-            } : new MetricStatistics(),
+            RequestedIntervalMs = sqValid[0].RequestedIntervalMs,
+            IntervalsMs = Combine(sqValid.Select(q => q.IntervalsMs)),
+            MeanAbsoluteIntervalErrorMs = AllOrMissing(sqValid.Select(q => q.MeanAbsoluteIntervalErrorMs)),
+            CollectionSharePercent = AllOrMissing(sqValid.Select(q => q.CollectionSharePercent)),
             DelayedIntervalCount = sqValid.Sum(q => q.DelayedIntervalCount),
-            DelayedTimeFraction = sqValid.Count > 0 ? sqValid.Average(q => q.DelayedTimeFraction) : 0,
-            SuitableForComparison = summaries.All(s => s.SamplingQuality?.SuitableForComparison != false),
+            DelayedTimeFraction = sqValid.Max(q => q.DelayedTimeFraction),
+            SuitableForComparison = sqValid.All(q => q.SuitableForComparison),
             Warnings = sqValid.SelectMany(q => q.Warnings).Distinct().ToList()
-        };
+        } : null;
 
         var result = new ProcessMetricSummary
         {
             DurationSeconds = summaries.Average(s => s.DurationSeconds),
             SamplingQuality = aggregatedSq,
+            RoundDispersion = spread,
+            HostBusyPercent = AllOrMissing(summaries.Select(s => s.HostBusyPercent)),
+            ResourceMeanNotes = "Equal weight per round. Quantiles and SD are means of within-round statistics, extrema span all rounds. Counts are totals. See RoundDispersion for variation between rounds.",
             MeasurementValid = summaries.All(s => s.MeasurementValid && !s.ProcessExitedDuringMeasurement),
             MeasurementError = normalizedError,
             ProcessExitedDuringMeasurement = summaries.Any(s => s.ProcessExitedDuringMeasurement),
-            SampleCount = (int)Math.Round(summaries.Average(s => s.SampleCount)),
+            SampleCount = summaries.Sum(s => s.SampleCount),
             TotalCpuTimeMs = summaries.Average(s => s.TotalCpuTimeMs),
             UserCpuTimeMs = summaries.Average(s => s.UserCpuTimeMs),
             KernelCpuTimeMs = summaries.Average(s => s.KernelCpuTimeMs),
-            TotalCpuCycles = cpuCyclesValid.Count > 0 ? (ulong)Math.Round(cpuCyclesValid.Average(c => (double)c)) : null,
-            CpuPercentMachine = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.CpuPercentMachine.Count)),
-                Mean = summaries.Average(s => s.CpuPercentMachine.Mean),
-                Median = summaries.Average(s => s.CpuPercentMachine.Median),
-                P90 = summaries.Average(s => s.CpuPercentMachine.P90),
-                P95 = summaries.Average(s => s.CpuPercentMachine.P95),
-                P99 = summaries.Average(s => s.CpuPercentMachine.P99),
-                Min = summaries.Min(s => s.CpuPercentMachine.Min),
-                Max = summaries.Max(s => s.CpuPercentMachine.Max),
-                StandardDeviation = summaries.Average(s => s.CpuPercentMachine.StandardDeviation)
-            },
-            CpuPercentPerCore = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.CpuPercentPerCore.Count)),
-                Mean = summaries.Average(s => s.CpuPercentPerCore.Mean),
-                Median = summaries.Average(s => s.CpuPercentPerCore.Median),
-                P90 = summaries.Average(s => s.CpuPercentPerCore.P90),
-                P95 = summaries.Average(s => s.CpuPercentPerCore.P95),
-                P99 = summaries.Average(s => s.CpuPercentPerCore.P99),
-                Min = summaries.Min(s => s.CpuPercentPerCore.Min),
-                Max = summaries.Max(s => s.CpuPercentPerCore.Max),
-                StandardDeviation = summaries.Average(s => s.CpuPercentPerCore.StandardDeviation)
-            },
-            WorkingSetBytes = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.WorkingSetBytes.Count)),
-                Mean = summaries.Average(s => s.WorkingSetBytes.Mean),
-                Median = summaries.Average(s => s.WorkingSetBytes.Median),
-                P90 = summaries.Average(s => s.WorkingSetBytes.P90),
-                P95 = summaries.Average(s => s.WorkingSetBytes.P95),
-                P99 = summaries.Average(s => s.WorkingSetBytes.P99),
-                Min = summaries.Min(s => s.WorkingSetBytes.Min),
-                Max = summaries.Max(s => s.WorkingSetBytes.Max),
-                StandardDeviation = summaries.Average(s => s.WorkingSetBytes.StandardDeviation)
-            },
-            PeakWorkingSetBytes = summaries.Max(s => s.PeakWorkingSetBytes),
+            TotalCpuCycles = cpuCyclesValid.Count == summaries.Count ? (ulong)Math.Round(cpuCyclesValid.Average(c => (double)c)) : null,
+            CpuPercentMachine = Combine(summaries.Select(s => s.CpuPercentMachine)),
+            CpuPercentPerCore = Combine(summaries.Select(s => s.CpuPercentPerCore)),
+            WorkingSetBytes = Combine(summaries.Select(s => s.WorkingSetBytes)),
             WindowMaxWorkingSetBytes = summaries.Max(s => s.WindowMaxWorkingSetBytes),
-            PrivateBytes = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.PrivateBytes.Count)),
-                Mean = summaries.Average(s => s.PrivateBytes.Mean),
-                Median = summaries.Average(s => s.PrivateBytes.Median),
-                P90 = summaries.Average(s => s.PrivateBytes.P90),
-                P95 = summaries.Average(s => s.PrivateBytes.P95),
-                P99 = summaries.Average(s => s.PrivateBytes.P99),
-                Min = summaries.Min(s => s.PrivateBytes.Min),
-                Max = summaries.Max(s => s.PrivateBytes.Max),
-                Delta = summaries.Average(s => s.PrivateBytes.Delta),
-                TrendDelta = summaries.Average(s => s.PrivateBytes.TrendDelta),
-                TrendPerSecond = summaries.Average(s => s.PrivateBytes.TrendPerSecond),
-                LinearSlopePerSecond = summaries.Average(s => s.PrivateBytes.LinearSlopePerSecond),
-                LinearSlopeR2 = 0, // Do not average R^2 across independent rounds
-                StandardDeviation = summaries.Average(s => s.PrivateBytes.StandardDeviation)
-            },
-            PrivateWorkingSetBytes = privWsValid.Count > 0 ? new MetricStatistics
-            {
-                Count = (int)Math.Round(privWsValid.Average(m => m.Count)),
-                Mean = privWsValid.Average(m => m.Mean),
-                Median = privWsValid.Average(m => m.Median),
-                P90 = privWsValid.Average(m => m.P90),
-                P95 = privWsValid.Average(m => m.P95),
-                P99 = privWsValid.Average(m => m.P99),
-                Min = privWsValid.Min(m => m.Min),
-                Max = privWsValid.Max(m => m.Max),
-                Delta = privWsValid.Average(m => m.Delta),
-                TrendDelta = privWsValid.Average(m => m.TrendDelta),
-                TrendPerSecond = privWsValid.Average(m => m.TrendPerSecond),
-                LinearSlopePerSecond = privWsValid.Average(m => m.LinearSlopePerSecond),
-                StandardDeviation = privWsValid.Average(m => m.StandardDeviation)
-            } : null,
+            PeakWorkingSetBytes = summaries.Max(s => s.PeakWorkingSetBytes),
+            PrivateBytes = Combine(summaries.Select(s => s.PrivateBytes)),
+            PrivateWorkingSetBytes = privWsValid.Count == summaries.Count ? Combine(privWsValid) : null,
             PageFaultDelta = (uint)Math.Round(summaries.Average(s => (double)s.PageFaultDelta)),
-            ThreadCount = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.ThreadCount.Count)),
-                Mean = summaries.Average(s => s.ThreadCount.Mean),
-                Median = summaries.Average(s => s.ThreadCount.Median),
-                P90 = summaries.Average(s => s.ThreadCount.P90),
-                P95 = summaries.Average(s => s.ThreadCount.P95),
-                P99 = summaries.Average(s => s.ThreadCount.P99),
-                Min = summaries.Min(s => s.ThreadCount.Min),
-                Max = summaries.Max(s => s.ThreadCount.Max),
-                TrendPerSecond = summaries.Average(s => s.ThreadCount.TrendPerSecond),
-                LinearSlopePerSecond = summaries.Average(s => s.ThreadCount.LinearSlopePerSecond),
-                StandardDeviation = summaries.Average(s => s.ThreadCount.StandardDeviation)
-            },
-            HandleCount = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.HandleCount.Count)),
-                Mean = summaries.Average(s => s.HandleCount.Mean),
-                Median = summaries.Average(s => s.HandleCount.Median),
-                P90 = summaries.Average(s => s.HandleCount.P90),
-                P95 = summaries.Average(s => s.HandleCount.P95),
-                P99 = summaries.Average(s => s.HandleCount.P99),
-                Min = summaries.Min(s => s.HandleCount.Min),
-                Max = summaries.Max(s => s.HandleCount.Max),
-                TrendPerSecond = summaries.Average(s => s.HandleCount.TrendPerSecond),
-                LinearSlopePerSecond = summaries.Average(s => s.HandleCount.LinearSlopePerSecond),
-                StandardDeviation = summaries.Average(s => s.HandleCount.StandardDeviation)
-            },
-            GdiObjectCount = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.GdiObjectCount.Count)),
-                Mean = summaries.Average(s => s.GdiObjectCount.Mean),
-                Median = summaries.Average(s => s.GdiObjectCount.Median),
-                P90 = summaries.Average(s => s.GdiObjectCount.P90),
-                P95 = summaries.Average(s => s.GdiObjectCount.P95),
-                P99 = summaries.Average(s => s.GdiObjectCount.P99),
-                Min = summaries.Min(s => s.GdiObjectCount.Min),
-                Max = summaries.Max(s => s.GdiObjectCount.Max),
-                LinearSlopePerSecond = summaries.Average(s => s.GdiObjectCount.LinearSlopePerSecond),
-                StandardDeviation = summaries.Average(s => s.GdiObjectCount.StandardDeviation)
-            },
-            UserObjectCount = new MetricStatistics
-            {
-                Count = (int)Math.Round(summaries.Average(s => s.UserObjectCount.Count)),
-                Mean = summaries.Average(s => s.UserObjectCount.Mean),
-                Median = summaries.Average(s => s.UserObjectCount.Median),
-                P90 = summaries.Average(s => s.UserObjectCount.P90),
-                P95 = summaries.Average(s => s.UserObjectCount.P95),
-                P99 = summaries.Average(s => s.UserObjectCount.P99),
-                Min = summaries.Min(s => s.UserObjectCount.Min),
-                Max = summaries.Max(s => s.UserObjectCount.Max),
-                LinearSlopePerSecond = summaries.Average(s => s.UserObjectCount.LinearSlopePerSecond),
-                StandardDeviation = summaries.Average(s => s.UserObjectCount.StandardDeviation)
-            },
+            ThreadCount = Combine(summaries.Select(s => s.ThreadCount)),
+            HandleCount = Combine(summaries.Select(s => s.HandleCount)),
+            GdiObjectCount = Combine(summaries.Select(s => s.GdiObjectCount)),
+            UserObjectCount = Combine(summaries.Select(s => s.UserObjectCount)),
             IoReadBytesTotal = (ulong)Math.Round(summaries.Average(s => (double)s.IoReadBytesTotal)),
             IoWriteBytesTotal = (ulong)Math.Round(summaries.Average(s => (double)s.IoWriteBytesTotal)),
             IoReadOpsTotal = (ulong)Math.Round(summaries.Average(s => (double)s.IoReadOpsTotal)),
             IoWriteOpsTotal = (ulong)Math.Round(summaries.Average(s => (double)s.IoWriteOpsTotal)),
-            MaxTcpSockets = tcpValid.Count > 0 ? tcpValid.Max() : null,
-            MaxUdpSockets = udpValid.Count > 0 ? udpValid.Max() : null,
-            StartupLatencyMs = summaries.Any(s => s.StartupLatencyMs.HasValue) ? summaries.Where(s => s.StartupLatencyMs.HasValue).Average(s => s.StartupLatencyMs!.Value) : null,
-            ResponseLatencyMs = respValid.Count > 0 ? respValid.Average() : null,
-            MonitorSelfCpuTimeMs = summaries.Average(s => s.MonitorSelfCpuTimeMs),
+            MaxTcpSockets = tcpValid.Count == summaries.Count ? tcpValid.Max() : null,
+            MaxUdpSockets = udpValid.Count == summaries.Count ? udpValid.Max() : null,
+            StartupLatencyMs = AllOrMissing(summaries.Select(s => s.StartupLatencyMs)),
+            ResponseLatencyMs = respValid.Count == summaries.Count ? respValid.Average() : null,
+            MonitorSelfCpuTimeMs = AllOrMissing(summaries.Select(s => s.MonitorSelfCpuTimeMs)),
             SamplerReadOverheadMeanMs = summaries.Average(s => s.SamplerReadOverheadMeanMs),
-            GcTelemetry = gcValid.Count > 0 ? new GcTelemetrySummary
+            GcTelemetry = gcValid.Count == summaries.Count ? new GcTelemetrySummary
             {
                 Available = true,
                 Source = gcValid[0].Source,
+                WindowSeconds = AllOrMissing(gcValid.Select(g => g.WindowSeconds)),
+                BoundaryUncertaintyMs = gcValid.Max(g => g.BoundaryUncertaintyMs),
                 StartAllocatedBytes = (long)Math.Round(gcValid.Average(g => (double)g.StartAllocatedBytes)),
                 EndAllocatedBytes = (long)Math.Round(gcValid.Average(g => (double)g.EndAllocatedBytes)),
                 AllocatedBytesPerSecond = gcValid.Average(g => g.AllocatedBytesPerSecond),
@@ -431,7 +359,7 @@ public sealed class BenchmarkRunner
                 SystemEventsDelta = (long)Math.Round(gcValid.Average(g => (double)g.SystemEventsDelta))
             } : null
         };
-        if (gcValid.Count > 0)
+        if (gcValid.Count == summaries.Count)
             result.ManagedMemoryNotes = $"Averaged across {gcValid.Count} round(s) via {gcValid[0].Source}: Allocated/s={result.GcTelemetry!.AllocatedBytesPerSecond / 1024.0:F1} KB/s, EndManagedHeap={result.GcTelemetry.EndManagedHeapBytes / 1048576.0:F2} MB.";
         return result;
     }
@@ -494,8 +422,9 @@ public sealed class ComparisonRunner
             Profile = options.Profile.ToString(),
             Categories = scenarios.Select(s => s.Category.ToString()).Distinct().ToList(),
             Protocol = protocol,
-            Environment = SystemEnvironmentInfo.CaptureCurrent()
+            Environment = await SystemEnvironmentInfo.CapturePreflightAsync(token).ConfigureAwait(false)
         };
+        suiteResult.Environment.BindDevices(options.Capabilities, protocol);
         if (options.Rounds < 1 || scenarios.Count == 0)
             throw new ArgumentException("At least one round and one scenario are required.");
 
@@ -510,6 +439,8 @@ public sealed class ComparisonRunner
             suiteResult.BaselineMaxAgeDays = options.BaselineMaxAgeDays;
             suiteResult.BaselineSha256 = storedBaseline.ExeSha256;
             suiteResult.BaselineFiles = storedBaseline.TargetFiles;
+            suiteResult.IsAaControl = SameFiles(suiteResult.BaselineFiles, suiteResult.CandidateFiles);
+            var measuredUtc = storedBaseline.Environment?.CapturedUtc ?? default;
             options.Logger?.Invoke($"Loaded stored baseline '{baselineTarget}' (Saved on {storedBaseline.SavedUtc:yyyy-MM-dd HH:mm:ss} UTC).");
             suiteResult.BaselineVersion = storedBaseline.Version;
             suiteResult.CandidateVersion = GetFileVersion(candidateTarget);
@@ -545,28 +476,25 @@ public sealed class ComparisonRunner
             }).ToList();
 
             EvaluateComparison(
-                suiteResult, scenarios, storedBaseline.Scenarios, candidateSummaries, options,
+                suiteResult, scenarios, storedBaseline.Rounds.ToDictionary(p => p.Key, p => BenchmarkRunner.AverageSummaries(p.Value)), candidateSummaries, options,
                 storedBaseline.LatencyReports, storedBaseline.StabilityReports,
                 storedBaseline.LatencyRounds, storedBaseline.StabilityRounds);
 
-            bool schemaOk = storedBaseline.SchemaVersion is 3 or 4 or 5;
+            bool schemaOk = storedBaseline.TargetFiles.TryGetValue("executable", out var hash)
+                && hash.Length == 64 && hash.Equals(storedBaseline.ExeSha256, StringComparison.OrdinalIgnoreCase)
+                && storedBaseline.SchemaVersion == 5 && storedBaseline.Environment?.Calibration?.Consistent == true
+                && scenarios.All(s => storedBaseline.Rounds.TryGetValue(s.Id, out var rounds) && rounds.Count >= 3
+                    && rounds.All(m => m.MeasurementValid && (RegressionEvaluator.IsEnvironmentProbeScenario(s.Id)
+                        || (m.HasProcessCounters && m.SamplingQuality?.SuitableForComparison == true))));
             if (!suiteResult.Environment.IsCompatibleWith(storedBaseline.Environment, out _) || !schemaOk
                 || !suiteResult.Protocol.IsCompatibleWith(storedBaseline.Protocol)
-                || !BaselinePolicy.IsFresh(storedBaseline.SavedUtc, DateTime.UtcNow, options.BaselineMaxAgeDays))
+                || !BaselinePolicy.IsFresh(measuredUtc, DateTime.UtcNow, options.BaselineMaxAgeDays))
             {
-                if (!BaselinePolicy.IsFresh(storedBaseline.SavedUtc, DateTime.UtcNow, options.BaselineMaxAgeDays))
-                    suiteResult.Limitations.Add($"Historical baseline timestamp {storedBaseline.SavedUtc:O} exceeds the {options.BaselineMaxAgeDays} day freshness policy or is invalid/future-dated.");
+                if (!BaselinePolicy.IsFresh(measuredUtc, DateTime.UtcNow, options.BaselineMaxAgeDays))
+                    suiteResult.Limitations.Add($"Historical baseline timestamp {measuredUtc:O} exceeds the {options.BaselineMaxAgeDays} day freshness policy or is invalid/future-dated.");
                 suiteResult.Limitations.Add("Historical baseline environment/protocol/tier/duration is incompatible or lacks complete round evidence; it is readable but not a valid regression gate.");
-                suiteResult.OverallVerdict = OverallVerdict.Inconclusive;
-                foreach (var result in suiteResult.Scenarios)
-                {
-                    result.Verdict = OverallVerdict.Inconclusive;
-                    foreach (var metric in result.MetricComparisons) metric.Verdict = MetricVerdict.Inconclusive;
-                }
-                suiteResult.RegressionsSummary.Clear();
-                suiteResult.ImprovementsSummary.Clear();
+                Invalidate(suiteResult);
             }
-            if (suiteResult.PartialResult) suiteResult.OverallVerdict = OverallVerdict.Inconclusive;
             FinalizeSourceIdentity(suiteResult, candidateTarget, suiteResult.CandidateFiles);
             suiteResult.DecisionReadiness = DecisionReadiness.Assess(suiteResult);
             return suiteResult;
@@ -654,7 +582,6 @@ public sealed class ComparisonRunner
         var avgCandidate = candidateRounds.ToDictionary(k => k.Key, v => BenchmarkRunner.AverageSummaries(v.Value));
 
         EvaluateComparison(suiteResult, scenarios, avgBaseline, avgCandidate, options);
-        if (suiteResult.PartialResult) suiteResult.OverallVerdict = OverallVerdict.Inconclusive;
         FinalizeSourceIdentity(suiteResult, baselineTarget, suiteResult.BaselineFiles);
         FinalizeSourceIdentity(suiteResult, candidateTarget, suiteResult.CandidateFiles);
         suiteResult.DecisionReadiness = DecisionReadiness.Assess(suiteResult);
@@ -685,7 +612,11 @@ public sealed class ComparisonRunner
         if (reports == null || reports.Count == 0) return null;
         if (reports.Count == 1) return reports[0];
 
-        string primaryName = reports[0].PrimaryMetricName;
+        string primaryName = reports.All(r => string.Equals(r.PrimaryMetricName, reports[0].PrimaryMetricName, StringComparison.OrdinalIgnoreCase))
+            ? reports[0].PrimaryMetricName : "";
+        var poolingLimits = new List<string>();
+        if (string.IsNullOrWhiteSpace(primaryName))
+            poolingLimits.Add("Rounds do not agree on a primary metric. No substitute primary was selected.");
         var orderedNames = reports.SelectMany(r => r.Series.Select(s => s.Name)).Distinct().ToList();
         var aggregatedSeries = new List<LatencySeries>();
 
@@ -694,6 +625,13 @@ public sealed class ComparisonRunner
             var matching = reports.SelectMany(r => r.Series).Where(s => s.Name == seriesName).ToList();
             if (matching.Count == 0) continue;
             var first = matching[0];
+            if (matching.Count != reports.Count || matching.Any(s => !RegressionEvaluator.SameLatencyIdentity(first, s))
+                || reports.Any(r => r.Series.Count(s => s.Name == seriesName) > 1)
+                || matching.Any(s => s.SamplesMs.Count != s.ValidSampleCount))
+            {
+                poolingLimits.Add($"{seriesName}: rounds use different evidence or lack original samples. See individual rounds.");
+                continue;
+            }
             var allSamples = matching.SelectMany(s => s.SamplesMs).ToList();
             int totalDropped = matching.Sum(s => s.DroppedSampleCount);
             var validOffsets = matching.Where(s => s.ClockOffsetMs.HasValue).Select(s => s.ClockOffsetMs!.Value).ToList();
@@ -707,8 +645,16 @@ public sealed class ComparisonRunner
                 totalDropped,
                 first.ClockDomain,
                 validOffsets.Count > 0 ? validOffsets.Average() : null,
-                validUnc.Count > 0 ? validUnc.Average() : null,
+                validUnc.Count == matching.Count ? validUnc.Max() : null,
                 first.Notes);
+            // Consecutive observations do not span a process restart or a different round.
+            long adjacencyCount = matching.Sum(s => (long)Math.Max(0, s.SamplesMs.Count - 1));
+            agg.CaptureFormat = first.CaptureFormat;
+            agg.HasAdjacentSamples = adjacencyCount > 0;
+            if (adjacencyCount > 0)
+                agg.JitterMs = matching.Sum(s => s.JitterMs * Math.Max(0, s.SamplesMs.Count - 1)) / adjacencyCount;
+            agg.Notes = string.IsNullOrWhiteSpace(agg.Notes) ? "Jitter uses only within-round adjacent samples."
+                : agg.Notes + " Jitter uses only within-round adjacent samples.";
             aggregatedSeries.Add(agg);
         }
 
@@ -733,6 +679,11 @@ public sealed class ComparisonRunner
             }
             var matchingStages = reports.SelectMany(r => r.Stages).Where(s => s.StageName == stageName).ToList();
             if (matchingStages.Count == 0) continue;
+            if (matchingStages.Any(s => s.Method != matchingStages[0].Method))
+            {
+                poolingLimits.Add($"{stageName}: stage methods differ across rounds.");
+                continue;
+            }
             var firstStage = matchingStages[0];
             stages.Add(new LatencyStageBreakdown
             {
@@ -747,7 +698,7 @@ public sealed class ComparisonRunner
         }
 
         var skews = reports.Where(r => r.MultiOutputSyncSkewMs.HasValue).Select(r => r.MultiOutputSyncSkewMs!.Value).ToList();
-        var primary = aggregatedSeries.FirstOrDefault(s => s.Name == primaryName) ?? aggregatedSeries.FirstOrDefault();
+        var primary = aggregatedSeries.FirstOrDefault(s => s.Name == primaryName);
 
         return new LatencyReport
         {
@@ -757,9 +708,9 @@ public sealed class ComparisonRunner
             MultiOutputSyncSkewMs = skews.Count > 0 ? skews.Average() : null,
             BottleneckSummary = primary is { ValidSampleCount: > 0 }
                 ? $"{primary.Name} (pooled {reports.Count} rounds, n={primary.ValidSampleCount}): P50={primary.P50:F2}ms, P95={primary.P95:F2}ms, P99={primary.P99:F2}ms, Jitter={primary.JitterMs:F2}ms."
-                : reports[^1].BottleneckSummary,
+                : "No consistent primary latency series was available to pool. See individual rounds.",
             UnmeasuredSegments = reports.SelectMany(r => r.UnmeasuredSegments).Distinct().ToList(),
-            Caveats = reports.SelectMany(r => r.Caveats).Distinct().ToList()
+            Caveats = reports.SelectMany(r => r.Caveats).Concat(poolingLimits).Distinct().ToList()
         };
     }
 
@@ -787,16 +738,17 @@ public sealed class ComparisonRunner
             RecoverySuccesses = reports.Sum(r => r.RecoverySuccesses),
             ShortWindowUnreliable = shortWindow,
             PrivateBytesSlopeMbPerMin = shortWindow ? 0 : Math.Round(reports.Average(r => r.PrivateBytesSlopeMbPerMin), 4),
-            PrivateBytesSlopeR2 = 0, // Do not average R^2 across independent rounds
+            PrivateBytesSlopeR2 = null, // No joint OLS fit across independent rounds
             HandleSlopePerMin = shortWindow ? 0 : Math.Round(reports.Average(r => r.HandleSlopePerMin), 2),
             ThreadSlopePerMin = shortWindow ? 0 : Math.Round(reports.Average(r => r.ThreadSlopePerMin), 2),
-            GdiSlopePerMin = shortWindow ? 0 : Math.Round(reports.Average(r => r.GdiSlopePerMin), 2),
-            UserObjectSlopePerMin = shortWindow ? 0 : Math.Round(reports.Average(r => r.UserObjectSlopePerMin), 2),
-            ManagedHeapSlopeMbPerMin = (!shortWindow && heapSlopes.Count > 0) ? Math.Round(heapSlopes.Average(), 4) : null,
-            CleanExitVerified = cleanExits.Count > 0 ? cleanExits.All(v => v) : null,
-            LeakedComOwnersAtExit = comLeaks.Count > 0 ? comLeaks.Sum() : null,
-            LeakedSubscriptionsAtExit = subLeaks.Count > 0 ? subLeaks.Sum() : null,
-            LeakedMtaCookiesAtExit = mtaLeaks.Count > 0 ? mtaLeaks.Sum() : null,
+            GdiSlopePerMin = shortWindow || reports.Any(r => r.GdiSlopePerMin == null) ? null : reports.Average(r => r.GdiSlopePerMin),
+            UserObjectSlopePerMin = shortWindow || reports.Any(r => r.UserObjectSlopePerMin == null) ? null : reports.Average(r => r.UserObjectSlopePerMin),
+            ManagedHeapSlopeMbPerMin = (!shortWindow && heapSlopes.Count == reports.Count) ? Math.Round(heapSlopes.Average(), 4) : null,
+            CleanExitVerified = cleanExits.Contains(false) ? false : cleanExits.Count == reports.Count ? true : null,
+            LeakedComOwnersAtExit = comLeaks.Count == reports.Count ? comLeaks.Sum() : null,
+            LeakedSubscriptionsAtExit = subLeaks.Count == reports.Count ? subLeaks.Sum() : null,
+            LeakedMtaCookiesAtExit = mtaLeaks.Count == reports.Count ? mtaLeaks.Sum() : null,
+            AudioCountersObserved = reports.All(r => r.AudioCountersObserved),
             AudioDiscontinuities = reports.Sum(r => r.AudioDiscontinuities),
             AudioOverflowFrames = reports.Sum(r => r.AudioOverflowFrames),
             AudioUnderrunCount = reports.Sum(r => r.AudioUnderrunCount),
@@ -919,22 +871,37 @@ public sealed class ComparisonRunner
                 suite.ImprovementsSummary.Add($"[{scenario.Name}] {m.MetricName} {m.Details}");
         }
 
-        suite.OverallVerdict = suite.Scenarios.Count == 0 ? OverallVerdict.Inconclusive
+        var product = suite.Scenarios.Where(s => !RegressionEvaluator.IsEnvironmentProbeScenario(s.ScenarioId)).ToArray();
+        suite.OverallVerdict = product.Length == 0 ? OverallVerdict.Inconclusive
             : anyRegression ? OverallVerdict.RegressionDetected
-            : suite.Scenarios.Any(s => s.Verdict == OverallVerdict.Inconclusive || s.Unsupported) ? OverallVerdict.Inconclusive
+            : product.Any(s => s.Verdict == OverallVerdict.Inconclusive || s.Unsupported) ? OverallVerdict.Inconclusive
             : OverallVerdict.Pass;
 
         if (options.Rounds < 3)
             suite.Limitations.Add($"Executed {options.Rounds} round(s); 3+ rounds recommended for production regression gating to minimize background OS noise.");
         if (suite.UsesStoredBaseline)
             suite.Limitations.Add("Historical rounds are independent, not paired alternating measurements; host conditions may have changed since capture.");
-        if (suite.IsAaControl)
+        suite.Environment.VerifyDevices();
+        bool unreliable = suite.Environment.Calibration?.Consistent != true || suite.Environment.AudioDevicesUnchanged == false;
+        if (suite.Protocol == null || suite.Protocol.Scenarios.Keys.Any(SystemEnvironmentInfo.IsAudioScenario) && suite.Environment.AudioDeviceSha256 == null)
+            unreliable = true;
+        if (unreliable) suite.Limitations.Add("Clock calibration or endpoint continuity check failed.");
+        if (suite.IsAaControl) suite.Limitations.Add("Identical payloads. A/A measures repeatability only.");
+        if (unreliable || suite.IsAaControl || suite.PartialResult || options.Rounds < 3) Invalidate(suite);
+    }
+
+    internal static void Invalidate(SuiteComparisonResult suite)
+    {
+        suite.OverallVerdict = OverallVerdict.Inconclusive;
+        suite.ImprovementsSummary.Clear();
+        suite.RegressionsSummary.Clear();
+        foreach (var scenario in suite.Scenarios)
         {
-            suite.ImprovementsSummary.Clear();
-            if (suite.OverallVerdict == OverallVerdict.RegressionDetected)
+            scenario.Verdict = OverallVerdict.Inconclusive;
+            foreach (var metric in scenario.MetricComparisons)
             {
-                suite.OverallVerdict = OverallVerdict.Inconclusive;
-                suite.Limitations.Add("A/A showed a directional measurement difference. Investigate order/environment effects; identical bytes do not establish a product-version regression.");
+                metric.Verdict = MetricVerdict.Inconclusive;
+                metric.Details = "Descriptive difference only. See comparison limitations and round intervals.";
             }
         }
     }
@@ -990,15 +957,8 @@ public sealed class ComparisonRunner
         catch (Exception error) when (error is IOException or InvalidDataException)
         {
             result.SourceFilesUnchanged = false;
-            result.OverallVerdict = OverallVerdict.Inconclusive;
             result.Limitations.Add(error.Message);
-            foreach (var scenario in result.Scenarios)
-            {
-                scenario.Verdict = OverallVerdict.Inconclusive;
-                foreach (var metric in scenario.MetricComparisons) metric.Verdict = MetricVerdict.Inconclusive;
-            }
-            result.ImprovementsSummary.Clear();
-            result.RegressionsSummary.Clear();
+            Invalidate(result);
         }
     }
 }

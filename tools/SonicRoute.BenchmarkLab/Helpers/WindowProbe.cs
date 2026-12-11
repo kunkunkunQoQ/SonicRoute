@@ -33,7 +33,20 @@ internal static class WindowProbe
         return found;
     }
 
-    public static bool TryCloseWindow(IntPtr hwnd) => hwnd != IntPtr.Zero && PostMessageW(hwnd, WM_CLOSE, UIntPtr.Zero, IntPtr.Zero);
+    private static bool IsOwned(IntPtr hwnd, int pid) => hwnd != IntPtr.Zero && pid > 0 &&
+        GetWindowThreadProcessId(hwnd, out uint owner) != 0 && owner == pid;
+
+    public static bool TryCloseWindow(IntPtr hwnd, int pid) => IsOwned(hwnd, pid) && PostMessageW(hwnd, WM_CLOSE, UIntPtr.Zero, IntPtr.Zero);
+
+    public static double? MeasureDispatch(long window, int pid)
+    {
+        IntPtr hwnd = (IntPtr)window;
+        if (!IsOwned(hwnd, pid)) return null;
+        long start = Stopwatch.GetTimestamp();
+        bool ok = IsWindowResponsive(hwnd, 500);
+        double elapsed = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+        return ok && IsOwned(hwnd, pid) ? elapsed : null;
+    }
 
     public static bool IsWindowResponsive(IntPtr hwnd, uint timeoutMs = 1500)
     {
@@ -60,7 +73,7 @@ internal static class WindowProbe
         while (watch.ElapsedMilliseconds < timeoutMs)
         {
             token.ThrowIfCancellationRequested();
-            if (process.HasExited) return true;
+            if (process.HasExited) return false;
             if (FindMainWindow(process.Id) == IntPtr.Zero) return true;
             await Task.Delay(10, token).ConfigureAwait(false);
         }

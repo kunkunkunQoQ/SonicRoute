@@ -45,6 +45,7 @@ public sealed class StudioServer : IDisposable
     private readonly string _eventListenerId;
     private string? _activeJobId;
     private Task? _activeJobTask;
+    private CancellationTokenSource? _activeCancellation;
 
     public int Port { get; }
     public string BaseUrl => $"http://127.0.0.1:{Port}/";
@@ -110,6 +111,7 @@ public sealed class StudioServer : IDisposable
         {
             runningTask = _activeJobTask;
             runningId = _activeJobId;
+            _activeCancellation?.Cancel();
         }
 
         if (!string.IsNullOrEmpty(runningId))
@@ -119,7 +121,7 @@ public sealed class StudioServer : IDisposable
 
         if (runningTask != null && !runningTask.IsCompleted)
         {
-            try { await Task.WhenAny(runningTask, Task.Delay(5000)).ConfigureAwait(false); } catch { }
+            try { await runningTask.ConfigureAwait(false); } catch { }
         }
     }
 
@@ -480,7 +482,31 @@ public sealed class StudioServer : IDisposable
                     throw new ArgumentException("Invalid baseline path or name: UNC, device, or unsafe paths are rejected.");
 
                 var plan = await BenchmarkExecutionService.BuildPlanAsync(cfg, true, token, _workspaceRoot).ConfigureAwait(false);
-                await WriteJsonSafeAsync(res, 200, new { plan, cliCommand = cfg.BuildCliCommand() }, token).ConfigureAwait(false);
+                BaselineRecommendation? baselineRecommendation = null;
+                string? baselineMessage = null;
+                if (string.Equals(plan.Mode, "run", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (plan.Rounds >= 5
+                        && !string.IsNullOrWhiteSpace(cfg.Target)
+                        && string.IsNullOrWhiteSpace(cfg.GenericArgs)
+                        && string.IsNullOrWhiteSpace(cfg.SaveBaseline)
+                        && plan.Preconditions.Count > 0
+                        && plan.Preconditions.All(p => p.Status == "Supported"))
+                        baselineRecommendation = BaselineStore.FindCompatible(
+                            cfg.Target, plan.Protocol, SystemEnvironmentInfo.CaptureCurrent(),
+                            plan.Rounds, cfg.BaselineMaxAgeDays);
+
+                    baselineMessage = baselineRecommendation is null
+                        ? "暂无可直接对比的历史基线（需要同电脑、同配置且测满 5 轮以上的记录），本次将生成单版本报告。"
+                        : $"找到可对比的历史基线：{baselineRecommendation.Version}（{baselineRecommendation.Name}）。使用它对比时只需运行当前版本，无需重跑旧版。";
+                }
+                await WriteJsonSafeAsync(res, 200, new
+                {
+                    plan,
+                    cliCommand = cfg.BuildCliCommand(),
+                    baselineRecommendation,
+                    baselineMessage
+                }, token).ConfigureAwait(false);
                 return;
             }
 
@@ -528,7 +554,9 @@ public sealed class StudioServer : IDisposable
                         };
                         JobManager.SaveJob(pendingRecord);
 
-                        _activeJobTask = Task.Run(() => ExecuteJobBackgroundAsync(cfg, isCompare, jobId));
+                        var cancellation = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+                        _activeCancellation = cancellation;
+                        _activeJobTask = Task.Run(() => ExecuteJobBackgroundAsync(cfg, isCompare, jobId, cancellation.Token));
                     }
                 }
 
@@ -569,7 +597,16 @@ public sealed class StudioServer : IDisposable
                     await WriteJsonSafeAsync(res, 400, new { error = "Invalid job ID." }, token).ConfigureAwait(false);
                     return;
                 }
-                var (signaled, message) = JobManager.RequestCancel(id);
+                bool local = false;
+                lock (_activeJobLock)
+                {
+                    if (_activeJobId == id && _activeCancellation != null)
+                    {
+                        _activeCancellation.Cancel();
+                        local = true;
+                    }
+                }
+                var (signaled, message) = local ? (true, "Cancellation requested.") : JobManager.RequestCancel(id);
                 await WriteJsonSafeAsync(res, signaled ? 200 : 404, new { signaled, message }, token).ConfigureAwait(false);
                 return;
             }
@@ -784,14 +821,14 @@ public sealed class StudioServer : IDisposable
         return false;
     }
 
-    private async Task ExecuteJobBackgroundAsync(BenchmarkRunConfig cfg, bool isCompare, string jobId)
+    private async Task ExecuteJobBackgroundAsync(BenchmarkRunConfig cfg, bool isCompare, string jobId, CancellationToken token)
     {
         try
         {
             if (isCompare)
-                await BenchmarkExecutionService.ExecuteCompareAsync(cfg, null, false, _shutdownCts.Token, jobId, _workspaceRoot).ConfigureAwait(false);
+                await BenchmarkExecutionService.ExecuteCompareAsync(cfg, null, false, token, jobId, _workspaceRoot).ConfigureAwait(false);
             else
-                await BenchmarkExecutionService.ExecuteRunAsync(cfg, null, false, _shutdownCts.Token, jobId, _workspaceRoot).ConfigureAwait(false);
+                await BenchmarkExecutionService.ExecuteRunAsync(cfg, null, false, token, jobId, _workspaceRoot).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -835,7 +872,11 @@ public sealed class StudioServer : IDisposable
             lock (_activeJobLock)
             {
                 if (string.Equals(_activeJobId, jobId, StringComparison.OrdinalIgnoreCase))
+                {
                     _activeJobId = null;
+                    _activeCancellation?.Dispose();
+                    _activeCancellation = null;
+                }
             }
         }
     }

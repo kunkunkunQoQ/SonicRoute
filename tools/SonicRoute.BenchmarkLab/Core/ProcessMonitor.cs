@@ -37,7 +37,30 @@ public sealed class ProcessMonitor : IDisposable
     private int _disposed;
     private string? _measurementError;
     private bool _exitedDuringMeasurement;
-    private int _sampleIndex;
+    private double _nextSocketMs;
+    private readonly object _lifecycle = new();
+    private HostTimes? _hostStart;
+    private double? _hostBusy;
+    private long _createdFileTime;
+    private CounterCheck? _crossCheck;
+    private long _launchQpc;
+    private long _launchFileTime;
+    public double LaunchElapsedMs => Stopwatch.GetElapsedTime(_launchQpc).TotalMilliseconds;
+
+    public object LaunchReference(long now, long utc, out double elapsedMs)
+    {
+        elapsedMs = Stopwatch.GetElapsedTime(_launchQpc, now).TotalMilliseconds;
+        bool valid = NativeMethods.GetProcessTimes(_processHandle, out long created, out _, out _, out _)
+            && created > 0 && created <= utc;
+        return new
+        {
+            QpcLaunchToReplyMs = elapsedMs,
+            OsCreationToReplyMs = valid ? (utc - created) / 10000d : (double?)null,
+            StartCallToOsCreationMs = valid ? (created - _launchFileTime) / 10000d : (double?)null,
+            WallLaunchToReplyMs = (utc - _launchFileTime) / 10000d,
+            Scope = "Independent Windows creation FILETIME to observed reply. Process.Start also includes parent-side creation time. UTC can step."
+        };
+    }
     private long _startupInputIdleBits = BitConverter.DoubleToInt64Bits(double.NaN);
 
     public int ProcessId => _processId;
@@ -55,10 +78,19 @@ public sealed class ProcessMonitor : IDisposable
 
     public double? StartupLatencyMs => StartupInputIdleMs;
     public double? ResponseLatencyMs { get; set; }
+    [ThreadStatic] private static ProcessMonitor? _delivering;
+    private void RejectCallbackReentry()
+    {
+        if (ReferenceEquals(_delivering, this))
+            throw new InvalidOperationException("Schedule lifecycle changes after the sample callback returns.");
+    }
+
     public Action<ProcessSample>? OnSample { get; set; }
 
-    private double _selfCpuStartMs;
-    private double _selfCpuEndMs;
+    private double? _selfCpuStartMs;
+    private double? _selfCpuEndMs;
+    private long _sampleOriginTicks;
+    private long _stopRequestedTicks;
 
     private ProcessMonitor(Process process, bool ownsProcess, ProcessJobObject? jobObject, int sampleIntervalMs = 200, bool sampleSockets = false)
     {
@@ -122,11 +154,13 @@ public sealed class ProcessMonitor : IDisposable
         }
 
         var jobObject = new ProcessJobObject();
-        var sw = Stopwatch.StartNew();
+        long launch, wall;
         var process = new Process { StartInfo = startInfo };
 
         try
         {
+            wall = ClockCheck.FileTimeNow();
+            launch = Stopwatch.GetTimestamp();
             if (!process.Start()) throw new InvalidOperationException($"Failed to launch process: {executablePath}");
             if (!jobObject.AssignProcess(process))
                 throw new InvalidOperationException("Target could not be assigned to the cleanup Job Object (or exited immediately).");
@@ -139,7 +173,7 @@ public sealed class ProcessMonitor : IDisposable
             throw;
         }
 
-        var monitor = new ProcessMonitor(process, ownsProcess: true, jobObject, sampleIntervalMs, sampleSockets);
+        var monitor = new ProcessMonitor(process, ownsProcess: true, jobObject, sampleIntervalMs, sampleSockets) { _launchQpc = launch, _launchFileTime = wall };
 
         if (measureStartupLatency)
         {
@@ -159,7 +193,7 @@ public sealed class ProcessMonitor : IDisposable
                             try
                             {
                                 if (NativeMethods.WaitForInputIdle(rawHandle, 5000) == 0)
-                                    monitor.SetStartupInputIdleMs(sw.Elapsed.TotalMilliseconds);
+                                    monitor.SetStartupInputIdleMs(monitor.LaunchElapsedMs);
                             }
                             catch { }
                             finally
@@ -186,29 +220,52 @@ public sealed class ProcessMonitor : IDisposable
         return new ProcessMonitor(process, ownsProcess: false, jobObject: null, sampleIntervalMs, sampleSockets);
     }
 
+    public double WindowElapsedMs => Stopwatch.GetElapsedTime(_sampleOriginTicks).TotalMilliseconds;
+
+    internal async Task CompleteObservationAsync(CancellationToken token)
+    {
+        // Only short, operation-driven scenarios need a post-action resource observation.
+        double remaining = Math.Max(550, 2.5 * _sampleIntervalMs) - WindowElapsedMs;
+        if (remaining > 0) await Task.Delay((int)Math.Ceiling(remaining), token).ConfigureAwait(false);
+    }
+
     public void Start()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (_monitorTask != null) return;
+        RejectCallbackReentry();
+        lock (_lifecycle)
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            if (_monitorTask != null) return;
+            _cts = new CancellationTokenSource();
+            _hostStart = HostTimes.Read();
+            _selfCpuStartMs = GetCurrentProcessCpuMs();
+            _monitorTask = MonitorAndCaptureSelfCpuAsync(_cts.Token);
+        }
+    }
 
-        _selfCpuStartMs = GetCurrentProcessCpuMs();
-        _cts = new CancellationTokenSource();
-        _monitorTask = MonitoringLoopAsync(_cts.Token);
+    internal async Task StopSamplingAsync()
+    {
+        RejectCallbackReentry();
+        Task? running;
+        lock (_lifecycle)
+        {
+            ObjectDisposedException.ThrowIf(_disposed != 0, this);
+            running = _monitorTask;
+            if (_cts != null && !_cts.IsCancellationRequested)
+            {
+                Interlocked.CompareExchange(ref _stopRequestedTicks, Stopwatch.GetTimestamp(), 0);
+                _cts.Cancel();
+            }
+        }
+        if (running != null) await running.ConfigureAwait(false);
     }
 
     public async Task<ProcessMetricSummary> StopAsync()
     {
-        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
-        if (_cts != null && !_cts.IsCancellationRequested)
-            _cts.Cancel();
-
-        if (_monitorTask != null)
-        {
-            try { await _monitorTask.ConfigureAwait(false); } catch { }
-        }
-
-        _selfCpuEndMs = GetCurrentProcessCpuMs();
-        double monitorSelfCpu = Math.Max(0, _selfCpuEndMs - _selfCpuStartMs);
+        await StopSamplingAsync().ConfigureAwait(false);
+        double? selfCpuDelta = _selfCpuEndMs - _selfCpuStartMs;
+        bool selfCpuAvailable = selfCpuDelta is >= 0;
+        double? monitorSelfCpu = selfCpuAvailable ? selfCpuDelta : null;
 
         lock (_lock)
         {
@@ -217,20 +274,62 @@ public sealed class ProcessMonitor : IDisposable
                 : 0;
 
             var summary = ProcessMetricSummary.Aggregate(_samples, duration, monitorSelfCpu);
-            summary.SamplingQuality = SamplingQuality.Calculate(_samples, _sampleIntervalMs);
+            long stopRequest = Volatile.Read(ref _stopRequestedTicks);
+            long sampleOrigin = Volatile.Read(ref _sampleOriginTicks);
+            double? requestedStopMs = stopRequest > 0 && sampleOrigin > 0
+                ? Stopwatch.GetElapsedTime(sampleOrigin, stopRequest).TotalMilliseconds
+                : null;
+            summary.SamplingQuality = SamplingQuality.Calculate(_samples, _sampleIntervalMs, requestedStopMs);
+            summary.HostBusyPercent = _hostBusy;
+            summary.CounterReference = _crossCheck;
+            if (_crossCheck?.CounterReversal == true)
+            {
+                summary.SamplingQuality.SuitableForComparison = false;
+                summary.SamplingQuality.Warnings.Add("Independent system snapshot contradicts the cumulative counters.");
+            }
+            if (_crossCheck == null) summary.SamplingQuality.Warnings.Add("Independent system counter snapshot unavailable.");
+            if (_hostBusy >= 30) summary.SamplingQuality.Warnings.Add("Whole-host CPU >=30% in this window, including the target and workload.");
             if (!_sampleSockets)
                 summary.NetworkIoNotes = "Socket sampling disabled for this scenario (enable sampleSockets: true for per-PID TCP/UDP counts via iphlpapi).";
             summary.StartupLatencyMs = StartupInputIdleMs;
             summary.ResponseLatencyMs = ResponseLatencyMs;
             summary.ProcessExitedDuringMeasurement = _exitedDuringMeasurement;
-            summary.MeasurementError = _measurementError;
+            summary.MeasurementError = _measurementError ?? summary.MeasurementError
+                ?? (_exitedDuringMeasurement ? "Target exited during measurement."
+                    : !summary.MeasurementValid ? "Insufficient process samples or observation time." : null);
+            if (!selfCpuAvailable)
+                summary.MonitorCpuNotes = "Unmeasured: BenchmarkLab process CPU endpoint unavailable.";
             summary.MeasurementValid = summary.MeasurementValid && _measurementError == null && !_exitedDuringMeasurement;
+            if (!summary.MeasurementValid)
+            {
+                summary.SamplingQuality.SuitableForComparison = false;
+                if (!string.IsNullOrWhiteSpace(summary.MeasurementError))
+                    summary.SamplingQuality.Warnings.Add(summary.MeasurementError);
+            }
             return summary;
         }
     }
 
     private static bool HasProcessExitedFast(IntPtr hProcess) =>
-        NativeMethods.WaitForSingleObject(hProcess, 0) == NativeMethods.WAIT_OBJECT_0;
+        NativeMethods.WaitForSingleObject(hProcess, 0) switch
+        {
+            NativeMethods.WAIT_OBJECT_0 => true,
+            NativeMethods.WAIT_TIMEOUT => false,
+            _ => throw new Win32Exception(Marshal.GetLastWin32Error(), "Process liveness check failed.")
+        };
+
+    private async Task MonitorAndCaptureSelfCpuAsync(CancellationToken token)
+    {
+        try { await MonitoringLoopAsync(token).ConfigureAwait(false); }
+        finally
+        {
+            // Record once at the actual end, before summary work or delayed StopAsync callers.
+            _selfCpuEndMs = GetCurrentProcessCpuMs();
+            _hostBusy = _hostStart?.BusyUntil(HostTimes.Read());
+            if (!_exitedDuringMeasurement && _samples.Count > 0 && _createdFileTime > 0)
+                _crossCheck = CounterCheck.Read(_processId, _createdFileTime, _samples[^1], _sampleOriginTicks);
+        }
+    }
 
     private async Task MonitoringLoopAsync(CancellationToken token)
     {
@@ -242,11 +341,10 @@ public sealed class ProcessMonitor : IDisposable
         }
 
         long loopStart = Stopwatch.GetTimestamp();
+        Volatile.Write(ref _sampleOriginTicks, loopStart);
         bool hasPrevSample = false;
         double prevCpuTime = 0;
         double prevWallMs = 0;
-        double prevCpuPerCore = 0;
-        double prevCpuMachine = 0;
         int processorCount = Environment.ProcessorCount;
         double nextDueMs = _sampleIntervalMs;
 
@@ -264,8 +362,6 @@ public sealed class ProcessMonitor : IDisposable
                 ref hasPrevSample,
                 ref prevCpuTime,
                 ref prevWallMs,
-                ref prevCpuPerCore,
-                ref prevCpuMachine,
                 processorCount,
                 isFinalSample: false);
 
@@ -291,8 +387,6 @@ public sealed class ProcessMonitor : IDisposable
                     ref hasPrevSample,
                     ref prevCpuTime,
                     ref prevWallMs,
-                    ref prevCpuPerCore,
-                    ref prevCpuMachine,
                     processorCount,
                     isFinalSample: false);
             }
@@ -317,8 +411,6 @@ public sealed class ProcessMonitor : IDisposable
                             ref hasPrevSample,
                             ref prevCpuTime,
                             ref prevWallMs,
-                            ref prevCpuPerCore,
-                            ref prevCpuMachine,
                             processorCount,
                             isFinalSample: true);
                     }
@@ -341,17 +433,16 @@ public sealed class ProcessMonitor : IDisposable
         ref bool hasPrevSample,
         ref double prevCpuTime,
         ref double prevWallMs,
-        ref double prevCpuPerCore,
-        ref double prevCpuMachine,
         int processorCount,
         bool isFinalSample)
     {
         long readStarted = Stopwatch.GetTimestamp();
 
         // Capture GetProcessTimes and monotonic timestamp back-to-back to minimize wall/CPU skew.
-        if (!NativeMethods.GetProcessTimes(hProcess, out _, out _, out long kernelTime, out long userTime))
+        if (!NativeMethods.GetProcessTimes(hProcess, out _createdFileTime, out _, out long kernelTime, out long userTime))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "CPU measurement failed.");
         long sampleTimestamp = Stopwatch.GetTimestamp();
+        var sampleUtc = DateTime.UtcNow;
         double currentWallMs = Stopwatch.GetElapsedTime(loopStartTimestamp, sampleTimestamp).TotalMilliseconds;
 
         ulong? cpuCycles = NativeMethods.QueryProcessCycleTime(hProcess, out ulong rawCycles) ? rawCycles : null;
@@ -368,24 +459,11 @@ public sealed class ProcessMonitor : IDisposable
         double shortTrailingCutoffMs = Math.Min(_sampleIntervalMs * 0.85, Math.Max(_sampleIntervalMs * 0.25, 32.0));
         bool isShortTrailing = isFinalSample && hasPrevSample && deltaWall < shortTrailingCutoffMs;
 
-        double cpuPercentPerCore = 0;
-        double cpuPercentMachine = 0;
-        if (hasPrevSample && deltaWall > 0)
-        {
-            if (isShortTrailing)
-            {
-                // Avoid artificial >1000% quantum spikes on sub-quarter-interval trailing sample.
-                cpuPercentPerCore = prevCpuPerCore;
-                cpuPercentMachine = prevCpuMachine;
-            }
-            else
-            {
-                cpuPercentPerCore = Math.Max(0, (deltaCpu / deltaWall) * 100.0);
-                cpuPercentMachine = cpuPercentPerCore / processorCount;
-                prevCpuPerCore = cpuPercentPerCore;
-                prevCpuMachine = cpuPercentMachine;
-            }
-        }
+        // No instantaneous rate for the initial snapshot. Retain the actual tail
+        // delta even for short intervals, which remain tagged for the distribution.
+        double? cpuPercentPerCore = hasPrevSample && deltaWall > 0 && deltaCpu >= 0
+            ? deltaCpu / deltaWall * 100.0 : null;
+        double? cpuPercentMachine = cpuPercentPerCore / processorCount;
 
         prevCpuTime = totalCpuMs;
         prevWallMs = currentWallMs;
@@ -431,8 +509,13 @@ public sealed class ProcessMonitor : IDisposable
         if (!NativeMethods.GetProcessHandleCount(hProcess, out uint handleCount))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Handle measurement failed.");
 
-        int gdiObjects = (int)NativeMethods.GetGuiResources(hProcess, NativeMethods.GR_GDIOBJECTS);
-        int userObjects = (int)NativeMethods.GetGuiResources(hProcess, NativeMethods.GR_USEROBJECTS);
+        int? ReadGui(uint kind)
+        {
+            uint value = NativeMethods.GetGuiResources(hProcess, kind);
+            return value != 0 || Marshal.GetLastWin32Error() == 0 ? (int)value : null;
+        }
+        int? gdiObjects = ReadGui(NativeMethods.GR_GDIOBJECTS);
+        int? userObjects = ReadGui(NativeMethods.GR_USEROBJECTS);
 
         if (!NativeMethods.GetProcessIoCounters(hProcess, out NativeMethods.IO_COUNTERS io))
             throw new Win32Exception(Marshal.GetLastWin32Error(), "I/O measurement failed.");
@@ -447,17 +530,18 @@ public sealed class ProcessMonitor : IDisposable
         int threadCount = fastThreads.Value;
 
         int? tcpSockets = null, udpSockets = null;
-        if (_sampleSockets && (_sampleIndex % 5 == 0))
+        if (_sampleSockets && (currentWallMs >= _nextSocketMs || isFinalSample))
         {
             var (t, u) = NativeMethods.CountProcessSockets(_processId, ref _socketBuf);
             tcpSockets = t;
             udpSockets = u;
+            _nextSocketMs = currentWallMs + 1000;
         }
-        _sampleIndex++;
+
 
         var sample = new ProcessSample
         {
-            TimestampUtc = DateTime.UtcNow,
+            TimestampUtc = sampleUtc,
             ElapsedMs = currentWallMs,
             CollectionDurationMs = Stopwatch.GetElapsedTime(readStarted).TotalMilliseconds,
             TotalCpuTimeMs = totalCpuMs,
@@ -487,7 +571,13 @@ public sealed class ProcessMonitor : IDisposable
         };
 
         lock (_lock) _samples.Add(sample);
-        try { OnSample?.Invoke(sample); } catch { }
+        if (OnSample is { } callback)
+        {
+            var previous = _delivering;
+            _delivering = this;
+            try { callback(sample); } catch { }
+            finally { _delivering = previous; }
+        }
     }
 
     private void FreeSysInfoBuffer()
@@ -503,11 +593,11 @@ public sealed class ProcessMonitor : IDisposable
         }
     }
 
-    private static double GetCurrentProcessCpuMs()
+    internal static double? GetCurrentProcessCpuMs()
     {
         if (NativeMethods.GetProcessTimes((IntPtr)(-1), out _, out _, out long kernelTime, out long userTime))
             return (kernelTime + userTime) / 10000.0;
-        return 0;
+        return null;
     }
 
     public void Kill()
@@ -523,19 +613,23 @@ public sealed class ProcessMonitor : IDisposable
     public bool WaitForExit(int timeoutMilliseconds)
     {
         try { return _process.WaitForExit(timeoutMilliseconds); }
-        catch { return true; }
+        catch { return false; }
     }
 
     public void Dispose()
     {
-        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        RejectCallbackReentry();
+        lock (_lifecycle)
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        }
 
         try
         {
             if (_cts != null)
             {
                 try { _cts.Cancel(); } catch { }
-                try { _monitorTask?.Wait(2000); } catch { }
+                try { _monitorTask?.GetAwaiter().GetResult(); } catch { }
                 try { _cts.Dispose(); } catch { }
             }
         }

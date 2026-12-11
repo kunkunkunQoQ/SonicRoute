@@ -2,7 +2,7 @@
 <html lang="zh-CN" data-theme="light">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>SonicRoute BenchmarkLab 2.0 · 测试控制台与观察室</title>
+<title>SonicRoute BenchmarkLab 2.1 · 性能测试</title>
 <link rel="stylesheet" href="style.css">
 <link rel="stylesheet" href="studio.css">
 </head>
@@ -10,19 +10,22 @@
 <aside class="studio-sidebar">
   <div class="studio-brand">
     <span class="brand-mark" id="studio-brand-mark" aria-hidden="true"></span>
-    <div><strong>BenchmarkLab 2.0</strong><small>SonicRoute 测试平台</small></div>
+    <div><strong>BenchmarkLab 2.1</strong><small>性能测试工具</small></div>
   </div>
   <nav class="studio-nav" aria-label="主工作区">
-    <button type="button" data-studio-tab="console" class="selected" aria-pressed="true">测试控制台</button>
-    <button type="button" data-studio-tab="environment" aria-pressed="false">环境与设备</button>
-    <button type="button" data-studio-tab="monitor" aria-pressed="false">实时监控 <span id="live-pill" class="live-dot" hidden></span></button>
+    <button type="button" data-studio-tab="console" class="selected" aria-pressed="true">开始测试</button>
+    <button type="button" data-studio-tab="monitor" aria-pressed="false">测试进度 <span id="live-pill" class="live-dot" hidden></span></button>
     <button type="button" data-studio-tab="history" aria-pressed="false">历史记录</button>
-    <button type="button" data-studio-tab="compare" aria-pressed="false">版本与基线</button>
-    <button type="button" data-studio-tab="report" aria-pressed="false">结果报告</button>
+    <button type="button" data-studio-tab="report" aria-pressed="false">测试报告</button>
+    <details id="nav-tools" class="advanced-section">
+      <summary>更多工具</summary>
+      <button type="button" data-studio-tab="environment" aria-pressed="false">本机环境</button>
+      <button type="button" data-studio-tab="compare" aria-pressed="false">历史基线</button>
+    </details>
   </nav>
   <div class="studio-sidebar-foot">
     <button type="button" id="studio-theme-toggle" class="theme-btn" style="width:100%;justify-content:center;"></button>
-    <button type="button" id="studio-shutdown" class="action-btn" style="width:100%;justify-content:center;margin-top:8px;">退出控制台服务</button>
+    <button type="button" id="studio-shutdown" class="action-btn" style="width:100%;justify-content:center;margin-top:8px;">关闭测试工具</button>
   </div>
 </aside>
 
@@ -32,191 +35,227 @@
   <!-- 1. 测试控制台 -->
   <section class="studio-pane" data-studio-pane="console">
     <div class="page-heading">
-      <div><div class="eyebrow">TEST CONSOLE</div><h1>测试控制台</h1><p>配置目标版本、测试强度、范围与子场景；与 CLI 共享同一测试引擎，支持一键复制等效命令。</p></div>
-      <div class="export-bar">
-        <button type="button" id="btn-copy-cli" class="action-btn">复制 CLI 命令</button>
-        <button type="button" id="btn-preview-plan" class="action-btn">预览计划 (plan)</button>
-        <button type="button" id="btn-start-job" class="action-btn primary">开始执行测试</button>
-      </div>
+      <div><div class="eyebrow">START</div><h1>开始测试</h1><p>选好要测的程序版本即可开始，结果会自动保存。</p></div>
     </div>
 
+    <div class="panel studio-start" aria-label="测试向导">
+      <div class="form-stack studio-target">
+        <label id="lbl-target">测试版本
+          <select id="cfg-target-select"></select>
+        </label>
+        <details id="manual-target" class="advanced-section">
+          <summary>手动指定程序路径</summary>
+          <input type="text" id="cfg-target-custom" aria-label="测试版可执行文件绝对路径" placeholder="粘贴 SonicRoute.exe 的完整路径">
+        </details>
+      </div>
+      <div class="check-row studio-mode-row" role="group" aria-label="测试模式">
+        <button type="button" id="btn-preset-quick" class="action-btn" aria-pressed="true">快速</button>
+        <button type="button" id="btn-preset-full" class="action-btn" aria-pressed="false">完整</button>
+        <button type="button" id="btn-preset-custom" class="action-btn" aria-pressed="false">专项</button>
+      </div>
+      <p id="preset-guidance" class="panel-footnote">快速测试：测 3 轮，包含启动、后台待机和 10 条规则负载，适合快速摸底。</p>
+      <div class="studio-start-actions">
+        <button type="button" id="btn-start-job" class="action-btn primary" aria-describedby="start-readiness" disabled>开始测试</button>
+        <span id="start-readiness" class="panel-footnote" aria-live="polite">正在查找可测试的程序…</span>
+      </div>
+    </div>
+    <details id="studio-scenarios" class="panel advanced-section">
+      <summary>选择测试项</summary>
+      <div class="panel-heading">
+        <div><p class="section-description">勾选要单独运行的测试项；不勾选时按上方模式运行。</p></div>
+        <div class="export-bar">
+          <input type="search" id="scenario-search" placeholder="搜索测试项名称或分类">
+          <button type="button" id="btn-clear-scenarios" class="action-btn">清空勾选</button>
+        </div>
+      </div>
+      <div id="console-scenario-grid" class="scenario-picker"></div>
+      <button type="button" id="btn-finish-scenarios" class="action-btn">回到「开始测试」</button>
+    </details>
+    <details id="studio-options" class="panel advanced-section">
+      <summary>高级设置</summary>
+      <div class="export-bar studio-secondary-actions">
+        <button type="button" id="btn-copy-cli" class="action-btn">复制命令行</button>
+        <button type="button" id="btn-preview-plan" class="action-btn">预览测试计划</button>
+        <button type="button" id="btn-host-smoke" class="action-btn" disabled>仅测工具自身开销（不启动程序）</button>
+      </div>
     <div class="studio-grid-2">
       <div class="panel">
-        <div class="panel-heading"><h2>1. 测试模式与目标版本</h2></div>
+        <div class="panel-heading"><h2>1. 测试方式与范围</h2></div>
         <div class="form-row">
-          <label>执行模式
+          <label>测试方式
             <select id="cfg-command">
-              <option value="run">单目标测试 (run)</option>
-              <option value="compare">双版本对比 / 基线回归 (compare A/B)</option>
-              <option value="aa">同版本重复性对照 (compare --aa)</option>
+              <option value="run">单版本测试</option>
+              <option value="compare">双版本对比（新版 vs 旧版/基线）</option>
+              <option value="aa">同版本重复测（检查结果稳不稳定）</option>
             </select>
           </label>
-          <label>测试强度 (Profile)
+          <label>测试时长与强度
             <select id="cfg-profile">
-              <option value="light">Light（轻量快速 · 日常开发）</option>
-              <option value="standard" selected>Standard（标准验证 · 常规修改）</option>
-              <option value="full">Full（全量深入 · 发布前验证）</option>
-              <option value="custom">Custom（自定义参数）</option>
+              <option value="light" selected>轻量（快速摸底）</option>
+              <option value="standard">标准（日常验证）</option>
+              <option value="full">完整（发布前详测）</option>
+              <option value="custom">自定义</option>
             </select>
           </label>
         </div>
         <div class="form-stack">
-          <label id="lbl-target">待测目标版本 (Target / Candidate)
-            <select id="cfg-target-select"></select>
-            <input type="text" id="cfg-target-custom" placeholder="或输入任意 SonicRoute.exe / 可执行文件绝对路径">
-          </label>
-          <label id="lbl-baseline" hidden>对比基线 (Baseline EXE 或已存基线名称)
+          <label id="lbl-baseline" hidden>用来对比的旧版本或历史基线
             <select id="cfg-baseline-select"></select>
-            <input type="text" id="cfg-baseline-custom" placeholder="输入基线 EXE 路径或已保存基线名称">
+            <input type="text" id="cfg-baseline-custom" placeholder="可粘贴旧版 exe 路径，或填写已保存的基线名">
           </label>
         </div>
-        <div class="panel-heading" style="margin-top:16px;"><h3>测试范围与模块筛选</h3></div>
+        <div class="panel-heading" style="margin-top:16px;"><h3>测试内容</h3></div>
         <div class="check-row">
-          <label class="check-chip"><input type="checkbox" class="cfg-suite" value="performance" checked> 性能 Performance</label>
-          <label class="check-chip"><input type="checkbox" class="cfg-suite" value="stability"> 稳定性 Stability</label>
-          <label class="check-chip"><input type="checkbox" class="cfg-suite" value="latency" checked> 延迟 Latency</label>
+          <label class="check-chip"><input type="checkbox" class="cfg-suite" value="performance" checked> 性能（CPU / 内存）</label>
+          <label class="check-chip"><input type="checkbox" class="cfg-suite" value="stability"> 稳定性（卡死 / 泄漏）</label>
+          <label class="check-chip"><input type="checkbox" class="cfg-suite" value="latency"> 延迟（启动 / 响应速度）</label>
         </div>
         <div class="form-row" style="margin-top:12px;">
-          <label>模块过滤 (--module)
+          <label>按功能筛选
             <select id="cfg-module">
-              <option value="all" selected>全部模块 (all)</option>
-              <option value="general">通用 (general)</option>
-              <option value="automation">自动化规则 (automation)</option>
-              <option value="hotkey">热键 (hotkey)</option>
-              <option value="ui">界面与托盘 (ui)</option>
-              <option value="audio">音频管理 (audio)</option>
-              <option value="forwarding">音频转发 (forwarding)</option>
-              <option value="android">Android (android)</option>
-              <option value="network">网络传输 (network)</option>
-              <option value="self">工具自身校准 (self)</option>
+              <option value="all" selected>全部功能</option>
+              <option value="general">基础运行</option>
+              <option value="automation">自动化规则</option>
+              <option value="hotkey">快捷键</option>
+              <option value="ui">界面与托盘</option>
+              <option value="audio">音频管理</option>
+              <option value="forwarding">音频转发</option>
+              <option value="android">手机连接 (Android)</option>
+              <option value="network">网络传输</option>
+              <option value="self">测试工具自身</option>
             </select>
           </label>
-          <label>输出目录名 (--output，可选)
-            <input type="text" id="cfg-output" placeholder="留空自动生成 benchmarks/<jobId>">
+          <label>结果文件夹名（可选）
+            <input type="text" id="cfg-output" placeholder="留空将自动按时间命名">
           </label>
         </div>
       </div>
 
       <div class="panel">
-        <div class="panel-heading"><h2>2. 参数配置与环境选项</h2></div>
+        <div class="panel-heading"><h2>2. 详细参数（可选）</h2></div>
+        <details class="advanced-section">
+        <summary>展开调整轮数、时长与设备参数</summary>
         <div class="form-grid-3">
-          <label>轮次 (rounds)<input type="number" id="cfg-rounds" min="1" max="100" placeholder="按强度默认"></label>
-          <label>时长 (duration s)<input type="number" id="cfg-duration" min="0.5" step="0.5" placeholder="按强度默认"></label>
-          <label>预热 (warmup s)<input type="number" id="cfg-warmup" min="0" step="0.5" placeholder="按强度默认"></label>
-          <label>采样间隔 (ms)<input type="number" id="cfg-interval" min="20" max="1000" value="200"></label>
-          <label>迭代次数 (iterations)<input type="number" id="cfg-iterations" min="1" max="10000" placeholder="延迟/压测次数"></label>
-          <label>并发 (concurrency)<input type="number" id="cfg-concurrency" min="1" max="64" placeholder="默认"></label>
-          <label>负载规模 (load-scale)<input type="number" id="cfg-load-scale" min="1" max="100" placeholder="默认"></label>
-          <label>规则数 (rule-count)<input type="number" id="cfg-rule-count" min="0" max="5000" placeholder="可选覆盖"></label>
-          <label>通用进程参数 (--args)<input type="text" id="cfg-args" placeholder="用于 generic_process"></label>
+          <label>测试轮数<input type="number" id="cfg-rounds" value="3" min="1" max="100" placeholder="默认"></label>
+          <label>每项时长（秒）<input type="number" id="cfg-duration" min="0.5" step="0.5" placeholder="默认"></label>
+          <label>预热时间（秒）<input type="number" id="cfg-warmup" min="0" step="0.5" placeholder="默认"></label>
+          <label>记录间隔（毫秒）<input type="number" id="cfg-interval" min="20" max="1000" value="200"></label>
+          <label>重复次数<input type="number" id="cfg-iterations" min="1" max="10000" placeholder="默认"></label>
+          <label>并发数<input type="number" id="cfg-concurrency" min="1" max="64" placeholder="默认"></label>
+          <label>负载倍数<input type="number" id="cfg-load-scale" min="1" max="100" placeholder="默认"></label>
+          <label>模拟规则数<input type="number" id="cfg-rule-count" min="0" max="5000" placeholder="默认"></label>
+          <label>启动参数（仅通用程序）<input type="text" id="cfg-args" placeholder="留空即可"></label>
         </div>
         <div class="form-row" style="margin-top:10px;">
-          <label>目标设备 (ADB 序列号，可选)<input type="text" id="cfg-device" placeholder="自动检测或指定 serial"></label>
-          <label>网络探测目标 (可选)<input type="text" id="cfg-host" placeholder="例如 192.168.1.20:46916"></label>
+          <label>指定手机设备（ADB 序列号，可选）<input type="text" id="cfg-device" placeholder="留空自动检测"></label>
+          <label>局域网测速地址（可选）<input type="text" id="cfg-host" placeholder="例如 192.168.1.20:46916"></label>
         </div>
         <div class="form-row" style="margin-top:10px;">
-          <label id="lbl-save-baseline">保存为历史基线名称 (仅 run 可选)<input type="text" id="cfg-save-baseline" placeholder="留空不保存，如 v2.01-std"></label>
+          <label id="lbl-save-baseline">测完后存为历史基线（可选）<input type="text" id="cfg-save-baseline" placeholder="留空不保存，如 v2.01"></label>
         </div>
         <div class="check-row" style="margin-top:12px;">
-          <label class="check-chip"><input type="checkbox" id="cfg-desktop"> 允许桌面 / 窗口 / 热键交互 (--allow-desktop-interaction)</label>
-          <label class="check-chip"><input type="checkbox" id="cfg-csv" checked> 同时导出 CSV 原始样本 (--csv)</label>
+          <label class="check-chip"><input type="checkbox" id="cfg-desktop"> 允许操作桌面窗口和快捷键（测试时会切窗口）</label>
+          <label class="check-chip"><input type="checkbox" id="cfg-csv" checked> 同时导出表格数据 (CSV)</label>
         </div>
         <details id="cfg-advanced" class="advanced-section">
-          <summary>高级回归门限与超时参数</summary>
+          <summary>判定标准与超时设置</summary>
+          <label class="check-chip"><input type="checkbox" id="cfg-auto-compare" checked> 有匹配的历史基线时自动对比（无需重跑旧版）</label>
           <div class="form-grid-3" style="margin-top:10px;">
-            <label>CPU 退化门限 (%)<input type="number" id="cfg-threshold-cpu" min="0.1" max="1000" step="0.5" placeholder="默认 5.0"></label>
-            <label>内存退化门限 (%)<input type="number" id="cfg-threshold-mem" min="0.1" max="1000" step="0.5" placeholder="默认 10.0"></label>
-            <label>延迟退化门限 (%)<input type="number" id="cfg-threshold-latency" min="0.1" max="1000" step="0.5" placeholder="默认 15.0"></label>
-            <label>基线保鲜期 (天)<input type="number" id="cfg-baseline-max-age-days" min="0.01" max="3650" step="0.5" placeholder="默认 7"></label>
-            <label>单场景超时 (秒)<input type="number" id="cfg-timeout" min="5" max="86400" step="5" placeholder="默认自动"></label>
+            <label>CPU 变差提醒阈值 (%)<input type="number" id="cfg-threshold-cpu" min="0.1" max="1000" step="0.5" placeholder="默认 5%"></label>
+            <label>内存变差提醒阈值 (%)<input type="number" id="cfg-threshold-mem" min="0.1" max="1000" step="0.5" placeholder="默认 10%"></label>
+            <label>延迟变差提醒阈值 (%)<input type="number" id="cfg-threshold-latency" min="0.1" max="1000" step="0.5" placeholder="默认 15%"></label>
+            <label>历史基线有效期（天）<input type="number" id="cfg-baseline-max-age-days" min="0.01" max="3650" step="0.5" placeholder="默认 7 天"></label>
+            <label>单项最长等待（秒）<input type="number" id="cfg-timeout" min="5" max="86400" step="5" placeholder="自动"></label>
           </div>
+        </details>
         </details>
       </div>
     </div>
 
-    <div class="panel">
-      <div class="panel-heading">
-        <div><h2>3. 子场景精细选择</h2><p class="section-description">留空勾选将按上方测试范围与强度自动组合；勾选特定子场景（含 generic_process）则精确运行专项。</p></div>
-        <div class="export-bar">
-          <input type="search" id="scenario-search" placeholder="筛选场景 ID / 名称 / 模块">
-          <button type="button" id="btn-clear-scenarios" class="action-btn">清空自定义勾选</button>
-        </div>
-      </div>
-      <div id="console-scenario-grid" class="scenario-picker"></div>
-    </div>
+
 
     <div class="panel">
-      <div class="panel-heading"><h2>等效 CLI 命令与计划预览</h2></div>
+      <div class="panel-heading"><h2>命令行与计划预览</h2></div>
       <pre id="cli-command-preview"></pre>
       <div id="plan-preview-box" hidden style="margin-top:12px;">
-        <h3>执行计划摘要</h3>
-        <pre id="plan-preview-json"></pre>
+        <h3>预计测试内容</h3>
+        <p class="panel-footnote" id="plan-overview"></p>
+        <p class="panel-footnote" id="plan-baseline-guidance" hidden></p>
+        <button type="button" id="btn-use-plan-baseline" class="action-btn" hidden>改用推荐基线对比</button>
+        <details class="advanced-section"><summary>查看详细计划数据 (JSON)</summary><pre id="plan-preview-json"></pre></details>
       </div>
     </div>
+    </details>
   </section>
 
   <!-- 2. 环境与设备 -->
   <section class="studio-pane" data-studio-pane="environment" hidden>
     <div class="page-heading">
-      <div><div class="eyebrow">ENVIRONMENT &amp; CAPABILITIES</div><h1>环境、设备与能力检测</h1><p>只读探测宿主硬件、Windows 音频端点、本地 ADB 设备（绝不重启共享 ADB）及各场景前置条件。</p></div>
-      <button type="button" id="btn-refresh-caps" class="action-btn primary">重新检测能力</button>
+      <div><div class="eyebrow">ENVIRONMENT</div><h1>本机环境与设备</h1><p>查看当前电脑的硬件、音频设备和已连接的手机，以及哪些测试项可以直接运行（仅查看，不会改动设置或重启 ADB）。</p></div>
+      <button type="button" id="btn-refresh-caps" class="action-btn primary">重新检测</button>
     </div>
     <div id="env-summary-cards" class="report-facts"></div>
     <div class="studio-grid-2">
-      <div class="panel"><div class="panel-heading"><h2>核心能力清单</h2></div><div class="table-wrap"><table><thead><tr><th>能力</th><th>状态</th><th>详情</th></tr></thead><tbody id="caps-table-body"></tbody></table></div></div>
-      <div class="panel"><div class="panel-heading"><h2>音频端点与 Android 设备</h2></div><div class="table-wrap"><table><thead><tr><th>类型</th><th>名称 / 序列号</th><th>状态</th></tr></thead><tbody id="devices-table-body"></tbody></table></div></div>
+      <div class="panel"><div class="panel-heading"><h2>本机支持情况</h2></div><div class="table-wrap"><table><thead><tr><th>检测项</th><th>状态</th><th>说明</th></tr></thead><tbody id="caps-table-body"></tbody></table></div></div>
+      <div class="panel"><div class="panel-heading"><h2>已发现的音频设备与手机</h2></div><div class="table-wrap"><table><thead><tr><th>类型</th><th>设备名称</th><th>状态</th></tr></thead><tbody id="devices-table-body"></tbody></table></div></div>
     </div>
-    <div class="panel"><div class="panel-heading"><h2>场景支持矩阵</h2></div><div class="table-wrap"><table><thead><tr><th>场景 ID</th><th>类别</th><th>模块</th><th>当前环境支持</th><th>原因 / 前置要求</th></tr></thead><tbody id="scenario-caps-body"></tbody></table></div></div>
+    <div class="panel"><div class="panel-heading"><h2>各测试项支持情况</h2></div><div class="table-wrap"><table><thead><tr><th>测试项</th><th>类型</th><th>功能分类</th><th>状态</th><th>说明</th></tr></thead><tbody id="scenario-caps-body"></tbody></table></div></div>
   </section>
 
   <!-- 3. 实时监控 -->
   <section class="studio-pane" data-studio-pane="monitor" hidden>
     <div class="page-heading">
-      <div><div class="eyebrow">LIVE MONITOR</div><h1>实时执行监控</h1><p>仅在任务执行期间通过本地 SSE 接收实时指标与日志，空闲时零轮询。</p></div>
+      <div><div class="eyebrow">MONITOR</div><h1>测试进度</h1><p>查看当前测试的进度和结果；没有任务运行时不占后台资源。</p></div>
       <div class="export-bar">
-        <button type="button" id="btn-cancel-job" class="action-btn danger" disabled>安全取消当前任务</button>
-        <button type="button" id="btn-open-job-report" class="action-btn primary" disabled>查看已完成报告</button>
+        <button type="button" id="btn-cancel-job" class="action-btn danger" hidden disabled>取消测试</button>
+        <button type="button" id="btn-open-job-report" class="action-btn" hidden disabled>查看详细报告</button>
+        <button type="button" id="btn-run-again" class="action-btn primary" hidden>再测一次</button>
       </div>
     </div>
     <div class="panel">
-      <div class="panel-heading"><h2 id="mon-title">当前无运行中任务</h2><span id="mon-state" class="badge measured">IDLE</span></div>
-      <div class="progress-track"><div id="mon-progress-bar" class="progress-fill" style="width:0%"></div></div>
-      <p id="mon-meta" class="panel-footnote">在「测试控制台」启动任务后，此处将实时显示进度、CPU/内存走势和日志流。</p>
+      <div class="panel-heading"><h2 id="mon-title">当前没有正在进行的测试</h2><span id="mon-state" class="badge measured">空闲</span></div>
+      <div class="progress-track" id="mon-progress" role="progressbar" aria-label="测试任务进度" aria-valuemin="0" aria-valuemax="100"><div id="mon-progress-bar" class="progress-fill" style="width:0%"></div></div>
+      <p id="mon-meta" class="panel-footnote">在「开始测试」启动后，这里会显示实时进度和结果摘要。</p>
+      <p id="mon-verdict" class="studio-verdict" aria-live="polite" hidden></p>
+      <div id="mon-result-summary" class="studio-result-summary" hidden></div>
       <div id="mon-error" class="mon-error-box" role="alert" hidden></div>
     </div>
+    <details id="monitor-details" class="panel advanced-section">
+      <summary>查看实时曲线、日志和任务记录</summary>
     <div class="studio-grid-2">
-      <div class="panel"><div class="panel-heading"><h3>实时单核 CPU %</h3><strong id="mon-cpu-now">—</strong></div><div id="mon-cpu-chart" class="live-chart"></div></div>
-      <div class="panel"><div class="panel-heading"><h3>实时私有内存 (MB)</h3><strong id="mon-mem-now">—</strong></div><div id="mon-mem-chart" class="live-chart"></div></div>
+      <div class="panel"><div class="panel-heading"><h3>实时 CPU 占用（单核 %）</h3><strong id="mon-cpu-now">—</strong></div><div id="mon-cpu-chart" class="live-chart"></div></div>
+      <div class="panel"><div class="panel-heading"><h3>实时内存占用 (MB)</h3><strong id="mon-mem-now">—</strong></div><div id="mon-mem-chart" class="live-chart"></div></div>
     </div>
-    <div class="panel"><div class="panel-heading"><h2>实时执行日志</h2><span id="mon-job-id" class="small-tag"></span></div><pre id="mon-logs" style="min-height:180px;"></pre></div>
-    <div class="panel"><div class="panel-heading"><h2>近期任务列表</h2></div><div class="table-wrap"><table><thead><tr><th>JobId</th><th>命令</th><th>状态</th><th>进度</th><th>目标</th><th>操作</th></tr></thead><tbody id="jobs-table-body"></tbody></table></div></div>
+    <div class="panel"><div class="panel-heading"><h2>运行日志</h2><span id="mon-job-id" class="small-tag"></span></div><pre id="mon-logs" style="min-height:180px;"></pre></div>
+    <div class="panel"><div class="panel-heading"><h2>最近的任务</h2></div><div class="table-wrap"><table><thead><tr><th>任务编号</th><th>方式</th><th>状态</th><th>进度</th><th>测试版本</th><th>操作</th></tr></thead><tbody id="jobs-table-body"></tbody></table></div></div>
+    </details>
   </section>
 
   <!-- 4. 历史记录 -->
   <section class="studio-pane" data-studio-pane="history" hidden>
     <div class="page-heading">
-      <div><div class="eyebrow">REPORT HISTORY</div><h1>历史测试记录</h1><p>搜索、筛选并打开本地工作区历史性能、稳定性、延迟与回归报告。</p></div>
-      <button type="button" id="btn-refresh-history" class="action-btn">刷新目录</button>
+      <div><div class="eyebrow">HISTORY</div><h1>历史记录</h1><p>查看以前跑过的测试报告。</p></div>
+      <button type="button" id="btn-refresh-history" class="action-btn">刷新</button>
     </div>
     <div class="panel">
       <div class="filters" style="justify-content:flex-start;">
-        <input type="search" id="history-search" placeholder="搜索目录名、目标版本或场景...">
-        <select id="history-verdict-filter"><option value="all">全部状态</option><option value="pass">PASS</option><option value="regression">REGRESSION</option><option value="measured">MEASURED</option><option value="inconclusive">INCONCLUSIVE</option><option value="partial">PARTIAL</option><option value="unsupported">UNSUPPORTED</option><option value="error">ERROR</option></select>
-        <select id="history-kind-filter"><option value="all">全部类型</option><option value="comparison">版本对比</option><option value="run">单目标测试</option></select>
+        <input type="search" id="history-search" placeholder="搜索报告名或版本号...">
+        <select id="history-verdict-filter"><option value="all">全部结论</option><option value="pass">通过（未变差）</option><option value="regression">性能变差</option><option value="measured">已完成（单版本）</option><option value="inconclusive">待确认</option><option value="partial">部分结果</option><option value="unsupported">暂不支持</option><option value="error">出错</option></select>
+        <select id="history-kind-filter"><option value="all">全部方式</option><option value="comparison">版本对比</option><option value="run">单版本测试</option></select>
       </div>
-      <div class="table-wrap"><table><thead><tr><th>时间</th><th>报告名称</th><th>类型</th><th>类别</th><th>场景 / 轮次</th><th>判定</th><th>AI 总结</th><th>操作</th></tr></thead><tbody id="history-table-body"></tbody></table></div>
+      <div class="table-wrap"><table><thead><tr><th>时间</th><th>报告名称</th><th>测试方式</th><th>测试内容</th><th>项目 / 轮数</th><th>结论</th><th>AI 解读</th><th>操作</th></tr></thead><tbody id="history-table-body"></tbody></table></div>
     </div>
   </section>
 
   <!-- 5. 版本对比与基线 -->
   <section class="studio-pane" data-studio-pane="compare" hidden>
     <div class="page-heading">
-      <div><div class="eyebrow">BASELINES &amp; REGRESSION</div><h1>版本基线管理与快捷对比</h1><p>查看已保存的不可变历史基线，或一键将其填入控制台进行版本回归测试。</p></div>
-      <button type="button" id="btn-refresh-baselines" class="action-btn">刷新基线</button>
+      <div><div class="eyebrow">BASELINES</div><h1>历史基线</h1><p>管理保存过的参考数据，可一键用来和当前版本做对比。</p></div>
+      <button type="button" id="btn-refresh-baselines" class="action-btn">刷新</button>
     </div>
     <div class="panel">
-      <div class="panel-heading"><h2>已保存的历史基线</h2></div>
-      <div class="table-wrap"><table><thead><tr><th>基线名称</th><th>目标文件与版本</th><th>Schema</th><th>保存时间 (UTC)</th><th>场景数</th><th>操作</th></tr></thead><tbody id="baselines-table-body"></tbody></table></div>
+      <div class="panel-heading"><h2>已保存的参考基线</h2></div>
+      <div class="table-wrap"><table><thead><tr><th>基线名称</th><th>程序版本</th><th>格式版本</th><th>保存时间</th><th>测试项数</th><th>操作</th></tr></thead><tbody id="baselines-table-body"></tbody></table></div>
     </div>
   </section>
 
@@ -224,40 +263,40 @@
   <section class="studio-pane" data-studio-pane="report" hidden>
     <div id="embedded-report-root">
       <div class="page-heading">
-        <div><div class="eyebrow">UNIFIED REPORT VIEWER</div><h1>综合测试报告</h1><p id="report-subtitle">从「历史记录」或刚完成的任务打开报告；与离线 report.html 使用同一渲染内核。</p></div>
+        <div><div class="eyebrow">REPORT</div><h1>测试报告</h1><p id="report-subtitle">从「历史记录」或刚完成的测试中打开报告即可查看详情。</p></div>
         <span id="report-completion" class="completion-label"></span>
       </div>
       <section class="dataset-bar" aria-label="报告信息"><span class="dataset-tag" id="data-tag"></span><span class="small-tag" id="profile-tag"></span><strong id="dataset-title">尚未加载报告</strong><span id="dataset-date" class="muted"></span></section>
       <div id="report-error" role="alert" hidden></div>
       <nav class="view-tabs" aria-label="报告分区">
         <button type="button" data-view="overview" class="selected" aria-pressed="true">总览</button>
-        <button type="button" data-view="performance" aria-pressed="false">性能分析</button>
-        <button type="button" data-view="stability" aria-pressed="false">稳定性分析</button>
-        <button type="button" data-view="latency" aria-pressed="false">延迟分析</button>
+        <button type="button" data-view="performance" aria-pressed="false">性能</button>
+        <button type="button" data-view="stability" aria-pressed="false">稳定性</button>
+        <button type="button" data-view="latency" aria-pressed="false">延迟</button>
         <button type="button" data-view="comparison" aria-pressed="false">版本对比</button>
-        <button type="button" data-view="ai" aria-pressed="false">AI 分析</button>
-        <button type="button" data-view="evidence" aria-pressed="false">原始证据</button>
+        <button type="button" data-view="ai" aria-pressed="false">AI 解读</button>
+        <button type="button" data-view="evidence" aria-pressed="false">原始数据</button>
       </nav>
       <div class="decision-grid" data-view-section="overview"><section class="verdict-banner" id="verdict-banner"><div class="verdict-sign"><span class="verdict-icon" id="verdict-icon" aria-hidden="true"></span><span id="verdict-pill" class="verdict-pill"></span></div><div class="verdict-copy"><strong id="verdict-title"></strong><p id="verdict-description"></p></div></section></div>
       <section class="report-facts" id="report-facts" data-view-section="overview" aria-label="核心摘要"></section>
-      <section class="panel" data-view-section="overview"><div class="panel-heading"><div><h2>AI 测试解读速览</h2><p class="section-description">AI 分析与原始测量事实严格分离，不修改统计判定。</p></div><span id="ai-state-overview" class="small-tag"></span></div><div id="ai-content-overview"></div></section>
-      <section class="panel landscape-panel" data-view-section="overview"><div class="panel-heading"><div><h2>全场景资源与差异概览</h2><p class="section-description">条形越短表示消耗越低；点击任意场景跳转到详细分析。</p></div><label class="landscape-select">指标 <select id="landscape-metric"><option value="cpu">CPU 时间 / 秒</option><option value="memory">私有内存</option><option value="working">工作集</option></select></label></div><div class="landscape-legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span><span>均值差异仅供参考，统计结论以置信区间与门限为准</span></div><div id="landscape-chart" class="landscape-chart"></div></section>
-      <section class="panel overview-panel" data-view-section="overview"><div class="panel-heading"><h2>测试覆盖、环境与协议完成度</h2><span class="small-tag" id="coverage-count"></span></div><div id="coverage-visual"></div><p id="decision-guidance" class="panel-footnote"></p><div id="scenario-overview" class="scenario-overview"></div><div id="protocol-strip" class="protocol-strip"></div></section>
-      <section class="filters" data-view-section="performance comparison evidence" aria-label="场景与轮次筛选"><label>类别 <select id="category-select"><option value="all">全部类别</option><option value="Performance">性能 Performance</option><option value="Stability">稳定性 Stability</option><option value="Latency">延迟 Latency</option></select></label><label>场景 <select id="scenario-select"></select></label><label>轮次 <select id="round-select"></select></label></section>
+      <section class="panel" data-view-section="overview"><div class="panel-heading"><div><h2>AI 解读</h2><p class="section-description">AI 根据本次数据整理的文字说明，不会改动原始测试结果。</p></div><span id="ai-state-overview" class="small-tag"></span></div><div id="ai-content-overview"></div></section>
+      <section class="panel landscape-panel" data-view-section="overview"><div class="panel-heading"><div><h2>各项目资源占用一览</h2><p class="section-description">条越短越省资源；点任意一行可查看详细图表。</p></div><label class="landscape-select">查看指标 <select id="landscape-metric"><option value="cpu">CPU 消耗</option><option value="memory">独占内存</option><option value="working">总内存（工作集）</option></select></label></div><div class="landscape-legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span><span>这里仅显示平均值对比，正式结论以多轮统计为准</span></div><div id="landscape-chart" class="landscape-chart"></div></section>
+      <section class="panel overview-panel" data-view-section="overview"><div class="panel-heading"><h2>各测试项结果汇总</h2><span class="small-tag" id="coverage-count"></span></div><div id="coverage-visual"></div><p id="decision-guidance" class="panel-footnote"></p><div id="scenario-overview" class="scenario-overview"></div><div id="protocol-strip" class="protocol-strip"></div></section>
+      <section class="filters" data-view-section="performance comparison evidence" aria-label="场景与轮次筛选"><label>类型 <select id="category-select"><option value="all">全部类型</option><option value="Performance">性能</option><option value="Stability">稳定性</option><option value="Latency">延迟</option></select></label><label>测试项 <select id="scenario-select"></select></label><label>轮数 <select id="round-select"></select></label></section>
       <section class="metric-grid" id="metric-grid" data-view-section="performance" aria-label="性能关键指标"></section>
-      <section class="panel trend-panel" id="trends" data-view-section="performance"><div class="panel-heading"><h2>资源时间序列</h2><div class="segmented" role="group" aria-label="曲线指标"><button type="button" class="selected" data-metric="cpu" aria-pressed="true">CPU %</button><button type="button" data-metric="memory" aria-pressed="false">私有内存</button><button type="button" data-metric="working" aria-pressed="false">工作集</button><button type="button" data-metric="handles" aria-pressed="false">句柄</button><button type="button" data-metric="threads" aria-pressed="false">线程</button></div></div><div class="chart-toolbar"><p id="chart-subtitle"></p><div class="legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span></div></div><div id="chart" class="chart" role="img" aria-label="资源时间序列曲线"></div><p class="chart-note" id="chart-note"></p></section>
-      <div class="two-column" data-view-section="performance"><section class="panel"><div class="panel-heading"><h2>逐轮 CPU 分布</h2><span class="small-tag">ms / s</span></div><div id="round-chart" class="round-chart"></div><p id="round-statistics" class="panel-footnote"></p></section><section class="panel"><div class="panel-heading"><h2>采样质量、GC 与系统开销</h2></div><div id="quality-list"></div><div class="quality-note" id="quality-note"></div></section></div>
-      <section class="panel" data-view-section="performance"><div class="panel-heading"><h2>全部场景性能指标表（可点击表头排序）</h2></div><div class="table-wrap"><table id="perf-summary-table"><thead><tr><th class="sortable" data-sort="name" aria-sort="none">场景</th><th class="sortable" data-sort="category" aria-sort="none">类别</th><th class="sortable" data-sort="cpu" aria-sort="none">CPU ms/s</th><th class="sortable" data-sort="priv" aria-sort="none">私有内存 MB</th><th class="sortable" data-sort="ws" aria-sort="none">工作集峰值 MB</th><th class="sortable" data-sort="handles" aria-sort="none">句柄</th><th class="sortable" data-sort="threads" aria-sort="none">线程</th><th>GC 分配</th><th>状态</th></tr></thead><tbody id="perf-summary-body"></tbody></table></div></section>
+      <section class="panel trend-panel" id="trends" data-view-section="performance"><div class="panel-heading"><h2>资源变化曲线</h2><div class="segmented" role="group" aria-label="曲线指标"><button type="button" class="selected" data-metric="cpu" aria-pressed="true">CPU %</button><button type="button" data-metric="memory" aria-pressed="false">独占内存</button><button type="button" data-metric="working" aria-pressed="false">总内存</button><button type="button" data-metric="handles" aria-pressed="false">句柄</button><button type="button" data-metric="threads" aria-pressed="false">线程</button></div></div><div class="chart-toolbar"><p id="chart-subtitle"></p><div class="legend"><span><i class="line-a"></i>基线 A</span><span><i class="line-b"></i>待测 B</span></div></div><div id="chart" class="chart" role="img" aria-label="资源变化曲线"></div><p class="chart-note" id="chart-note"></p></section>
+      <div class="two-column" data-view-section="performance"><section class="panel"><div class="panel-heading"><h2>各轮 CPU 对比</h2><span class="small-tag">每秒毫秒 (10 ≈ 1% 单核)</span></div><div id="round-chart" class="round-chart"></div><p id="round-statistics" class="panel-footnote"></p></section><section class="panel"><div class="panel-heading"><h2>运行细节与数据质量</h2></div><div id="quality-list"></div><div class="quality-note" id="quality-note"></div></section></div>
+      <section class="panel" data-view-section="performance"><div class="panel-heading"><h2>全部测试项数据汇总（点击表头可排序）</h2></div><div class="table-wrap"><table id="perf-summary-table"><thead><tr><th class="sortable" data-sort="name" aria-sort="none">测试项</th><th class="sortable" data-sort="category" aria-sort="none">类型</th><th class="sortable" data-sort="cpu" aria-sort="none">CPU (ms/s)</th><th class="sortable" data-sort="priv" aria-sort="none">独占内存 (MB)</th><th class="sortable" data-sort="ws" aria-sort="none">最高内存 (MB)</th><th class="sortable" data-sort="handles" aria-sort="none">句柄</th><th class="sortable" data-sort="threads" aria-sort="none">线程</th><th>内存分配速率</th><th>状态</th></tr></thead><tbody id="perf-summary-body"></tbody></table></div></section>
       <section class="metric-grid" id="stability-kpis" data-view-section="stability"></section>
-      <section class="panel" data-view-section="stability"><div class="panel-heading"><h2>稳定性场景、资源增长斜率与退出释放核验</h2></div><div class="table-wrap"><table><thead><tr><th>场景</th><th>总操作 / 成功率</th><th>崩溃 / 卡死</th><th>恢复</th><th>私有内存斜率 (MB/min · R²)</th><th>句柄 / 线程 / GDI 斜率 (/min)</th><th>音频丢帧 / 溢出</th><th>退出 COM 泄漏检查</th><th>状态</th></tr></thead><tbody id="stability-body"></tbody></table></div></section>
-      <section class="panel" data-view-section="stability"><div class="panel-heading"><h2>异常与恢复事件时间线</h2><span id="stability-event-count" class="small-tag"></span></div><div id="stability-timeline"></div></section>
-      <section class="panel" data-view-section="latency"><div class="panel-heading"><div><h2>延迟测量体系与分布分析</h2><p class="section-description">严格区分真实端到端测量、软件内部时间戳、系统代理指标与跨设备估算；未测量项显式标出，绝不伪造。</p></div><label>延迟序列 <select id="latency-series-select"></select></label></div><div class="metric-grid" id="latency-kpis"></div><div class="two-column"><div><h3>延迟分布直方图</h3><div id="latency-histogram" class="hist-chart"></div></div><div><h3>分段耗时分解与瓶颈定位</h3><div id="latency-stages"></div></div></div><p id="latency-bottleneck" class="quality-note"></p></section>
-      <section class="panel" data-view-section="latency"><div class="panel-heading"><h2>全量延迟百分位明细表</h2></div><div class="table-wrap"><table><thead><tr><th>场景</th><th>指标 / 阶段</th><th>测量口径</th><th>时钟域</th><th>有效 / 丢弃</th><th>P50</th><th>P90</th><th>P95</th><th>P99</th><th>均值</th><th>最大</th><th>抖动</th></tr></thead><tbody id="latency-table-body"></tbody></table></div><div id="latency-unmeasured" class="quality-note"></div></section>
-      <div class="two-column" data-view-section="comparison"><section class="panel"><div class="panel-heading"><h2>指标差异与统计判定</h2></div><div class="table-wrap"><table class="comparison-table"><thead><tr><th>指标</th><th>基线 A</th><th>待测 B</th><th>变化 / 判定</th></tr></thead><tbody id="comparison-body"></tbody></table></div><p class="panel-footnote">CPU 按基线窗口归一化；95% 区间为描述性配对 t / Welch 区间。</p></section><section class="panel"><div class="panel-heading"><h2>置信区间对照门限</h2></div><div id="interval-chart" class="interval-chart"></div><p class="panel-footnote">浅色区为 ±1× 门限范围；区间跨越门限时判定为不确定，绝不误报通过。</p></section></div>
-      <section class="panel" data-view-section="comparison"><div class="panel-heading"><h2>退化、改善与限制清单</h2></div><div class="three-column" id="comparison-buckets"></div></section>
-      <section class="panel ai-panel" id="ai-panel" data-view-section="ai"><div class="panel-heading"><h2>AI 分析与瓶颈诊断</h2><span id="ai-state" class="small-tag"></span></div><div id="ai-content" class="ai-content"></div></section>
-      <section class="panel" id="review-history" data-view-section="ai"><div class="panel-heading"><h2>AI 评审修订历史</h2><span id="review-revision-count" class="small-tag"></span></div><div id="review-log"></div></section>
-      <section class="panel" id="evidence" data-view-section="evidence"><div class="panel-heading"><div><h2>逐轮原始测量记录</h2><span class="small-tag" id="run-count"></span></div><div class="export-bar"><button type="button" id="export-json" class="action-btn">导出 JSON</button><button type="button" id="export-md" class="action-btn">导出 Markdown</button><button type="button" id="export-csv" class="action-btn">导出 CSV</button></div></div><div class="table-wrap"><table class="runs-table"><thead><tr><th>顺序 / 轮次</th><th>场景</th><th>类别</th><th>版本</th><th>实测时长</th><th>CPU 累计</th><th>私有内存</th><th>采样</th><th>状态</th></tr></thead><tbody id="runs-body"></tbody></table></div><details id="details-panel"><summary>展开完整测量协议、环境信息、执行日志与原始观测证据 (JSON)</summary><pre id="raw-evidence"></pre></details></section>
+      <section class="panel" data-view-section="stability"><div class="panel-heading"><h2>稳定性与内存泄漏检查</h2></div><div class="table-wrap"><table><thead><tr><th>测试项</th><th>操作次数 / 成功率</th><th>崩溃 / 卡死</th><th>自动恢复</th><th>内存增长速度 (MB/分)</th><th>句柄 / 线程 / GDI 增速 (/分)</th><th>音频异常（断续/溢出/欠载）</th><th>退出清理</th><th>状态</th></tr></thead><tbody id="stability-body"></tbody></table></div></section>
+      <section class="panel" data-view-section="stability"><div class="panel-heading"><h2>异常与恢复记录</h2><span id="stability-event-count" class="small-tag"></span></div><div id="stability-timeline"></div></section>
+      <section class="panel" data-view-section="latency"><div class="panel-heading"><div><h2>响应延迟分析</h2><p class="section-description">展示操作耗时分布与各环节拆分，并标明实际测量方式；未测到的环节会直接注明。</p></div><label>选择延迟项 <select id="latency-series-select"></select></label></div><div class="metric-grid" id="latency-kpis"></div><div class="two-column"><div><h3>耗时分布图</h3><div id="latency-histogram" class="hist-chart"></div></div><div><h3>各环节耗时拆分</h3><div id="latency-stages"></div></div></div><p id="latency-bottleneck" class="quality-note"></p></section>
+      <section class="panel" data-view-section="latency"><div class="panel-heading"><h2>全部延迟数据明细</h2></div><div class="table-wrap"><table><thead><tr><th>测试项</th><th>具体指标</th><th>测量方式</th><th>计时来源</th><th>有效 / 丢弃</th><th>中位 (P50)</th><th>P90</th><th>P95</th><th>P99</th><th>平均</th><th>最大</th><th>抖动</th></tr></thead><tbody id="latency-table-body"></tbody></table></div><div id="latency-unmeasured" class="quality-note"></div></section>
+      <div class="two-column" data-view-section="comparison"><section class="panel"><div class="panel-heading"><h2>新版 vs 基线 指标对比</h2></div><div class="table-wrap"><table class="comparison-table"><thead><tr><th>指标</th><th>基线 A</th><th>待测 B</th><th>变化与结论</th></tr></thead><tbody id="comparison-body"></tbody></table></div><p class="panel-footnote">CPU 耗时已按相同测试时长换算；下方区间表示多轮差异的常见波动范围（95% 置信区间）。</p></section><section class="panel"><div class="panel-heading"><h2>变化幅度与允许范围</h2></div><div id="interval-chart" class="interval-chart"></div><p class="panel-footnote">中间浅色区为允许的正常波动范围；线越靠左越好，如果跨越边界则记为「不确定」。</p></section></div>
+      <section class="panel" data-view-section="comparison"><div class="panel-heading"><h2>变化汇总与注意事项</h2></div><div class="three-column" id="comparison-buckets"></div></section>
+      <section class="panel ai-panel" id="ai-panel" data-view-section="ai"><div class="panel-heading"><h2>AI 解读与建议</h2><span id="ai-state" class="small-tag"></span></div><div id="ai-content" class="ai-content"></div></section>
+      <section class="panel" id="review-history" data-view-section="ai"><div class="panel-heading"><h2>AI 解读历史版本</h2><span id="review-revision-count" class="small-tag"></span></div><div id="review-log"></div></section>
+      <section class="panel" id="evidence" data-view-section="evidence"><div class="panel-heading"><div><h2>每轮测试记录</h2><span class="small-tag" id="run-count"></span></div><div class="export-bar"><button type="button" id="export-json" class="action-btn">导出 JSON</button><button type="button" id="export-md" class="action-btn">导出 Markdown</button><button type="button" id="export-csv" class="action-btn">导出 CSV</button></div></div><div class="table-wrap"><table class="runs-table"><thead><tr><th>序号 / 轮次</th><th>测试项</th><th>类型</th><th>版本</th><th>耗时</th><th>CPU 耗时</th><th>独占内存</th><th>采样次数</th><th>状态</th></tr></thead><tbody id="runs-body"></tbody></table></div><details id="details-panel"><summary>查看完整原始数据 (JSON)</summary><pre id="raw-evidence"></pre></details></section>
       <span id="report-binding" hidden></span>
     </div>
   </section>

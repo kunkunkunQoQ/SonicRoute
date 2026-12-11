@@ -24,8 +24,8 @@ public abstract class BaseStabilityScenario : BaseScenario
             report.PrivateBytesSlopeR2 = 0;
             report.HandleSlopePerMin = 0;
             report.ThreadSlopePerMin = 0;
-            report.GdiSlopePerMin = 0;
-            report.UserObjectSlopePerMin = 0;
+            report.GdiSlopePerMin = null;
+            report.UserObjectSlopePerMin = null;
             report.ManagedHeapSlopeMbPerMin = null;
             report.Timeline.Add(new StabilityEvent
             {
@@ -41,10 +41,10 @@ public abstract class BaseStabilityScenario : BaseScenario
             report.PrivateBytesSlopeR2 = Math.Round(summary.PrivateBytes.LinearSlopeR2, 3);
             report.HandleSlopePerMin = Math.Round(summary.HandleCount.LinearSlopePerSecond * 60.0, 2);
             report.ThreadSlopePerMin = Math.Round(summary.ThreadCount.LinearSlopePerSecond * 60.0, 2);
-            report.GdiSlopePerMin = Math.Round(summary.GdiObjectCount.LinearSlopePerSecond * 60.0, 2);
-            report.UserObjectSlopePerMin = Math.Round(summary.UserObjectCount.LinearSlopePerSecond * 60.0, 2);
-            if (summary.GcTelemetry is { Available: true } gc && summary.DurationSeconds > 0)
-                report.ManagedHeapSlopeMbPerMin = Math.Round((gc.EndManagedHeapBytes - gc.StartManagedHeapBytes) / summary.DurationSeconds * 60.0 / (1024.0 * 1024.0), 4);
+            report.GdiSlopePerMin = summary.GdiObjectCount.Count > 1 ? Math.Round(summary.GdiObjectCount.LinearSlopePerSecond * 60.0, 2) : null;
+            report.UserObjectSlopePerMin = summary.UserObjectCount.Count > 1 ? Math.Round(summary.UserObjectCount.LinearSlopePerSecond * 60.0, 2) : null;
+            if (summary.GcTelemetry is { Available: true } gc && gc.WindowSeconds is > 0)
+                report.ManagedHeapSlopeMbPerMin = Math.Round((gc.EndManagedHeapBytes - gc.StartManagedHeapBytes) / gc.WindowSeconds.Value * 60.0 / (1024.0 * 1024.0), 4);
         }
 
         if (summary.ProcessExitedDuringMeasurement && report.CrashCount == 0)
@@ -101,8 +101,8 @@ public sealed class EnduranceLeakTrendScenario : BaseStabilityScenario
 
         var stability = new StabilityReport();
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables, sampleSockets: true);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -125,9 +125,8 @@ public sealed class EnduranceLeakTrendScenario : BaseStabilityScenario
                 if (st != null) stability.SucceededOperations++;
                 else
                 {
-                    stability.HangCount++;
                     stability.FailedOperations++;
-                    stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Warning", Kind = "Hang", Message = "Liveness status probe timed out (>2000ms)." });
+                    stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Warning", Kind = "ProbeFailed", Message = "No valid liveness status within the probe budget. IPC failure alone does not prove a hang." });
                 }
             }
             else
@@ -145,28 +144,26 @@ public sealed class EnduranceLeakTrendScenario : BaseStabilityScenario
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
                     if (monitor.Process.HasExited) stability.CrashCount++;
-                    else stability.HangCount++;
+
                     stability.FailedOperations++;
-                    stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Warning", Kind = monitor.Process.HasExited ? "Crash" : "Hang", Message = "RulePipe liveness probe failed: " + ex.Message });
+                    stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Warning", Kind = monitor.Process.HasExited ? "Crash" : "ProbeFailed", Message = "RulePipe liveness probe failed: " + ex.Message });
                     if (monitor.Process.HasExited) break;
                 }
             }
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         BuildLeakSlopes(summary, stability, exitReceipt);
 
-        bool ok = stability.CrashCount == 0 && stability.HangCount == 0 && stability.SuccessRatePercent >= 95.0 && (stability.CleanExitVerified ?? true);
+        bool ok = stability.CrashCount == 0 && stability.HangCount == 0 && stability.SuccessRatePercent >= 95.0 && stability.CleanExitVerified != false;
         return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
             ["SandboxEvidence"] = sandbox.CaptureEvidence(),
             ["ShortWindowUnreliable"] = stability.ShortWindowUnreliable,
             ["PrivateBytesTrendPerSec"] = summary.PrivateBytes.TrendPerSecond,
             ["PrivateBytesSlopeMbPerMin"] = stability.ShortWindowUnreliable ? (object)"unreliable_short_window" : stability.PrivateBytesSlopeMbPerMin,
-            ["PrivateBytesSlopeR2"] = stability.ShortWindowUnreliable ? (object)"unreliable_short_window" : stability.PrivateBytesSlopeR2,
+            ["PrivateBytesSlopeR2"] = stability.ShortWindowUnreliable ? (object)"unreliable_short_window" : stability.PrivateBytesSlopeR2 ?? (object)"unavailable",
             ["HandleTrendPerSec"] = summary.HandleCount.TrendPerSecond,
             ["ThreadTrendPerSec"] = summary.ThreadCount.TrendPerSecond
         }, success: ok, errorMessage: ok ? null : "Crash, hang, low probe success rate, or exit resource leak detected during endurance run.", stability: stability);
@@ -205,8 +202,8 @@ public sealed class WindowLifecycleStressScenario : BaseStabilityScenario
 
         var stability = new StabilityReport();
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         if (gcStart == null)
         {
@@ -229,18 +226,18 @@ public sealed class WindowLifecycleStressScenario : BaseStabilityScenario
             }
             try
             {
-                await control.SendControlAsync(monitor.ProcessId, "activate", null, context.CancellationToken).ConfigureAwait(false);
+                await control.RequireOkAsync(monitor.ProcessId, "activate", null, context.CancellationToken).ConfigureAwait(false);
                 bool shown = await WindowProbe.WaitForMainWindowAsync(monitor.Process, context.CancellationToken, 2500).ConfigureAwait(false);
                 IntPtr hwnd = WindowProbe.FindMainWindow(monitor.ProcessId);
                 bool responsive = hwnd != IntPtr.Zero && WindowProbe.IsWindowResponsive(hwnd, 1500);
-                if (hwnd != IntPtr.Zero) WindowProbe.TryCloseWindow(hwnd);
-                await WindowProbe.WaitForMainWindowHiddenAsync(monitor.Process, context.CancellationToken, 2500).ConfigureAwait(false);
+                bool hidden = WindowProbe.TryCloseWindow(hwnd, monitor.ProcessId) &&
+                    await WindowProbe.WaitForMainWindowHiddenAsync(monitor.Process, context.CancellationToken, 2500).ConfigureAwait(false);
 
-                await control.SendControlAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
+                await control.RequireOkAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
                 await Task.Delay(120, context.CancellationToken).ConfigureAwait(false);
-                await control.SendControlAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
+                await control.RequireOkAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
 
-                if (shown && responsive) stability.SucceededOperations++;
+                if (shown && responsive && hidden) stability.SucceededOperations++;
                 else
                 {
                     stability.FailedOperations++;
@@ -257,19 +254,17 @@ public sealed class WindowLifecycleStressScenario : BaseStabilityScenario
             }
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         BuildLeakSlopes(summary, stability, exitReceipt);
 
-        bool ok = stability.CrashCount == 0 && stability.HangCount == 0 && stability.SucceededOperations > 0 && stability.SuccessRatePercent >= 95.0 && (stability.CleanExitVerified ?? true);
+        bool ok = stability.CrashCount == 0 && stability.HangCount == 0 && stability.SucceededOperations > 0 && stability.SuccessRatePercent >= 95.0 && stability.CleanExitVerified != false;
         return BuildResult(context, sw.Elapsed.TotalSeconds, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
             ["RequestedCycles"] = cycles,
             ["SucceededCycles"] = stability.SucceededOperations,
-            ["GdiSlopePerMin"] = stability.GdiSlopePerMin,
-            ["UserObjectSlopePerMin"] = stability.UserObjectSlopePerMin
+            ["GdiSlopePerMin"] = stability.GdiSlopePerMin ?? (object)"unavailable",
+            ["UserObjectSlopePerMin"] = stability.UserObjectSlopePerMin ?? (object)"unavailable"
         }, success: ok, errorMessage: ok ? null : "Window lifecycle stress detected crash, hang, or unconfirmed window cycles.", stability: stability);
     }
 }
@@ -278,7 +273,7 @@ public sealed class HighLoadScaleStressScenario : BaseStabilityScenario
 {
     public override string Id => "high_load_scale_stress";
     public override string Name => "High-Load Multi-App, Sessions & Rules Stress";
-    public override string Description => "Combines large rule sets, multiple concurrent WASAPI audio sessions, and rapid process churn under sustained load.";
+    public override string Description => "Combines large rule sets, multiple concurrent WASAPI audio sessions, and repeated device/session enumeration under sustained load.";
     public override BenchmarkModule Module => BenchmarkModule.Automation;
     public override IReadOnlyList<TestProfile> DefaultProfiles => new[] { TestProfile.Full };
     public override IReadOnlyList<string> RequiredCapabilities => new[] { "os_process_counters", "sonic_route_isolation", "audio_render_endpoint" };
@@ -306,15 +301,18 @@ public sealed class HighLoadScaleStressScenario : BaseStabilityScenario
         var workers = new List<IsolatedAudioSourceHandle>();
         try
         {
-            string selfExe = SelfExecutablePath();
+            string selfExe = sandbox.CreateProbeExecutable();
             for (int i = 0; i < audioWorkers; i++)
                 workers.Add(await IsolatedAudioSourceHandle.StartAsync(selfExe, (int)((duration + warmup + 15) * 1000), 0.0004f, token: context.CancellationToken).ConfigureAwait(false));
 
             using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
+            if (gcStart == null) return UnsupportedResult(context, "Session verification requires NativeControl.", "native_control_ipc");
+            if (ruleCount > 0 && !await sandbox.VerifyReloadAsync(monitor, context.CancellationToken).ConfigureAwait(false))
+                throw new InvalidDataException("High-load rule set was not confirmed.");
             monitor.Start();
             var sw = Stopwatch.StartNew();
             while (sw.Elapsed.TotalSeconds < duration && !context.CancellationToken.IsCancellationRequested)
@@ -328,18 +326,11 @@ public sealed class HighLoadScaleStressScenario : BaseStabilityScenario
                 }
                 try
                 {
-                    if (sandbox.NativeControlAvailable)
-                    {
-                        var (apps, _) = await control.SendControlAsync(monitor.ProcessId, "apps", null, context.CancellationToken).ConfigureAwait(false);
-                        var (devs, _) = await control.SendControlAsync(monitor.ProcessId, "devices", new[] { "render" }, context.CancellationToken).ConfigureAwait(false);
-                        if (apps.StartsWith('[') && devs.StartsWith('[')) stability.SucceededOperations++;
-                        else stability.FailedOperations++;
-                    }
-                    else
-                    {
-                        var code = await sandbox.RequestRuleAsync(monitor, "Missing_" + stability.TotalOperations, context.CancellationToken).ConfigureAwait(false);
-                        if (code == "rule_not_found") stability.SucceededOperations++; else stability.FailedOperations++;
-                    }
+                    var (apps, _) = await control.SendControlAsync(monitor.ProcessId, "apps", null, context.CancellationToken).ConfigureAwait(false);
+                    var (devs, _) = await control.SendControlAsync(monitor.ProcessId, "devices", ["render"], context.CancellationToken).ConfigureAwait(false);
+                    if (devs.StartsWith('[') && devs.Length > 2 && workers.All(w => !w.HasExited && SonicRouteControlClient.HasSession(apps, w.ProcessId)))
+                        stability.SucceededOperations++;
+                    else stability.FailedOperations++;
                 }
                 catch (Exception ex) when (ex is not OperationCanceledException)
                 {
@@ -351,13 +342,11 @@ public sealed class HighLoadScaleStressScenario : BaseStabilityScenario
                 await Task.Delay(250, context.CancellationToken).ConfigureAwait(false);
             }
 
-            var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-            var summary = await monitor.StopAsync().ConfigureAwait(false);
-            SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+            var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
             var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
             BuildLeakSlopes(summary, stability, exitReceipt);
 
-            bool ok = stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && stability.SuccessRatePercent >= 95.0 && (stability.CleanExitVerified ?? true);
+            bool ok = stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && stability.SuccessRatePercent >= 95.0 && stability.CleanExitVerified != false;
             return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
             {
                 ["RuleCount"] = ruleCount,
@@ -393,7 +382,6 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
         var control = sandbox.CreateControlClient(context.TargetExecutable);
         double duration = Math.Max(ResolveDuration(context), 6.0);
         double warmup = ResolveWarmup(context);
-        string selfExe = SelfExecutablePath();
         // Copy worker to a dedicated stable path inside sandbox so AppPlaybackRestore recognizes the same executable after restart!
         string stableEmitter = sandbox.CreateProbeExecutable("SRAudio_");
 
@@ -402,8 +390,8 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
         try
         {
             using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
             if (gcStart == null)
             {
@@ -432,7 +420,7 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
             var (badReply, _) = await control.SendControlAsync(monitor.ProcessId, "outputs-set", new[] { source.ProcessId.ToString(), sentinel, sentinel, "{invalid-benchmark-endpoint}" }, context.CancellationToken).ConfigureAwait(false);
             var (afterBadStatus, _) = await control.TryGetMirrorStatusAsync(monitor.ProcessId, source.ProcessId, context.CancellationToken).ConfigureAwait(false);
             bool rollbackOk = badReply.StartsWith("error:", StringComparison.OrdinalIgnoreCase)
-                && afterBadStatus?.Active == true && afterBadStatus.Sinks.Count == extras.Count;
+                && MirrorTelemetry.ConfirmsSinks(afterBadStatus, extras.Select(e => e.Id));
             if (rollbackOk) stability.SucceededOperations++; else stability.FailedOperations++;
             stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = rollbackOk ? "Info" : "Error", Kind = "Recovery", Message = $"Invalid endpoint rejected safely={badReply}, activeMirrorPreserved={afterBadStatus?.Active == true} (sinks={afterBadStatus?.Sinks.Count ?? 0})" });
 
@@ -455,7 +443,7 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
                     break;
                 }
                 var (st, _) = await control.TryGetMirrorStatusAsync(monitor.ProcessId, secondPid, context.CancellationToken).ConfigureAwait(false);
-                if (st?.Active == true && st.Sinks.Count == extras.Count) { restored = true; break; }
+                if (MirrorTelemetry.ConfirmsSinks(st, extras.Select(e => e.Id))) { restored = true; break; }
                 await Task.Delay(150, context.CancellationToken).ConfigureAwait(false);
             }
             if (restored) { stability.RecoverySuccesses++; stability.SucceededOperations++; }
@@ -466,7 +454,8 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
             var (endStatus, _) = await control.TryGetMirrorStatusAsync(monitor.ProcessId, secondPid, context.CancellationToken).ConfigureAwait(false);
             if (monitor.Process.HasExited && stability.CrashCount == 0) stability.CrashCount++;
 
-            // Accumulate audio buffer health counters
+            // These are cumulative since each distinct source session began, not the resource interval.
+            stability.AudioCountersObserved = midStatus != null && endStatus != null;
             foreach (var st in new[] { midStatus, endStatus }.Where(x => x != null))
             {
                 stability.AudioDiscontinuities += st!.Discontinuities;
@@ -479,13 +468,12 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
             {
                 try { await control.SendControlAsync(monitor.ProcessId, "outputs-set", new[] { secondPid.ToString(), sentinel, sentinel }, CancellationToken.None, 3000).ConfigureAwait(false); } catch { }
             }
-            var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-            var summary = await monitor.StopAsync().ConfigureAwait(false);
-            SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+            var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
             var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
             BuildLeakSlopes(summary, stability, exitReceipt);
 
-            bool ok = stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && midStatus?.Active == true && rollbackOk && restored && (stability.CleanExitVerified ?? true);
+            bool ok = stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && setReply == "ok" && MirrorTelemetry.ConfirmsSinks(midStatus, extras.Select(e => e.Id))
+                && MirrorTelemetry.ConfirmsSinks(endStatus, extras.Select(e => e.Id)) && rollbackOk && restored && !source.HasExited && stability.CleanExitVerified != false;
             return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
             {
                 ["SinkCount"] = extras.Count,
@@ -534,8 +522,8 @@ public sealed class AudioDeviceChurnRecoveryScenario : BaseStabilityScenario
         var stability = new StabilityReport();
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         if (gcStart == null)
         {
@@ -558,34 +546,17 @@ public sealed class AudioDeviceChurnRecoveryScenario : BaseStabilityScenario
                 break;
             }
 
-            using var worker = await IsolatedAudioSourceHandle.StartAsync(SelfExecutablePath(), 8000, 0.0004f, token: context.CancellationToken).ConfigureAwait(false);
+            using var worker = await IsolatedAudioSourceHandle.StartAsync(sandbox.CreateProbeExecutable(), 20000, 0.0004f, token: context.CancellationToken).ConfigureAwait(false);
             string pidStr = worker.ProcessId.ToString();
             var targetEp = endpoints[i % endpoints.Count];
 
             stability.TotalOperations++;
-            string r1 = "", r2 = "";
-            bool routeSet = false;
-            try
-            {
-                (r1, _) = await control.SendControlAsync(monitor.ProcessId, "route", new[] { pidStr, "render", targetEp.Id }, context.CancellationToken).ConfigureAwait(false);
-                routeSet = r1 == "ok";
-            }
-            finally
-            {
-                if (routeSet && !monitor.Process.HasExited)
-                {
-                    try
-                    {
-                        (r2, _) = await control.SendControlAsync(monitor.ProcessId, "route", new[] { pidStr, "render", "default" }, CancellationToken.None, 3000).ConfigureAwait(false);
-                    }
-                    catch { r2 = "reset_failed"; }
-                }
-            }
-            if (r1 == "ok" && r2 == "ok") stability.SucceededOperations++;
+            double? changed = await control.MeasureRouteChangeAsync(monitor.Process, pidStr, targetEp.Id, context.CancellationToken).ConfigureAwait(false);
+            if (changed.HasValue && !worker.HasExited) stability.SucceededOperations++;
             else
             {
                 stability.FailedOperations++;
-                stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Warning", Kind = "Anomaly", Message = $"Route churn #{i + 1} failed: set={r1}, reset={r2}" });
+                stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Warning", Kind = "Anomaly", Message = $"Route churn #{i + 1} not verified." });
             }
 
             // Inject invalid device error and verify recovery
@@ -605,14 +576,13 @@ public sealed class AudioDeviceChurnRecoveryScenario : BaseStabilityScenario
         }
 
         var (defaultAfter, _) = await control.SendControlAsync(monitor.ProcessId, "default", new[] { "render", "multimedia" }, context.CancellationToken).ConfigureAwait(false);
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         BuildLeakSlopes(summary, stability, exitReceipt);
 
-        bool defaultPreserved = string.Equals(defaultBefore, defaultAfter, StringComparison.OrdinalIgnoreCase);
-        bool ok = defaultPreserved && stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && stability.SuccessRatePercent >= 95.0 && (stability.CleanExitVerified ?? true);
+        bool defaultPreserved = endpoints.Any(ep => ep.IsDefaultMultimedia && ep.Id.Equals(defaultBefore, StringComparison.OrdinalIgnoreCase))
+            && string.Equals(defaultBefore, defaultAfter, StringComparison.OrdinalIgnoreCase);
+        bool ok = defaultPreserved && stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && stability.SuccessRatePercent >= 95.0 && stability.CleanExitVerified != false;
         return BuildResult(context, sw.Elapsed.TotalSeconds, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
             ["DefaultEndpointPreserved"] = defaultPreserved,
@@ -627,7 +597,7 @@ public sealed class ConcurrentOpsCancellationScenario : BaseStabilityScenario
 {
     public override string Id => "concurrent_ops_cancellation";
     public override string Name => "Concurrent Operations, Cancellation & Resource Cleanup";
-    public override string Description => "Fires parallel NativeControl and RuleCommand IPC requests, rapid repeated/conflicting volume queues, and mid-flight cancellations, then verifies zero COM/MTA/subscription leaks on exit.";
+    public override string Description => "Runs concurrent status and audio enumeration requests with short cancellation budgets, then checks release receipts.";
     public override BenchmarkModule Module => BenchmarkModule.General;
     public override IReadOnlyList<TestProfile> DefaultProfiles => new[] { TestProfile.Light, TestProfile.Standard, TestProfile.Full };
     public override IReadOnlyList<string> RequiredCapabilities => new[] { "os_process_counters", "sonic_route_isolation", "native_control_ipc" };
@@ -650,8 +620,8 @@ public sealed class ConcurrentOpsCancellationScenario : BaseStabilityScenario
         var stability = new StabilityReport();
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         if (gcStart == null)
         {
@@ -678,13 +648,13 @@ public sealed class ConcurrentOpsCancellationScenario : BaseStabilityScenario
                         shortCts.CancelAfter(1);
                         try
                         {
-                            await control.SendControlAsync(monitor.ProcessId, "apps", null, shortCts.Token, 1000).ConfigureAwait(false);
-                            Interlocked.Increment(ref succeededOps);
+                            var (reply, _) = await control.SendControlAsync(monitor.ProcessId, "apps", null, shortCts.Token, 1000).ConfigureAwait(false);
+                            if (reply.StartsWith('[')) Interlocked.Increment(ref succeededOps);
+                            else Interlocked.Increment(ref failedOps);
                         }
-                        catch (OperationCanceledException) when (!context.CancellationToken.IsCancellationRequested)
+                        catch (OperationCanceledException) when (shortCts.IsCancellationRequested && !context.CancellationToken.IsCancellationRequested)
                         {
                             Interlocked.Increment(ref canceledOps);
-                            Interlocked.Increment(ref succeededOps);
                         }
                     }
                     else if ((workerIdx + i) % 3 == 0)
@@ -712,21 +682,18 @@ public sealed class ConcurrentOpsCancellationScenario : BaseStabilityScenario
             stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = sw.Elapsed.TotalSeconds, Severity = "Error", Kind = "Crash", Message = $"Target exited unexpectedly during concurrent stress (code={monitor.Process.ExitCode})." });
         }
 
-        // Ensure minimum 0.6s window for valid ProcessMonitor sampling
-        if (sw.Elapsed.TotalSeconds < 0.7) await Task.Delay(700, context.CancellationToken).ConfigureAwait(false);
+        await monitor.CompleteObservationAsync(context.CancellationToken).ConfigureAwait(false);
 
         stability.TotalOperations = totalOps;
         stability.SucceededOperations = succeededOps;
         stability.FailedOperations = failedOps;
         stability.CanceledOperations = canceledOps;
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         BuildLeakSlopes(summary, stability, exitReceipt);
 
-        bool ok = !summary.ProcessExitedDuringMeasurement && stability.CrashCount == 0 && stability.SuccessRatePercent >= 95.0 && (stability.CleanExitVerified ?? true);
+        bool ok = !summary.ProcessExitedDuringMeasurement && stability.CrashCount == 0 && succeededOps > 0 && failedOps == 0 && totalOps == succeededOps + canceledOps && stability.CleanExitVerified != false;
         return BuildResult(context, sw.Elapsed.TotalSeconds, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
             ["Concurrency"] = concurrency,
@@ -734,7 +701,8 @@ public sealed class ConcurrentOpsCancellationScenario : BaseStabilityScenario
             ["CanceledIntentional"] = canceledOps,
             ["SuccessRatePercent"] = Math.Round(stability.SuccessRatePercent, 2),
             ["CleanExitVerified"] = stability.CleanExitVerified ?? (object)"unavailable"
-        }, success: ok, errorMessage: ok ? null : "Concurrent IPC stress or clean exit COM leak check failed.", stability: stability);
+        }, success: ok && canceledOps > 0, errorMessage: !ok ? "Concurrent IPC stress or release verification failed." : canceledOps == 0 ? "No client cancellation observed." : null, stability: stability,
+            state: ok && canceledOps == 0 ? ScenarioExecutionState.EvidenceInsufficient : null);
     }
 }
 
@@ -758,8 +726,8 @@ public sealed class ConfigCrashRecoveryScenario : BaseStabilityScenario
         // shows a blocking Win32 MessageBoxW warning before opening RulePipe/NativeControl; AutoRuleStore recovers corrupt rule JSON headlessly.
         using (var first = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables))
         {
-            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             await sandbox.VerifyReadyAsync(first, context.CancellationToken).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             await sandbox.TryProbeNativeStatusAsync(control, first, context.CancellationToken).ConfigureAwait(false);
 
             for (int i = 0; i < 6; i++)
@@ -789,8 +757,9 @@ public sealed class ConfigCrashRecoveryScenario : BaseStabilityScenario
             // Inject a malformed automation rule JSON alongside valid rules before hard kill
             sandbox.WriteRawRuleFile("Benchmark_Corrupt_Rule.json", "{corrupt-json");
             stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = warmup, Severity = "Warning", Kind = "Crash", Message = "Completed rapid config/rule writes, injected malformed Automation\\Benchmark_Corrupt_Rule.json, and simulated hard termination (Process.Kill)." });
+            if (first.Process.HasExited) throw new InvalidOperationException("Target exited before fault injection.");
             first.Kill();
-            first.WaitForExit(3000);
+            if (!first.WaitForExit(3000)) throw new InvalidOperationException("Could not confirm fault injection.");
         }
 
         // Phase 2: Reset readiness state and relaunch in same sandbox to verify clean mutex/pipe/rule recovery on new PID
@@ -800,11 +769,13 @@ public sealed class ConfigCrashRecoveryScenario : BaseStabilityScenario
         var recoverSw = Stopwatch.StartNew();
         using var recovered = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
         recovered.Start();
+        double? recoveryMs = null;
         bool recoveredReady = false;
         bool validRuleVerified = false;
         try
         {
             await sandbox.VerifyReadyAsync(recovered, context.CancellationToken).ConfigureAwait(false);
+            recoveryMs = recovered.LaunchElapsedMs;
             recoveredReady = true;
             stability.RecoverySuccesses++;
             stability.SucceededOperations++;
@@ -812,7 +783,7 @@ public sealed class ConfigCrashRecoveryScenario : BaseStabilityScenario
             // Verify a valid sibling rule still loads and dispatches cleanly despite the malformed rule file
             stability.TotalOperations++;
             string? ruleCode = await sandbox.RequestRuleAsync(recovered, sandbox.LastRuleName, context.CancellationToken).ConfigureAwait(false);
-            validRuleVerified = ruleCode is "ok" or "step_failed";
+            validRuleVerified = ruleCode == "step_failed";
             if (validRuleVerified) stability.SucceededOperations++;
             else
             {
@@ -826,7 +797,7 @@ public sealed class ConfigCrashRecoveryScenario : BaseStabilityScenario
             stability.FailedOperations++;
             stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = recoverSw.Elapsed.TotalSeconds, Severity = "Error", Kind = "Recovery", Message = "Post-crash recovery failed: " + ex.Message });
         }
-        double recoveryMs = recoverSw.Elapsed.TotalMilliseconds;
+
         stability.Timeline.Add(new StabilityEvent { ElapsedSeconds = recoverSw.Elapsed.TotalSeconds, Severity = recoveredReady && validRuleVerified ? "Recovery" : "Error", Kind = "Recovery", Message = $"Post-crash relaunch ready in {recoveryMs:F1}ms (ready={recoveredReady}, validRule={validRuleVerified})." });
 
         // Hold brief post-recovery observation window
@@ -836,10 +807,10 @@ public sealed class ConfigCrashRecoveryScenario : BaseStabilityScenario
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, recovered, context.CancellationToken).ConfigureAwait(false);
         BuildLeakSlopes(summary, stability, exitReceipt);
 
-        bool ok = recoveredReady && validRuleVerified && stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && (stability.CleanExitVerified ?? true);
+        bool ok = recoveredReady && validRuleVerified && stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && stability.CleanExitVerified != false;
         return BuildResult(context, summary.DurationSeconds, warmup, summary, recovered.Samples, new Dictionary<string, object>
         {
-            ["PostCrashRecoveryMs"] = Math.Round(recoveryMs, 2),
+            ["PostCrashRecoveryMs"] = recoveryMs!,
             ["PostCrashRecoveryVerified"] = recoveredReady,
             ["MalformedRuleInjected"] = true,
             ["ValidRuleVerifiedAfterRecovery"] = validRuleVerified,
@@ -886,8 +857,8 @@ public sealed class AndroidReconnectStabilityScenario : BaseStabilityScenario
         var stability = new StabilityReport();
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables, sampleSockets: true);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -903,7 +874,7 @@ public sealed class AndroidReconnectStabilityScenario : BaseStabilityScenario
                 break;
             }
             var (ok, _, output) = await AndroidProbe.ExecuteAdbShellAsync(device.Serial, $"echo BENCH_OK_{i}", 2000, context.CancellationToken).ConfigureAwait(false);
-            if (ok && output.Contains("BENCH_OK", StringComparison.Ordinal)) stability.SucceededOperations++;
+            if (ok && output.Trim().Equals($"BENCH_OK_{i}", StringComparison.Ordinal)) stability.SucceededOperations++;
             else
             {
                 stability.FailedOperations++;
@@ -912,13 +883,11 @@ public sealed class AndroidReconnectStabilityScenario : BaseStabilityScenario
             await Task.Delay(250, context.CancellationToken).ConfigureAwait(false);
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         BuildLeakSlopes(summary, stability, exitReceipt);
 
-        bool pass = stability.SuccessRatePercent >= 95.0 && stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && (stability.CleanExitVerified ?? true);
+        bool pass = stability.SuccessRatePercent >= 95.0 && stability.CrashCount == 0 && !summary.ProcessExitedDuringMeasurement && stability.CleanExitVerified != false;
         return BuildResult(context, sw.Elapsed.TotalSeconds, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
             ["ProbeScope"] = "Host ADB transport stability probe alongside isolated idle SonicRoute Full process",

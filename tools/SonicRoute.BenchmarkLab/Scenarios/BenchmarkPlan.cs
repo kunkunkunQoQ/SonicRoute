@@ -4,12 +4,15 @@ namespace SonicRoute.BenchmarkLab.Scenarios;
 
 public sealed class BenchmarkPlan
 {
-    public string ToolVersion { get; set; } = "2.0.0";
+    public string ToolVersion { get; set; } = "2.1.0";
     public string Mode { get; set; } = "";
     public string Profile { get; set; } = "Standard";
     public List<string> Categories { get; set; } = new();
     public int Rounds { get; set; }
+    /// <summary>Estimated runnable target launches including startup repeats and crash recovery. Excludes helper processes.</summary>
     public int TargetLaunchCount { get; set; }
+    public int RunnableStepCount { get; set; }
+    public int BlockedStepCount { get; set; }
     public double MeasurementSeconds { get; set; }
     public double WarmupSeconds { get; set; }
     public double CooldownSeconds { get; set; }
@@ -62,12 +65,19 @@ public sealed class BenchmarkPlan
             DesktopInteractionRequired = scenarios.Any(RequiresDesktop)
         };
 
+        var preconditionById = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         if (capabilities != null)
         {
             foreach (var scenario in scenarios)
             {
                 var status = CapabilityDetector.EvaluateScenario(scenario, capabilities, desktopAllowed);
+                if (status.Status == "Supported" && RequiresDesktop(scenario) && !desktopAllowed)
+                {
+                    status.Status = "RequiresFlag";
+                    status.Reason = "Desktop activity requires --allow-desktop-interaction.";
+                }
                 result.Preconditions.Add(status);
+                preconditionById.Add(scenario.Id, status.Status);
                 if (status.Status == "Unsupported")
                     result.Warnings.Add($"Scenario '{scenario.Id}' will be marked UNSUPPORTED: {status.Reason}");
             }
@@ -89,6 +99,9 @@ public sealed class BenchmarkPlan
                         ScenarioId = scenario.Id,
                         Category = scenario.Category.ToString(),
                         Methodology = scenario.Methodology.ToString(),
+                        RequiresTargetExecutable = scenario.RequiresTargetExecutable,
+                        PreconditionStatus = preconditionById.GetValueOrDefault(scenario.Id,
+                            RequiresDesktop(scenario) && !desktopAllowed ? "RequiresFlag" : "NotChecked"),
                         DurationSeconds = protocol.Scenarios[scenario.Id].DurationSeconds,
                         WarmupSeconds = protocol.Scenarios[scenario.Id].WarmupSeconds,
                         Iterations = protocol.Scenarios[scenario.Id].Iterations
@@ -96,15 +109,29 @@ public sealed class BenchmarkPlan
             }
         }
 
-        result.TargetLaunchCount = result.Runs.Count;
-        result.MeasurementSeconds = result.Runs.Sum(r => r.DurationSeconds);
-        result.WarmupSeconds = result.Runs.Sum(r => r.WarmupSeconds);
+        var runnable = result.Runs.Where(r => r.PreconditionStatus is not ("Unsupported" or "RequiresFlag")).ToArray();
+        result.RunnableStepCount = runnable.Length;
+        result.BlockedStepCount = result.Runs.Count - runnable.Length;
+        result.TargetLaunchCount = runnable.Where(r => r.RequiresTargetExecutable).Sum(r => r.ScenarioId switch
+        {
+            "cold_warm_startup" => r.Iterations + 1,
+            "config_crash_recovery" => 2,
+            _ => 1
+        });
+        result.MeasurementSeconds = runnable.Sum(r => r.DurationSeconds);
+        result.WarmupSeconds = runnable.Sum(r => r.WarmupSeconds);
         // Align cooldown estimate with actual delays in BenchmarkRunner (0.5s between steps)
         // and ComparisonRunner (0.6s after each side, 1.2s between A/B sides, 1.5s between rounds).
         result.CooldownSeconds = !compare || historical
-            ? Math.Max(0, result.Runs.Count - 1) * 0.5
-            : result.Runs.Count * 0.6 + scenarios.Count * rounds * 1.2 + Math.Max(0, rounds - 1) * 1.5;
+            ? Math.Max(0, runnable.Length - 1) * 0.5
+            : runnable.Length == 0 ? 0 : runnable.Length * 0.6 + runnable.Length / 2 * 1.2 + Math.Max(0, rounds - 1) * 1.5;
 
+        if (result.BlockedStepCount > 0)
+            result.Warnings.Add($"{result.BlockedStepCount} planned slots cannot run with the current preconditions and are excluded from the time and target estimates.");
+        if (ruleCount.HasValue && scenarios.Count(s => s is RulesScalingScenario) > 1)
+            result.Warnings.Add("A single --rule-count overrides every selected rules_scaling_* scenario. Select --feature rule-load or one scenario to measure the custom count once.");
+        if (runnable.Any(r => r.PreconditionStatus == "NotChecked"))
+            result.Warnings.Add("Some preconditions were not checked; the estimate assumes those slots can run.");
         if (rounds < 3) result.Warnings.Add("Fewer than three rounds: smoke evidence only; repeatability is not established.");
         else if (rounds < 5) result.Warnings.Add("Three/four rounds are exploratory; five or more predeclared rounds are recommended for a final decision.");
         if (protocol.Scenarios.Values.Any(s => s.WarmupSeconds < 2)) result.Warnings.Add("Warmup below two seconds may retain startup/JIT work; inspect readiness and do not describe it as cold-start latency.");
@@ -125,6 +152,8 @@ public sealed class PlannedRun
     public string ScenarioId { get; set; } = "";
     public string Category { get; set; } = "Performance";
     public string Methodology { get; set; } = "";
+    public bool RequiresTargetExecutable { get; set; }
+    public string PreconditionStatus { get; set; } = "NotChecked";
     public double DurationSeconds { get; set; }
     public double WarmupSeconds { get; set; }
     public int Iterations { get; set; }

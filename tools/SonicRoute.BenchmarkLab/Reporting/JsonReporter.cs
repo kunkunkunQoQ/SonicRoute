@@ -1,4 +1,3 @@
-using System.Text;
 using System.Text.Json;
 using SonicRoute.BenchmarkLab.Comparison;
 using SonicRoute.BenchmarkLab.Core;
@@ -12,18 +11,18 @@ public static class JsonReporter
         Directory.CreateDirectory(outputDir);
         string reportPath = Path.Combine(outputDir, "report.json");
         result.ReportJsonPath = reportPath;
-        string json = JsonSerializer.Serialize(result, BenchmarkJson.DefaultOptions);
-        WriteAtomic(reportPath, json);
+        WriteAtomic(reportPath, result);
         return reportPath;
     }
 
-    private static void WriteAtomic(string path, string content)
+    private static void WriteAtomic(string path, SuiteComparisonResult result)
     {
         string tempPath = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
         {
-            File.WriteAllText(tempPath, content, new UTF8Encoding(false));
-            File.Move(tempPath, path, overwrite: true);
+            using (var stream = File.Open(tempPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, result, BenchmarkJson.CompactOptions);
+            File.Move(tempPath, path);
         }
         finally
         {

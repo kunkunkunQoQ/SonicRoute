@@ -32,7 +32,7 @@
     if (!bins.length) {
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
-      empty.textContent = '无直方图分布样本。';
+      empty.textContent = '暂无分布数据。';
       container.append(empty);
       return;
     }
@@ -78,7 +78,7 @@
     if (!valid.length) {
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
-      empty.textContent = '当前场景无分段耗时记录。';
+      empty.textContent = '该项目暂无分环节耗时数据。';
       container.append(empty);
       return;
     }
@@ -161,11 +161,12 @@
 
   function renderLiveSparkline(container, points, key, unit, color) {
     container.replaceChildren();
-    const vals = (points || []).map(p => D.num(p?.[key])).filter(v => v !== null);
+    const timeline = (points || []).map(p => D.num(p?.[key]));
+    const vals = timeline.filter(v => v !== null);
     if (!vals.length) {
       const empty = document.createElement('div');
       empty.className = 'chart-empty';
-      empty.textContent = '等待实时指标流...';
+      empty.textContent = '等待实时数据…';
       container.append(empty);
       return;
     }
@@ -184,19 +185,24 @@
     svg.append(svgEl('text', { x: L - 5, y: T + h, 'font-size': 9, 'text-anchor': 'end', fill: textColor }, '0'));
 
     const clampY = v => Math.max(T, Math.min(T + h, T + h - (v / maxY) * h));
-    if (vals.length === 1) {
-      const dot = svgEl('circle', { cx: L + w / 2, cy: clampY(vals[0]), r: 3.5, fill: strokeColor });
-      dot.append(svgEl('title', {}, `${fmt(vals[0], 2)} ${unit}`));
+    let segment = [];
+    function flushSegment() {
+      if (!segment.length) return;
+      if (segment.length > 1) {
+        const poly = segment.map(([x, y]) => `${x},${y}`).join(' ');
+        svg.append(svgEl('polyline', { points: poly, fill: 'none', stroke: strokeColor, 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
+      }
+      const [x, y, v] = segment[segment.length - 1];
+      const dot = svgEl('circle', { cx: x, cy: y, r: 3, fill: strokeColor });
+      dot.append(svgEl('title', {}, `${fmt(v, 2)} ${unit}`));
       svg.append(dot);
-    } else {
-      const coords = vals.map((v, i) => [L + (i / (vals.length - 1)) * w, clampY(v)]);
-      const poly = coords.map(([x, y]) => `${x},${y}`).join(' ');
-      svg.append(svgEl('polyline', { points: poly, fill: 'none', stroke: strokeColor, 'stroke-width': 2, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' }));
-      const [lx, ly] = coords[coords.length - 1];
-      const endDot = svgEl('circle', { cx: lx, cy: ly, r: 3, fill: strokeColor });
-      endDot.append(svgEl('title', {}, `最新: ${fmt(vals[vals.length - 1], 2)} ${unit}`));
-      svg.append(endDot);
+      segment = [];
     }
+    timeline.forEach((v, i) => {
+      if (v === null) flushSegment();
+      else segment.push([L + (timeline.length === 1 ? 0.5 : i / (timeline.length - 1)) * w, clampY(v), v]);
+    });
+    flushSegment();
     container.append(svg);
   }
 

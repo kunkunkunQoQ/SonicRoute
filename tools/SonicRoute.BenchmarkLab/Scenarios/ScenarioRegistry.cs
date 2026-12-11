@@ -6,22 +6,22 @@ public static class ScenarioRegistry
     private static readonly Dictionary<string, IBenchmarkScenario> _scenarios = new(StringComparer.OrdinalIgnoreCase);
     private static readonly List<string> _order = new();
 
-    public static readonly string[] LegacyTwelveIds =
+    public static readonly string[] LegacyDistinctIds =
     {
         "idle_empty", "rules_scaling_1", "rules_scaling_10", "rules_scaling_100",
-        "target_absent", "app_lifecycle_churn", "fast_foreground_switch", "long_delay_step",
+        "app_lifecycle_churn", "fast_foreground_switch", "long_delay_step",
         "rule_save_hotkeys", "schedule_rule_churn", "window_tray_transitions", "endurance_leak_trend"
     };
 
     static ScenarioRegistry()
     {
         // Performance (classic + expanded SonicRoute 2.01 coverage)
-        Register(new IdleEmptyScenario());
         Register(new ColdWarmStartupScenario());
+        Register(new IdleEmptyScenario());
         Register(new RulesScalingScenario(1));
         Register(new RulesScalingScenario(10));
         Register(new RulesScalingScenario(100));
-        Register(new TargetAbsentScenario());
+
         Register(new AppLifecycleChurnScenario());
         Register(new FastForegroundSwitchScenario());
         Register(new LongDelayStepScenario());
@@ -48,6 +48,7 @@ public static class ScenarioRegistry
         // Latency
         Register(new StartupUiLatencyScenario());
         Register(new VolumeRoutingLatencyScenario());
+        Register(new RuleCommandDispatchScenario());
         Register(new AudioForwardingLatencyScenario());
         Register(new AndroidTransportLatencyScenario());
         Register(new NetworkTransportLatencyScenario());
@@ -64,6 +65,7 @@ public static class ScenarioRegistry
 
     public static IBenchmarkScenario? GetById(string id)
     {
+        if (id.Equals("target_absent", StringComparison.OrdinalIgnoreCase)) id = "rules_scaling_10";
         lock (_sync)
             return _scenarios.TryGetValue(id, out var scenario) ? scenario : null;
     }
@@ -90,7 +92,7 @@ public static class ScenarioRegistry
         {
             var eligible = snapshot.Where(s =>
                 s.Category == cat
-                && s.DefaultProfiles.Count > 0
+                && (s.DefaultProfiles.Count > 0 || moduleFilter == BenchmarkModule.Self && s.Module == BenchmarkModule.Self)
                 && !string.Equals(s.Id, "generic_process", StringComparison.OrdinalIgnoreCase)
                 && (includeDesktop || s.DesktopImpact == DesktopImpactLevel.None)
                 && (effectiveIncludeHardware || !RequiresExternalHardware(s))).ToList();
@@ -168,10 +170,10 @@ public static class ScenarioRegistry
 
         List<IBenchmarkScenario> scenarios = suiteName.Trim().ToLowerInvariant() switch
         {
-            "automation" or "optimization" => Pick("idle_empty", "rules_scaling_10", "rules_scaling_100", "target_absent", "app_lifecycle_churn", "fast_foreground_switch", "long_delay_step", "rule_save_hotkeys", "schedule_rule_churn").ToList(),
-            "quick" => Pick("idle_empty", "rules_scaling_10", "target_absent").ToList(),
+            "automation" or "optimization" => Pick("idle_empty", "rules_scaling_10", "rules_scaling_100", "app_lifecycle_churn", "fast_foreground_switch", "long_delay_step", "rule_save_hotkeys", "schedule_rule_churn").ToList(),
+            "quick" => Pick("idle_empty", "rules_scaling_10").ToList(),
             "endurance" => Pick("idle_empty", "rules_scaling_100", "endurance_leak_trend").ToList(),
-            "standard" => Pick("idle_empty", "rules_scaling_1", "rules_scaling_10", "rules_scaling_100", "target_absent", "app_lifecycle_churn", "window_tray_transitions").ToList(),
+            "standard" => Pick("idle_empty", "rules_scaling_1", "rules_scaling_10", "rules_scaling_100", "app_lifecycle_churn", "window_tray_transitions").ToList(),
             _ => throw new ArgumentException($"Unknown suite '{suiteName}'. Use performance, stability, latency, all (comma-combinable) or legacy quick, standard, endurance, automation.")
         };
 

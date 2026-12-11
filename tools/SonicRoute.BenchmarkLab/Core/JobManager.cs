@@ -19,7 +19,7 @@ public sealed class LiveMetricPoint
 {
     public DateTime TimestampUtc { get; set; } = DateTime.UtcNow;
     public double ElapsedSeconds { get; set; }
-    public double CpuPercentPerCore { get; set; }
+    public double? CpuPercentPerCore { get; set; }
     public double PrivateMb { get; set; }
     public double WorkingSetMb { get; set; }
     public int Handles { get; set; }
@@ -119,7 +119,7 @@ public static class JobManager
 {
     private static readonly ConcurrentDictionary<string, CancellationTokenSource> InProcessCts = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConcurrentDictionary<string, Action<string, object>> EventSubscribers = new();
-    private static readonly ConcurrentDictionary<string, object> JobLocks = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly object[] JobLocks = Enumerable.Range(0, 32).Select(_ => new object()).ToArray();
     private static readonly DateTime CurrentProcessStartUtc = CaptureCurrentProcessStartUtc();
 
     private static DateTime CaptureCurrentProcessStartUtc()
@@ -212,6 +212,11 @@ public static class JobManager
         }
     }
 
+    public static void UpdateLatest(JobStatusRecord record, LiveMetricPoint point)
+    {
+        lock (GetJobLock(record.JobId)) record.LatestMetric = point;
+    }
+
     public static void MutateAndSave(JobStatusRecord record, Action<JobStatusRecord> mutate)
     {
         JobStatusRecord snapshot;
@@ -219,8 +224,8 @@ public static class JobManager
         {
             mutate(record);
             snapshot = PrepareAndSnapshotLocked(record);
+            PersistSnapshot(snapshot);
         }
-        PersistSnapshot(snapshot);
         PublishEvent("job_status", snapshot);
     }
 
@@ -230,8 +235,8 @@ public static class JobManager
         lock (GetJobLock(record.JobId))
         {
             snapshot = PrepareAndSnapshotLocked(record);
+            PersistSnapshot(snapshot);
         }
-        PersistSnapshot(snapshot);
         PublishEvent("job_status", snapshot);
     }
 
@@ -300,7 +305,7 @@ public static class JobManager
     }
 
     private static object GetJobLock(string jobId) =>
-        JobLocks.GetOrAdd(jobId ?? string.Empty, static _ => new object());
+        JobLocks[StringComparer.OrdinalIgnoreCase.GetHashCode(jobId) & (JobLocks.Length - 1)];
 
     private static JobStatusRecord PrepareAndSnapshotLocked(JobStatusRecord record)
     {
@@ -376,7 +381,7 @@ public static class JobManager
                 }
             }
         }
-        catch { }
+        catch (Exception e) { Console.Error.WriteLine($"Job status persistence failed: {e.Message}"); }
         finally { try { if (File.Exists(tmp)) File.Delete(tmp); } catch { } }
     }
 

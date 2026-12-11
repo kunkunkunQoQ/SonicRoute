@@ -14,37 +14,37 @@
   const metric = (s, key, stat = 'Mean') => num(get(get(s, key), stat));
 
   const labels = {
-    idle_empty: '后台空闲 · 0 条规则',
-    cold_warm_startup: '冷启动 / 热启动对比',
-    rules_scaling_1: '规则负载 · 1 条',
-    rules_scaling_10: '规则负载 · 10 条',
-    rules_scaling_100: '规则负载 · 100 条',
-    target_absent: '目标应用不存在',
-    app_lifecycle_churn: '应用启动 / 退出抖动',
-    fast_foreground_switch: '快速切换前台窗口',
-    long_delay_step: '长延时步骤执行',
-    rule_save_hotkeys: '规则与快捷键重载',
-    schedule_rule_churn: '定时规则更新队列',
-    window_tray_transitions: '托盘 ↔ 主窗口切换与释放',
-    ui_rendering_interaction: 'UI 渲染 / 快捷面板 / OSD',
-    audio_session_device_mgmt: '音频会话与设备枚举管理',
-    audio_forwarding_perf: '音频捕获转发（单路 / 多路）',
-    android_session_perf: 'Android ADB 会话资源开销',
-    tool_self_overhead: '测试工具自身开销校准',
-    generic_process: '通用进程监控',
-    endurance_leak_trend: '长时运行与资源泄漏趋势',
-    window_lifecycle_stress: '高频窗口开关稳定性压测',
-    high_load_scale_stress: '大规模规则与多会话压力',
-    audio_forwarding_stability: '音频转发持续稳定性与恢复',
-    audio_device_churn_recovery: '音频路由切换与异常恢复',
-    concurrent_ops_cancellation: '并发操作 / 取消与资源清理',
-    config_crash_recovery: '配置读写与崩溃重启恢复',
-    android_reconnect_stability: 'Android ADB 重连稳定性',
-    startup_ui_latency: '启动 / IPC / UI 响应延迟',
-    volume_routing_latency: '音量生效 / 路由与规则延迟',
-    audio_forwarding_latency: '音频捕获转发端到端与分段延迟',
-    android_transport_latency: 'Android ADB / Wi-Fi 传输延迟',
-    network_transport_latency: '网络 RTT / 抖动 / 重连延迟'
+    idle_empty: '后台待机（无规则）',
+    cold_warm_startup: '首次与重复启动速度',
+    rules_scaling_1: '规则运行（1 条）',
+    rules_scaling_10: '规则运行（10 条）',
+    rules_scaling_100: '规则运行（100 条）',
+    target_absent: '规则目标未启动时',
+    app_lifecycle_churn: '其他应用频繁开关',
+    fast_foreground_switch: '快速切换窗口',
+    long_delay_step: '延时任务执行',
+    rule_save_hotkeys: '保存规则与刷新快捷键',
+    schedule_rule_churn: '定时规则频繁变动',
+    window_tray_transitions: '主窗口打开、关闭与内存释放',
+    ui_rendering_interaction: '主窗口 / 快捷面板 / 音量提示交互',
+    audio_session_device_mgmt: '音频设备与软件列表刷新',
+    audio_forwarding_perf: '音频转发资源占用（单路 / 多路）',
+    android_session_perf: '检测手机连接时的资源占用',
+    tool_self_overhead: '测试工具自身开销',
+    generic_process: '通用程序监控',
+    endurance_leak_trend: '长时间运行与内存泄漏检查',
+    window_lifecycle_stress: '反复开关窗口稳定性',
+    high_load_scale_stress: '大量规则与多任务压力',
+    audio_forwarding_stability: '音频持续转发稳定性',
+    audio_device_churn_recovery: '音频切换与异常恢复',
+    concurrent_ops_cancellation: '多操作并发与中途取消',
+    config_crash_recovery: '配置保存与意外重启恢复',
+    android_reconnect_stability: '手机连接 (ADB) 稳定性',
+    startup_ui_latency: '启动与界面响应速度',
+    volume_routing_latency: '调节音量与切换输出速度',
+    audio_forwarding_latency: '音频转发延迟（主/副设备信号差）',
+    android_transport_latency: '手机连接传输延迟 (ADB / Wi-Fi)',
+    network_transport_latency: '局域网传输延迟与重连速度'
   };
   const scenarioLabel = id => labels[id] || id || '未标记场景';
 
@@ -98,17 +98,18 @@
     if (samples.length > MAX_SAMPLES) throw new Error('单轮样本过多，请分段导入。');
 
     const rawState = get(result, 'ExecutionState');
-    const execState = own(execStateMap, rawState) ? execStateMap[rawState] : 'Completed';
+    const execState = own(execStateMap, rawState) ? execStateMap[rawState] : rawState == null ? 'Completed' : 'EvidenceInsufficient';
     const isUnsupported = execState === 'Unsupported';
     const isNotRun = execState === 'NotRun';
     const isEvidenceInsufficient = execState === 'EvidenceInsufficient';
 
     const duration = num(get(metrics, 'DurationSeconds'));
     const sampleCount = num(get(metrics, 'SampleCount'));
-    const valid = !isUnsupported && !isNotRun && !isEvidenceInsufficient
+    const transport = ['network_transport_latency', 'android_transport_latency'].includes(get(result, 'ScenarioId'));
+    const valid = execState === 'Completed'
       && get(result, 'Success') === true && get(metrics, 'MeasurementValid') === true
       && get(metrics, 'ProcessExitedDuringMeasurement') !== true
-      && duration !== null && duration >= 0.5 && sampleCount !== null && sampleCount >= 3;
+      && duration !== null && (transport ? duration > 0 && list(get(get(result,'Latency'), 'Series')).some(s => num(get(s, 'ValidSampleCount')) > 0) : duration >= 0.5 && sampleCount !== null && sampleCount >= 3);
     const quality = get(metrics, 'SamplingQuality');
     const rawCat = get(result, 'Category');
     const cat = own(categoryMap, rawCat) ? categoryMap[rawCat] : inferCategory(String(get(result, 'ScenarioId', '')));
@@ -203,12 +204,19 @@
 
   function combineMetrics(runs) {
     if (!runs.length) return null;
+    if (runs.length === 1) return runs[0].metrics;
     const summaries = runs.map(r => r.metrics), result = {};
+    const fullMean = values => values.every(v => v !== null) ? avg(values) : null;
     for (const key of ['DurationSeconds', 'TotalCpuTimeMs', 'SampleCount', 'PeakWorkingSetBytes', 'MonitorSelfCpuTimeMs', 'SamplerReadOverheadMeanMs', 'IoReadBytesTotal', 'IoWriteBytesTotal'])
-      result[key] = avg(summaries.map(s => num(get(s, key))));
+      result[key] = fullMean(summaries.map(s => num(get(s, key))));
     for (const key of ['WorkingSetBytes', 'PrivateBytes', 'ThreadCount', 'HandleCount', 'GdiObjectCount', 'UserObjectCount'])
-      result[key] = { Mean: avg(summaries.map(s => metric(s, key))) };
-    result.GcTelemetry = summaries.map(s => get(s, 'GcTelemetry')).find(g => g && get(g, 'Available') === true) || null;
+      result[key] = { Mean: fullMean(summaries.map(s => metric(s, key))) };
+    for (const key of ['PeakWorkingSetBytes','WindowMaxWorkingSetBytes']) {
+      const values = summaries.map(s => num(get(s, key)));
+      if (values.every(x => x !== null)) result[key] = Math.max(...values);
+      else delete result[key];
+    }
+    result.GcTelemetry = null;
     return result;
   }
 
@@ -220,7 +228,7 @@
     const sumField = key => valid.reduce((acc, r) => acc + (num(get(r, key)) ?? 0), 0);
     const sumNullable = key => {
       const vals = valid.map(r => num(get(r, key))).filter(v => v !== null);
-      return vals.length ? vals.reduce((a, b) => a + b, 0) : null;
+      return vals.length === valid.length ? vals.reduce((a, b) => a + b, 0) : null;
     };
     const totalOps = sumField('TotalOperations');
     const okOps = sumField('SucceededOperations');
@@ -233,26 +241,27 @@
       SucceededOperations: okOps,
       FailedOperations: sumField('FailedOperations'),
       CanceledOperations: sumField('CanceledOperations'),
-      SuccessRatePercent: totalOps > 0 ? (okOps / totalOps) * 100 : 100,
+      NonCanceledSuccessPercent: totalOps > sumField('CanceledOperations') ? 100 * okOps / (totalOps - sumField('CanceledOperations')) : null,
+      SuccessRatePercent: totalOps > 0 ? (okOps / totalOps) * 100 : null,
       CrashCount: sumField('CrashCount'),
       HangCount: sumField('HangCount'),
       RecoveryAttempts: sumField('RecoveryAttempts'),
       RecoverySuccesses: sumField('RecoverySuccesses'),
       ShortWindowUnreliable: shortWindow,
-      PrivateBytesSlopeMbPerMin: shortWindow ? 0 : (avg(valid.map(r => num(get(r, 'PrivateBytesSlopeMbPerMin')))) ?? 0),
-      PrivateBytesSlopeR2: 0,
-      HandleSlopePerMin: shortWindow ? 0 : (avg(valid.map(r => num(get(r, 'HandleSlopePerMin')))) ?? 0),
-      ThreadSlopePerMin: shortWindow ? 0 : (avg(valid.map(r => num(get(r, 'ThreadSlopePerMin')))) ?? 0),
-      GdiSlopePerMin: shortWindow ? 0 : (avg(valid.map(r => num(get(r, 'GdiSlopePerMin')))) ?? 0),
-      UserObjectSlopePerMin: shortWindow ? 0 : (avg(valid.map(r => num(get(r, 'UserObjectSlopePerMin')))) ?? 0),
+      PrivateBytesSlopeMbPerMin: shortWindow ? null : avg(valid.map(r => num(get(r, 'PrivateBytesSlopeMbPerMin')))),
+      PrivateBytesSlopeR2: null,
+      HandleSlopePerMin: shortWindow ? null : avg(valid.map(r => num(get(r, 'HandleSlopePerMin')))),
+      ThreadSlopePerMin: shortWindow ? null : avg(valid.map(r => num(get(r, 'ThreadSlopePerMin')))),
+      GdiSlopePerMin: shortWindow ? null : avg(valid.map(r => num(get(r, 'GdiSlopePerMin')))),
+      UserObjectSlopePerMin: shortWindow ? null : avg(valid.map(r => num(get(r, 'UserObjectSlopePerMin')))),
       ManagedHeapSlopeMbPerMin: (!shortWindow && heapSlopes.length) ? avg(heapSlopes) : null,
-      CleanExitVerified: cleanChecks.length ? cleanChecks.every(Boolean) : null,
+      CleanExitVerified: cleanChecks.includes(false) ? false : cleanChecks.length === valid.length ? true : null,
       LeakedComOwnersAtExit: sumNullable('LeakedComOwnersAtExit'),
       LeakedSubscriptionsAtExit: sumNullable('LeakedSubscriptionsAtExit'),
       LeakedMtaCookiesAtExit: sumNullable('LeakedMtaCookiesAtExit'),
-      AudioDiscontinuities: sumField('AudioDiscontinuities'),
-      AudioOverflowFrames: sumField('AudioOverflowFrames'),
-      AudioUnderrunCount: sumField('AudioUnderrunCount'),
+      AudioDiscontinuities: sumNullable('AudioDiscontinuities'),
+      AudioOverflowFrames: sumNullable('AudioOverflowFrames'),
+      AudioUnderrunCount: sumNullable('AudioUnderrunCount'),
       Timeline: valid.flatMap(r => list(get(r, 'Timeline'))).slice(0, 200)
     };
   }
@@ -306,11 +315,11 @@
           const historicalA = list(get(get(raw, 'BaselineRounds'), s.id));
           return s.verdict !== 'pass' || b.length < 3 || (model.usesStoredBaseline ? historicalA.length < 3 : a.length < 3 || a.length !== b.length);
         });
-        if (incomplete) { model.status = 'inconclusive'; model.warnings.push('整体判定与逐轮 / 场景证据不完整或不一致，仅供查看。'); }
+        if (incomplete) { model.status = 'inconclusive'; model.warnings.push('部分轮次或测试项数据不完整，本次结果仅供参考。'); }
       }
       if (model.isAaControl) {
-        model.warnings.unshift('A/A 对照：差异反映测量重复性，不能作为产品版本优化结论。');
-        if (model.status === 'regression') model.status = 'inconclusive';
+        model.warnings.unshift('A/A 同版本重复测试：差异仅反映测试波动，不能当作版本变好或变差的结论。');
+        if (['pass', 'regression'].includes(model.status)) model.status = 'inconclusive';
       }
     } else {
       model.kind = 'run'; model.status = 'measured'; model.protocol = get(metadata, 'Protocol');
@@ -325,7 +334,8 @@
         const allNotRun = scRuns.length > 0 && scRuns.every(r => r.status === 'notrun');
         const anyFail = scRuns.some(r => r.status === 'error');
         const anyInconclusive = scRuns.some(r => r.status === 'inconclusive' || r.status === 'notrun');
-        const lastLat = [...scRuns].reverse().find(r => r.latency)?.latency || null;
+        const pooled = get(get(summaries, id), 'PooledLatency');
+        const latency = pooled || (scRuns.length === 1 ? scRuns[0].latency : null);
         const aggStab = combineStability(scRuns.map(r => r.stability).filter(Boolean));
         return {
           id,
@@ -337,7 +347,7 @@
           baseline: null,
           candidate: get(summaries, id) || combineMetrics(scRuns),
           baselineLatency: null,
-          candidateLatency: lastLat,
+          candidateLatency: latency,
           baselineStability: null,
           candidateStability: aggStab,
           verdict: allUnsup ? 'unsupported' : allNotRun ? 'notrun' : anyFail ? 'error' : anyInconclusive ? 'inconclusive' : 'measured',
@@ -349,17 +359,19 @@
       else if (model.partial) model.status = 'partial';
       else if (model.runs.length > 0 && model.runs.every(r => r.status === 'unsupported')) model.status = 'unsupported';
       else if (model.runs.length > 0 && model.runs.every(r => r.status === 'notrun')) model.status = 'notrun';
-      else if (model.runs.some(r => r.status === 'inconclusive' || r.status === 'notrun')) model.status = 'inconclusive';
-      if (get(metadata, 'SourceFilesUnchanged') === false) { model.status = 'error'; model.warnings.push(String(get(metadata, 'SourceError', '目标文件在测量期间发生变化。'))); }
-      if (!model.runs.length) { model.status = 'inconclusive'; model.warnings.push('仅有汇总，缺少逐轮样本与负载证据。不能用于性能门禁。'); }
-      model.warnings.push('单目标测量不产生版本改善 / 退化结论。');
+      else if (model.runs.some(r => ['inconclusive','unsupported','notrun'].includes(r.status)) ||
+          get(get(model.environment,'Calibration'), 'Consistent') === false || get(model.environment,'AudioDevicesUnchanged') === false)
+        model.status = 'inconclusive';
+      if (get(metadata, 'SourceFilesUnchanged') === false) { model.status = 'error'; model.warnings.push(String(get(metadata, 'SourceError', '测试期间程序文件被改动。'))); }
+      if (!model.runs.length) { model.status = 'inconclusive'; model.warnings.push('只有汇总数据，缺少每轮明细，不能作为正式对比依据。'); }
+      model.warnings.push('单版本测试仅记录当前表现，不会判断变好或变差。');
     }
 
     let sampleCount = 0;
     for (const run of model.runs) sampleCount += run.samples.length;
-    if (sampleCount > MAX_SAMPLES) throw new Error('报告总样本量过大，请拆分为多个报告。');
+    if (sampleCount > MAX_SAMPLES) throw new Error('报告数据量过大，请拆分为多个报告。');
     model.title = filename(model.candidate || model.runs[0]?.observations?.TargetPath || sourceName);
-    if (!model.protocol) model.warnings.push('旧报告或缺少完整协议：可查看，不据此建立跨协议比较。');
+    if (!model.protocol) model.warnings.push('旧版格式报告，可以查看，但不建议与新版本直接对比。');
     return model;
   }
 
@@ -412,7 +424,7 @@
         { MetricName: 'Handle Count', MetricGroup: 'Performance', Unit: 'handles', BaselineValue: 276, CandidateValue: 276, DeltaAbsolute: 0, DeltaPercent: 0, DeltaPercentDefined: true, Verdict: 0 }
       ] });
     }
-    const raw = { SchemaVersion: 4, Profile: 'Standard', OverallVerdict: 0, BaselineTarget: '示例 · v1.37.exe', CandidateTarget: '示例 · v2.01.exe', TimestampUtc: '2026-12-05T00:00:00Z', Protocol: { Revision: 'SYNTHETIC DEMO — NOT A MEASUREMENT', SampleIntervalMs: 200 }, SourceFilesUnchanged: true, Rounds: 3, Runs: runs, Scenarios: scenarios, Limitations: ['所有数字均为合成示例，用于展示界面，不代表 SonicRoute 实测性能或优化收益。'] };
+    const raw = { SchemaVersion: 4, Profile: 'Standard', OverallVerdict: 0, BaselineTarget: '示例 · v1.37.exe', CandidateTarget: '示例 · v2.01.exe', TimestampUtc: '2026-12-05T00:00:00Z', Protocol: { Revision: 'SYNTHETIC DEMO — NOT A MEASUREMENT', SampleIntervalMs: 200 }, SourceFilesUnchanged: true, Rounds: 3, Runs: runs, Scenarios: scenarios, Limitations: ['以下数字均为演示数据，仅用于展示页面效果，不代表 SonicRoute 真实表现。'] };
     for (const s of scenarios) for (const m of s.MetricComparisons) {
       const limit = Math.max(m.MetricName === 'Total CPU Time' ? 30 : m.Unit === 'MB' ? 2 : 8, Math.abs(m.BaselineValue) * (m.MetricName === 'Total CPU Time' ? 0.05 : 0.1));
       const half = m.MetricName === 'Total CPU Time' ? 3 : m.Unit === 'MB' ? 0.3 : 0.2;

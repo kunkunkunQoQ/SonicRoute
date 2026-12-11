@@ -49,8 +49,20 @@ public static class ReviewPublisher
 
     public sealed record InputFile(string Name, string SHA256);
     public sealed record Revision(int Number, string RecordedUtc, string ReviewSha256, Review Review);
-    public sealed record Published(string ReportHtml, string ReportUrl, string ReportMarkdown, string ReviewFile, string ReviewStatus, string ReportSha256, int Revisions, List<string> CsvFiles);
-    internal sealed record Inputs(JsonElement Source, JsonElement? Metadata, JsonElement? Summary, string Name, List<InputFile> Files, string Digest);
+    public sealed record Published(string ReportHtml, string ReportUrl, string ReportMarkdown, string ReviewFile, string ReviewStatus, string ReportSha256, int Revisions, List<string> CsvFiles)
+    {
+        internal CompactReportDigest? Digest { get; init; }
+    }
+    internal sealed record Inputs(JsonElement Source, JsonElement? Metadata, JsonElement? Summary, string Name, List<InputFile> Files, string Digest)
+    {
+        private Comparison.SuiteComparisonResult? _comparison;
+        private List<ScenarioResult>? _runs;
+        internal Comparison.SuiteComparisonResult ComparisonResult => _comparison ??=
+            Source.Deserialize<Comparison.SuiteComparisonResult>(BenchmarkJson.DefaultOptions)
+            ?? throw new InvalidDataException("Invalid comparison report.");
+        internal List<ScenarioResult> Evidence => _runs ??= Source.Deserialize<List<ScenarioResult>>(BenchmarkJson.DefaultOptions)
+            ?? throw new InvalidDataException("Invalid single-run evidence.");
+    }
 
     /// <summary>
     /// Returns the report-view.json payload purely in-memory without writing any files to disk.
@@ -116,7 +128,7 @@ public static class ReviewPublisher
                             && root.TryGetProperty("Review", out var revEl)
                             && revEl.ValueKind == JsonValueKind.Object)
                         {
-                            var cachedReview = JsonSerializer.Deserialize<Review>(revEl.GetRawText(), BenchmarkJson.DefaultOptions);
+                            var cachedReview = revEl.Deserialize<Review>(BenchmarkJson.DefaultOptions);
                             if (cachedReview != null)
                             {
                                 reviewMatches = string.Equals(
@@ -153,7 +165,7 @@ public static class ReviewPublisher
         return JsonSerializer.Serialize(document, BenchmarkJson.DefaultOptions);
     }
 
-    public static Published Publish(string directory, bool finalize = false, bool exportCsv = false)
+    public static Published Publish(string directory, bool finalize = false, bool exportCsv = false, bool buildDigest = false)
     {
         directory = TrimTrailingSlash(Path.GetFullPath(directory));
         if (!Directory.Exists(directory))
@@ -224,12 +236,14 @@ public static class ReviewPublisher
             ReviewHistory = history
         };
 
-        string html = HtmlReporter.CreateDocument(document);
+        string viewJson = JsonSerializer.Serialize(document, BenchmarkJson.HtmlSafeOptions);
+        string html = HtmlReporter.CreateDocumentFromSafeJson(viewJson);
 
         // Verify measurement immutability before writing any derived output
         foreach (var file in inputs.Files)
         {
-            if (Hash(File.ReadAllBytes(Path.Combine(directory, file.Name))) != file.SHA256)
+            using var stream = File.OpenRead(Path.Combine(directory, file.Name));
+            if (!Convert.ToHexString(SHA256.HashData(stream)).Equals(file.SHA256, StringComparison.OrdinalIgnoreCase))
                 throw new ArgumentException("Measurements changed during report generation; no report was published.");
         }
 
@@ -238,17 +252,20 @@ public static class ReviewPublisher
             WriteAtomic(reviewPath, JsonSerializer.Serialize(review, BenchmarkJson.DefaultOptions));
         if (history.Count > 0)
             WriteAtomic(logPath, string.Join('\n', history.Select(r => JsonSerializer.Serialize(r, BenchmarkJson.CompactOptions))) + "\n");
-        WriteAtomic(Path.Combine(directory, "report-view.json"), JsonSerializer.Serialize(document, BenchmarkJson.DefaultOptions));
+        WriteAtomic(Path.Combine(directory, "report-view.json"), viewJson);
 
         // Generate unified Markdown + AI summary JSON alongside HTML/JSON (no silent failure swallowing)
         string mdPath = Path.Combine(directory, "report.md");
         WriteUnifiedMarkdown(directory, inputs, review.Status == "complete" ? review : null, mdPath);
 
-        var csvFiles = exportCsv ? CsvExporter.ExportFromDirectory(directory) : new List<string>();
+        var csvFiles = exportCsv ? CsvExporter.ExportInputs(directory, inputs) : new List<string>();
 
         string htmlPath = Path.Combine(directory, "report.html");
         WriteAtomic(htmlPath, html);
-        return new(htmlPath, new Uri(htmlPath).AbsoluteUri, mdPath, reviewPath, review.Status, inputs.Digest, history.Count, csvFiles);
+        return new Published(htmlPath, new Uri(htmlPath).AbsoluteUri, mdPath, reviewPath, review.Status, inputs.Digest, history.Count, csvFiles)
+        {
+            Digest = buildDigest ? AiSummaryFormatter.BuildCompactReportDigest(directory, inputs, review, review.Status) : null
+        };
     }
 
     internal static Inputs ReadInputsForDigest(string directory)
@@ -260,19 +277,26 @@ public static class ReviewPublisher
         return ReadInputs(directory);
     }
 
-    internal static Review? TryReadExistingReview(string directory)
+    internal static (Review? Review, string Status) ReadReviewForDigest(string directory, Inputs inputs)
     {
         string reviewPath = Path.Combine(directory, "ai-review.json");
-        if (!File.Exists(reviewPath)) return null;
+        if (!File.Exists(reviewPath)) return (null, "missing");
+
         try
         {
             RejectLinks(reviewPath);
-            if (new FileInfo(reviewPath).Length > 200_000) return null;
-            return JsonSerializer.Deserialize<Review>(File.ReadAllText(reviewPath, Encoding.UTF8), BenchmarkJson.DefaultOptions);
+            if (new FileInfo(reviewPath).Length > 200_000) return (null, "invalid");
+            var review = JsonSerializer.Deserialize<Review>(File.ReadAllText(reviewPath, Encoding.UTF8), BenchmarkJson.DefaultOptions);
+            if (review == null) return (null, "invalid");
+            if (!string.Equals(review.ReportSha256, inputs.Digest, StringComparison.OrdinalIgnoreCase))
+                return (null, "stale");
+            Validate(review, inputs);
+            return (review, review.Status);
         }
-        catch
+        catch (Exception ex) when (ex is ArgumentException or JsonException or IOException or UnauthorizedAccessException)
         {
-            return null;
+            // Broken review annotations must not hide or alter the underlying measurement digest.
+            return (null, "invalid");
         }
     }
 
@@ -283,8 +307,7 @@ public static class ReviewPublisher
 
         if (inputs.Name == "report.json")
         {
-            var suite = JsonSerializer.Deserialize<Comparison.SuiteComparisonResult>(inputs.Source.GetRawText(), BenchmarkJson.DefaultOptions)
-                ?? throw new InvalidOperationException("Failed to deserialize report.json for unified Markdown report.");
+            var suite = inputs.ComparisonResult;
             var (md, summaryJson) = AiSummaryFormatter.Generate(suite, directory, review);
             WriteAtomic(mdPath, md);
             WriteAtomic(aiMdPath, md);
@@ -292,15 +315,14 @@ public static class ReviewPublisher
         }
         else
         {
-            var evidence = JsonSerializer.Deserialize<List<ScenarioResult>>(inputs.Source.GetRawText(), BenchmarkJson.DefaultOptions)
-                ?? throw new InvalidOperationException("Failed to deserialize run_evidence.json for unified Markdown report.");
+            var evidence = inputs.Evidence;
             string target = inputs.Metadata?.TryGetProperty("Target", out var t) == true && t.ValueKind == JsonValueKind.String ? t.GetString() ?? "" : "";
             string? profile = inputs.Metadata?.TryGetProperty("Profile", out var p) == true && p.ValueKind == JsonValueKind.String ? p.GetString() : null;
             int? rounds = inputs.Metadata?.TryGetProperty("Rounds", out var r) == true && r.ValueKind == JsonValueKind.Number && r.TryGetInt32(out int rv) ? rv : null;
             bool partial = inputs.Metadata?.TryGetProperty("PartialResult", out var pr) == true && pr.ValueKind == JsonValueKind.True;
             bool unchanged = !(inputs.Metadata?.TryGetProperty("SourceFilesUnchanged", out var su) == true && su.ValueKind == JsonValueKind.False);
             var env = inputs.Metadata?.TryGetProperty("Environment", out var e) == true
-                ? JsonSerializer.Deserialize<SystemEnvironmentInfo>(e.GetRawText(), BenchmarkJson.DefaultOptions) ?? new()
+                ? e.Deserialize<SystemEnvironmentInfo>(BenchmarkJson.DefaultOptions) ?? new()
                 : new SystemEnvironmentInfo();
 
             var (md, summaryJson) = AiSummaryFormatter.GenerateSingleRun(
@@ -488,7 +510,7 @@ public static class ReviewPublisher
     private static string TrimTrailingSlash(string path) =>
         path.Length > 3 ? path.TrimEnd('\\', '/') : path;
 
-    private static void RejectLinks(string path)
+    internal static void RejectLinks(string path)
     {
         for (string? current = Path.GetFullPath(path); current != null; current = Path.GetDirectoryName(current))
             if ((Directory.Exists(current) || File.Exists(current)) && (File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0)

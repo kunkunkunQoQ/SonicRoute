@@ -296,7 +296,10 @@ function fixturePage(name, raw, reviewed = true) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'report.json'), JSON.stringify(raw));
   if (tool && fs.existsSync(tool)) {
-    const cmd = extra => JSON.parse(execFileSync(tool, ['report', '--input', dir, ...extra, '--json'], { encoding: 'utf8', windowsHide: true }));
+    const cmd = extra => {
+      try { return JSON.parse(execFileSync(tool, ['report', '--input', dir, ...extra, '--json'], { encoding: 'utf8', windowsHide: true })); }
+      catch (error) { throw new Error(error.stdout || error.message, {cause: error}); }
+    };
     const prepared = cmd([]);
     if (!reviewed) return prepared.ReportHtml;
     const file = path.join(dir, 'ai-review.json'), review = JSON.parse(fs.readFileSync(file, 'utf8'));

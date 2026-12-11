@@ -59,8 +59,7 @@ public static class BenchmarkExecutionService
 
         bool allowDesktop = config.AllowDesktopInteraction || opts.ContainsKey("allow-desktop-interaction");
         bool explicitAndroidRequest = module == BenchmarkModule.Android || !string.IsNullOrWhiteSpace(config.TargetDeviceSerial);
-        bool autoExpandAdb = !explicitAndroidRequest && capabilities?.HasCapability("adb_device") == true;
-        bool includeHardware = explicitAndroidRequest || autoExpandAdb;
+        bool includeHardware = explicitAndroidRequest;
 
         IReadOnlyList<IBenchmarkScenario> scenarios;
         if (!string.IsNullOrWhiteSpace(scenarioCsv))
@@ -70,7 +69,7 @@ public static class BenchmarkExecutionService
             {
                 var found = ScenarioRegistry.GetById(id) ?? throw new ArgumentException($"Unknown scenario ID: '{id}'.");
                 if (list.Any(s => s.Id.Equals(found.Id, StringComparison.OrdinalIgnoreCase)))
-                    throw new ArgumentException($"Duplicate scenario: '{id}'.");
+                    continue; // Legacy target_absent is an alias of the identical 10-rule load.
                 list.Add(found);
             }
             scenarios = list;
@@ -78,11 +77,6 @@ public static class BenchmarkExecutionService
         else
         {
             scenarios = ScenarioRegistry.GetScenariosForSuite(suiteName, module, profile, includeDesktop: allowDesktop, includeExternalHardware: includeHardware);
-            if (autoExpandAdb && capabilities != null && !capabilities.HasCapability("phone_edition"))
-            {
-                scenarios = scenarios.Where(s =>
-                    !s.RequiredCapabilities.Any(c => string.Equals(c, "phone_edition", StringComparison.OrdinalIgnoreCase))).ToArray();
-            }
         }
 
         if (scenarios.Count == 0) throw new ArgumentException("No scenarios match the request.");
@@ -150,7 +144,7 @@ public static class BenchmarkExecutionService
                 probeTarget,
                 workspaceRoot: workspaceRoot,
                 allowDesktopInteraction: opts.AllowDesktopInteraction,
-                token: token).ConfigureAwait(false);
+                token: token, discoverTargets: false, requested: scenarios).ConfigureAwait(false);
 
             if (isCompare && !config.AaControl && !historical
                 && !string.IsNullOrWhiteSpace(config.Baseline)
@@ -160,8 +154,7 @@ public static class BenchmarkExecutionService
                 CombineBaselineCapabilities(caps, CapabilityDetector.InspectTarget(config.Baseline), opts.AllowDesktopInteraction);
             }
 
-            if (HasSuiteAutoHardwareExpansion(config, caps))
-                (scenarios, profile, tier, opts, _) = ResolveRequest(config, preview: true, isCompare: isCompare, capabilities: caps);
+            ConstrainAndroidSelection(scenarios, caps, opts);
         }
 
         return BenchmarkPlan.Create(scenarios, tier, opts.Rounds, opts.CustomDurationSeconds, opts.SampleIntervalMs,
@@ -201,7 +194,7 @@ public static class BenchmarkExecutionService
         string outputDir = !string.IsNullOrWhiteSpace(config.OutputDirectory)
             ? Path.GetFullPath(config.OutputDirectory)
             : Path.Combine(Environment.CurrentDirectory, "benchmarks", jobId);
-        CreateFreshOutputDirectory(outputDir);
+        using var outputLease = AcquireOutputDirectory(outputDir);
 
         var job = new JobStatusRecord
         {
@@ -218,9 +211,8 @@ public static class BenchmarkExecutionService
             TotalSteps = execOpts.Rounds * scenarios.Count,
             CurrentPhase = "Preparing"
         };
-        JobManager.SaveJob(job);
-
         using var jobCts = JobManager.CreateJobCancellation(jobId, parentToken);
+        JobManager.SaveJob(job);
         var token = jobCts.Token;
         var evidence = new List<ScenarioResult>();
 
@@ -230,23 +222,9 @@ public static class BenchmarkExecutionService
                 hasTarget ? target : null,
                 workspaceRoot: workspaceRoot,
                 allowDesktopInteraction: execOpts.AllowDesktopInteraction,
-                token: token).ConfigureAwait(false);
+                token: token, discoverTargets: false, requested: scenarios).ConfigureAwait(false);
 
-            if (HasSuiteAutoHardwareExpansion(config, execOpts.Capabilities))
-            {
-                var caps = execOpts.Capabilities;
-                (scenarios, profile, tier, execOpts, _) = ResolveRequest(config, preview: false, isCompare: false, capabilities: caps);
-                if (!hasTarget)
-                    scenarios = scenarios.Where(s => !s.RequiresTargetExecutable).ToArray();
-                execOpts.Capabilities = caps;
-                if (hasTarget) ValidateGenericProcessSafety(scenarios, target, "target");
-                JobManager.MutateAndSave(job, j =>
-                {
-                    j.Scenarios = scenarios.Select(s => s.Id).ToList();
-                    j.Suites = config.Suites is { Count: > 0 } ? config.Suites : scenarios.Select(s => s.Category.ToString()).Distinct().ToList();
-                    j.TotalSteps = execOpts.Rounds * scenarios.Count;
-                });
-            }
+            ConstrainAndroidSelection(scenarios, execOpts.Capabilities, execOpts);
 
             execOpts.Logger = msg =>
             {
@@ -276,18 +254,25 @@ public static class BenchmarkExecutionService
                 {
                     TimestampUtc = sample.TimestampUtc,
                     ElapsedSeconds = Math.Round(sample.ElapsedMs / 1000.0, 2),
-                    CpuPercentPerCore = Math.Round(sample.InstantCpuPercentPerCore, 2),
+                    CpuPercentPerCore = sample.InstantCpuPercentPerCore is double cpu ? Math.Round(cpu, 2) : null,
                     PrivateMb = Math.Round(sample.PrivateBytes / 1048576.0, 2),
                     WorkingSetMb = Math.Round(sample.WorkingSetBytes / 1048576.0, 2),
                     Handles = sample.HandleCount,
                     Threads = sample.ThreadCount
                 };
-                job.LatestMetric = point;
+                JobManager.UpdateLatest(job, point);
                 JobManager.PublishEvent("live_sample", new { jobId, scenario = job.CurrentScenario, metric = point });
             };
 
             var targetFiles = hasTarget ? ComparisonRunner.CaptureTargetFiles(target) : new Dictionary<string, string>();
             var startedUtc = DateTime.UtcNow;
+            var observedEnvironment = await SystemEnvironmentInfo.CapturePreflightAsync(token).ConfigureAwait(false);
+            var protocol = MeasurementProtocol.Create(scenarios, tier, execOpts.CustomDurationSeconds, execOpts.SampleIntervalMs,
+                execOpts.CustomWarmupSeconds, profile, execOpts.CustomIterations, execOpts.CustomConcurrency, execOpts.CustomLoadScale);
+            PopulateProtocolExtras(protocol, execOpts.CustomRuleCount, execOpts.AllowDesktopInteraction, execOpts.TargetDeviceSerial, execOpts.TargetHost);
+            observedEnvironment.BindDevices(execOpts.Capabilities, protocol);
+            if (observedEnvironment.HostLoadBeforeRun is { BusyCpuPercent: >= 30 } load)
+                execOpts.Logger?.Invoke($"[WARNING] Whole-host CPU was {load.BusyCpuPercent:F1}% during the {load.WindowMs:F0} ms preflight; the run will retain all samples.");
             bool canceled = false;
 
             Dictionary<string, ProcessMetricSummary> summaries;
@@ -301,18 +286,31 @@ public static class BenchmarkExecutionService
                 summaries = evidence.GroupBy(e => e.ScenarioId).ToDictionary(g => g.Key, g => BenchmarkRunner.AverageSummaries(g.Select(x => x.Metrics).ToList()));
             }
 
+            foreach (var group in evidence.GroupBy(r => r.ScenarioId))
+            {
+                var reports = group.Select(r => r.Latency).OfType<LatencyReport>().ToList();
+                if (reports.Count < 2 || reports.Count != group.Count()) continue;
+                var aggregate = summaries[group.Key];
+                aggregate.PooledLatency = ComparisonRunner.AggregateLatencyReports(reports);
+                if (aggregate.PooledLatency?.PrimarySeries != null && reports.All(r => r.PrimarySeries?.ValidSampleCount > 0))
+                {
+                    aggregate.RoundDispersion ??= new();
+                    aggregate.RoundDispersion["PrimaryP50Ms"] = RoundDispersion.Calculate(reports.Select(r => r.PrimarySeries!.P50));
+                }
+            }
+
             // Always persist collected evidence (including partial results on cancellation!)
             JobManager.MutateAndSave(job, j => j.CurrentPhase = "Reporting");
 
             string summaryPath = Path.Combine(outputDir, "run_summary.json");
             string evidencePath = Path.Combine(outputDir, "run_evidence.json");
             string metaPath = Path.Combine(outputDir, "run_metadata.json");
-            File.WriteAllText(summaryPath, JsonSerializer.Serialize(summaries, BenchmarkJson.DefaultOptions), Encoding.UTF8);
-            File.WriteAllText(evidencePath, JsonSerializer.Serialize(evidence, BenchmarkJson.DefaultOptions), Encoding.UTF8);
+            using (var stream = File.Open(summaryPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, summaries, BenchmarkJson.CompactOptions);
+            using (var stream = File.Open(evidencePath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, evidence, BenchmarkJson.CompactOptions);
 
-            var protocol = MeasurementProtocol.Create(scenarios, tier, execOpts.CustomDurationSeconds, execOpts.SampleIntervalMs,
-                execOpts.CustomWarmupSeconds, profile, execOpts.CustomIterations, execOpts.CustomConcurrency, execOpts.CustomLoadScale);
-            PopulateProtocolExtras(protocol, execOpts.CustomRuleCount, execOpts.AllowDesktopInteraction, execOpts.TargetDeviceSerial, execOpts.TargetHost);
+            observedEnvironment.VerifyDevices();
 
             bool sourceFilesUnchanged = true;
             string? sourceError = null;
@@ -329,13 +327,15 @@ public static class BenchmarkExecutionService
             var metadata = new
             {
                 SchemaVersion = 5,
-                ToolVersion = "2.0.0",
+                ToolVersion = "2.1.0",
                 JobId = jobId,
                 Profile = profile.ToString(),
                 Categories = scenarios.Select(s => s.Category.ToString()).Distinct().ToList(),
                 Protocol = protocol,
                 TimestampUtc = startedUtc,
                 Target = target,
+                TargetVersion = execOpts.Capabilities.Target?.Version,
+                TargetEdition = execOpts.Capabilities.Target?.Edition,
                 TargetFiles = targetFiles,
                 SourceFilesUnchanged = sourceFilesUnchanged,
                 SourceError = sourceError,
@@ -344,11 +344,12 @@ public static class BenchmarkExecutionService
                 RequestedDurationSeconds = execOpts.CustomDurationSeconds,
                 SampleIntervalMs = execOpts.SampleIntervalMs,
                 Rounds = execOpts.Rounds,
-                Environment = SystemEnvironmentInfo.CaptureCurrent()
+                Environment = observedEnvironment
             };
-            File.WriteAllText(metaPath, JsonSerializer.Serialize(metadata, BenchmarkJson.DefaultOptions), Encoding.UTF8);
+            using (var stream = File.Open(metaPath, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                JsonSerializer.Serialize(stream, metadata, BenchmarkJson.CompactOptions);
 
-            var published = ReviewPublisher.Publish(outputDir, finalize: false, exportCsv: config.ExportCsv);
+            var published = ReviewPublisher.Publish(outputDir, finalize: false, exportCsv: config.ExportCsv, buildDigest: true);
 
             int completedCount = evidence.Count(r => r.Success && r.ExecutionState == ScenarioExecutionState.Completed);
             int unsupportedCount = evidence.Count(r => r.ExecutionState == ScenarioExecutionState.Unsupported);
@@ -357,7 +358,7 @@ public static class BenchmarkExecutionService
 
             bool anyHardFailure = !sourceFilesUnchanged || failedCount > 0;
             bool allUnsupported = evidence.Count > 0 && unsupportedCount == evidence.Count;
-            bool badSampling = evidenceInsufficientCount > 0 || evidence.Any(r => r.Success && r.Metrics.SamplingQuality?.SuitableForComparison == false);
+            bool badSampling = observedEnvironment.AudioDevicesUnchanged == false || unsupportedCount > 0 || observedEnvironment.Calibration?.Consistent == false || evidenceInsufficientCount > 0 || evidence.Any(r => r.Success && r.Metrics.SamplingQuality?.SuitableForComparison == false);
 
             int exitCode;
             string status;
@@ -427,8 +428,8 @@ public static class BenchmarkExecutionService
                         Name = config.SaveBaseline,
                         TargetPath = target,
                         ExeSha256 = ComparisonRunner.ComputeFileSha256(target),
-                        Version = FileVersionInfo.GetVersionInfo(target).FileVersion ?? "1.0",
-                        Environment = SystemEnvironmentInfo.CaptureCurrent(),
+                        Version = execOpts.Capabilities.Target?.Version ?? "",
+                        Environment = observedEnvironment,
                         Scenarios = validScenarios
                     };
                     BaselineStore.Save(config.SaveBaseline, stored);
@@ -449,7 +450,7 @@ public static class BenchmarkExecutionService
             });
 
             object runOutcomeSummary;
-            try { runOutcomeSummary = AiSummaryFormatter.BuildCompactReportDigest(outputDir); }
+            try { runOutcomeSummary = published.Digest ?? AiSummaryFormatter.BuildCompactReportDigest(outputDir); }
             catch { runOutcomeSummary = summaries; }
 
             return new ExecutionOutcome
@@ -530,7 +531,7 @@ public static class BenchmarkExecutionService
         string outputDir = !string.IsNullOrWhiteSpace(config.OutputDirectory)
             ? Path.GetFullPath(config.OutputDirectory)
             : Path.Combine(Environment.CurrentDirectory, "benchmarks", jobId);
-        CreateFreshOutputDirectory(outputDir);
+        using var outputLease = AcquireOutputDirectory(outputDir);
 
         var job = new JobStatusRecord
         {
@@ -548,9 +549,8 @@ public static class BenchmarkExecutionService
             TotalSteps = execOpts.Rounds * scenarios.Count * (storedBaseline != null ? 1 : 2),
             CurrentPhase = "Preparing"
         };
-        JobManager.SaveJob(job);
-
         using var jobCts = JobManager.CreateJobCancellation(jobId, parentToken);
+        JobManager.SaveJob(job);
         var token = jobCts.Token;
         SuiteComparisonResult? result = null;
 
@@ -560,26 +560,12 @@ public static class BenchmarkExecutionService
                 candidate,
                 workspaceRoot: workspaceRoot,
                 allowDesktopInteraction: execOpts.AllowDesktopInteraction,
-                token: token).ConfigureAwait(false);
+                token: token, discoverTargets: false, requested: scenarios).ConfigureAwait(false);
 
             if (!config.AaControl && storedBaseline == null && File.Exists(baseline))
                 CombineBaselineCapabilities(execOpts.Capabilities, CapabilityDetector.InspectTarget(baseline), execOpts.AllowDesktopInteraction);
 
-            if (HasSuiteAutoHardwareExpansion(config, execOpts.Capabilities))
-            {
-                var caps = execOpts.Capabilities;
-                (scenarios, profile, tier, execOpts, _) = ResolveRequest(config, preview: false, isCompare: true, capabilities: caps);
-                execOpts.Capabilities = caps;
-                ValidateGenericProcessSafety(scenarios, candidate, "candidate");
-                if (storedBaseline == null && File.Exists(baseline))
-                    ValidateGenericProcessSafety(scenarios, baseline, "baseline");
-                JobManager.MutateAndSave(job, j =>
-                {
-                    j.Scenarios = scenarios.Select(s => s.Id).ToList();
-                    j.Suites = config.Suites is { Count: > 0 } ? config.Suites : scenarios.Select(s => s.Category.ToString()).Distinct().ToList();
-                    j.TotalSteps = execOpts.Rounds * scenarios.Count * (storedBaseline != null ? 1 : 2);
-                });
-            }
+            ConstrainAndroidSelection(scenarios, execOpts.Capabilities, execOpts);
 
             execOpts.Logger = msg =>
             {
@@ -609,13 +595,13 @@ public static class BenchmarkExecutionService
                 {
                     TimestampUtc = sample.TimestampUtc,
                     ElapsedSeconds = Math.Round(sample.ElapsedMs / 1000.0, 2),
-                    CpuPercentPerCore = Math.Round(sample.InstantCpuPercentPerCore, 2),
+                    CpuPercentPerCore = sample.InstantCpuPercentPerCore is double cpu ? Math.Round(cpu, 2) : null,
                     PrivateMb = Math.Round(sample.PrivateBytes / 1048576.0, 2),
                     WorkingSetMb = Math.Round(sample.WorkingSetBytes / 1048576.0, 2),
                     Handles = sample.HandleCount,
                     Threads = sample.ThreadCount
                 };
-                job.LatestMetric = point;
+                JobManager.UpdateLatest(job, point);
                 JobManager.PublishEvent("live_sample", new { jobId, scenario = job.CurrentScenario, side = job.CurrentSide, metric = point });
             };
 
@@ -624,12 +610,9 @@ public static class BenchmarkExecutionService
             JobManager.MutateAndSave(job, j => j.CurrentPhase = "Reporting");
 
             result.ReportHtmlPath = Path.Combine(outputDir, "report.html");
-            var (aiMd, aiJson) = AiSummaryFormatter.Generate(result, outputDir);
             result.AiSummaryMdPath = Path.Combine(outputDir, "ai-summary.md");
-            File.WriteAllText(result.AiSummaryMdPath, aiMd, Encoding.UTF8);
-            File.WriteAllText(Path.Combine(outputDir, "ai-summary.json"), aiJson, Encoding.UTF8);
             string reportJsonPath = JsonReporter.SaveComparisonReport(result, outputDir);
-            var published = ReviewPublisher.Publish(outputDir, finalize: false, exportCsv: config.ExportCsv);
+            var published = ReviewPublisher.Publish(outputDir, finalize: false, exportCsv: config.ExportCsv, buildDigest: true);
 
             int completedCount = result.Runs.Count(r => r.Result.Success && r.Result.ExecutionState == ScenarioExecutionState.Completed);
             int unsupportedCount = result.Runs.Count(r => r.Result.ExecutionState == ScenarioExecutionState.Unsupported);
@@ -685,7 +668,7 @@ public static class BenchmarkExecutionService
             });
 
             object compareOutcomeSummary;
-            try { compareOutcomeSummary = AiSummaryFormatter.BuildCompactReportDigest(outputDir); }
+            try { compareOutcomeSummary = published.Digest ?? AiSummaryFormatter.BuildCompactReportDigest(outputDir); }
             catch
             {
                 compareOutcomeSummary = new
@@ -717,8 +700,8 @@ public static class BenchmarkExecutionService
                 FailedCount = failedCount,
                 UnsupportedCount = unsupportedCount,
                 Summary = compareOutcomeSummary,
-                AiSummaryMarkdown = aiMd,
-                AiSummaryJson = aiJson
+                AiSummaryMarkdown = File.ReadAllText(result.AiSummaryMdPath),
+                AiSummaryJson = File.ReadAllText(Path.Combine(outputDir, "ai-summary.json"))
             };
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -789,11 +772,29 @@ public static class BenchmarkExecutionService
             throw new ArgumentException($"Refusing to run unisolated 'generic_process' against SonicRoute {role} '{Path.GetFileName(executablePath)}': generic_process would touch production %LocalAppData%\\SonicRoute or collide with running instances. Use isolated SonicRoute scenarios instead.");
     }
 
-    private static bool HasSuiteAutoHardwareExpansion(BenchmarkRunConfig config, CapabilityReport? caps) =>
-        caps != null
-        && caps.HasCapability("adb_device")
-        && (config.Scenarios == null || config.Scenarios.Count == 0)
-        && (config.Features == null || config.Features.Count == 0);
+    private static void ConstrainAndroidSelection(
+        IReadOnlyList<IBenchmarkScenario> scenarios, CapabilityReport capabilities, ExecutionOptions opts)
+    {
+        if (!scenarios.Any(s => s.RequiredCapabilities.Contains("adb_device", StringComparer.OrdinalIgnoreCase))) return;
+        var cap = capabilities.Capabilities.FirstOrDefault(x => x.Id == "adb_device");
+        if (cap == null || !cap.Available) return;
+
+        var devices = capabilities.Android.Devices.Where(d => d.IsAuthorized).ToArray();
+        var requested = opts.TargetDeviceSerial;
+        if (string.IsNullOrWhiteSpace(requested) && devices.Length == 1)
+        {
+            opts.TargetDeviceSerial = devices[0].Serial;
+            return;
+        }
+        if (!string.IsNullOrWhiteSpace(requested)
+            && devices.Any(d => string.Equals(d.Serial, requested, StringComparison.Ordinal)))
+            return;
+
+        cap.Available = false;
+        cap.Details = string.IsNullOrWhiteSpace(requested)
+            ? "Multiple Android devices are authorized. Select a specific device before running this specialty."
+            : "The selected Android device is not currently authorized.";
+    }
 
     private static void CombineBaselineCapabilities(CapabilityReport candidateCaps, TargetBinaryInfo baselineInfo, bool allowDesktopInteraction)
     {
@@ -801,7 +802,7 @@ public static class BenchmarkExecutionService
         {
             bool baselineAvailable = cap.Id switch
             {
-                "sonic_route_isolation" => baselineInfo.IsSonicRoute,
+                "sonic_route_isolation" => baselineInfo.SupportsIsolation,
                 "native_control_ipc" => baselineInfo.SupportsNativeControlLikely,
                 "phone_edition" => baselineInfo.SupportsPhoneFeatures,
                 _ => true
@@ -857,8 +858,23 @@ public static class BenchmarkExecutionService
         if (config.Iterations.HasValue) d["iterations"] = config.Iterations.Value.ToString(CultureInfo.InvariantCulture);
         if (config.Concurrency.HasValue) d["concurrency"] = config.Concurrency.Value.ToString(CultureInfo.InvariantCulture);
         if (config.LoadScale.HasValue) d["load-scale"] = config.LoadScale.Value.ToString(CultureInfo.InvariantCulture);
+        if (config.RuleCount.HasValue) d["rule-count"] = config.RuleCount.Value.ToString(CultureInfo.InvariantCulture);
         if (config.AllowDesktopInteraction) d["allow-desktop-interaction"] = "true";
         return d;
+    }
+
+    private static FileStream AcquireOutputDirectory(string path)
+    {
+        CreateFreshOutputDirectory(path);
+        var marker = Path.Combine(path, ".benchmarklab-running");
+        var lease = new FileStream(marker, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose);
+        try
+        {
+            if (Directory.EnumerateFileSystemEntries(path).Any(f => !f.Equals(marker, StringComparison.OrdinalIgnoreCase)))
+                throw new ArgumentException("Output directory acquired by another job.");
+            return lease;
+        }
+        catch { lease.Dispose(); throw; }
     }
 
     public static void CreateFreshOutputDirectory(string path)

@@ -15,7 +15,7 @@ if ($RunId -notmatch '^[A-Za-z0-9][A-Za-z0-9._-]{0,90}$') {
 }
 
 $verifyFeatures = @()
-$allowed = @('cpu','statistics','sampling','protocol','latency','stability','capabilities','jobs','reports','studio','sandbox','cleanup','lifecycle','viewer-data','viewer-ui')
+$allowed = @('cpu','statistics','sampling','protocol','workflow','latency','stability','capabilities','jobs','reports','studio','sandbox','cleanup','lifecycle','viewer-data','viewer-ui')
 
 if ($Mode -eq 'Targeted') {
     if (!$Feature) { throw "Targeted mode requires -Feature ($($allowed -join ','))." }
@@ -116,9 +116,20 @@ $failure = $null
 $cleanupSucceeded = $false
 
 function Invoke-Check([string]$Name, [string]$Executable, [string[]]$Arguments, [int[]]$AllowedExitCodes = @(0)) {
-    & $Executable @Arguments 2>&1 | Tee-Object -FilePath (Join-Path $evidence "$Name.log") | Out-Host
-    $code = $LASTEXITCODE
+    $native = (Get-Command -Name $Executable -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+    $log = Join-Path $evidence "$Name.log"
+    # Windows PowerShell wraps native stderr as ErrorRecord, even when the
+    # executable exits successfully. Relax that preference only while running
+    # the native command; its measured exit code decides the check outcome.
+    $PSNativeCommandUseErrorActionPreference = $false
+    $global:LASTEXITCODE = $null
+    & {
+        $ErrorActionPreference = 'Continue'
+        & $native @Arguments 2>&1
+    } | ForEach-Object { "$_" } | Tee-Object -FilePath $log | Out-Host
+    $code = $global:LASTEXITCODE
     $checks.Add([pscustomobject]@{ Name = $Name; ExitCode = $code; AllowedExitCodes = $AllowedExitCodes })
+    if ($null -eq $code) { throw "$Name did not return a native exit code; evidence preserved." }
     if ($code -notin $AllowedExitCodes) { throw "$Name failed with exit code $code; evidence preserved." }
 }
 
@@ -155,9 +166,23 @@ try {
         $verifyArgs = @('verify', '--output', $verification)
         if ($verifyFeatures.Count -gt 0) { $verifyArgs += @('--feature', ($verifyFeatures -join ',')) }
         Invoke-Check 'verify' $tool $verifyArgs
+        if ($verifyFeatures.Count -eq 0 -or 'lifecycle' -in $verifyFeatures) {
+            $toolDll = [IO.Path]::ChangeExtension($tool, '.dll')
+            Invoke-Check 'verify-dotnet-host' 'dotnet' @($toolDll, 'verify', '--feature', 'lifecycle', '--json', '--output', (Join-Path $runRoot 'verify-dotnet-host'))
+        }
 
         Invoke-Check 'capabilities' $tool @('capabilities', '--json')
         Invoke-Check 'plan' $tool @('plan', '--aa', '--profile', 'light', '--suite', 'performance,stability,latency', '--json')
+
+        if ($Mode -eq 'Targeted' -and 'workflow' -in $verifyFeatures) {
+            $compareOut = Join-Path $evidence 'compare-aa-smoke'
+            Invoke-Check 'compare-aa-smoke' $tool @('compare', '--aa', '--candidate', $tool, '--profile', 'custom',
+                '--feature', 'self', '--rounds', '1', '--duration', '2', '--warmup', '0', '--output', $compareOut, '--json') @(4)
+            $outcome = Get-Content -LiteralPath (Join-Path $evidence 'compare-aa-smoke.log') -Raw | ConvertFrom-Json
+            if ($outcome.Status -ne 'INCONCLUSIVE' -or $outcome.CompletedCount -ne 2 -or $outcome.FailedCount -ne 0) {
+                throw 'Host-only A/A smoke should retain both measured sides without making a regression decision.'
+            }
+        }
 
         if ($Target) {
             Invoke-Check 'target-smoke' $tool @('run', '--target', ([IO.Path]::GetFullPath($Target)), '--profile', 'light', '--scenario', 'idle_empty', '--duration', '2', '--output', (Join-Path $evidence 'target-smoke'), '--csv', '--json')

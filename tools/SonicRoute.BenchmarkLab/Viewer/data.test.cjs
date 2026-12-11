@@ -1,6 +1,16 @@
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const D = require('./data.js');
+test('probe-only timing, mixed capability gaps, and explicit invalid states remain distinct', () => {
+  const probe = { ScenarioId: 'network_transport_latency', Success: true, ExecutionState: 'Completed',
+    Metrics: { DurationSeconds: 0.035, SampleCount: 0, MeasurementValid: true },
+    Latency: { PrimaryMetricName: 'Echo', Series: [{ Name: 'Echo', ValidSampleCount: 8, P50: 0.2 }] } };
+  assert.equal(D.normalize([probe]).status, 'measured');
+  assert.equal(D.normalize([probe, { ScenarioId: 'phone', ExecutionState: 'Unsupported' }]).status, 'inconclusive');
+  assert.equal(D.normalize([{ ...probe, ExecutionState: 'Failed' }]).status, 'error');
+  assert.equal(D.normalize([{ ...probe, ExecutionState: 'Unknown' }]).status, 'inconclusive');
+});
+
 const clone = value => JSON.parse(JSON.stringify(value));
 const demoRaw = () => { const raw = clone(D.demo().source); delete raw.SyntheticExample; return raw; };
 
@@ -275,7 +285,7 @@ test('multi-round single-target run aggregates Stability across all rounds clean
   assert.equal(st.LeakedComOwnersAtExit, 2);
   assert.equal(st.LeakedMtaCookiesAtExit, 2);
   assert.equal(st.ShortWindowUnreliable, true);
-  assert.equal(st.PrivateBytesSlopeMbPerMin, 0);
-  assert.equal(st.PrivateBytesSlopeR2, 0);
+  assert.equal(st.PrivateBytesSlopeMbPerMin, null);
+  assert.equal(st.PrivateBytesSlopeR2, null);
   assert.equal(st.Timeline.length, 2);
 });

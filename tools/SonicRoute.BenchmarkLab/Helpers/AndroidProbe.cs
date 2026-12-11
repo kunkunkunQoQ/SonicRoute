@@ -27,9 +27,10 @@ public sealed class AndroidProbeSnapshot
 public sealed class ClockSyncEstimate
 {
     public bool Valid { get; set; }
-    public double OffsetMs { get; set; }       // Estimated (DeviceClockUtcMs - HostClockUtcMs)
-    public double UncertaintyMs { get; set; }  // ± RTT/2 (+500ms if device clock lacks ms precision)
-    public double MinRttMs { get; set; }
+    public List<object> Probes { get; set; } = new();
+    public double? OffsetMs { get; set; }       // Estimated (DeviceClockUtcMs - HostClockUtcMs)
+    public double? UncertaintyMs { get; set; }  // ± RTT/2 (+500ms if device clock lacks ms precision)
+    public double? MinRttMs { get; set; }
     public string? Error { get; set; }
 }
 
@@ -151,7 +152,7 @@ public static class AndroidProbe
     }
 
     /// <summary>
-    /// NTP-style 4-timestamp clock offset estimation between host UTC and Android device UTC.
+    /// Bracketed single-device-timestamp offset estimate between host UTC and Android device UTC.
     /// Captures t1 strictly after host:transport, computes t4 = t1 + RTT, and adds ±500ms
     /// quantization uncertainty (+500ms centering) if device date lacks millisecond precision.
     /// </summary>
@@ -161,54 +162,43 @@ public static class AndroidProbe
         double bestRtt = double.MaxValue;
         double bestOffset = 0;
         int valid = 0;
+        var observations = new List<object>();
 
         int count = Math.Clamp(probes, 1, 10);
         for (int i = 0; i < count; i++)
         {
             token.ThrowIfCancellationRequested();
             var (ok, t1UtcMs, rttMs, output) = await ExecuteAdbShellCoreAsync(serial, "date +%s%3N", 2000, token).ConfigureAwait(false);
-            if (!ok || rttMs <= 0) continue;
-
-            double t4UtcMs = t1UtcMs + rttMs;
-            double hostMid = (t1UtcMs + t4UtcMs) / 2.0;
-
-            string digits = output.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).FirstOrDefault()?.Trim() ?? "";
-            if (digits.EndsWith("3N", StringComparison.Ordinal))
+            string digits = output.Trim();
+            bool whole = digits.Length == 10 || digits.EndsWith("3N", StringComparison.Ordinal);
+            if (digits.EndsWith("3N", StringComparison.Ordinal)) digits = digits[..^2].TrimEnd('%');
+            if (!ok || rttMs <= 0 || digits.Length != (whole ? 10 : 13) ||
+                !long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out long stamp))
             {
-                // Device date ignores %3N and truncates to whole seconds [0, 1000)ms: center at +500ms with ±500ms extra bound.
-                if (long.TryParse(digits[..^2], NumberStyles.Integer, CultureInfo.InvariantCulture, out long secs))
-                {
-                    double devMs = secs * 1000.0 + 500.0;
-                    double uncertainty = rttMs / 2.0 + 500.0;
-                    if (uncertainty < bestUncertainty || (Math.Abs(uncertainty - bestUncertainty) < 1e-6 && rttMs < bestRtt))
-                    {
-                        bestUncertainty = uncertainty;
-                        bestRtt = rttMs;
-                        bestOffset = devMs - hostMid;
-                    }
-                    valid++;
-                }
+                observations.Add(new { Attempt = i + 1, Valid = false });
+                continue;
             }
-            else if (long.TryParse(digits, NumberStyles.Integer, CultureInfo.InvariantCulture, out long devMs))
+            double halfBin = whole ? 500 : 0.5;
+            double offset = stamp * (whole ? 1000d : 1d) + halfBin - (t1UtcMs + rttMs / 2);
+            double uncertainty = rttMs / 2 + halfBin;
+            observations.Add(new { Attempt = i + 1, Valid = true, OffsetMs = offset, RttMs = rttMs, UncertaintyMs = uncertainty });
+            valid++;
+            if (uncertainty < bestUncertainty)
             {
-                double uncertainty = rttMs / 2.0;
-                if (uncertainty < bestUncertainty || (Math.Abs(uncertainty - bestUncertainty) < 1e-6 && rttMs < bestRtt))
-                {
-                    bestUncertainty = uncertainty;
-                    bestRtt = rttMs;
-                    bestOffset = devMs - hostMid;
-                }
-                valid++;
+                bestUncertainty = uncertainty;
+                bestRtt = rttMs;
+                bestOffset = offset;
             }
         }
 
-        if (valid == 0) return new ClockSyncEstimate { Valid = false, Error = "Could not query device clock over ADB." };
+        if (valid == 0) return new ClockSyncEstimate { Valid = false, Probes = observations, Error = "Could not query device clock over ADB." };
         return new ClockSyncEstimate
         {
             Valid = true,
-            OffsetMs = Math.Round(bestOffset, 2),
-            UncertaintyMs = Math.Round(bestUncertainty, 2),
-            MinRttMs = Math.Round(bestRtt, 2)
+            Probes = observations,
+            OffsetMs = bestOffset,
+            UncertaintyMs = bestUncertainty,
+            MinRttMs = bestRtt
         };
     }
 

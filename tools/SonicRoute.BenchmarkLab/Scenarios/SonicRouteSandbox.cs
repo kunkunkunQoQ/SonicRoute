@@ -27,7 +27,7 @@ public sealed class SonicRouteSandbox : IDisposable
     private int _revision;
     private int? _verifiedProcessId;
     private string _lastRuleName = "";
-    private string? _resolvedEdition;
+    private volatile string? _resolvedEdition;
     private string? _cachedExePath;
     private string[]? _cachedEditionCandidates;
 
@@ -225,7 +225,8 @@ public sealed class SonicRouteSandbox : IDisposable
     public async Task<HostStatusSnapshot?> TryProbeNativeStatusAsync(SonicRouteControlClient control, ProcessMonitor monitor, CancellationToken token)
     {
         var (status, _) = await control.TryGetStatusAsync(monitor.ProcessId, token, 1500).ConfigureAwait(false);
-        if (status != null && status.Pid == monitor.ProcessId)
+        if (status != null && status.Pid == monitor.ProcessId
+            && string.Equals(Path.TrimEndingDirectorySeparator(status.DataDirectory), Path.TrimEndingDirectorySeparator(SandboxPath), StringComparison.OrdinalIgnoreCase))
         {
             NativeControlAvailable = true;
             return status;
@@ -236,25 +237,39 @@ public sealed class SonicRouteSandbox : IDisposable
     public static void AttachGcTelemetry(ProcessMetricSummary summary, HostStatusSnapshot? start, HostStatusSnapshot? end)
     {
         if (start == null || end == null) return;
-        double duration = Math.Max(0.001, summary.DurationSeconds);
-        long allocDelta = Math.Max(0, end.Allocated - start.Allocated);
+        if (!start.CountersPresent || !end.CountersPresent || start.Pid <= 0 || start.Pid != end.Pid ||
+            start.Allocated < 0 || end.Allocated < start.Allocated || end.Gen0 < start.Gen0 || end.Gen1 < start.Gen1 ||
+            end.Gen2 < start.Gen2 || end.Messages < start.Messages || end.Dispatches < start.Dispatches ||
+            end.TimerFires < start.TimerFires || end.SystemEvents < start.SystemEvents ||
+            start.RequestQpc <= 0 || start.ResponseQpc < start.RequestQpc || end.RequestQpc <= start.ResponseQpc ||
+            end.ResponseQpc < end.RequestQpc)
+        {
+            summary.ManagedMemoryNotes = "Unmeasured: incomplete/reset NativeControl counters or invalid QPC brackets.";
+            return;
+        }
+        double min = (end.RequestQpc - start.ResponseQpc) / (double)Stopwatch.Frequency;
+        double max = (end.ResponseQpc - start.RequestQpc) / (double)Stopwatch.Frequency;
+        double duration = (min + max) / 2;
+        long allocDelta = end.Allocated - start.Allocated;
         summary.GcTelemetry = new GcTelemetrySummary
         {
             Available = true,
             Source = "NativeControl.status",
+            WindowSeconds = duration,
+            BoundaryUncertaintyMs = (max - min) * 500,
             StartAllocatedBytes = start.Allocated,
             EndAllocatedBytes = end.Allocated,
             AllocatedBytesPerSecond = allocDelta / duration,
             StartManagedHeapBytes = start.ManagedHeap,
             EndManagedHeapBytes = end.ManagedHeap,
             LastGcHeapBytes = end.LastGcHeap,
-            Gen0CollectionsDelta = Math.Max(0, end.Gen0 - start.Gen0),
-            Gen1CollectionsDelta = Math.Max(0, end.Gen1 - start.Gen1),
-            Gen2CollectionsDelta = Math.Max(0, end.Gen2 - start.Gen2),
-            UiMessagesDelta = Math.Max(0, end.Messages - start.Messages),
-            UiDispatchesDelta = Math.Max(0, end.Dispatches - start.Dispatches),
-            TimerFiresDelta = Math.Max(0, end.TimerFires - start.TimerFires),
-            SystemEventsDelta = Math.Max(0, end.SystemEvents - start.SystemEvents)
+            Gen0CollectionsDelta = end.Gen0 - start.Gen0,
+            Gen1CollectionsDelta = end.Gen1 - start.Gen1,
+            Gen2CollectionsDelta = end.Gen2 - start.Gen2,
+            UiMessagesDelta = end.Messages - start.Messages,
+            UiDispatchesDelta = end.Dispatches - start.Dispatches,
+            TimerFiresDelta = end.TimerFires - start.TimerFires,
+            SystemEventsDelta = end.SystemEvents - start.SystemEvents
         };
         summary.ManagedMemoryNotes = $"Measured via NativeControl.status: Allocated Δ={allocDelta:N0} B ({allocDelta / duration / 1024:F1} KB/s), ManagedHeap={end.ManagedHeap / 1024.0 / 1024.0:F2} MB, GC Δ(0/1/2)={summary.GcTelemetry.Gen0CollectionsDelta}/{summary.GcTelemetry.Gen1CollectionsDelta}/{summary.GcTelemetry.Gen2CollectionsDelta}.";
     }
@@ -264,11 +279,11 @@ public sealed class SonicRouteSandbox : IDisposable
         if (control != null && NativeControlAvailable && !monitor.Process.HasExited && !token.IsCancellationRequested)
         {
             bool clean = await control.TryRequestCleanExitAsync(monitor.Process, token, 5000).ConfigureAwait(false);
-            if (clean) return SonicRouteControlClient.ReadExitReceipt(SandboxPath, monitor.ProcessId);
+            if (clean && monitor.Process.HasExited && monitor.Process.ExitCode == 0) return SonicRouteControlClient.ReadExitReceipt(SandboxPath, monitor.ProcessId);
         }
         monitor.Kill();
         monitor.WaitForExit(3000);
-        return SonicRouteControlClient.ReadExitReceipt(SandboxPath, monitor.ProcessId);
+        return null;
     }
 
     public async Task<bool> VerifyReloadAsync(ProcessMonitor monitor, CancellationToken token)

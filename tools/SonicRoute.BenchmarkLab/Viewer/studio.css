@@ -53,6 +53,19 @@
   font-size: 12px; overflow-wrap: anywhere;
 }
 #history-search { min-width: min(260px, 100%); }
+.studio-start { display: grid; gap: 14px; align-items: start; }
+.studio-start .studio-target { width: min(100%, 640px); margin-top: 0; }
+.studio-start .studio-target select, .studio-start .studio-target input { width: 100%; }
+.studio-start .studio-target input { margin-top: 8px; }
+.studio-start-actions { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+.studio-start .panel-footnote { margin: 0; }
+.studio-mode-row button[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); font-weight: 650; }
+.studio-secondary-actions { margin-block: 12px; }
+#studio-scenarios .scenario-picker { margin-block: 10px; }
+.studio-verdict { font-size: 1.1rem; font-weight: 650; margin: 16px 0 0; }
+.studio-result-summary { display: grid; gap: 4px; margin-block: 12px 4px; }
+.studio-result-summary[hidden] { display: none; }
+.studio-result-summary p { margin: 0; }
 
 .modal-backdrop {
   position: fixed; inset: 0; z-index: 60; background: rgba(0, 0, 0, 0.48);

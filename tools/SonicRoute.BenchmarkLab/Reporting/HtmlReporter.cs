@@ -26,18 +26,20 @@ public static class HtmlReporter
         return path;
     }
 
-    internal static string CreateDocument(object data)
+    internal static string CreateDocument(object data) => CreateDocumentFromSafeJson(JsonSerializer.Serialize(data, BenchmarkJson.HtmlSafeOptions));
+
+    internal static string CreateDocumentFromSafeJson(string safeJson)
     {
         string html = ReadAsset("index.html")
             .Replace("<link rel=\"stylesheet\" href=\"style.css\">", "<style>" + ReadAsset("style.css") + "</style>")
-            .Replace("<script id=\"report-data\" type=\"application/json\">null</script>",
-                "<script id=\"report-data\" type=\"application/json\">" + JsonSerializer.Serialize(data, BenchmarkJson.HtmlSafeOptions) + "</script>")
             .Replace("<script src=\"data.js\"></script>", "<script>" + ReadAsset("data.js") + "</script>")
             .Replace("<script src=\"icons.js\"></script>", "<script>" + ReadAsset("icons.js") + "</script>")
             .Replace("<script src=\"charts.js\"></script>", "<script>" + ReadAsset("charts.js") + "</script>")
             .Replace("<script src=\"workspace.js\"></script>", "<script>" + ReadAsset("workspace.js") + "</script>")
             .Replace("<script src=\"app.js\"></script>", "<script>" + ReadAsset("app.js") + "</script>");
-        return html;
+        // Insert evidence last, so its size cannot multiply intermediate template allocations.
+        return html.Replace("<script id=\"report-data\" type=\"application/json\">null</script>",
+            "<script id=\"report-data\" type=\"application/json\">" + safeJson + "</script>");
     }
 
     internal static string CreateStudioDocument(string apiToken)

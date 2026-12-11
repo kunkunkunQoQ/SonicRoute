@@ -39,6 +39,6 @@
   } catch (error) {
     const err = $('report-error');
     err.hidden = false;
-    err.textContent = '报告读取失败：' + error.message + '。请检查原始报告或重新生成；不使用示例替代。';
+    err.textContent = '报告读取失败：' + error.message + '。请检查原始文件或重新生成报告。';
   }
 })();

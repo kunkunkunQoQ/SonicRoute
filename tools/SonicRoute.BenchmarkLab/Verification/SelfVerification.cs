@@ -19,7 +19,7 @@ public static class SelfVerification
 {
     private static int _passed, _failed;
     private static HashSet<string>? _selectedFeatures;
-    public static readonly string[] Features = { "cpu", "statistics", "sampling", "protocol", "latency", "stability", "capabilities", "jobs", "reports", "studio", "sandbox", "cleanup", "lifecycle" };
+    public static readonly string[] Features = { "cpu", "statistics", "sampling", "protocol", "workflow", "latency", "stability", "capabilities", "jobs", "reports", "studio", "sandbox", "cleanup", "lifecycle" };
     private static bool Selected(string feature) => _selectedFeatures == null || _selectedFeatures.Contains(feature);
 
     private static void Check(bool valid, string name)
@@ -59,12 +59,12 @@ public static class SelfVerification
         if (_selectedFeatures?.Any(f => !Features.Contains(f, StringComparer.OrdinalIgnoreCase)) == true)
             throw new ArgumentException("Unknown verify feature. Supported: " + string.Join(", ", Features));
         _passed = _failed = 0;
-        Console.WriteLine("BenchmarkLab 2.0: protocol, sampling, latency, stability, jobs, reports, studio security, capabilities and owned native-process checks");
+        Console.WriteLine("BenchmarkLab 2.1: protocol, sampling, latency, stability, jobs, reports, studio security, capabilities and owned native-process checks");
 
         Case("cpu", "CPU window normalization", () =>
         {
             var result = Compare(Summary(100, 10), Summary(200, 20));
-            Check(Cpu(result).DeltaAbsolute == 0 && Cpu(result).Verdict == MetricVerdict.Stable, "unequal windows normalize CPU rates without changing raw totals");
+            Check(Cpu(result).DeltaAbsolute == 0 && Cpu(result).Verdict == MetricVerdict.Inconclusive, "unequal windows normalize CPU rates without changing raw totals");
             Check(result.CandidateSummary.TotalCpuTimeMs == 200, "raw CPU remains auditable");
         });
 
@@ -100,6 +100,77 @@ public static class SelfVerification
             Check(RoundStatistics.Critical95(2.9) == 4.303 && RoundStatistics.Critical95(100) == 2.043, "fractional/large degrees of freedom use conservative table bounds");
         });
 
+        Case("statistics", "Exact signed ranks, ties and zero differences", () =>
+        {
+            var unchanged = RoundStatistics.Calculate(new double[] { 8, 8, 8 }, new double[] { 8, 8, 8 }, true);
+            Check(unchanged.NonParametricPValue == 1, "all-zero paired differences have exact signed-rank p=1");
+
+            // The zero is discarded. The remaining average ranks are 1.5, 1.5, 3;
+            // either tail has three extreme sign assignments out of eight total.
+            var baseline = new double[] { 8, 8, 8, 8 };
+            var candidate = new double[] { 8, 9, 7, 10 };
+            var mixed = RoundStatistics.Calculate(baseline, candidate, true);
+            var reversed = RoundStatistics.Calculate(candidate, baseline, true);
+            Check(mixed.NonParametricPValue == 0.75 && reversed.NonParametricPValue == 0.75,
+                "tied exact signed ranks discard zero differences and are invariant when the sides are exchanged");
+
+            // Sixteen nonzero differences plus zeros exercise the exact-path boundary,
+            // using a rank distribution whose only extreme assignments are all + and all -.
+            var boundaryBaseline = new double[20];
+            var boundaryCandidate = Enumerable.Repeat(3.0, 16).Concat(new double[4]).ToArray();
+            var boundary = RoundStatistics.Calculate(boundaryBaseline, boundaryCandidate, true);
+            Check(boundary.NonParametricPValue == 2.0 / 65536,
+                "exact cutoff is based on nonzero pairs and preserves tied-rank extreme probability");
+        });
+
+        Case("latency", "Calibrated digital marker onset and invalid timestamp rejection", () =>
+        {
+            // Independent 100 ns reference: exactly one second in a 3 MHz QPC domain.
+            Check(WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(0, 10_000_000, 3_003_000, 3_000_000, out long qpc)
+                && qpc == 3_000_000 && !WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(4, 10_000_000, 3_003_000, 3_000_000, out _),
+                "QPC conversion uses the actual frequency and refuses timestamp errors");
+            foreach (int rate in new[] { 44100, 48000, 96000 })
+            {
+                long? Detect(int hz)
+                {
+                    var detector = new WasapiAudioHarness.LoopbackPulseDetector.PulseToneVerifier(rate, 10_000_000, 0.012f);
+                    long? onset = null;
+                    int frames = rate / 100;
+                    for (int packet = 0; packet < 4 && !onset.HasValue; packet++)
+                    {
+                        detector.BeginPacket((ulong)(packet * frames), (uint)frames, 10_000_000 + packet * 100_000);
+                        for (int j = 0; j < frames && !onset.HasValue; j++)
+                        {
+                            var value = packet == 0 ? 0 : 0.04 * Math.Cos(2 * Math.PI * hz * (packet * frames + j) / rate);
+                            onset = detector.PushFrame(value, (float)Math.Abs(value), 10_000_000 + packet * 100_000 + j * 10_000_000L / rate);
+                        }
+                    }
+                    return onset;
+                }
+                Check(Detect(1000) == 10_100_000 && Detect(1700) == null, $"known 10 ms onset and off-frequency control, {rate} Hz");
+            }
+        });
+
+        Case("statistics", "Missing data, instrument scope and round dispersion", () =>
+        {
+            var d = RoundDispersion.Calculate([0, 0, 0, 0, 100]);
+            Check(d.OutlierFlag && d.Max == 100 && d.Mean == 20 && d.Median == 0, "zero-MAD excursion is flagged and retained");
+            var series = LatencySeries.FromSamples("Miss", "Check", [10, 12], LatencyMeasurementMethod.OsProxy, 1);
+            var encoded = JsonSerializer.SerializeToElement(series, BenchmarkJson.DefaultOptions);
+            Check(!encoded.TryGetProperty("JitterMs", out _) && encoded.GetProperty("P50").GetDouble() == 11,
+                "a missing observation cannot bridge adjacent samples");
+            var noProcess = JsonSerializer.SerializeToElement(new ProcessMetricSummary(), BenchmarkJson.DefaultOptions);
+            Check(!noProcess.TryGetProperty("TotalCpuTimeMs", out _) && !noProcess.TryGetProperty("PrivateBytes", out _),
+                "host transport probes have no synthetic process counters");
+            Check(ScenarioRegistry.GetById("target_absent") == ScenarioRegistry.GetById("rules_scaling_10")
+                && !ScenarioRegistry.GetAll().Any(s => s.Id == "target_absent"), "one absent-target workload and a compatible alias");
+            var fixture = Compare(Summary(100), Summary(300));
+            var aa = new SuiteComparisonResult { Scenarios = [fixture], RegressionsSummary = ["fixture"], IsAaControl = true };
+            ComparisonRunner.Invalidate(aa);
+            Check(aa.OverallVerdict == OverallVerdict.Inconclusive && !aa.RegressionsSummary.Any()
+                && fixture.MetricComparisons.All(m => m.Verdict == MetricVerdict.Inconclusive), "invalid comparisons clear all directional claims");
+        });
+
         Case("latency", "Latency percentiles, jitter, histogram and provenance", () =>
         {
             var data = Enumerable.Range(1, 100).Select(x => (double)x).ToArray();
@@ -109,6 +180,70 @@ public static class SelfVerification
             Check(Math.Abs(series.JitterMs - 1.0) < 0.001 && series.Histogram.Sum(b => b.Count) == 100, "computes exact jitter and complete histogram bins");
             var empty = LatencySeries.FromSamples("Empty", "None", Array.Empty<double>(), LatencyMeasurementMethod.DirectEndToEnd);
             Check(empty.Method == LatencyMeasurementMethod.Unmeasured && empty.ValidSampleCount == 0, "empty latency series is marked Unmeasured rather than zero latency");
+        });
+
+        Case("latency", "Primary identity, round alignment and defensible tail comparison", () =>
+        {
+            static LatencyReport Series(double value = 30, int count = 24,
+                LatencyMeasurementMethod method = LatencyMeasurementMethod.DirectEndToEnd,
+                string clock = "LocalQpc", double? bound = null, string primary = "Marker")
+                => new() { PrimaryMetricName = primary, Series =
+                    [LatencySeries.FromSamples("Marker", "MeasuredStage", Enumerable.Repeat(value, count).ToArray(), method,
+                        clockDomain: clock, clockUncertaintyMs: bound)] };
+            static ScenarioComparisonResult CompareLatency(LatencyReport a, LatencyReport? b)
+                => RegressionEvaluator.EvaluateScenario("latency-fixture", "Latency fixture", Summary(), Summary(),
+                    rounds: 4, category: "Latency", baselineLatency: a, candidateLatency: b);
+            static MetricComparisonResult Tail(ScenarioComparisonResult r)
+                => r.MetricComparisons.Single(m => m.MetricName.StartsWith("Latency P95", StringComparison.Ordinal));
+            static ScenarioResult[] Runs(params LatencyReport?[] reports)
+                => reports.Select(r => new ScenarioResult { Latency = r, Metrics = Summary() }).ToArray();
+            var a = Series();
+            var differentMethod = Series(40, method: LatencyMeasurementMethod.OsProxy);
+            var differentClock = Series(40, clock: "AnotherClock");
+            var noPrimary = Series(40, primary: "Not measured here");
+            Check(CompareLatency(a, differentMethod).LatencyEvidenceIncomplete &&
+                CompareLatency(a, differentClock).LatencyEvidenceIncomplete &&
+                CompareLatency(a, noPrimary).LatencyEvidenceIncomplete && noPrimary.PrimarySeries == null,
+                "a same-named estimate, a different clock, and a secondary metric cannot substitute for primary latency");
+
+            var roundSums = Enumerable.Range(0, 4).Select(_ => Summary()).ToArray();
+            var missing = CompareLatency(a, Series());
+            RegressionEvaluator.ApplyRoundEvidence(missing, roundSums, roundSums,
+                baselineFullRuns: Runs(null, a, a, a), candidateFullRuns: Runs(a, a, a, null));
+            Check(missing.MetricComparisons.Where(m => m.MetricName.StartsWith("Latency ", StringComparison.Ordinal))
+                .All(m => m.Verdict == MetricVerdict.Inconclusive && m.RoundEvidence == null),
+                "missing rounds retain their positions and cannot create a falsely matched pair");
+
+            var low = CompareLatency(a, Series(30, 19));
+            RegressionEvaluator.ApplyRoundEvidence(low, roundSums, roundSums,
+                baselineFullRuns: Runs(a, a, a, a), candidateFullRuns: Runs(a, a, Series(30, 19), a));
+            Check(Tail(low).Verdict == MetricVerdict.Inconclusive && Tail(low).RoundEvidence == null,
+                "a nineteen-sample round does not acquire P95 decision evidence from pooled samples");
+            var enough = CompareLatency(a, Series());
+            RegressionEvaluator.ApplyRoundEvidence(enough, roundSums, roundSums,
+                baselineFullRuns: Runs(a, a, a, a), candidateFullRuns: Runs(a, a, a, a));
+            Check(Tail(enough).RoundEvidence?.CandidateCount == 4 && Tail(enough).Verdict == MetricVerdict.Stable,
+                "complete comparable rounds still yield a valid P95 comparison");
+
+            var x = Series(30, method: LatencyMeasurementMethod.CrossDeviceEstimated, clock: "CrossDeviceClockSynced", bound: 4);
+            var y = Series(38, method: LatencyMeasurementMethod.CrossDeviceEstimated, clock: "CrossDeviceClockSynced", bound: 7);
+            Check(Tail(CompareLatency(x, y)).AbsoluteNoiseFloor >= 11 &&
+                CompareLatency(x, Series(method: LatencyMeasurementMethod.CrossDeviceEstimated, clock: "CrossDeviceClockSynced")).LatencyEvidenceIncomplete,
+                "known cross-clock uncertainty raises the decision floor; unknown uncertainty is not zero");
+            var pooled = ComparisonRunner.AggregateLatencyReports([Series(10), Series(100)]);
+            Check(pooled?.PrimarySeries is { JitterMs: 0, ValidSampleCount: 48 } &&
+                ComparisonRunner.AggregateLatencyReports([a, differentMethod])?.PrimarySeries == null,
+                "pooling skips mixed provenance and does not invent cross-round jitter");
+        });
+
+        Case("sampling", "Terminal observation coverage and evidence boundary", () =>
+        {
+            var samples = new[] { 0, 200, 400, 800, 1000, 1200, 1400, 1600, 1800, 1999, 2019 }
+                .Select(t => new ProcessSample { ElapsedMs = t, IsStopEndpointSample = t == 2019 }).ToArray();
+            var q = SamplingQuality.Calculate(samples, 200);
+            Check(q.SuitableForComparison && q.DelayedIntervalCount == 1 &&
+                Math.Abs(q.DelayedTimeFraction - 400.0 / 2019.0) < 1e-10,
+                "normal terminal sample contributes to observed coverage without adding a scheduling delay");
         });
 
         Case("stability", "OLS linear regression leak slope & R2", () =>
@@ -129,6 +264,17 @@ public static class SelfVerification
             Check(Math.Abs(summary.PrivateBytes.Mean - 95) < 0.000001, "irregular resource samples are weighted by elapsed time");
             var quality = SamplingQuality.Calculate(samples, 200);
             Check(!quality.SuitableForComparison && quality.DelayedIntervalCount == 1 && Math.Abs(quality.DelayedTimeFraction - 0.9) < 0.000001, "large sample gaps invalidate gating");
+
+            var oneMiss = new[] { 0, 200, 400, 800, 1000, 1200, 1400, 1600, 1800, 2000 }
+                .Select(t => new ProcessSample { ElapsedMs = t, IsStopEndpointSample = t == 2019 }).ToArray();
+            var longWindow = SamplingQuality.Calculate(oneMiss, 200);
+            Check(longWindow.DelayedIntervalCount == 1 && longWindow.SuitableForComparison
+                && Math.Abs(longWindow.DelayedTimeFraction - 0.20) < 1e-9,
+                "one missed 200ms sample is counted without failing the exact 20 percent boundary");
+            var shortWindow = SamplingQuality.Calculate(oneMiss.Take(8).ToArray(), 200);
+            Check(shortWindow.DelayedIntervalCount == 1 && !shortWindow.SuitableForComparison
+                && Math.Abs(shortWindow.DelayedTimeFraction - 0.25) < 1e-9,
+                "the same missed sample invalidates a shorter window when it covers more than 20 percent");
 
             var trailingSamples = new[]
             {
@@ -164,9 +310,80 @@ public static class SelfVerification
 
             // Legacy 1.2 mode checks
             var legacyLight = new Dictionary<string, string> { ["mode"] = "light" }; TestModes.Apply(legacyLight);
-            Check(legacyLight["rounds"] == "1" && legacyLight["scenario"].Split(',').Length == 3 && legacyLight["duration"] == "3", "legacy --mode light preserved");
+            Check(legacyLight["rounds"] == "1" && legacyLight["scenario"].Split(',').Length == 2 && legacyLight["duration"] == "3", "legacy --mode light preserved");
             var legacyFull = new Dictionary<string, string> { ["mode"] = "full" }; TestModes.Apply(legacyFull);
-            Check(legacyFull["scenario"].Split(',').Length == 12 && legacyFull["rounds"] == "7" && legacyFull["duration"] == "60", "legacy --mode full preserved");
+            Check(legacyFull["scenario"].Split(',').Length == 11 && legacyFull["rounds"] == "7" && legacyFull["duration"] == "60", "legacy --mode full preserved");
+        });
+
+        Case("protocol", "Observed host conditions and scenario-local measurement versions", () =>
+        {
+            var now = SystemEnvironmentInfo.CaptureCurrent();
+            var other = SystemEnvironmentInfo.CaptureCurrent();
+            Check(now.IsCompatibleWith(other, out _) &&
+                !now.IsCompatibleWith(JsonSerializer.Deserialize<SystemEnvironmentInfo>("{}"), out _),
+                "recorded host matches itself; absent historical fields are not filled with the active host");
+            other.TotalPhysicalMemoryMb++;
+            Check(!now.IsCompatibleWith(other, out _), "different physical memory is not silently compared");
+            other.TotalPhysicalMemoryMb = now.TotalPhysicalMemoryMb;
+            now.PowerSource = "AC"; other.PowerSource = "Battery";
+            Check(!now.IsCompatibleWith(other, out _), "AC and battery are not equivalent measurement conditions");
+            other.PowerSource = "AC";
+            now.HostLoadBeforeRun = new HostLoadObservation(250, 8);
+            other.HostLoadBeforeRun = new HostLoadObservation(250, 55);
+            Check(!now.IsCompatibleWith(other, out _) && SystemEnvironmentInfo.CalculateCpuBusy(10, 20, 10, 30, 50, 20) == 50
+                && SystemEnvironmentInfo.CalculateCpuBusy(10, 20, 10, 9, 50, 20) == null,
+                "host CPU is computed from busy/total deltas and an incompatible preflight cannot be ignored");
+            var changed = MeasurementProtocol.Create([ScenarioRegistry.GetById("idle_empty")!], BenchmarkTier.Quick, 3, 200);
+            var legacy = MeasurementProtocol.Create([ScenarioRegistry.GetById("idle_empty")!], BenchmarkTier.Quick, 3, 200);
+            legacy.Scenarios["idle_empty"].Semantics = null;
+            var unaffected = MeasurementProtocol.Create([ScenarioRegistry.GetById("tool_self_overhead")!], BenchmarkTier.Quick, 3, 200);
+            var oldUnaffected = MeasurementProtocol.Create([ScenarioRegistry.GetById("tool_self_overhead")!], BenchmarkTier.Quick, 3, 200);
+            Check(!changed.IsCompatibleWith(legacy) && changed.IsCompatibleWith(changed) && unaffected.IsCompatibleWith(oldUnaffected),
+                "only changed scenario semantics invalidate otherwise identical historical evidence");
+        });
+
+        Case("workflow", "Custom automation and truthful A/B estimates", () =>
+        {
+            var cfg = new BenchmarkRunConfig { Profile = "custom", Features = new() { "rule-load", "rule-command" },
+                RuleCount = 17, Rounds = 2, Iterations = 5 };
+            var (scenarios, profile, tier, options, _) =
+                BenchmarkExecutionService.ResolveRequest(cfg, preview: true, isCompare: true);
+            Check(scenarios.Select(s => s.Id).SequenceEqual(new[] { "rules_scaling_10", RuleCommandDispatchScenario.ScenarioId })
+                && options.CustomRuleCount == 17 && options.CustomIterations == 5,
+                "custom rule-load selects one configurable run and preserves explicit rule-command settings");
+            var withOverride = new BenchmarkRunConfig { Profile = "custom", Features = new() { "rules" }, RuleCount = 17 };
+            var withoutOverride = new BenchmarkRunConfig { Profile = "custom", Features = new() { "rules" } };
+            Check(BenchmarkExecutionService.ResolveRequest(withOverride, preview: true).Scenarios.Select(s => s.Id)
+                .SequenceEqual(new[] { "rules_scaling_10" })
+                && BenchmarkExecutionService.ResolveRequest(withoutOverride, preview: true).Scenarios.Count == 3,
+                "one count override collapses duplicate scale workloads but intact presets remain distinct");
+            Check(!ScenarioRegistry.GetByCategories(new[] { TestCategory.Latency }, TestProfile.Full).Any(s => s.Id == RuleCommandDispatchScenario.ScenarioId)
+                && scenarios[1].RequiredCapabilities.All(id => !id.StartsWith("audio_", StringComparison.Ordinal))
+                && !BenchmarkPlan.RequiresDesktop(scenarios[1]),
+                "native rule command is explicit-only and does not require a real audio endpoint or desktop permission");
+            using var receipt = JsonDocument.Parse("""{"Source":"command","Succeeded":0,"Failed":1}""");
+            using var unrelated = JsonDocument.Parse("""{"Source":"schedule","Succeeded":0,"Failed":1}""");
+            using var success = JsonDocument.Parse("""{"Source":"command","Succeeded":1,"Failed":0}""");
+            Check(RuleCommandDispatchScenario.IsExpectedCommandHistory(receipt.RootElement)
+                && !RuleCommandDispatchScenario.IsExpectedCommandHistory(unrelated.RootElement)
+                && !RuleCommandDispatchScenario.IsExpectedCommandHistory(success.RootElement),
+                "only command history confirming the intentionally absent target is accepted");
+
+            var probeOnly = ScenarioRegistry.GetById("tool_self_overhead")!;
+            var desktop = ScenarioRegistry.GetById("fast_foreground_switch")!;
+            var caps = new CapabilityReport { InteractiveDesktopAvailable = true, Capabilities = new()
+            {
+                new() { Id = "os_process_counters", Available = true },
+                new() { Id = "sonic_route_isolation", Available = true }
+            } };
+            var estimate = BenchmarkPlan.Create(new[] { probeOnly, scenarios[1], desktop }, tier, options.Rounds,
+                duration: 2, interval: 200, compare: true, historical: false, desktopAllowed: false, warmup: 1, profile: profile, capabilities: caps);
+            var probeSteps = estimate.Runs.Where(step => step.ScenarioId == probeOnly.Id).ToArray();
+            Check(probeSteps.Select(step => step.Side).SequenceEqual(new[] { "Baseline", "Candidate", "Candidate", "Baseline" }),
+                "two comparison rounds alternate baseline and candidate order");
+            Check(estimate.TargetLaunchCount == 0 && estimate.RunnableStepCount == 4 && estimate.BlockedStepCount == 8
+                && estimate.MeasurementSeconds == 8 && Math.Abs(estimate.WarmupSeconds - 1.2) < 1e-6,
+                "targetless probes count as runnable but unsupported and desktop-blocked slots do not inflate time or target counts");
         });
 
         Case("jobs", "Cross-process JobManager status, cancellation signaling, and normal-completion disposal", () =>
@@ -342,13 +559,16 @@ public static class SelfVerification
         {
             try
             {
-                string self = Environment.ProcessPath ?? Path.ChangeExtension(typeof(SelfVerification).Assembly.Location, ".exe");
+                string self = BenchmarkWorkerExecutable.Resolve();
                 using (var monitor = ProcessMonitor.Launch(self, "__worker threads 2500", measureStartupLatency: false))
                 {
                     monitor.Start();
                     await Task.Delay(1600).ConfigureAwait(false);
                     var metrics = await monitor.StopAsync().ConfigureAwait(false);
                     Check(metrics.MeasurementValid && metrics.SampleCount >= 7 && metrics.PrivateBytes.Mean > 0, "owned native process produces valid CPU/memory/handle samples");
+                    if (Environment.Is64BitProcess)
+                        Check(metrics.CounterReference is { CounterReversal: false, SeparationMs: >= 0 }
+                            && monitor.Samples[0].InstantCpuPercentPerCore == null, "independent process snapshot and an undefined initial CPU rate");
                     Check(metrics.ThreadCount.Max - metrics.ThreadCount.Min >= 4, "native thread changes observed after Process.Refresh");
                     using var reference = Process.GetProcessById(monitor.ProcessId);
                     using (var attached = ProcessMonitor.Attach(monitor.ProcessId))
@@ -506,7 +726,7 @@ public static class SelfVerification
             }
 
             // UNC Baseline on POST /api/plan and POST /api/jobs/start -> 400 (never probes SMB)
-            string selfExe = Environment.ProcessPath ?? Path.ChangeExtension(typeof(SelfVerification).Assembly.Location, ".exe");
+            string selfExe = BenchmarkWorkerExecutable.Resolve();
             using (var uncPlanReq = new HttpRequestMessage(HttpMethod.Post, "/api/plan")
             {
                 Content = new StringContent(JsonSerializer.Serialize(new BenchmarkRunConfig

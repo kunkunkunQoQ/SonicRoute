@@ -1,18 +1,42 @@
-# SonicRoute BenchmarkLab 2.0
+# SonicRoute BenchmarkLab 2.1
 
 AI 优先、同时支持人工可视化操作的 **SonicRoute 综合性能、稳定性、延迟测试与版本回归平台**。位于仓库 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行），通过自带 `Directory.Build.props` / `Directory.Build.targets` 完全独立于主应用构建配置，可统一测试 Native AOT Full/Lite、Beta、WPF、Legacy 及任意 Windows 可执行目标。
+
+## 直接使用
+
+双击 [开始测试.cmd](开始测试.cmd)，确认自动选中的运行版或切换版本，点击「开始测试」。快速模式默认采集 3 轮启动、空闲与 10 条规则负载。监控页直接给出资源读数、延迟、有效样本与异常，完整报告和原始证据自动保存在本机。
+
+启动数字从创建进程前计至确认规则管道应答。首次和重复启动均使用新配置，系统文件缓存状态未知。数字转发偏移、真实会话音量回读、后台窗口消息往返分开报告。声学延迟和屏幕首帧需要额外设备。测量边界、误差和复核方法见 [TESTING.md](TESTING.md)。
+
+原 `target_absent` 映射到相同的 `rules_scaling_10`，不会再重复加载。工具空载开销可单独选 `tool_self_overhead`，每次运行还会自动校时并核对系统计数器。2.0 原始文件仍可查阅，不能直接参与 2.1 的回归判定。
 
 ## 核心能力
 
 - **正交测试体系**：测试强度（`Light` / `Standard` / `Full` / `Custom`）与测试范围（`Performance` / `Stability` / `Latency`）完全解耦，支持任意组合、功能组快捷选择（`--feature`）以及单场景/单模块专项测试（31 个已注册场景，完整兼容 1.2 全部历史场景 ID）。
 - **真机与底层探针（零第三方依赖）**：
-  - Win32 进程高精度指标：端点累计 CPU、CPU Cycles、私有内存、工作集、窗口峰值工作集、私有工作集、句柄、线程、GDI/USER 对象、磁盘 I/O、per-PID Socket 数。
+  - Win32 进程高精度指标：端点累计 CPU、CPU Cycles、私有内存、工作集、窗口峰值工作集、私有工作集、句柄、线程、GDI/USER 对象、进程 I/O 和按场景启用的每进程套接字计数。
   - SonicRoute 2.00+ 隔离诊断管道（`NativeControl` + `SONICROUTE_CANDIDATE_METRICS=1`）：真实 GC 分配率 / 托管堆 / Gen0-2 / UI 消息分发 / 音频转发 `MirrorStatus` / 退出 `ExitReceipt`（COM / 订阅 / MTA 泄漏核验）。
-  - 纯 C# WASAPI 音频测试源与回采探针：自动枚举端点、隔离音频源音量真回读（`ISimpleAudioVolume`）、QPC 同源数字回环脉冲端到端转发延迟与多输出同步偏差测量。
-  - 纯 C# 只读 ADB / 网络探测：绝不启动或重启共享 ADB，支持 ADB RTT、抖动、丢包及 NTP 四时间戳跨设备时钟偏移与误差界（`±RTT/2`）测量。
+  - 纯 C# WASAPI 音频测试源与回采探针：自动枚举端点、隔离音频源音量真回读（`ISimpleAudioVolume`）、基于源端和目标端 WASAPI 回采标记的数字转发偏移与多输出到达偏差。
+  - 纯 C# 只读 ADB / 网络探测：绝不启动或重启共享 ADB，支持 ADB RTT、抖动、失败计数和基于设备单次读数、宿主往返中点与量化分辨率的时钟偏移估算。
 - **AI 优先 CLI**：`capabilities`、`scenarios`、`plan`、`run`、`compare`/`ab`、`baseline`（含 `save`/`compare`）、`status`、`cancel`、`report`（含 `summary`/`read`/`finalize`/`rebuild`）、`verify`、`ui`。全部支持 `--key=value`、子命令 `--help`、字符串枚举 UTF-8 JSON、紧凑 AI 摘要、结构化错误对象、配置文件、稳定退出码和取消时部分结果保留。
-- **人工可视化控制台（Visual Studio）**：运行 `SonicRoute.BenchmarkLab ui` 启动仅监听 `127.0.0.1` 的本地控制台，共享同一套测试引擎，提供 6 大视图（测试控制台、环境与设备、实时监控、历史记录、版本与基线、结果报告），支持深浅色模式与一键复制等效 CLI 命令。
+- **人工可视化控制台（本地 Studio）**：运行 `SonicRoute.BenchmarkLab ui` 启动仅监听 `127.0.0.1` 的本地控制台，共享同一套测试引擎，提供 6 大视图（测试控制台、环境与设备、实时监控、历史记录、版本与基线、结果报告），支持深浅色模式与一键复制等效 CLI 命令。
 - **离线综合报告与完整 CSV**：单文件离线 `report.html`（零外部 CDN/联网）+ `report.json` + `report.md` + `ai-summary.json` + 最多 8 张规范 CSV 表 + 不可变 `ai-review.json` 评审工作流。
+
+## 对外分享报告
+
+```powershell
+& $Lab report share "<原报告目录>" --json
+& $Lab report share "<原报告目录>" --output "<新分享目录>" --json
+```
+
+省略 `--output` 只在终端预览；指定时只生成 `share-report.json`、`share-report.md`、`share-report.html`。分享版保留核心数字、测量口径和原判定，不包含硬件/账户信息、绝对路径、目标哈希、精确时间或自由备注。已有本地报告和基线原样保留；`SourceReportSha256` 仅用于识别来源证据，分享 JSON 自己的摘要另列为 `ShareJsonSha256`。
+
+## Windows 双击启动
+
+- 双击 `Open-BenchmarkLab.cmd`：用本机 .NET SDK 增量构建，再打开本地 Studio。不自动开始测试。关闭网页里的「退出 Studio」或在命令窗口按 Ctrl+C 可停止。
+- 首页默认快速测试：确认被测版本后点「开始测试」。运行中可安全取消，结束后在监控页先看本次结果，完整报告按需打开。其他模式与设置仍保留。
+- 双击 `Check-BenchmarkLab.cmd`：仅自检报告、统计和采样，不连接被测 SonicRoute、音频设备或 Android；控制台保留结果和实际退出码。
+- 已安装 .NET 8 x64 SDK 时，目录名含中文或空格也可用。终端自动化可先设 `BENCHMARKLAB_NO_PAUSE=1` 跳过自检完成或启动失败时的暂停。运行入口使用 Release 的 `.exe`，而非 `dotnet <DLL>`。
 
 ## 运行环境与构建
 

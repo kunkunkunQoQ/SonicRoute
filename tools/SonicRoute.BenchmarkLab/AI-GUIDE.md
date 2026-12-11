@@ -1,4 +1,4 @@
-# AI-GUIDE.md — SonicRoute BenchmarkLab 2.0 完整 AI 操作手册
+# AI-GUIDE.md — SonicRoute BenchmarkLab 2.1 完整 AI 操作手册
 
 本手册面向进入本工作区的 AI 代理，无需用户额外解释即可独立完成能力探测、场景选择、轻量/全量/专项测量、前后对比回归、异常排查、紧凑摘要读取、AI Review 编写及最终报告交付。
 
@@ -6,7 +6,7 @@
 
 ## 一、定位与构建工具
 
-工具位于仓库的 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行；`.NET 8 x64`，显式固定版本 `2.0.0`，通过自带独立 `Directory.Build.props` / `Directory.Build.targets` 隔绝主仓库产品版本与构建重定向，同时完整支持 `dotnet build --artifacts-path`）。为避免上层目录可能存在的 `global.json`（例如锁定 `.NET 10`）干扰 `.NET 8` 构建，建议在临时目录或通过 `Invoke-IsolatedChecks.ps1` 构建：
+工具位于仓库的 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行；`.NET 8 x64`，显式固定版本 `2.1.0`，通过自带独立 `Directory.Build.props` / `Directory.Build.targets` 隔绝主仓库产品版本与构建重定向，同时完整支持 `dotnet build --artifacts-path`）。为避免上层目录可能存在的 `global.json`（例如锁定 `.NET 10`）干扰 `.NET 8` 构建，建议在临时目录或通过 `Invoke-IsolatedChecks.ps1` 构建：
 
 ```powershell
 # 在 tools/SonicRoute.BenchmarkLab 目录下（或传入相对/绝对项目路径）
@@ -27,6 +27,10 @@ $Target = $env:SONICROUTE_EXE # 或 .\path\to\SonicRoute.exe
 - `SONICROUTE_BENCHMARK_STATE_ROOT`：覆盖默认任务/状态存储根目录（默认优先工具目录下的 `state/`）。
 - `SONICROUTE_BENCHMARK_BASELINES_DIR`：覆盖不可变历史基线存储目录。
 - `EDGE_PATH`：指定 Microsoft Edge 路径（用于无头浏览器验收）。
+
+Windows 双击入口见 [README.md](README.md)。报告摘要的 `ReviewStatus` 可能为 `missing`、`stale`、`invalid`、`pending` 或 `complete`；`invalid` 表示标注文件存在但无法通过校验，原始测量摘要仍可读取。
+
+需对外发测量结果时，用 `report share <dir> --output <fresh-dir> --json` 导出独立的脱敏 JSON、Markdown、HTML；无 `--output` 则只预览。不把原始证据、普通 `report summary/read` 输出或 AI Review 当成脱敏分享版。分享版保留测量状态（含未测、无效、估算口径）和主要数值，不作为版本对比基线。来源摘要 `SourceReportSha256` 与分享 JSON 文件自身的 `ShareJsonSha256` 各有用途。
 
 CLI 通用约定：
 - 每个子命令均支持 `--help` / `-h`（退出码 `0`）。
@@ -196,7 +200,9 @@ CLI 通用约定：
 
 ## 六、第五步：高效读取证据（先紧凑摘要，再按需下钻）
 
-### 6.1 首选：紧凑 AI 摘要（通常 <10 KB）
+### 6.1 首选紧凑 AI 摘要
+
+摘要保留逐轮状态，大小取决于轮数与场景数量。查看历史比较时核实 `Protocol.Revision`、原始采集时间、目标文件摘要和 A/A 标志。出现混合不支持、取消、旧协议或校准失败时，不得将其解释为通过。单目标多轮的资源离散度和主延迟合并分布见 `run_summary.json` 中的 `RoundDispersion` 和 `PooledLatency`。完整校准证据见 `Environment.Calibration`、逐轮 `SamplingQuality`、`CounterReference`、`PulseAttempts` 与 `LaunchEvidence`。
 
 ```powershell
 & $Lab report --input "<报告目录>" --summary --json

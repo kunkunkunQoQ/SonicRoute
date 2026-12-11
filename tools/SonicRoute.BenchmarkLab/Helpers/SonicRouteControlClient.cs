@@ -9,6 +9,9 @@ namespace SonicRoute.BenchmarkLab.Helpers;
 
 public sealed class HostStatusSnapshot
 {
+    public long RequestQpc { get; internal set; }
+    public long ResponseQpc { get; internal set; }
+    public bool CountersPresent { get; internal set; }
     public int Pid { get; set; }
     public string Edition { get; set; } = "";
     public bool Packaged { get; set; }
@@ -88,7 +91,7 @@ public sealed class SonicRouteControlClient
     private readonly string _userSid;
     private readonly int _sessionId;
     private readonly string[] _initialCandidates;
-    private string? _resolvedEdition;
+    private volatile string? _resolvedEdition;
 
     public SonicRouteControlClient(string instanceId, string executablePath)
     {
@@ -116,13 +119,61 @@ public sealed class SonicRouteControlClient
         return await SendFramedAsync("SonicRoute.NativeControl.", expectedPid, requestBytes, token, timeoutMs).ConfigureAwait(false);
     }
 
+    internal async Task RequireOkAsync(int pid, string verb, string[]? args, CancellationToken token)
+    {
+        var (reply, _) = await SendControlAsync(pid, verb, args, token).ConfigureAwait(false);
+        if (reply != "ok") throw new InvalidDataException($"{verb} was not acknowledged: {reply}");
+    }
+
+    internal async Task<double?> MeasureRouteChangeAsync(Process target, string pid, string endpoint, CancellationToken token)
+    {
+        var (original, _) = await SendControlAsync(target.Id, "route", [pid, "render"], token).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(original) || original.StartsWith("error:", StringComparison.OrdinalIgnoreCase) ||
+            original.Equals(endpoint, StringComparison.OrdinalIgnoreCase)) return null;
+        long start = Stopwatch.GetTimestamp();
+        try
+        {
+            var (set, _) = await SendControlAsync(target.Id, "route", [pid, "render", endpoint], token).ConfigureAwait(false);
+            var (read, _) = await SendControlAsync(target.Id, "route", [pid, "render"], token).ConfigureAwait(false);
+            return set == "ok" && read.Equals(endpoint, StringComparison.OrdinalIgnoreCase)
+                ? Stopwatch.GetElapsedTime(start).TotalMilliseconds : null;
+        }
+        finally
+        {
+            // A canceled write may have reached the server even without an acknowledgement.
+            if (target.HasExited)
+                throw new InvalidOperationException("Host exited before the isolated worker route could be verified.");
+            var (reset, _) = await SendControlAsync(target.Id, "route", [pid, "render", original], CancellationToken.None, 3000).ConfigureAwait(false);
+            var (read, _) = await SendControlAsync(target.Id, "route", [pid, "render"], CancellationToken.None, 3000).ConfigureAwait(false);
+            if (reset != "ok" || !read.Equals(original, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Isolated worker route restoration was not confirmed.");
+        }
+    }
+
+    internal static bool HasSession(string json, int pid)
+    {
+        if (!json.StartsWith('[')) return false;
+        using var doc = JsonDocument.Parse(json);
+        return doc.RootElement.EnumerateArray().Any(e => e.TryGetProperty("Pid", out var id) && id.TryGetInt32(out int value)
+            && value == pid && e.TryGetProperty("Active", out var active) && active.ValueKind == JsonValueKind.True);
+    }
+
     public async Task<(HostStatusSnapshot? Status, double RoundTripMs)> TryGetStatusAsync(int expectedPid, CancellationToken token, int timeoutMs = 3000)
     {
         try
         {
+            long start = Stopwatch.GetTimestamp();
             var (reply, ms) = await SendControlAsync(expectedPid, "status", null, token, timeoutMs).ConfigureAwait(false);
             if (!reply.StartsWith('{')) return (null, ms);
-            return (JsonSerializer.Deserialize<HostStatusSnapshot>(reply, BenchmarkJson.DefaultOptions), ms);
+            long end = Stopwatch.GetTimestamp();
+            using var doc = JsonDocument.Parse(reply);
+            var status = doc.RootElement.Deserialize<HostStatusSnapshot>(BenchmarkJson.DefaultOptions);
+            if (status == null || expectedPid <= 0 || status.Pid != expectedPid) return (null, ms);
+            status.RequestQpc = start;
+            status.ResponseQpc = end;
+            status.CountersPresent = HasFields(doc.RootElement, "Pid", "Allocated", "ManagedHeap", "LastGcHeap",
+                "Gen0", "Gen1", "Gen2", "Messages", "Dispatches", "TimerFires", "SystemEvents");
+            return (status, ms);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return (null, 0); }
@@ -134,10 +185,40 @@ public sealed class SonicRouteControlClient
         {
             var (reply, ms) = await SendControlAsync(expectedPid, "mirror-status", new[] { sourcePid.ToString() }, token, timeoutMs).ConfigureAwait(false);
             if (!reply.StartsWith('{')) return (null, ms);
-            return (JsonSerializer.Deserialize<MirrorStatusSnapshot>(reply, BenchmarkJson.DefaultOptions), ms);
+            return (ParseMirrorStatus(reply, sourcePid), ms);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch { return (null, 0); }
+    }
+
+    internal static MirrorStatusSnapshot? ParseMirrorStatus(string json, int expectedSourcePid)
+    {
+        using var doc = JsonDocument.Parse(json);
+        var root = doc.RootElement;
+        if (!HasFields(root, "Pid", "Active", "Packets", "CapturedFrames", "Discontinuities", "Sinks"))
+            return null;
+        var snapshot = root.Deserialize<MirrorStatusSnapshot>(BenchmarkJson.DefaultOptions);
+        if (snapshot == null || expectedSourcePid <= 0 || snapshot.Pid != expectedSourcePid || snapshot.Sinks == null
+            || snapshot.Packets < 0 || snapshot.CapturedFrames < 0 || snapshot.Discontinuities < 0)
+            return null;
+
+        var sinks = root.EnumerateObject().Single(p => p.Name.Equals("Sinks", StringComparison.OrdinalIgnoreCase)).Value;
+        if (sinks.ValueKind != JsonValueKind.Array) return null;
+        for (int i = 0; i < snapshot.Sinks.Count; i++)
+        {
+            if (!HasFields(sinks[i], "Endpoint", "SubmittedFrames", "OverflowFrames", "EmptyAfterStart", "NonSilentPacketFrames")
+                || snapshot.Sinks[i] is not { Endpoint.Length: > 0, SubmittedFrames: >= 0, OverflowFrames: >= 0, EmptyAfterStart: >= 0, NonSilentPacketFrames: >= 0 })
+                return null;
+        }
+        return snapshot;
+    }
+
+    private static bool HasFields(JsonElement item, params string[] fields)
+    {
+        if (item.ValueKind != JsonValueKind.Object) return false;
+        var names = item.EnumerateObject().Select(p => p.Name).ToArray();
+        var unique = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        return unique.Count == names.Length && fields.All(unique.Contains);
     }
 
     public async Task<(bool Ok, double ReadyMs, HostStatusSnapshot? Status)> WaitForControlReadyAsync(Process monitorProcess, CancellationToken token, int timeoutMs = 15000)
@@ -187,7 +268,11 @@ public sealed class SonicRouteControlClient
         if (!File.Exists(path)) return null;
         try
         {
-            var receipt = JsonSerializer.Deserialize<ExitReceiptSnapshot>(File.ReadAllText(path), BenchmarkJson.DefaultOptions);
+            using var doc = JsonDocument.Parse(File.ReadAllText(path));
+            if (!HasFields(doc.RootElement, "Pid", "AfterServiceStop") ||
+                !HasFields(doc.RootElement.EnumerateObject().Single(p => p.Name.Equals("AfterServiceStop", StringComparison.OrdinalIgnoreCase)).Value,
+                    "OwnedComInterfaces", "VolumeAndDeviceSubscriptions", "MtaUsageCookies")) return null;
+            var receipt = doc.RootElement.Deserialize<ExitReceiptSnapshot>(BenchmarkJson.DefaultOptions);
             if (receipt == null) return null;
             if (expectedPid.HasValue && receipt.Pid != expectedPid.Value) return null;
             return receipt;
@@ -197,8 +282,7 @@ public sealed class SonicRouteControlClient
 
     private async Task<(string Reply, double RoundTripMs)> SendFramedAsync(string pipePrefix, int expectedPid, byte[] request, CancellationToken token, int timeoutMs)
     {
-        if (expectedPid > 0 && !IsProcessAlive(expectedPid))
-            throw new InvalidOperationException($"Target process {expectedPid} exited before IPC request.");
+        if (expectedPid <= 0) throw new ArgumentOutOfRangeException(nameof(expectedPid));
 
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(timeoutMs);
@@ -227,15 +311,17 @@ public sealed class SonicRouteControlClient
 
     private async Task<NamedPipeClientStream> ConnectPipeAsync(string pipePrefix, int expectedPid, CancellationToken timeoutToken)
     {
-        string[] candidates = _resolvedEdition != null ? [_resolvedEdition] : _initialCandidates;
+        string[] candidates = _resolvedEdition is string known ? [known] : _initialCandidates;
         int sliceMs = candidates.Length == 1 ? 100 : 80;
 
+        bool retry = false;
         while (true)
         {
             timeoutToken.ThrowIfCancellationRequested();
-            if (expectedPid > 0 && !IsProcessAlive(expectedPid))
+            if (retry && !IsProcessAlive(expectedPid))
                 throw new InvalidOperationException($"Target process {expectedPid} exited while waiting for IPC pipe.");
 
+            retry = true;
             foreach (string candidate in candidates)
             {
                 string name = $"{pipePrefix}{_instanceId}_{candidate}.{_sessionId}.{_userSid}";

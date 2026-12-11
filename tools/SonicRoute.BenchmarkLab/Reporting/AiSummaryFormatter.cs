@@ -174,7 +174,7 @@ public sealed class CompactScenarioDigest
 
 public sealed class CompactMetricsDigest
 {
-    public double DurationSeconds { get; set; }
+    public double? DurationSeconds { get; set; }
     public int SampleCount { get; set; }
     public bool MeasurementValid { get; set; }
 
@@ -182,29 +182,29 @@ public sealed class CompactMetricsDigest
     public string? MeasurementError { get; set; }
 
     public bool ProcessExitedDuringMeasurement { get; set; }
-    public double TotalCpuTimeMs { get; set; }
-    public double UserCpuTimeMs { get; set; }
-    public double KernelCpuTimeMs { get; set; }
-    public double CpuTimePerSecondMs { get; set; }
+    public double? TotalCpuTimeMs { get; set; }
+    public double? UserCpuTimeMs { get; set; }
+    public double? KernelCpuTimeMs { get; set; }
+    public double? CpuTimePerSecondMs { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public ulong? TotalCpuCycles { get; set; }
 
-    public double CpuPercentPerCoreMean { get; set; }
-    public double CpuPercentPerCoreP95 { get; set; }
-    public double PrivateMemoryMeanMb { get; set; }
-    public double PrivateMemoryMaxMb { get; set; }
-    public double WorkingSetMeanMb { get; set; }
-    public double PeakWorkingSetMb { get; set; }
-    public double WindowMaxWorkingSetMb { get; set; }
-    public double HandlesMean { get; set; }
-    public double ThreadsMean { get; set; }
-    public double GdiMean { get; set; }
-    public double UserObjMean { get; set; }
-    public ulong IoReadBytesTotal { get; set; }
-    public ulong IoWriteBytesTotal { get; set; }
-    public double MonitorSelfCpuTimeMs { get; set; }
-    public double SamplerReadOverheadMeanMs { get; set; }
+    public double? CpuPercentPerCoreMean { get; set; }
+    public double? CpuPercentPerCoreP95 { get; set; }
+    public double? PrivateMemoryMeanMb { get; set; }
+    public double? PrivateMemoryMaxMb { get; set; }
+    public double? WorkingSetMeanMb { get; set; }
+    public double? PeakWorkingSetMb { get; set; }
+    public double? WindowMaxWorkingSetMb { get; set; }
+    public double? HandlesMean { get; set; }
+    public double? ThreadsMean { get; set; }
+    public double? GdiMean { get; set; }
+    public double? UserObjMean { get; set; }
+    public ulong? IoReadBytesTotal { get; set; }
+    public ulong? IoWriteBytesTotal { get; set; }
+    public double? MonitorSelfCpuTimeMs { get; set; }
+    public double? SamplerReadOverheadMeanMs { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? StartupLatencyMs { get; set; }
@@ -224,6 +224,8 @@ public sealed class CompactSamplingQualityDigest
     public double MaxIntervalMs { get; set; }
     public int DelayedIntervalCount { get; set; }
     public double DelayedTimeFraction { get; set; }
+    public double? FirstSampleOffsetMs { get; set; }
+    public double? StopSampleOffsetMs { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public List<string>? Warnings { get; set; }
@@ -265,16 +267,16 @@ public sealed class CompactLatencySeriesDigest
 
     public int ValidSampleCount { get; set; }
     public int DroppedSampleCount { get; set; }
-    public double PacketLossPercent { get; set; }
-    public double P50 { get; set; }
-    public double P90 { get; set; }
-    public double P95 { get; set; }
-    public double P99 { get; set; }
-    public double Mean { get; set; }
-    public double Min { get; set; }
-    public double Max { get; set; }
-    public double StdDev { get; set; }
-    public double JitterMs { get; set; }
+    public double? PacketLossPercent { get; set; }
+    public double? P50 { get; set; }
+    public double? P90 { get; set; }
+    public double? P95 { get; set; }
+    public double? P99 { get; set; }
+    public double? Mean { get; set; }
+    public double? Min { get; set; }
+    public double? Max { get; set; }
+    public double? StdDev { get; set; }
+    public double? JitterMs { get; set; }
 }
 
 public sealed class CompactLatencyStageDigest
@@ -301,17 +303,17 @@ public sealed class CompactStabilityDigest
     public int SucceededOperations { get; set; }
     public int FailedOperations { get; set; }
     public int CanceledOperations { get; set; }
-    public double SuccessRatePercent { get; set; }
+    public double? SuccessRatePercent { get; set; }
     public int CrashCount { get; set; }
     public int HangCount { get; set; }
     public int RecoveryAttempts { get; set; }
     public int RecoverySuccesses { get; set; }
-    public double PrivateBytesSlopeMbPerMin { get; set; }
-    public double PrivateBytesSlopeR2 { get; set; }
-    public double HandleSlopePerMin { get; set; }
-    public double ThreadSlopePerMin { get; set; }
-    public double GdiSlopePerMin { get; set; }
-    public double UserObjectSlopePerMin { get; set; }
+    public double? PrivateBytesSlopeMbPerMin { get; set; }
+    public double? PrivateBytesSlopeR2 { get; set; }
+    public double? HandleSlopePerMin { get; set; }
+    public double? ThreadSlopePerMin { get; set; }
+    public double? GdiSlopePerMin { get; set; }
+    public double? UserObjectSlopePerMin { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public double? ManagedHeapSlopeMbPerMin { get; set; }
@@ -330,9 +332,9 @@ public sealed class CompactStabilityDigest
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public int? LeakedMtaCookiesAtExit { get; set; }
 
-    public long AudioDiscontinuities { get; set; }
-    public long AudioOverflowFrames { get; set; }
-    public long AudioUnderrunCount { get; set; }
+    public long? AudioDiscontinuities { get; set; }
+    public long? AudioOverflowFrames { get; set; }
+    public long? AudioUnderrunCount { get; set; }
     public int TotalTimelineEvents { get; set; }
 
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -517,8 +519,9 @@ public static class AiSummaryFormatter
         sb.AppendLine("| --- | --- | --- | --- | --- | --- | --- |");
         foreach (var sc in result.Scenarios)
         {
-            string cpu = sc.Unsupported ? "—" : $"{sc.BaselineSummary.CpuTimePerSecondMs:F2} → {sc.CandidateSummary.CpuTimePerSecondMs:F2}";
-            string mem = sc.Unsupported ? "—" : $"{sc.BaselineSummary.PrivateBytes.Mean / 1048576.0:F1} → {sc.CandidateSummary.PrivateBytes.Mean / 1048576.0:F1}";
+            bool hasBoth = !sc.Unsupported && sc.BaselineSummary.HasProcessCounters && sc.CandidateSummary.HasProcessCounters;
+            string cpu = !hasBoth ? "—" : $"{sc.BaselineSummary.CpuTimePerSecondMs:F2} → {sc.CandidateSummary.CpuTimePerSecondMs:F2}";
+            string mem = !hasBoth ? "—" : $"{sc.BaselineSummary.PrivateBytes.Mean / 1048576.0:F1} → {sc.CandidateSummary.PrivateBytes.Mean / 1048576.0:F1}";
             string lat = sc.Unsupported ? "—" : FormatComparisonLatencyCell(sc.BaselineLatency, sc.CandidateLatency);
             string stab = sc.Unsupported ? "—" : FormatComparisonStabilityCell(sc.BaselineStability, sc.CandidateStability);
             sb.AppendLine($"| `{EscapeMdCell(sc.ScenarioId)}` | {EscapeMdCell(sc.Category)} | {EscapeMdCell(sc.ExecutionState + "/" + sc.Verdict)} | {EscapeMdCell(cpu)} | {EscapeMdCell(mem)} | {EscapeMdCell(lat)} | {EscapeMdCell(stab)} |");
@@ -561,7 +564,8 @@ public static class AiSummaryFormatter
         int unsupportedCount = evidence.Count(e => e.ExecutionState == ScenarioExecutionState.Unsupported);
         bool allUnsupported = evidence.Count > 0 && unsupportedCount == evidence.Count;
         bool badSampling = evidence.Any(e => e.Success && e.Metrics.SamplingQuality?.SuitableForComparison == false);
-        bool anyInconclusive = badSampling || evidence.Any(e => e.ExecutionState is ScenarioExecutionState.EvidenceInsufficient or ScenarioExecutionState.NotRun);
+        bool anyInconclusive = evidence.Count == 0 || badSampling || env.Calibration?.Consistent == false || env.AudioDevicesUnchanged == false
+            || evidence.Any(e => e.ExecutionState is ScenarioExecutionState.EvidenceInsufficient or ScenarioExecutionState.NotRun or ScenarioExecutionState.Unsupported);
 
         string status = partialResult ? (evidence.Count > 0 ? "PARTIAL_CANCELED" : "CANCELED")
             : (!sourceFilesUnchanged || failedCount > 0) ? "EXECUTION_ERROR"
@@ -634,9 +638,9 @@ public static class AiSummaryFormatter
             bool isUnsupported = r.ExecutionState == ScenarioExecutionState.Unsupported;
             var m = r.Metrics;
             var ps = r.Latency?.PrimarySeries;
-            string cpu = isUnsupported ? "—" : $"{m.CpuTimePerSecondMs:F2}";
-            string mem = isUnsupported ? "—" : $"{m.PrivateBytes.Mean / 1048576.0:F1}";
-            string handles = isUnsupported ? "—" : $"{m.HandleCount.Mean:F0}";
+            string cpu = isUnsupported || !m.HasProcessCounters ? "—" : $"{m.CpuTimePerSecondMs:F2}";
+            string mem = isUnsupported || !m.HasProcessCounters ? "—" : $"{m.PrivateBytes.Mean / 1048576.0:F1}";
+            string handles = isUnsupported || !m.HasProcessCounters ? "—" : $"{m.HandleCount.Mean:F0}";
             string lat = !isUnsupported && ps is { ValidSampleCount: > 0 } ? $"{ps.P50:F2} / {ps.P95:F2} ms ({ps.Method})" : "—";
             string stab = isUnsupported ? "—" : FormatStabilityValue(r.Stability);
             sb.AppendLine($"| `{EscapeMdCell(r.ScenarioId)}` | {EscapeMdCell(r.Category.ToString())} | {EscapeMdCell(r.ExecutionState.ToString())} | {cpu} | {mem} | {handles} | {EscapeMdCell(lat)} | {EscapeMdCell(stab)} |");
@@ -727,27 +731,28 @@ public static class AiSummaryFormatter
         }
     }
 
-    public static CompactReportDigest BuildCompactReportDigest(string directory)
+    public static CompactReportDigest BuildCompactReportDigest(string directory, bool includeReview = true)
     {
         string normalizedDir = TrimTrailingSlash(Path.GetFullPath(directory));
         var inputs = ReviewPublisher.ReadInputsForDigest(normalizedDir);
-        var existingReview = ReviewPublisher.TryReadExistingReview(normalizedDir);
+        var (existingReview, reviewStatus) = includeReview
+            ? ReviewPublisher.ReadReviewForDigest(normalizedDir, inputs)
+            : (null, "omitted");
 
-        bool reviewHashMatches = existingReview != null
-            && string.Equals(existingReview.ReportSha256, inputs.Digest, StringComparison.OrdinalIgnoreCase);
+        return BuildCompactReportDigest(normalizedDir, inputs, existingReview, reviewStatus);
+    }
 
+    internal static CompactReportDigest BuildCompactReportDigest(string normalizedDir, ReviewPublisher.Inputs inputs,
+        ReviewPublisher.Review? existingReview, string reviewStatus)
+    {
         var digest = new CompactReportDigest
         {
             Directory = normalizedDir,
             ReportSha256 = inputs.Digest,
-            ReviewStatus = existingReview == null
-                ? "missing"
-                : !reviewHashMatches
-                    ? "stale"
-                    : existingReview.Status
+            ReviewStatus = reviewStatus
         };
 
-        if (reviewHashMatches && existingReview is { Status: "complete" })
+        if (existingReview is { Status: "complete" })
         {
             digest.Review = new CompactReviewDigest
             {
@@ -761,8 +766,7 @@ public static class AiSummaryFormatter
 
         if (inputs.Name == "report.json")
         {
-            var suite = JsonSerializer.Deserialize<SuiteComparisonResult>(inputs.Source.GetRawText(), BenchmarkJson.DefaultOptions)
-                ?? throw new ArgumentException("Unable to deserialize comparison report.json.");
+            var suite = inputs.ComparisonResult;
 
             bool anyFailed = !suite.SourceFilesUnchanged || suite.Runs.Any(r => IsHardFailure(r.Result));
             bool allUnsupported = suite.Scenarios.Count > 0 && suite.Scenarios.All(s => s.Unsupported);
@@ -834,20 +838,21 @@ public static class AiSummaryFormatter
         }
         else
         {
-            var evidence = JsonSerializer.Deserialize<List<ScenarioResult>>(inputs.Source.GetRawText(), BenchmarkJson.DefaultOptions) ?? new();
+            var evidence = inputs.Evidence;
             string target = GetJsonString(inputs.Metadata, "Target") ?? "";
             string profile = GetJsonString(inputs.Metadata, "Profile") ?? evidence.FirstOrDefault()?.Profile.ToString() ?? "Standard";
             int rounds = GetJsonInt(inputs.Metadata, "Rounds") ?? (evidence.Count > 0 ? evidence.GroupBy(e => e.ScenarioId).Max(g => g.Count()) : 0);
             bool partial = GetJsonBool(inputs.Metadata, "PartialResult") ?? false;
             bool unchanged = GetJsonBool(inputs.Metadata, "SourceFilesUnchanged") ?? true;
             var env = inputs.Metadata.HasValue && inputs.Metadata.Value.TryGetProperty("Environment", out var envEl)
-                ? JsonSerializer.Deserialize<SystemEnvironmentInfo>(envEl.GetRawText(), BenchmarkJson.DefaultOptions) ?? new()
+                ? envEl.Deserialize<SystemEnvironmentInfo>(BenchmarkJson.DefaultOptions) ?? new()
                 : new SystemEnvironmentInfo();
 
             bool anyHardFail = !unchanged || evidence.Any(IsHardFailure);
             bool allUnsupported = evidence.Count > 0 && evidence.All(e => e.ExecutionState == ScenarioExecutionState.Unsupported);
             bool badSampling = evidence.Any(e => e.Success && e.Metrics.SamplingQuality?.SuitableForComparison == false);
-            bool anyInconclusive = badSampling || evidence.Any(e => e.ExecutionState is ScenarioExecutionState.EvidenceInsufficient or ScenarioExecutionState.NotRun);
+            bool anyInconclusive = evidence.Count == 0 || badSampling || env.Calibration?.Consistent == false || env.AudioDevicesUnchanged == false
+            || evidence.Any(e => e.ExecutionState is ScenarioExecutionState.EvidenceInsufficient or ScenarioExecutionState.NotRun or ScenarioExecutionState.Unsupported);
 
             digest.Kind = "run";
             digest.Status = partial ? (evidence.Count > 0 ? "PARTIAL_CANCELED" : "CANCELED")
@@ -959,7 +964,16 @@ public static class AiSummaryFormatter
         TotalPhysicalMemoryMb = env.TotalPhysicalMemoryMb
     };
 
-    private static CompactMetricsDigest BuildCompactMetrics(ProcessMetricSummary m) => new()
+    private static CompactMetricsDigest? BuildCompactMetrics(ProcessMetricSummary m) => !m.HasProcessCounters
+        ? (m.SampleCount > 0 && m.HasCpuTime ? new CompactMetricsDigest
+        {
+            DurationSeconds = m.DurationSeconds > 0 ? Round3(m.DurationSeconds) : null,
+            SampleCount = m.SampleCount, MeasurementValid = m.MeasurementValid, MeasurementError = m.MeasurementError,
+            ProcessExitedDuringMeasurement = m.ProcessExitedDuringMeasurement,
+            TotalCpuTimeMs = Round3(m.TotalCpuTimeMs),
+            CpuTimePerSecondMs = m.DurationSeconds > 0 ? Round3(m.CpuTimePerSecondMs) : null
+        } : null)
+        : new()
     {
         DurationSeconds = Round3(m.DurationSeconds),
         SampleCount = m.SampleCount,
@@ -977,14 +991,14 @@ public static class AiSummaryFormatter
         PrivateMemoryMaxMb = Round2(m.PrivateBytes.Max / 1048576.0),
         WorkingSetMeanMb = Round2(m.WorkingSetBytes.Mean / 1048576.0),
         PeakWorkingSetMb = Round2(m.PeakWorkingSetBytes / 1048576.0),
-        WindowMaxWorkingSetMb = Round2((m.WindowMaxWorkingSetBytes > 0 ? m.WindowMaxWorkingSetBytes : m.PeakWorkingSetBytes) / 1048576.0),
+        WindowMaxWorkingSetMb = Round2(m.WindowMaxWorkingSetBytes / 1048576.0),
         HandlesMean = Round1(m.HandleCount.Mean),
         ThreadsMean = Round1(m.ThreadCount.Mean),
-        GdiMean = Round1(m.GdiObjectCount.Mean),
-        UserObjMean = Round1(m.UserObjectCount.Mean),
+        GdiMean = m.GdiObjectCount.Count > 0 ? Round1(m.GdiObjectCount.Mean) : null,
+        UserObjMean = m.UserObjectCount.Count > 0 ? Round1(m.UserObjectCount.Mean) : null,
         IoReadBytesTotal = m.IoReadBytesTotal,
         IoWriteBytesTotal = m.IoWriteBytesTotal,
-        MonitorSelfCpuTimeMs = Round3(m.MonitorSelfCpuTimeMs),
+        MonitorSelfCpuTimeMs = m.MonitorSelfCpuTimeMs is double self ? Round3(self) : null,
         SamplerReadOverheadMeanMs = Round3(m.SamplerReadOverheadMeanMs),
         StartupLatencyMs = m.StartupLatencyMs.HasValue ? Round2(m.StartupLatencyMs.Value) : null,
         GcTelemetry = m.GcTelemetry is { Available: true } ? m.GcTelemetry : null,
@@ -1002,6 +1016,8 @@ public static class AiSummaryFormatter
             MaxIntervalMs = Round2(q.IntervalsMs.Max),
             DelayedIntervalCount = q.DelayedIntervalCount,
             DelayedTimeFraction = Round4(q.DelayedTimeFraction),
+            FirstSampleOffsetMs = q.FirstSampleOffsetMs is double start ? Round2(start) : null,
+            StopSampleOffsetMs = q.StopSampleOffsetMs is double stop ? Round2(stop) : null,
             Warnings = q.Warnings.Count > 0 ? q.Warnings : null
         };
     }
@@ -1022,16 +1038,16 @@ public static class AiSummaryFormatter
                 ClockUncertaintyMs = s.ClockUncertaintyMs.HasValue ? Round3(s.ClockUncertaintyMs.Value) : null,
                 ValidSampleCount = s.ValidSampleCount,
                 DroppedSampleCount = s.DroppedSampleCount,
-                PacketLossPercent = Round2(s.PacketLossPercent),
-                P50 = Round3(s.P50),
-                P90 = Round3(s.P90),
-                P95 = Round3(s.P95),
-                P99 = Round3(s.P99),
-                Mean = Round3(s.Mean),
-                Min = Round3(s.Min),
-                Max = Round3(s.Max),
-                StdDev = Round3(s.StdDev),
-                JitterMs = Round3(s.JitterMs)
+                PacketLossPercent = s.ValidSampleCount + s.DroppedSampleCount > 0 ? Round2(s.PacketLossPercent) : null,
+                P50 = s.ValidSampleCount > 0 ? Round3(s.P50) : null,
+                P90 = s.ValidSampleCount > 0 ? Round3(s.P90) : null,
+                P95 = s.ValidSampleCount > 0 ? Round3(s.P95) : null,
+                P99 = s.ValidSampleCount > 0 ? Round3(s.P99) : null,
+                Mean = s.ValidSampleCount > 0 ? Round3(s.Mean) : null,
+                Min = s.ValidSampleCount > 0 ? Round3(s.Min) : null,
+                Max = s.ValidSampleCount > 0 ? Round3(s.Max) : null,
+                StdDev = s.ValidSampleCount > 1 ? Round3(s.StdDev) : null,
+                JitterMs = s.JitterAvailable ? Round3(s.JitterMs) : null
             }).ToList(),
             Stages = l.Stages.Count > 0
                 ? l.Stages.Select(st => new CompactLatencyStageDigest
@@ -1072,26 +1088,26 @@ public static class AiSummaryFormatter
             SucceededOperations = s.SucceededOperations,
             FailedOperations = s.FailedOperations,
             CanceledOperations = s.CanceledOperations,
-            SuccessRatePercent = Round2(s.SuccessRatePercent),
+            SuccessRatePercent = s.TotalOperations > 0 ? Round2(s.SuccessRatePercent) : null,
             CrashCount = s.CrashCount,
             HangCount = s.HangCount,
             RecoveryAttempts = s.RecoveryAttempts,
             RecoverySuccesses = s.RecoverySuccesses,
-            PrivateBytesSlopeMbPerMin = Round4(s.PrivateBytesSlopeMbPerMin),
-            PrivateBytesSlopeR2 = Round4(s.PrivateBytesSlopeR2),
-            HandleSlopePerMin = Round3(s.HandleSlopePerMin),
-            ThreadSlopePerMin = Round3(s.ThreadSlopePerMin),
-            GdiSlopePerMin = Round3(s.GdiSlopePerMin),
-            UserObjectSlopePerMin = Round3(s.UserObjectSlopePerMin),
+            PrivateBytesSlopeMbPerMin = s.ShortWindowUnreliable ? null : Round4(s.PrivateBytesSlopeMbPerMin),
+            PrivateBytesSlopeR2 = s.ShortWindowUnreliable || s.PrivateBytesSlopeR2 == null ? null : Round4(s.PrivateBytesSlopeR2.Value),
+            HandleSlopePerMin = s.ShortWindowUnreliable ? null : Round3(s.HandleSlopePerMin),
+            ThreadSlopePerMin = s.ShortWindowUnreliable ? null : Round3(s.ThreadSlopePerMin),
+            GdiSlopePerMin = s.ShortWindowUnreliable || s.GdiSlopePerMin == null ? null : Round3(s.GdiSlopePerMin.Value),
+            UserObjectSlopePerMin = s.ShortWindowUnreliable || s.UserObjectSlopePerMin == null ? null : Round3(s.UserObjectSlopePerMin.Value),
             ManagedHeapSlopeMbPerMin = s.ManagedHeapSlopeMbPerMin.HasValue ? Round4(s.ManagedHeapSlopeMbPerMin.Value) : null,
             ShortWindowUnreliable = s.ShortWindowUnreliable,
             CleanExitVerified = s.CleanExitVerified,
             LeakedComOwnersAtExit = s.LeakedComOwnersAtExit,
             LeakedSubscriptionsAtExit = s.LeakedSubscriptionsAtExit,
             LeakedMtaCookiesAtExit = s.LeakedMtaCookiesAtExit,
-            AudioDiscontinuities = s.AudioDiscontinuities,
-            AudioOverflowFrames = s.AudioOverflowFrames,
-            AudioUnderrunCount = s.AudioUnderrunCount,
+            AudioDiscontinuities = s.AudioCountersObserved ? s.AudioDiscontinuities : null,
+            AudioOverflowFrames = s.AudioCountersObserved ? s.AudioOverflowFrames : null,
+            AudioUnderrunCount = s.AudioCountersObserved ? s.AudioUnderrunCount : null,
             TotalTimelineEvents = s.Timeline.Count,
             Anomalies = anomalies.Count > 0 ? anomalies : null
         };
@@ -1149,10 +1165,10 @@ public static class AiSummaryFormatter
     private static string FormatStabilityValue(StabilityReport? s)
     {
         if (s == null) return "—";
-        string slope = $"{s.PrivateBytesSlopeMbPerMin:+0.00;-0.00;0.00} MB/min";
+        string slope = s.ShortWindowUnreliable ? "—" : $"{s.PrivateBytesSlopeMbPerMin:+0.00;-0.00;0.00} MB/min";
         if (s.TotalOperations > 0)
             return $"{s.SuccessRatePercent:F1}% / {slope}";
-        return $"{slope} (R²={s.PrivateBytesSlopeR2:F2})";
+        return s.PrivateBytesSlopeR2 == null || s.ShortWindowUnreliable ? slope : $"{slope} (R²={s.PrivateBytesSlopeR2:F2})";
     }
 
     private static string FormatTargetLabel(string target, string version, string sha)

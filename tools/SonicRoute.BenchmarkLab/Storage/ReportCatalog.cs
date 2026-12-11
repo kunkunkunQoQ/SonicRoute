@@ -158,7 +158,10 @@ public static class ReportCatalog
                     entry.RunCount = items.Count;
                     var ids = new HashSet<string>();
                     bool anyFail = false;
-                    bool anyInconclusive = false;
+                    bool anyInconclusive = meta.TryGetProperty("Environment", out var env) && env.ValueKind == JsonValueKind.Object
+                        && ((env.TryGetProperty("AudioDevicesUnchanged", out var devices) && devices.ValueKind == JsonValueKind.False)
+                            || (env.TryGetProperty("Calibration", out var clock) && clock.ValueKind == JsonValueKind.Object
+                                && clock.TryGetProperty("Consistent", out var ok) && ok.ValueKind == JsonValueKind.False));
                     int unsupCount = 0;
                     int notRunCount = 0;
                     foreach (var item in items)
@@ -187,7 +190,7 @@ public static class ReportCatalog
                         : isPartial ? "partial"
                         : (items.Count > 0 && unsupCount == items.Count) ? "unsupported"
                         : (items.Count > 0 && notRunCount == items.Count) ? "notrun"
-                        : (items.Count == 0 || anyInconclusive) ? "inconclusive"
+                        : (items.Count == 0 || unsupCount > 0 || anyInconclusive) ? "inconclusive"
                         : "measured";
                 }
             }

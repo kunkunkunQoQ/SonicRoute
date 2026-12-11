@@ -203,8 +203,7 @@ internal static class NativeMethods
                     }
                 }
 
-                if (count >= MaxEnumeratedThreads)
-                    succeeded = true;
+                // A truncated enumeration is not a thread count. Fall back to the system table.
             }
             catch
             {
@@ -215,11 +214,19 @@ internal static class NativeMethods
                 if (current != IntPtr.Zero) CloseHandle(current);
             }
 
-            if (succeeded)
+            if (succeeded && count > 0)
                 return count;
         }
 
-        // Fallback: NtQuerySystemInformation(SystemProcessInformation) reusing caller's unmanaged buffer.
+        return ReadSystemSnapshot(pid, ref reusableSysInfoBuf, ref reusableSysInfoBufSize)?.Threads;
+    }
+
+    // Retain a bounded size hint only. A short initial buffer causes another full system scan.
+    private static int _snapshotBytes = 1024 * 1024;
+    internal static SystemCounterSnapshot? ReadSystemSnapshot(int pid, ref IntPtr reusableSysInfoBuf, ref int reusableSysInfoBufSize)
+    {
+        if (IntPtr.Size != 8) return null;
+        // Independent reference and thread enumeration fallback: NtQuerySystemInformation(SystemProcessInformation) reusing caller's unmanaged buffer.
         // x64 SYSTEM_PROCESS_INFORMATION layout:
         //   0x00 (0):  NextEntryOffset (4)
         //   0x04 (4):  NumberOfThreads (4)
@@ -232,7 +239,7 @@ internal static class NativeMethods
         //   0x38 (56): ImageName UNICODE_STRING (16: Length 2, MaxLength 2, pad 4, Buffer 8)
         //   0x48 (72): BasePriority (4), 0x4C (76): pad (4)
         //   0x50 (80): UniqueProcessId (8)
-        const int initialSize = 256 * 1024;
+        int initialSize = Volatile.Read(ref _snapshotBytes);
         const int maxBufferSize = 64 * 1024 * 1024;
 
         try
@@ -276,17 +283,15 @@ internal static class NativeMethods
                 reusableSysInfoBufSize = nextSize;
             }
 
-            if (sysStatus != STATUS_SUCCESS)
+            if (sysStatus != STATUS_SUCCESS || returnLength == 0 || returnLength > reusableSysInfoBufSize)
                 return null;
+            Volatile.Write(ref _snapshotBytes, Math.Clamp((int)returnLength + 128 * 1024, 256 * 1024, 8 * 1024 * 1024));
 
             unsafe
             {
                 byte* basePtr = (byte*)reusableSysInfoBuf.ToPointer();
-                int validBytes = returnLength > 0 && returnLength <= (uint)reusableSysInfoBufSize
-                    ? (int)returnLength
-                    : reusableSysInfoBufSize;
-                int pidOffset = IntPtr.Size == 8 ? 80 : 68;
-                int minEntrySize = pidOffset + IntPtr.Size;
+                int validBytes = (int)returnLength;
+                const int pidOffset = 80, minEntrySize = 256;
                 int offset = 0;
                 IntPtr targetPid = (IntPtr)pid;
 
@@ -295,8 +300,14 @@ internal static class NativeMethods
                     IntPtr entryPid = *(IntPtr*)(basePtr + offset + pidOffset);
                     if (entryPid == targetPid)
                     {
-                        uint numThreads = *(uint*)(basePtr + offset + 4);
-                        return (int)numThreads;
+                        // Native x64 SYSTEM_PROCESS_INFORMATION, through OtherTransferCount.
+                        byte* p = basePtr + offset;
+                        uint extent = *(uint*)p;
+                        if (extent != 0 && extent < minEntrySize) return null;
+                        return new SystemCounterSnapshot(*(long*)(p + 32), *(long*)(p + 40), *(long*)(p + 48),
+                            *(long*)(p + 144), *(long*)(p + 200), *(long*)(p + 8),
+                            *(int*)(p + 4), *(int*)(p + 96), *(uint*)(p + 128),
+                            *(long*)(p + 232), *(long*)(p + 240), *(ulong*)(p + 24));
                     }
 
                     uint nextEntryOffset = *(uint*)(basePtr + offset);
@@ -439,7 +450,7 @@ internal static class NativeMethods
 
                     if (status == NO_ERROR)
                     {
-                        if (len < 4) return 0;
+                        if (len < 4) return null;
                         int validBytes = len > 0 ? Math.Min(len, buffer.Length) : buffer.Length;
                         uint rowCount = *(uint*)ptr;
                         int matched = 0;
@@ -448,7 +459,8 @@ internal static class NativeMethods
                         {
                             int rowSize = sizeof(MIB_TCPROW_OWNER_PID);
                             uint maxRows = (uint)Math.Max(0, (validBytes - 4) / rowSize);
-                            uint n = Math.Min(rowCount, maxRows);
+                            if (rowCount > maxRows) return null;
+                            uint n = rowCount;
                             MIB_TCPROW_OWNER_PID* rows = (MIB_TCPROW_OWNER_PID*)(ptr + 4);
                             for (uint i = 0; i < n; i++)
                                 if (rows[i].owningPid == targetPid) matched++;
@@ -457,7 +469,8 @@ internal static class NativeMethods
                         {
                             int rowSize = sizeof(MIB_TCP6ROW_OWNER_PID);
                             uint maxRows = (uint)Math.Max(0, (validBytes - 4) / rowSize);
-                            uint n = Math.Min(rowCount, maxRows);
+                            if (rowCount > maxRows) return null;
+                            uint n = rowCount;
                             MIB_TCP6ROW_OWNER_PID* rows = (MIB_TCP6ROW_OWNER_PID*)(ptr + 4);
                             for (uint i = 0; i < n; i++)
                                 if (rows[i].owningPid == targetPid) matched++;
@@ -466,7 +479,8 @@ internal static class NativeMethods
                         {
                             int rowSize = sizeof(MIB_UDPROW_OWNER_PID);
                             uint maxRows = (uint)Math.Max(0, (validBytes - 4) / rowSize);
-                            uint n = Math.Min(rowCount, maxRows);
+                            if (rowCount > maxRows) return null;
+                            uint n = rowCount;
                             MIB_UDPROW_OWNER_PID* rows = (MIB_UDPROW_OWNER_PID*)(ptr + 4);
                             for (uint i = 0; i < n; i++)
                                 if (rows[i].owningPid == targetPid) matched++;
@@ -475,7 +489,8 @@ internal static class NativeMethods
                         {
                             int rowSize = sizeof(MIB_UDP6ROW_OWNER_PID);
                             uint maxRows = (uint)Math.Max(0, (validBytes - 4) / rowSize);
-                            uint n = Math.Min(rowCount, maxRows);
+                            if (rowCount > maxRows) return null;
+                            uint n = rowCount;
                             MIB_UDP6ROW_OWNER_PID* rows = (MIB_UDP6ROW_OWNER_PID*)(ptr + 4);
                             for (uint i = 0; i < n; i++)
                                 if (rows[i].owningPid == targetPid) matched++;

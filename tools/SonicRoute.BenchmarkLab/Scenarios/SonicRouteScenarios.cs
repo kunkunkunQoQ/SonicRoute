@@ -112,7 +112,7 @@ public abstract class BaseScenario : IBenchmarkScenario
         TargetPath = context.TargetExecutable,
         Profile = context.Profile,
         Tier = context.Tier,
-        DurationSeconds = duration,
+        DurationSeconds = summary.DurationSeconds,
         WarmupSeconds = warmup,
         Metrics = summary,
         Timeseries = timeseries,
@@ -128,7 +128,7 @@ public abstract class BaseScenario : IBenchmarkScenario
         string executable,
         string arguments,
         IDictionary<string, string>? env,
-        bool measureStartupLatency = true,
+        bool measureStartupLatency = false,
         bool sampleSockets = false)
     {
         var monitor = ProcessMonitor.Launch(executable, arguments, environmentVariables: env,
@@ -137,18 +137,29 @@ public abstract class BaseScenario : IBenchmarkScenario
         return monitor;
     }
 
-    protected static string SelfExecutablePath()
+    protected static string SelfExecutablePath() => BenchmarkWorkerExecutable.Resolve();
+
+    protected static async Task<ProcessMetricSummary> FinishResourceWindowAsync(
+        ProcessMonitor monitor, SonicRouteSandbox sandbox, SonicRouteControlClient control,
+        HostStatusSnapshot? gcStart, CancellationToken token)
     {
-        if (!string.IsNullOrWhiteSpace(Environment.ProcessPath) && File.Exists(Environment.ProcessPath))
-            return Environment.ProcessPath;
-        return Path.ChangeExtension(typeof(BaseScenario).Assembly.Location, ".exe");
+        // Do not include a potentially slow diagnostic IPC request in target OS counter samples.
+        await monitor.StopSamplingAsync().ConfigureAwait(false);
+        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, token).ConfigureAwait(false);
+        var summary = await monitor.StopAsync().ConfigureAwait(false);
+        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        if (summary.GcTelemetry?.Available == true)
+            summary.ManagedMemoryNotes += " GC rate uses its own QPC midpoint interval. It includes status work and may differ from the OS window.";
+        return summary;
     }
 
     protected static List<AudioEndpointDescriptor> PickSecondaryRenderEndpoints(List<AudioEndpointDescriptor> all, int maxCount = 2)
     {
         var renders = all.Where(e => e.Flow == "Render").ToList();
+        if (renders.Count(e => e.IsDefaultMultimedia) != 1) return [];
         var nonDefault = renders.Where(e => !e.IsDefaultMultimedia)
             .OrderByDescending(e => e.IsVirtualHint) // Prefer virtual/secondary endpoints to avoid blasting speakers
+            .ThenBy(e => e.Id, StringComparer.OrdinalIgnoreCase)
             .Take(maxCount)
             .ToList();
         return nonDefault;
@@ -172,19 +183,17 @@ public sealed class IdleEmptyScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         context.Log($"[idle_empty] Starting target with 0 rules in sandbox {sandbox.InstanceId}...");
-        using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables, sampleSockets: true);
+        using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
 
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         context.Log($"[idle_empty] Measuring idle steady state for {duration:F1}s...");
         monitor.Start();
         await Task.Delay(TimeSpan.FromSeconds(duration), context.CancellationToken).ConfigureAwait(false);
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
@@ -198,15 +207,17 @@ public sealed class IdleEmptyScenario : BaseScenario
 
 public sealed class ColdWarmStartupScenario : BaseScenario
 {
+    internal static int PostReadyWindowMs(int interval) => Math.Max(600, interval * 3);
     public override string Id => "cold_warm_startup";
-    public override string Name => "Cold vs Warm Startup Performance";
-    public override string Description => "Measures cold vs warm isolated startup resource footprint (CPU, memory, disk I/O) and readiness latency across repeated launches.";
+    public override IReadOnlyList<TestProfile> DefaultProfiles => new[] { TestProfile.Light, TestProfile.Standard, TestProfile.Full };
+    public override string Name => "First vs Repeated Startup (fresh configuration)";
+    public override string Description => "Measures time to verified RulePipe readiness for the first and repeated launches, each with a fresh isolated configuration. OS file-cache state is not controlled.";
     public override BenchmarkModule Module => BenchmarkModule.General;
     public override LatencyMeasurementMethod Methodology => LatencyMeasurementMethod.DirectEndToEnd;
     public override IReadOnlyList<string> Tags => new[] { "startup", "cold-start", "warm-start", "io" };
     public override IReadOnlyList<ScenarioParameterSpec> Parameters => new[]
     {
-        new ScenarioParameterSpec { Name = "iterations", Type = "integer", DefaultValue = "4", Description = "热启动重复测量次数" }
+        new ScenarioParameterSpec { Name = "iterations", Type = "integer", DefaultValue = "4", Description = "新配置下的重复启动次数，系统缓存状态未知" }
     };
 
     public override int GetDefaultIterations(TestProfile profile) => profile switch
@@ -220,65 +231,114 @@ public sealed class ColdWarmStartupScenario : BaseScenario
     public override async Task<ScenarioResult> RunAsync(BenchmarkContext context)
     {
         int warmCount = Math.Max(1, ResolveIterations(context));
-        double coldReadyMs = 0, coldInputIdleMs = 0;
+        double firstReadyMs = 0;
+        double? firstInputIdleMs = null;
+        var launches = new List<object>();
+        bool everyLaunchVerified = true;
         var warmReadyMs = new List<double>();
         var warmInputIdleMs = new List<double>();
         ProcessMetricSummary? lastSummary = null;
         IReadOnlyList<ProcessSample> lastSamples = Array.Empty<ProcessSample>();
 
-        // 1 cold start (fresh sandbox) + N warm starts (same binary warm OS page cache)
+        // Each launch uses a fresh configuration. Reusing the binary may warm the OS file cache,
+        // but neither the first nor the repeated launch verifies the cache state.
         for (int i = 0; i <= warmCount; i++)
         {
             context.CancellationToken.ThrowIfCancellationRequested();
-            bool isCold = i == 0;
+            bool isFirst = i == 0;
             using var sandbox = new SonicRouteSandbox();
             var control = sandbox.CreateControlClient(context.TargetExecutable);
 
-            var launchSw = Stopwatch.StartNew();
             using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables, measureStartupLatency: true);
-            monitor.Start();
             await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
-            double readyMs = launchSw.Elapsed.TotalMilliseconds;
+            var reference = monitor.LaunchReference(Stopwatch.GetTimestamp(), ClockCheck.FileTimeNow(), out double readyMs);
             var controlStatus = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
-            // Keep brief steady sample window so ProcessMonitor always records >=3 valid samples
-            await Task.Delay(Math.Max(600, context.SampleIntervalMs * 4), context.CancellationToken).ConfigureAwait(false);
-            var summary = await monitor.StopAsync().ConfigureAwait(false);
+            // Only the final repeat has a resource window. No sampler, extra sleeps
+            // or diagnostic traffic precede the timed readiness response.
+            if (i == warmCount)
+            {
+                monitor.Start();
+                await Task.Delay(PostReadyWindowMs(context.SampleIntervalMs), context.CancellationToken).ConfigureAwait(false);
+                lastSummary = await monitor.StopAsync().ConfigureAwait(false);
+                lastSamples = monitor.Samples;
+            }
+            everyLaunchVerified &= !monitor.Process.HasExited;
+            double? inputIdleMs = monitor.StartupInputIdleMs;
             await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
-            if (isCold)
+            if (isFirst)
             {
-                coldReadyMs = readyMs;
-                coldInputIdleMs = monitor.StartupLatencyMs ?? 0;
+                firstReadyMs = readyMs;
+                firstInputIdleMs = inputIdleMs;
             }
             else
             {
                 warmReadyMs.Add(readyMs);
-                if (monitor.StartupLatencyMs.HasValue) warmInputIdleMs.Add(monitor.StartupLatencyMs.Value);
+                if (inputIdleMs.HasValue) warmInputIdleMs.Add(inputIdleMs.Value);
             }
-            lastSummary = summary;
-            lastSamples = monitor.Samples;
-            context.Log($"[cold_warm_startup] {(isCold ? "Cold" : $"Warm #{i}")} ready in {readyMs:F1} ms (NativeControl={(controlStatus != null)})");
+            launches.Add(new
+            {
+                LaunchNumber = i + 1,
+                FirstLaunch = isFirst,
+                RulePipeReadyMs = readyMs,
+                InputIdleProxyMs = inputIdleMs,
+                NativeControlAvailable = controlStatus != null,
+                TimingReference = reference,
+                OsCounterSampleCount = lastSummary?.SampleCount,
+                OsCounterWindowSeconds = lastSummary?.DurationSeconds,
+                OsCounterWindowSuitable = lastSummary?.SamplingQuality?.SuitableForComparison,
+                MeasurementError = lastSummary?.MeasurementError
+            });
+            context.Log($"[cold_warm_startup] {(isFirst ? "First launch" : $"Repeat #{i}")} RulePipe ready in {readyMs:F1} ms (NativeControl={(controlStatus != null)})");
         }
 
-        var warmSeries = LatencySeries.FromSamples("Warm Startup to IPC Ready", "Startup", warmReadyMs, LatencyMeasurementMethod.DirectEndToEnd,
-            notes: "Measured from Process.Start to verified isolated RulePipe readiness on warm OS file cache.");
+        var warmSeries = LatencySeries.FromSamples("Repeated Launch to RulePipe Ready", "Startup", warmReadyMs, LatencyMeasurementMethod.DirectEndToEnd,
+            notes: "Timed from immediately before Process.Start to the verified isolated RulePipe response; each repeat uses fresh configuration and OS file-cache state is not measured.");
         var latency = new LatencyReport
         {
             PrimaryMetricName = warmSeries.Name,
-            Series = new List<LatencySeries> { warmSeries },
-            Caveats = new List<string> { "Cold start reflects first launch in this session (OS page cache is not purged without admin rights)." }
+            Series = new List<LatencySeries>
+            {
+                warmSeries,
+                LatencySeries.FromSamples("First Launch to RulePipe Ready", "Startup", new[] { firstReadyMs },
+                    LatencyMeasurementMethod.DirectEndToEnd,
+                    notes: "One first-launch observation in this run. OS file-cache state is unknown; not a controlled cold-start sample."),
+                LatencySeries.FromSamples("Repeated Startup to Input Idle (OS proxy)", "Startup", warmInputIdleMs,
+                    LatencyMeasurementMethod.OsProxy, droppedSamples: warmCount - warmInputIdleMs.Count,
+                    notes: "Successful WaitForInputIdle returns observed within the sample window. This does not establish a visible or rendered window.")
+            },
+            Caveats = new List<string>
+            {
+                "Every launch uses a new configuration directory. OS file cache is neither flushed nor verified; a repeated launch may benefit from caching.",
+                "IPC readiness is the response to a verified isolated RulePipe request, not NativeControl startup or first rendered UI.",
+                "Process resource statistics and timeseries represent the last repeated launch, after the verified replies. No controlled cold or warm OS cache is claimed."
+            }
         };
 
-        return BuildResult(context, lastSummary?.DurationSeconds ?? 1, 0, lastSummary ?? new ProcessMetricSummary { MeasurementValid = false },
-            lastSamples, new Dictionary<string, object>
-            {
-                ["ColdStartReadyMs"] = Math.Round(coldReadyMs, 2),
-                ["ColdStartInputIdleProxyMs"] = Math.Round(coldInputIdleMs, 2),
-                ["WarmStartMedianMs"] = Math.Round(warmSeries.P50, 2),
-                ["WarmStartP95Ms"] = Math.Round(warmSeries.P95, 2),
-                ["WarmLaunches"] = warmCount
-            }, latency: latency);
+        var observations = new Dictionary<string, object>
+        {
+            ["FirstLaunchReadyMs"] = Math.Round(firstReadyMs, 2),
+            ["RepeatedLaunches"] = warmCount,
+            ["RepeatedLaunchLatencySamples"] = warmSeries.ValidSampleCount,
+            ["RepeatedLaunchP50Ms"] = Math.Round(warmSeries.P50, 2),
+            ["RepeatedLaunchP90Ms"] = Math.Round(warmSeries.P90, 2),
+            ["RepeatedLaunchP95Ms"] = Math.Round(warmSeries.P95, 2),
+            ["RepeatedLaunchP99Ms"] = Math.Round(warmSeries.P99, 2),
+            ["FirstLaunchInputIdleMeasured"] = firstInputIdleMs.HasValue,
+            ["StartupCacheCondition"] = "fresh configuration per launch; OS file cache uncontrolled",
+            ["ResourceSampleScope"] = "last repeated launch only",
+            ["LaunchEvidence"] = launches
+        };
+        if (firstInputIdleMs.HasValue)
+            observations["FirstLaunchInputIdleProxyMs"] = Math.Round(firstInputIdleMs.Value, 2);
+
+        bool everyWindowSuitable = everyLaunchVerified && lastSummary is { MeasurementValid: true, SamplingQuality.SuitableForComparison: true };
+        const string insufficient = "A launch exited early or the final post-ready resource window was unsuitable.";
+        return BuildResult(context, lastSummary?.DurationSeconds ?? 0, 0, lastSummary ?? new ProcessMetricSummary { MeasurementValid = false },
+            lastSamples, observations, success: everyWindowSuitable,
+            errorMessage: everyWindowSuitable ? null : insufficient, latency: latency,
+            state: everyWindowSuitable ? ScenarioExecutionState.Completed : ScenarioExecutionState.EvidenceInsufficient);
     }
 }
 
@@ -316,62 +376,23 @@ public sealed class RulesScalingScenario : BaseScenario
 
         context.Log($"[{Id}] Starting target with {count} rules...");
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
         await Task.Delay(TimeSpan.FromSeconds(duration), context.CancellationToken).ConfigureAwait(false);
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
+        bool verified = count == 0 || await sandbox.VerifyReloadAsync(monitor, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
             ["SandboxEvidence"] = sandbox.CaptureEvidence(),
-            ["RuleCount"] = count
-        });
-    }
-}
-
-public sealed class TargetAbsentScenario : BaseScenario
-{
-    public override string Id => "target_absent";
-    public override string Name => "Target Application Absent Polling Overhead";
-    public override string Description => "Measures background WMI/process-watcher overhead when automation rules watch non-existent apps.";
-    public override BenchmarkModule Module => BenchmarkModule.Automation;
-    public override IReadOnlyList<TestProfile> DefaultProfiles => new[] { TestProfile.Light, TestProfile.Standard, TestProfile.Full };
-    public override IReadOnlyList<string> Tags => new[] { "automation", "wmi", "idle" };
-
-    public override async Task<ScenarioResult> RunAsync(BenchmarkContext context)
-    {
-        using var sandbox = new SonicRouteSandbox();
-        var control = sandbox.CreateControlClient(context.TargetExecutable);
-        sandbox.PopulateRules(10, triggerAppName: "nonexistent_app_xyz_404.exe");
-        double duration = ResolveDuration(context);
-        double warmup = ResolveWarmup(context);
-
-        using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
-        await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
-        var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-
-        monitor.Start();
-        await Task.Delay(TimeSpan.FromSeconds(duration), context.CancellationToken).ConfigureAwait(false);
-
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
-        await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-
-        return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
-        {
-            ["SandboxEvidence"] = sandbox.CaptureEvidence(),
-            ["MonitoredTarget"] = "nonexistent_app_xyz_404.exe",
-            ["RuleCount"] = 10
-        });
+            ["RuleCount"] = count,
+            ["LastRuleVerifiedAfterWindow"] = verified
+        }, success: verified, errorMessage: verified ? null : "Last configured rule did not resolve on the owned target.");
     }
 }
 
@@ -393,8 +414,8 @@ public sealed class AppLifecycleChurnScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -413,9 +434,7 @@ public sealed class AppLifecycleChurnScenario : BaseScenario
         }
         int executedRules = sandbox.ReadHistory().Length;
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         bool ok = actualChurnCount > 0 && executedRules > 0;
@@ -449,8 +468,8 @@ public sealed class FastForegroundSwitchScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -468,9 +487,7 @@ public sealed class FastForegroundSwitchScenario : BaseScenario
             try { stats = await switchTask.ConfigureAwait(false); } catch { }
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         bool loadValid = stats.Requested > 0 && stats.Successful > 0 && sandbox.ReadHistory().Length > 0;
@@ -506,8 +523,8 @@ public sealed class LongDelayStepScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -516,9 +533,7 @@ public sealed class LongDelayStepScenario : BaseScenario
         await Task.Delay(TimeSpan.FromSeconds(duration), context.CancellationToken).ConfigureAwait(false);
         holder.Kill();
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         var history = sandbox.ReadHistory();
@@ -557,8 +572,8 @@ public sealed class RuleSaveHotkeysScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -572,9 +587,7 @@ public sealed class RuleSaveHotkeysScenario : BaseScenario
             await Task.Delay(500, context.CancellationToken).ConfigureAwait(false);
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         bool reloadVerified = await sandbox.VerifyReloadAsync(monitor, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
@@ -606,8 +619,8 @@ public sealed class ScheduleRuleChurnScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -620,9 +633,7 @@ public sealed class ScheduleRuleChurnScenario : BaseScenario
             await Task.Delay(600, context.CancellationToken).ConfigureAwait(false);
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         bool reloadVerified = await sandbox.VerifyReloadAsync(monitor, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
@@ -653,21 +664,21 @@ public sealed class WindowTrayTransitionsScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
         double phaseSec = duration / 3.0;
         await Task.Delay(TimeSpan.FromSeconds(phaseSec), context.CancellationToken).ConfigureAwait(false);
 
-        double trayEnd = monitor.Samples.LastOrDefault()?.ElapsedMs ?? 0;
+        double trayEnd = monitor.WindowElapsedMs;
         var response = Stopwatch.StartNew();
         bool visible = false;
 
         if (sandbox.NativeControlAvailable)
         {
-            await control.SendControlAsync(monitor.ProcessId, "activate", null, context.CancellationToken).ConfigureAwait(false);
+            await control.RequireOkAsync(monitor.ProcessId, "activate", null, context.CancellationToken).ConfigureAwait(false);
             visible = await WindowProbe.WaitForMainWindowAsync(monitor.Process, context.CancellationToken).ConfigureAwait(false);
         }
         else
@@ -694,22 +705,20 @@ public sealed class WindowTrayTransitionsScenario : BaseScenario
         }
         response.Stop();
         if (visible) monitor.ResponseLatencyMs = response.Elapsed.TotalMilliseconds;
-        double mainStart = monitor.Samples.LastOrDefault()?.ElapsedMs ?? 0;
+        double mainStart = monitor.WindowElapsedMs;
 
         await Task.Delay(TimeSpan.FromSeconds(phaseSec), context.CancellationToken).ConfigureAwait(false);
-        double mainEnd = monitor.Samples.LastOrDefault()?.ElapsedMs ?? 0;
+        double mainEnd = monitor.WindowElapsedMs;
 
         // Close/hide window back to tray and measure post-close resource release
         bool closedBackToTray = false;
         IntPtr mainHwnd = WindowProbe.FindMainWindow(monitor.ProcessId);
-        if (mainHwnd != IntPtr.Zero && WindowProbe.TryCloseWindow(mainHwnd))
+        if (mainHwnd != IntPtr.Zero && WindowProbe.TryCloseWindow(mainHwnd, monitor.ProcessId))
             closedBackToTray = await WindowProbe.WaitForMainWindowHiddenAsync(monitor.Process, context.CancellationToken).ConfigureAwait(false);
-        double postCloseStart = monitor.Samples.LastOrDefault()?.ElapsedMs ?? 0;
+        double postCloseStart = monitor.WindowElapsedMs;
 
         await Task.Delay(TimeSpan.FromSeconds(phaseSec), context.CancellationToken).ConfigureAwait(false);
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         bool ok = visible && closedBackToTray;
@@ -725,7 +734,7 @@ public sealed class WindowTrayTransitionsScenario : BaseScenario
             ["TransitionAction"] = "Tray->Main->Tray",
             ["VisibleNativeWindowConfirmed"] = visible,
             ["ClosedBackToTrayConfirmed"] = closedBackToTray,
-            ["OpenResponseProxyMs"] = monitor.ResponseLatencyMs ?? 0,
+            ["OpenResponseProxyMs"] = monitor.ResponseLatencyMs!,
             ["TrayPhase"] = Phase(monitor.Samples.Where(s => s.ElapsedMs <= trayEnd).ToArray()),
             ["MainPhase"] = Phase(monitor.Samples.Where(s => s.ElapsedMs >= mainStart && s.ElapsedMs <= mainEnd).ToArray()),
             ["PostCloseTrayPhase"] = Phase(monitor.Samples.Where(s => s.ElapsedMs >= postCloseStart).ToArray())
@@ -754,8 +763,8 @@ public sealed class UiRenderingInteractionScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         if (gcStart == null)
         {
@@ -769,35 +778,34 @@ public sealed class UiRenderingInteractionScenario : BaseScenario
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed.TotalSeconds < duration && !context.CancellationToken.IsCancellationRequested)
         {
-            await control.SendControlAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
+            await control.RequireOkAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
             panelToggles++;
             await Task.Delay(260, context.CancellationToken).ConfigureAwait(false);
 
-            await control.SendControlAsync(monitor.ProcessId, "osd", null, context.CancellationToken).ConfigureAwait(false);
+            await control.RequireOkAsync(monitor.ProcessId, "osd", null, context.CancellationToken).ConfigureAwait(false);
             osdTriggers++;
             await Task.Delay(180, context.CancellationToken).ConfigureAwait(false);
 
-            await control.SendControlAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
+            await control.RequireOkAsync(monitor.ProcessId, "panel", null, context.CancellationToken).ConfigureAwait(false);
             panelToggles++;
             await Task.Delay(220, context.CancellationToken).ConfigureAwait(false);
 
             if (windowActivations == 0 || panelToggles % 6 == 0)
             {
-                await control.SendControlAsync(monitor.ProcessId, "activate", null, context.CancellationToken).ConfigureAwait(false);
+                await control.RequireOkAsync(monitor.ProcessId, "activate", null, context.CancellationToken).ConfigureAwait(false);
                 windowActivations++;
                 await Task.Delay(350, context.CancellationToken).ConfigureAwait(false);
-                await control.SendControlAsync(monitor.ProcessId, "language", new[] { langSwitches % 2 == 0 ? "zh-CN" : "en-US" }, context.CancellationToken).ConfigureAwait(false);
+                await control.RequireOkAsync(monitor.ProcessId, "language", new[] { langSwitches % 2 == 0 ? "zh-CN" : "en-US" }, context.CancellationToken).ConfigureAwait(false);
                 langSwitches++;
                 await Task.Delay(200, context.CancellationToken).ConfigureAwait(false);
                 IntPtr hwnd = WindowProbe.FindMainWindow(monitor.ProcessId);
-                if (hwnd != IntPtr.Zero) WindowProbe.TryCloseWindow(hwnd);
-                await Task.Delay(200, context.CancellationToken).ConfigureAwait(false);
+                if (!WindowProbe.TryCloseWindow(hwnd, monitor.ProcessId) ||
+                    !await WindowProbe.WaitForMainWindowHiddenAsync(monitor.Process, context.CancellationToken).ConfigureAwait(false))
+                    throw new InvalidOperationException("Owned main window was not observed closing.");
             }
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
@@ -806,8 +814,8 @@ public sealed class UiRenderingInteractionScenario : BaseScenario
             ["OsdTriggers"] = osdTriggers,
             ["WindowActivations"] = windowActivations,
             ["LanguageSwitches"] = langSwitches,
-            ["UiDispatchesDelta"] = summary.GcTelemetry?.UiDispatchesDelta ?? 0,
-            ["UiMessagesDelta"] = summary.GcTelemetry?.UiMessagesDelta ?? 0,
+            ["UiDispatchesDelta"] = summary.GcTelemetry?.UiDispatchesDelta!,
+            ["UiMessagesDelta"] = summary.GcTelemetry?.UiMessagesDelta!,
             ["ExitReceipt"] = exitReceipt ?? (object)"unavailable"
         });
     }
@@ -839,13 +847,13 @@ public sealed class AudioSessionDeviceMgmtScenario : BaseScenario
         var workers = new List<IsolatedAudioSourceHandle>();
         try
         {
-            string selfExe = SelfExecutablePath();
+            string selfExe = sandbox.CreateProbeExecutable();
             for (int i = 0; i < workerCount; i++)
                 workers.Add(await IsolatedAudioSourceHandle.StartAsync(selfExe, (int)((duration + warmup + 15) * 1000), 0.0005f, token: context.CancellationToken).ConfigureAwait(false));
 
             using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+            await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
             var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
             if (gcStart == null)
             {
@@ -859,24 +867,22 @@ public sealed class AudioSessionDeviceMgmtScenario : BaseScenario
             var sw = Stopwatch.StartNew();
             while (sw.Elapsed.TotalSeconds < duration && !context.CancellationToken.IsCancellationRequested)
             {
-                await control.SendControlAsync(monitor.ProcessId, "devices", new[] { "render" }, context.CancellationToken).ConfigureAwait(false);
-                deviceQueries++;
+                var (devices, _) = await control.SendControlAsync(monitor.ProcessId, "devices", new[] { "render" }, context.CancellationToken).ConfigureAwait(false);
+                if (devices.StartsWith('[') && devices.Length > 2) deviceQueries++;
                 var (appsJson, _) = await control.SendControlAsync(monitor.ProcessId, "apps", null, context.CancellationToken).ConfigureAwait(false);
                 appQueries++;
-                if (workers.Any(w => appsJson.Contains(w.ProcessId.ToString(), StringComparison.Ordinal))) detectedWorkerSessions++;
+                if (workers.Any(w => SonicRouteControlClient.HasSession(appsJson, w.ProcessId))) detectedWorkerSessions++;
 
                 var targetWorker = workers[volumeOps % workers.Count];
                 int vol = 40 + (volumeOps % 20);
                 var (volReply, _) = await control.SendControlAsync(monitor.ProcessId, "volume", new[] { "render", targetWorker.ProcessId.ToString(), "level", vol.ToString() }, context.CancellationToken).ConfigureAwait(false);
                 volumeOps++;
-                if (volReply == "ok" || (volReply.StartsWith('{') && !volReply.StartsWith("error:", StringComparison.OrdinalIgnoreCase)))
+                if (VolumeRoutingLatencyScenario.IsVolumeWriteAccepted(volReply) && await targetWorker.ReadVolumeAsync(context.CancellationToken).ConfigureAwait(false) is { } actual && Math.Abs(actual.Percent - vol) <= 1)
                     volumeOpsSucceeded++;
                 await Task.Delay(120, context.CancellationToken).ConfigureAwait(false);
             }
 
-            var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-            var summary = await monitor.StopAsync().ConfigureAwait(false);
-            SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+            var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
             await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
             return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
@@ -887,7 +893,7 @@ public sealed class AudioSessionDeviceMgmtScenario : BaseScenario
                 ["VolumeOperations"] = volumeOps,
                 ["VolumeOperationsSucceeded"] = volumeOpsSucceeded,
                 ["WorkerSessionsObserved"] = detectedWorkerSessions > 0
-            }, success: deviceQueries > 0 && appQueries > 0 && volumeOpsSucceeded > 0);
+            }, success: volumeOps > 0 && deviceQueries == volumeOps && appQueries == volumeOps && detectedWorkerSessions > 0 && volumeOpsSucceeded == volumeOps && workers.All(w => !w.HasExited));
         }
         finally
         {
@@ -918,10 +924,10 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
         double duration = Math.Max(ResolveDuration(context), 4.0);
         double warmup = ResolveWarmup(context);
 
-        using var source = await IsolatedAudioSourceHandle.StartAsync(SelfExecutablePath(), (int)((duration + warmup + 20) * 1000), 0.001f, token: context.CancellationToken).ConfigureAwait(false);
+        using var source = await IsolatedAudioSourceHandle.StartAsync(sandbox.CreateProbeExecutable(), (int)((duration + warmup + 20) * 1000), 0.001f, token: context.CancellationToken).ConfigureAwait(false);
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
         if (gcStart == null)
         {
@@ -946,7 +952,8 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
         MirrorStatusSnapshot? multiStatus = null;
         double splitMs = 0;
         bool dualTested = extras.Count >= 2;
-        HostStatusSnapshot? gcEnd = null;
+        double? dualStartMs = null;
+        bool dualRequested = dualTested;
         ProcessMetricSummary summary;
 
         try
@@ -955,7 +962,7 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
             double half = duration / 2.0;
             await Task.Delay(TimeSpan.FromSeconds(half), context.CancellationToken).ConfigureAwait(false);
             (singleStatus, _) = await control.TryGetMirrorStatusAsync(monitor.ProcessId, source.ProcessId, context.CancellationToken).ConfigureAwait(false);
-            splitMs = monitor.Samples.LastOrDefault()?.ElapsedMs ?? 0;
+            splitMs = monitor.WindowElapsedMs;
 
             // Phase 2: Dual forwarded extra sinks (if 2 secondary endpoints available)
             if (dualTested)
@@ -963,6 +970,7 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
                 var (set2, _) = await control.SendControlAsync(monitor.ProcessId, "outputs-set", new[] { pidStr, sentinel, sentinel, extras[0].Id, extras[1].Id }, context.CancellationToken).ConfigureAwait(false);
                 if (set2 == "ok")
                 {
+                    dualStartMs = monitor.WindowElapsedMs;
                     await Task.Delay(TimeSpan.FromSeconds(half), context.CancellationToken).ConfigureAwait(false);
                     (multiStatus, _) = await control.TryGetMirrorStatusAsync(monitor.ProcessId, source.ProcessId, context.CancellationToken).ConfigureAwait(false);
                 }
@@ -977,9 +985,7 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
                 await Task.Delay(TimeSpan.FromSeconds(half), context.CancellationToken).ConfigureAwait(false);
             }
 
-            gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-            summary = await monitor.StopAsync().ConfigureAwait(false);
-            SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+            summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -991,18 +997,20 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
         }
         var exitReceipt = await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
-        var singleSamples = monitor.Samples.Where(s => s.ElapsedMs <= splitMs).ToArray();
-        var multiSamples = monitor.Samples.Where(s => s.ElapsedMs > splitMs).ToArray();
-        var finalMirror = multiStatus ?? singleStatus;
-        bool activeVerified = finalMirror?.Active == true && finalMirror.Packets > 0;
+        var snapshots = monitor.Samples;
+        var singleSamples = snapshots.Where(s => !dualRequested || s.ElapsedMs <= splitMs).ToArray();
+        var multiSamples = snapshots.Where(s => s.ElapsedMs >= dualStartMs).ToArray();
+        bool activeVerified = !source.HasExited && MirrorTelemetry.ConfirmsSinks(singleStatus, [extras[0].Id])
+            && (!dualRequested || (dualTested && MirrorTelemetry.ConfirmsSinks(multiStatus, extras.Select(e => e.Id))));
 
         return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
         {
+            ["PhaseScope"] = "Stable sample interiors exclude route switch. Overall process counters include reconfiguration.",
             ["SingleSinkTarget"] = extras[0].Name,
             ["DualSinkTested"] = dualTested,
             ["SecondSinkTarget"] = dualTested ? extras[1].Name : "N/A (<2 secondary endpoints)",
             ["SingleSinkPhase"] = ProcessMetricSummary.Aggregate(singleSamples, singleSamples.Length > 1 ? (singleSamples[^1].ElapsedMs - singleSamples[0].ElapsedMs) / 1000.0 : 0),
-            ["MultiSinkPhase"] = ProcessMetricSummary.Aggregate(multiSamples, multiSamples.Length > 1 ? (multiSamples[^1].ElapsedMs - multiSamples[0].ElapsedMs) / 1000.0 : 0),
+            ["MultiSinkPhase"] = dualTested ? ProcessMetricSummary.Aggregate(multiSamples, multiSamples.Length > 1 ? (multiSamples[^1].ElapsedMs - multiSamples[0].ElapsedMs) / 1000.0 : 0) : null!,
             ["SingleMirrorStatus"] = singleStatus ?? (object)"unavailable",
             ["MultiMirrorStatus"] = multiStatus ?? (object)"not_tested",
             ["ExitReceipt"] = exitReceipt ?? (object)"unavailable"
@@ -1013,8 +1021,8 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
 public sealed class AndroidSessionPerfScenario : BaseScenario
 {
     public override string Id => "android_session_perf";
-    public override string Name => "Android ADB / Companion Resource Overhead";
-    public override string Description => "Measures SonicRoute Full CPU/memory/network overhead while maintaining an authorized ADB / Android device session.";
+    public override string Name => "Isolated Full host alongside ADB probes";
+    public override string Description => "Measures host resources during independent ADB echo probes. Does not establish a SonicRoute media session.";
     public override BenchmarkModule Module => BenchmarkModule.Android;
     public override IReadOnlyList<string> RequiredCapabilities => new[] { "os_process_counters", "sonic_route_isolation", "phone_edition", "adb_device" };
     public override IReadOnlyList<string> Tags => new[] { "android", "adb", "phone", "full-only" };
@@ -1045,8 +1053,8 @@ public sealed class AndroidSessionPerfScenario : BaseScenario
         double warmup = ResolveWarmup(context);
 
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables, sampleSockets: true);
-        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
+        await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
         var gcStart = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         monitor.Start();
@@ -1054,14 +1062,12 @@ public sealed class AndroidSessionPerfScenario : BaseScenario
         var sw = Stopwatch.StartNew();
         while (sw.Elapsed.TotalSeconds < duration && !context.CancellationToken.IsCancellationRequested)
         {
-            var (ok, _, _) = await AndroidProbe.ExecuteAdbShellAsync(device.Serial, "echo sr_bench", 1500, context.CancellationToken).ConfigureAwait(false);
-            if (ok) adbProbesOk++; else adbProbesFail++;
+            var (ok, _, output) = await AndroidProbe.ExecuteAdbShellAsync(device.Serial, "echo sr_bench", 1500, context.CancellationToken).ConfigureAwait(false);
+            if (ok && output.Trim() == "sr_bench") adbProbesOk++; else adbProbesFail++;
             await Task.Delay(500, context.CancellationToken).ConfigureAwait(false);
         }
 
-        var gcEnd = await sandbox.TryProbeNativeStatusAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
-        var summary = await monitor.StopAsync().ConfigureAwait(false);
-        SonicRouteSandbox.AttachGcTelemetry(summary, gcStart, gcEnd);
+        var summary = await FinishResourceWindowAsync(monitor, sandbox, control, gcStart, context.CancellationToken).ConfigureAwait(false);
         await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
         return BuildResult(context, duration, warmup, summary, monitor.Samples, new Dictionary<string, object>
@@ -1072,7 +1078,7 @@ public sealed class AndroidSessionPerfScenario : BaseScenario
             ["AdbHealthProbesOk"] = adbProbesOk,
             ["AdbHealthProbesFailed"] = adbProbesFail,
             ["Note"] = "Interactive screen-mirror/audio-projection consent on Android requires on-device user confirmation; this measures Full host baseline with active authorized ADB device."
-        }, success: adbProbesOk > 0);
+        }, success: adbProbesOk > 0 && adbProbesFail == 0);
     }
 }
 
@@ -1082,7 +1088,7 @@ public sealed class ToolSelfOverheadScenario : BaseScenario
     public override string Name => "BenchmarkLab Self-Overhead Calibration";
     public override string Description => "Calibrates BenchmarkLab's own sampling CPU, memory, and per-sample Win32 API collection latency against a zero-work idle worker.";
     public override BenchmarkModule Module => BenchmarkModule.Self;
-    public override IReadOnlyList<TestProfile> DefaultProfiles => new[] { TestProfile.Light, TestProfile.Standard, TestProfile.Full };
+    public override IReadOnlyList<TestProfile> DefaultProfiles => Array.Empty<TestProfile>();
     public override IReadOnlyList<string> RequiredCapabilities => new[] { "os_process_counters" };
     public override IReadOnlyList<string> Tags => new[] { "self", "calibration", "overhead" };
     public override bool RequiresTargetExecutable => false;
@@ -1093,7 +1099,7 @@ public sealed class ToolSelfOverheadScenario : BaseScenario
             ? Math.Clamp(context.CustomDurationSeconds.Value, 2.0, 600.0)
             : Math.Clamp(GetDurationSeconds(context.Tier), 2.0, 15.0);
         string selfExe = SelfExecutablePath();
-        using var worker = LaunchWithLiveStream(context, selfExe, $"__worker idle {(int)((duration + 4) * 1000)}", null, measureStartupLatency: false, sampleSockets: true);
+        using var worker = LaunchWithLiveStream(context, selfExe, $"__worker idle {(int)((duration + 4) * 1000)}", null, measureStartupLatency: false);
         await Task.Delay(300, context.CancellationToken).ConfigureAwait(false);
 
         using var selfProc = Process.GetCurrentProcess();
@@ -1107,16 +1113,19 @@ public sealed class ToolSelfOverheadScenario : BaseScenario
 
         var readTimes = worker.Samples.Select(s => s.CollectionDurationMs).ToArray();
         var readSeries = LatencySeries.FromSamples("Per-Sample Win32 Read Duration", "Sampler", readTimes, LatencyMeasurementMethod.DirectEndToEnd,
-            notes: "Wall-clock duration of one ProcessMonitor.Sample() cycle (GetProcessTimes + GetProcessMemoryInfo + Handles + GDI/USER + IO + Threads).");
+            notes: "Wall-clock time for one ProcessMonitor.Sample() collection cycle. Includes steady Win32 reads, excluding optional network table scans. It excludes sample storage, live streaming callbacks and report aggregation.");
 
         return BuildResult(context, duration, 0.3, summary, worker.Samples, new Dictionary<string, object>
         {
-            ["ToolSelfCpuTotalMs"] = Math.Round(summary.MonitorSelfCpuTimeMs, 3),
-            ["ToolSelfCpuMsPerSec"] = Math.Round(summary.DurationSeconds > 0 ? summary.MonitorSelfCpuTimeMs / summary.DurationSeconds : 0, 3),
+            ["ToolSelfCpuTotalMs"] = summary.MonitorSelfCpuTimeMs!,
+            ["ToolSelfCpuMsPerSec"] = (summary.MonitorSelfCpuTimeMs / summary.DurationSeconds)!,
             ["ToolSelfPrivateMemoryMb"] = Math.Round(selfMemAfter / 1024.0 / 1024.0, 2),
             ["ToolSelfPrivateMemoryDeltaKb"] = Math.Round((selfMemAfter - selfMemBefore) / 1024.0, 1),
             ["PerSampleReadP50Ms"] = Math.Round(readSeries.P50, 3),
+            ["PerSampleReadP90Ms"] = Math.Round(readSeries.P90, 3),
             ["PerSampleReadP95Ms"] = Math.Round(readSeries.P95, 3),
+            ["PerSampleReadP99Ms"] = Math.Round(readSeries.P99, 3),
+            ["PerSampleReadValidCount"] = readSeries.ValidSampleCount,
             ["PerSampleReadMaxMs"] = Math.Round(readSeries.Max, 3),
             ["SampleIntervalMs"] = context.SampleIntervalMs
         }, latency: new LatencyReport { PrimaryMetricName = readSeries.Name, Series = new List<LatencySeries> { readSeries } });
