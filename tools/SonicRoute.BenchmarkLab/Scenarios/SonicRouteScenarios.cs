@@ -264,6 +264,7 @@ public sealed class ColdWarmStartupScenario : BaseScenario
                 lastSamples = monitor.Samples;
             }
             everyLaunchVerified &= !monitor.Process.HasExited;
+            await monitor.WaitForStartupInputIdleAsync(300, context.CancellationToken).ConfigureAwait(false);
             double? inputIdleMs = monitor.StartupInputIdleMs;
             await sandbox.ShutdownCleanlyAsync(control, monitor, context.CancellationToken).ConfigureAwait(false);
 
@@ -924,7 +925,8 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
         double duration = Math.Max(ResolveDuration(context), 4.0);
         double warmup = ResolveWarmup(context);
 
-        using var source = await IsolatedAudioSourceHandle.StartAsync(sandbox.CreateProbeExecutable(), (int)((duration + warmup + 20) * 1000), 0.001f, token: context.CancellationToken).ConfigureAwait(false);
+        long workerDurMs = Math.Clamp((long)((duration + warmup + 30) * 1000.0), 30_000L, 86_400_000L);
+        using var source = await IsolatedAudioSourceHandle.StartAsync(sandbox.CreateProbeExecutable(), workerDurMs, 0.001f, token: context.CancellationToken).ConfigureAwait(false);
         using var monitor = LaunchWithLiveStream(context, context.TargetExecutable, "", sandbox.EnvironmentVariables);
         await sandbox.VerifyReadyAsync(monitor, context.CancellationToken).ConfigureAwait(false);
         await Task.Delay(TimeSpan.FromSeconds(warmup), context.CancellationToken).ConfigureAwait(false);
@@ -939,7 +941,7 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
         const string sentinel = "@@SYSTEM_DEFAULT@@";
         string pidStr = source.ProcessId.ToString();
 
-        // Phase 1: Single forwarded extra sink
+        // Phase 1: Single forwarded extra sink (stabilize 1s before starting steady-state resource window)
         var (set1, _) = await control.SendControlAsync(monitor.ProcessId, "outputs-set", new[] { pidStr, sentinel, sentinel, extras[0].Id }, context.CancellationToken).ConfigureAwait(false);
         if (set1 != "ok")
         {
@@ -947,6 +949,7 @@ public sealed class AudioForwardingPerfScenario : BaseScenario
             return BuildResult(context, 0, warmup, new ProcessMetricSummary { MeasurementValid = false, MeasurementError = set1 }, Array.Empty<ProcessSample>(),
                 new Dictionary<string, object> { ["OutputsSetReply"] = set1 }, success: false, errorMessage: $"Failed to enable single-sink forwarding: {set1}");
         }
+        await Task.Delay(1000, context.CancellationToken).ConfigureAwait(false);
 
         MirrorStatusSnapshot? singleStatus = null;
         MirrorStatusSnapshot? multiStatus = null;

@@ -1162,6 +1162,9 @@ public static class Program
         if (opts.ContainsKey("rule-count")) cfg.RuleCount = IntegerOption(opts, "rule-count", 0, 5000);
         if (opts.TryGetValue("device", out var dev)) cfg.TargetDeviceSerial = dev;
         if (opts.TryGetValue("host", out var host)) cfg.TargetHost = host;
+        if (opts.TryGetValue("source-endpoint", out var se)) cfg.SourceEndpoint = se;
+        if (opts.TryGetValue("sink-endpoints", out var sk)) cfg.SinkEndpoints = sk;
+        if (opts.ContainsKey("skip-reference-chain")) cfg.SkipReferenceChain = true;
         if (opts.TryGetValue("args", out var ga)) cfg.GenericArgs = ga;
         if (opts.ContainsKey("allow-desktop-interaction")) cfg.AllowDesktopInteraction = true;
         if (opts.ContainsKey("csv")) cfg.ExportCsv = true;
@@ -1210,14 +1213,14 @@ public static class Program
     private static Dictionary<string, string> ParseOptions(string[] args)
     {
         var flags = new HashSet<string>(
-            ["quiet", "q", "json", "aa", "allow-desktop-interaction", "progress-jsonl", "csv", "all", "no-open", "open", "no-probe"],
+            ["quiet", "q", "json", "aa", "allow-desktop-interaction", "progress-jsonl", "csv", "all", "no-open", "open", "no-probe", "skip-reference-chain"],
             StringComparer.OrdinalIgnoreCase);
         var values = new HashSet<string>(
             [
                 "baseline", "candidate", "target", "profile", "suite", "category", "scenario", "module", "mode",
                 "feature", "config", "rounds", "duration", "warmup", "baseline-max-age-days", "interval", "timeout",
-                "iterations", "concurrency", "load-scale", "rule-count", "device", "host", "threshold-cpu",
-                "threshold-mem", "threshold-latency", "output", "save-baseline", "args", "job", "port", "workspace",
+                "iterations", "concurrency", "load-scale", "rule-count", "device", "host", "source-endpoint", "sink-endpoints",
+                "threshold-cpu", "threshold-mem", "threshold-latency", "output", "save-baseline", "args", "job", "port", "workspace",
                 "progress"
             ],
             StringComparer.OrdinalIgnoreCase);

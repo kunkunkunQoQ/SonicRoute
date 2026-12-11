@@ -167,7 +167,36 @@ public sealed class MetricStatistics
             area += (validValues[i - 1] + validValues[i]) * 0.5 * delta;
             span += delta;
         }
-        if (span > 0) result.Mean = area / span;
+        if (span > 0)
+        {
+            double weightedMean = area / span;
+            result.Mean = weightedMean;
+            if (validValues.Count > 1)
+            {
+                // Time-weighted sample variance consistent with trapezoidal Mean.
+                double wVarSum = 0, wSum = 0, wSqSum = 0;
+                for (int i = 0; i < validValues.Count; i++)
+                {
+                    double w = 0;
+                    if (i > 0)
+                    {
+                        double dPrev = validTimes[i] - validTimes[i - 1];
+                        if (double.IsFinite(dPrev) && dPrev > 0) w += dPrev * 0.5;
+                    }
+                    if (i + 1 < validValues.Count)
+                    {
+                        double dNext = validTimes[i + 1] - validTimes[i];
+                        if (double.IsFinite(dNext) && dNext > 0) w += dNext * 0.5;
+                    }
+                    double diff = validValues[i] - weightedMean;
+                    wVarSum += w * diff * diff;
+                    wSum += w;
+                    wSqSum += w * w;
+                }
+                double denom = wSum - (wSum > 0 ? wSqSum / wSum : 0);
+                result.StandardDeviation = denom > 1e-12 ? Math.Sqrt(Math.Max(0, wVarSum / denom)) : 0;
+            }
+        }
 
         // Compute true OLS linear regression slope (units/second) and R² whenever n >= 2
         if (validValues.Count >= 2)
@@ -251,6 +280,12 @@ public sealed class LatencySeries
 
     public int ValidSampleCount { get; set; }
     public int DroppedSampleCount { get; set; }
+    public int AttemptedCount { get; set; }
+    public int TimeoutCensoredCount { get; set; }
+    public double? ObservationWindowMs { get; set; }
+    public bool CensoredP95Exceeded { get; set; }
+    public bool CensoredP99Exceeded { get; set; }
+    public bool AllowNegativeValues { get; set; }
     public double P50 { get; set; }
     public double P90 { get; set; }
     public double P95 { get; set; }
@@ -259,10 +294,19 @@ public sealed class LatencySeries
     public double Min { get; set; }
     public double Max { get; set; }
     public double StdDev { get; set; }
+    public double? MeanCi95Lower { get; set; }
+    public double? MeanCi95Upper { get; set; }
+    public double? MedianCi95Lower { get; set; }
+    public double? MedianCi95Upper { get; set; }
+    public double? MeasurementUncertaintyMs { get; set; }
+    public double? DriftSlopeMsPerMin { get; set; }
+    public double? DriftPpm { get; set; }
+    public double? DriftR2 { get; set; }
     public bool? HasAdjacentSamples { get; set; }
+    public int AdjacentPairCount { get; set; }
     internal string JitterLabel => JitterAvailable ? $"{JitterMs:F2} ms" : "unavailable";
-    public bool JitterAvailable => (HasAdjacentSamples ?? ValidSampleCount >= 2) && DroppedSampleCount == 0;
-    public double JitterMs { get; set; } // Mean absolute difference between consecutive samples
+    public bool JitterAvailable => AdjacentPairCount > 0 || ((HasAdjacentSamples ?? ValidSampleCount >= 2) && DroppedSampleCount == 0);
+    public double JitterMs { get; set; } // Mean absolute difference between consecutive matched samples
     public double PacketLossPercent { get; set; }
     public List<LatencyHistogramBin> Histogram { get; set; } = new();
     public List<double> SamplesMs { get; set; } = new();
@@ -276,7 +320,13 @@ public sealed class LatencySeries
         string clockDomain = "LocalQpc",
         double? clockOffsetMs = null,
         double? clockUncertaintyMs = null,
-        string notes = "")
+        string notes = "",
+        bool allowNegative = false,
+        int timeoutCensoredCount = 0,
+        double? observationWindowMs = null,
+        IReadOnlyList<double>? adjacentDeltasMs = null,
+        double? measurementUncertaintyMs = null,
+        int? attemptedCount = null)
     {
         int invalidCount = 0;
         var valid = new List<double>(samplesMs?.Count ?? 0);
@@ -284,12 +334,16 @@ public sealed class LatencySeries
         {
             foreach (double v in samplesMs)
             {
-                if (double.IsFinite(v) && v >= 0) valid.Add(v);
+                if (double.IsFinite(v) && (allowNegative || v >= 0)) valid.Add(v);
                 else invalidCount++;
             }
         }
 
         int totalDropped = Math.Max(0, droppedSamples) + invalidCount;
+        int censored = Math.Max(0, Math.Min(timeoutCensoredCount, totalDropped));
+        int totalAttempted = attemptedCount.HasValue
+            ? Math.Max(attemptedCount.Value, valid.Count + totalDropped)
+            : valid.Count + totalDropped;
         string? confidenceNote = valid.Count switch
         {
             0 => "No valid latency samples collected.",
@@ -299,6 +353,11 @@ public sealed class LatencySeries
             < 100 => $"Moderate sample size (N={valid.Count}): P99 tail percentile has elevated uncertainty (recommend N>=100 for stable P99).",
             _ => null
         };
+        if (censored > 0 && observationWindowMs.HasValue)
+        {
+            string censorMsg = $"{censored} right-censored timeout(s) exceeded {observationWindowMs.Value:F0} ms observation window; uncensored percentiles describe surviving samples only.";
+            confidenceNote = string.IsNullOrWhiteSpace(confidenceNote) ? censorMsg : confidenceNote + " " + censorMsg;
+        }
 
         var series = new LatencySeries
         {
@@ -312,10 +371,14 @@ public sealed class LatencySeries
             ConfidenceNote = confidenceNote,
             ValidSampleCount = valid.Count,
             DroppedSampleCount = totalDropped,
+            AttemptedCount = totalAttempted,
+            TimeoutCensoredCount = censored,
+            ObservationWindowMs = observationWindowMs,
+            AllowNegativeValues = allowNegative,
+            MeasurementUncertaintyMs = measurementUncertaintyMs,
             SamplesMs = valid
         };
 
-        int totalAttempted = valid.Count + totalDropped;
         if (totalAttempted > 0) series.PacketLossPercent = (double)totalDropped / totalAttempted * 100.0;
 
         if (valid.Count == 0) return series;
@@ -332,11 +395,48 @@ public sealed class LatencySeries
             ? Math.Sqrt(valid.Sum(v => (v - series.Mean) * (v - series.Mean)) / (valid.Count - 1))
             : 0;
 
-        if (valid.Count > 1)
+        // 95% confidence interval for mean (Student-t) and median (exact binomial order statistic)
+        if (valid.Count >= 3)
+        {
+            double tCrit = Comparison.RoundStatistics.Critical95(valid.Count - 1);
+            double halfWidth = tCrit * series.StdDev / Math.Sqrt(valid.Count);
+            series.MeanCi95Lower = series.Mean - halfWidth;
+            series.MeanCi95Upper = series.Mean + halfWidth;
+        }
+        if (valid.Count >= 6)
+        {
+            // Normal approximation to binomial(n, 0.5) order statistics (exact enough for n>=6, clamped to bounds)
+            double margin = 1.959964 * Math.Sqrt(valid.Count) * 0.5;
+            int loIdx = Math.Clamp((int)Math.Floor(valid.Count * 0.5 - margin), 0, valid.Count - 1);
+            int hiIdx = Math.Clamp((int)Math.Ceiling(valid.Count * 0.5 + margin) - 1, 0, valid.Count - 1);
+            series.MedianCi95Lower = sorted[loIdx];
+            series.MedianCi95Upper = sorted[hiIdx];
+        }
+
+        // Right-censored percentile boundary check: treat TimeoutCensoredCount as > ObservationWindowMs
+        if (censored > 0 && observationWindowMs.HasValue)
+        {
+            int survivalN = valid.Count + censored;
+            double rank95 = 0.95 * (survivalN - 1);
+            double rank99 = 0.99 * (survivalN - 1);
+            series.CensoredP95Exceeded = Math.Ceiling(rank95) >= valid.Count;
+            series.CensoredP99Exceeded = Math.Ceiling(rank99) >= valid.Count;
+        }
+
+        if (adjacentDeltasMs != null)
+        {
+            var finiteAdj = adjacentDeltasMs.Where(d => double.IsFinite(d) && d >= 0).ToArray();
+            series.AdjacentPairCount = finiteAdj.Length;
+            series.HasAdjacentSamples = finiteAdj.Length > 0;
+            series.JitterMs = finiteAdj.Length > 0 ? finiteAdj.Average() : 0;
+        }
+        else if (valid.Count > 1)
         {
             double deltaSum = 0;
             for (int i = 1; i < valid.Count; i++) deltaSum += Math.Abs(valid[i] - valid[i - 1]);
             series.JitterMs = deltaSum / (valid.Count - 1);
+            if (totalDropped == 0)
+                series.AdjacentPairCount = valid.Count - 1;
         }
 
         series.Histogram = BuildHistogram(sorted, Math.Clamp(sorted.Count / 3, 5, 16));
@@ -476,22 +576,29 @@ public sealed record RoundDispersion(int Rounds, double Mean, double Median, dou
 {
     internal static RoundDispersion Calculate(IEnumerable<double> observations)
     {
-        var a = observations.Order().ToArray();
+        var a = observations.Where(double.IsFinite).Order().ToArray();
+        if (a.Length == 0) return new(0, 0, 0, 0, 0, 0, 0, null, false);
         double mean = a.Average();
-        double sd = Math.Sqrt(a.Sum(x => (x - mean) * (x - mean)) / (a.Length - 1));
+        double sd = a.Length > 1 ? Math.Sqrt(a.Sum(x => (x - mean) * (x - mean)) / (a.Length - 1)) : 0;
         var (_, mad, flag) = Comparison.RoundStatistics.ComputeRobustDispersion(a);
         return new(a.Length, mean, MetricStatistics.Percentile(a, 0.5), a[0], a[^1], sd, mad,
             a.Length < 3 ? null : Comparison.RoundStatistics.Critical95(a.Length - 1) * sd / Math.Sqrt(a.Length), flag);
     }
 
-    internal static Dictionary<string, RoundDispersion> Describe(IReadOnlyList<ProcessMetricSummary> rounds) => new()
+    internal static Dictionary<string, RoundDispersion> Describe(IReadOnlyList<ProcessMetricSummary> rounds)
     {
-        ["CpuMsPerSecond"] = Calculate(rounds.Select(r => r.CpuTimePerSecondMs)),
-        ["MeanWorkingSetMiB"] = Calculate(rounds.Select(r => r.WorkingSetBytes.Mean / 1048576)),
-        ["MeanPrivateMiB"] = Calculate(rounds.Select(r => r.PrivateBytes.Mean / 1048576)),
-        ["MeanThreads"] = Calculate(rounds.Select(r => r.ThreadCount.Mean)),
-        ["MeanHandles"] = Calculate(rounds.Select(r => r.HandleCount.Mean))
-    };
+        var dict = new Dictionary<string, RoundDispersion>
+        {
+            ["CpuMsPerSecond"] = Calculate(rounds.Select(r => r.CpuTimePerSecondMs)),
+            ["MeanWorkingSetMiB"] = Calculate(rounds.Select(r => r.WorkingSetBytes.Mean / 1048576)),
+            ["MeanPrivateMiB"] = Calculate(rounds.Select(r => r.PrivateBytes.Mean / 1048576)),
+            ["MeanThreads"] = Calculate(rounds.Select(r => r.ThreadCount.Mean)),
+            ["MeanHandles"] = Calculate(rounds.Select(r => r.HandleCount.Mean))
+        };
+        if (rounds.All(r => r.PrivateWorkingSetBytes is { Count: > 0 }))
+            dict["MeanPrivateWorkingSetMiB"] = Calculate(rounds.Select(r => r.PrivateWorkingSetBytes!.Mean / 1048576));
+        return dict;
+    }
 }
 
 public sealed class ProcessMetricSummary
@@ -539,7 +646,12 @@ public sealed class ProcessMetricSummary
     public double? StartupLatencyMs { get; set; }
     public double? ResponseLatencyMs { get; set; }
 
-    // Benchmark tool self-overhead calibration
+    // Benchmark tool self-overhead calibration & process tree / shared audio engine attribution
+    public double? JobTotalCpuTimeMs { get; set; }
+    public uint? JobTotalProcesses { get; set; }
+    public double? SharedAudioEngineCpuMs { get; set; }
+    public double? SharedAudioEngineCpuPercentMachine { get; set; }
+    public long? SharedAudioEnginePrivateWorkingSetBytes { get; set; }
     public LatencyReport? PooledLatency { get; set; }
     public Dictionary<string, RoundDispersion>? RoundDispersion { get; set; }
     public double? HostBusyPercent { get; set; }
@@ -667,7 +779,13 @@ public sealed class ProcessMetricSummary
         if (eligible.Length == 0) eligible = samples.Skip(1).ToArray();
         var values = eligible.Select(s => cores == 1 ? s.InstantCpuPercentPerCore : s.InstantCpuPercentMachine).OfType<double>().ToArray();
         var result = MetricStatistics.Calculate(values, seconds);
-        result.Mean = seconds > 0 ? cpuMs / (seconds * 1000) * 100 / cores : 0;
+        double cumulativeMean = seconds > 0 ? cpuMs / (seconds * 1000) * 100 / cores : 0;
+        result.Mean = cumulativeMean;
+        if (values.Length > 1)
+        {
+            double sumSq = values.Sum(v => (v - cumulativeMean) * (v - cumulativeMean));
+            result.StandardDeviation = Math.Sqrt(sumSq / (values.Length - 1));
+        }
         return result;
     }
 }

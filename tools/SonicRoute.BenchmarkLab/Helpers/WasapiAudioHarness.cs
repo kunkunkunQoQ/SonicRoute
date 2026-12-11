@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
+using SonicRoute.BenchmarkLab.Core;
 
 namespace SonicRoute.BenchmarkLab.Helpers;
 
@@ -12,7 +14,30 @@ public sealed class AudioEndpointDescriptor
     public bool IsDefaultMultimedia { get; set; }
     public bool IsDefaultCommunications { get; set; }
     public bool IsVirtualHint { get; set; }
+    public int? SampleRate { get; set; }
+    public int? Channels { get; set; }
+    public int? BitsPerSample { get; set; }
+    public string? SampleFormat { get; set; }
+    public double? DefaultPeriodMs { get; set; }
+    public double? MinimumPeriodMs { get; set; }
 }
+
+public sealed record AudioStreamDiagnostics(
+    int SampleRate,
+    int Channels,
+    int BitsPerSample,
+    string SampleFormat,
+    uint BufferFrames,
+    double DefaultPeriodMs,
+    double MinimumPeriodMs,
+    double StreamLatencyMs,
+    bool EventDriven);
+
+public sealed record LoopbackDetectionResult(
+    long OnsetQpc,
+    double CorrelationScore,
+    float PeakAmplitude,
+    int Direction);
 
 /// <summary>
 /// Pure C# Core Audio (WASAPI) interop with zero external packages.
@@ -294,6 +319,38 @@ public static class WasapiAudioHarness
                         || name.Contains("Pico", StringComparison.OrdinalIgnoreCase)
                         || name.Contains("Sonar", StringComparison.OrdinalIgnoreCase)
                         || name.Contains("DroidCam", StringComparison.OrdinalIgnoreCase);
+                    int? rate = null, ch = null, bits = null;
+                    string? fmtName = null;
+                    double? defPeriodMs = null, minPeriodMs = null;
+                    try
+                    {
+                        Guid iidClient = IID_IAudioClient;
+                        if (device.Activate(ref iidClient, CLSCTX_ALL, IntPtr.Zero, out var cObj) == 0 && cObj is IAudioClient ac)
+                        {
+                            try
+                            {
+                                if (ac.GetMixFormat(out IntPtr fp) == 0 && fp != IntPtr.Zero)
+                                {
+                                    try
+                                    {
+                                        var pw = ParseWaveFormat(fp);
+                                        rate = pw.SampleRate;
+                                        ch = pw.Channels;
+                                        bits = pw.BitsPerSample;
+                                        fmtName = pw.SampleFormat.ToString();
+                                    }
+                                    finally { Marshal.FreeCoTaskMem(fp); }
+                                }
+                                if (ac.GetDevicePeriod(out long dp, out long mp) == 0)
+                                {
+                                    if (dp > 0) defPeriodMs = dp / 10_000.0;
+                                    if (mp > 0) minPeriodMs = mp / 10_000.0;
+                                }
+                            }
+                            finally { Marshal.ReleaseComObject(ac); }
+                        }
+                    }
+                    catch { }
                     target.Add(new AudioEndpointDescriptor
                     {
                         Id = id,
@@ -301,7 +358,13 @@ public static class WasapiAudioHarness
                         Flow = flowName,
                         IsDefaultMultimedia = string.Equals(id, defaultMedia, StringComparison.OrdinalIgnoreCase),
                         IsDefaultCommunications = string.Equals(id, defaultComm, StringComparison.OrdinalIgnoreCase),
-                        IsVirtualHint = virtualHint
+                        IsVirtualHint = virtualHint,
+                        SampleRate = rate,
+                        Channels = ch,
+                        BitsPerSample = bits,
+                        SampleFormat = fmtName,
+                        DefaultPeriodMs = defPeriodMs,
+                        MinimumPeriodMs = minPeriodMs
                     });
                 }
                 finally { Marshal.ReleaseComObject(device); }
@@ -352,32 +415,42 @@ public static class WasapiAudioHarness
 
     /// <summary>
     /// Isolated worker process entry (`__worker audio-source`).
-    /// Keeps an active event-driven WASAPI render session alive. Prints "READY" on stdout once initialized.
+    /// Keeps an active MMCSS event-driven WASAPI render session alive. Prints "READY ..." on stdout once initialized.
     /// Reads commands on stdin:
-    /// - "PULSE" -> injects a deterministic 10ms 1 kHz burst into the next buffer &amp; writes "PULSE_TS &lt;playoutQpcTicks&gt;"
-    /// - "GETVOL" -> reads ISimpleAudioVolume &amp; writes "VOL &lt;0..100&gt; &lt;muted&gt;"
+    /// - "PULSE [seq] [dir]" -> injects a deterministic 12ms quadrature-verifiable linear FM chirp (1800&lt;-&gt;4200 Hz)
+    ///   (or legacy 1 kHz tone if --mode tone) and writes "PULSE_TS &lt;seq&gt; &lt;predictedPlayoutQpc&gt; &lt;submitQpc&gt; &lt;dir&gt;"
+    /// - "GETVOL [seq]" -> reads ISimpleAudioVolume &amp; writes "VOL [seq] &lt;0..100&gt; &lt;muted&gt;"
+    /// - "REOPEN [seq]" -> reopens render stream on current Windows per-app/default endpoint &amp; writes "REOPENED &lt;seq&gt; &lt;endpointId&gt; &lt;qpc&gt;"
+    /// - "GAIN &lt;amp&gt;" -> adjusts base carrier amplitude live
     /// - "STOP" or EOF -> exits cleanly.
     /// </summary>
     public static int RunAudioSourceWorker(string[] args)
     {
-        int maxDurationMs = 60000;
-        float baseAmplitude = 0.0008f; // ~ -62 dBFS non-silent PCM so SonicRoute confirms NonSilentPacketFrames without disturbing user
+        long maxDurationMs = 60_000;
+        float baseAmplitude = 0.0004f; // ~ -68 dBFS quiet carrier well below chirp band
         string? endpointId = null;
+        bool useLegacyTone = false;
 
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i] == "--duration" && i + 1 < args.Length && int.TryParse(args[i + 1], out int d))
-                maxDurationMs = Math.Clamp(d, 500, 600_000);
+            if (args[i] == "--duration" && i + 1 < args.Length && long.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long d))
+                maxDurationMs = Math.Clamp(d, 500L, 86_400_000L);
             else if (args[i] == "--amplitude" && i + 1 < args.Length && float.TryParse(args[i + 1], CultureInfo.InvariantCulture, out float amp))
                 baseAmplitude = Math.Clamp(amp, 0f, 0.25f);
             else if (args[i] == "--endpoint" && i + 1 < args.Length)
                 endpointId = args[i + 1];
+            else if (args[i] == "--mode" && i + 1 < args.Length && args[i + 1].Equals("tone", StringComparison.OrdinalIgnoreCase))
+                useLegacyTone = true;
         }
 
         int exitCode = 0;
         var thread = new Thread(() =>
         {
             int hr = CoInitializeEx(IntPtr.Zero, 0); // MTA
+            uint mmcssTaskIndex = 0;
+            IntPtr mmcssHandle = IntPtr.Zero;
+            try { mmcssHandle = NativeMethods.AvSetMmThreadCharacteristicsW("Audio", ref mmcssTaskIndex); } catch { }
+
             IMMDeviceEnumerator? enumerator = null;
             IMMDevice? device = null;
             IAudioClient? client = null;
@@ -386,54 +459,107 @@ public static class WasapiAudioHarness
             IntPtr mixFormatPtr = IntPtr.Zero;
             AutoResetEvent? bufferReadyEvent = null;
             Thread? cmdThread = null;
+            Thread? writerThread = null;
 
             int stopFlag = 0;
             long pulsePendingToken = 0; // 0 = idle, -1 = legacy unsequenced PULSE, >0 = sequenced PULSE <seq>
+            int pulsePendingDir = 1;    // +1 up-chirp, -1 down-chirp
+            long reopenPendingSeq = 0;
+            int baseAmpBits = BitConverter.SingleToInt32Bits(baseAmplitude);
             object volLock = new();
-            object stdoutLock = new();
+            var outQueue = new ConcurrentQueue<string>();
+            using var outSignal = new AutoResetEvent(false);
             bool volumeReleased = false;
 
-            try
+            void EnqueueLine(string text)
             {
-                enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator)!)!;
-                int devHr = string.IsNullOrWhiteSpace(endpointId)
-                    ? enumerator.GetDefaultAudioEndpoint(eRender, eMultimedia, out device)
-                    : enumerator.GetDevice(endpointId, out device);
-                if (devHr != 0 || device == null)
+                outQueue.Enqueue(text);
+                try { outSignal.Set(); } catch { }
+            }
+
+            writerThread = new Thread(() =>
+            {
+                while (true)
                 {
-                    lock (stdoutLock)
+                    while (outQueue.TryDequeue(out var msg))
                     {
-                        Console.WriteLine("ERR:NO_ENDPOINT");
-                        Console.Out.Flush();
+                        try
+                        {
+                            Console.WriteLine(msg);
+                            Console.Out.Flush();
+                        }
+                        catch { return; }
                     }
-                    exitCode = 4;
-                    return;
+                    if (Volatile.Read(ref stopFlag) != 0 && outQueue.IsEmpty) break;
+                    outSignal.WaitOne(25);
                 }
+            }) { IsBackground = true, Name = "BenchmarkLab-AudioSourceStdout" };
+            writerThread.Start();
+
+            Guid sessionGuid = Guid.NewGuid();
+
+            bool OpenStream(
+                out ParsedWaveFormat parsedOut,
+                out uint bufferFramesOut,
+                out bool useEventOut,
+                out string activeEndpointId,
+                out double defaultPeriodMsOut,
+                out double minPeriodMsOut,
+                out double streamLatencyMsOut)
+            {
+                parsedOut = default;
+                bufferFramesOut = 0;
+                useEventOut = true;
+                activeEndpointId = "";
+                defaultPeriodMsOut = 10.0;
+                minPeriodMsOut = 0;
+                streamLatencyMsOut = 0;
+
+                // Release any prior stream cleanly before reopening
+                lock (volLock)
+                {
+                    volumeReleased = true;
+                    if (volume != null) { try { Marshal.ReleaseComObject(volume); } catch { } volume = null; }
+                }
+                if (client != null) { try { client.Stop(); } catch { } }
+                if (render != null) { try { Marshal.ReleaseComObject(render); } catch { } render = null; }
+                if (client != null) { try { Marshal.ReleaseComObject(client); } catch { } client = null; }
+                bufferReadyEvent?.Dispose();
+                bufferReadyEvent = null;
+                if (device != null) { try { Marshal.ReleaseComObject(device); } catch { } device = null; }
+                if (mixFormatPtr != IntPtr.Zero) { Marshal.FreeCoTaskMem(mixFormatPtr); mixFormatPtr = IntPtr.Zero; }
+
+                int devHr = string.IsNullOrWhiteSpace(endpointId)
+                    ? enumerator!.GetDefaultAudioEndpoint(eRender, eMultimedia, out device)
+                    : enumerator!.GetDevice(endpointId, out device);
+                if (devHr != 0 || device == null) return false;
+                if (device.GetId(out string devId) == 0 && !string.IsNullOrWhiteSpace(devId))
+                    activeEndpointId = devId;
 
                 Guid iidClient = IID_IAudioClient;
                 Marshal.ThrowExceptionForHR(device.Activate(ref iidClient, CLSCTX_ALL, IntPtr.Zero, out var clientObj));
                 client = (IAudioClient)clientObj;
 
-                long defaultPeriodHns = 100_000; // 10ms fallback
-                if (client.GetDevicePeriod(out long devDefaultHns, out _) == 0 && devDefaultHns > 0)
-                    defaultPeriodHns = devDefaultHns;
+                long defaultPeriodHns = 100_000;
+                long minPeriodHns = 0;
+                if (client.GetDevicePeriod(out long devDefaultHns, out long devMinHns) == 0)
+                {
+                    if (devDefaultHns > 0) defaultPeriodHns = devDefaultHns;
+                    if (devMinHns > 0) minPeriodHns = devMinHns;
+                }
+                defaultPeriodMsOut = defaultPeriodHns / 10_000.0;
+                minPeriodMsOut = minPeriodHns / 10_000.0;
                 long targetBufferHns = Math.Clamp(defaultPeriodHns, 100_000, 200_000);
 
-                // Prefer native mix format for minimum latency; fall back to 48kHz 16-bit PCM with AUTOCONVERTPCM if unsupported.
-                ParsedWaveFormat parsed;
                 uint extraFlags = 0;
                 if (client.GetMixFormat(out mixFormatPtr) == 0 && mixFormatPtr != IntPtr.Zero)
                 {
-                    parsed = ParseWaveFormat(mixFormatPtr);
-                    if (parsed.SampleFormat == AudioSampleFormat.Unknown)
+                    parsedOut = ParseWaveFormat(mixFormatPtr);
+                    if (parsedOut.SampleFormat == AudioSampleFormat.Unknown)
                     {
                         Marshal.FreeCoTaskMem(mixFormatPtr);
                         mixFormatPtr = IntPtr.Zero;
                     }
-                }
-                else
-                {
-                    parsed = default;
                 }
 
                 if (mixFormatPtr == IntPtr.Zero)
@@ -450,47 +576,47 @@ public static class WasapiAudioHarness
                     };
                     mixFormatPtr = Marshal.AllocCoTaskMem(Marshal.SizeOf<WAVEFORMATEX>());
                     Marshal.StructureToPtr(wfx, mixFormatPtr, false);
-                    parsed = new ParsedWaveFormat(AudioSampleFormat.Pcm16, 2, 48000, 4, 16);
+                    parsedOut = new ParsedWaveFormat(AudioSampleFormat.Pcm16, 2, 48000, 4, 16);
                     extraFlags = AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY;
                 }
 
-                // Separate audio session per worker. Do not persist the fixture's volume.
-                Guid sessionGuid = Guid.NewGuid();
                 extraFlags |= 0x00080000; // AUDCLNT_STREAMFLAGS_NOPERSIST
-                bool useEventCallback = true;
+                useEventOut = true;
+                Guid localSession = sessionGuid;
                 int initHr = client.Initialize(
                     AUDCLNT_SHAREMODE_SHARED,
                     AUDCLNT_STREAMFLAGS_EVENTCALLBACK | extraFlags,
                     targetBufferHns,
                     0,
                     mixFormatPtr,
-                    ref sessionGuid);
+                    ref localSession);
 
                 if (initHr < 0)
                 {
-                    // Rare virtual driver fallback: reactivate fresh IAudioClient without EVENTCALLBACK.
-                    useEventCallback = false;
+                    useEventOut = false;
                     Marshal.ReleaseComObject(client);
                     client = null;
                     Marshal.ThrowExceptionForHR(device.Activate(ref iidClient, CLSCTX_ALL, IntPtr.Zero, out var retryClientObj));
                     client = (IAudioClient)retryClientObj;
-                    sessionGuid = Guid.Empty;
+                    localSession = sessionGuid; // Preserve unique session GUID on non-event fallback!
                     Marshal.ThrowExceptionForHR(client.Initialize(
                         AUDCLNT_SHAREMODE_SHARED,
                         extraFlags,
                         Math.Max(targetBufferHns, 200_000),
                         0,
                         mixFormatPtr,
-                        ref sessionGuid));
+                        ref localSession));
                 }
 
-                if (useEventCallback)
+                if (useEventOut)
                 {
                     bufferReadyEvent = new AutoResetEvent(false);
                     Marshal.ThrowExceptionForHR(client.SetEventHandle(bufferReadyEvent.SafeWaitHandle.DangerousGetHandle()));
                 }
 
-                Marshal.ThrowExceptionForHR(client.GetBufferSize(out uint bufferFrames));
+                Marshal.ThrowExceptionForHR(client.GetBufferSize(out bufferFramesOut));
+                if (client.GetStreamLatency(out long latHns) == 0 && latHns >= 0)
+                    streamLatencyMsOut = latHns / 10_000.0;
 
                 Guid iidRender = IID_IAudioRenderClient;
                 Marshal.ThrowExceptionForHR(client.GetService(ref iidRender, out var renderObj));
@@ -498,12 +624,28 @@ public static class WasapiAudioHarness
 
                 Guid iidVol = IID_ISimpleAudioVolume;
                 Marshal.ThrowExceptionForHR(client.GetService(ref iidVol, out var volObj));
-                volume = (ISimpleAudioVolume)volObj;
+                lock (volLock)
+                {
+                    volume = (ISimpleAudioVolume)volObj;
+                    volumeReleased = false;
+                }
 
-                // Prime buffer with silence then start
-                Marshal.ThrowExceptionForHR(render.GetBuffer(bufferFrames, out _));
-                Marshal.ThrowExceptionForHR(render.ReleaseBuffer(bufferFrames, AUDCLNT_BUFFERFLAGS_SILENT));
+                Marshal.ThrowExceptionForHR(render.GetBuffer(bufferFramesOut, out _));
+                Marshal.ThrowExceptionForHR(render.ReleaseBuffer(bufferFramesOut, AUDCLNT_BUFFERFLAGS_SILENT));
                 Marshal.ThrowExceptionForHR(client.Start());
+                return true;
+            }
+
+            try
+            {
+                enumerator = (IMMDeviceEnumerator)Activator.CreateInstance(Type.GetTypeFromCLSID(CLSID_MMDeviceEnumerator)!)!;
+                if (!OpenStream(out var parsed, out uint bufferFrames, out bool useEventCallback, out string currentEpId,
+                    out double defaultPeriodMs, out double minPeriodMs, out double streamLatencyMs))
+                {
+                    EnqueueLine("ERR:NO_ENDPOINT");
+                    exitCode = 4;
+                    return;
+                }
 
                 // Command listener thread on stdin (explicit MTA + volLock COM protection)
                 cmdThread = new Thread(() =>
@@ -522,12 +664,31 @@ public static class WasapiAudioHarness
                             }
                             if (line.Equals("PULSE", StringComparison.OrdinalIgnoreCase))
                             {
+                                Volatile.Write(ref pulsePendingDir, 1);
                                 Interlocked.Exchange(ref pulsePendingToken, -1);
                             }
-                            else if (line.StartsWith("PULSE ", StringComparison.OrdinalIgnoreCase)
-                                && long.TryParse(line.AsSpan(6).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long pSeq) && pSeq > 0)
+                            else if (line.StartsWith("PULSE ", StringComparison.OrdinalIgnoreCase))
                             {
-                                Interlocked.Exchange(ref pulsePendingToken, pSeq);
+                                var parts = line.Substring(6).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                                if (parts.Length >= 1 && long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long pSeq) && pSeq > 0)
+                                {
+                                    int dir = parts.Length >= 2 && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int dVal) && dVal != 0
+                                        ? (dVal > 0 ? 1 : -1)
+                                        : (pSeq % 2 == 0 ? -1 : 1);
+                                    Volatile.Write(ref pulsePendingDir, dir);
+                                    Interlocked.Exchange(ref pulsePendingToken, pSeq);
+                                }
+                            }
+                            else if (line.StartsWith("REOPEN ", StringComparison.OrdinalIgnoreCase)
+                                && long.TryParse(line.AsSpan(7).Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long rSeq) && rSeq > 0)
+                            {
+                                Interlocked.Exchange(ref reopenPendingSeq, rSeq);
+                                try { bufferReadyEvent?.Set(); } catch { }
+                            }
+                            else if (line.StartsWith("GAIN ", StringComparison.OrdinalIgnoreCase)
+                                && float.TryParse(line.AsSpan(5).Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out float gAmp))
+                            {
+                                Volatile.Write(ref baseAmpBits, BitConverter.SingleToInt32Bits(Math.Clamp(gAmp, 0f, 0.25f)));
                             }
                             else if (line.Equals("GETVOL", StringComparison.OrdinalIgnoreCase)
                                 || line.StartsWith("GETVOL ", StringComparison.OrdinalIgnoreCase))
@@ -551,14 +712,10 @@ public static class WasapiAudioHarness
                                     }
                                 }
 
-                                lock (stdoutLock)
-                                {
-                                    if (okVol)
-                                        Console.WriteLine(vSeq > 0 ? $"VOL {vSeq} {volPct} {(volMuted ? 1 : 0)}" : $"VOL {volPct} {(volMuted ? 1 : 0)}");
-                                    else
-                                        Console.WriteLine(vSeq > 0 ? $"VOL_ERR {vSeq}" : "VOL_ERR");
-                                    Console.Out.Flush();
-                                }
+                                if (okVol)
+                                    EnqueueLine(vSeq > 0 ? $"VOL {vSeq} {volPct} {(volMuted ? 1 : 0)}" : $"VOL {volPct} {(volMuted ? 1 : 0)}");
+                                else
+                                    EnqueueLine(vSeq > 0 ? $"VOL_ERR {vSeq}" : "VOL_ERR");
                             }
                         }
                     }
@@ -575,89 +732,133 @@ public static class WasapiAudioHarness
                 cmdThread.SetApartmentState(ApartmentState.MTA);
                 cmdThread.Start();
 
-                lock (stdoutLock)
-                {
-                    Console.WriteLine("READY");
-                    Console.Out.Flush();
-                }
+                EnqueueLine(string.Create(CultureInfo.InvariantCulture,
+                    $"READY rate={parsed.SampleRate} ch={parsed.Channels} bits={parsed.BitsPerSample} fmt={parsed.SampleFormat} buf={bufferFrames} periodMs={defaultPeriodMs:F3} minPeriodMs={minPeriodMs:F3} streamLatMs={streamLatencyMs:F3} event={(useEventCallback ? 1 : 0)} ep={currentEpId}"));
 
                 var sw = Stopwatch.StartNew();
-                double phase = 0;
-                double baseInc = 2.0 * Math.PI * 440.0 / parsed.SampleRate;
-                double pulseInc = 2.0 * Math.PI * 1000.0 / parsed.SampleRate;
-                int pulseLengthFrames = Math.Max(1, parsed.SampleRate / 100); // 10ms 1kHz pulse
+                double carrierPhase = 0;
+                double carrierInc = 2.0 * Math.PI * 220.0 / parsed.SampleRate;
+                double legacyPulseInc = 2.0 * Math.PI * 1000.0 / parsed.SampleRate;
+                int legacyPulseFrames = Math.Max(1, parsed.SampleRate / 100);
+                float[] upChirp = BuildChirpWaveform(parsed.SampleRate, +1, 0.15f);
+                float[] downChirp = BuildChirpWaveform(parsed.SampleRate, -1, 0.15f);
+                float[]? activeChirp = null;
+                int activeChirpOffset = 0;
                 int pulseRemainingFrames = 0;
                 double qpcTicksPerFrame = (double)Stopwatch.Frequency / parsed.SampleRate;
 
                 while (Volatile.Read(ref stopFlag) == 0 && sw.ElapsedMilliseconds < maxDurationMs)
                 {
                     if (useEventCallback && bufferReadyEvent != null)
-                        bufferReadyEvent.WaitOne(50);
+                        bufferReadyEvent.WaitOne(25);
                     else
-                        Thread.Sleep(5);
+                        Thread.Sleep(3);
 
                     if (Volatile.Read(ref stopFlag) != 0) break;
 
-                    long paddingQpc = Stopwatch.GetTimestamp();
-                    if (client.GetCurrentPadding(out uint padding) != 0) break;
-                    uint available = bufferFrames > padding ? bufferFrames - padding : 0;
-                    if (available == 0) continue;
-
-                    if (render.GetBuffer(available, out IntPtr dataPtr) == 0)
+                    long rSeq = Interlocked.Exchange(ref reopenPendingSeq, 0);
+                    if (rSeq > 0)
                     {
-                        long activePulseToken = Interlocked.Exchange(ref pulsePendingToken, 0);
+                        if (OpenStream(out parsed, out bufferFrames, out useEventCallback, out currentEpId,
+                            out defaultPeriodMs, out minPeriodMs, out streamLatencyMs))
+                        {
+                            carrierPhase = 0;
+                            carrierInc = 2.0 * Math.PI * 220.0 / parsed.SampleRate;
+                            legacyPulseInc = 2.0 * Math.PI * 1000.0 / parsed.SampleRate;
+                            legacyPulseFrames = Math.Max(1, parsed.SampleRate / 100);
+                            upChirp = BuildChirpWaveform(parsed.SampleRate, +1, 0.15f);
+                            downChirp = BuildChirpWaveform(parsed.SampleRate, -1, 0.15f);
+                            activeChirp = null;
+                            activeChirpOffset = 0;
+                            pulseRemainingFrames = 0;
+                            qpcTicksPerFrame = (double)Stopwatch.Frequency / parsed.SampleRate;
+                            EnqueueLine($"REOPENED {rSeq} {Stopwatch.GetTimestamp()} {currentEpId}");
+                        }
+                        else
+                        {
+                            EnqueueLine($"REOPEN_ERR {rSeq}");
+                            break;
+                        }
+                    }
+
+                    // Claim pulse token BEFORE reading paddingQpc so playoutQpc can never precede armQpc!
+                    long activePulseToken = Interlocked.Exchange(ref pulsePendingToken, 0);
+                    int activeDir = activePulseToken != 0 ? Volatile.Read(ref pulsePendingDir) : 1;
+
+                    long paddingQpc = Stopwatch.GetTimestamp();
+                    if (client!.GetCurrentPadding(out uint padding) != 0) break;
+                    uint available = bufferFrames > padding ? bufferFrames - padding : 0;
+                    if (available == 0)
+                    {
+                        // Put back unclaimed pulse token for the next buffer turn.
+                        if (activePulseToken != 0)
+                            Interlocked.CompareExchange(ref pulsePendingToken, activePulseToken, 0);
+                        continue;
+                    }
+
+                    if (render!.GetBuffer(available, out IntPtr dataPtr) == 0)
+                    {
                         bool startedPulse = activePulseToken != 0;
                         long playoutQpc = 0;
                         if (startedPulse)
                         {
-                            pulseRemainingFrames = pulseLengthFrames;
-                            phase = 0; // Crisp deterministic 1 kHz onset right at frame 0
+                            if (useLegacyTone)
+                            {
+                                pulseRemainingFrames = legacyPulseFrames;
+                                carrierPhase = 0;
+                            }
+                            else
+                            {
+                                activeChirp = activeDir >= 0 ? upChirp : downChirp;
+                                activeChirpOffset = 0;
+                            }
                             playoutQpc = paddingQpc + (long)Math.Round(padding * qpcTicksPerFrame);
                         }
 
+                        float curBaseAmp = BitConverter.Int32BitsToSingle(Volatile.Read(ref baseAmpBits));
                         WriteAudioFrames(
                             dataPtr,
                             available,
                             parsed,
-                            baseAmplitude,
-                            baseInc,
-                            pulseInc,
-                            ref phase,
-                            ref pulseRemainingFrames);
+                            curBaseAmp,
+                            carrierInc,
+                            legacyPulseInc,
+                            ref carrierPhase,
+                            ref pulseRemainingFrames,
+                            ref activeChirp,
+                            ref activeChirpOffset);
 
                         int releaseHr = render.ReleaseBuffer(available, 0);
+                        long submitQpc = Stopwatch.GetTimestamp();
                         if (releaseHr != 0) break;
 
                         if (startedPulse)
                         {
-                            lock (stdoutLock)
-                            {
-                                Console.WriteLine(activePulseToken > 0 ? $"PULSE_TS {activePulseToken} {playoutQpc}" : $"PULSE_TS {playoutQpc}");
-                                Console.Out.Flush();
-                            }
+                            EnqueueLine(activePulseToken > 0
+                                ? $"PULSE_TS {activePulseToken} {playoutQpc} {submitQpc} {activeDir}"
+                                : $"PULSE_TS {playoutQpc}");
                         }
+                    }
+                    else if (activePulseToken != 0)
+                    {
+                        Interlocked.CompareExchange(ref pulsePendingToken, activePulseToken, 0);
                     }
                 }
 
                 Volatile.Write(ref stopFlag, 1);
-                try { client.Stop(); } catch { }
+                try { client?.Stop(); } catch { }
             }
             catch (Exception ex)
             {
-                lock (stdoutLock)
-                {
-                    Console.WriteLine("ERR:" + ex.Message.Replace('\r', ' ').Replace('\n', ' '));
-                    Console.Out.Flush();
-                }
+                EnqueueLine("ERR:" + ex.Message.Replace('\r', ' ').Replace('\n', ' '));
                 exitCode = 3;
             }
             finally
             {
                 Volatile.Write(ref stopFlag, 1);
-                if (cmdThread != null)
-                {
-                    try { cmdThread.Join(400); } catch { }
-                }
+                try { outSignal.Set(); } catch { }
+                if (cmdThread != null) { try { cmdThread.Join(300); } catch { } }
+                if (writerThread != null) { try { writerThread.Join(500); } catch { } }
 
                 if (mixFormatPtr != IntPtr.Zero) Marshal.FreeCoTaskMem(mixFormatPtr);
                 lock (volLock)
@@ -674,6 +875,7 @@ public static class WasapiAudioHarness
                 bufferReadyEvent?.Dispose();
                 if (device != null) { try { Marshal.ReleaseComObject(device); } catch { } }
                 if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch { } }
+                if (mmcssHandle != IntPtr.Zero) { try { NativeMethods.AvRevertMmThreadCharacteristics(mmcssHandle); } catch { } }
                 if (hr == 0 || hr == 1) CoUninitialize();
             }
         }) { IsBackground = false, Name = "BenchmarkLab-AudioSourceRender" };
@@ -684,6 +886,33 @@ public static class WasapiAudioHarness
         return exitCode;
     }
 
+    internal const int ChirpDurationMs = 12;
+    internal const double ChirpLowHz = 1800.0;
+    internal const double ChirpHighHz = 4200.0;
+
+    internal static float[] BuildChirpWaveform(int sampleRate, int direction, float amplitude)
+    {
+        int n = Math.Max(16, (int)Math.Round(sampleRate * (ChirpDurationMs / 1000.0)));
+        int taper = Math.Max(2, (int)Math.Round(sampleRate * 0.001)); // 1 ms raised-cosine edge taper
+        double durationSec = n / (double)sampleRate;
+        double f0 = direction >= 0 ? ChirpLowHz : ChirpHighHz;
+        double f1 = direction >= 0 ? ChirpHighHz : ChirpLowHz;
+        double sweepRate = (f1 - f0) / durationSec;
+        var buf = new float[n];
+        for (int k = 0; k < n; k++)
+        {
+            double t = k / (double)sampleRate;
+            double phase = 2.0 * Math.PI * (f0 * t + 0.5 * sweepRate * t * t);
+            double env = 1.0;
+            if (k < taper)
+                env = 0.5 * (1.0 - Math.Cos(Math.PI * (k + 0.5) / taper));
+            else if (k >= n - taper)
+                env = 0.5 * (1.0 - Math.Cos(Math.PI * (n - 1 - k + 0.5) / taper));
+            buf[k] = (float)(Math.Cos(phase) * env * amplitude);
+        }
+        return buf;
+    }
+
     private static unsafe void WriteAudioFrames(
         IntPtr dataPtr,
         uint frames,
@@ -692,28 +921,41 @@ public static class WasapiAudioHarness
         double baseInc,
         double pulseInc,
         ref double phase,
-        ref int pulseRemainingFrames)
+        ref int pulseRemainingFrames,
+        ref float[]? activeChirp,
+        ref int activeChirpOffset)
     {
         int channels = fmt.Channels;
         const double TwoPi = 2.0 * Math.PI;
 
         for (uint f = 0; f < frames; f++)
         {
-            double amp;
-            if (pulseRemainingFrames > 0)
+            double sampleNorm;
+            if (activeChirp != null)
+            {
+                sampleNorm = activeChirp[activeChirpOffset++];
+                if (activeChirpOffset >= activeChirp.Length)
+                {
+                    activeChirp = null;
+                    activeChirpOffset = 0;
+                }
+                phase += baseInc;
+                if (phase >= TwoPi) phase -= TwoPi;
+            }
+            else if (pulseRemainingFrames > 0)
             {
                 pulseRemainingFrames--;
-                amp = 0.08; // ~ -22 dBFS crisp 10ms pulse easily detected in digital loopback
                 phase += pulseInc;
+                if (phase >= TwoPi) phase -= TwoPi;
+                sampleNorm = Math.Clamp(Math.Sin(phase) * 0.08, -1.0, 1.0);
             }
             else
             {
-                amp = baseAmplitude;
                 phase += baseInc;
+                if (phase >= TwoPi) phase -= TwoPi;
+                sampleNorm = Math.Clamp(Math.Sin(phase) * baseAmplitude, -1.0, 1.0);
             }
-            if (phase >= TwoPi) phase -= TwoPi;
 
-            double sampleNorm = Math.Clamp(Math.Sin(phase) * amp, -1.0, 1.0);
             int baseIdx = (int)f * channels;
 
             switch (fmt.SampleFormat)
@@ -760,30 +1002,45 @@ public static class WasapiAudioHarness
     }
 
     /// <summary>
-    /// Opens a WASAPI loopback capture stream on a render endpoint and waits for a 1 kHz pulse
-    /// whose candidate onset is followed by a confirmed 1 kHz tone in contiguous, timestamped frames.
+    /// Opens an MMCSS WASAPI loopback capture stream on a render endpoint and detects directional
+    /// 12 ms linear FM chirps (1800&lt;-&gt;4200 Hz) via quadrature normalized cross-correlation with
+    /// exact Int128 QPC conversion, separate discontinuity/silence/timestamp-error accounting,
+    /// and optional RMS level transition detection for audio-plane volume/mute/routing checks.
     /// </summary>
     public sealed class LoopbackPulseDetector : IDisposable
     {
         private readonly string _endpointId;
         private readonly float _threshold;
         private readonly CancellationTokenSource _cts = new();
-        private sealed record Observation(long Since, TaskCompletionSource<long?> Result);
+        private sealed record Observation(long Since, int ExpectedDirection, TaskCompletionSource<LoopbackDetectionResult?> Result);
+        private sealed record RmsCondition(long Since, Func<float, bool> Predicate, TaskCompletionSource<long?> Result);
         private Observation? _observation;
+        private RmsCondition? _rmsCondition;
         public int? SampleRate { get; private set; }
+        public AudioStreamDiagnostics? StreamDiagnostics { get; private set; }
         private readonly Thread _thread;
         private readonly TaskCompletionSource<bool> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
         private float _peakObserved;
+        private float _lastPacketRms;
         private int _rejectedTimestampPackets;
+        private int _discontinuityPackets;
+        private int _silentPackets;
+        private long _capturedPackets;
+        private long _capturedFrames;
         private int _disposed;
 
         public string EndpointId => _endpointId;
         public string? InitError { get; private set; }
         public float PeakObserved => Volatile.Read(ref _peakObserved);
+        public float LastPacketRms => Volatile.Read(ref _lastPacketRms);
         public int RejectedTimestampPackets => Volatile.Read(ref _rejectedTimestampPackets);
+        public int DiscontinuityPackets => Volatile.Read(ref _discontinuityPackets);
+        public int SilentPackets => Volatile.Read(ref _silentPackets);
+        public long CapturedPackets => Volatile.Read(ref _capturedPackets);
+        public long CapturedFrames => Volatile.Read(ref _capturedFrames);
 
-        public LoopbackPulseDetector(string endpointId, float threshold = 0.015f)
+        public LoopbackPulseDetector(string endpointId, float threshold = 0.0025f)
         {
             _endpointId = endpointId;
             _threshold = threshold;
@@ -806,10 +1063,11 @@ public static class WasapiAudioHarness
             }
         }
 
-        public void Arm(long minQpc)
+        /// <param name="expectedDirection">+1 for up-chirp, -1 for down-chirp, 0 for either direction (used in negative controls).</param>
+        public void Arm(long minQpc, int expectedDirection = 0)
         {
             Volatile.Write(ref _peakObserved, 0f);
-            var observation = new Observation(minQpc, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            var observation = new Observation(minQpc, expectedDirection, new(TaskCreationOptions.RunContinuationsAsynchronously));
             Interlocked.Exchange(ref _observation, observation)?.Result.TrySetResult(null);
         }
 
@@ -817,7 +1075,29 @@ public static class WasapiAudioHarness
 
         public async Task<long?> WaitForPulseAsync(int timeoutMs, CancellationToken token)
         {
+            var res = await WaitForDetectionAsync(timeoutMs, token).ConfigureAwait(false);
+            return res?.OnsetQpc;
+        }
+
+        public async Task<LoopbackDetectionResult?> WaitForDetectionAsync(int timeoutMs, CancellationToken token)
+        {
             var active = Volatile.Read(ref _observation);
+            if (active == null) return null;
+            try { return await active.Result.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), token).ConfigureAwait(false); }
+            catch (TimeoutException) { return null; }
+        }
+
+        public void ArmRmsCondition(long minQpc, Func<float, bool> predicate)
+        {
+            var cond = new RmsCondition(minQpc, predicate, new(TaskCreationOptions.RunContinuationsAsynchronously));
+            Interlocked.Exchange(ref _rmsCondition, cond)?.Result.TrySetResult(null);
+        }
+
+        public void DisarmRmsCondition() => Interlocked.Exchange(ref _rmsCondition, null)?.Result.TrySetResult(null);
+
+        public async Task<long?> WaitForRmsConditionAsync(int timeoutMs, CancellationToken token)
+        {
+            var active = Volatile.Read(ref _rmsCondition);
             if (active == null) return null;
             try { return await active.Result.Task.WaitAsync(TimeSpan.FromMilliseconds(timeoutMs), token).ConfigureAwait(false); }
             catch (TimeoutException) { return null; }
@@ -826,6 +1106,10 @@ public static class WasapiAudioHarness
         private void CaptureLoop(CancellationToken token)
         {
             int hr = CoInitializeEx(IntPtr.Zero, 0); // MTA
+            uint mmcssTaskIndex = 0;
+            IntPtr mmcssHandle = IntPtr.Zero;
+            try { mmcssHandle = NativeMethods.AvSetMmThreadCharacteristicsW("Audio", ref mmcssTaskIndex); } catch { }
+
             IMMDeviceEnumerator? enumerator = null;
             IMMDevice? device = null;
             IAudioClient? client = null;
@@ -845,12 +1129,39 @@ public static class WasapiAudioHarness
                 if (parsed.SampleFormat == AudioSampleFormat.Unknown)
                     throw new NotSupportedException($"Unsupported WASAPI loopback mix format ({parsed.BitsPerSample}-bit).");
 
+                double defPeriodMs = 10.0, minPeriodMs = 0, streamLatMs = 0;
+                if (client.GetDevicePeriod(out long dp, out long mp) == 0)
+                {
+                    if (dp > 0) defPeriodMs = dp / 10_000.0;
+                    if (mp > 0) minPeriodMs = mp / 10_000.0;
+                }
+
                 Guid session = Guid.Empty;
-                SampleRate = (int)parsed.SampleRate;
-                Marshal.ThrowExceptionForHR(client.Initialize(AUDCLNT_SHAREMODE_SHARED,
-                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 1_000_000, 0, formatPtr, ref session));
-                Marshal.ThrowExceptionForHR(client.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
+                SampleRate = parsed.SampleRate;
+                bool useEventCallback = true;
+                int initHr = client.Initialize(AUDCLNT_SHAREMODE_SHARED,
+                    AUDCLNT_STREAMFLAGS_LOOPBACK | AUDCLNT_STREAMFLAGS_EVENTCALLBACK, 1_000_000, 0, formatPtr, ref session);
+                if (initHr < 0)
+                {
+                    useEventCallback = false;
+                    Marshal.ReleaseComObject(client);
+                    client = null;
+                    Marshal.ThrowExceptionForHR(device.Activate(ref iidClient, CLSCTX_ALL, IntPtr.Zero, out var retryObj));
+                    client = (IAudioClient)retryObj;
+                    Marshal.ThrowExceptionForHR(client.Initialize(AUDCLNT_SHAREMODE_SHARED,
+                        AUDCLNT_STREAMFLAGS_LOOPBACK, 1_000_000, 0, formatPtr, ref session));
+                }
+                else
+                {
+                    Marshal.ThrowExceptionForHR(client.SetEventHandle(ready.SafeWaitHandle.DangerousGetHandle()));
+                }
                 using var wake = token.Register(() => ready.Set());
+
+                Marshal.ThrowExceptionForHR(client.GetBufferSize(out uint bufFrames));
+                if (client.GetStreamLatency(out long latHns) == 0 && latHns >= 0) streamLatMs = latHns / 10_000.0;
+                StreamDiagnostics = new AudioStreamDiagnostics(
+                    parsed.SampleRate, parsed.Channels, parsed.BitsPerSample, parsed.SampleFormat.ToString(),
+                    bufFrames, defPeriodMs, minPeriodMs, streamLatMs, useEventCallback);
 
                 Guid iidCap = IID_IAudioCaptureClient;
                 Marshal.ThrowExceptionForHR(client.GetService(ref iidCap, out var capObj));
@@ -858,15 +1169,18 @@ public static class WasapiAudioHarness
                 Marshal.ThrowExceptionForHR(client.Start());
                 _ready.TrySetResult(true);
 
-                double qpcTicksPerFrame = (double)Stopwatch.Frequency / parsed.SampleRate;
-
-                var verifier = new PulseToneVerifier((int)parsed.SampleRate, Stopwatch.Frequency, _threshold);
-                Observation? verifierArm = null;
+                var chirpDetector = new ChirpCorrelationDetector(parsed.SampleRate, Stopwatch.Frequency, _threshold);
+                float[] frameMonoScratch = new float[Math.Max(4096, parsed.SampleRate / 10)];
+                Observation? armedObs = null;
 
                 while (!token.IsCancellationRequested)
                 {
-                    ready.WaitOne();
+                    if (useEventCallback)
+                        ready.WaitOne(25);
+                    else
+                        Thread.Sleep(3);
                     if (token.IsCancellationRequested) break;
+
                     Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out uint packetFrames));
                     while (packetFrames > 0 && !token.IsCancellationRequested)
                     {
@@ -877,38 +1191,73 @@ public static class WasapiAudioHarness
                         try
                         {
                             long nowQpc = Stopwatch.GetTimestamp();
-                            var observation = Volatile.Read(ref _observation);
-                            long armed = observation?.Since ?? long.MaxValue;
-                            if (!ReferenceEquals(verifierArm, observation))
-                            {
-                                verifier.BreakContinuity();
-                                verifierArm = observation;
-                            }
+                            Interlocked.Increment(ref _capturedPackets);
+                            Interlocked.Add(ref _capturedFrames, numFrames);
 
-                            if (observation != null && !observation.Result.Task.IsCompleted)
+                            bool isSilent = (flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || data == IntPtr.Zero;
+                            bool isDiscontinuity = (flags & AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY) != 0;
+                            if (isSilent) Interlocked.Increment(ref _silentPackets);
+                            if (isDiscontinuity) Interlocked.Increment(ref _discontinuityPackets);
+
+                            if (numFrames > 0)
                             {
-                                if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) != 0 || numFrames == 0 || data == IntPtr.Zero)
+                                if (frameMonoScratch.Length < (int)numFrames)
+                                    frameMonoScratch = new float[numFrames];
+
+                                float packetPeak = 0f;
+                                double sumSq = 0;
+                                if (isSilent)
                                 {
-                                    verifier.BreakContinuity();
-                                }
-                                else if (!TryGetPacketStartQpc(flags, qpcPosition100ns, nowQpc, Stopwatch.Frequency, out long packetStartQpc))
-                                {
-                                    Interlocked.Increment(ref _rejectedTimestampPackets);
-                                    verifier.BreakContinuity();
+                                    Array.Clear(frameMonoScratch, 0, (int)numFrames);
                                 }
                                 else
                                 {
-                                    verifier.BeginPacket(devicePosition, numFrames, packetStartQpc);
-                                    int startFrame = packetStartQpc < armed
-                                        ? (int)Math.Clamp(Math.Ceiling((armed - packetStartQpc) / qpcTicksPerFrame), 0, (int)numFrames)
-                                        : 0;
-                                    long? verifiedOnset = ScanPacket(data, numFrames, startFrame, packetStartQpc, qpcTicksPerFrame, parsed,
-                                        verifier, out float peak);
-                                    if (peak > Volatile.Read(ref _peakObserved))
-                                        Volatile.Write(ref _peakObserved, peak);
-                                    // Completion belongs to this arm only, even if the next attempt already began.
-                                    if (verifiedOnset is long arrivalQpc && arrivalQpc >= armed)
-                                        observation.Result.TrySetResult(arrivalQpc);
+                                    ExtractFrontChannel(data, (int)numFrames, parsed, frameMonoScratch, out packetPeak, out sumSq);
+                                }
+                                float packetRms = numFrames > 0 ? (float)Math.Sqrt(sumSq / numFrames) : 0f;
+                                Volatile.Write(ref _lastPacketRms, packetRms);
+
+                                // Timestamp validation: separate TIMESTAMP_ERROR from DATA_DISCONTINUITY!
+                                bool tsOk = TryGetPacketStartQpc(flags, qpcPosition100ns, nowQpc, Stopwatch.Frequency, out long packetStartQpc);
+                                if (!tsOk)
+                                {
+                                    Interlocked.Increment(ref _rejectedTimestampPackets);
+                                    chirpDetector.BreakContinuity();
+                                }
+                                else
+                                {
+                                    // Check optional RMS level condition (for audio-plane volume/mute/route verification)
+                                    var rmsCond = Volatile.Read(ref _rmsCondition);
+                                    if (rmsCond != null && !rmsCond.Result.Task.IsCompleted && packetStartQpc >= rmsCond.Since && rmsCond.Predicate(packetRms))
+                                        rmsCond.Result.TrySetResult(packetStartQpc);
+
+                                    var observation = Volatile.Read(ref _observation);
+                                    if (!ReferenceEquals(armedObs, observation))
+                                    {
+                                        // New arm starts fresh peak search without breaking the continuous audio history
+                                        // (so pre-onset quiet verification still sees actual preceding samples!).
+                                        chirpDetector.ResetPendingMatch();
+                                        armedObs = observation;
+                                    }
+
+                                    if (isDiscontinuity)
+                                        chirpDetector.BreakContinuity();
+
+                                    var detected = chirpDetector.PushPacket(
+                                        frameMonoScratch.AsSpan(0, (int)numFrames),
+                                        devicePosition,
+                                        packetStartQpc,
+                                        observation?.Since ?? long.MaxValue,
+                                        observation?.ExpectedDirection ?? 0,
+                                        searchActive: observation != null && !observation.Result.Task.IsCompleted);
+
+                                    if (observation != null && !observation.Result.Task.IsCompleted)
+                                    {
+                                        if (packetPeak > Volatile.Read(ref _peakObserved))
+                                            Volatile.Write(ref _peakObserved, packetPeak);
+                                        if (detected != null && detected.OnsetQpc >= observation.Since)
+                                            observation.Result.TrySetResult(detected);
+                                    }
                                 }
                             }
                         }
@@ -916,8 +1265,6 @@ public static class WasapiAudioHarness
 
                         Marshal.ThrowExceptionForHR(capture.GetNextPacketSize(out packetFrames));
                     }
-
-
                 }
 
                 try { client.Stop(); } catch { }
@@ -926,6 +1273,9 @@ public static class WasapiAudioHarness
             {
                 InitError = ex.Message;
                 _ready.TrySetResult(false);
+                // Immediately unblock any waiting observation instead of making remaining pulses sit through 400-500ms timeouts.
+                Interlocked.Exchange(ref _observation, null)?.Result.TrySetResult(null);
+                Interlocked.Exchange(ref _rmsCondition, null)?.Result.TrySetResult(null);
             }
             finally
             {
@@ -934,50 +1284,422 @@ public static class WasapiAudioHarness
                 if (client != null) { try { Marshal.ReleaseComObject(client); } catch { } }
                 if (device != null) { try { Marshal.ReleaseComObject(device); } catch { } }
                 if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch { } }
+                if (mmcssHandle != IntPtr.Zero) { try { NativeMethods.AvRevertMmThreadCharacteristics(mmcssHandle); } catch { } }
                 if (hr == 0 || hr == 1) CoUninitialize();
             }
         }
 
         // GetBuffer reports the first frame's QPC in 100 ns units, not Stopwatch ticks.
+        // Uses exact Int128 arithmetic, allows valid future-scheduled render-loopback timestamps (up to +200 ms),
+        // and rejects ONLY TIMESTAMP_ERROR (0x4) or implausible timestamps (DATA_DISCONTINUITY 0x1 is tracked separately).
         internal static bool TryGetPacketStartQpc(uint flags, ulong position100ns, long nowQpc, long frequency, out long packetStartQpc)
         {
             packetStartQpc = 0;
-            if ((flags & (AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR | AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY)) != 0
+            if ((flags & AUDCLNT_BUFFERFLAGS_TIMESTAMP_ERROR) != 0
                 || position100ns == 0 || nowQpc <= 0 || frequency <= 0)
                 return false;
 
-            double converted = position100ns * (frequency / 10_000_000.0);
-            if (converted <= 0 || converted > (double)nowQpc + 1 || ((double)nowQpc - converted) > frequency || converted >= long.MaxValue)
+            Int128 scaled = ((Int128)position100ns * frequency + 5_000_000) / 10_000_000;
+            if (scaled <= 0 || scaled >= long.MaxValue)
                 return false;
 
-            packetStartQpc = (long)Math.Round(converted);
+            long converted = (long)scaled;
+            long maxLeadTicks = Math.Max(frequency / 5, 1); // allow up to +200 ms scheduled presentation ahead of nowQpc
+            if (converted - nowQpc > maxLeadTicks || nowQpc - converted > frequency)
+                return false;
+
+            packetStartQpc = converted;
             return packetStartQpc > 0;
         }
 
-        private static unsafe long? ScanPacket(
-            IntPtr ptr, uint frames, int startFrame, long packetStartQpc, double ticksPerFrame,
-            ParsedWaveFormat fmt, PulseToneVerifier verifier, out float peak)
+        private static unsafe void ExtractFrontChannel(IntPtr ptr, int frames, ParsedWaveFormat fmt, float[] dst, out float peak, out double sumSq)
         {
-            peak = 0;
-            for (int frame = startFrame; frame < (int)frames; frame++)
+            peak = 0f;
+            sumSq = 0;
+            int ch = fmt.Channels;
+            // Read Front-Left (ch 0) directly (or max-energy of L/R if ch 0 is silent) so 5.1/7.1 endpoints never dilute stereo mirrors
+            // and L/R APO phase shifts never cause L+R cancellation.
+            switch (fmt.SampleFormat)
             {
-                float framePeak = ReadFrameMaxAbs(ptr, frame, fmt.Channels, fmt.SampleFormat);
-                peak = Math.Max(peak, framePeak);
-                if (!verifier.HasCandidate && framePeak < verifier.Threshold)
-                    continue;
-
-                double mono = ReadFrameMono(ptr, frame, fmt.Channels, fmt.SampleFormat);
-                long frameQpc = packetStartQpc + (long)Math.Round(frame * ticksPerFrame);
-                if (verifier.PushFrame(mono, framePeak, frameQpc) is long onset)
-                    return onset;
+                case AudioSampleFormat.Float32:
+                {
+                    float* f = (float*)ptr.ToPointer();
+                    for (int i = 0; i < frames; i++)
+                    {
+                        float v0 = f[i * ch];
+                        if (!float.IsFinite(v0)) v0 = 0f;
+                        float a = MathF.Abs(v0);
+                        if (ch >= 2)
+                        {
+                            float v1 = f[i * ch + 1];
+                            if (float.IsFinite(v1))
+                            {
+                                float a1 = MathF.Abs(v1);
+                                if (a1 > peak) peak = a1;
+                                if (a == 0f && a1 > 0f) { v0 = v1; a = a1; }
+                            }
+                        }
+                        if (a > peak) peak = a;
+                        dst[i] = v0;
+                        sumSq += (double)v0 * v0;
+                    }
+                    break;
+                }
+                case AudioSampleFormat.Pcm16:
+                {
+                    short* s = (short*)ptr.ToPointer();
+                    for (int i = 0; i < frames; i++)
+                    {
+                        float v0 = s[i * ch] / 32768f;
+                        float a = MathF.Abs(v0);
+                        if (ch >= 2)
+                        {
+                            float v1 = s[i * ch + 1] / 32768f;
+                            float a1 = MathF.Abs(v1);
+                            if (a1 > peak) peak = a1;
+                            if (a == 0f && a1 > 0f) { v0 = v1; a = a1; }
+                        }
+                        if (a > peak) peak = a;
+                        dst[i] = v0;
+                        sumSq += (double)v0 * v0;
+                    }
+                    break;
+                }
+                case AudioSampleFormat.Pcm24:
+                {
+                    byte* b = (byte*)ptr.ToPointer();
+                    for (int i = 0; i < frames; i++)
+                    {
+                        int off0 = (i * ch) * 3;
+                        int r0 = b[off0] | (b[off0 + 1] << 8) | ((sbyte)b[off0 + 2] << 16);
+                        float v0 = r0 / 8388608f;
+                        float a = MathF.Abs(v0);
+                        if (a > peak) peak = a;
+                        dst[i] = v0;
+                        sumSq += (double)v0 * v0;
+                    }
+                    break;
+                }
+                case AudioSampleFormat.Pcm32:
+                {
+                    int* p = (int*)ptr.ToPointer();
+                    for (int i = 0; i < frames; i++)
+                    {
+                        float v0 = (float)(p[i * ch] / 2147483648.0);
+                        float a = MathF.Abs(v0);
+                        if (a > peak) peak = a;
+                        dst[i] = v0;
+                        sumSq += (double)v0 * v0;
+                    }
+                    break;
+                }
             }
-            return null;
         }
 
         /// <summary>
-        /// Two consecutive 2 ms windows must each contain 1 kHz energy. No packet-tail fallback:
-        /// retain a pending candidate only across adjacent device frames with consistent QPC.
-        /// This is a tone detector, not a unique watermark or an acoustic timestamp.
+        /// Quadrature analytic matched-filter detector for directional 12 ms linear FM chirps (1800&lt;-&gt;4200 Hz).
+        /// Invariant to gain, polarity inversion, and constant phase rotation; breaks continuity ONLY on
+        /// true devicePosition gaps or DATA_DISCONTINUITY (never on harmless DPC QPC jitter).
+        /// </summary>
+        internal sealed class ChirpCorrelationDetector
+        {
+            private const double MinCorrelation = 0.62;
+            private readonly int _sampleRate;
+            private readonly double _ticksPerFrame;
+            private readonly float _minRms;
+            private readonly int _len;
+            private readonly int _preQuietFrames;
+            private readonly int _peakHoldFrames;
+            private readonly double[] _upCos, _upSin, _dnCos, _dnSin;
+            private readonly double _upCosE, _upSinE, _dnCosE, _dnSinE;
+
+            // Continuous history buffer with per-sample QPC anchor array (small: ~120 ms)
+            private readonly int _cap;
+            private readonly float[] _ring;
+            private readonly long[] _ringQpc;
+            private long _totalWritten;
+            private long _contiguousSince;
+            private long _nextEvalIndex;
+            private ulong? _nextDevicePosition;
+
+            // Peak-tracking state after threshold crossing
+            private bool _trackingPeak;
+            private long _bestIndex;
+            private double _bestScore;
+            private double _bestScorePrev;
+            private double _bestScoreNext;
+            private float _bestPeakAmp;
+            private int _bestDir;
+            private long _bestOnsetQpc;
+
+            internal ChirpCorrelationDetector(int sampleRate, long stopwatchFrequency, float minRms = 0.0025f)
+            {
+                if (sampleRate < 8_000) throw new ArgumentOutOfRangeException(nameof(sampleRate));
+                if (stopwatchFrequency <= 0) throw new ArgumentOutOfRangeException(nameof(stopwatchFrequency));
+                _sampleRate = sampleRate;
+                _ticksPerFrame = (double)stopwatchFrequency / sampleRate;
+                _minRms = Math.Max(0.0005f, minRms);
+                _len = Math.Max(16, (int)Math.Round(sampleRate * (ChirpDurationMs / 1000.0)));
+                _preQuietFrames = Math.Max(8, (int)Math.Round(sampleRate * 0.004)); // 4 ms quiet prefix
+                _peakHoldFrames = Math.Max(8, (int)Math.Round(sampleRate * 0.003)); // 3 ms post-peak confirm
+                _cap = Math.Max(4096, _len * 8);
+                _ring = new float[_cap];
+                _ringQpc = new long[_cap];
+
+                BuildQuadratureTemplate(sampleRate, +1, out _upCos, out _upSin, out _upCosE, out _upSinE);
+                BuildQuadratureTemplate(sampleRate, -1, out _dnCos, out _dnSin, out _dnCosE, out _dnSinE);
+            }
+
+            private static void BuildQuadratureTemplate(int sampleRate, int direction,
+                out double[] hCos, out double[] hSin, out double eCos, out double eSin)
+            {
+                int n = Math.Max(16, (int)Math.Round(sampleRate * (ChirpDurationMs / 1000.0)));
+                int taper = Math.Max(2, (int)Math.Round(sampleRate * 0.001));
+                double dur = n / (double)sampleRate;
+                double f0 = direction >= 0 ? ChirpLowHz : ChirpHighHz;
+                double f1 = direction >= 0 ? ChirpHighHz : ChirpLowHz;
+                double rate = (f1 - f0) / dur;
+                hCos = new double[n];
+                hSin = new double[n];
+                double meanC = 0, meanS = 0;
+                for (int k = 0; k < n; k++)
+                {
+                    double t = k / (double)sampleRate;
+                    double phase = 2.0 * Math.PI * (f0 * t + 0.5 * rate * t * t);
+                    double env = 1.0;
+                    if (k < taper) env = 0.5 * (1.0 - Math.Cos(Math.PI * (k + 0.5) / taper));
+                    else if (k >= n - taper) env = 0.5 * (1.0 - Math.Cos(Math.PI * (n - 1 - k + 0.5) / taper));
+                    hCos[k] = Math.Cos(phase) * env;
+                    hSin[k] = Math.Sin(phase) * env;
+                    meanC += hCos[k];
+                    meanS += hSin[k];
+                }
+                meanC /= n;
+                meanS /= n;
+                eCos = 0;
+                eSin = 0;
+                for (int k = 0; k < n; k++)
+                {
+                    hCos[k] -= meanC;
+                    hSin[k] -= meanS;
+                    eCos += hCos[k] * hCos[k];
+                    eSin += hSin[k] * hSin[k];
+                }
+            }
+
+            internal void BreakContinuity()
+            {
+                _nextDevicePosition = null;
+                _contiguousSince = _totalWritten;
+                _nextEvalIndex = _totalWritten;
+                ResetPendingMatch();
+            }
+
+            internal void ResetPendingMatch()
+            {
+                _trackingPeak = false;
+                _bestScore = 0;
+                _bestScorePrev = 0;
+                _bestScoreNext = 0;
+                _bestIndex = -1;
+            }
+
+            internal LoopbackDetectionResult? PushPacket(
+                ReadOnlySpan<float> samples,
+                ulong devicePosition,
+                long packetStartQpc,
+                long minOnsetQpc,
+                int expectedDirection,
+                bool searchActive)
+            {
+                if (_nextDevicePosition.HasValue && _nextDevicePosition.Value != devicePosition)
+                {
+                    _contiguousSince = _totalWritten;
+                    _nextEvalIndex = _totalWritten;
+                    ResetPendingMatch();
+                }
+                _nextDevicePosition = devicePosition <= ulong.MaxValue - (ulong)samples.Length
+                    ? devicePosition + (ulong)samples.Length : null;
+
+                for (int i = 0; i < samples.Length; i++)
+                {
+                    int slot = (int)(_totalWritten % _cap);
+                    _ring[slot] = samples[i];
+                    _ringQpc[slot] = packetStartQpc + (long)Math.Round(i * _ticksPerFrame);
+                    _totalWritten++;
+                }
+
+                if (!searchActive)
+                {
+                    _nextEvalIndex = Math.Max(_contiguousSince, _totalWritten - _len);
+                    return null;
+                }
+
+                long earliestAvailable = Math.Max(_contiguousSince, _totalWritten - _cap + 4);
+                long maxStart = _totalWritten - _len;
+                if (maxStart < earliestAvailable) return null;
+
+                if (_nextEvalIndex < earliestAvailable) _nextEvalIndex = earliestAvailable;
+
+                // Coarse stride = 4 samples (~83 us at 48 kHz), then exact 1-sample refinement around peak!
+                const int coarseStep = 4;
+                while (_nextEvalIndex <= maxStart)
+                {
+                    long idx = _nextEvalIndex;
+                    long onsetQpc = _ringQpc[(int)(idx % _cap)];
+                    if (onsetQpc < minOnsetQpc)
+                    {
+                        _nextEvalIndex += coarseStep;
+                        continue;
+                    }
+
+                    // Fast energy gate before computing inner products
+                    if (!WindowHasEnergy(idx, out float peakAmp, out double winEnergy))
+                    {
+                        if (_trackingPeak && idx - _bestIndex >= _peakHoldFrames)
+                            return FinalizePeak();
+                        _nextEvalIndex += coarseStep;
+                        continue;
+                    }
+
+                    (double score, int dir) = ScoreWindow(idx, winEnergy, expectedDirection);
+                    if (score >= MinCorrelation)
+                    {
+                        // Refine to exact 1-sample maximum around [idx - coarseStep, min(maxStart, idx + coarseStep)]
+                        long refLo = Math.Max(earliestAvailable, idx - coarseStep);
+                        long refHi = Math.Min(maxStart, idx + coarseStep);
+                        for (long r = refLo; r <= refHi; r++)
+                        {
+                            long rQpc = _ringQpc[(int)(r % _cap)];
+                            if (rQpc < minOnsetQpc) continue;
+                            if (!WindowHasEnergy(r, out float rPeak, out double rEnergy)) continue;
+                            var (rs, rd) = ScoreWindow(r, rEnergy, expectedDirection);
+                            if (rs >= MinCorrelation && (!_trackingPeak || rs > _bestScore))
+                            {
+                                _trackingPeak = true;
+                                _bestIndex = r;
+                                _bestScore = rs;
+                                _bestPeakAmp = rPeak;
+                                _bestDir = rd;
+                                _bestOnsetQpc = rQpc;
+                                _bestScorePrev = r > earliestAvailable && WindowHasEnergy(r - 1, out _, out double eP)
+                                    ? ScoreWindow(r - 1, eP, rd).Score : rs;
+                                _bestScoreNext = r < maxStart && WindowHasEnergy(r + 1, out _, out double eN)
+                                    ? ScoreWindow(r + 1, eN, rd).Score : rs;
+                            }
+                        }
+                    }
+
+                    if (_trackingPeak && idx - _bestIndex >= _peakHoldFrames)
+                        return FinalizePeak();
+
+                    _nextEvalIndex += coarseStep;
+                }
+
+                if (_trackingPeak && maxStart - _bestIndex >= _peakHoldFrames)
+                    return FinalizePeak();
+
+                return null;
+            }
+
+            private LoopbackDetectionResult? FinalizePeak()
+            {
+                long bestIdx = _bestIndex;
+                double bestScore = _bestScore;
+                float bestAmp = _bestPeakAmp;
+                int bestDir = _bestDir;
+                long onsetQpc = _bestOnsetQpc;
+
+                // Parabolic sub-sample peak interpolation using neighbors (bestIdx-1, bestIdx, bestIdx+1)
+                double denom = _bestScorePrev - 2.0 * bestScore + _bestScoreNext;
+                if (denom < -1e-9)
+                {
+                    double delta = Math.Clamp(0.5 * (_bestScorePrev - _bestScoreNext) / denom, -0.5, 0.5);
+                    onsetQpc += (long)Math.Round(delta * _ticksPerFrame);
+                }
+
+                // Quiet prefix guard (if >= _preQuietFrames contiguous before onset): reject mid-tone re-triggers
+                // where energy was already at full chirp level before frame 0.
+                long earliest = Math.Max(_contiguousSince, _totalWritten - _cap + 4);
+                bool prefixOk = true;
+                if (bestIdx - earliest >= _preQuietFrames)
+                {
+                    double preSq = 0, sigSq = 0;
+                    for (int k = 1; k <= _preQuietFrames; k++)
+                    {
+                        float v = _ring[(int)((bestIdx - k) % _cap)];
+                        preSq += (double)v * v;
+                    }
+                    int sigCheck = Math.Min(_len, _preQuietFrames * 2);
+                    for (int k = 0; k < sigCheck; k++)
+                    {
+                        float v = _ring[(int)((bestIdx + k) % _cap)];
+                        sigSq += (double)v * v;
+                    }
+                    double preRms = Math.Sqrt(preSq / _preQuietFrames);
+                    double sigRms = Math.Sqrt(sigSq / sigCheck);
+                    if (preRms > sigRms * 0.45) prefixOk = false;
+                }
+
+                ResetPendingMatch();
+                _nextEvalIndex = bestIdx + _len / 2;
+                return prefixOk ? new LoopbackDetectionResult(onsetQpc, bestScore, bestAmp, bestDir) : null;
+            }
+
+            private bool WindowHasEnergy(long startIdx, out float peak, out double zeroMeanEnergy)
+            {
+                peak = 0f;
+                double sum = 0, sumSq = 0;
+                for (int k = 0; k < _len; k++)
+                {
+                    float v = _ring[(int)((startIdx + k) % _cap)];
+                    float a = MathF.Abs(v);
+                    if (a > peak) peak = a;
+                    sum += v;
+                    sumSq += (double)v * v;
+                }
+                double mean = sum / _len;
+                zeroMeanEnergy = Math.Max(0, sumSq - mean * sum);
+                double rms = Math.Sqrt(zeroMeanEnergy / _len);
+                return rms >= _minRms && peak >= _minRms * 1.5f;
+            }
+
+            private (double Score, int Dir) ScoreWindow(long startIdx, double winEnergy, int expectedDirection)
+            {
+                if (winEnergy <= 1e-12) return (0, 0);
+                double bestScore = 0;
+                int bestDir = 0;
+
+                if (expectedDirection >= 0)
+                {
+                    double ic = 0, isin = 0;
+                    for (int k = 0; k < _len; k++)
+                    {
+                        double v = _ring[(int)((startIdx + k) % _cap)];
+                        ic += v * _upCos[k];
+                        isin += v * _upSin[k];
+                    }
+                    double s = Math.Sqrt(Math.Max(0, (ic * ic) / (winEnergy * _upCosE) + (isin * isin) / (winEnergy * _upSinE)));
+                    if (s > bestScore) { bestScore = s; bestDir = +1; }
+                }
+                if (expectedDirection <= 0)
+                {
+                    double ic = 0, isin = 0;
+                    for (int k = 0; k < _len; k++)
+                    {
+                        double v = _ring[(int)((startIdx + k) % _cap)];
+                        ic += v * _dnCos[k];
+                        isin += v * _dnSin[k];
+                    }
+                    double s = Math.Sqrt(Math.Max(0, (ic * ic) / (winEnergy * _dnCosE) + (isin * isin) / (winEnergy * _dnSinE)));
+                    if (s > bestScore) { bestScore = s; bestDir = -1; }
+                }
+                return (Math.Min(1.0, bestScore), bestDir);
+            }
+        }
+
+        /// <summary>
+        /// Legacy 1 kHz tone verifier retained for unit-test backward compatibility (with fixed DPC QPC jitter tolerance).
         /// </summary>
         internal sealed class PulseToneVerifier
         {
@@ -1003,7 +1725,7 @@ public static class WasapiAudioHarness
                 _halfFrames = Math.Max(8, (int)Math.Round(sampleRate * (ConfirmationMs / 2.0) / 1000.0));
                 _coefficient = 2 * Math.Cos(2 * Math.PI * 1000.0 / sampleRate);
                 _ticksPerFrame = (double)stopwatchFrequency / sampleRate;
-                _continuityTolerance = Math.Max(_ticksPerFrame * 2, stopwatchFrequency * 0.0005);
+                _continuityTolerance = Math.Max(_ticksPerFrame * 2, stopwatchFrequency * 0.005); // 5 ms tolerance for harmless DPC jitter
             }
 
             internal float Threshold { get; }
@@ -1044,7 +1766,6 @@ public static class WasapiAudioHarness
 
                 double power = _s1 * _s1 + _s2 * _s2 - _coefficient * _s1 * _s2;
                 double ratio = _sumSquares > 1e-12 ? 2 * power / (_halfFrames * _sumSquares) : 0;
-                // Require sustained amplitude as well as tone concentration; a click plus faint ambient 1 kHz is not enough.
                 if (ratio < MinToneRatio || _sumSquares / _halfFrames < Threshold * Threshold / 8.0)
                 {
                     ResetCandidate();
@@ -1067,105 +1788,6 @@ public static class WasapiAudioHarness
             }
         }
 
-        private static unsafe float ReadFrameMaxAbs(IntPtr ptr, int frameIndex, int channels, AudioSampleFormat format)
-        {
-            float maxAbs = 0f;
-            int baseIdx = frameIndex * channels;
-            switch (format)
-            {
-                case AudioSampleFormat.Float32:
-                {
-                    float* f = (float*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++)
-                    {
-                        float v = f[baseIdx + ch];
-                        if (float.IsFinite(v))
-                        {
-                            float a = MathF.Abs(v);
-                            if (a > maxAbs) maxAbs = a;
-                        }
-                    }
-                    break;
-                }
-                case AudioSampleFormat.Pcm16:
-                {
-                    short* s = (short*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++)
-                    {
-                        float a = MathF.Abs(s[baseIdx + ch] / 32768f);
-                        if (a > maxAbs) maxAbs = a;
-                    }
-                    break;
-                }
-                case AudioSampleFormat.Pcm24:
-                {
-                    byte* b = (byte*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++)
-                    {
-                        int off = (baseIdx + ch) * 3;
-                        int raw = b[off] | (b[off + 1] << 8) | ((sbyte)b[off + 2] << 16);
-                        float a = MathF.Abs(raw / 8388608f);
-                        if (a > maxAbs) maxAbs = a;
-                    }
-                    break;
-                }
-                case AudioSampleFormat.Pcm32:
-                {
-                    int* p = (int*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++)
-                    {
-                        float a = (float)Math.Abs(p[baseIdx + ch] / 2147483648.0);
-                        if (a > maxAbs) maxAbs = a;
-                    }
-                    break;
-                }
-            }
-            return maxAbs;
-        }
-
-        private static unsafe double ReadFrameMono(IntPtr ptr, int frameIndex, int channels, AudioSampleFormat format)
-        {
-            double sum = 0;
-            int baseIdx = frameIndex * channels;
-            switch (format)
-            {
-                case AudioSampleFormat.Float32:
-                {
-                    float* f = (float*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++)
-                    {
-                        float v = f[baseIdx + ch];
-                        if (float.IsFinite(v)) sum += v;
-                    }
-                    break;
-                }
-                case AudioSampleFormat.Pcm16:
-                {
-                    short* s = (short*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++) sum += s[baseIdx + ch] / 32768.0;
-                    break;
-                }
-                case AudioSampleFormat.Pcm24:
-                {
-                    byte* b = (byte*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++)
-                    {
-                        int off = (baseIdx + ch) * 3;
-                        int raw = b[off] | (b[off + 1] << 8) | ((sbyte)b[off + 2] << 16);
-                        sum += raw / 8388608.0;
-                    }
-                    break;
-                }
-                case AudioSampleFormat.Pcm32:
-                {
-                    int* p = (int*)ptr.ToPointer();
-                    for (int ch = 0; ch < channels; ch++) sum += p[baseIdx + ch] / 2147483648.0;
-                    break;
-                }
-            }
-            return sum / channels;
-        }
-
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
@@ -1176,6 +1798,7 @@ public static class WasapiAudioHarness
             {
                 try { _cts.Dispose(); } catch { }
                 Disarm();
+                DisarmRmsCondition();
             }
         }
     }

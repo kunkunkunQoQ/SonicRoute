@@ -172,12 +172,17 @@ public sealed class SonicRouteSandbox : IDisposable
 
         string? description = null;
         try { description = FileVersionInfo.GetVersionInfo(executablePath).FileDescription; } catch { }
+        string fileName = Path.GetFileName(executablePath);
         _cachedExePath = executablePath;
         _cachedEditionCandidates = description?.Contains("Legacy", StringComparison.OrdinalIgnoreCase) == true
+            || fileName.Contains("Legacy", StringComparison.OrdinalIgnoreCase)
             ? ["Legacy"]
             : description?.Contains("Lite", StringComparison.OrdinalIgnoreCase) == true
+                || fileName.Contains("Lite", StringComparison.OrdinalIgnoreCase)
                 ? ["Lite"]
-                : ["Full", "Lite"];
+                : string.Equals(description?.Trim(), "SonicRoute", StringComparison.OrdinalIgnoreCase)
+                    ? ["Full"]
+                    : ["Full", "Lite"];
         return _cachedEditionCandidates;
     }
 
@@ -191,13 +196,14 @@ public sealed class SonicRouteSandbox : IDisposable
             if (monitor.Process.HasExited)
                 throw new InvalidOperationException($"Target process (PID {monitor.ProcessId}) exited before pipe readiness (exit code {monitor.Process.ExitCode}).");
 
+            int sliceMs = candidates.Length == 1 ? 20 : 15;
             foreach (string candidate in candidates)
             {
                 string pipeName = $"SonicRoute.RuleCommand.{InstanceId}_{candidate}.{_sessionId}.{_userSid}";
                 var candidatePipe = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 try
                 {
-                    await candidatePipe.ConnectAsync(100, timeoutToken).ConfigureAwait(false);
+                    await candidatePipe.ConnectAsync(sliceMs, timeoutToken).ConfigureAwait(false);
                     _resolvedEdition = candidate;
                     return candidatePipe;
                 }

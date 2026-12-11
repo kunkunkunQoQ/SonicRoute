@@ -22,8 +22,9 @@ public static class BenchmarkJson
             {
                 string name = property.Name;
                 if (info.Type == typeof(ProcessMetricSummary) && name is not
-                    ("DurationSeconds" or "PooledLatency" or "SampleCount" or "HasProcessCounters" or "MeasurementValid"
-                     or "MeasurementError" or "ProcessExitedDuringMeasurement" or "SamplingQuality"))
+                    ("DurationSeconds" or "PooledLatency" or "RoundDispersion" or "HostBusyPercent"
+                     or "MonitorSelfCpuTimeMs" or "CounterReference" or "SampleCount" or "HasProcessCounters"
+                     or "MeasurementValid" or "MeasurementError" or "ProcessExitedDuringMeasurement" or "SamplingQuality"))
                     property.ShouldSerialize = (o, _) => ((ProcessMetricSummary)o).HasProcessCounters;
                 else if (info.Type == typeof(MetricStatistics) && name != "Count")
                     property.ShouldSerialize = (o, _) => ((MetricStatistics)o).Count > 0

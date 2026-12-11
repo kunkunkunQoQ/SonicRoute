@@ -70,6 +70,9 @@ public sealed class BenchmarkContext
     public bool AllowDesktopInteraction { get; set; }
     public string? TargetDeviceSerial { get; set; }
     public string? TargetHost { get; set; }
+    public string? SourceEndpoint { get; set; }
+    public string? SinkEndpoints { get; set; }
+    public bool SkipReferenceChain { get; set; }
     public CapabilityReport? Capabilities { get; set; }
     public CancellationToken CancellationToken { get; set; } = CancellationToken.None;
     public Dictionary<string, string> EnvironmentVariables { get; set; } = new();
@@ -94,6 +97,9 @@ public sealed class BenchmarkContext
         AllowDesktopInteraction = AllowDesktopInteraction,
         TargetDeviceSerial = TargetDeviceSerial,
         TargetHost = TargetHost,
+        SourceEndpoint = SourceEndpoint,
+        SinkEndpoints = SinkEndpoints,
+        SkipReferenceChain = SkipReferenceChain,
         Capabilities = Capabilities,
         CancellationToken = token,
         EnvironmentVariables = EnvironmentVariables,

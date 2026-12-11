@@ -65,6 +65,34 @@ internal sealed class ProcessJobObject : IDisposable
         catch { return false; }
     }
 
+    public bool TryReadAccounting(out double totalCpuMs, out uint totalProcesses, out uint activeProcesses)
+    {
+        totalCpuMs = 0;
+        totalProcesses = 0;
+        activeProcesses = 0;
+        if (Volatile.Read(ref _disposed) != 0 || _jobHandle.IsInvalid || _jobHandle.IsClosed)
+            return false;
+        try
+        {
+            uint len = (uint)Marshal.SizeOf<NativeMethods.JOBOBJECT_BASIC_ACCOUNTING_INFORMATION>();
+            if (!NativeMethods.QueryInformationJobObject(
+                _jobHandle,
+                NativeMethods.JobObjectBasicAccountingInformation,
+                out var info,
+                len,
+                out _))
+                return false;
+            totalCpuMs = (info.TotalUserTime + info.TotalKernelTime) / 10000.0;
+            totalProcesses = info.TotalProcesses;
+            activeProcesses = info.ActiveProcesses;
+            return true;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) == 0)

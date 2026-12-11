@@ -89,6 +89,12 @@ public sealed class ProcessMonitor : IDisposable
 
     private double? _selfCpuStartMs;
     private double? _selfCpuEndMs;
+    private double? _jobCpuStartMs;
+    private double? _jobCpuEndMs;
+    private uint? _jobTotalProcesses;
+    private (int Pid, double CpuMs, long? PwsBytes)? _audioDgStart;
+    private (int Pid, double CpuMs, long? PwsBytes)? _audioDgEnd;
+    private Task? _inputIdleTask;
     private long _sampleOriginTicks;
     private long _stopRequestedTicks;
 
@@ -188,7 +194,7 @@ public sealed class ProcessMonitor : IDisposable
                     if (addedRef)
                     {
                         IntPtr rawHandle = safeHandle.DangerousGetHandle();
-                        _ = Task.Run(() =>
+                        monitor._inputIdleTask = Task.Run(() =>
                         {
                             try
                             {
@@ -229,6 +235,14 @@ public sealed class ProcessMonitor : IDisposable
         if (remaining > 0) await Task.Delay((int)Math.Ceiling(remaining), token).ConfigureAwait(false);
     }
 
+    internal async Task WaitForStartupInputIdleAsync(int maxWaitMs, CancellationToken token)
+    {
+        var task = _inputIdleTask;
+        if (task == null || task.IsCompleted) return;
+        try { await task.WaitAsync(TimeSpan.FromMilliseconds(Math.Max(10, maxWaitMs)), token).ConfigureAwait(false); }
+        catch (TimeoutException) { }
+    }
+
     public void Start()
     {
         RejectCallbackReentry();
@@ -239,6 +253,8 @@ public sealed class ProcessMonitor : IDisposable
             _cts = new CancellationTokenSource();
             _hostStart = HostTimes.Read();
             _selfCpuStartMs = GetCurrentProcessCpuMs();
+            _jobCpuStartMs = _jobObject != null && _jobObject.TryReadAccounting(out double jCpu, out _, out _) ? jCpu : null;
+            _audioDgStart = TrySampleAudioDg();
             _monitorTask = MonitorAndCaptureSelfCpuAsync(_cts.Token);
         }
     }
@@ -282,6 +298,18 @@ public sealed class ProcessMonitor : IDisposable
             summary.SamplingQuality = SamplingQuality.Calculate(_samples, _sampleIntervalMs, requestedStopMs);
             summary.HostBusyPercent = _hostBusy;
             summary.CounterReference = _crossCheck;
+            if (_jobCpuStartMs.HasValue && _jobCpuEndMs.HasValue && _jobCpuEndMs.Value >= _jobCpuStartMs.Value)
+            {
+                summary.JobTotalCpuTimeMs = _jobCpuEndMs.Value - _jobCpuStartMs.Value;
+                summary.JobTotalProcesses = _jobTotalProcesses;
+            }
+            if (_audioDgStart is { } dg0 && _audioDgEnd is { } dg1 && dg0.Pid == dg1.Pid && dg1.CpuMs >= dg0.CpuMs && duration > 0)
+            {
+                double dgDelta = dg1.CpuMs - dg0.CpuMs;
+                summary.SharedAudioEngineCpuMs = dgDelta;
+                summary.SharedAudioEngineCpuPercentMachine = dgDelta / (duration * 1000.0) * 100.0 / Environment.ProcessorCount;
+                summary.SharedAudioEnginePrivateWorkingSetBytes = dg1.PwsBytes;
+            }
             if (_crossCheck?.CounterReversal == true)
             {
                 summary.SamplingQuality.SuitableForComparison = false;
@@ -325,6 +353,12 @@ public sealed class ProcessMonitor : IDisposable
         {
             // Record once at the actual end, before summary work or delayed StopAsync callers.
             _selfCpuEndMs = GetCurrentProcessCpuMs();
+            if (_jobObject != null && _jobObject.TryReadAccounting(out double jCpuEnd, out uint jProcs, out _))
+            {
+                _jobCpuEndMs = jCpuEnd;
+                _jobTotalProcesses = jProcs;
+            }
+            _audioDgEnd = TrySampleAudioDg();
             _hostBusy = _hostStart?.BusyUntil(HostTimes.Read());
             if (!_exitedDuringMeasurement && _samples.Count > 0 && _createdFileTime > 0)
                 _crossCheck = CounterCheck.Read(_processId, _createdFileTime, _samples[^1], _sampleOriginTicks);
@@ -457,7 +491,8 @@ public sealed class ProcessMonitor : IDisposable
 
         double deltaCpu = totalCpuMs - prevCpuTime;
         double shortTrailingCutoffMs = Math.Min(_sampleIntervalMs * 0.85, Math.Max(_sampleIntervalMs * 0.25, 32.0));
-        bool isShortTrailing = isFinalSample && hasPrevSample && deltaWall < shortTrailingCutoffMs;
+        // Tag ANY short interval (final stop endpoint OR post-stall catch-up) so 15.625 ms CPU quanta do not spike instant %.
+        bool isShortTrailing = hasPrevSample && deltaWall < shortTrailingCutoffMs;
 
         // No instantaneous rate for the initial snapshot. Retain the actual tail
         // delta even for short intervals, which remain tagged for the distribution.
@@ -598,6 +633,32 @@ public sealed class ProcessMonitor : IDisposable
         if (NativeMethods.GetProcessTimes((IntPtr)(-1), out _, out _, out long kernelTime, out long userTime))
             return (kernelTime + userTime) / 10000.0;
         return null;
+    }
+
+    private static (int Pid, double CpuMs, long? PwsBytes)? TrySampleAudioDg()
+    {
+        try
+        {
+            var procs = Process.GetProcessesByName("audiodg");
+            try
+            {
+                if (procs.Length != 1) return null;
+                int pid = procs[0].Id;
+                IntPtr h = NativeMethods.OpenProcess(NativeMethods.PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+                if (h == IntPtr.Zero) return null;
+                try
+                {
+                    if (!NativeMethods.GetProcessTimes(h, out _, out _, out long k, out long u)) return null;
+                    long? pws = null;
+                    if (NativeMethods.K32GetProcessMemoryInfo(h, out NativeMethods.PROCESS_MEMORY_COUNTERS_EX2 mem2, SizeOfMemEx2))
+                        pws = (long)mem2.PrivateWorkingSetSize.ToUInt64();
+                    return (pid, (k + u) / 10000.0, pws);
+                }
+                finally { NativeMethods.CloseHandle(h); }
+            }
+            finally { foreach (var p in procs) p.Dispose(); }
+        }
+        catch { return null; }
     }
 
     public void Kill()

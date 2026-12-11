@@ -22,6 +22,9 @@ public sealed class ExecutionOptions
     public bool AllowDesktopInteraction { get; set; }
     public string? TargetDeviceSerial { get; set; }
     public string? TargetHost { get; set; }
+    public string? SourceEndpoint { get; set; }
+    public string? SinkEndpoints { get; set; }
+    public bool SkipReferenceChain { get; set; }
     public double CpuThresholdPercent { get; set; } = 5.0;
     public double MemoryThresholdPercent { get; set; } = 10.0;
     public double LatencyThresholdPercent { get; set; } = 15.0;
@@ -128,6 +131,9 @@ public sealed class BenchmarkRunner
         AllowDesktopInteraction = options.AllowDesktopInteraction,
         TargetDeviceSerial = options.TargetDeviceSerial,
         TargetHost = options.TargetHost,
+        SourceEndpoint = options.SourceEndpoint,
+        SinkEndpoints = options.SinkEndpoints,
+        SkipReferenceChain = options.SkipReferenceChain,
         Capabilities = options.Capabilities,
         CancellationToken = token,
         LogMessage = options.Logger,
@@ -137,9 +143,14 @@ public sealed class BenchmarkRunner
     internal static async Task<ScenarioResult> RunScenarioAsync(IBenchmarkScenario scenario, BenchmarkContext context)
     {
         var started = DateTime.UtcNow;
+        int resolvedIterations = context.CustomIterations ?? scenario.GetDefaultIterations(context.Profile);
+        double durationEstimate = (context.CustomWarmupSeconds ?? scenario.GetWarmupSeconds(context.Tier))
+            + (context.CustomDurationSeconds ?? scenario.GetDurationSeconds(context.Tier));
+        double iterationEstimate = scenario.Category == TestCategory.Latency
+            ? resolvedIterations * 3.0 + 180.0
+            : resolvedIterations * 1.0 + 120.0;
         int timeoutSec = context.ScenarioTimeoutSeconds
-            ?? Math.Clamp((int)Math.Ceiling(((context.CustomWarmupSeconds ?? scenario.GetWarmupSeconds(context.Tier))
-                + (context.CustomDurationSeconds ?? scenario.GetDurationSeconds(context.Tier))) * 4.0 + 120.0), 120, 7200);
+            ?? Math.Clamp((int)Math.Ceiling(Math.Max(durationEstimate * 4.0 + 120.0, iterationEstimate)), 120, 86400);
         using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(context.CancellationToken);
         timeoutCts.CancelAfter(TimeSpan.FromSeconds(timeoutSec));
         var runContext = context.WithCancellationToken(timeoutCts.Token);
@@ -295,6 +306,9 @@ public sealed class BenchmarkRunner
             IntervalsMs = Combine(sqValid.Select(q => q.IntervalsMs)),
             MeanAbsoluteIntervalErrorMs = AllOrMissing(sqValid.Select(q => q.MeanAbsoluteIntervalErrorMs)),
             CollectionSharePercent = AllOrMissing(sqValid.Select(q => q.CollectionSharePercent)),
+            FirstSampleOffsetMs = AllOrMissing(sqValid.Select(q => q.FirstSampleOffsetMs)),
+            StopSampleOffsetMs = AllOrMissing(sqValid.Select(q => q.StopSampleOffsetMs)),
+            SmallestPositiveCpuDeltaMs = sqValid.Where(q => q.SmallestPositiveCpuDeltaMs.HasValue).Select(q => q.SmallestPositiveCpuDeltaMs!.Value) is var cpuMins && cpuMins.Any() ? cpuMins.Min() : null,
             DelayedIntervalCount = sqValid.Sum(q => q.DelayedIntervalCount),
             DelayedTimeFraction = sqValid.Max(q => q.DelayedTimeFraction),
             SuitableForComparison = sqValid.All(q => q.SuitableForComparison),
@@ -634,8 +648,11 @@ public sealed class ComparisonRunner
             }
             var allSamples = matching.SelectMany(s => s.SamplesMs).ToList();
             int totalDropped = matching.Sum(s => s.DroppedSampleCount);
+            int totalCensored = matching.Sum(s => s.TimeoutCensoredCount);
+            int totalAttempted = matching.Sum(s => s.AttemptedCount > 0 ? s.AttemptedCount : s.ValidSampleCount + s.DroppedSampleCount);
             var validOffsets = matching.Where(s => s.ClockOffsetMs.HasValue).Select(s => s.ClockOffsetMs!.Value).ToList();
             var validUnc = matching.Where(s => s.ClockUncertaintyMs.HasValue).Select(s => s.ClockUncertaintyMs!.Value).ToList();
+            var validMeasUnc = matching.Where(s => s.MeasurementUncertaintyMs.HasValue).Select(s => s.MeasurementUncertaintyMs!.Value).ToList();
 
             var agg = LatencySeries.FromSamples(
                 first.Name,
@@ -646,13 +663,26 @@ public sealed class ComparisonRunner
                 first.ClockDomain,
                 validOffsets.Count > 0 ? validOffsets.Average() : null,
                 validUnc.Count == matching.Count ? validUnc.Max() : null,
-                first.Notes);
+                first.Notes,
+                allowNegative: first.AllowNegativeValues,
+                timeoutCensoredCount: totalCensored,
+                observationWindowMs: first.ObservationWindowMs,
+                measurementUncertaintyMs: validMeasUnc.Count > 0 ? validMeasUnc.Max() : null,
+                attemptedCount: totalAttempted);
             // Consecutive observations do not span a process restart or a different round.
-            long adjacencyCount = matching.Sum(s => (long)Math.Max(0, s.SamplesMs.Count - 1));
+            long adjacencyCount = matching.Sum(s => (long)(s.AdjacentPairCount > 0 ? s.AdjacentPairCount : (s.JitterAvailable ? Math.Max(0, s.SamplesMs.Count - 1) : 0)));
             agg.CaptureFormat = first.CaptureFormat;
+            agg.AdjacentPairCount = (int)Math.Min(int.MaxValue, adjacencyCount);
             agg.HasAdjacentSamples = adjacencyCount > 0;
             if (adjacencyCount > 0)
-                agg.JitterMs = matching.Sum(s => s.JitterMs * Math.Max(0, s.SamplesMs.Count - 1)) / adjacencyCount;
+            {
+                double weightedJitter = matching.Sum(s =>
+                {
+                    long pairs = s.AdjacentPairCount > 0 ? s.AdjacentPairCount : (s.JitterAvailable ? Math.Max(0, s.SamplesMs.Count - 1) : 0);
+                    return pairs > 0 ? s.JitterMs * pairs : 0.0;
+                });
+                agg.JitterMs = weightedJitter / adjacencyCount;
+            }
             agg.Notes = string.IsNullOrWhiteSpace(agg.Notes) ? "Jitter uses only within-round adjacent samples."
                 : agg.Notes + " Jitter uses only within-round adjacent samples.";
             aggregatedSeries.Add(agg);
@@ -697,6 +727,7 @@ public sealed class ComparisonRunner
             });
         }
 
+        var pooledSkewSeries = aggregatedSeries.FirstOrDefault(s => s.Stage == "SyncSkew" && s.ValidSampleCount > 0);
         var skews = reports.Where(r => r.MultiOutputSyncSkewMs.HasValue).Select(r => r.MultiOutputSyncSkewMs!.Value).ToList();
         var primary = aggregatedSeries.FirstOrDefault(s => s.Name == primaryName);
 
@@ -705,9 +736,9 @@ public sealed class ComparisonRunner
             PrimaryMetricName = primaryName,
             Series = aggregatedSeries,
             Stages = stages,
-            MultiOutputSyncSkewMs = skews.Count > 0 ? skews.Average() : null,
+            MultiOutputSyncSkewMs = pooledSkewSeries != null ? pooledSkewSeries.P50 : (skews.Count > 0 ? skews.Average() : null),
             BottleneckSummary = primary is { ValidSampleCount: > 0 }
-                ? $"{primary.Name} (pooled {reports.Count} rounds, n={primary.ValidSampleCount}): P50={primary.P50:F2}ms, P95={primary.P95:F2}ms, P99={primary.P99:F2}ms, Jitter={primary.JitterMs:F2}ms."
+                ? $"{primary.Name} (pooled {reports.Count} rounds, n={primary.ValidSampleCount}): P50={primary.P50:F2}ms, P95={primary.P95:F2}ms, P99={primary.P99:F2}ms, Jitter={primary.JitterLabel}."
                 : "No consistent primary latency series was available to pool. See individual rounds.",
             UnmeasuredSegments = reports.SelectMany(r => r.UnmeasuredSegments).Distinct().ToList(),
             Caveats = reports.SelectMany(r => r.Caveats).Concat(poolingLimits).Distinct().ToList()

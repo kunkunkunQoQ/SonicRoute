@@ -129,6 +129,51 @@ public static class SelfVerification
             Check(WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(0, 10_000_000, 3_003_000, 3_000_000, out long qpc)
                 && qpc == 3_000_000 && !WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(4, 10_000_000, 3_003_000, 3_000_000, out _),
                 "QPC conversion uses the actual frequency and refuses timestamp errors");
+            // Future-scheduled presentation timestamp (+15 ms ahead of nowQpc) must be accepted; >+250 ms rejected; DATA_DISCONTINUITY (1) allowed for QPC conversion (tracked separately)
+            Check(WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(0, 10_150_000, 10_000_000, 10_000_000, out long futQpc) && futQpc == 10_150_000
+                && !WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(0, 13_000_000, 10_000_000, 10_000_000, out _)
+                && WasapiAudioHarness.LoopbackPulseDetector.TryGetPacketStartQpc(1, 10_000_000, 10_005_000, 10_000_000, out long discQpc) && discQpc == 10_000_000,
+                "accepts valid future-scheduled QPC up to +200ms, rejects >+200ms, and separates DATA_DISCONTINUITY from TIMESTAMP_ERROR");
+
+            // Quadrature chirp detector verification across sample rates, directions, polarity inversion, 10x gain attenuation, and noise/tone rejection
+            foreach (int rate in new[] { 44100, 48000, 96000 })
+            {
+                LoopbackDetectionResult? RunChirp(float[] payload, int expectedDir, float gain = 1.0f, bool invert = false)
+                {
+                    var det = new WasapiAudioHarness.LoopbackPulseDetector.ChirpCorrelationDetector(rate, 10_000_000, 0.002f);
+                    int pktFrames = rate / 100; // 10 ms packets
+                    int quietPrefix = pktFrames * 2; // 20 ms quiet prefix -> exact onset at +20.000 ms (10_200_000)
+                    var stream = new float[quietPrefix + payload.Length + pktFrames * 2];
+                    for (int k = 0; k < payload.Length; k++)
+                        stream[quietPrefix + k] = payload[k] * gain * (invert ? -1f : 1f);
+                    ulong pos = 0;
+                    for (int off = 0; off < stream.Length; off += pktFrames)
+                    {
+                        int cnt = Math.Min(pktFrames, stream.Length - off);
+                        long pktQpc = 10_000_000 + (long)Math.Round(off * 10_000_000.0 / rate);
+                        var res = det.PushPacket(stream.AsSpan(off, cnt), pos, pktQpc, 10_000_000, expectedDir, searchActive: true);
+                        pos += (ulong)cnt;
+                        if (res != null) return res;
+                    }
+                    return null;
+                }
+                var up = WasapiAudioHarness.BuildChirpWaveform(rate, +1, 0.15f);
+                var dn = WasapiAudioHarness.BuildChirpWaveform(rate, -1, 0.15f);
+                var tone1k = Enumerable.Range(0, up.Length).Select(k => (float)(0.15 * Math.Sin(2 * Math.PI * 1000.0 * k / rate))).ToArray();
+                var hitUp = RunChirp(up, +1, gain: 0.10f, invert: true); // 10x attenuated AND polarity-inverted!
+                var wrongDir = RunChirp(dn, +1);
+                var falseTone = RunChirp(tone1k, 0);
+                double errMs = hitUp != null ? Math.Abs((hitUp.OnsetQpc - 10_200_000) / 10_000.0) : 999;
+                Check(hitUp != null && errMs < 0.15 && hitUp.CorrelationScore > 0.85 && wrongDir == null && falseTone == null,
+                    $"chirp detector exact onset (<0.15ms, actual {errMs:F3}ms), 10x gain & polarity invariant, direction-orthogonal, rejects 1kHz tone at {rate} Hz");
+            }
+            // Signed skew + right-censored percentile boundary checks
+            var signedSer = LatencySeries.FromSamples("SignedSkew", "SyncSkewSigned", [-4.0, -2.0, 2.0, 4.0], LatencyMeasurementMethod.OsProxy, allowNegative: true);
+            Check(signedSer.ValidSampleCount == 4 && Math.Abs(signedSer.Mean) < 1e-6 && signedSer.Min == -4.0, "signed latency series retains negative values");
+            var censoredSer = LatencySeries.FromSamples("Censored", "PairedDigitalOnsets", [50, 51, 52, 53, 54, 55, 56, 57, 58, 59], LatencyMeasurementMethod.OsProxy,
+                droppedSamples: 2, timeoutCensoredCount: 2, observationWindowMs: 500, adjacentDeltasMs: [1, 1, 1, 1, 1, 1, 1, 1, 1]);
+            Check(censoredSer.CensoredP95Exceeded && censoredSer.CensoredP99Exceeded && censoredSer.JitterAvailable && censoredSer.AdjacentPairCount == 9,
+                "right-censored timeout flags CensoredP95/P99Exceeded and adjacent-pair jitter stays available");
             foreach (int rate in new[] { 44100, 48000, 96000 })
             {
                 long? Detect(int hz)
@@ -893,7 +938,7 @@ public static class SelfVerification
         if (mode.Equals("audio-source", StringComparison.OrdinalIgnoreCase))
             return WasapiAudioHarness.RunAudioSourceWorker(args.Skip(1).ToArray());
 
-        int duration = int.TryParse(args.ElementAtOrDefault(1), out int parsed) ? Math.Clamp(parsed, 1, 60000) : 2000;
+        int duration = int.TryParse(args.ElementAtOrDefault(1), out int parsed) ? Math.Clamp(parsed, 1, 600_000) : 2000;
         if (mode == "threads")
         {
             await Task.Delay(350).ConfigureAwait(false);

@@ -4,7 +4,7 @@ namespace SonicRoute.BenchmarkLab.Core;
 
 public sealed class MeasurementProtocol
 {
-    public const string CurrentRevision = "benchmarklab-2.1-calibrated-v3";
+    public const string CurrentRevision = "benchmarklab-2.2-calibrated-v4";
 
     public string Revision { get; set; } = "";
     public string Profile { get; set; } = "";
@@ -120,7 +120,7 @@ public sealed class MeasurementProtocol
         "cold_warm_startup" => "fresh-profile-rule-reply-post-ready-v3",
         "idle_empty" or "target_absent" or "endurance_leak_trend" => "pre-diagnostic-process-window-v2",
         _ when id.StartsWith("rules_scaling_", StringComparison.Ordinal) => "pre-diagnostic-process-window-v2",
-        "audio_forwarding_latency" => "paired-source-sink-loopback-qpc-v5",
+        "audio_forwarding_latency" => "calibrated-chirp-qpc-staged-v6",
         "android_transport_latency" or "network_transport_latency" => "bounded-transport-evidence-v2",
         "startup_ui_latency" => "owner-ipc-and-wm-null-v3",
         _ => "calibrated-window-v3"

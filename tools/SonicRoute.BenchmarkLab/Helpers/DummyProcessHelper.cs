@@ -118,19 +118,23 @@ public sealed class IsolatedAudioSourceHandle : IDisposable
     private int _seqCounter;
     private int _disposed;
 
+    public sealed record PulseEmission(long PredictedPlayoutQpc, long SubmitQpc, int Direction);
+
     public int ProcessId => _process.Id;
     public bool HasExited => _process.HasExited;
+    public string ReadyDiagnostics { get; }
 
-    private IsolatedAudioSourceHandle(Process process, Core.ProcessJobObject job)
+    private IsolatedAudioSourceHandle(Process process, Core.ProcessJobObject job, string readyDiagnostics)
     {
         _process = process;
         _job = job;
+        ReadyDiagnostics = readyDiagnostics;
     }
 
     public static async Task<IsolatedAudioSourceHandle> StartAsync(
         string workerExecutable,
-        int durationMs = 60000,
-        float amplitude = 0.0008f,
+        long durationMs = 60000,
+        float amplitude = 0.0004f,
         string? endpointId = null,
         CancellationToken token = default)
     {
@@ -160,9 +164,10 @@ public sealed class IsolatedAudioSourceHandle : IDisposable
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
             cts.CancelAfter(6000);
             string? line = await process.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
-            if (!string.Equals(line?.Trim(), "READY", StringComparison.Ordinal))
+            string trimmed = line?.Trim() ?? "";
+            if (!trimmed.Equals("READY", StringComparison.Ordinal) && !trimmed.StartsWith("READY ", StringComparison.Ordinal))
                 throw new InvalidOperationException($"Audio source worker failed to initialize: {line ?? "<eof>"}");
-            return new IsolatedAudioSourceHandle(process, job);
+            return new IsolatedAudioSourceHandle(process, job, trimmed);
         }
         catch
         {
@@ -175,13 +180,20 @@ public sealed class IsolatedAudioSourceHandle : IDisposable
 
     public async Task<long?> EmitPulseAsync(CancellationToken token)
     {
+        var emitted = await EmitPulseDetailedAsync(0, token).ConfigureAwait(false);
+        return emitted?.PredictedPlayoutQpc;
+    }
+
+    public async Task<PulseEmission?> EmitPulseDetailedAsync(int direction, CancellationToken token)
+    {
         if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return null;
         await _ioGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
             if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return null;
             int seq = Interlocked.Increment(ref _seqCounter);
-            await _process.StandardInput.WriteLineAsync($"PULSE {seq}").ConfigureAwait(false);
+            int actualDir = direction != 0 ? (direction > 0 ? 1 : -1) : (seq % 2 == 0 ? -1 : 1);
+            await _process.StandardInput.WriteLineAsync($"PULSE {seq} {actualDir}").ConfigureAwait(false);
             await _process.StandardInput.FlushAsync().ConfigureAwait(false);
             using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
             cts.CancelAfter(2000);
@@ -190,24 +202,68 @@ public sealed class IsolatedAudioSourceHandle : IDisposable
             {
                 string? line = await _process.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
                 if (line == null) return null;
-                if (line.StartsWith(expectedPrefix, StringComparison.Ordinal)
-                    && long.TryParse(line.AsSpan(expectedPrefix.Length), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long qpc))
-                    return qpc;
-                // Discard stale/unmatched lines left over from any previous timed-out request.
+                if (line.StartsWith(expectedPrefix, StringComparison.Ordinal))
+                {
+                    var parts = line.Substring(expectedPrefix.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                    if (parts.Length >= 1 && long.TryParse(parts[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long playoutQpc))
+                    {
+                        long submitQpc = parts.Length >= 2 && long.TryParse(parts[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long sq) ? sq : playoutQpc;
+                        int dirOut = parts.Length >= 3 && int.TryParse(parts[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int dv) ? dv : actualDir;
+                        return new PulseEmission(playoutQpc, submitQpc, dirOut);
+                    }
+                }
             }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
+        catch (ObjectDisposedException) { return null; }
+        finally { try { _ioGate.Release(); } catch (ObjectDisposedException) { } }
+    }
+
+    public async Task<(long ReopenedQpc, string EndpointId)?> ReopenStreamAsync(CancellationToken token)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return null;
+        await _ioGate.WaitAsync(token).ConfigureAwait(false);
+        try
         {
-            return null;
+            if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return null;
+            int seq = Interlocked.Increment(ref _seqCounter);
+            await _process.StandardInput.WriteLineAsync($"REOPEN {seq}").ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync().ConfigureAwait(false);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cts.CancelAfter(4000);
+            string okPrefix = $"REOPENED {seq} ";
+            string errReply = $"REOPEN_ERR {seq}";
+            while (true)
+            {
+                string? line = await _process.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
+                if (line == null || line.Equals(errReply, StringComparison.Ordinal)) return null;
+                if (line.StartsWith(okPrefix, StringComparison.Ordinal))
+                {
+                    var rest = line.Substring(okPrefix.Length);
+                    int sp = rest.IndexOf(' ');
+                    if (sp > 0 && long.TryParse(rest.AsSpan(0, sp), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long qpc))
+                        return (qpc, rest.Substring(sp + 1).Trim());
+                    return null;
+                }
+            }
         }
-        catch (ObjectDisposedException)
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
+        catch (ObjectDisposedException) { return null; }
+        finally { try { _ioGate.Release(); } catch (ObjectDisposedException) { } }
+    }
+
+    public async Task SetBaseAmplitudeAsync(float amplitude, CancellationToken token)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return;
+        await _ioGate.WaitAsync(token).ConfigureAwait(false);
+        try
         {
-            return null;
+            if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return;
+            await _process.StandardInput.WriteLineAsync($"GAIN {amplitude.ToString(System.Globalization.CultureInfo.InvariantCulture)}").ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync().ConfigureAwait(false);
         }
-        finally
-        {
-            try { _ioGate.Release(); } catch (ObjectDisposedException) { }
-        }
+        catch { }
+        finally { try { _ioGate.Release(); } catch (ObjectDisposedException) { } }
     }
 
     public async Task<(int Percent, bool Muted)?> ReadVolumeAsync(CancellationToken token)

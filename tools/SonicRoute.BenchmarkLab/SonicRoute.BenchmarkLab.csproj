@@ -8,11 +8,11 @@
     <LangVersion>latest</LangVersion>
     <AssemblyName>SonicRoute.BenchmarkLab</AssemblyName>
     <RootNamespace>SonicRoute.BenchmarkLab</RootNamespace>
-    <Description>SonicRoute BenchmarkLab 2.1 - AI-First &amp; Visual Comprehensive Performance, Stability, Latency &amp; Regression Platform</Description>
-    <Version>2.1.0</Version>
-    <AssemblyVersion>2.1.0.0</AssemblyVersion>
-    <FileVersion>2.1.0.0</FileVersion>
-    <InformationalVersion>2.1.0</InformationalVersion>
+    <Description>SonicRoute BenchmarkLab 2.2 - Calibrated Audio Latency, Performance, Stability &amp; Regression Platform</Description>
+    <Version>2.2.0</Version>
+    <AssemblyVersion>2.2.0.0</AssemblyVersion>
+    <FileVersion>2.2.0.0</FileVersion>
+    <InformationalVersion>2.2.0</InformationalVersion>
     <PlatformTarget>x64</PlatformTarget>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>

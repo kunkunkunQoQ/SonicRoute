@@ -121,7 +121,7 @@ public static class CsvExporter
         AppendRow(sb,
             "Order", "Round", "Side", "ScenarioId", "Category", "ExecutionState", "Success",
             "DurationSeconds", "TotalCpuTimeMs", "CpuMsPerSec", "TotalCpuCycles",
-            "PrivateMemMeanMB", "WorkingSetMeanMB", "PeakWorkingSetMB", "WindowMaxWorkingSetMB",
+            "PrivateMemMeanMB", "PrivateWorkingSetMeanMB", "WorkingSetMeanMB", "PeakWorkingSetMB", "WindowMaxWorkingSetMB",
             "HandlesMean", "ThreadsMean", "GdiMean", "UserObjMean", "MonitorSelfCpuMs",
             "PrimaryLatencyP50Ms", "PrimaryLatencyP95Ms", "StabilitySuccessRatePct", "ErrorMessage");
 
@@ -136,7 +136,9 @@ public static class CsvExporter
                 EscText(r.Category.ToString()), EscText(r.ExecutionState.ToString()), r.Success ? "true" : "false",
                 Fmt(m.DurationSeconds), Counter(m.TotalCpuTimeMs), Counter(m.CpuTimePerSecondMs),
                 m.TotalCpuCycles.HasValue ? m.TotalCpuCycles.Value.ToString(CultureInfo.InvariantCulture) : "",
-                Counter(m.PrivateBytes.Mean / 1048576.0), Counter(m.WorkingSetBytes.Mean / 1048576.0),
+                Counter(m.PrivateBytes.Mean / 1048576.0),
+                m.PrivateWorkingSetBytes is { Count: > 0 } pws ? Fmt(pws.Mean / 1048576.0) : "",
+                Counter(m.WorkingSetBytes.Mean / 1048576.0),
                 Counter(m.PeakWorkingSetBytes / 1048576.0), Counter(windowMaxWs / 1048576.0),
                 Counter(m.HandleCount.Mean), Counter(m.ThreadCount.Mean), m.GdiObjectCount.Count > 0 ? Fmt(m.GdiObjectCount.Mean) : "", m.UserObjectCount.Count > 0 ? Fmt(m.UserObjectCount.Mean) : "",
                 FmtNullable(m.MonitorSelfCpuTimeMs),
@@ -155,7 +157,7 @@ public static class CsvExporter
         var sb = new StringBuilder();
         AppendRow(sb,
             "Order", "Round", "Side", "ScenarioId", "ElapsedMs", "TotalCpuTimeMs", "InstantCpuPerCorePct",
-            "PrivateBytes", "WorkingSetBytes", "Handles", "Threads", "GdiObjects", "UserObjects",
+            "InstantCpuMachinePct", "PrivateBytes", "PrivateWorkingSetBytes", "WorkingSetBytes", "Handles", "Threads", "GdiObjects", "UserObjects",
             "IoReadBytes", "IoWriteBytes", "CollectionDurationMs");
 
         foreach (var (order, round, side, r) in runs)
@@ -165,7 +167,9 @@ public static class CsvExporter
                 AppendRow(sb,
                     FmtInt(order), FmtInt(round), EscText(side), EscText(r.ScenarioId),
                     Fmt(s.ElapsedMs), Fmt(s.TotalCpuTimeMs), FmtNullable(s.InstantCpuPercentPerCore),
+                    FmtNullable(s.InstantCpuPercentMachine),
                     s.PrivateBytes.ToString(CultureInfo.InvariantCulture),
+                    s.PrivateWorkingSetBytes.HasValue ? s.PrivateWorkingSetBytes.Value.ToString(CultureInfo.InvariantCulture) : "",
                     s.WorkingSetBytes.ToString(CultureInfo.InvariantCulture),
                     FmtInt(s.HandleCount), FmtInt(s.ThreadCount), FmtNullable(s.GdiObjectCount), FmtNullable(s.UserObjectCount),
                     s.IoReadBytes.ToString(CultureInfo.InvariantCulture),

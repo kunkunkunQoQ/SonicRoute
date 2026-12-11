@@ -20,24 +20,40 @@ internal static class ShareReportWriter
 
     private static readonly string[] SafeLatencyLabels =
     [
-        "Launch to RulePipe Ready", "Launch to WaitForInputIdle", "Launch to NativeControl Ready",
-        "NativeControl Status IPC RTT", "MainWindow Activate to Visible HWND",
-        "QuickPanel Control IPC Dispatch RTT", "OSD Control IPC Dispatch RTT",
-        "Volume Control End-to-End Effective", "Coalesced Volume Queue + Flush", "Per-App Audio Route Switch + Verify",
-        "Automation Rule Command Execution", "Audio Device Enumeration (render)", "Audio Session Enumeration (apps)",
+        "Launch to RulePipe Ready", "Launch to WaitForInputIdle", "Launch to NativeControl Ready", "Launch to Tray Registered",
+        "NativeControl Status IPC RTT", "Host window WM_NULL RTT",
+        "MainWindow Activate to Visible HWND", "MainWindow First Open to Visible HWND", "MainWindow Warm Reopen to Visible HWND",
+        "QuickPanel Control IPC Dispatch RTT", "QuickPanel First Open to Visible HWND", "QuickPanel Warm Reopen to Visible HWND",
+        "OSD Control IPC Dispatch RTT",
+        "Volume Control End-to-End Effective", "Volume request to first confirmed session readback",
+        "Volume Audio-Plane Effective Latency", "Mute/Unmute Session Effective Latency", "Mute/Unmute Audio-Plane Effective Latency",
+        "Coalesced Volume Queue + Flush", "Coalesced Volume Burst (15x Queue + Flush)",
+        "Per-App Audio Route Switch + Verify", "Native Route Switch Audio-Plane Arrival",
+        "Worker volume readback RTT", "Automation Rule Command Execution",
+        "Audio Device Enumeration (render)", "Audio Session Enumeration (apps)",
+        "Source to forwarded sink WASAPI onset", "Source Submit to Source Mix Loopback",
+        "Source Submit to Forwarded Sink Loopback (Single)", "Forwarding Startup to First Audio",
         "Single-Output Loopback Latency Estimate", "Digital Loopback Estimate (Single Sink)",
-        "Capture Activation -> First PCM Packet", "PCM Capture -> Sink Queue Dispatch (P99)", "Multi-Output Loopback Onset Skew",
-        "Forwarding Setup Control RTT", "Wi-Fi ICMP Network RTT", "TCP Reconnect Handshake (Loopback)",
+        "Paired Digital Onsets (Single Sink)", "Stage1To2", "Stage1To8", "PairedDigitalOnsets", "StartupToFirstAudio",
+        "Reference Direct Render->Loopback (Origin)", "Reference Direct Render->Loopback (Sink 1)", "Reference Direct Render->Loopback (Sink 2)", "ReferenceChain",
+        "Route start to first capture callback", "Route creation to first capture callback",
+        "Dispatch callback P99 (rolling product window)",
+        "Capture Activation -> First PCM Packet", "PCM Capture -> Sink Queue Dispatch (P99)",
+        "Multi-Output Loopback Onset Skew", "Multi-Output Signed Sync Skew (Sink 2 - Sink 1)", "Multi-Output Absolute Sync Skew (|Sink 2 - Sink 1|)",
+        "SyncSkew", "SyncSkewSigned", "MultiSink1", "MultiSink2", "MultiSink3",
+        "Forwarding Setup Control RTT", "ADB Shell RTT (USB)", "ADB Shell RTT (WiFi)", "AdbTransport",
+        "Wi-Fi ICMP Network RTT", "TCP Reconnect Handshake (Loopback)",
         "960B Audio-Packet Stream RTT (Loopback)", "Warm Startup to IPC Ready", "Per-Sample Win32 Read Duration",
-        "Startup", "StartupProxy", "ControlIPC", "UIWindow", "UIControl", "VolumeE2E", "VolumeCoalesced",
-        "Routing", "Automation", "Enumeration", "ControlSetup", "NetworkRTT", "TcpReconnect", "StreamPayloadRTT",
-        "Sampler", "SyncSkew", "First Launch to RulePipe Ready", "Repeated Launch to RulePipe Ready", "Repeated Startup to Input Idle (OS proxy)",
+        "Startup", "StartupProxy", "ControlIPC", "UIThread", "UIWindow", "UIControl", "VolumeE2E", "VolumeAudio", "MuteAudio",
+        "VolumeCoalesced", "Routing", "RoutingAudio", "Probe", "Automation", "Enumeration", "ControlSetup", "NetworkRTT",
+        "TcpReconnect", "StreamPayloadRTT", "Sampler", "First Launch to RulePipe Ready", "Repeated Launch to RulePipe Ready",
+        "Repeated Startup to Input Idle (OS proxy)",
         "960B Byte-Verified Payload RTT (Loopback)", "RuleCommand to Flushed History (Absent Application)"
     ];
     private static readonly string[] SafeMetricLabels =
     [
-        "Total CPU Time", "CPU Cycles", "Private Memory", "Peak Working Set", "Window Max Working Set", "Handle Count", "Thread Count",
-        "Input-idle Proxy Latency", "Operation Success Rate", "Private Memory Slope"
+        "Total CPU Time", "CPU Cycles", "Private Memory", "Private Working Set", "Peak Working Set", "Window Max Working Set",
+        "Handle Count", "Thread Count", "Input-idle Proxy Latency", "Operation Success Rate", "Private Memory Slope"
     ];
 
     private sealed record SharedReport(
@@ -195,8 +211,8 @@ internal static class ShareReportWriter
     {
         m.DurationSeconds, m.SampleCount, m.MeasurementValid, m.ProcessExitedDuringMeasurement,
         m.TotalCpuTimeMs, m.UserCpuTimeMs, m.KernelCpuTimeMs, m.CpuTimePerSecondMs, m.TotalCpuCycles,
-        m.CpuPercentPerCoreMean, m.CpuPercentPerCoreP95, m.PrivateMemoryMeanMb, m.PrivateMemoryMaxMb,
-        m.WorkingSetMeanMb, m.PeakWorkingSetMb, m.WindowMaxWorkingSetMb, m.HandlesMean, m.ThreadsMean,
+        m.CpuPercentPerCoreMean, m.CpuPercentPerCoreP95, m.CpuPercentMachineMean, m.PrivateMemoryMeanMb, m.PrivateMemoryMaxMb,
+        m.PrivateWorkingSetMeanMb, m.PrivateWorkingSetMaxMb, m.WorkingSetMeanMb, m.PeakWorkingSetMb, m.WindowMaxWorkingSetMb, m.HandlesMean, m.ThreadsMean,
         m.GdiMean, m.UserObjMean, m.IoReadBytesTotal, m.IoWriteBytesTotal,
         m.MonitorSelfCpuTimeMs, m.SamplerReadOverheadMeanMs, m.StartupLatencyMs,
         GcTelemetry = m.GcTelemetry is { } gc ? new
@@ -249,9 +265,9 @@ internal static class ShareReportWriter
 
     private static object Comparison(CompactMetricComparisonDigest m, Aliases labels) => new
     {
-        MetricName = labels.Label(m.MetricName),
+        MetricName = SafeComparisonMetricName(m.MetricName, labels),
         MetricGroup = EnumLabel<TestCategory>(m.MetricGroup),
-        Unit = Known(m.Unit, "ms", "MB", "MB/min", "%", "handles", "threads", "cycles", "count"),
+        Unit = Known(m.Unit, "ms", "MB", "MiB", "MB/min", "%", "handles", "threads", "cycles", "count"),
         m.BaselineValue, m.CandidateValue, m.DeltaAbsolute, m.DeltaPercent, m.DeltaPercentDefined, m.ThresholdPercent,
         Verdict = EnumLabel(m.Verdict),
         RoundEvidence = m.RoundEvidence is { } e ? new
@@ -261,6 +277,21 @@ internal static class ShareReportWriter
             e.CriticalT, e.Lower95, e.Upper95, e.DecisionLimit
         } : null
     };
+
+    private static string SafeComparisonMetricName(string? name, Aliases labels)
+    {
+        if (string.IsNullOrWhiteSpace(name)) return "Unspecified";
+        foreach (string prefix in new[] { "Latency P50 (", "Latency P95 (", "Latency Jitter (" })
+        {
+            if (name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && name.EndsWith(')'))
+            {
+                string inner = name.Substring(prefix.Length, name.Length - prefix.Length - 1);
+                string? safeInner = SafeLatencyLabels.FirstOrDefault(x => string.Equals(x, inner, StringComparison.OrdinalIgnoreCase));
+                if (safeInner != null) return prefix + safeInner + ")";
+            }
+        }
+        return labels.Label(name);
+    }
 
     private static string Known(string? value, params string[] choices) =>
         choices.FirstOrDefault(v => string.Equals(v, value, StringComparison.OrdinalIgnoreCase)) ?? "Unknown";

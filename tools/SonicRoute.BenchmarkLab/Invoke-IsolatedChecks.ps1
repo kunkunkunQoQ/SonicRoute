@@ -197,6 +197,8 @@ try {
         if ($Browser) {
             $html = if ($Target -and (Test-Path -LiteralPath (Join-Path $evidence 'target-smoke\report.html'))) {
                 Join-Path $evidence 'target-smoke\report.html'
+            } elseif ($verification -and (Test-Path -LiteralPath (Join-Path $verification 'review-workflow\report.html'))) {
+                Join-Path $verification 'review-workflow\report.html'
             } elseif ($verification -and (Test-Path -LiteralPath (Join-Path $verification 'report.html'))) {
                 Join-Path $verification 'report.html'
             } else {

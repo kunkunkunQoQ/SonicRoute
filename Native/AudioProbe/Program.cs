@@ -26,7 +26,7 @@ internal static class Program
             using var mta = new MtaScope();
             if (args.FirstOrDefault() == "--source")
                 return RunSource(args.Length >= 2 ? Math.Clamp(int.Parse(args[1]), 1, 512) : 16,
-                    args.ElementAtOrDefault(2), args.Length >= 4 ? Math.Clamp(int.Parse(args[3]), 1, 360) : 12);
+                    args.ElementAtOrDefault(2), args.Length >= 4 ? Math.Clamp(int.Parse(args[3]), 1, 86400) : 12);
             using (var devices = new Endpoints())
             {
                 if (args.FirstOrDefault() == "--watch")
@@ -238,8 +238,15 @@ internal static class Program
 
     private static int RunSource(int level, string? endpointId, int durationSeconds)
     {
+        try
+        {
+            Console.InputEncoding = new System.Text.UTF8Encoding(false);
+            Console.OutputEncoding = new System.Text.UTF8Encoding(false);
+        }
+        catch { }
         using var endpoints = new Endpoints();
-        short[] tone = new short[9600];
+        const int framesPerChunk = 4800; // 100 ms at 48 kHz; exact integer cycles (40) of 400 Hz
+        short[] tone = new short[framesPerChunk * 2];
         for (int i = 0; i < tone.Length; i += 2)
         {
             // Identifiable low-level 400 Hz signal, emitted by this disposable test session.
@@ -253,7 +260,18 @@ internal static class Program
             using var endpoint = string.IsNullOrEmpty(selected)
                 ? endpoints.Default(Flow.Render, Role.Multimedia) : endpoints.Open(selected);
             using var render = new PcmRender(endpoint, Guid.NewGuid());
-            render.Write(tone);
+            int phaseFrame = 0;
+            void WriteContinuous()
+            {
+                ReadOnlySpan<short> tail = tone.AsSpan(phaseFrame * 2);
+                int written = render.Write(tail);
+                if (written > 0)
+                {
+                    phaseFrame = (phaseFrame + written) % framesPerChunk;
+                    if (phaseFrame == 0 && written < tail.Length / 2) return;
+                }
+            }
+            WriteContinuous();
             render.Start();
             Console.WriteLine(policyTarget == null ? "READY" : "ACTIVE " + Endpoints.Id(endpoint));
             Console.Out.Flush();
@@ -262,13 +280,22 @@ internal static class Program
             while (!input.IsCompleted && deadline.Elapsed < TimeSpan.FromSeconds(durationSeconds))
             {
                 render.BufferEvent.WaitOne(100);
-                render.Write(tone);
+                WriteContinuous();
             }
-            if (!input.IsCompleted || input.Result != "reopen-policy") break;
+            string? cmd = input.IsCompleted ? input.Result?.Trim().TrimStart('\uFEFF') : null;
+            if (!input.IsCompleted || cmd != "reopen-policy") break;
             using var policy = new Policy();
             string? saved = policy.Read((uint)Environment.ProcessId, Flow.Render, Role.Multimedia);
-            policyTarget = endpoints.Active(Flow.Render)
-                .Single(device => string.Equals(Policy.FullId(device.Id, Flow.Render), saved, StringComparison.OrdinalIgnoreCase)).Id;
+            var matched = string.IsNullOrEmpty(saved)
+                ? null
+                : endpoints.Active(Flow.Render)
+                    .FirstOrDefault(device => string.Equals(Policy.FullId(device.Id, Flow.Render), saved, StringComparison.OrdinalIgnoreCase));
+            if (matched == null)
+            {
+                Console.Error.WriteLine($"AudioProbe reopen-policy could not match saved policy '{saved ?? "<none>"}' to any active render endpoint.");
+                return 2;
+            }
+            policyTarget = matched.Id;
         } while (deadline.Elapsed < TimeSpan.FromSeconds(durationSeconds));
         return 0;
     }
@@ -364,7 +391,7 @@ internal static class Program
             int nonzero = 0, packets = 0, frames = 0, peak = 0;
             using var process = Process.GetCurrentProcess();
             long[] written = new long[outputs.Count], nonSilentPackets = new long[outputs.Count];
-            long[] perPacketTicks = new long[2048];
+            long[] perPacketTicks = new long[16384];
             long firstPacket = 0, firstSignal = 0, firstWrite = 0;
             var duration = new Stopwatch();
             PcmPacket forward = samples =>

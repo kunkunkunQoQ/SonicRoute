@@ -103,11 +103,16 @@ public sealed class SonicRouteControlClient
 
         string? description = null;
         try { description = FileVersionInfo.GetVersionInfo(executablePath).FileDescription; } catch { }
+        string fileName = Path.GetFileName(executablePath);
         _initialCandidates = description?.Contains("Legacy", StringComparison.OrdinalIgnoreCase) == true
+            || fileName.Contains("Legacy", StringComparison.OrdinalIgnoreCase)
             ? ["Legacy"]
             : description?.Contains("Lite", StringComparison.OrdinalIgnoreCase) == true
+                || fileName.Contains("Lite", StringComparison.OrdinalIgnoreCase)
                 ? ["Lite"]
-                : ["Full", "Lite"];
+                : string.Equals(description?.Trim(), "SonicRoute", StringComparison.OrdinalIgnoreCase)
+                    ? ["Full"]
+                    : ["Full", "Lite"];
     }
 
     public string? ResolvedEdition => _resolvedEdition;
@@ -128,8 +133,9 @@ public sealed class SonicRouteControlClient
     internal async Task<double?> MeasureRouteChangeAsync(Process target, string pid, string endpoint, CancellationToken token)
     {
         var (original, _) = await SendControlAsync(target.Id, "route", [pid, "render"], token).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(original) || original.StartsWith("error:", StringComparison.OrdinalIgnoreCase) ||
-            original.Equals(endpoint, StringComparison.OrdinalIgnoreCase)) return null;
+        if (original.StartsWith("error:", StringComparison.OrdinalIgnoreCase)) return null;
+        string restoreTarget = string.IsNullOrWhiteSpace(original) ? "default" : original.Trim();
+        if (restoreTarget.Equals(endpoint, StringComparison.OrdinalIgnoreCase)) return null;
         long start = Stopwatch.GetTimestamp();
         try
         {
@@ -143,9 +149,11 @@ public sealed class SonicRouteControlClient
             // A canceled write may have reached the server even without an acknowledgement.
             if (target.HasExited)
                 throw new InvalidOperationException("Host exited before the isolated worker route could be verified.");
-            var (reset, _) = await SendControlAsync(target.Id, "route", [pid, "render", original], CancellationToken.None, 3000).ConfigureAwait(false);
+            var (reset, _) = await SendControlAsync(target.Id, "route", [pid, "render", restoreTarget], CancellationToken.None, 3000).ConfigureAwait(false);
             var (read, _) = await SendControlAsync(target.Id, "route", [pid, "render"], CancellationToken.None, 3000).ConfigureAwait(false);
-            if (reset != "ok" || !read.Equals(original, StringComparison.OrdinalIgnoreCase))
+            bool restored = reset == "ok" && (read.Equals(restoreTarget, StringComparison.OrdinalIgnoreCase)
+                || (restoreTarget == "default" && string.IsNullOrWhiteSpace(read)));
+            if (!restored)
                 throw new InvalidOperationException("Isolated worker route restoration was not confirmed.");
         }
     }
@@ -312,7 +320,7 @@ public sealed class SonicRouteControlClient
     private async Task<NamedPipeClientStream> ConnectPipeAsync(string pipePrefix, int expectedPid, CancellationToken timeoutToken)
     {
         string[] candidates = _resolvedEdition is string known ? [known] : _initialCandidates;
-        int sliceMs = candidates.Length == 1 ? 100 : 80;
+        int sliceMs = candidates.Length == 1 ? 20 : 15;
 
         bool retry = false;
         while (true)

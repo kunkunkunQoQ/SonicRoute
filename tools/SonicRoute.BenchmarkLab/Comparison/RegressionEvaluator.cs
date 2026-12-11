@@ -200,6 +200,15 @@ public static class RegressionEvaluator
             result.MetricComparisons.Add(privMemComp);
             if (privMemComp.Verdict == MetricVerdict.Regressed) hasRegression = true;
 
+            if (baseline.PrivateWorkingSetBytes is { Count: > 0 } bPws && candidate.PrivateWorkingSetBytes is { Count: > 0 } cPws)
+            {
+                var pwsComp = CompareMetric("Private Working Set", "Performance", "MiB",
+                    bPws.Mean / 1048576d, cPws.Mean / 1048576d,
+                    memoryThresholdPercent, MemoryNoiseFloorBytes / 1048576d, lowerIsBetter: true);
+                result.MetricComparisons.Add(pwsComp);
+                if (pwsComp.Verdict == MetricVerdict.Regressed) hasRegression = true;
+            }
+
             var peakWsComp = CompareMetric("Peak Working Set", "Performance", "MB",
                 baseline.PeakWorkingSetBytes / (1024.0 * 1024.0), candidate.PeakWorkingSetBytes / (1024.0 * 1024.0),
                 memoryThresholdPercent, MemoryNoiseFloorBytes / (1024.0 * 1024.0), lowerIsBetter: true);
@@ -257,6 +266,13 @@ public static class RegressionEvaluator
                 {
                     metric.Verdict = MetricVerdict.Inconclusive;
                     metric.Details += $"; descriptive only; minimum {minimum} valid samples per round for this metric";
+                }
+                else if ((cLat.CensoredP95Exceeded && metric.MetricName.StartsWith("Latency P95", StringComparison.Ordinal))
+                    || (cLat.PacketLossPercent - bLat.PacketLossPercent > 5.0 && metric.Verdict == MetricVerdict.Improved))
+                {
+                    // Prevent survivorship bias where higher timeout/drop rate hides slow tail samples.
+                    metric.Verdict = MetricVerdict.Inconclusive;
+                    metric.Details += $"; survivorship guard triggered (baseline loss {bLat.PacketLossPercent:F1}%, candidate loss {cLat.PacketLossPercent:F1}%, censored={cLat.TimeoutCensoredCount})";
                 }
                 if (metric.Verdict == MetricVerdict.Regressed) hasRegression = true;
             }
@@ -331,6 +347,7 @@ public static class RegressionEvaluator
             {
                 "Total CPU Time" => s => s.CpuTimePerSecondMs * result.BaselineSummary.DurationSeconds,
                 "Private Memory" => s => s.PrivateBytes.Mean / (1024 * 1024),
+                "Private Working Set" => s => s.PrivateWorkingSetBytes is { Count: > 0 } p ? p.Mean / 1048576d : double.NaN,
                 "Window Max Working Set" => s => s.WindowMaxWorkingSetBytes > 0 ? s.WindowMaxWorkingSetBytes / 1048576d : double.NaN,
                 "Peak Working Set" => s => s.PeakWorkingSetBytes / (1024.0 * 1024.0),
                 "Handle Count" => s => s.HandleCount.Mean,

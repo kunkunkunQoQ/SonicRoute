@@ -531,8 +531,46 @@ internal static class NativeMethods
     }
 
     // Job Object Limits (x64 layout verified: BasicLimitInformation = 64B, IO_COUNTERS = 48B, 4x UIntPtr = 32B => 144B total)
+    internal const int JobObjectBasicAccountingInformation = 1;
     internal const int JobObjectExtendedLimitInformation = 9;
     internal const uint JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE = 0x00002000;
+    internal const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct JOBOBJECT_BASIC_ACCOUNTING_INFORMATION
+    {
+        public long TotalUserTime;
+        public long TotalKernelTime;
+        public long ThisPeriodTotalUserTime;
+        public long ThisPeriodTotalKernelTime;
+        public uint TotalPageFaultCount;
+        public uint TotalProcesses;
+        public uint ActiveProcesses;
+        public uint TotalTerminatedProcesses;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern bool QueryInformationJobObject(
+        SafeHandle hJob,
+        int JobObjectInfoClass,
+        out JOBOBJECT_BASIC_ACCOUNTING_INFORMATION lpJobObjectInfo,
+        uint cbJobObjectInfoLength,
+        out uint lpReturnLength);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    internal static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, int dwProcessId);
+
+    [DllImport("avrt.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    internal static extern IntPtr AvSetMmThreadCharacteristicsW(string taskName, ref uint taskIndex);
+
+    [DllImport("avrt.dll", SetLastError = true)]
+    internal static extern bool AvRevertMmThreadCharacteristics(IntPtr avrtHandle);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint timeBeginPeriod(uint uPeriod);
+
+    [DllImport("winmm.dll")]
+    internal static extern uint timeEndPeriod(uint uPeriod);
 
     [StructLayout(LayoutKind.Sequential)]
     internal struct JOBOBJECT_BASIC_LIMIT_INFORMATION

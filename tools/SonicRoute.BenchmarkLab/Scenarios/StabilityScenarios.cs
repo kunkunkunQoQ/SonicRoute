@@ -429,7 +429,7 @@ public sealed class AudioForwardingStabilityScenario : BaseStabilityScenario
             stability.RecoveryAttempts++;
             int firstPid = source.ProcessId;
             source.Dispose();
-            int secondWorkerLifetimeMs = Math.Clamp((int)((duration * 0.5 + 30.0) * 1000.0), 15000, 600000);
+            long secondWorkerLifetimeMs = Math.Clamp((long)((duration * 0.5 + 30.0) * 1000.0), 15_000L, 86_400_000L);
             source = await IsolatedAudioSourceHandle.StartAsync(stableEmitter, secondWorkerLifetimeMs, 0.001f, token: context.CancellationToken).ConfigureAwait(false);
             int secondPid = source.ProcessId;
 

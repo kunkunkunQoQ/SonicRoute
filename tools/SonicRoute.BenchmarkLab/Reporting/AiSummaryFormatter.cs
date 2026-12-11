@@ -192,8 +192,11 @@ public sealed class CompactMetricsDigest
 
     public double? CpuPercentPerCoreMean { get; set; }
     public double? CpuPercentPerCoreP95 { get; set; }
+    public double? CpuPercentMachineMean { get; set; }
     public double? PrivateMemoryMeanMb { get; set; }
     public double? PrivateMemoryMaxMb { get; set; }
+    public double? PrivateWorkingSetMeanMb { get; set; }
+    public double? PrivateWorkingSetMaxMb { get; set; }
     public double? WorkingSetMeanMb { get; set; }
     public double? PeakWorkingSetMb { get; set; }
     public double? WindowMaxWorkingSetMb { get; set; }
@@ -987,8 +990,11 @@ public static class AiSummaryFormatter
         TotalCpuCycles = m.TotalCpuCycles,
         CpuPercentPerCoreMean = Round2(m.CpuPercentPerCore.Mean),
         CpuPercentPerCoreP95 = Round2(m.CpuPercentPerCore.P95),
+        CpuPercentMachineMean = Round3(m.CpuPercentMachine.Mean),
         PrivateMemoryMeanMb = Round2(m.PrivateBytes.Mean / 1048576.0),
         PrivateMemoryMaxMb = Round2(m.PrivateBytes.Max / 1048576.0),
+        PrivateWorkingSetMeanMb = m.PrivateWorkingSetBytes is { Count: > 0 } pws ? Round2(pws.Mean / 1048576.0) : null,
+        PrivateWorkingSetMaxMb = m.PrivateWorkingSetBytes is { Count: > 0 } pwsMax ? Round2(pwsMax.Max / 1048576.0) : null,
         WorkingSetMeanMb = Round2(m.WorkingSetBytes.Mean / 1048576.0),
         PeakWorkingSetMb = Round2(m.PeakWorkingSetBytes / 1048576.0),
         WindowMaxWorkingSetMb = Round2(m.WindowMaxWorkingSetBytes / 1048576.0),
