@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "Le transfert du son vers une sortie Windows a pris environ {audioDelay} ms.",
+  "performanceLoopback": "En boucle numérique WASAPI, le transfert du son vers une sortie Windows a pris environ {audioDelay} ms (hors latence acoustique haut-parleur/Bluetooth).",
   "performanceRoute": "Windows a confirmé un changement de sortie audio locale en environ {audioDelay} ms.",
   "performanceDetails": "Résultats complets",
     "title": "SonicRoute",

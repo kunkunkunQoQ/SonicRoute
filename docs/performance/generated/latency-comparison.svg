@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="375" viewBox="0 0 760 375" role="img">
+<title>SonicRoute v2.02 digital audio forwarding latency</title>
+<rect width="760" height="375" rx="10" fill="#fff"/>
+<g font-family="system-ui,sans-serif" fill="#172b3f">
+<text x="24" y="32" font-size="18" font-weight="600">SonicRoute v2.02 digital audio latency (ms)</text>
+<text x="24" y="52" font-size="11.5" fill="#4a6078">benchmarklab-2.2-calibrated-v4 · WASAPI digital boundary only (excludes physical playout)</text>
+<text x="570" y="32" font-size="13" fill="#1565ab">● Full</text>
+<text x="640" y="32" font-size="13" fill="#a04017">● Lite</text>
+<text x="238" y="98" font-size="12" text-anchor="end">Single Forwarding P50 (Stage 2→8)</text>
+<rect x="250" y="80" width="266.1" height="14" rx="3" fill="#1565ab"/>
+<text x="522.1" y="91" font-size="11">50.1 ms</text>
+<rect x="250" y="98" width="247.0" height="14" rx="3" fill="#a04017"/>
+<text x="503.0" y="109" font-size="11">46.5 ms</text>
+<text x="238" y="152" font-size="12" text-anchor="end">Single Forwarding P95 (Stage 2→8)</text>
+<rect x="250" y="134" width="296.7" height="14" rx="3" fill="#1565ab"/>
+<text x="552.7" y="145" font-size="11">55.9 ms</text>
+<rect x="250" y="152" width="278.7" height="14" rx="3" fill="#a04017"/>
+<text x="534.7" y="163" font-size="11">52.5 ms</text>
+<text x="238" y="206" font-size="12" text-anchor="end">Submit to Sink P50 (Stage 1→8)</text>
+<rect x="250" y="188" width="381.4" height="14" rx="3" fill="#1565ab"/>
+<text x="637.4" y="199" font-size="11">71.8 ms</text>
+<rect x="250" y="206" width="360.9" height="14" rx="3" fill="#a04017"/>
+<text x="616.9" y="217" font-size="11">68.0 ms</text>
+<text x="238" y="260" font-size="12" text-anchor="end">Source Mix Inherent P50 (Stage 1→2)</text>
+<rect x="250" y="242" width="114.0" height="14" rx="3" fill="#1565ab"/>
+<text x="370.0" y="253" font-size="11">21.5 ms</text>
+<rect x="250" y="260" width="114.6" height="14" rx="3" fill="#a04017"/>
+<text x="370.6" y="271" font-size="11">21.6 ms</text>
+<text x="238" y="314" font-size="12" text-anchor="end">Dual-Sink Abs Skew P50</text>
+<rect x="250" y="296" width="6.1" height="14" rx="3" fill="#1565ab"/>
+<text x="262.1" y="307" font-size="11">1.1 ms</text>
+<rect x="250" y="314" width="13.2" height="14" rx="3" fill="#a04017"/>
+<text x="269.2" y="325" font-size="11">2.5 ms</text>
+</g>
+</svg>

@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "Die Audio-Weiterleitung an einen Windows-Ausgang dauerte etwa {audioDelay} ms.",
+  "performanceLoopback": "Die digitale WASAPI-Loopback-Weiterleitung an einen Windows-Ausgang dauerte etwa {audioDelay} ms (ohne Lautsprecher-/Bluetooth-Akustikverzögerung).",
   "performanceRoute": "Windows bestätigte einen lokalen Audioausgangswechsel nach etwa {audioDelay} ms.",
   "performanceDetails": "Vollständige Messwerte",
     "title": "SonicRoute",

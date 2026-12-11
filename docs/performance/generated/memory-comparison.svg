@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="422" viewBox="0 0 760 422" role="img">
+<title>SonicRoute v2.02 Private Working Set by workload</title>
+<rect width="760" height="422" rx="10" fill="#fff"/>
+<g font-family="system-ui,sans-serif" fill="#172b3f">
+<text x="24" y="32" font-size="18" font-weight="600">SonicRoute v2.02 Private Working Set (MiB)</text>
+<text x="24" y="52" font-size="11.5" fill="#4a6078">Time-weighted mean Private Working Set across workloads (release-resource-v2)</text>
+<text x="570" y="32" font-size="13" fill="#1565ab">● Full</text>
+<text x="640" y="32" font-size="13" fill="#a04017">● Lite</text>
+<text x="123" y="94" font-size="12" text-anchor="end">tray</text>
+<rect x="135" y="77" width="66.0" height="13" rx="3" fill="#1565ab"/>
+<text x="207.0" y="87" font-size="11">4.0 MiB</text>
+<rect x="135" y="93" width="63.7" height="13" rx="3" fill="#a04017"/>
+<text x="204.7" y="103" font-size="11">3.8 MiB</text>
+<text x="123" y="140" font-size="12" text-anchor="end">main</text>
+<rect x="135" y="123" width="474.6" height="13" rx="3" fill="#1565ab"/>
+<text x="615.6" y="133" font-size="11">28.6 MiB</text>
+<rect x="135" y="139" width="460.9" height="13" rx="3" fill="#a04017"/>
+<text x="601.9" y="149" font-size="11">27.8 MiB</text>
+<text x="123" y="186" font-size="12" text-anchor="end">main-close</text>
+<rect x="135" y="169" width="393.1" height="13" rx="3" fill="#1565ab"/>
+<text x="534.1" y="179" font-size="11">23.7 MiB</text>
+<rect x="135" y="185" width="379.8" height="13" rx="3" fill="#a04017"/>
+<text x="520.8" y="195" font-size="11">22.9 MiB</text>
+<text x="123" y="232" font-size="12" text-anchor="end">panel</text>
+<rect x="135" y="215" width="373.2" height="13" rx="3" fill="#1565ab"/>
+<text x="514.2" y="225" font-size="11">22.5 MiB</text>
+<rect x="135" y="231" width="333.0" height="13" rx="3" fill="#a04017"/>
+<text x="474.0" y="241" font-size="11">20.1 MiB</text>
+<text x="123" y="278" font-size="12" text-anchor="end">panel-close</text>
+<rect x="135" y="261" width="332.6" height="13" rx="3" fill="#1565ab"/>
+<text x="473.6" y="271" font-size="11">20.0 MiB</text>
+<rect x="135" y="277" width="310.0" height="13" rx="3" fill="#a04017"/>
+<text x="451.0" y="287" font-size="11">18.7 MiB</text>
+<text x="123" y="324" font-size="12" text-anchor="end">native-route</text>
+<rect x="135" y="307" width="250.7" height="13" rx="3" fill="#1565ab"/>
+<text x="391.7" y="317" font-size="11">15.1 MiB</text>
+<rect x="135" y="323" width="245.1" height="13" rx="3" fill="#a04017"/>
+<text x="386.1" y="333" font-size="11">14.8 MiB</text>
+<text x="123" y="370" font-size="12" text-anchor="end">multi-output</text>
+<rect x="135" y="353" width="271.0" height="13" rx="3" fill="#1565ab"/>
+<text x="412.0" y="363" font-size="11">16.3 MiB</text>
+<rect x="135" y="369" width="269.1" height="13" rx="3" fill="#a04017"/>
+<text x="410.1" y="379" font-size="11">16.2 MiB</text>
+</g>
+</svg>

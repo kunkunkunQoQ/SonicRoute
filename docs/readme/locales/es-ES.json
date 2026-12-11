@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "El sonido tardó unos {audioDelay} ms en llegar a una salida de Windows.",
+  "performanceLoopback": "En bucle digital WASAPI, el reenvío de audio a una salida de Windows tardó unos {audioDelay} ms (sin contar la latencia acústica de altavoces/Bluetooth).",
   "performanceRoute": "Windows confirmó un cambio de salida de audio local en unos {audioDelay} ms.",
   "performanceDetails": "Resultados completos",
     "title": "SonicRoute",

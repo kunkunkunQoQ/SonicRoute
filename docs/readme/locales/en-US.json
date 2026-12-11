@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "Forwarding audio to a Windows output took about {audioDelay} ms.",
+  "performanceLoopback": "Digital WASAPI loopback forwarding to a Windows output took about {audioDelay} ms (excluding speaker/Bluetooth acoustic delay).",
   "performanceRoute": "Windows confirmed a local audio output switch in about {audioDelay} ms.",
   "performanceDetails": "Full test results",
     "title": "SonicRoute",

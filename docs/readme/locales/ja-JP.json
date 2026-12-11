@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "Windows の出力先への音声転送には約 {audioDelay} ミリ秒かかりました。",
+  "performanceLoopback": "デジタルループバック実測では、Windows の出力先への音声転送は約 {audioDelay} ミリ秒でした（スピーカーや Bluetooth の音響遅延は除く）。",
   "performanceRoute": "本機の音声出力を切り替えて Windows が確認するまで約 {audioDelay} ミリ秒 でした。",
   "performanceDetails": "測定結果の詳細",
     "title": "SonicRoute",

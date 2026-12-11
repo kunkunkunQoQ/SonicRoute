@@ -1,16 +1,20 @@
 [
   {
     "release": "v2.02",
-    "utcDay": "2026-12-07",
-    "source": "../results/v2.02/baseline.json",
+    "schema": 2,
+    "protocol": "release-resource-v2",
+    "utcDay": "2026-12-11",
+    "source": "../results/v2.02/baseline-v2.json",
     "editions": {
       "Full": {
-        "pwsMiB": 5.384,
-        "cpuPercent": 0
+        "pwsMiB": 3.977,
+        "cpuPercent": 0,
+        "rounds": 3
       },
       "Lite": {
-        "pwsMiB": 4.993,
-        "cpuPercent": 0
+        "pwsMiB": 3.84,
+        "cpuPercent": 0,
+        "rounds": 3
       }
     }
   }

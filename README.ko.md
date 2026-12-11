@@ -96,7 +96,7 @@ Full과 Lite의 EXE에는 .NET 10 Native AOT 런타임이 포함되어 있습니
 
 **SonicRoute는 백그라운드에서도 CPU를 계속 사용하나요?**
 
-Windows용 v2.02를 측정한 결과, 트레이 대기 중 CPU 사용률은 약 0%였습니다. 빠른 패널을 열었을 때 메모리는 Full이 약 22 MB, Lite가 약 19 MB를 사용했습니다. Windows 오디오 출력으로 소리를 전달하는 데 약 60–66 ms가 걸렸습니다. [전체 측정 결과](docs/performance/README.md)
+Windows용 v2.02를 측정한 결과, 트레이 대기 중 CPU 사용률은 약 0%였습니다. 빠른 패널을 열었을 때 메모리는 Full이 약 24 MB, Lite가 약 21 MB를 사용했습니다. 디지털 WASAPI 루프백 실측 기준, Windows 오디오 출력으로 소리를 전달하는 데 약 47–50 ms가 걸렸습니다(스피커/블루투스 음향 지연 제외). [전체 측정 결과](docs/performance/README.md)
 
 **Android에서 PC로 보내는 소리의 지연 시간은 어떻게 조절하나요?**
 

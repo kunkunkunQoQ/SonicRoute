@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "Windows 오디오 출력으로 소리를 전달하는 데 약 {audioDelay} ms가 걸렸습니다.",
+  "performanceLoopback": "디지털 WASAPI 루프백 실측 기준, Windows 오디오 출력으로 소리를 전달하는 데 약 {audioDelay} ms가 걸렸습니다(스피커/블루투스 음향 지연 제외).",
   "performanceRoute": "로컬 오디오 출력 전환을 Windows가 확인하기까지 약 {audioDelay} ms가 걸렸습니다.",
   "performanceDetails": "전체 측정 결과",
     "title": "SonicRoute",

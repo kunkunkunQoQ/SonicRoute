@@ -96,7 +96,7 @@ Full 和 Lite 可攜版已內含 .NET 10 Native AOT 執行階段，無須另行�
 
 **SonicRoute 在背景執行時會持續使用 CPU 嗎？**
 
-Windows 版 v2.02 實測，在系統匣待命時 CPU 使用率約 0%。開啟快速面板時，Full 和 Lite 分別使用約 22 MB 和 19 MB 記憶體。將聲音轉送至 Windows 輸出裝置約需 60–66 毫秒。 [完整實測](docs/performance/README.md)
+Windows 版 v2.02 實測，在系統匣待命時 CPU 使用率約 0%。開啟快速面板時，Full 和 Lite 分別使用約 24 MB 和 21 MB 記憶體。數位回採實測：將聲音轉送至 Windows 輸出裝置約需 47–50 毫秒（不含喇叭或藍牙聲學延遲）。 [完整實測](docs/performance/README.md)
 
 **使用 ADB 時，如何調整從 Android 手機傳到電腦的音訊延遲？**
 

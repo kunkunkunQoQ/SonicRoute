@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "Передача звука на выход Windows заняла около {audioDelay} мс.",
+  "performanceLoopback": "По замерам цифрового петлевого захвата WASAPI передача звука на выход Windows заняла около {audioDelay} мс (без учёта акустической задержки колонок/Bluetooth).",
   "performanceRoute": "Windows подтвердила переключение локального аудиовыхода примерно за {audioDelay} мс.",
   "performanceDetails": "Полные результаты",
     "title": "SonicRoute",

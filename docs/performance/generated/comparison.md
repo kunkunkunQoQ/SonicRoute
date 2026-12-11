@@ -3,13 +3,135 @@
 
 [Protocol and reproduction](../README.md) · [Machine-readable summary](summary.json) · [Comparable tray history](history.json)
 
-CPU is the mean share of total host CPU capacity. Memory, threads and handles show time-weighted mean / sampled maximum. File and memory units are MiB. Startup is milliseconds from launch to the tray reply and, for UI runs, the visible window. Each run lists every attempted scenario, including partial samples. Readings with gaps have no mean.
+CPU is the mean share of total host CPU capacity (all logical processors = 100%). Memory, threads and handles show time-weighted mean / sampled maximum. File and memory units are MiB. Startup is milliseconds from launch to the tray reply and, for UI runs, the visible window. **Legacy Schema 1 records are preserved for auditability and are NOT directly comparable to Calibrated Schema 2 records** due to measurement boundary, warmup, chirp correlation, and sequential-isolation changes.
 
 ## Digital audio loopback
 
-The table includes each recorded latency series and all missed detections reported by the capture tool. Arrival at a Windows render endpoint is the digital measurement boundary.
+Arrival at a Windows render endpoint (WASAPI loopback) is the digital measurement boundary; physical DAC, speaker, Bluetooth radio, and acoustic delays are excluded. Legacy Schema 1 (`benchmarklab-2.0-unified-v1`) and Calibrated Schema 2 (`benchmarklab-2.2-calibrated-v4`) runs are explicitly separated and must not be merged into a single trend.
 
-### v2.02 · Lite · 2026-12-07
+### v2.02 · Lite · 2026-12-11 · Calibrated Protocol v2 (`benchmarklab-2.2-calibrated-v4`)
+
+[Pulse samples, status and endpoint evidence](../results/v2.02/latency-lite-v2.json) · Rounds: 3 · Pulses/phase: 100
+
+Round 1 (Full → Lite) · Completed
+
+| Measurement | Stage | P50 ms | P90 ms | P95 ms | P99 ms | Mean ms | SD ms | Jitter ms | Valid / Attempted | Censored | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Source to forwarded sink WASAPI onset | PairedDigitalOnsets | 40.83 | 50.61 | 50.81 | 51.00 | 45.14 | 5.08 | 0.45 | 100 / 100 | 0 | 0 |
+| Source Submit to Forwarded Sink Loopback (Single) | Stage1To8 | 62.54 | 72.24 | 72.41 | 72.62 | 66.63 | 5.06 | 0.61 | 100 / 100 | 0 | 0 |
+| Source Submit to Source Mix Loopback | Stage1To2 | 21.53 | 22.04 | 22.17 | 22.40 | 21.49 | 0.47 | 0.53 | 100 / 100 | 0 | 0 |
+| Reference Direct Render->Loopback (Origin) | ReferenceChain | 21.31 | 21.93 | 21.96 | 22.00 | 21.24 | 0.62 | 0.66 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 1) | ReferenceChain | 23.03 | 23.51 | 23.62 | 23.77 | 22.87 | 0.59 | 0.72 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 2) | ReferenceChain | 21.22 | 21.66 | 21.74 | 21.91 | 21.03 | 0.59 | 0.52 | 16 / 16 | 0 | 0 |
+| Multi-Output Sink 1 Observed Offset (Endpoint-01) | MultiSink1 | 46.58 | 47.09 | 47.16 | 47.42 | 46.60 | 0.37 | 0.37 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 1 Submit-to-Loopback (Endpoint-01) | MultiSink1Stage1To8 | 68.25 | 68.77 | 68.89 | 69.06 | 68.20 | 0.47 | 0.47 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Observed Offset (Endpoint-02) | MultiSink2 | 44.45 | 44.97 | 45.15 | 45.25 | 44.45 | 0.40 | 0.41 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Submit-to-Loopback (Endpoint-02) | MultiSink2Stage1To8 | 66.13 | 66.72 | 66.90 | 66.98 | 66.05 | 0.53 | 0.50 | 100 / 100 | 0 | 0 |
+| Multi-Output Signed Sync Skew (Sink 2 - Sink 1) | SyncSkewSigned | -2.15 | -1.63 | -1.48 | -1.19 | -2.15 | 0.42 | 0.44 | 100 / 100 | 0 | 0 |
+| Multi-Output Loopback Onset Skew | SyncSkew | 2.15 | 2.70 | 2.84 | 3.19 | 2.15 | 0.42 | 0.44 | 100 / 100 | 0 | 0 |
+| Forwarding Startup to First Audio | StartupToFirstAudio | 169.48 | 199.17 | 202.88 | 205.85 | 169.48 | 52.48 | 74.21 | 2 / 2 | 0 | 0 |
+| Forwarding Setup Control RTT | ControlSetup | 97.92 | 129.42 | 133.36 | 136.51 | 97.92 | 55.69 | 78.76 | 2 / 2 | 0 | 0 |
+
+Round 2 (Lite → Full) · Completed
+
+| Measurement | Stage | P50 ms | P90 ms | P95 ms | P99 ms | Mean ms | SD ms | Jitter ms | Valid / Attempted | Censored | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Source to forwarded sink WASAPI onset | PairedDigitalOnsets | 45.70 | 46.25 | 46.38 | 46.55 | 45.68 | 0.44 | 0.43 | 100 / 100 | 0 | 0 |
+| Source Submit to Forwarded Sink Loopback (Single) | Stage1To8 | 67.30 | 67.73 | 67.83 | 68.04 | 67.18 | 0.48 | 0.46 | 100 / 100 | 0 | 0 |
+| Source Submit to Source Mix Loopback | Stage1To2 | 21.57 | 21.89 | 22.07 | 22.28 | 21.49 | 0.42 | 0.46 | 100 / 100 | 0 | 0 |
+| Reference Direct Render->Loopback (Origin) | ReferenceChain | 21.60 | 21.91 | 22.06 | 22.28 | 21.42 | 0.53 | 0.59 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 1) | ReferenceChain | 23.23 | 23.72 | 23.77 | 23.87 | 23.03 | 0.63 | 0.72 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 2) | ReferenceChain | 21.38 | 21.79 | 21.96 | 22.25 | 21.28 | 0.58 | 0.46 | 16 / 16 | 0 | 0 |
+| Multi-Output Sink 1 Observed Offset (Endpoint-01) | MultiSink1 | 53.66 | 54.29 | 54.42 | 54.52 | 53.58 | 0.53 | 0.50 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 1 Submit-to-Loopback (Endpoint-01) | MultiSink1Stage1To8 | 75.20 | 75.79 | 76.00 | 76.18 | 75.14 | 0.56 | 0.55 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Observed Offset (Endpoint-02) | MultiSink2 | 54.90 | 55.53 | 55.64 | 55.94 | 52.14 | 4.60 | 0.61 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Submit-to-Loopback (Endpoint-02) | MultiSink2Stage1To8 | 76.40 | 77.19 | 77.29 | 77.39 | 73.70 | 4.63 | 0.68 | 100 / 100 | 0 | 0 |
+| Multi-Output Signed Sync Skew (Sink 2 - Sink 1) | SyncSkewSigned | 1.05 | 1.96 | 2.07 | 2.19 | -1.44 | 4.37 | 0.62 | 100 / 100 | 0 | 0 |
+| Multi-Output Loopback Onset Skew | SyncSkew | 1.63 | 8.45 | 8.55 | 8.82 | 3.32 | 3.17 | 0.60 | 100 / 100 | 0 | 0 |
+| Forwarding Startup to First Audio | StartupToFirstAudio | 170.64 | 215.77 | 221.41 | 225.92 | 170.64 | 79.77 | 112.81 | 2 / 2 | 0 | 0 |
+| Forwarding Setup Control RTT | ControlSetup | 99.31 | 146.09 | 151.94 | 156.61 | 99.31 | 82.69 | 116.94 | 2 / 2 | 0 | 0 |
+
+Round 3 (Full → Lite) · Completed
+
+| Measurement | Stage | P50 ms | P90 ms | P95 ms | P99 ms | Mean ms | SD ms | Jitter ms | Valid / Attempted | Censored | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Source to forwarded sink WASAPI onset | PairedDigitalOnsets | 51.99 | 52.58 | 52.70 | 52.92 | 52.05 | 0.39 | 0.42 | 100 / 100 | 0 | 0 |
+| Source Submit to Forwarded Sink Loopback (Single) | Stage1To8 | 73.61 | 74.16 | 74.34 | 74.67 | 73.57 | 0.49 | 0.59 | 100 / 100 | 0 | 0 |
+| Source Submit to Source Mix Loopback | Stage1To2 | 21.65 | 22.04 | 22.13 | 22.26 | 21.52 | 0.49 | 0.54 | 100 / 100 | 0 | 0 |
+| Reference Direct Render->Loopback (Origin) | ReferenceChain | 21.62 | 21.87 | 21.94 | 22.10 | 21.50 | 0.46 | 0.39 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 1) | ReferenceChain | 22.59 | 23.26 | 23.35 | 23.39 | 22.67 | 0.50 | 0.50 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 2) | ReferenceChain | 21.50 | 22.11 | 22.24 | 22.34 | 21.44 | 0.56 | 0.56 | 16 / 16 | 0 | 0 |
+| Multi-Output Sink 1 Observed Offset (Endpoint-01) | MultiSink1 | 55.26 | 55.76 | 56.06 | 56.08 | 55.28 | 0.38 | 0.44 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 1 Submit-to-Loopback (Endpoint-01) | MultiSink1Stage1To8 | 76.96 | 77.39 | 77.48 | 77.64 | 76.81 | 0.54 | 0.61 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Observed Offset (Endpoint-02) | MultiSink2 | 47.17 | 47.63 | 47.69 | 48.15 | 47.17 | 0.37 | 0.39 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Submit-to-Loopback (Endpoint-02) | MultiSink2Stage1To8 | 68.76 | 69.33 | 69.44 | 69.55 | 68.70 | 0.52 | 0.57 | 100 / 100 | 0 | 0 |
+| Multi-Output Signed Sync Skew (Sink 2 - Sink 1) | SyncSkewSigned | -8.13 | -7.68 | -7.60 | -7.52 | -8.11 | 0.35 | 0.38 | 100 / 100 | 0 | 0 |
+| Multi-Output Loopback Onset Skew | SyncSkew | 8.13 | 8.60 | 8.72 | 8.82 | 8.11 | 0.35 | 0.38 | 100 / 100 | 0 | 0 |
+| Forwarding Startup to First Audio | StartupToFirstAudio | 464.55 | 743.82 | 778.73 | 806.66 | 464.55 | 493.68 | 698.18 | 2 / 2 | 0 | 0 |
+| Forwarding Setup Control RTT | ControlSetup | 386.59 | 661.78 | 696.18 | 723.70 | 386.59 | 486.47 | 687.98 | 2 / 2 | 0 | 0 |
+
+### v2.02 · Full · 2026-12-11 · Calibrated Protocol v2 (`benchmarklab-2.2-calibrated-v4`)
+
+[Pulse samples, status and endpoint evidence](../results/v2.02/latency-full-v2.json) · Rounds: 3 · Pulses/phase: 100
+
+Round 1 (Full → Lite) · Completed
+
+| Measurement | Stage | P50 ms | P90 ms | P95 ms | P99 ms | Mean ms | SD ms | Jitter ms | Valid / Attempted | Censored | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Source to forwarded sink WASAPI onset | PairedDigitalOnsets | 52.52 | 53.02 | 53.15 | 53.45 | 52.55 | 0.37 | 0.34 | 100 / 100 | 0 | 0 |
+| Source Submit to Forwarded Sink Loopback (Single) | Stage1To8 | 73.91 | 74.77 | 74.98 | 75.10 | 73.93 | 0.60 | 0.65 | 100 / 100 | 0 | 0 |
+| Source Submit to Source Mix Loopback | Stage1To2 | 21.37 | 22.13 | 22.17 | 22.52 | 21.37 | 0.55 | 0.63 | 100 / 100 | 0 | 0 |
+| Reference Direct Render->Loopback (Origin) | ReferenceChain | 21.46 | 22.05 | 22.09 | 22.10 | 21.41 | 0.50 | 0.67 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 1) | ReferenceChain | 22.57 | 23.57 | 23.69 | 23.71 | 22.82 | 0.56 | 0.64 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 2) | ReferenceChain | 21.11 | 21.91 | 21.94 | 21.96 | 21.07 | 0.72 | 0.69 | 16 / 16 | 0 | 0 |
+| Multi-Output Sink 1 Observed Offset (Endpoint-01) | MultiSink1 | 55.89 | 56.47 | 56.64 | 56.99 | 55.85 | 0.50 | 0.42 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 1 Submit-to-Loopback (Endpoint-01) | MultiSink1Stage1To8 | 77.39 | 78.23 | 78.39 | 78.63 | 77.41 | 0.62 | 0.59 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Observed Offset (Endpoint-02) | MultiSink2 | 56.20 | 56.69 | 56.86 | 57.02 | 55.52 | 2.54 | 0.54 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Submit-to-Loopback (Endpoint-02) | MultiSink2Stage1To8 | 77.73 | 78.37 | 78.47 | 78.83 | 77.08 | 2.59 | 0.65 | 100 / 100 | 0 | 0 |
+| Multi-Output Signed Sync Skew (Sink 2 - Sink 1) | SyncSkewSigned | 0.23 | 0.91 | 1.20 | 1.36 | -0.33 | 2.43 | 0.58 | 100 / 100 | 0 | 0 |
+| Multi-Output Loopback Onset Skew | SyncSkew | 0.44 | 1.26 | 8.78 | 9.10 | 1.06 | 2.21 | 0.44 | 100 / 100 | 0 | 0 |
+| Forwarding Startup to First Audio | StartupToFirstAudio | 168.76 | 203.54 | 207.89 | 211.37 | 168.76 | 61.49 | 86.96 | 2 / 2 | 0 | 0 |
+| Forwarding Setup Control RTT | ControlSetup | 99.26 | 136.91 | 141.61 | 145.38 | 99.26 | 66.55 | 94.12 | 2 / 2 | 0 | 0 |
+
+Round 2 (Lite → Full) · Completed
+
+| Measurement | Stage | P50 ms | P90 ms | P95 ms | P99 ms | Mean ms | SD ms | Jitter ms | Valid / Attempted | Censored | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Source to forwarded sink WASAPI onset | PairedDigitalOnsets | 49.69 | 50.09 | 50.24 | 50.55 | 49.73 | 0.32 | 0.34 | 100 / 100 | 0 | 0 |
+| Source Submit to Forwarded Sink Loopback (Single) | Stage1To8 | 71.35 | 71.82 | 72.03 | 72.25 | 71.23 | 0.56 | 0.60 | 100 / 100 | 0 | 0 |
+| Source Submit to Source Mix Loopback | Stage1To2 | 21.71 | 22.02 | 22.14 | 22.33 | 21.50 | 0.54 | 0.54 | 100 / 100 | 0 | 0 |
+| Reference Direct Render->Loopback (Origin) | ReferenceChain | 21.69 | 22.29 | 22.34 | 22.37 | 21.63 | 0.53 | 0.58 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 1) | ReferenceChain | 23.13 | 23.46 | 23.50 | 23.57 | 22.98 | 0.52 | 0.62 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 2) | ReferenceChain | 21.06 | 21.55 | 21.62 | 21.73 | 20.94 | 0.57 | 0.36 | 16 / 16 | 0 | 0 |
+| Multi-Output Sink 1 Observed Offset (Endpoint-01) | MultiSink1 | 51.20 | 51.65 | 51.76 | 52.10 | 51.23 | 0.32 | 0.35 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 1 Submit-to-Loopback (Endpoint-01) | MultiSink1Stage1To8 | 72.72 | 73.33 | 73.43 | 73.60 | 72.62 | 0.56 | 0.68 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Observed Offset (Endpoint-02) | MultiSink2 | 51.74 | 52.23 | 52.42 | 52.75 | 48.96 | 4.57 | 0.45 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Submit-to-Loopback (Endpoint-02) | MultiSink2Stage1To8 | 72.80 | 73.99 | 74.14 | 74.42 | 70.35 | 4.56 | 0.79 | 100 / 100 | 0 | 0 |
+| Multi-Output Signed Sync Skew (Sink 2 - Sink 1) | SyncSkewSigned | 0.43 | 1.04 | 1.16 | 1.46 | -2.27 | 4.53 | 0.51 | 100 / 100 | 0 | 0 |
+| Multi-Output Loopback Onset Skew | SyncSkew | 0.84 | 9.18 | 9.53 | 10.02 | 3.20 | 3.92 | 0.50 | 100 / 100 | 0 | 0 |
+| Forwarding Startup to First Audio | StartupToFirstAudio | 174.89 | 224.26 | 230.43 | 235.37 | 174.89 | 87.27 | 123.42 | 2 / 2 | 0 | 0 |
+| Forwarding Setup Control RTT | ControlSetup | 103.00 | 149.82 | 155.67 | 160.35 | 103.00 | 82.77 | 117.05 | 2 / 2 | 0 | 0 |
+
+Round 3 (Full → Lite) · Completed
+
+| Measurement | Stage | P50 ms | P90 ms | P95 ms | P99 ms | Mean ms | SD ms | Jitter ms | Valid / Attempted | Censored | Dropped |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Source to forwarded sink WASAPI onset | PairedDigitalOnsets | 46.08 | 55.94 | 56.22 | 56.50 | 49.85 | 4.94 | 0.39 | 100 / 100 | 0 | 0 |
+| Source Submit to Forwarded Sink Loopback (Single) | Stage1To8 | 67.69 | 77.68 | 77.75 | 78.13 | 71.24 | 4.99 | 0.67 | 100 / 100 | 0 | 0 |
+| Source Submit to Source Mix Loopback | Stage1To2 | 21.42 | 22.00 | 22.10 | 22.25 | 21.39 | 0.49 | 0.53 | 100 / 100 | 0 | 0 |
+| Reference Direct Render->Loopback (Origin) | ReferenceChain | 21.18 | 21.89 | 22.00 | 22.11 | 21.26 | 0.54 | 0.46 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 1) | ReferenceChain | 23.04 | 23.54 | 23.59 | 23.70 | 22.97 | 0.50 | 0.72 | 16 / 16 | 0 | 0 |
+| Reference Direct Render->Loopback (Sink 2) | ReferenceChain | 21.06 | 21.58 | 21.60 | 21.62 | 20.99 | 0.48 | 0.43 | 16 / 16 | 0 | 0 |
+| Multi-Output Sink 1 Observed Offset (Endpoint-01) | MultiSink1 | 53.27 | 53.82 | 54.00 | 54.15 | 53.25 | 0.45 | 0.45 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 1 Submit-to-Loopback (Endpoint-01) | MultiSink1Stage1To8 | 74.87 | 75.45 | 75.75 | 75.93 | 74.82 | 0.57 | 0.59 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Observed Offset (Endpoint-02) | MultiSink2 | 46.60 | 47.05 | 47.23 | 47.52 | 46.57 | 0.40 | 0.42 | 100 / 100 | 0 | 0 |
+| Multi-Output Sink 2 Submit-to-Loopback (Endpoint-02) | MultiSink2Stage1To8 | 68.14 | 68.75 | 68.95 | 69.26 | 68.14 | 0.53 | 0.53 | 100 / 100 | 0 | 0 |
+| Multi-Output Signed Sync Skew (Sink 2 - Sink 1) | SyncSkewSigned | -6.70 | -6.13 | -5.98 | -5.85 | -6.68 | 0.42 | 0.38 | 100 / 100 | 0 | 0 |
+| Multi-Output Loopback Onset Skew | SyncSkew | 6.70 | 7.21 | 7.33 | 7.53 | 6.68 | 0.42 | 0.38 | 100 / 100 | 0 | 0 |
+| Forwarding Startup to First Audio | StartupToFirstAudio | 371.24 | 574.86 | 600.31 | 620.67 | 371.24 | 359.95 | 509.04 | 2 / 2 | 0 | 0 |
+| Forwarding Setup Control RTT | ControlSetup | 296.47 | 499.25 | 524.60 | 544.87 | 296.47 | 358.47 | 506.95 | 2 / 2 | 0 | 0 |
+
+### v2.02 · Lite · 2026-12-07 · Legacy Protocol v1 (`benchmarklab-2.0-unified-v1` — historical, not directly comparable to v2)
 
 [Pulse samples, status and endpoint evidence](../results/v2.02/latency-lite.json)
 
@@ -23,7 +145,7 @@ Completed
 | Multi-Output Inter-Device Sync Skew | 10.7 | 20 | 0 |
 | Forwarding Setup Control RTT | 72.5 | 2 | 0 |
 
-### v2.02 · Full · 2026-12-07
+### v2.02 · Full · 2026-12-07 · Legacy Protocol v1 (`benchmarklab-2.0-unified-v1` — historical, not directly comparable to v2)
 
 [Pulse samples, status and endpoint evidence](../results/v2.02/latency-full.json)
 
@@ -37,11 +159,166 @@ Completed
 | Multi-Output Inter-Device Sync Skew | 0.4 | 20 | 0 |
 | Forwarding Setup Control RTT | 80.4 | 2 | 0 |
 
-## v2.02 · 2026-12-07 · soak-lite
+## v2.02 · 2026-12-11 · soak-lite-v2 · Protocol v2 (`release-resource-v2`)
+
+[Raw run](../results/v2.02/soak-lite-v2.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
+
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM · Power: Balanced
+
+Interactive Windows desktop; background applications present. Sequential standalone soak with fresh portable profile, default feature settings, and isolated hotkeys.
+
+- Lite · 14,036,992 bytes (13.4 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe) · SHA-256 `43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403`
+
+| Edition | Workload | Status | Window / samples | Private WS MiB | Private Bytes MiB | CPU | Startup ms | Threads | Handles | Peak app processes | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Lite | soak | measured | 300.0 s / 31 | 3.8 / 3.8 | 6.3 / 6.4 | 0.002% | 278 | 4.9 / 9.0 | 260.7 / 267.0 | 1 | -0.0 / -0.1 MiB · Δ threads -5 · Δ handles -8 |
+
+### Shared Windows audio engine
+
+| Edition | Workload | Private WS MiB | Private Bytes MiB | CPU | Threads | Handles |
+| --- | --- | --- | --- | --- | --- | --- |
+| Lite | soak | 19.2 | 28.8 | 0.022% | 8.7 | 7163.6 |
+
+## v2.02 · 2026-12-11 · soak-full-v2 · Protocol v2 (`release-resource-v2`)
+
+[Raw run](../results/v2.02/soak-full-v2.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
+
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM · Power: Balanced
+
+Interactive Windows desktop; background applications present. Sequential standalone soak with fresh portable profile, default feature settings, and isolated hotkeys.
+
+- Full · 24,329,728 bytes (23.2 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe) · SHA-256 `60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493`
+
+| Edition | Workload | Status | Window / samples | Private WS MiB | Private Bytes MiB | CPU | Startup ms | Threads | Handles | Peak app processes | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Full | soak | measured | 300.0 s / 31 | 3.9 / 4.0 | 7.0 / 7.2 | 0.000% | 250 | 4.2 / 10.0 | 258.3 / 271.0 | 1 | -0.1 / -0.3 MiB · Δ threads -6 · Δ handles -19 |
+
+### Shared Windows audio engine
+
+| Edition | Workload | Private WS MiB | Private Bytes MiB | CPU | Threads | Handles |
+| --- | --- | --- | --- | --- | --- | --- |
+| Full | soak | 18.5 | 28.0 | 0.000% | 6.6 | 7136.6 |
+
+## v2.02 · 2026-12-11 · baseline-v2 · Protocol v2 (`release-resource-v2`)
+
+[Raw run](../results/v2.02/baseline-v2.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
+
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM · Power: Balanced
+
+Interactive Windows desktop; background applications present. Sequential alternating rounds with fresh portable profiles, default feature settings, and isolated hotkeys. File cache not cleared.
+
+- Full · 24,329,728 bytes (23.2 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-x64.exe) · SHA-256 `60e8faa95384f3e50479f558e8bba7f3017a2b9d2a8d21033a41202f53c93493`
+- Lite · 14,036,992 bytes (13.4 MiB) · [release asset](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.02/SonicRoute-v2.02-Lite-x64.exe) · SHA-256 `43f1f14919edb821b6aba5a8d7e3e980ff01afba9783e1805c166dfe49198403`
+
+| Edition | Workload | Status | Window / samples | Private WS MiB | Private Bytes MiB | CPU | Startup ms | Threads | Handles | Peak app processes | Notes |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Full (R1) | tray | measured | 30.0 s / 16 | 4.0 / 4.0 | 7.2 / 7.2 | 0.000% | 76 | 8.6 / 10.0 | 268.3 / 269.0 | 1 |  |
+| Lite (R1) | tray | measured | 30.0 s / 16 | 3.8 / 3.8 | 6.4 / 6.4 | 0.000% | 92 | 9.0 / 9.0 | 266.3 / 267.0 | 1 |  |
+| Full (R1) | main | measured | 30.0 s / 16 | 28.6 / 28.9 | 82.9 / 82.9 | 0.010% | 302 | 32.7 / 34.0 | 747.8 / 753.0 | 1 |  |
+| Lite (R1) | main | measured | 30.0 s / 16 | 27.8 / 28.1 | 81.7 / 81.7 | 0.010% | 309 | 32.7 / 34.0 | 722.8 / 728.0 | 1 |  |
+| Full (R1) | panel | measured | 30.0 s / 16 | 22.6 / 22.8 | 69.4 / 69.4 | 0.010% | 563 | 33.6 / 35.0 | 775.4 / 781.0 | 1 | Views: Quick panel + Device panel. |
+| Lite (R1) | panel | measured | 30.0 s / 16 | 20.2 / 20.2 | 67.8 / 67.9 | 0.000% | 299 | 31.7 / 33.0 | 733.4 / 738.0 | 1 |  |
+| Full (R1) | main-close | measured | 30.0 s / 16 | 23.7 / 23.7 | 77.3 / 77.3 | 0.003% | 500 | 32.3 / 34.0 | 746.3 / 753.0 | 1 | Pre-close 28.9 MiB → post-close 23.7 MiB (hide 12.1 ms). |
+| Lite (R1) | main-close | measured | 30.0 s / 17 | 22.9 / 22.9 | 77.1 / 77.2 | 0.000% | 428 | 31.3 / 33.0 | 719.3 / 726.0 | 1 | Pre-close 28.1 MiB → post-close 22.9 MiB (hide 22.0 ms). |
+| Full (R1) | panel-close | measured | 30.0 s / 16 | 20.1 / 20.1 | 68.3 / 68.3 | 0.010% | 677 | 34.3 / 36.0 | 774.3 / 781.0 | 1 | Views: Quick panel + Device panel. Pre-close 22.6 MiB → post-close 20.1 MiB (hide 155.2 ms). |
+| Lite (R1) | panel-close | measured | 30.0 s / 16 | 18.6 / 18.6 | 66.8 / 66.9 | 0.007% | 477 | 32.3 / 34.0 | 734.3 / 741.0 | 1 | Pre-close 20.3 MiB → post-close 18.6 MiB (hide 156.6 ms). |
+| Full (R1) | native-route | measured | 30.0 s / 16 | 15.2 / 15.4 | 59.1 / 59.1 | 0.010% | 221 | 22.3 / 23.0 | 456.9 / 459.0 | 1 | Policy readback 112.5 ms. |
+| Lite (R1) | native-route | measured | 30.0 s / 16 | 14.7 / 14.9 | 58.1 / 58.1 | 0.000% | 152 | 22.3 / 23.0 | 456.9 / 459.0 | 1 | Policy readback 100.8 ms. |
+| Full (R1) | multi-output | measured | 30.0 s / 17 | 16.3 / 16.5 | 62.3 / 62.3 | 0.062% | 159 | 26.3 / 27.0 | 542.9 / 545.0 | 1 |  |
+| Lite (R1) | multi-output | measured | 30.0 s / 16 | 16.2 / 16.4 | 62.8 / 62.8 | 0.088% | 184 | 26.3 / 27.0 | 544.6 / 546.0 | 1 |  |
+| Full (R1) | device-link | not-run | — | — | — | — | — | — | — | — | No second Windows peer or Android/iOS casting sender was available for the benchmark. |
+| Lite (R1) | device-link | unsupported | — | — | — | — | — | — | — | — | This feature is Full-only. |
+| Full (R1) | casting | not-run | — | — | — | — | — | — | — | — | No second Windows peer or Android/iOS casting sender was available for the benchmark. |
+| Lite (R1) | casting | unsupported | — | — | — | — | — | — | — | — | This feature is Full-only. |
+| Lite (R2) | tray | measured | 30.0 s / 16 | 4.0 / 4.0 | 6.7 / 6.7 | 0.000% | 118 | 10.0 / 10.0 | 269.7 / 270.0 | 1 |  |
+| Full (R2) | tray | measured | 30.0 s / 16 | 4.0 / 4.0 | 7.2 / 7.2 | 0.000% | 71 | 8.6 / 10.0 | 270.3 / 271.0 | 1 |  |
+| Lite (R2) | main | measured | 30.0 s / 16 | 27.7 / 27.8 | 81.5 / 81.6 | 0.013% | 343 | 32.7 / 34.0 | 728.8 / 734.0 | 1 |  |
+| Full (R2) | main | measured | 30.0 s / 16 | 28.9 / 29.2 | 83.0 / 83.1 | 0.016% | 419 | 35.7 / 37.0 | 760.9 / 766.0 | 1 |  |
+| Lite (R2) | panel | measured | 30.0 s / 16 | 20.1 / 20.1 | 66.0 / 66.1 | 0.000% | 551 | 29.7 / 31.0 | 730.8 / 736.0 | 1 |  |
+| Full (R2) | panel | measured | 30.0 s / 16 | 22.5 / 22.7 | 70.5 / 70.5 | 0.013% | 612 | 34.6 / 36.0 | 777.4 / 783.0 | 1 | Views: Quick panel + Device panel. |
+| Lite (R2) | main-close | measured | 30.0 s / 16 | 23.0 / 23.0 | 76.7 / 76.8 | 0.003% | 449 | 31.5 / 34.0 | 718.0 / 728.0 | 1 | Pre-close 28.2 MiB → post-close 23.0 MiB (hide 11.9 ms). |
+| Full (R2) | main-close | measured | 30.0 s / 16 | 23.6 / 23.6 | 77.5 / 77.6 | 0.000% | 502 | 32.5 / 35.0 | 747.0 / 757.0 | 1 | Pre-close 28.9 MiB → post-close 23.6 MiB (hide 12.2 ms). |
+| Lite (R2) | panel-close | measured | 30.0 s / 16 | 19.0 / 19.0 | 66.5 / 66.6 | 0.023% | 393 | 32.3 / 34.0 | 732.3 / 739.0 | 1 | Pre-close 20.7 MiB → post-close 19.0 MiB (hide 145.9 ms). |
+| Full (R2) | panel-close | measured | 30.0 s / 16 | 20.0 / 20.1 | 67.6 / 67.6 | 0.003% | 704 | 34.3 / 36.0 | 766.3 / 773.0 | 1 | Views: Quick panel + Device panel. Pre-close 22.7 MiB → post-close 20.0 MiB (hide 152.3 ms). |
+| Lite (R2) | native-route | measured | 30.0 s / 16 | 14.8 / 14.8 | 59.3 / 59.4 | 0.000% | 148 | 22.3 / 23.0 | 456.9 / 459.0 | 1 | Policy readback 104.2 ms. |
+| Full (R2) | native-route | measured | 30.0 s / 16 | 15.1 / 15.3 | 59.1 / 59.2 | 0.000% | 191 | 22.3 / 23.0 | 456.9 / 459.0 | 1 | Policy readback 102.0 ms. |
+| Lite (R2) | multi-output | measured | 30.0 s / 16 | 16.2 / 16.4 | 61.8 / 61.9 | 0.075% | 154 | 26.3 / 27.0 | 547.9 / 550.0 | 1 |  |
+| Full (R2) | multi-output | measured | 30.0 s / 16 | 16.5 / 16.5 | 62.6 / 62.7 | 0.163% | 296 | 26.3 / 27.0 | 547.9 / 550.0 | 1 |  |
+| Lite (R2) | device-link | unsupported | — | — | — | — | — | — | — | — | This feature is Full-only. |
+| Full (R2) | device-link | not-run | — | — | — | — | — | — | — | — | No second Windows peer or Android/iOS casting sender was available for the benchmark. |
+| Lite (R2) | casting | unsupported | — | — | — | — | — | — | — | — | This feature is Full-only. |
+| Full (R2) | casting | not-run | — | — | — | — | — | — | — | — | No second Windows peer or Android/iOS casting sender was available for the benchmark. |
+| Full (R3) | tray | measured | 30.0 s / 16 | 4.0 / 4.0 | 7.2 / 7.2 | 0.000% | 66 | 8.6 / 10.0 | 270.3 / 271.0 | 1 |  |
+| Lite (R3) | tray | measured | 30.0 s / 17 | 3.8 / 3.8 | 6.5 / 6.5 | 0.000% | 97 | 10.0 / 10.0 | 267.6 / 269.0 | 1 |  |
+| Full (R3) | main | measured | 30.0 s / 16 | 28.5 / 28.6 | 82.8 / 82.9 | 0.007% | 298 | 33.7 / 35.0 | 756.8 / 762.0 | 1 |  |
+| Lite (R3) | main | measured | 30.0 s / 16 | 27.8 / 27.8 | 80.5 / 80.6 | 0.007% | 350 | 32.7 / 34.0 | 726.8 / 732.0 | 1 |  |
+| Full (R3) | panel | measured | 30.0 s / 16 | 22.2 / 22.5 | 70.3 / 70.4 | 0.003% | 538 | 31.6 / 33.0 | 766.4 / 772.0 | 1 | Views: Quick panel + Device panel. |
+| Lite (R3) | panel | measured | 30.0 s / 16 | 19.6 / 19.6 | 65.6 / 65.6 | 0.003% | 308 | 31.7 / 33.0 | 737.8 / 743.0 | 1 |  |
+| Full (R3) | main-close | measured | 30.0 s / 16 | 23.8 / 23.8 | 77.9 / 78.0 | 0.003% | 407 | 32.3 / 34.0 | 748.3 / 755.0 | 1 | Pre-close 29.0 MiB → post-close 23.8 MiB (hide 10.3 ms). |
+| Lite (R3) | main-close | measured | 30.0 s / 16 | 22.9 / 22.9 | 75.3 / 75.4 | 0.000% | 386 | 31.3 / 33.0 | 719.3 / 726.0 | 1 | Pre-close 28.1 MiB → post-close 22.9 MiB (hide 10.2 ms). |
+| Full (R3) | panel-close | measured | 30.0 s / 17 | 20.0 / 20.0 | 68.9 / 68.9 | 0.007% | 675 | 33.3 / 35.0 | 765.3 / 772.0 | 1 | Views: Quick panel + Device panel. Pre-close 22.6 MiB → post-close 20.0 MiB (hide 159.0 ms). |
+| Lite (R3) | panel-close | measured | 30.0 s / 16 | 18.7 / 18.7 | 66.0 / 66.0 | 0.007% | 380 | 32.3 / 34.0 | 732.3 / 739.0 | 1 | Pre-close 20.4 MiB → post-close 18.7 MiB (hide 152.8 ms). |
+| Full (R3) | native-route | measured | 30.0 s / 16 | 15.0 / 15.3 | 59.1 / 59.1 | 0.000% | 169 | 22.3 / 23.0 | 455.6 / 457.0 | 1 | Policy readback 109.1 ms. |
+| Lite (R3) | native-route | measured | 30.0 s / 16 | 15.0 / 15.2 | 59.0 / 59.1 | 0.007% | 150 | 22.3 / 23.0 | 457.6 / 459.0 | 1 | Policy readback 108.2 ms. |
+| Full (R3) | multi-output | measured | 30.0 s / 16 | 16.3 / 16.5 | 63.1 / 63.1 | 0.052% | 214 | 26.3 / 27.0 | 541.9 / 544.0 | 1 |  |
+| Lite (R3) | multi-output | measured | 30.0 s / 16 | 16.2 / 16.2 | 61.7 / 61.7 | 0.169% | 412 | 26.3 / 27.0 | 547.9 / 550.0 | 1 |  |
+| Full (R3) | device-link | not-run | — | — | — | — | — | — | — | — | No second Windows peer or Android/iOS casting sender was available for the benchmark. |
+| Lite (R3) | device-link | unsupported | — | — | — | — | — | — | — | — | This feature is Full-only. |
+| Full (R3) | casting | not-run | — | — | — | — | — | — | — | — | No second Windows peer or Android/iOS casting sender was available for the benchmark. |
+| Lite (R3) | casting | unsupported | — | — | — | — | — | — | — | — | This feature is Full-only. |
+
+### Shared Windows audio engine
+
+| Edition | Workload | Private WS MiB | Private Bytes MiB | CPU | Threads | Handles |
+| --- | --- | --- | --- | --- | --- | --- |
+| Full (R1) | tray | 18.6 | 28.1 | 0.000% | 9.0 | 7028.3 |
+| Lite (R1) | tray | 18.4 | 27.9 | 0.000% | 5.0 | 7019.0 |
+| Full (R1) | main | 18.5 | 27.9 | 0.000% | 6.5 | 7020.5 |
+| Lite (R1) | main | 18.4 | 27.9 | 0.000% | 5.5 | 7016.5 |
+| Full (R1) | panel | 18.4 | 27.8 | 0.000% | 4.0 | 7015.0 |
+| Lite (R1) | panel | 18.4 | 27.8 | 0.000% | 3.9 | 7015.0 |
+| Full (R1) | main-close | 18.4 | 27.9 | 0.000% | 5.4 | 7016.4 |
+| Lite (R1) | main-close | 18.7 | 28.2 | 0.010% | 6.3 | 7019.9 |
+| Full (R1) | panel-close | 19.6 | 29.2 | 0.010% | 10.0 | 7048.5 |
+| Lite (R1) | panel-close | 25.0 | 34.8 | 0.192% | 13.0 | 7110.0 |
+| Full (R1) | native-route | 25.9 | 35.8 | 0.199% | 14.3 | 7415.3 |
+| Lite (R1) | native-route | 24.4 | 34.2 | 0.052% | 12.5 | 7399.0 |
+| Full (R1) | multi-output | 26.1 | 36.0 | 0.761% | 15.0 | 7186.0 |
+| Lite (R1) | multi-output | 32.7 | 42.8 | 0.872% | 20.0 | 7266.0 |
+| Lite (R2) | tray | 25.0 | 34.7 | 0.055% | 11.6 | 7105.6 |
+| Full (R2) | tray | 24.8 | 34.6 | 0.238% | 8.2 | 7093.4 |
+| Lite (R2) | main | 25.5 | 35.5 | 0.117% | 11.7 | 7102.5 |
+| Full (R2) | main | 26.0 | 35.9 | 0.094% | 12.5 | 7103.7 |
+| Lite (R2) | panel | 26.0 | 35.9 | 0.186% | 11.5 | 7102.6 |
+| Full (R2) | panel | 25.9 | 35.7 | 0.312% | 10.4 | 7098.4 |
+| Lite (R2) | main-close | 25.9 | 35.7 | 0.117% | 10.2 | 7098.2 |
+| Full (R2) | main-close | 26.0 | 35.8 | 0.172% | 11.7 | 7102.8 |
+| Lite (R2) | panel-close | 25.9 | 35.7 | 0.251% | 11.3 | 7099.9 |
+| Full (R2) | panel-close | 25.9 | 35.7 | 0.098% | 10.6 | 7099.3 |
+| Lite (R2) | native-route | 19.5 | 29.1 | 0.049% | 10.0 | 7360.0 |
+| Full (R2) | native-route | 19.5 | 29.1 | 0.033% | 9.9 | 7369.0 |
+| Lite (R2) | multi-output | 26.2 | 36.1 | 0.537% | 16.3 | 7222.3 |
+| Full (R2) | multi-output | 32.8 | 42.9 | 1.094% | 20.3 | 7294.3 |
+| Full (R3) | tray | 25.9 | 35.7 | 0.120% | 10.0 | 7098.0 |
+| Lite (R3) | tray | 25.9 | 35.7 | 0.231% | 9.2 | 7095.2 |
+| Full (R3) | main | 25.9 | 35.6 | 0.107% | 8.4 | 7093.7 |
+| Lite (R3) | main | 18.5 | 28.0 | 0.000% | 9.0 | 7040.0 |
+| Full (R3) | panel | 18.5 | 28.0 | 0.000% | 9.0 | 7041.5 |
+| Lite (R3) | panel | 18.5 | 27.9 | 0.000% | 6.6 | 7038.5 |
+| Full (R3) | main-close | 18.5 | 27.9 | 0.000% | 6.8 | 7039.1 |
+| Lite (R3) | main-close | 18.4 | 27.9 | 0.000% | 6.0 | 7036.0 |
+| Full (R3) | panel-close | 18.4 | 27.9 | 0.000% | 5.5 | 7034.4 |
+| Lite (R3) | panel-close | 18.4 | 27.9 | 0.000% | 6.0 | 7033.0 |
+| Full (R3) | native-route | 19.5 | 29.1 | 0.033% | 10.0 | 7376.0 |
+| Lite (R3) | native-route | 22.5 | 32.2 | 0.072% | 11.5 | 7403.8 |
+| Full (R3) | multi-output | 26.1 | 36.0 | 0.872% | 15.0 | 7245.0 |
+| Lite (R3) | multi-output | 32.8 | 42.9 | 1.218% | 20.0 | 7322.0 |
+
+## v2.02 · 2026-12-07 · soak-lite · Legacy Protocol v1 (historical)
 
 [Raw run](../results/v2.02/soak-lite.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
-Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM · Power: Balanced
 
 Interactive Windows desktop; background applications present. Both edition soak windows ran concurrently using default features and fresh profiles for five minutes.
 
@@ -57,11 +334,11 @@ Interactive Windows desktop; background applications present. Both edition soak 
 | --- | --- | --- | --- | --- | --- | --- |
 | Lite | soak | 17.3 | 26.7 | 0.003% | 6.4 | 4174.0 |
 
-## v2.02 · 2026-12-07 · soak-full
+## v2.02 · 2026-12-07 · soak-full · Legacy Protocol v1 (historical)
 
 [Raw run](../results/v2.02/soak-full.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
-Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM · Power: Balanced
 
 Interactive Windows desktop; background applications present. Both edition soak windows ran concurrently using default features and fresh profiles for five minutes.
 
@@ -77,13 +354,13 @@ Interactive Windows desktop; background applications present. Both edition soak 
 | --- | --- | --- | --- | --- | --- | --- |
 | Full | soak | 17.3 | 26.7 | 0.003% | 6.4 | 4174.0 |
 
-## v2.02 · 2026-12-07 · baseline
+## v2.02 · 2026-12-07 · baseline · Legacy Protocol v1 (historical)
 
 [Raw run](../results/v2.02/baseline.json) · [Official release](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02)
 
 This run was stopped after the following observations were recorded. Its remaining scenarios are absent from this file.
 
-Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM
+Windows 11 10.0.26300 · x64 · 16 logical CPUs · ~32 GiB RAM · Power: Balanced
 
 Interactive Windows desktop; background applications present. Fresh portable profiles and default feature settings. File cache not cleared.
 

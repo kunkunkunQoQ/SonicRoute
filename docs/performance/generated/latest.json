@@ -1,33 +1,58 @@
 {
   "release": "v2.02",
-  "date": "2026-12-07",
+  "schema": 2,
+  "protocol": "release-resource-v2",
+  "date": "2026-12-11",
   "architecture": "x64",
   "memory": [
-    "5.4 MiB",
-    "5.0 MiB"
+    "4.0 MiB",
+    "3.8 MiB"
   ],
   "memoryMb": [
-    "6 MB",
-    "5 MB"
+    "4 MB",
+    "4 MB"
   ],
   "panelMemoryMb": [
-    "22 MB",
-    "19 MB"
+    "24 MB",
+    "21 MB"
+  ],
+  "panelVisibleViews": [
+    [
+      "Quick panel",
+      "Device panel"
+    ],
+    [
+      "Quick panel"
+    ]
   ],
   "cpu": [
     "0.000%",
     "0.000%"
   ],
   "startup": [
-    "75 ms",
-    "100 ms"
+    "71 ms",
+    "97 ms"
   ],
   "loopback": [
-    "60 ms",
-    "66 ms"
+    "50 ms",
+    "47 ms"
+  ],
+  "loopbackExactMs": [
+    50.13,
+    46.52
+  ],
+  "loopbackP95Ms": [
+    55.89,
+    52.49
+  ],
+  "loopbackProtocol": "benchmarklab-2.2-calibrated-v4",
+  "loopbackBoundary": "Digital WASAPI loopback onset (Stage 2->8, excludes physical DAC/speaker/air)",
+  "syncSkewAbsMs": [
+    1.15,
+    2.49
   ],
   "routePolicy": [
-    "34 ms",
-    "29 ms"
+    "109 ms",
+    "104 ms"
   ]
 }

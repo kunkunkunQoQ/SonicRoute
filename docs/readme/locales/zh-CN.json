@@ -1,5 +1,5 @@
 {
-  "performanceLoopback": "把声音转发到 Windows 输出设备约需 {audioDelay} 毫秒。",
+  "performanceLoopback": "数字回采实测：把声音转发到 Windows 输出设备约需 {audioDelay} 毫秒（不含扬声器或蓝牙声学延迟）。",
   "performanceRoute": "本机切换音频输出并获得 Windows 确认约 {audioDelay} 毫秒。",
   "performanceDetails": "完整实测",
     "title": "音跃 SonicRoute",

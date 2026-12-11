@@ -3,25 +3,25 @@
 <rect width="760" height="395" rx="10" fill="#fff"/>
 <g font-family="system-ui,sans-serif" fill="#172b3f">
 <text x="24" y="32" font-size="19" font-weight="600">SonicRoute tray history</text>
-<text x="24" y="53" font-size="12">One release measured under this protocol</text>
+<text x="24" y="53" font-size="12">One release measured under release-resource-v2</text>
 <text x="570" y="34" font-size="14" fill="#1565ab">● Full</text>
 <text x="650" y="34" font-size="14" fill="#a04017">● Lite</text>
 <text x="24" y="81" font-size="13">Private working set (MiB)</text>
 <path d="M68 200H704" stroke="#d5dee8"/>
 <text x="62" y="204" font-size="10" text-anchor="end">0</text>
 <path d="M68 143.5H704" stroke="#d5dee8"/>
-<text x="62" y="147.5" font-size="10" text-anchor="end">3</text>
+<text x="62" y="147.5" font-size="10" text-anchor="end">5</text>
 <path d="M68 87H704" stroke="#d5dee8"/>
-<text x="62" y="91" font-size="10" text-anchor="end">6</text>
-<circle cx="386" cy="101.73913043478261" r="3.5" fill="#1565ab"><title>v2.02 Full · 5.384</title></circle>
-<circle cx="386" cy="108.87508883002778" r="3.5" fill="#a04017"><title>v2.02 Lite · 4.993</title></circle>
-<text x="24" y="232" font-size="13">Total CPU capacity (%)</text>
+<text x="62" y="91" font-size="10" text-anchor="end">10</text>
+<circle cx="386" cy="155.0599" r="6" fill="#1565ab"><title>v2.02 Full · 3.977</title></circle>
+<circle cx="386" cy="156.608" r="3.5" fill="#a04017"><title>v2.02 Lite · 3.84</title></circle>
+<text x="24" y="232" font-size="13">Total host CPU capacity (%)</text>
 <path d="M68 351H704" stroke="#d5dee8"/>
-<text x="62" y="355" font-size="10" text-anchor="end">0.0000</text>
+<text x="62" y="355" font-size="10" text-anchor="end">0.00%</text>
 <path d="M68 294.5H704" stroke="#d5dee8"/>
-<text x="62" y="298.5" font-size="10" text-anchor="end">0.0006</text>
+<text x="62" y="298.5" font-size="10" text-anchor="end">0.05%</text>
 <path d="M68 238H704" stroke="#d5dee8"/>
-<text x="62" y="242" font-size="10" text-anchor="end">0.0011</text>
+<text x="62" y="242" font-size="10" text-anchor="end">0.10%</text>
 <circle cx="386" cy="351" r="6" fill="#1565ab"><title>v2.02 Full · 0</title></circle>
 <circle cx="386" cy="351" r="3.5" fill="#a04017"><title>v2.02 Lite · 0</title></circle>
 <text x="386" y="373" font-size="11" text-anchor="middle">v2.02</text>

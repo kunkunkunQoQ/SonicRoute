@@ -96,7 +96,7 @@ Les exécutables portables Full et Lite intègrent .NET 10 Native AOT. Choisisse
 
 **SonicRoute sollicite-t-il le processeur en permanence en arrière-plan ?**
 
-Lors de notre test de v2.02 sous Windows, la charge du processeur au repos était d’environ 0%. Lorsque le panneau rapide était ouvert, Full utilisait environ 22 MB de mémoire et Lite environ 19 MB. Le transfert du son vers une sortie Windows a pris environ 60–66 ms. [Résultats complets](docs/performance/README.md)
+Lors de notre test de v2.02 sous Windows, la charge du processeur au repos était d’environ 0%. Lorsque le panneau rapide était ouvert, Full utilisait environ 24 MB de mémoire et Lite environ 21 MB. En boucle numérique WASAPI, le transfert du son vers une sortie Windows a pris environ 47–50 ms (hors latence acoustique haut-parleur/Bluetooth). [Résultats complets](docs/performance/README.md)
 
 **Comment régler la latence quand j’écoute le son d’une application Android sur le PC ?**
 
