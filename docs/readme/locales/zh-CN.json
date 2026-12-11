@@ -145,5 +145,6 @@
     "downloadCountLabel": "下载量",
     "aiWikiLabel": "AI 助手参考资料",
     "canvasAlt": "SonicRoute 2.00 的应用路由画布。实线连接主播放设备，虚线连接附加输出。",
-    "deviceGuide": "设备互联"
+    "deviceGuide": "设备互联",
+    "discussions": "社区讨论"
 }

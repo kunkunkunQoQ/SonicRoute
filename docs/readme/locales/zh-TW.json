@@ -145,5 +145,6 @@
     "downloadCountLabel": "下載次數",
     "aiWikiLabel": "AI 助理參考資料",
     "canvasAlt": "SonicRoute 2.00 的應用程式音訊路由畫布，實線連到主要播放裝置，虛線連到附加輸出。",
-    "deviceGuide": "裝置互連（簡體中文）"
+    "deviceGuide": "裝置互連（簡體中文）",
+    "discussions": "社群討論"
 }

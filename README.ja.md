@@ -10,7 +10,7 @@
 
 SonicRoute は Windows の通知領域に常駐するオーディオツールです。アプリごとに再生先とマイクを選べるほか、同じアプリの音声を複数の機器で同時に再生できます。
 
-📥 [GitHub のリリース一覧](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [エディションを選ぶ](#downloads) · [初めて使う方へ](#quick-start) · [ユーザーガイド（簡体字中国語）](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [SonicRoute を応援する](https://afdian.com/a/koukou021)
+📥 [GitHub のリリース一覧](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [エディションを選ぶ](#downloads) · [初めて使う方へ](#quick-start) · [ユーザーガイド（簡体字中国語）](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [ディスカッション](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [SonicRoute を応援する](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64（試験提供） · 9 言語に対応 · [GPL-3.0](LICENSE)
 
@@ -137,7 +137,7 @@ Full では同一端末の ADB と SonicRoute Android アプリの経路管理�
 - **使用体験とインタラクション。** 全体的な使い心地を見直し、操作感やインタラクションを改善して、日常的により快適でスムーズに使えるようにする予定です。
 - **開発ペースのお知らせ（2026-12-06）。** 学業および試験のため、当面の更新を一時的に緩やかにしており、2027 年 1 月中旬ごろの再開を予定しています。メンテナンスは継続し、今後の更新頻度は時間と余力に応じて調整します（詳細は [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)）。
 
-[アイデアの共有・問題の報告](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose)。
+[アイデアの共有・問題の報告](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose) · [ディスカッション](https://github.com/kunkunkunQoQ/SonicRoute/discussions)。
 
 ## 💖 SonicRoute を応援する
 
@@ -155,7 +155,7 @@ GitHub でスターを付けたり、友人に紹介したりするのも応援�
 
 <a href="EASTER_EGGS.md" title="昨日と明日のイースターエッグ"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="マスコットの隠しページを開く"></a>
 
-SonicRoute をご利用いただきありがとうございます。 [ガイドを読む（簡体字中国語）](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [問題を報告](https://github.com/kunkunkunQoQ/SonicRoute/issues)。
+SonicRoute をご利用いただきありがとうございます。 [ガイドを読む（簡体字中国語）](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [ディスカッション](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [問題を報告](https://github.com/kunkunkunQoQ/SonicRoute/issues)。
 
 **作者：[Bilibili](https://b23.tv/TDqSAKM) | [Afdian](https://afdian.com/a/koukou021) | [GitHub](https://github.com/kunkunkunQoQ)**
 

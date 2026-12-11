@@ -1,45 +1,36 @@
-title: "[General / 交流]: "
 labels:
   - general
 body:
   - type: markdown
     attributes:
       value: |
-        ### 💬 欢迎来到 SonicRoute 自由交流区！/ Welcome to SonicRoute General Discussions!
-        无论是日常使用分享、音频设备探讨、开源开发交流，还是对项目的看法与建议，都欢迎在此畅所欲言。
+        ### 💬 欢迎来到 SonicRoute 自由交流区！/ Welcome to General Discussions!
+        轻松聊聊日常使用体验、耳机/声卡/手机/ARM64 实测感受，或探讨 .NET 10 Native AOT 与音频开发话题。
 
-        > [!IMPORTANT]
-        > **遇到软件缺陷、崩溃报错或功能异常？ / Found a bug or crash?**
-        > 请直接前往 **[Issues 提交 Bug 反馈](https://github.com/kunkunkunQoQ/SonicRoute/issues/new?template=bug_report.yml)**，以便追踪排查。 / Please open a **[Bug Report in Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues/new?template=bug_report.yml)** instead.
+        > [!TIP]
+        > - 🐛 **遇到崩溃或功能 Bug**：请前往 **[GitHub Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose)** 提交，以便按版本追踪排查。
+        > - 🎨 **晒主题透明背景 / `.srconfig` / 自动化配方**：推荐发到 **[Show and tell](https://github.com/kunkunkunQoQ/SonicRoute/discussions/categories/show-and-tell)** 更容易被大家看到。
+        > - 💬 **站外交流**：反馈 QQ 群 `935677970` · 备用邮箱 `2090531680@qq.com` · [Wiki 文档](https://github.com/kunkunkunQoQ/SonicRoute/wiki)
 
   - type: dropdown
-    id: category
+    id: topic_type
     attributes:
-      label: 交流板块 / Topic Category
-      description: 你想聊的话题类型 / What would you like to discuss?
+      label: 话题类型（可选）/ Topic Type (Optional)
+      description: 方便其他社区成员快速了解你的主题 / Helps others spot your topic quickly
       options:
-        - ☕ 社区水吧与日常随聊 / Casual Chat
-        - 🎧 耳机、音箱与硬件测评 / Gear, Headphones & DACs
-        - 🖥 桌面搭配与外设工作流 / Desk Setup & Workflow
-        - 💻 C# / WPF 与开源技术探讨 / Dev & Open Source
+        - ☕ 自由交流与随聊 / Casual Chat
+        - 🧪 硬件 / ARM64 / AirPlay / 蓝牙 / Android 实测体验 / Device & Compatibility Notes
+        - 🎧 耳机、音箱、DAC 与桌面搭配 / Audio Gear & Desk Setup
+        - 💻 C# / .NET 10 Native AOT / Win32 与开源技术 / Dev & Open Source
         - 💬 其他话题 / Other
     validations:
-      required: true
-
-  - type: input
-    id: topic
-    attributes:
-      label: 讨论主题 / Topic
-      description: 简述你想聊的话题 / Briefly summarize the topic
-      placeholder: "e.g., Favorite low-latency wireless headset for gaming + per-app routing?"
-    validations:
-      required: true
+      required: false
 
   - type: textarea
     id: content
     attributes:
-      label: 详细内容 / Details
-      description: 分享你的想法、体验或问题 / Share your thoughts, setup experience, or discussion prompt
-      placeholder: "Write your message here..."
+      label: 内容 / Message
+      description: 畅所欲言，支持直接拖入或粘贴图片 / Share your thoughts, setup notes, or screenshots freely
+      placeholder: "在这里写下你想交流的内容... / Write your message here..."
     validations:
       required: true

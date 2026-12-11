@@ -145,5 +145,6 @@
     "platformLabel": "운영 체제",
     "architectureLabel": "아키텍처",
     "downloadCountLabel": "다운로드 수",
-    "aiWikiLabel": "AI 도우미용 참고 자료"
+    "aiWikiLabel": "AI 도우미용 참고 자료",
+    "discussions": "커뮤니티 토론"
 }

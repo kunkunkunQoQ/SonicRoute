@@ -10,7 +10,7 @@
 
 SonicRoute 是一款常驻 Windows 通知区域的音频工具。你可以让音乐从音箱播放、通话走耳机，也可以让同一个应用同时在多个设备上播放。
 
-📥 [GitHub 发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [选择版本](#downloads) · [快速上手](#quick-start) · [使用指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [支持 SonicRoute](https://afdian.com/a/koukou021)
+📥 [GitHub 发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [选择版本](#downloads) · [快速上手](#quick-start) · [使用指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [社区讨论](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [支持 SonicRoute](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64（实验版） · 九种语言 · [GPL-3.0](LICENSE)
 
@@ -135,7 +135,7 @@ Full 统一同一手机的 ADB 与 SonicRoute Android App 通道管理，新增�
 - **使用体验与交互。** 计划持续优化整体使用体验并改善操作交互，让日常使用更加流畅顺手。
 - **开发节奏公告（2026-12-06）。** 因学业与考试安排，近期更新暂时放缓，预计于 2027 年 1 月中旬恢复正常迭代；项目不会停止维护，后续更新频率将视个人时间与精力安排，详见 [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)。
 
-[提交建议或问题](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose)。
+[提交建议或问题](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose) · [社区讨论](https://github.com/kunkunkunQoQ/SonicRoute/discussions)。
 
 ## 💖 支持 SonicRoute
 
@@ -153,7 +153,7 @@ SonicRoute 的 Windows 版和安卓版都免费开源。如果它帮你省去了
 
 <a href="EASTER_EGGS.md" title="关于昨天是否经过明天的讨论"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="点击看板娘发现一个彩蛋"></a>
 
-感谢使用 SonicRoute。 [查看文档](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [反馈问题](https://github.com/kunkunkunQoQ/SonicRoute/issues)。
+感谢使用 SonicRoute。 [查看文档](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [社区讨论](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [反馈问题](https://github.com/kunkunkunQoQ/SonicRoute/issues)。
 
 **作者主页：[哔哩哔哩](https://b23.tv/TDqSAKM) | [爱发电](https://afdian.com/a/koukou021) | [GitHub](https://github.com/kunkunkunQoQ)**
 

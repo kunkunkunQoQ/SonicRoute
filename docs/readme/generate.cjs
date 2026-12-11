@@ -129,7 +129,7 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
       staticBadge('', text.support, '946CE6', shared.author.afdian, 'afdian')
     ].join(' '), '',
     '**' + text.tagline + '**', '', text.intro, '',
-    '📥 ' + [link(text.download, releaseUrl), link(text.editionChoice, '#downloads'), link(text.quickStartTitle, '#quick-start'), link(text.guideTitle, wiki(pages.guide)), link(text.sponsorTitle, shared.author.afdian)].join(' · '), '',
+    '📥 ' + [link(text.download, releaseUrl), link(text.editionChoice, '#downloads'), link(text.quickStartTitle, '#quick-start'), link(text.guideTitle, wiki(pages.guide)), link(text.discussions, shared.repository + '/discussions'), link(text.sponsorTitle, shared.author.afdian)].join(' · '), '',
     shared.minimumWindows + ' · x64 / ARM64' + experimentalSuffix + ' · ' + text.languages + ' · ' + link(text.license, 'LICENSE'), '',
     '<a name="interface-preview"></a>', '',
     '<table width="100%">',
@@ -189,13 +189,13 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     '> [!TIP]',
     '> **' + text.aiPromptTitle + '**' + colon + fill(text.aiPromptBody), '',
     '## 📌 ' + text.roadmapTitle, '', ...text.roadmapItems.map(item => '- ' + fill(item)), '',
-    link(text.roadmapFeedback, shared.repository + '/issues/new/choose') + period, '',
+    link(text.roadmapFeedback, shared.repository + '/issues/new/choose') + ' · ' + link(text.discussions, shared.repository + '/discussions') + period, '',
     '## 💖 ' + text.sponsorTitle, '', fill(text.sponsorIntro), '', fill(text.sponsorNote), '',
     '## 📜 ' + text.licenseTitle, '',
     ...text.licensePoints.map(item => '- ' + fill(item)), '',
     '---', '',
     `<a href="EASTER_EGGS.md" title="${attr(text.footerTitle)}"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="${attr(text.easterEgg)}"></a>`, '',
-    text.thanks + ' ' + link(text.footerDocs, shared.repository + '/wiki') + ' · ' + link(text.footerIssues, shared.repository + '/issues') + period, '',
+    text.thanks + ' ' + link(text.footerDocs, shared.repository + '/wiki') + ' · ' + link(text.discussions, shared.repository + '/discussions') + ' · ' + link(text.footerIssues, shared.repository + '/issues') + period, '',
     '**' + text.author + colon + [link(text.bilibili, shared.author.bilibili), link(text.afdian, shared.author.afdian), link('GitHub', shared.author.github)].join(' | ') + '**', '',
     `<div align="right"><sub><a href="${wiki(pages.ai)}">🤖 ${attr(text.aiWikiLabel)}</a></sub></div>`, ''
   ].join('\n');
@@ -239,6 +239,7 @@ function renderAI(shared) {
     '  license_transition: "From 2026-11-17, the covered project in this revision (including prior authored code) is offered under GPL-3.0-only to the extent licensed by the copyright holder. Prior MIT and custom-license grants remain valid; old tags/binaries are not relabeled. Third-party notices remain under their original licenses."',
     '  third_party_notices: ["packaging/AndroidLab/THIRD-PARTY-NOTICES.md", "packaging/Licenses/Windows-runtime.txt", "packaging/AndroidLab/QRCoder-LICENSE.txt", "packaging/Licenses/Windows-drawing.txt", "SonicRoute.AndroidAudio/AirPlay/AacEld.NOTICE.md", "SonicRoute.AndroidAudio/AirPlay/Compatibility/LICENSE-MIT.txt"]',
     '  wiki_root: "https://github.com/kunkunkunQoQ/SonicRoute/wiki"',
+    `  discussions: "${shared.repository}/discussions"`,
     `  downloads: "${shared.repository}/releases"`,
     `  store_url: "${shared.store}"`,
     `  store_lite_url: "${shared.storeLite}"`,

@@ -27,6 +27,7 @@ SCHEMA_SPEC:
   license_transition: "From 2026-11-17, the covered project in this revision (including prior authored code) is offered under GPL-3.0-only to the extent licensed by the copyright holder. Prior MIT and custom-license grants remain valid; old tags/binaries are not relabeled. Third-party notices remain under their original licenses."
   third_party_notices: ["packaging/AndroidLab/THIRD-PARTY-NOTICES.md", "packaging/Licenses/Windows-runtime.txt", "packaging/AndroidLab/QRCoder-LICENSE.txt", "packaging/Licenses/Windows-drawing.txt", "SonicRoute.AndroidAudio/AirPlay/AacEld.NOTICE.md", "SonicRoute.AndroidAudio/AirPlay/Compatibility/LICENSE-MIT.txt"]
   wiki_root: "https://github.com/kunkunkunQoQ/SonicRoute/wiki"
+  discussions: "https://github.com/kunkunkunQoQ/SonicRoute/discussions"
   downloads: "https://github.com/kunkunkunQoQ/SonicRoute/releases"
   store_url: "https://apps.microsoft.com/detail/9NQZGRTPM1NT"
   store_lite_url: "https://apps.microsoft.com/detail/9N37LQ8SMLF6"

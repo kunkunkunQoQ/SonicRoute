@@ -1,85 +1,48 @@
-title: "[Showcase / 分享]: "
 labels:
   - showcase
 body:
   - type: markdown
     attributes:
       value: |
-        ### 🎉 欢迎分享你的音频路由方案与自动化配方！/ Share Your Setup & Automation Recipes!
-        无论是双设备接力、游戏语音隔离、OBS 分轨录屏，还是手机与电脑协同玩法，都欢迎分享！
+        ### 🎉 欢迎分享你的主题外观、路由方案、自动化配方或社区工具！/ Share Your Themes, Setups, Recipes & Tools!
+        无论是**透明背景 PNG 主题搭配**、**`.srconfig` 便携配置**、**应用路由画布**、**自动化与 `sr` 脚本**，还是**多设备互联玩法 / 衍生工具**，都欢迎在这里晒出来！
 
-  - type: input
-    id: recipe_name
-    attributes:
-      label: 方案 / 配方名称 / Setup or Recipe Name
-      description: 给你的调校方案起个名字 / Give your setup or rule recipe a clear title
-      placeholder: "e.g., Zero-friction gaming + music separation with auto-headset switching"
-    validations:
-      required: true
+        > [!TIP]
+        > v2.02 导出的 `.srconfig` 配置文件会自动隔离本机开机自启、Windows Link 信任证书与接收端 PIN，可放心分享主题与规则结构（含脚本动作的规则导入时也会给出安全提示）。
 
   - type: dropdown
     id: category
     attributes:
-      label: 方案场景 / Scenario Category
-      description: 属于哪种典型使用场景 / Which use case fits best?
+      label: 分享类型 / Showcase Type
+      description: 选择最贴近你分享内容的场景 / Which category fits best?
       options:
-        - 🎮 游戏开黑与语音隔离 / Gaming + Voice Chat Separation
-        - 💼 居家办公与会议优先 / Work Calls & Background Ducking
-        - 🎚️ 多输出设备分控 / Multi-Device Volume Control
-        - 🎧 耳机与音箱自动接力 / Auto Switching Between Headset & Speakers
-        - 📹 OBS 推流与多轨录屏 / Streaming & Multi-Track Recording
-        - 📱 手机音频与虚拟屏协同 / Android Audio & Virtual Display Setup
-        - ⚡ 命令行 sr 与外设脚本流 / CLI (sr), AHK & Stream Deck Workflows
-    validations:
-      required: true
-
-  - type: input
-    id: devices
-    attributes:
-      label: 使用设备与外设 / Devices & Gear Used
-      description: 列出方案中涉及的耳机、音箱、声卡或控制器 / List headsets, speakers, DACs, phones, or macro pads
-      placeholder: "e.g., Logitech G PRO X + Edifier speakers + Stream Deck"
+        - 🎨 主题外观、透明背景图与裁切搭配 / Themes & Custom Backgrounds
+        - 🧩 应用路由画布与多设备转发 / Routing Canvas & Multi-Output Setup
+        - 🤖 自动化规则、快捷键与 sr 脚本 / Automation Recipes, Hotkeys & CLI (sr)
+        - 🖥️ 跨设备互联玩法（Windows Link / 蓝牙 / Android / AirPlay）/ Cross-Device Workflow
+        - 🎮 游戏开黑、语音隔离与 OBS 分轨 / Gaming, Voice & Streaming Setup
+        - 🛠️ 社区周边工具、版本整理与衍生项目 / Community Tools & Projects
     validations:
       required: true
 
   - type: textarea
-    id: config_details
+    id: showcase_content
     attributes:
-      label: 核心配置与规则步骤 / Setup & Automation Steps
-      description: 分享触发器与每步动作配置 / Describe triggers, devices, and automation steps
+      label: 玩法说明与效果展示 / Details & Showcase
+      description: 介绍你的效果、思路或亮点，可直接拖入/粘贴截图或 GIF / Describe what you built or tuned, and feel free to drop screenshots or GIFs here
+      placeholder: "分享你的搭配思路、截图效果或操作技巧... / Share how it looks, how it works, and any screenshots..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: config_or_tips
+    attributes:
+      label: 设备清单、配置步骤或 .srconfig / sr 片段（可选）/ Gear, Steps, or Snippets (Optional)
+      description: 如果涉及外设、自动化步骤、sr 命令行或避坑心得，可补充在这里 / Optionally list devices, rule steps, CLI snippets, or tips for others
       placeholder: |
-        - Trigger: cs2.exe enters foreground
-        - Step 1: Switch cs2.exe to Headset at 80%
-        - Step 2: Lower music player to 20% on Speakers
-        - Step 3: Show OSD confirmation
-    validations:
-      required: true
-
-  - type: textarea
-    id: rules_snippet
-    attributes:
-      label: 规则片段或 sr 命令行（可选）/ CLI Snippet or Rule Export (Optional)
-      description: 可贴出相关命令或 JSON 片段供参考 / Share reusable `sr` commands or rule snippets
-      placeholder: |
-        ```bash
-        sr "Gaming Mode"
-        ```
-    validations:
-      required: false
-
-  - type: textarea
-    id: screenshots
-    attributes:
-      label: 效果截图或录屏（可选）/ Screenshots or Clips (Optional)
-      description: 贴出快速面板或规则界面截图 / Drop screenshots of your Quick Panel or rule editor
-    validations:
-      required: false
-
-  - type: textarea
-    id: thoughts
-    attributes:
-      label: 心得与注意事项（可选）/ Tips & Caveats (Optional)
-      description: 值得注意的细节与避坑经验 / Any useful tips for others reproducing this setup?
-      placeholder: "e.g., Disable audio exclusive mode in Windows sound settings if games lock the endpoint..."
+        例如 / Example:
+        - 设备 / Gear: Headset + Speakers + Android phone
+        - 命令 / Command: `sr "Gaming Mode"`
+        - 心得 / Tip: ...
     validations:
       required: false

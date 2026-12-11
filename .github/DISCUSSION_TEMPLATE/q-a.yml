@@ -1,25 +1,24 @@
-title: "[Q&A / 咨询]: "
 labels:
   - question
 body:
   - type: markdown
     attributes:
       value: |
-        ### 💬 欢迎咨询 SonicRoute 使用、配置与搭配方案！/ Ask Questions About Usage & Setup!
+        ### 🙏 欢迎咨询 SonicRoute 使用与配置问题！/ Ask Questions About Usage & Setup!
 
         > [!IMPORTANT]
-        > **如果遇到软件崩溃、路由故障或异常报错 / Encountered a bug, crash, or broken route?**
-        > 请优先前往 **[GitHub Issues 提交 Bug 反馈](https://github.com/kunkunkunQoQ/SonicRoute/issues/new?template=bug_report.yml)**。 / Please file a **[Bug Report in Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues/new?template=bug_report.yml)** so it is tracked properly.
+        > **遇到软件崩溃、路由故障或异常报错？ / Encountered a bug, crash, or broken route?**
+        > 请优先前往 **[GitHub Issues 提交 Bug 报告](https://github.com/kunkunkunQoQ/SonicRoute/issues/new?template=bug_report.yml)**（Android 独立 App 问题请前往 [SonicRoute-App Issues](https://github.com/kunkunkunQoQ/SonicRoute-App/issues)）。
         >
-        > - 📖 **Wiki（简体中文）**：[使用指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [快捷键](https://github.com/kunkunkunQoQ/SonicRoute/wiki/03-%E5%BF%AB%E6%8D%B7%E9%94%AE) · [自动化规则](https://github.com/kunkunkunQoQ/SonicRoute/wiki/04-%E8%87%AA%E5%8A%A8%E5%8C%96%E8%A7%84%E5%88%99) · [常见问题](https://github.com/kunkunkunQoQ/SonicRoute/wiki/06-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98)
-        > - 🤖 **AI / English Reference**：[README.en.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/README.en.md) · [README.ai.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/README.ai.md)
+        > - 📖 **中文 Wiki**：[使用指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [快捷键](https://github.com/kunkunkunQoQ/SonicRoute/wiki/03-%E5%BF%AB%E6%8D%B7%E9%94%AE) · [自动化规则](https://github.com/kunkunkunQoQ/SonicRoute/wiki/04-%E8%87%AA%E5%8A%A8%E5%8C%96%E8%A7%84%E5%88%99) · [设备互联](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94) · [常见问题](https://github.com/kunkunkunQoQ/SonicRoute/wiki/06-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98)
+        > - 🤖 **English & AI Index**：[README.en.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/README.en.md) · [README.ai.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/master/README.ai.md)
 
   - type: checkboxes
     id: confirm_not_bug
     attributes:
       label: 提问前确认 / Before Asking
       options:
-        - label: 我确认本帖属于使用咨询或配置交流（软件故障将优先提交至 Issues）/ I confirm this is a usage question (bugs go to Issues)
+        - label: 我确认本帖属于使用咨询或配置交流（软件缺陷或崩溃请提交至 Issues）/ I confirm this is a usage or setup question (bugs go to Issues)
           required: true
 
   - type: dropdown
@@ -28,14 +27,16 @@ body:
       label: 咨询类别 / Category
       description: 问题主要涉及哪个功能 / Which feature does your question relate to?
       options:
-        - 🎧 应用声音分流与设备路由 / Per-App Audio Routing
-        - 🎚️ 快速面板与音量控制 / Quick Panel & Volume Controls
-        - 🖱️ 托盘滚轮盲操 / System Tray & Wheel Controls
-        - ⌨️ 全局快捷键与鼠标侧键 / Hotkeys & Input Hooks
-        - 🤖 自动化规则编排 / Automation Rules
-        - 💻 命令行 sr 与脚本联动 / CLI (sr) & Scripts
-        - 📱 Android 手机音频、镜像与虚拟屏 / Android Audio, Mirroring & Virtual Display
-        - ⚙️ 安装选型、运行库与自启 / Editions, .NET Runtime & Startup
+        - 🧩 应用路由画布、单应用分流与多设备转发 / Routing Canvas, Per-App Routing & Multi-Output
+        - 🎚️ 快速面板、电平表与托盘滚轮 / Quick Panel, Meters & Tray Wheel
+        - ⌨️ 全局快捷键与鼠标侧键 / Global Hotkeys & Mouse Bindings
+        - 🎙️ 麦克风控制与全局静音 / Microphone Routing & Global Mute
+        - 🤖 自动化规则与 sr 命令行 / Automation Rules & CLI (sr)
+        - 🖥️ Windows Link 电脑互联与蓝牙 A2DP 接收 / Windows Link & Bluetooth A2DP Reception
+        - 📱 Android 互联（ADB / 虚拟屏 / 伴侣 App）/ Android Integration (ADB / Virtual Display / Companion App)
+        - 🍎 AirPlay 音频与屏幕镜像接收 / AirPlay Audio & Screen Mirroring
+        - 🎨 主题背景裁切、OSD 与 .srconfig 配置迁移 / Themes, OSD & .srconfig Backup
+        - ⚙️ 版型选择、升级与开机自启 / Editions, Upgrading & Startup
         - 💬 其他使用疑问 / Other
     validations:
       required: true
@@ -44,59 +45,43 @@ body:
     id: edition
     attributes:
       label: 所用版本形态 / SonicRoute Edition
-      description: 请选择正在使用的版本 / Which edition are you using?
+      description: 请选择正在使用的版本（v2.00+ 便携版内置 Native AOT 运行时，免装 .NET）/ Which edition are you using?
       options:
-        - Full x64 (.NET 10, 含手机功能 / With Android integration)
-        - Lite x64 (.NET 10, 仅电脑音频 / PC audio only)
-        - Legacy x64 (.NET Framework 4.8, 免运行库版)
-        - Full ARM64 (.NET 10, 实验性 / Experimental)
-        - Lite ARM64 (.NET 10, 实验性 / Experimental)
+        - Full x64 (Native AOT 单文件，含跨设备互联 / With Cross-Device Features)
+        - Lite x64 (Native AOT 单文件，仅电脑音频 / PC Audio Only)
+        - Full ARM64 (Native AOT 实验版 / Experimental)
+        - Lite ARM64 (Native AOT 实验版 / Experimental)
         - Microsoft Store (Full)
-        - 历史 Lite NET8 (.NET 8, 已停更 / Discontinued)
-        - 自行编译构建 / Built from source
-    validations:
-      required: true
-
-  - type: input
-    id: summary
-    attributes:
-      label: 一句话问题概括 / Question Summary
-      description: 简明描述你想了解的问题 / Briefly summarize your question
-      placeholder: "e.g., How do I auto-route a game to headphones while lowering music volume on launch?"
+        - Microsoft Store (Lite)
+        - SonicRoute Android App (手机端独立/伴侣版)
+        - 历史版本 (v1.x / Legacy .NET 4.8 / NET8)
+        - 自行编译构建 / Built from Source
     validations:
       required: true
 
   - type: input
     id: env
     attributes:
-      label: 系统与设备环境（可选）/ OS & Audio Setup (Optional)
-      description: Windows 版本、SonicRoute 版本及耳机/音箱型号 / Windows version, SonicRoute version, and audio devices
-      placeholder: "e.g., Windows 11 24H2 + SonicRoute v1.31 Full x64 + USB headset + speakers"
+      label: 系统与版本环境（可选）/ OS & Version (Optional)
+      description: 建议注明 Windows 内部版本（Win+R 输入 winver）与 SonicRoute 版本号 / Windows build (`winver`) and SonicRoute version
+      placeholder: "e.g., Windows 11 24H2 (26100) + SonicRoute v2.02 Full x64"
     validations:
       required: false
 
   - type: textarea
     id: details
     attributes:
-      label: 详细背景与期望效果 / Details & Goal
-      description: 说明你的当前设置与期望达成的结果 / What are you trying to achieve and where are you stuck?
-      placeholder: "Describe your current workflow and expected result..."
+      label: 问题描述与期望效果 / Question & Goal
+      description: 说明你目前的配置、遇到卡点的地方以及想实现的效果 / What are you trying to achieve and where are you stuck?
+      placeholder: "描述你的使用场景、问题和期望结果... / Describe your workflow and expected result..."
     validations:
       required: true
 
   - type: textarea
-    id: tried
+    id: tried_and_attachments
     attributes:
-      label: 已尝试的设置或排查（可选）/ What You Already Tried (Optional)
-      description: 例如是否已在「保留的设备 / Kept devices」勾选设备，或在快速面板试过手动切换 / e.g., checked devices in Settings → Kept devices?
-      placeholder: "e.g., Checked headphones and speakers in Settings → Kept devices; hotkeys show OSD..."
-    validations:
-      required: false
-
-  - type: textarea
-    id: attachments
-    attributes:
-      label: 相关截图或规则（可选）/ Screenshots or Rule Config (Optional)
-      description: 粘贴快速面板、规则设置或 Windows 声音界面截图 / Attach Quick Panel or rule screenshots if helpful
+      label: 已尝试的排查与截图（可选）/ What You Tried & Screenshots (Optional)
+      description: 例如是否检查过「设置 → 显示的设备」、确认系统 ≥ Windows 10 2004 (19041)，或粘贴快速面板/画布截图 / e.g., checked Settings → Displayed devices, verified Windows build >= 19041, or attach screenshots
+      placeholder: "可补充已尝试的操作，或直接拖入截图 / Optional troubleshooting notes or screenshots..."
     validations:
       required: false

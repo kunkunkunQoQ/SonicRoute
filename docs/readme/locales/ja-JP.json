@@ -145,5 +145,6 @@
     "platformLabel": "対応 OS",
     "architectureLabel": "アーキテクチャ",
     "downloadCountLabel": "ダウンロード数",
-    "aiWikiLabel": "AI アシスタント向け資料"
+    "aiWikiLabel": "AI アシスタント向け資料",
+    "discussions": "ディスカッション"
 }

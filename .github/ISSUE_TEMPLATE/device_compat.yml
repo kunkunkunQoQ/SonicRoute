@@ -1,36 +1,39 @@
-name: 🎧 音频设备兼容性反馈 / Device Compatibility
-description: 分享耳机、USB DAC、蓝牙或虚拟声卡在 SonicRoute 下的表现与经验 / Report compatibility & tips for headsets, DACs, Bluetooth, or virtual drivers
+name: 🎧 设备与硬件兼容性反馈 / Device Compatibility
+description: 反馈耳机、USB DAC、蓝牙 A2DP、虚拟声卡、ARM64、Android ROM 或 AirPlay 实测表现 / Report compatibility for headsets, DACs, Bluetooth, ARM64, Android ROMs, or AirPlay
 title: "[Device]: "
 labels: [device-compat]
 body:
   - type: markdown
     attributes:
       value: |
-        ### 感谢参与硬件兼容性反馈！/ Thank you for sharing hardware compatibility reports!
-        无论「完美兼容」还是遇到特定驱动问题，你的实测反馈都能帮助更多用户顺利配置设备。
+        ### 感谢参与设备与硬件兼容性反馈！/ Thank you for sharing hardware compatibility reports!
+        无论「完美兼容」还是遇到特定驱动/机型限制，你的实测反馈都能帮助更多用户少走弯路（也可以直接在 [Discussions](https://github.com/kunkunkunQoQ/SonicRoute/discussions) 轻松发帖交流）。
 
   - type: input
     id: device_model
     attributes:
-      label: 音频设备 / 驱动名称与型号 / Device or Driver Model
-      description: 请尽可能注明品牌、型号与驱动 / Brand, model, and driver name if applicable
-      placeholder: "e.g., FiiO K7 (USB DAC) / Sony WH-1000XM5 (LDAC) / Voicemeeter Banana"
+      label: 设备 / 驱动 / 机型名称与型号 / Device, Driver, or Phone Model
+      description: 请尽可能注明品牌、型号、系统/ROM 版本与驱动 / Brand, model, OS/ROM, and driver name if applicable
+      placeholder: "e.g., FiiO K7 (USB DAC) / Sony WH-1000XM5 / Xiaomi 13 (HyperOS) / iPhone 15 / Surface ARM64"
     validations:
       required: true
 
   - type: dropdown
     id: connection_type
     attributes:
-      label: 连接方式 / Connection Type
-      description: 设备如何连接到电脑 / How does the device connect to Windows?
+      label: 设备或连接类型 / Device or Connection Type
+      description: 设备如何连接到电脑或属于哪类硬件环境 / How does the device connect or which hardware category is it?
       options:
         - USB 外置声卡 / USB DAC & Amp
-        - 蓝牙无线音频 / Bluetooth Audio (A2DP / HFP)
+        - 蓝牙耳机或蓝牙 A2DP 音频接收 / Bluetooth Headset or A2DP Audio Reception
         - 3.5mm / 6.35mm 模拟音频接口 / Analog Jack (Realtek / Onboard)
         - HDMI / DisplayPort 显示器音频 / Monitor Audio
         - 虚拟声卡驱动 / Virtual Driver (Voicemeeter, SteelSeries Sonar, Wave Link, etc.)
         - USB-C 便携解码线 / USB-C Dongle DAC
-        - 其他接口 / Other (Thunderbolt, PCIe, Optical)
+        - Android 手机或平板（ADB / 伴侣 App）/ Android Device (ADB / Companion App)
+        - Apple 设备（AirPlay 音频或屏幕镜像）/ Apple Device (AirPlay Audio or Mirroring)
+        - Windows ARM64 电脑环境 / Windows ARM64 PC
+        - 其他接口或设备 / Other (Thunderbolt, PCIe, Optical, LAN)
     validations:
       required: true
 
@@ -40,10 +43,10 @@ body:
       label: 兼容性结论 / Compatibility Result
       description: 整体使用表现 / Overall compatibility status
       options:
-        - 🟢 完美兼容：分流、默认切换、滑块与热插拔均正常 / Works great out of the box
-        - 🟡 基本可用：偶有小问题（如唤醒后需重切或步进略差）/ Mostly works with minor quirks
-        - 🟠 需特殊设置：需在 Windows 声音属性关闭独占模式等 / Works with configuration tweaks
-        - 🔴 严重问题：无法分流、爆音/无声或报错 / Major issues or broken routing
+        - 🟢 完美兼容：分流、转发、互联与热插拔均正常 / Works great out of the box
+        - 🟡 基本可用：偶有小问题（如唤醒后需重连或部分功能受限）/ Mostly works with minor quirks
+        - 🟠 需特殊设置：需关闭独占模式、放行防火墙或切换编码器等 / Works with configuration tweaks
+        - 🔴 严重问题：无法分流、无法连接、爆音/无声或报错 / Major issues or broken behavior
     validations:
       required: true
 
@@ -52,7 +55,7 @@ body:
     attributes:
       label: 系统与 SonicRoute 版本 / OS & SonicRoute Version
       description: 你的运行环境 / Windows & SonicRoute build used
-      placeholder: "e.g., Windows 11 24H2 + SonicRoute v1.31 Full x64"
+      placeholder: "e.g., Windows 11 24H2 (26100) + SonicRoute v2.02 Full x64"
     validations:
       required: true
 
@@ -60,8 +63,8 @@ body:
     id: details
     attributes:
       label: 使用表现与细节 / Observed Behavior & Details
-      description: 描述在多采样率、自动化规则或特定应用下的表现 / Behavior across sample rates, automation rules, or specific apps
-      placeholder: "Describe routing reliability, switching speed, audio glitches, etc..."
+      description: 描述在多输出转发、采样率切换、蓝牙/AirPlay/ADB 互联或自动化规则下的表现 / Behavior across routing, multi-output forwarding, links, or automation
+      placeholder: "Describe routing reliability, switching speed, audio glitches, link stability, etc..."
     validations:
       required: true
 
@@ -69,7 +72,7 @@ body:
     id: workaround
     attributes:
       label: 调校心得或解决方法（可选）/ Settings or Workarounds (Optional)
-      description: 若有有效配置技巧欢迎分享 / Any Windows audio settings or driver tweaks that helped?
+      description: 若有有效配置技巧欢迎分享；Android 兼容问题也可附上从设备 `...` 菜单导出的兼容性日志 / Any Windows, driver, or codec tweaks that helped?
       placeholder: "e.g., Disabling 'Allow applications to take exclusive control of this device' resolved the lock..."
     validations:
       required: false

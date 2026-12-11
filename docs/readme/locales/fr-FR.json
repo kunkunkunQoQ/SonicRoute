@@ -145,5 +145,6 @@
     "downloadCountLabel": "Téléchargements",
     "aiWikiLabel": "Documentation pour les assistants IA",
     "canvasAlt": "Fenêtre de SonicRoute 2.00 avec un trait plein entre une application et sa sortie principale, et une redirection en pointillés vers un deuxième périphérique.",
-    "deviceGuide": "Connexion des appareils"
+    "deviceGuide": "Connexion des appareils",
+    "discussions": "Discussions"
 }

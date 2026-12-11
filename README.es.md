@@ -10,7 +10,7 @@
 
 SonicRoute te permite controlar el audio de cada aplicación desde el área de notificación de Windows. Puedes escuchar música por los altavoces mientras el juego y el chat de voz suenan por los auriculares.
 
-📥 [Ver versiones en GitHub](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Comparar ediciones](#downloads) · [Primeros pasos](#quick-start) · [Guía de usuario (en chino)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Apoya SonicRoute](https://afdian.com/a/koukou021)
+📥 [Ver versiones en GitHub](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Comparar ediciones](#downloads) · [Primeros pasos](#quick-start) · [Guía de usuario (en chino)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Debates](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Apoya SonicRoute](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimental) · Interfaz en nueve idiomas · [GPL-3.0](LICENSE)
 
@@ -137,7 +137,7 @@ La documentación de la wiki está en chino simplificado.
 - **Experiencia de uso e interacción.** Está previsto mejorar la experiencia general y pulir las interacciones para que el manejo diario resulte más fluido e intuitivo.
 - **Aviso sobre el ritmo de actualizaciones (06/12/2026).** Debido a estudios y exámenes, las actualizaciones se ralentizan temporalmente y se prevé retomarlas a mediados de enero de 2027. El proyecto no dejará de mantenerse; el ritmo dependerá del tiempo y la energía disponibles. Más detalles en [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
-[Comparte una idea o informa de un problema](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
+[Comparte una idea o informa de un problema](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose) · [Debates](https://github.com/kunkunkunQoQ/SonicRoute/discussions).
 
 ## 💖 Apoya SonicRoute
 
@@ -155,7 +155,7 @@ Una estrella en GitHub o una recomendación a un amigo ayuda a que más gente de
 
 <a href="EASTER_EGGS.md" title="Un huevo de Pascua: ayer y mañana"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="Haz clic en la mascota para descubrir una sorpresa."></a>
 
-Gracias por usar SonicRoute. [Leer las guías (en chino)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [Informar de un problema](https://github.com/kunkunkunQoQ/SonicRoute/issues).
+Gracias por usar SonicRoute. [Leer las guías (en chino)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [Debates](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Informar de un problema](https://github.com/kunkunkunQoQ/SonicRoute/issues).
 
 **Autor: [Bilibili](https://b23.tv/TDqSAKM) | [Afdian](https://afdian.com/a/koukou021) | [GitHub](https://github.com/kunkunkunQoQ)**
 

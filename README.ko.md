@@ -10,7 +10,7 @@
 
 SonicRoute는 Windows 알림 영역에서 앱별로 소리를 조절할 수 있는 도구입니다. 음악은 스피커로 들으면서 게임과 음성 채팅은 헤드셋으로 들을 수 있습니다.
 
-📥 [GitHub 릴리스 페이지](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [에디션 선택](#downloads) · [세 단계로 시작하기](#quick-start) · [사용자 가이드(중국어 간체)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [SonicRoute 후원하기](https://afdian.com/a/koukou021)
+📥 [GitHub 릴리스 페이지](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [에디션 선택](#downloads) · [세 단계로 시작하기](#quick-start) · [사용자 가이드(중국어 간체)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [커뮤니티 토론](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [SonicRoute 후원하기](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64 (실험 버전) · 9개 언어 지원 · [GPL-3.0](LICENSE)
 
@@ -137,7 +137,7 @@ Full은 같은 휴대전화의 ADB와 SonicRoute Android 앱 채널 관리를 �
 - **사용 경험 및 인터랙션 개선.** 전반적인 사용 편의성을 높이고 조작감과 인터랙션을 다듬어 일상적으로 더욱 매끄럽고 편하게 쓸 수 있도록 개선할 계획입니다.
 - **업데이트 일정 안내(2026-12-06).** 학업 및 시험 일정으로 당분간 업데이트 속도를 잠시 늦추며, 2027년 1월 중순경 정상 업데이트를 재개할 예정입니다. 프로젝트 유지보수는 중단되지 않으며 향후 주기는 개인 시간과 여건에 맞춰 진행됩니다. 자세한 내용은 [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)를 참고하세요.
 
-[아이디어 공유 또는 문제 제보](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
+[아이디어 공유 또는 문제 제보](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose) · [커뮤니티 토론](https://github.com/kunkunkunQoQ/SonicRoute/discussions).
 
 ## 💖 SonicRoute 후원하기
 
@@ -155,7 +155,7 @@ GitHub에서 별표를 누르거나 친구에게 SonicRoute를 소개해 주셔�
 
 <a href="EASTER_EGGS.md" title="어제와 내일의 이스터 에그"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="마스코트의 이스터 에그 열기"></a>
 
-SonicRoute를 사용해 주셔서 감사합니다. [가이드 읽기(중국어 간체)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [문제 제보](https://github.com/kunkunkunQoQ/SonicRoute/issues).
+SonicRoute를 사용해 주셔서 감사합니다. [가이드 읽기(중국어 간체)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [커뮤니티 토론](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [문제 제보](https://github.com/kunkunkunQoQ/SonicRoute/issues).
 
 **제작자: [Bilibili](https://b23.tv/TDqSAKM) | [Afdian](https://afdian.com/a/koukou021) | [GitHub](https://github.com/kunkunkunQoQ)**
 

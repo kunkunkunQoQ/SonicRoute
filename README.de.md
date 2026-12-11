@@ -10,7 +10,7 @@
 
 Hören Sie Musik über die Lautsprecher und nutzen Sie das Headset für Spiele und Anrufe. Über das SonicRoute-Symbol im Infobereich von Windows wählen Sie für jede App ein Wiedergabe- und ein Aufnahmegerät und regeln die Lautstärke.
 
-📥 [GitHub-Releases öffnen](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Editionen vergleichen](#downloads) · [Schnellstart in 3 Schritten](#quick-start) · [Benutzerhandbuch (Chinesisch)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [SonicRoute unterstützen](https://afdian.com/a/koukou021)
+📥 [GitHub-Releases öffnen](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Editionen vergleichen](#downloads) · [Schnellstart in 3 Schritten](#quick-start) · [Benutzerhandbuch (Chinesisch)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Diskussionen](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [SonicRoute unterstützen](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimentell) · Neun Sprachen · [GPL-3.0](LICENSE)
 
@@ -137,7 +137,7 @@ Das Wiki ist derzeit auf vereinfachtem Chinesisch.
 - **Nutzungserlebnis und Interaktion.** Geplant sind Verbesserungen an Bedienkomfort und Interaktionen, damit sich SonicRoute im Alltag noch flüssiger und intuitiver steuern lässt.
 - **Hinweis zum Entwicklungsrhythmus (06.12.2026).** Wegen Studium und Prüfungen erscheinen neue Updates vorübergehend langsamer; eine Rückkehr zum regulären Rhythmus wird für Mitte Januar 2027 erwartet. Die Pflege wird fortgesetzt und richtet sich nach verfügbarer Zeit und Energie; Details unter [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
-[Idee teilen oder Problem melden](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
+[Idee teilen oder Problem melden](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose) · [Diskussionen](https://github.com/kunkunkunQoQ/SonicRoute/discussions).
 
 ## 💖 SonicRoute unterstützen
 
@@ -155,7 +155,7 @@ Mit einem Stern auf GitHub oder einer Empfehlung im Freundeskreis helfen Sie and
 
 <a href="EASTER_EGGS.md" title="Ein Easter Egg: gestern und morgen"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="Ein Klick auf das Maskottchen öffnet das Easter Egg."></a>
 
-Vielen Dank, dass Sie SonicRoute verwenden. [Anleitungen lesen (Chinesisch)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [Problem melden](https://github.com/kunkunkunQoQ/SonicRoute/issues).
+Vielen Dank, dass Sie SonicRoute verwenden. [Anleitungen lesen (Chinesisch)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [Diskussionen](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Problem melden](https://github.com/kunkunkunQoQ/SonicRoute/issues).
 
 **Autor: [Bilibili](https://b23.tv/TDqSAKM) | [Afdian](https://afdian.com/a/koukou021) | [GitHub](https://github.com/kunkunkunQoQ)**
 

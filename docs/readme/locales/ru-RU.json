@@ -145,5 +145,6 @@
     "platformLabel": "Платформа",
     "architectureLabel": "Архитектура",
     "downloadCountLabel": "Загрузки",
-    "aiWikiLabel": "Справочник для ИИ-ассистентов"
+    "aiWikiLabel": "Справочник для ИИ-ассистентов",
+    "discussions": "Обсуждения"
 }

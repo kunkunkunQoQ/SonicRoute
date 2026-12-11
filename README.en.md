@@ -10,7 +10,7 @@
 
 Play music through your speakers while games and calls use your headset. From the Windows system tray, SonicRoute lets you choose a playback device and microphone for each app and adjust its volume.
 
-📥 [GitHub releases](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Compare editions](#downloads) · [Quick start](#quick-start) · [User guide (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Support SonicRoute](https://afdian.com/a/koukou021)
+📥 [GitHub releases](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Compare editions](#downloads) · [Quick start](#quick-start) · [User guide (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Discussions](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Support SonicRoute](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimental) · Nine languages · [GPL-3.0](LICENSE)
 
@@ -137,7 +137,7 @@ The Wiki is currently in Chinese.
 - **User experience and interactions.** Planned work focuses on improving overall usability and refining interactions for a smoother, more intuitive everyday experience.
 - **Update cadence notice (2026-12-06).** Updates are temporarily slowed due to studies and exams and are expected to resume around mid-January 2027. Maintenance will not stop, with future updates paced by available time and energy; see [GitHub Issues (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 
-[Share an idea or report an issue](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose).
+[Share an idea or report an issue](https://github.com/kunkunkunQoQ/SonicRoute/issues/new/choose) · [Discussions](https://github.com/kunkunkunQoQ/SonicRoute/discussions).
 
 ## 💖 Support SonicRoute
 
@@ -155,7 +155,7 @@ A GitHub star or a recommendation to a friend helps others find SonicRoute. If s
 
 <a href="EASTER_EGGS.md" title="An Easter egg: yesterday and tomorrow"><img src="docs/images/mascot-cozy-knit.png" width="56" align="right" alt="Click the resting mascot to discover an Easter egg"></a>
 
-Thanks for using SonicRoute. [Read the guides (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [Report an issue](https://github.com/kunkunkunQoQ/SonicRoute/issues).
+Thanks for using SonicRoute. [Read the guides (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki) · [Discussions](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Report an issue](https://github.com/kunkunkunQoQ/SonicRoute/issues).
 
 **Author: [Bilibili](https://b23.tv/TDqSAKM) | [Afdian](https://afdian.com/a/koukou021) | [GitHub](https://github.com/kunkunkunQoQ)**
 

@@ -145,5 +145,6 @@
     "downloadCountLabel": "Downloads",
     "aiWikiLabel": "Reference for AI assistants",
     "canvasAlt": "SonicRoute 2.00 routing canvas with a solid line to the primary playback device and dashed lines to additional outputs.",
-    "deviceGuide": "Device connections (Chinese)"
+    "deviceGuide": "Device connections (Chinese)",
+    "discussions": "Discussions"
 }

@@ -7,7 +7,7 @@ body:
     attributes:
       value: |
         ### 感谢分享你的构想！/ Thank you for sharing your idea!
-        如果是开放式的构想或讨论，也欢迎先在 [Discussions · Ideas](https://github.com/kunkunkunQoQ/SonicRoute/discussions/categories/ideas) 交流。
+        如果是开放式的构想或讨论，欢迎先在 [Discussions · Ideas](https://github.com/kunkunkunQoQ/SonicRoute/discussions/categories/ideas) 交流碰撞。
 
   - type: dropdown
     id: module
@@ -15,15 +15,17 @@ body:
       label: 涉及的功能模块 / Target Area
       description: 该建议主要属于哪一部分 / Which component does this relate to?
       options:
+        - 应用路由画布与多设备转发 / Routing Canvas & Multi-Output Forwarding
         - 自动化规则与编排引擎 / Automation Rules & Actions
-        - 应用音频分流与输出管理 / Per-App Output Routing
         - 录音设备与麦克风控制 / Input Devices & Microphone Mute
-        - 快速面板与桌面交互 / Quick Panel & UI/UX
-        - 托盘滚轮盲操 / System Tray & Wheel Controls
-        - 命令行与 IPC 联动 / CLI (sr) & Named Pipe IPC
-        - 全局快捷键 / Global Hotkeys & Mouse Buttons
-        - 屏幕浮动提示 / On-Screen Display (OSD)
-        - Android 手机音频、镜像与虚拟屏 / Android Phone Integration & Virtual Display
+        - 快速面板、托盘滚轮与桌面交互 / Quick Panel, Tray Wheel & UI/UX
+        - 命令行 sr 与 IPC 联动 / CLI (sr) & Named Pipe IPC
+        - 全局快捷键与鼠标侧键 / Global Hotkeys & Mouse Bindings
+        - Windows Link 局域网电脑互联 / Windows Link (LAN PC-to-PC)
+        - 蓝牙 A2DP 音频接收 / Bluetooth A2DP Reception
+        - Android 互联（ADB / 虚拟屏 / 伴侣 App）/ Android Integration & Virtual Display
+        - AirPlay 音频与屏幕镜像接收 / AirPlay Receiver
+        - 主题背景裁切、OSD 与 .srconfig 配置 / Themes, OSD & .srconfig
         - 硬件兼容与虚拟声卡 / Hardware & Virtual Audio Compatibility
         - 国际化与多语言本地化 / Localization & Translations
         - 其他周边联动 / Other
@@ -77,5 +79,5 @@ body:
       options:
         - label: 我已确认当前版本与 README / Wiki 中尚无此原生功能 / I checked existing features in README and confirmed this is not yet supported
           required: true
-        - label: 我理解 SonicRoute 优先采用事件驱动与低闲时开销设计 / I understand SonicRoute favors event-driven, low-idle-CPU designs
+        - label: 我理解 SonicRoute 优先采用事件驱动、低闲时开销与免虚拟声卡设计 / I understand SonicRoute favors event-driven, low-idle-CPU, driverless designs
           required: true
