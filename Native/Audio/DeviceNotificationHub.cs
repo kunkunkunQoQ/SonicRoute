@@ -8,6 +8,8 @@ internal static unsafe partial class DeviceNotificationHub
 {
     private static readonly object Gate = new();
     private static Sources? _active;
+    internal static event Action<nint>? EndpointInvalidated;
+    internal static void NotifyEndpointInvalidated(nint id) => EndpointInvalidated?.Invoke(id);
     internal static IDisposable Subscribe(IDeviceNotifications observer)
     {
         lock (Gate)
@@ -78,13 +80,32 @@ internal sealed partial class DeviceBroadcast : IDeviceNotifications
         return next.Length == 0;
     }
     public int OnDeviceStateChanged(nint id, uint state)
-    { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceStateChanged(id, state); return 0; }
+    {
+        DeviceNotificationHub.NotifyEndpointInvalidated(id);
+        foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceStateChanged(id, state);
+        return 0;
+    }
     public int OnDeviceAdded(nint id)
     { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceAdded(id); return 0; }
     public int OnDeviceRemoved(nint id)
-    { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceRemoved(id); return 0; }
+    {
+        DeviceNotificationHub.NotifyEndpointInvalidated(id);
+        foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceRemoved(id);
+        return 0;
+    }
     public int OnDefaultDeviceChanged(int flow, int role, nint id)
     { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDefaultDeviceChanged(flow, role, id); return 0; }
+    private static readonly Guid AudioEngineProps = new("F19F064D-082C-4E27-BC73-6882A1BB8E4C");
+    private static readonly Guid AudioEndpointProps = new("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E");
+
+    internal static bool IsFormatOrEnhancementKey(PropertyKey key) =>
+        (key.Format == AudioEngineProps && key.Id is 0 or 3) ||
+        (key.Format == AudioEndpointProps && key.Id == 5);
+
     public int OnPropertyValueChanged(nint id, PropertyKey key)
-    { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnPropertyValueChanged(id, key); return 0; }
+    {
+        if (IsFormatOrEnhancementKey(key)) DeviceNotificationHub.NotifyEndpointInvalidated(id);
+        foreach (var listener in Volatile.Read(ref _listeners)) listener.OnPropertyValueChanged(id, key);
+        return 0;
+    }
 }

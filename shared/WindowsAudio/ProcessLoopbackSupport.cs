@@ -1,5 +1,10 @@
 using System;
 using System.Threading;
+#if !NETFRAMEWORK
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Runtime.Intrinsics;
+#endif
 
 namespace SonicRoute.Native.Audio;
 
@@ -69,11 +74,57 @@ internal static class ProcessLoopbackSupport
 
     internal static void FloatToPcm16(ReadOnlySpan<float> input, Span<short> output)
     {
-        for (int i = 0; i < input.Length; i++)
+        int i = 0;
+#if !NETFRAMEWORK
+        if (Vector256.IsHardwareAccelerated && input.Length >= 8)
+        {
+            var scale = Vector256.Create(32768f);
+            var min = Vector256.Create((float)short.MinValue);
+            var max = Vector256.Create((float)short.MaxValue);
+            var inf = Vector256.Create(float.PositiveInfinity);
+            var zero = Vector256<float>.Zero;
+            ref float srcRef = ref MemoryMarshal.GetReference(input);
+            ref short dstRef = ref MemoryMarshal.GetReference(output);
+            int limit = input.Length - 8;
+            for (; i <= limit; i += 8)
+            {
+                var v = Vector256.LoadUnsafe(ref srcRef, (nuint)i);
+                var valid = Vector256.LessThan(Vector256.Abs(v), inf); // false for NaN and ±Infinity
+                v = Vector256.ConditionalSelect(valid, v * scale, zero);
+                v = Vector256.Min(max, Vector256.Max(min, Vector256.Round(v)));
+                var ints = Vector256.ConvertToInt32(v);
+                var packed = Vector128.Narrow(ints.GetLower(), ints.GetUpper());
+                packed.StoreUnsafe(ref dstRef, (nuint)i);
+            }
+        }
+        else if (Vector128.IsHardwareAccelerated && input.Length >= 4)
+        {
+            var scale = Vector128.Create(32768f);
+            var min = Vector128.Create((float)short.MinValue);
+            var max = Vector128.Create((float)short.MaxValue);
+            var inf = Vector128.Create(float.PositiveInfinity);
+            var zero = Vector128<float>.Zero;
+            ref float srcRef = ref MemoryMarshal.GetReference(input);
+            ref short dstRef = ref MemoryMarshal.GetReference(output);
+            int limit = input.Length - 4;
+            for (; i <= limit; i += 4)
+            {
+                var v = Vector128.LoadUnsafe(ref srcRef, (nuint)i);
+                var valid = Vector128.LessThan(Vector128.Abs(v), inf);
+                v = Vector128.ConditionalSelect(valid, v * scale, zero);
+                v = Vector128.Min(max, Vector128.Max(min, Vector128.Round(v)));
+                var ints = Vector128.ConvertToInt32(v);
+                var packed = Vector128.Narrow(ints, Vector128<int>.Zero);
+                Unsafe.WriteUnaligned(ref Unsafe.As<short, byte>(ref Unsafe.Add(ref dstRef, i)), packed.AsUInt64().GetElement(0));
+            }
+        }
+#endif
+        for (; i < input.Length; i++)
         {
             float value = input[i];
-            output[i] = float.IsNaN(value) ? (short)0 :
-                (short)Math.Min(short.MaxValue, Math.Max(short.MinValue, Math.Round(value * 32768f)));
+            output[i] = float.IsFinite(value)
+                ? (short)Math.Min(short.MaxValue, Math.Max(short.MinValue, Math.Round(value * 32768f)))
+                : (short)0;
         }
     }
 }

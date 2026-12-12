@@ -8,11 +8,20 @@ internal readonly partial struct AudioThreadPriority : IDisposable
     private readonly nint _handle;
     private AudioThreadPriority(nint handle) => _handle = handle;
 
-    internal static AudioThreadPriority Enter() => new(AvSetMmThreadCharacteristics("Audio", out _));
+    internal static AudioThreadPriority Enter(bool proAudio = false)
+    {
+        nint handle = proAudio ? AvSetMmThreadCharacteristics("Pro Audio", out _) : 0;
+        if (handle == 0) handle = AvSetMmThreadCharacteristics("Audio", out _);
+        if (handle != 0 && proAudio) AvSetMmThreadPriority(handle, 1); // AVRT_PRIORITY_HIGH
+        return new(handle);
+    }
     public void Dispose() { if (_handle != 0) AvRevertMmThreadCharacteristics(_handle); }
 
     [LibraryImport("avrt.dll", EntryPoint = "AvSetMmThreadCharacteristicsW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint AvSetMmThreadCharacteristics(string name, out uint taskIndex);
+    [LibraryImport("avrt.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static partial bool AvSetMmThreadPriority(nint handle, int priority);
     [LibraryImport("avrt.dll")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool AvRevertMmThreadCharacteristics(nint handle);
@@ -23,7 +32,8 @@ internal sealed unsafe class AudioClockReader : IDisposable
     private static readonly Guid AudioClock = new("CD63314F-3FBA-4A1B-812C-EF96358728E7");
     private readonly Com _service;
     private readonly ulong _frequency;
-    private long _nextRead;
+    private long _nextRead, _startedAt;
+    private int _startupReads;
     private AudioClockEstimate _estimate;
 
     private AudioClockReader(Com service, ulong frequency) => (_service, _frequency) = (service, frequency);
@@ -45,16 +55,38 @@ internal sealed unsafe class AudioClockReader : IDisposable
         finally { clock?.Dispose(); }
     }
 
-    internal double RateAt(long now)
+    internal double RateAt(long now) => RateAt(now, out _, out _);
+
+    internal double RateAt(long now, out double playedSeconds) => RateAt(now, out playedSeconds, out _);
+
+    internal double RateAt(long now, out double playedSeconds, out ulong positionQpc)
     {
+        playedSeconds = double.NaN;
+        positionQpc = 0;
         ulong reference = AudioClockEstimate.ToQpc(now);
+        if (_startedAt == 0) _startedAt = now;
+        // Skip the first 40 ms after start/reset: some virtual drivers (e.g. Steam Streaming
+        // Speakers) return a stale/unsettled initial position during the first period.
+        if (now - _startedAt < Stopwatch.Frequency / 25)
+            return _estimate.RateAt(reference);
         if (now >= _nextRead)
         {
-            _nextRead = now + Stopwatch.Frequency / 4;
+            // Sample faster during the first second so multi-sink sync locks promptly,
+            // then back off to 4 Hz in steady state.
+            long interval = _startupReads < 16 ? Stopwatch.Frequency / 32 : Stopwatch.Frequency / 4;
+            _nextRead = now + interval;
             ulong position = 0, qpc = 0;
             if (((delegate* unmanaged[Stdcall]<nint,ulong*,ulong*,int>)_service.Slot(4))(_service.Handle, &position, &qpc) == 0 &&
                 AudioClockEstimate.IsPlausible(qpc, reference))
+            {
                 _estimate.Observe(position, qpc, _frequency);
+                if (position != 0)
+                {
+                    playedSeconds = position / (double)_frequency;
+                    positionQpc = qpc;
+                    if (_startupReads < 16) ++_startupReads;
+                }
+            }
         }
         return _estimate.RateAt(reference);
     }
@@ -62,6 +94,8 @@ internal sealed unsafe class AudioClockReader : IDisposable
     internal void Reset()
     {
         _nextRead = 0;
+        _startedAt = 0;
+        _startupReads = 0;
         _estimate = default;
     }
 
@@ -115,7 +149,10 @@ internal struct AudioDrift
 
     // Use the trough over a window so packet bursts do not modulate pitch. The
     // clocks seed the correction, and queue feedback also works without either clock.
-    internal double Observe(long now, double waterSeconds, double targetSeconds, double clockRatio)
+    // fastConverge allows slightly brisker bounded convergence (up to +/-0.55%) during
+    // initial startup lock when joining active audio mid-stream without silent lead-in.
+    internal double Observe(long now, double waterSeconds, double targetSeconds, double clockRatio,
+        bool integrate = true, bool fastConverge = false)
     {
         if (_window == 0)
         {
@@ -123,15 +160,29 @@ internal struct AudioDrift
             _lowWater = waterSeconds;
         }
         _lowWater = Math.Min(_lowWater, waterSeconds);
-        if (now - _window >= Stopwatch.Frequency / 2)
+        long span = fastConverge ? Stopwatch.Frequency / 4 : Stopwatch.Frequency / 2;
+        if (now - _window >= span)
         {
             double elapsed = (now - _window) / (double)Stopwatch.Frequency;
-            double error = Math.Clamp(_lowWater - targetSeconds, -0.018, 0.018);
-            _error += (_error == 0 ? 1d : 0.30) * (error - _error);
-            _integral = Math.Clamp(_integral + _error * 0.015 * Math.Min(elapsed, 1), -0.002, 0.002);
+            double error = Math.Clamp(_lowWater - targetSeconds, -0.025, 0.025);
+            // A moving sync target or a queue clamped at zero cannot provide
+            // a steady signed error. Don't integrate that into a pitch change.
+            if (!integrate)
+            {
+                _error = error;
+                _integral = 0;
+            }
+            else
+            {
+                _error += (_error == 0 ? 1d : 0.30) * (error - _error);
+                _integral = Math.Clamp(_integral + _error * 0.015 * Math.Min(elapsed, 1), -0.002, 0.002);
+            }
             double clock = Math.Clamp(clockRatio - 1, -0.00075, 0.00075);
-            double desired = Math.Clamp(clock + 0.18 * _error + _integral, -0.004, 0.004);
-            _correction += Math.Clamp(desired - _correction, -0.00035, 0.00035);
+            double gain = fastConverge && Math.Abs(_error) > 0.004 ? 0.32 : 0.18;
+            double maxRate = fastConverge && Math.Abs(_error) > 0.004 ? 0.0055 : 0.0035;
+            double maxStep = fastConverge ? 0.0009 : 0.00035;
+            double desired = Math.Clamp(clock + gain * _error + _integral, -maxRate, maxRate);
+            _correction += Math.Clamp(desired - _correction, -maxStep, maxStep);
             _window = now;
             _lowWater = waterSeconds;
         }

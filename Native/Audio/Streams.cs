@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.Marshalling;
+using System.Runtime.Intrinsics;
 
 namespace SonicRoute.Native.Audio;
 
@@ -34,7 +36,7 @@ internal abstract unsafe class AudioStream : IDisposable
         _running = false;
         Com.Check(Client.Call(12), "IAudioClient.Reset");
     }
-    public void Dispose()
+    public virtual void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
@@ -50,16 +52,16 @@ internal sealed unsafe class PcmRender : AudioStream
     internal int PeriodFrames => (int)Settings.PeriodFrames;
     internal bool FloatOutput => Settings.Format.Tag == 3;
 
-    internal PcmRender(Com endpoint, Guid session, bool preferMix = false)
-        : this(endpoint, session, PcmFormat.Stereo48(), preferMix, 5, [0, 20, 100]) { }
+    internal PcmRender(Com endpoint, Guid session, bool preferMix = false, bool allowSurround = false, int periodFloorMs = 5)
+        : this(endpoint, session, PcmFormat.Stereo48(), preferMix, periodFloorMs, [0, 20, 100], allowSurround) { }
 
     internal PcmRender(Com endpoint, Guid? session, PcmFormat requested, bool preferMix,
-        int periodFloorMs, ReadOnlySpan<int> fallbackMs)
+        int periodFloorMs, ReadOnlySpan<int> fallbackMs, bool allowSurround = false)
     {
         try
         {
             Client = SharedAudioBuffers.OpenSharedRender(endpoint, requested, preferMix, session, BufferEvent,
-                periodFloorMs, fallbackMs, out var settings);
+                periodFloorMs, fallbackMs, out var settings, allowSurround);
             Settings = settings;
             Service = SharedAudioBuffers.OpenRenderService(Client);
             _capacity = SharedAudioBuffers.Capacity(Client);
@@ -78,25 +80,94 @@ internal sealed unsafe class PcmRender : AudioStream
         SharedAudioBuffers.Acquire(Service!, (uint)frames);
         SharedAudioBuffers.Release(Service!, (uint)frames, 2);
     }
-    internal void WriteFloat(ReadOnlySpan<float> stereo)
+    internal void WriteFloat(ReadOnlySpan<float> stereo, float gain = 1f)
     {
-        if (FloatOutput) { WriteAvailable(MemoryMarshal.AsBytes(stereo)); return; }
+        if ((stereo.Length & 1) != 0) throw new ArgumentException("Partial stereo frame.", nameof(stereo));
+        int channels = Settings.Format.Channels;
         uint frames = (uint)stereo.Length / 2;
         nint target = SharedAudioBuffers.Acquire(Service!, frames);
         uint committed = 0;
         try
         {
-            var pcm = new Span<short>((void*)target, stereo.Length);
-            for (int i = 0; i < stereo.Length; i++)
-                pcm[i] = float.IsFinite(stereo[i])
-                    ? (short)Math.Clamp((int)MathF.Round(stereo[i] * 32768f), short.MinValue, short.MaxValue) : (short)0;
+            if (FloatOutput)
+            {
+                var pcm = new Span<float>((void*)target, (int)frames * channels);
+                if (channels == 2)
+                {
+                    int i = 0;
+                    if (Vector256.IsHardwareAccelerated && stereo.Length >= 8)
+                    {
+                        var vMin = Vector256.Create(-1f);
+                        var vMax = Vector256.Create(1f);
+                        ref float srcRef = ref MemoryMarshal.GetReference(stereo);
+                        ref float dstRef = ref MemoryMarshal.GetReference(pcm);
+                        int limit = stereo.Length - 8;
+                        if (gain == 1f)
+                        {
+                            for (; i <= limit; i += 8)
+                            {
+                                var v = Vector256.LoadUnsafe(ref srcRef, (nuint)i);
+                                Vector256.Min(vMax, Vector256.Max(vMin, v)).StoreUnsafe(ref dstRef, (nuint)i);
+                            }
+                        }
+                        else
+                        {
+                            var vGain = Vector256.Create(gain);
+                            for (; i <= limit; i += 8)
+                            {
+                                var v = Vector256.LoadUnsafe(ref srcRef, (nuint)i) * vGain;
+                                Vector256.Min(vMax, Vector256.Max(vMin, v)).StoreUnsafe(ref dstRef, (nuint)i);
+                            }
+                        }
+                    }
+                    for (; i < stereo.Length; i++) pcm[i] = Math.Clamp(stereo[i] * gain, -1f, 1f);
+                }
+                else if (channels == 8 && Vector256.IsHardwareAccelerated)
+                {
+                    // Single-pass fused gain + clamp + 256-bit 8-channel expansion:
+                    // [L, R, 0, 0, 0, 0, 0, 0] eliminates both separate clamp pass and buffer clear.
+                    ref float dstRef = ref MemoryMarshal.GetReference(pcm);
+                    ref float srcRef = ref MemoryMarshal.GetReference(stereo);
+                    for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += 8)
+                    {
+                        var frame = Vector256.Create(
+                            Math.Clamp(Unsafe.Add(ref srcRef, i) * gain, -1f, 1f),
+                            Math.Clamp(Unsafe.Add(ref srcRef, i + 1) * gain, -1f, 1f),
+                            0f, 0f, 0f, 0f, 0f, 0f);
+                        frame.StoreUnsafe(ref dstRef, (nuint)dst);
+                    }
+                }
+                else
+                {
+                    pcm.Clear();
+                    for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += channels)
+                    {
+                        pcm[dst] = Math.Clamp(stereo[i] * gain, -1f, 1f);
+                        pcm[dst + 1] = Math.Clamp(stereo[i + 1] * gain, -1f, 1f);
+                    }
+                }
+            }
+            else
+            {
+                var pcm = new Span<short>((void*)target, stereo.Length);
+                if (gain == 1f) ProcessLoopbackSupport.FloatToPcm16(stereo, pcm);
+                else
+                {
+                    for (int i = 0; i < stereo.Length; i++)
+                    {
+                        float s = stereo[i] * gain;
+                        pcm[i] = float.IsNaN(s) || float.IsInfinity(s) ? (short)0
+                            : (short)Math.Clamp((int)MathF.Round(Math.Clamp(s, -1f, 1f) * 32767f), short.MinValue, short.MaxValue);
+                    }
+                }
+            }
             committed = frames;
         }
         finally { SharedAudioBuffers.Release(Service!, committed, 0); }
     }
     internal void WriteFloat(int frames, PcmFloatFill fill)
     {
-        if (!FloatOutput) throw new InvalidOperationException("Expected a float render stream.");
+        if (!FloatOutput || Settings.Format.Channels != 2) throw new InvalidOperationException("Expected a stereo float render stream.");
         nint target = SharedAudioBuffers.Acquire(Service!, (uint)frames);
         uint committed = 0;
         try
@@ -108,6 +179,7 @@ internal sealed unsafe class PcmRender : AudioStream
     }
     internal void WritePcm16(ReadOnlySpan<short> stereo, float gain)
     {
+        if ((stereo.Length & 1) != 0) throw new ArgumentException("Partial stereo frame.", nameof(stereo));
         if (!FloatOutput && gain == 1f) { WriteAvailable(MemoryMarshal.AsBytes(stereo)); return; }
         uint frames = (uint)stereo.Length / 2;
         nint target = SharedAudioBuffers.Acquire(Service!, frames);
@@ -116,9 +188,46 @@ internal sealed unsafe class PcmRender : AudioStream
         {
             if (FloatOutput)
             {
-                var pcm = new Span<float>((void*)target, stereo.Length);
-                for (int i = 0; i < stereo.Length; i++)
-                    pcm[i] = Math.Clamp(stereo[i] * (gain / 32768f), -1f, 1f);
+                int channels = Settings.Format.Channels;
+                var pcm = new Span<float>((void*)target, (int)frames * channels);
+                float scale = gain / 32768f;
+                if (channels == 2 && Vector256.IsHardwareAccelerated && stereo.Length >= 8)
+                {
+                    var vScale = Vector256.Create(scale);
+                    var vMin = Vector256.Create(-1f);
+                    var vMax = Vector256.Create(1f);
+                    ref short srcRef = ref MemoryMarshal.GetReference(stereo);
+                    ref float dstRef = ref MemoryMarshal.GetReference(pcm);
+                    int i = 0, limit = stereo.Length - 8;
+                    for (; i <= limit; i += 8)
+                    {
+                        var s16 = Vector128.LoadUnsafe(ref srcRef, (nuint)i);
+                        var (lo, hi) = Vector128.Widen(s16);
+                        var f = Vector256.ConvertToSingle(Vector256.Create(lo, hi)) * vScale;
+                        Vector256.Min(vMax, Vector256.Max(vMin, f)).StoreUnsafe(ref dstRef, (nuint)i);
+                    }
+                    for (; i < stereo.Length; i++) pcm[i] = Math.Clamp(stereo[i] * scale, -1f, 1f);
+                }
+                else if (channels == 8 && Vector256.IsHardwareAccelerated)
+                {
+                    ref short srcRef = ref MemoryMarshal.GetReference(stereo);
+                    ref float dstRef = ref MemoryMarshal.GetReference(pcm);
+                    for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += 8)
+                    {
+                        float l = Math.Clamp(Unsafe.Add(ref srcRef, i) * scale, -1f, 1f);
+                        float r = Math.Clamp(Unsafe.Add(ref srcRef, i + 1) * scale, -1f, 1f);
+                        Vector256.Create(l, r, 0f, 0f, 0f, 0f, 0f, 0f).StoreUnsafe(ref dstRef, (nuint)dst);
+                    }
+                }
+                else
+                {
+                    if (channels != 2) pcm.Clear();
+                    for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += channels)
+                    {
+                        pcm[dst] = Math.Clamp(stereo[i] * scale, -1f, 1f);
+                        pcm[dst + 1] = Math.Clamp(stereo[i + 1] * scale, -1f, 1f);
+                    }
+                }
             }
             else
             {
@@ -207,6 +316,7 @@ internal sealed unsafe class ProcessCapture : AudioStream
 {
     private readonly CancellationToken _token;
     private readonly WaitHandle[] _waits;
+    private readonly int _resumeIndex = -1;
     private readonly CapturedPcmPool _packets = new();
     private readonly int _pollMilliseconds;
     private readonly bool _floatSamples, _excludeProcessTree;
@@ -244,7 +354,7 @@ internal sealed unsafe class ProcessCapture : AudioStream
                 capture.Start();
                 previouslyStarted = true;
                 started?.Invoke(capture);
-                using var priority = AudioThreadPriority.Enter();
+                using var priority = AudioThreadPriority.Enter(proAudio: true);
                 while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
             }
             catch (COMException error) when (!previouslyStarted && ProcessLoopbackSupport.IsUnsupported(error.HResult))
@@ -296,13 +406,27 @@ internal sealed unsafe class ProcessCapture : AudioStream
         finally { handler.Abandon(); }
     }
     internal ProcessCapture(uint pid,Guid session,CancellationToken token,bool preferEvents = true,
-        bool excludeProcessTree = false, WaitHandle? resume = null) : base(Activate(pid,token,excludeProcessTree))
+        bool excludeProcessTree = false, WaitHandle? resume = null, WaitHandle? extraWake = null) : base(Activate(pid,token,excludeProcessTree))
     {
         _token = token;
         _excludeProcessTree = excludeProcessTree;
         try
         {
-            _waits = resume == null ? [token.WaitHandle, BufferEvent] : [token.WaitHandle, resume, BufferEvent];
+            if (resume != null && extraWake != null)
+            {
+                _waits = [token.WaitHandle, resume, extraWake, BufferEvent];
+                _resumeIndex = 1;
+            }
+            else if (resume != null)
+            {
+                _waits = [token.WaitHandle, resume, BufferEvent];
+                _resumeIndex = 1;
+            }
+            else if (extraWake != null)
+            {
+                _waits = [token.WaitHandle, extraWake, BufferEvent];
+            }
+            else _waits = [token.WaitHandle, BufferEvent];
             var pcm = PcmFormat.Stereo48();
             int hr = TryInitialize(pcm, preferEvents ? 0 : 200_000, preferEvents, reopen: false);
             if (hr < 0 && preferEvents) hr = TryInitialize(pcm, 200_000, events: true, reopen: true);
@@ -346,7 +470,7 @@ internal sealed unsafe class ProcessCapture : AudioStream
         int wait = EventDriven ? timeoutMs : timeoutMs < 0 ? _pollMilliseconds : Math.Min(_pollMilliseconds, timeoutMs);
         int signaled = WaitHandle.WaitAny(_waits, wait);
         _token.ThrowIfCancellationRequested();
-        if (_waits.Length == 3 && signaled == 1) return false;
+        if (_resumeIndex >= 0 && signaled == _resumeIndex) return false;
         return !EventDriven || signaled != WaitHandle.WaitTimeout;
     }
     internal void Drain(PcmPacket packet) => DrainCore(packet, null);

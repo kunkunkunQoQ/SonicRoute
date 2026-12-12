@@ -82,6 +82,7 @@ internal static partial class LocalAppOutputMirrors
     private sealed partial class Route
     {
         private readonly MirrorMeasurement _measurement = new();
+        private readonly AppCaptureController _captureController = new();
         internal string? GainAppKey { get; private set; }
 
         internal Sink? GetSink(string id)
@@ -103,6 +104,7 @@ internal static partial class LocalAppOutputMirrors
                 foreach (var sink in next) ApplyGainToSink(sink, ReadGain(this, sink));
                 var previous = Interlocked.Exchange(ref _sinks, next);
                 if (register) Routes[ProcessId] = this;
+                _captureController.NotifySinksChanged();
                 return previous;
             }
         }
@@ -115,44 +117,97 @@ internal static partial class LocalAppOutputMirrors
         private Task CaptureNativeAsync(Action started) => Task.Factory.StartNew(() =>
         {
             bool ready = false;
-            ProcessCapture? active = null;
-            long priorDiscontinuities = 0;
+            Func<long> readDiscontinuities = static () => 0;
 #if SONICROUTE_PHONE
             float[]? phoneScratch = null;
 #endif
+            HashSet<string> ActiveDesktopSinkIds()
+            {
+                var set = new HashSet<string>(Ids);
+                foreach (var sink in Sinks)
+                    if (sink.DesktopPlayer is { EndpointId: { Length: > 0 } id })
+                        set.Add(id);
+                return set;
+            }
+            using var sharedResampler = new SharedRateResampler();
             void Deliver(CapturedPcm pcm)
             {
                 bool measure = _measurement.Enabled;
                 long before = measure ? Stopwatch.GetTimestamp() : 0;
                 long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
                 var outputs = Sinks;
-                // Keep logical gains independent. Fold aliases to ONE PCM writer per
-                // physical endpoint; a muted alias must not silence an audible one.
+                int desktopCount = 0;
+                Span<int> desktopIndices = outputs.Length <= 16 ? stackalloc int[outputs.Length] : new int[outputs.Length];
+                Span<int> desktopLeads = outputs.Length <= 16 ? stackalloc int[outputs.Length] : new int[outputs.Length];
                 for (int i = 0; i < outputs.Length; i++)
                 {
                     int winner = MirrorAliasPolicy.Winner(outputs, i,
                         static s => s.DesktopPlayer?.EndpointId, static s => s.DesktopPlayer?.DeliveryGain ?? -1);
-                    if (winner >= 0) outputs[winner].DesktopPlayer!.Write(pcm);
+                    if (winner >= 0)
+                    {
+                        desktopIndices[desktopCount] = winner;
+                        desktopLeads[desktopCount] = outputs[winner].DesktopPlayer!.DeviceLeadAt(pcm.Timing.Arrival);
+                        desktopCount++;
+                    }
                 }
+
+                // Multi-sink resampling reuse: only runs if >= 2 desktop sinks share the same non-48k rate
+                // and currently accept nominal-rate resampled frames (zero overhead otherwise).
+                SharedResampledPcm? sharedPkt = null;
+                int sharedRate = 0;
+                if (desktopCount >= 2)
+                {
+                    for (int i = 0; i < desktopCount && sharedRate == 0; i++)
+                    {
+                        var p = outputs[desktopIndices[i]].DesktopPlayer!;
+                        int r = p.OutputSampleRate;
+                        if (r == CapturedPcm.SampleRate || r <= 0 || !p.AcceptsSharedResample) continue;
+                        for (int j = i + 1; j < desktopCount; j++)
+                        {
+                            var q = outputs[desktopIndices[j]].DesktopPlayer!;
+                            if (q.OutputSampleRate == r && q.AcceptsSharedResample) { sharedRate = r; break; }
+                        }
+                    }
+                    if (sharedRate != 0) sharedPkt = sharedResampler.TryProcess(sharedRate, pcm);
+                }
+
+                try
+                {
+                    var activeLeads = desktopLeads[..desktopCount];
+                    for (int i = 0; i < desktopCount; i++)
+                    {
+                        var sink = outputs[desktopIndices[i]].DesktopPlayer!;
+                        int targetLead = MirrorSyncPlanner.TargetLeadFor(activeLeads, i);
+                        var sharedForSink = sharedPkt != null && sink.OutputSampleRate == sharedRate && sink.AcceptsSharedResample
+                            ? sharedPkt : null;
+                        sink.Write(pcm, targetLead, sharedForSink);
+                    }
+                }
+                finally { sharedPkt?.Release(); }
 #if SONICROUTE_PHONE
                 PushToPhones(outputs, pcm, ref phoneScratch);
                 PushWindows(pcm);
 #endif
                 if (measure)
-                    _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Bytes.Length, priorDiscontinuities + active!.Discontinuities,
+                    _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Bytes.Length, readDiscontinuities(),
                         GC.GetAllocatedBytesForCurrentThread() - allocations);
             }
             try
             {
-                ProcessCapture.Run((uint)ProcessId, new Guid(ProcessCaptureIdentity.SessionId), _stop.Token, Deliver, capture =>
-                {
-                    if (active != null) priorDiscontinuities += active.Discontinuities;
-                    active = capture;
-                    if (ready) return;
-                    ready = true;
-                    _measurement.Started(capture.EventDriven);
-                    started();
-                });
+                string sessionSuffix = "%b{" + ProcessCaptureIdentity.SessionId + "}";
+                // Per-app mirroring defaults strictly to Windows Process Loopback to guarantee
+                // zero-leakage per-app isolation across async session races, system sounds, and
+                // multi-endpoint/cross-process audio. Endpoint mixed capture is opt-in only.
+                AppAudioCapture.Run((uint)ProcessId, new Guid(ProcessCaptureIdentity.SessionId), sessionSuffix,
+                    pid => AudioProcessTree.ContainsProcess(ProcessId, pid),
+                    ActiveDesktopSinkIds, _captureController, _stop.Token, Deliver, (info, getDiscontinuities) =>
+                    {
+                        readDiscontinuities = getDiscontinuities;
+                        if (ready) return;
+                        ready = true;
+                        _measurement.Started(info.EventDriven);
+                        started();
+                    }, CaptureIsolationMode.StrictProcessIsolation);
             }
             finally
             {
