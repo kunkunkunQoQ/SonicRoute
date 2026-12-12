@@ -1,0 +1,1791 @@
+{
+  "schemaVersion": "3.0",
+  "specName": "SonicRoute Unified AI Knowledge Base & Retrieval Index",
+  "product": {
+    "name": "SonicRoute",
+    "summary": "SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.",
+    "driverIsolation": "No bundled virtual cable, kernel driver or injection into PC apps. Portable: asInvoker. Store: runFullTrust; this does not itself mean administrator elevation.",
+    "routingBackend": "Windows.Media.Internal.AudioPolicyConfig (undocumented COM; see Native/Audio/Policy.cs). Windows stores app endpoint preferences; SonicRoute manages forwarded outputs separately.",
+    "persistenceScope": "Exiting stops capture forwarding, tray gestures, hotkeys, automation and device connections. It does not reset Windows app routing or session volumes. An app can recreate a session or choose a different device.",
+    "hooksInUse": "User-mode only: SetWinEventHook (foreground focus tracking, active only when needed) and one shared SetWindowsHookEx WH_MOUSE_LL hook (tray wheel & mouse hotkeys).",
+    "windowsMinBuild": "Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64)",
+    "processLoopbackMinOs": "Process Loopback is attempted from Windows build 19041. Activation and actual PCM delivery determine support for each mode; the OS build alone is not proof.",
+    "androidMinOs": "ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access.",
+    "wpfBaselineTag": "v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a)",
+    "license": "GNU General Public License v3.0 only (GPL-3.0-only). Commercial use and paid redistribution are permitted subject to the GPL, including the corresponding-source conditions in §6 for binaries. See LICENSE and docs/LICENSING.md.",
+    "licenseTransition": "From 2026-11-17, the covered SonicRoute project in this revision (including prior authored code) is offered under GPL-3.0-only to the extent licensed by the copyright holder. Prior MIT and custom-license grants remain valid; old tags and binaries are not relabeled. Third-party notices retain their original licenses.",
+    "developerNotice": {
+      "date": "2026-12-06",
+      "issue": "https://github.com/kunkunkunQoQ/SonicRoute/issues/14",
+      "summary": "The developer reported a slower update schedule during exams, with a tentative return around mid-January 2027. This is a dated estimate, not a release commitment."
+    },
+    "feedbackChannels": {
+      "windowsIssues": "https://github.com/kunkunkunQoQ/SonicRoute/issues",
+      "androidIssues": "https://github.com/kunkunkunQoQ/SonicRoute-App/issues",
+      "discussions": "https://github.com/kunkunkunQoQ/SonicRoute/discussions",
+      "fallbackNotice": "https://github.com/kunkunkunQoQ/SonicRoute/issues/4",
+      "email": "2090531680@qq.com",
+      "qqGroup": "935677970",
+      "androidCompatIssue": "https://github.com/kunkunkunQoQ/SonicRoute/issues/17"
+    },
+    "androidApp": {
+      "packageId": "org.sonicroute.app",
+      "minSdk": 29,
+      "targetSdk": 35,
+      "compileSdk": 35,
+      "license": "GPL-3.0-only",
+      "stack": "Kotlin 2.0.21; Gradle 8.9; AGP 8.7.3; JVM 17; Shizuku 13.1.5.",
+      "releaseDate": "2026-12-03",
+      "versionCode": 4
+    }
+  },
+  "statusBoundary": {
+    "publishedStable": {
+      "tag": "v2.02",
+      "date": "2026-12-06",
+      "commit": "d0913eba91a7acdc42403971a59416479300d9fb",
+      "scope": [
+        "Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently.",
+        "Both editions: local Windows routing, multi-output, automation, theme cropping, on-demand animation, selectable release notes, version-2 .srconfig JSON backup with rollback and ProcessTraceNames fixes.",
+        "Full only: LAN Windows Link (audio and files, not relay or screen control), Bluetooth A2DP reception, Android ADB and SRAP with channel management, Android encoder bounds and AirPlay reception."
+      ]
+    },
+    "betaAndCommittedMaster": {
+      "betaTag": "v2.02-beta",
+      "scope": [
+        "v2.02-beta and later master add optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination and duplicate-output handling (MirrorAliasPolicy).",
+        "Master reconciled the rebuilt min-API 30 Android helper manifest at 06e0bdc. Check the manifest for the exact source revision; v2.02-beta predates this fix.",
+        "Master only after the beta tag: retirement of the old WPF solution and obsolete Android lab packaging, BenchmarkLab 2.2 calibrated chirps and new Schema 2 measurements of the published v2.02 binaries. A shared 2.02 product version does not imply identical commits or binaries."
+      ]
+    },
+    "androidCompanion": {
+      "version": "v1.2",
+      "date": "2026-12-03",
+      "scope": [
+        "Separate Android repository, package org.sonicroute.app. Optional for Full; not required by ADB. SRAP denotes the PC protocol, not the APK version.",
+        "v1.0: standalone routing/copy, SRAP v1.0 nearby pairing, audio, view-only projection and ADB linking. v1.1 adds multi-target copies, nine locales and release checks.",
+        "v1.2 adds floating controls, opt-in compatibility export, media controls, capture-scope reuse and audio fallbacks."
+      ]
+    },
+    "experimental": [
+      "Experimental Settings: click the author label five times in Settings. Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.",
+      "ARM64 portable Native AOT builds (win-arm64 cross-compiled and PE/AOT-verified, not hardware-executed).",
+      "Windows Link private relay (in master / v2.02-beta; not in published Stable v2.02)."
+    ],
+    "historicalAndDiscontinued": [
+      "WPF .NET 10 Desktop Runtime baseline archived at tag v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a); SonicRoute.sln retired on master.",
+      "Legacy x64 (.NET Framework 4.8, WPF ZIP) ended after v1.36; no 2.00+ portable update path.",
+      "NET8 portable builds discontinued after v1.29.",
+      "External adb.exe, scrcpy.exe, FFmpeg, and SDL2 binaries removed in v1.32 (replaced by pure C# SonicRoute.AndroidAudio + sonicroute-catalog.jar).",
+      "SRAP does not provide Android file transfer or clipboard sync. Both require ADB, including on linked phones."
+    ]
+  },
+  "thirdPartyNotices": [
+    "packaging/AndroidLab/THIRD-PARTY-NOTICES.md",
+    "packaging/Licenses/Windows-runtime.txt",
+    "packaging/AndroidLab/QRCoder-LICENSE.txt",
+    "packaging/Licenses/Windows-drawing.txt",
+    "SonicRoute.AndroidAudio/AirPlay/Compatibility/NOTICE.md",
+    "SonicRoute.AndroidAudio/AirPlay/Compatibility/LICENSE-MIT.txt",
+    "SonicRoute.AndroidAudio/AirPlay/AacEld.NOTICE.md",
+    "SonicRoute.AndroidAudio/AirPlay/FFmpeg-LGPL-2.1.txt"
+  ],
+  "projectTopology": [
+    {
+      "path": "SonicRoute.Native.slnx",
+      "repo": "SonicRoute",
+      "target": ".NET 10 Native AOT",
+      "role": "Active v2.02 Full & Lite desktop solution",
+      "notes": "Contains Native/Product, Native/Audio, SonicRoute.AndroidAudio, SonicRoute.Core, StoreInterop. Retired SonicRoute.sln was removed on master."
+    },
+    {
+      "path": "Native/Product/Product.csproj",
+      "repo": "SonicRoute",
+      "target": "net10.0-windows (PublishAot=true)",
+      "role": "Native AOT WinExe desktop host (Full / Lite)",
+      "notes": "Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; links selected shared C# via Native/Product/{Protocol/Protocol,Routing/Routing,Automation/Automation}.targets; Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth."
+    },
+    {
+      "path": "Native/Audio/Audio.csproj",
+      "repo": "SonicRoute",
+      "target": "net10.0-windows (IsAotCompatible)",
+      "role": "AOT COM Core Audio, Policy, Process Loopback & shared WASAPI render",
+      "notes": "No external NuGet packages. Generated COM and raw vtable calls cover device, capture and render paths on MTA workers."
+    },
+    {
+      "path": "SonicRoute.Core/SonicRoute.Core.csproj",
+      "repo": "SonicRoute",
+      "target": "net10.0-windows;net48",
+      "role": "Shared config, rules, stores, recovery & Core Audio models",
+      "notes": "PersistenceJsonContext source-gen on net10; System.Text.Json on net48; includes ConfigService.Recovery and post-v2.02 ConfigService.SharedProfile."
+    },
+    {
+      "path": "SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj",
+      "repo": "SonicRoute",
+      "target": "net10.0-windows (Full only)",
+      "role": "Pure C# ADB, Android A/V, Virtual Display, SRAP client & AirPlay receiver",
+      "notes": "Uses Concentus (Opus), SONICROUTE_NATIVE_LOOPBACK, embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices."
+    },
+    {
+      "path": "StoreInterop/StoreInterop.csproj",
+      "repo": "SonicRoute",
+      "target": "net10.0-windows",
+      "role": "Embedded CsWinRT MSIX identity, StartupTask, AUMID & Bluetooth AudioPlaybackConnection",
+      "notes": "CsWinRT build-time embedded projection (WinRT.Runtime.dll stripped for net10); BluetoothPlayback.cs excluded in Lite."
+    },
+    {
+      "path": "android-helper",
+      "repo": "SonicRoute",
+      "target": "Java -> AndroidRuntime/sonicroute-catalog.jar (min-API 30)",
+      "role": "On-device ADB helper launched via app_process",
+      "notes": "SonicRouteServer, Catalog, ClipboardBridge, AudioOutputBridge, MediaSessionBridge, EncoderCatalog, PlaybackAudioCapture, AdaptiveBitrateController, UnicodeBroker, GamepadController."
+    },
+    {
+      "path": "SonicRoute/SonicRoute.csproj",
+      "repo": "SonicRoute",
+      "target": "net10.0-windows (WPF, archived)",
+      "role": "Archived WPF desktop sources retained for compatibility checks & shared C# links",
+      "notes": "Not part of SonicRoute.Native.slnx; Native/Product links non-WPF C# logic files via .targets; SonicRoute.Legacy links WPF sources."
+    },
+    {
+      "path": "SonicRoute.Legacy/SonicRoute.Legacy.csproj",
+      "repo": "SonicRoute",
+      "target": "net48 (x64 only, archived)",
+      "role": "Archived v1.36 Legacy WPF compatibility project",
+      "notes": "Final portable release was v1.36; uses NAudio.Wasapi/Core 2.2.1; no phone/AirPlay/Windows Link/Bluetooth/v2.00 canvas."
+    },
+    {
+      "path": "tools/SonicRoute.BenchmarkLab/SonicRoute.BenchmarkLab.csproj",
+      "repo": "SonicRoute",
+      "target": "net8.0-windows (x64, source-only)",
+      "role": "BenchmarkLab 2.2 calibrated performance & audio-latency harness + local Studio UI",
+      "notes": "Separate MSBuild props/targets, no external NuGet packages, not bundled with SonicRoute. The working directory affects SDK selection via global.json."
+    },
+    {
+      "path": "tools/windows-link-relay/relay.py",
+      "repo": "SonicRoute",
+      "target": "Python 3.11+ stdlib (post-v2.02 / v2.02-beta & master)",
+      "role": "Optional self-hostable E2E encrypted Windows Link rendezvous relay",
+      "notes": "Standard library relay; outer TLS forwards the inner peer connection. See test_relay.py and transport-tests."
+    },
+    {
+      "path": "SonicRoute-App/settings.gradle.kts",
+      "repo": "SonicRoute-App",
+      "target": "Android minSdk 29 / targetSdk 35; Kotlin 2.0.21 / Gradle 8.9",
+      "role": "Optional Android companion & standalone per-app audio router (v1.2)",
+      "notes": "3 runtime modules (:core pure JVM protocol/state, :platform Android services/AIDL/Shizuku/Direct Root, :app UI/Floating Ball) + optional :routefixture."
+    }
+  ],
+  "nativeHostPipeline": {
+    "entryAndHost": [
+      "Program.Main handles --version first. Other launches open CandidateEnvironment, install diagnostics and initialize STA COM. Program.Start gates --control, processes update/restart handoffs and CLI flags, then checks the instance mutex. A resident primary enters NativeApplicationWindow.Run (GetMessageW/DispatchMessageW); other invocations can activate it or submit commands.",
+      "NativeApplicationWindow owns one invisible top-level Win32 HWND (never message-only) to receive WM_DEVICECHANGE, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WM_SETTINGCHANGE, TaskbarCreated, RegisterHotKey, clipboard listener, and WinEventHook.",
+      "ApplicationHost owns ProductAudio, ProductCurrentApp, ProductAutomation, coalesced volume writes, updates and shell windows. Full additionally hosts PhonePreview, AirPlayPreview, WindowsLink and BluetoothReceiver."
+    ],
+    "renderingAndWindows": [
+      "LayeredWindow (WS_EX_LAYERED + UpdateLayeredWindow premultiplied BGRA DIB + lazy D2dTarget/D2dSharedContext Direct2D/DirectWrite) handles per-monitor DPI (WM_DPICHANGED), keyboard/UIA/mouse/wheel/OLE drop, WIC background rendering, and Win32 InlineEditHost.",
+      "MainWindowShell (920x620 default, 780x540 min, collapsible nav rail 196<->64 DIP 180 ms CubicOut): hosts Apps, Devices (Full only), Hotkeys, Theme, Settings, Automation, and Experimental (when unlocked & enabled).",
+      "Transient surfaces: QuickPanelWindow with optional Full device companion, output/connection popups, OsdWindow, tray menu, background and color pickers, drag preview, release notes and display status.",
+      "Cross-thread audio/phone operations run off the UI thread (MTA or ThreadPool) and marshal back via TryPost / PostContinuation."
+    ],
+    "idleCpuAndMemoryPolicy": [
+      "Event-driven first: WinEventHook (only while foreground tracking needed), CoreAudio IMMNotificationClient/IAudioSessionNotification (DeviceNotificationHub / AudioDeviceNotificationHub), Win32 device/power/session/theme/time broadcasts, MTA WMI process trace, Windows DnsServiceBrowse, and RegNotifyChangeKeyValue for Bluetooth capture endpoints.",
+      "CoalescedVolumeWriter batches volume changes. Canvas layout saves are debounced; wire geometry and device catalogs are reused until invalidated.",
+      "UiFrameClock schedules active transitions. PanelPeakMeter tracks visible peak displays and uses session notifications to avoid constant resampling.",
+      "MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources. The Lite trim define is not proof of trimming: App.Memory.cs belongs to the archived WPF build."
+    ]
+  },
+  "modules": [
+    {
+      "id": "CORE_AUDIO_ROUTING",
+      "title": "Per-App Primary Audio Routing, Devices & Current App Selection",
+      "intent": "Assign per-app Windows primary playback and microphone capture endpoints, manage system default devices, hide/rename devices, and resolve the active target application.",
+      "keywords": [
+        "route", "audio", "endpoint", "headset", "speaker", "microphone", "default device", "wasapi", "AudioPolicyConfig", "current app",
+        "音频路由", "分流", "播放设备", "录音设备", "默认设备", "当前应用", "耳机", "音箱", "麦克风", "按应用", "切换输出", "跟随系统", "改名", "隐藏设备"
+      ],
+      "status": "released:v2.02",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "Start playback first. In Apps, connect the primary output or right-click a device to make it native. In Quick Panel, expand the app row and click one playback device. This changes the app, not the system default.",
+        "Switch Windows system default output via Quick Panel top dropdown (when PanelChangeSystemDefault=true), tray menu, or Ctrl+Alt+O; default mic via Ctrl+Alt+I.",
+        "Enable per-app microphone routing in Settings -> Misc -> ExperimentalMic (default true; restart prompt) and optionally MicInPanel for Quick Panel rows.",
+        "Reset one app by routing to SystemDefault; reset all persisted app routes via Ctrl+Alt+Shift+R (preserves volumes/mutes and system defaults).",
+        "Configure target resolution under Settings -> DefaultAppMode: recent (foreground, default), last (last controlled), or fixed (pinned process), plus per-app DisabledAutoSwitchApps and HiddenPanelApps."
+      ],
+      "mechanism": [
+        "Native/Audio uses source-generated COM ([GeneratedComInterface]) and raw vtable calls on MTA threads (no NAudio/RCW) for IMMDeviceEnumerator, IAudioSessionManager2, IAudioEndpointVolume, and ISimpleAudioVolume.",
+        "AudioPolicyConfig sets and reads per-app endpoint preferences; a route readback alone does not verify where an already-open stream is playing.",
+        "ResetAllAppRouting calls ClearAllPersistedApplicationDefaultEndpoints first with per-running-process fallback; SystemDefault node stays bidirectionally synced with actual Windows default render/capture endpoints.",
+        "CurrentAppSelection resolves eligible active WASAPI sessions according to DefaultAppMode and per-app auto-switch exclusions; NativeAppNames resolves friendly executable display names."
+      ],
+      "limits": [
+        "Requires Windows 10 2004 (Build 19041)+; per-app microphone routing applies to local PC apps only (not external Android/AirPlay/Windows Link/Bluetooth sources).",
+        "An app without an active audio session may not appear. Exclusive WASAPI, ASIO and explicit in-app device choices can bypass the Windows preference.",
+        "Uses undocumented Windows AudioPolicyConfig COM interface (no kernel driver or virtual cable)."
+      ],
+      "config": [
+        "config.json: DefaultAppMode (recent|last|fixed), FixedAppName, LastUsedAppName, PanelChangeSystemDefault (true), ExperimentalMic (true), MicInPanel (false), HiddenOutputDevices, HiddenInputDevices, DeviceNames, AppNames, DisabledAutoSwitchApps, HiddenPanelApps."
+      ],
+      "source": [
+        "Native/Audio/Endpoints.cs",
+        "Native/Audio/Policy.cs",
+        "Native/Audio/DeviceNotificationHub.cs",
+        "Native/Product/Audio/ProductAudio.cs",
+        "Native/Product/Audio/NativeAppNames.cs",
+        "Native/Product/Routing/PcRoutingApi.cs",
+        "Native/Product/CurrentApp/ProductCurrentApp.cs",
+        "SonicRoute.Core/AudioService.cs",
+        "SonicRoute.Core/CurrentAppSelection.cs",
+        "SonicRoute.Core/Interop/AudioPolicyConfig.cs"
+      ],
+      "symbols": [
+        "Endpoints",
+        "Policy",
+        "DeviceNotificationHub",
+        "ProductAudio",
+        "NativeAppNames",
+        "PcRoutingApi",
+        "ProductCurrentApp",
+        "AudioService",
+        "CurrentAppSelection",
+        "AudioPolicyConfig"
+      ],
+      "perf": "The native-route benchmark times the control request and policy readback, not first sound. Compare with the native-route row, not tray idle.",
+      "troubleshooting": [
+        "Still on the old device? Select the system default inside the app, check the native route, then reopen its stream. Separate a missing app label from a failed AudioPolicyConfig call.",
+        "Device missing from list -> verify device is enabled in Windows Sound settings, not hidden in Settings -> Shown Devices, and ExperimentalMic is enabled for capture devices.",
+        "Hotkey/wheel controls wrong app -> check Tray -> Current App, Settings -> DefaultAppMode, and per-app DisabledAutoSwitchApps."
+      ],
+      "related": ["APPS_ROUTING_CANVAS", "MULTI_OUTPUT_CAPTURE_FORWARDING", "QUICK_PANEL_TRAY_HOTKEYS_OSD", "AUTOMATION_ENGINE"],
+      "authorities": ["wiki:02-功能特性", "wiki:01-使用指南", "wiki:06-常见问题", "wiki:07-技术实现"],
+      "aliases": ["ROUTE_CORE_AUDIO"]
+    },
+    {
+      "id": "APPS_ROUTING_CANVAS",
+      "title": "Visual Per-App Audio Routing Canvas & Adaptive Dock Rail",
+      "intent": "Interactive node-and-wire graph for configuring per-app native routes, capture-forwarded outputs, microphone inputs, per-output volumes, and device properties.",
+      "keywords": [
+        "canvas", "wire", "node", "dock", "zoom", "pan", "layout", "apps page", "popup",
+        "路由画布", "画布", "连线", "节点", "应用页", "缩放", "自动整理", "侧边栏", "麦克风连线", "加号", "拖拽"
+      ],
+      "status": "released:v2.02",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "Filter apps in left UiDockRail (All, Active, Saved, Hidden) and floating search/refresh panel.",
+        "Drag solid wire from primary output port to switch Windows native output; click '+' or drag '+ Add output' to open continuous non-closing OutputConnectionPopupWindow and add capture-forwarded outputs; drag emerald-green wire for microphone input.",
+        "Right-click a capture-forward slider/row to set volume ceiling (1%-300%, default 100%, presets 150/200/250/300% or custom). Right-click device nodes to set native/mic route, rename, hide, or change Windows default.",
+        "Drag blank canvas to pan; zoom 0.35x-1.80x; use toolbar for auto-arrange, fit-to-canvas, or reset layout; drag-drop PNG/JPEG/ICO onto app icon or use context menu to import custom icons."
+      ],
+      "mechanism": [
+        "AppsPageView.Canvas builds a per-app scene with separate playback and capture partitions. Capture is shown for supported local apps when ExperimentalMic is enabled.",
+        "Solid wire = Windows native playback. Dashed wire = forwarded copy. Reverse green wire = microphone input.",
+        "AppsCanvasLayoutEngine partitions nodes, preserves manual positions (Auto=false) and reuses layout when BuildLayoutSignature is unchanged.",
+        "CanvasWireGeometryCache reuses ID2D1PathGeometry when endpoints move <0.25f and prunes unused wires every frame; 6 DIP drag-vs-click threshold; asymmetric low-zoom port hit reach; 450 ms debounced layout save."
+      ],
+      "limits": [
+        "Zoom clamped to 0.35..1.80; pan clamped to -10000..10000.",
+        "AppCanvasLayouts persists up to 256 apps and 64 devices per app.",
+        "Microphone capture partition is disabled for external Android/AirPlay/Windows Link/Bluetooth sources."
+      ],
+      "config": [
+        "config.json: AppCanvasLayouts (MaxCanvasLayouts=256, MaxDevices=64, Zoom, Pan, Auto), CaptureForwardGains, ExperimentalMic, AppIcons."
+      ],
+      "source": [
+        "Native/Product/Views/AppsPageView.cs",
+        "Native/Product/Views/AppsPageView.Canvas.cs",
+        "Native/Product/Views/AppsPageView.Dock.cs",
+        "Native/Product/Views/AppsCanvasEngine.cs",
+        "Native/Product/Views/OutputConnectionPopupWindow.cs",
+        "Native/Product/Ui/UiDockRail.cs",
+        "Native/Product/Ui/CanvasViewport.cs"
+      ],
+      "symbols": [
+        "AppsPageView",
+        "AppsCanvasLayoutEngine",
+        "CanvasWireGeometryCache",
+        "OutputConnectionPopupWindow",
+        "UiDockRail",
+        "CanvasViewport"
+      ],
+      "perf": "Main-window measurements include the whole UI. The main-close scenario measures the hidden, warmed-up process, not a fresh tray launch.",
+      "troubleshooting": [
+        "Nodes overlap or scrolled off-screen -> click auto-arrange, fit-to-canvas, or reset layout on canvas toolbar.",
+        "Forwarding '+' output unavailable -> confirm the app is actively playing audio and Windows runtime Process Loopback is supported.",
+        "Microphone port missing -> enable Settings -> Misc -> ExperimentalMic (and confirm target is a local PC app, not an external device stream)."
+      ],
+      "related": ["CORE_AUDIO_ROUTING", "MULTI_OUTPUT_CAPTURE_FORWARDING", "QUICK_PANEL_TRAY_HOTKEYS_OSD", "THEME_BACKGROUNDS_AND_LOCALIZATION"],
+      "authorities": ["wiki:01-使用指南", "wiki:02-功能特性", "docs/release-v2.00.md"],
+      "visual_examples": ["docs/images/routing-canvas-v2.00-preview.png", "docs/images/quick-panel-output-v2.00.gif"]
+    },
+    {
+      "id": "MULTI_OUTPUT_CAPTURE_FORWARDING",
+      "title": "Simultaneous Multi-Output Playback, Process Loopback & Capture Forwarding",
+      "intent": "Play one app on multiple outputs. Both editions forward local PC audio; only Full supports external sources and phone targets.",
+      "keywords": [
+        "multi-output", "mirror", "simultaneous", "loopback", "process loopback", "capture forwarding", "gain", "ceiling", "resampler", "drift", "isolation", "forward",
+        "多设备", "同时播放", "捕获转发", "转发", "环回", "音量上限", "重采样", "隔离", "一拖二", "双路", "多路输出", "耳机和音箱", "回声", "不同步", "延迟", "双输出", "多设备出声"
+      ],
+      "status": "released:v2.02; source_head_and_beta:v2.02-beta adds MirrorAliasPolicy",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "On Apps Canvas, keep the solid primary route and click '+' to add additional dashed capture-forwarded outputs; adjust each forward's independent volume slider, mute, and right-click ceiling (1%-300%).",
+        "In Quick Panel, expand an active app: Click selects single output, Ctrl+Click toggles an additional output, Shift+Click appends a range, Ctrl+Shift+Click sets a PC output as primary while keeping additional outputs.",
+        "Multi-output selections save automatically and restore when the app restarts or a disconnected device returns; switching back to a single output clears the saved multi-output set."
+      ],
+      "mechanism": [
+        "ProcessLoopbackSupport tracks include-tree and exclude-tree separately. Permanent unsupported errors (E_NOTIMPL, E_NOINTERFACE, ERROR_NOT_SUPPORTED, ERROR_CALL_NOT_IMPLEMENTED) differ from retryable failures.",
+        "ProcessCapture and PcProcessLoopbackCapture omit engine AUTOCONVERTPCM on virtual loopback clients and fall back from 16-bit PCM to 48 kHz 32-bit IEEE float stereo converted via ProcessLoopbackSupport.FloatToPcm16, notifying SrapPcListening via AvailabilityChanged.",
+        "A PC process capture feeds pooled CapturedPcm chunks to bounded queues per sink. Received external PCM can be fanned out directly; it does not need another PC process capture.",
+        "SharedAudioBuffers negotiates IAudioClient3 periods with shared-stream fallback. DesktopMirrorPlayer uses per-output render workers, gain, format conversion when needed, drift control (QPC, IAudioClock, watermarks) and independent recovery.",
+        "AppPlaybackRestore uses SavedPlaybackStore and PlaybackSessionWatch. In Full, PhoneMirrorIsolation can reserve an unused muted endpoint or a speaker mute lease for phone-only playback and restore the prior state.",
+        "In beta/master, MirrorAliasPolicy.Winner forwards once for aliases resolving to the same endpoint, preferring the loudest live gain and retaining the first on ties."
+      ],
+      "limits": [
+        "SonicRoute's own process is excluded from loopback capture; cross-instance lock Local\\SonicRoute.AudioMirror.{pid} prevents side-by-side Full & Lite from double-capturing the same PID.",
+        "Requires SonicRoute to remain running; exiting stops capture forwarding while Windows retains the primary native route.",
+        "Actual capture availability on Windows 10 Builds 19041-20347, protected/anti-cheat games, and Bluetooth acoustic tail latency depend on runtime OS and hardware.",
+        "Exclusive PC-to-phone isolation requires an available spare non-default muted endpoint or speaker mute lease."
+      ],
+      "config": [
+        "config.json: CaptureForwardGains (per stable source+output gain/mute/ceiling 1%-300%, live apply on drag, commit on release; unstable AirPlay name-only sources keep session-local values).",
+        "playback-outputs.json (SavedPlaybackStore): persisted multi-output playback sets per app."
+      ],
+      "source": [
+        "SonicRoute/AppPlaybackOutputs.cs",
+        "SonicRoute/AppPlaybackRestore.cs",
+        "SonicRoute/LocalAppOutputMirrors.cs",
+        "Native/Product/Routing/LocalAppOutputMirrors.Native.cs",
+        "Native/Product/Routing/DesktopMirrorPlayer.cs",
+        "Native/Product/Routing/CaptureForwardGainPreferences.cs",
+        "Native/Product/Routing/MirrorAliasPolicy.cs",
+        "Native/Product/Routing/PhoneMirrorIsolation.cs",
+        "Native/Product/Routing/PlaybackSessionWatch.cs",
+        "Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs",
+        "Native/Audio/SharedAudioBuffers.cs",
+        "Native/Audio/StereoResampler.cs",
+        "Native/Audio/AudioTiming.cs",
+        "Native/Audio/CapturedPcm.cs",
+        "Native/Audio/Streams.cs",
+        "shared/WindowsAudio/ProcessLoopbackSupport.cs",
+        "shared/WindowsAudio/PcProcessLoopbackCapture.cs",
+        "SonicRoute.Core/Models/MirrorGainState.cs",
+        "SonicRoute.Core/SavedPlaybackStore.cs"
+      ],
+      "symbols": [
+        "AppPlaybackOutputs",
+        "AppPlaybackRestore",
+        "LocalAppOutputMirrors",
+        "DesktopMirrorPlayer",
+        "ProcessCapture",
+        "ProcessLoopbackSupport",
+        "SharedAudioBuffers",
+        "StereoResampler",
+        "AudioClockReader",
+        "AudioDrift",
+        "CapturedPcm",
+        "PhoneMirrorIsolation",
+        "MirrorAliasPolicy",
+        "SavedPlaybackStore"
+      ],
+      "perf": "Compare paired digital onsets (Stage 2→8) for one path and SyncSkew for the difference between two sinks. Neither is physical speaker latency; do not compare against a render-clock timestamp.",
+      "troubleshooting": [
+        "Second output silent -> verify Windows 10 2004+ (winver >= 19041) runtime loopback availability, confirm app is actively playing, ensure SonicRoute is running, and verify no sibling SonicRoute edition holds Local\\SonicRoute.AudioMirror.{pid}.",
+        "Echo after a default-device change? Check if SystemDefault and an explicit endpoint now resolve to the same output. Distinguish v2.02 from later alias handling.",
+        "Forward volume capped at 100% -> right-click the forwarded row slider on Apps Canvas to raise volume ceiling up to 300%."
+      ],
+      "related": ["CORE_AUDIO_ROUTING", "APPS_ROUTING_CANVAS", "PERFORMANCE_AND_BENCHMARKLAB", "ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS"],
+      "authorities": ["wiki:01-使用指南", "wiki:06-常见问题", "wiki:07-技术实现", "docs/release-v2.01.md", "docs/performance/README.md"],
+      "aliases": ["MULTI_OUTPUT_AND_CAPTURE_FORWARDING"]
+    },
+    {
+      "id": "QUICK_PANEL_TRAY_HOTKEYS_OSD",
+      "title": "Quick Panel, Output Volumes Popup, Tray Wheel, Global Hotkeys, OSD & Custom Icons",
+      "intent": "Control the current app or system volume from the tray, Quick Panel, hotkeys and mouse wheel. Manage app rows, custom icons and microphone indicators.",
+      "keywords": [
+        "quick panel", "tray", "tray wheel", "hotkey", "shortcut", "mouse hook", "osd", "peak meter", "custom icon", "output volumes", "quickpanel", "Ctrl+Shift+M",
+        "快速面板", "快捷面板", "托盘", "托盘滚轮", "快捷键", "鼠标快捷键", "悬浮提示", "电平条", "自定义图标", "附加音量", "一键闭麦", "静音", "电平表", "经典", "简洁", "托盘图标", "音量步长", "滚轮"
+      ],
+      "status": "released:v2.02",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "New profiles start in the tray. Click the icon or press Ctrl+Alt+Space for Quick Panel; double-click for Main; right-click for menu and Exit. Click the panel title to pin it. Check hidden tray icons if no window appears.",
+        "Tray wheel (default SonicRoute icon only; whole tray if TrayWheelEverywhere=true): Wheel=current app vol, Shift+Wheel=system default vol, Alt+Wheel=cycle current app output, Alt+Shift+Wheel=cycle system default output. Right-click tray -> Pause tray wheel pauses all 4 gestures without affecting global hotkeys.",
+        "Hotkeys: focus a binding and press a keyboard or middle/side mouse/wheel combination. Esc clears it. Theme → panel style switches classic and compact app rows.",
+        "Click an app icon to mute that session, or expand the row to select outputs. The top device controls affect the selected endpoint; its dropdown arrow opens additional device volumes. The bottom microphone button is global."
+      ],
+      "mechanism": [
+        "QuickPanelWindow (372 DIP wide, 350..850 DIP height constrained to work area) attaches optional 235 DIP PhoneAudioWindowView (6 DIP gap, Full only) with LinkPanel hub. OutputVolumesPopupWindow subscribes to endpoint volumes strictly while expanded.",
+        "PanelPeakMeter tracks live sessions and peaks for visible rows when ShowAppPeakMeter is on; its catalog-only mode serves a different purpose.",
+        "HotkeyService + NativeMouseBindings combine Win32 RegisterHotKey and one shared WH_MOUSE_LL hook (actively swallowing matched MButton/XButton events; single compiled action per (modifiers, mouseButton)); global mouse-wheel hotkeys take precedence over tray wheel.",
+        "OsdWindow (NoActivate + ClickThrough, 90 ms eased bar) queues non-blocking device switches with 45 ms fast-complete / 500 ms min-pending anti-flicker thresholds, plus dual independent persistent microphone-mute OSD switches (all mics muted / default input muted). Quick-panel endpoint volume/mute avoids redundant OSD.",
+        "NativeAppIconService imports PNG/JPEG/ICO to managed PNGs in %LocalAppData%\\SonicRoute\\Icons\\."
+      ],
+      "limits": [
+        "Left and right mouse buttons cannot be bound as global hotkeys; if a custom keyboard hotkey fails RegisterHotKey it falls back to the default (unless explicitly cleared via Esc).",
+        "QuickPanel height is bounded to 350..850 DIP; VolumeStep is bounded to 1..20 percentage points (default 4)."
+      ],
+      "config": [
+        "config.json: Hotkeys, TrayWheelEverywhere, TrayWheelPaused, VolumeStep, QuickPanelHeight, QuickPanelPosMode, QuickPanelUseLegacyAppRows, QuickPanelShowAllOutputVolumes, PanelOutputVolumesRetainedOnly, ShowAppPeakMeter, MicMuteOsdPersistent, MicMuteOsdDefaultInputPersistent, AppIcons."
+      ],
+      "source": [
+        "Native/Product/Views/QuickPanelWindow.cs",
+        "Native/Product/Views/OutputVolumesPopupWindow.cs",
+        "Native/Product/Views/OsdWindow.cs",
+        "Native/Product/Views/TrayMenuController.cs",
+        "Native/Product/Views/HotkeysPageView.cs",
+        "Native/Product/Shell/Tray.cs",
+        "Native/Product/Shell/Mouse.cs",
+        "Native/Product/Audio/PanelPeakMeter.cs",
+        "Native/Product/Ui/NativeAppIconService.cs",
+        "Native/Product/Automation/NativeMouseBindings.cs",
+        "SonicRoute/HotkeyActions.cs",
+        "SonicRoute/HotkeyService.cs",
+        "Native/Product/Views/ThemePageView.cs"
+      ],
+      "symbols": [
+        "QuickPanelWindow",
+        "OutputVolumesPopupWindow",
+        "OsdWindow",
+        "TrayMenuController",
+        "HotkeysPageView",
+        "PanelPeakMeter",
+        "NativeAppIconService",
+        "NativeMouseBindings",
+        "HotkeyActions",
+        "HotkeyService"
+      ],
+      "perf": "Compare panel and panel-close separately. The published Full panel run includes the Device panel; Lite opens only Quick Panel.",
+      "troubleshooting": [
+        "Tray wheel does nothing -> verify cursor is over SonicRoute icon (or enable TrayWheelEverywhere) and uncheck Tray -> Pause tray wheel.",
+        "Persistent mic OSD stays on screen -> disable both persistent microphone-mute OSD switches on the Theme page.",
+        "Hotkey fails? Check registration conflicts (e.g. Ctrl+Shift+M), cleared bindings and whether the foreground app runs at a different integrity level."
+      ],
+      "related": ["CORE_AUDIO_ROUTING", "APPS_ROUTING_CANVAS", "AUTOMATION_ENGINE", "THEME_BACKGROUNDS_AND_LOCALIZATION"],
+      "authorities": ["wiki:01-使用指南", "wiki:03-快捷键", "wiki:06-常见问题"],
+      "visual_examples": ["docs/images/quick-panel-output-v2.00.gif", "docs/images/mic-mute-osd.png"],
+      "aliases": ["PANEL_TRAY_AND_HOTKEYS"]
+    },
+    {
+      "id": "AUTOMATION_ENGINE",
+      "title": "Automation Rule Engine (6 Triggers x 39 Actions, WMI Trace & Scheduler)",
+      "intent": "Automate multi-step audio routing, volume/mute changes, program launching, PowerShell scripts, OSD alerts, and chained rules via global hotkeys, app lifecycle, schedules, or startup.",
+      "keywords": [
+        "automation", "rule", "trigger", "action", "wmi", "schedule", "chain", "ExecuteRule", "powershell", "template", "execution history",
+        "自动化", "规则", "触发器", "动作", "定时", "规则链", "执行记录", "脚本", "自动切换", "程序启动", "应用退出", "切前台", "开机", "延时", "开机自动执行"
+      ],
+      "status": "released:v2.02",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "Create rules on the Automation page from scratch or from built-in starter templates; reorder rules/steps using drag handles (edge-scrolls, Esc cancels).",
+        "Pick one trigger per rule, then order its actions. DelayMs (0–60000) applies before that step. StopOnFailure stops later steps after that failure; it does not undo earlier ones.",
+        "For example, AppStart → SetAppOutput routes a named player to a device; delay the step if its audio session appears late. ExecuteRule chains rules by TargetRuleId (depth ≤16, no cycles). Favorite rules appear in the tray."
+      ],
+      "mechanism": [
+        "Process triggers (AppStart/AppExit) use MTA native COM WMI (ProcessTraceSubscription: Win32_ProcessStartTrace / Win32_ProcessStopTrace) with 2 s..30 s backoff recovery; ProcessTraceNames seeds existing process start timestamps to avoid false matches from truncated long Win32_ProcessStopTrace names.",
+        "Only watch process changes when needed. ProcessSnapshotService provides a 1 s fallback when applicable; BackgroundPollingFallbackEnabled is not the normal trigger mechanism.",
+        "AutoRuleScheduler uses a single nearest-due one-shot Timer (Once / Daily / Weekly) and skips missed times across sleep/shutdown (2 min late tolerance); Once rules auto-disable when claimed.",
+        "In Full, phone and AirPlay audio sessions can trigger AppStart/AppExit rules, and AppSwitch rules can target open Android virtual display or AirPlay mirror windows (including video-only sessions); editing preserves offline targets.",
+        "Same rule rejects concurrent re-entry (exit 5 rule_busy); different rules may run concurrently. Rules persist as individual JSON files in %LocalAppData%\\SonicRoute\\Automation\\."
+      ],
+      "limits": [
+        "No device plug/unplug trigger, no call-state trigger, no persistent volume-cap policy, and no transactional state snapshot/rollback across rules.",
+        "AppExit fires when the last instance of a process name terminates (minimizing to tray does not trigger); Startup trigger does not fire during temporary CLI --run-rule cold runs.",
+        "Actions 37/38 (SetCurrentAppInputMute / ToggleCurrentAppInputMute) require an active capture session on the current app.",
+        "ExecutionHistory writes rotated JSONL only when both ExperimentalMode and ExecutionHistoryEnabled are true.",
+        "Disabled automatic triggers are not a security boundary: a manual or CLI run may still execute the selected rule. Inspect imported script steps before running them."
+      ],
+      "config": [
+        "%LocalAppData%\\SonicRoute\\Automation\\*.json (AutoRuleStore).",
+        "config.json: FavoriteRuleIds, AutomationRuleOrder, BackgroundPollingFallbackEnabled (false), ExecutionHistoryEnabled (false), ExecutionHistoryLimitMb (4, range 1..64).",
+        "%LocalAppData%\\SonicRoute\\ExecutionHistory\\{CommandEdition}\\recent.jsonl + previous.jsonl."
+      ],
+      "source": [
+        "Native/Product/Automation/ProductAutomation.cs",
+        "Native/Product/Automation/AutomationAudio.cs",
+        "Native/Product/Automation/ProcessChangeSource.cs",
+        "Native/Product/Automation/ProductMicMonitor.cs",
+        "Native/Monitoring/ProcessTraceSubscription.cs",
+        "Native/Product/Views/AutomationPageView.cs",
+        "SonicRoute/AutoRuleService.cs",
+        "SonicRoute/AutoRuleScheduler.cs",
+        "SonicRoute.Core/Models/AutoRule.cs",
+        "SonicRoute.Core/AutoRuleStore.cs",
+        "SonicRoute.Core/ExecutionHistoryStore.cs",
+        "SonicRoute/AutoRuleTemplates.cs"
+      ],
+      "symbols": [
+        "ProductAutomation",
+        "ProcessTraceSubscription",
+        "ProcessChangeSource",
+        "AutoRuleService",
+        "AutoRuleScheduler",
+        "AutoRuleTrigger",
+        "AutoRuleAction",
+        "AutoRuleStore",
+        "ExecutionHistoryStore",
+        "AutomationPageView"
+      ],
+      "perf": "For scaling, lifecycle and dispatch scenarios, inspect ScenarioRegistry. A dispatch receipt does not measure audible completion.",
+      "troubleshooting": [
+        "AppStart/AppExit rule missed -> check process name match, verify WMI service availability (or enable Experimental -> BackgroundPollingFallbackEnabled 1 s fallback), and remember minimizing to tray does not exit the process.",
+        "Imported script rules disabled -> ConfigurationTransfer disables LaunchProgram/RunPowerShell rules (and rules chaining to them via ExecuteRule) unless explicitly approved on import.",
+        "Manual/CLI run fails with step error -> enable Experimental -> ExecutionHistoryEnabled to inspect per-step results in recent.jsonl."
+      ],
+      "related": ["CLI_AND_CONTROL_IPC", "CORE_AUDIO_ROUTING", "CONFIG_MIGRATION_AND_EXPERIMENTAL", "QUICK_PANEL_TRAY_HOTKEYS_OSD"],
+      "authorities": ["wiki:04-自动化规则", "docs/automation-reference.md", "docs/automation-scenario-designs.md", "docs/release-v2.02.md"],
+      "visual_examples": ["docs/images/automation-editor.png"]
+    },
+    {
+      "id": "CLI_AND_CONTROL_IPC",
+      "title": "Rule CLI (sr / --run-rule) & Isolated Diagnostic Control IPC (--control)",
+      "intent": "Trigger automation rules from terminals, Stream Deck, AutoHotkey, or scripts via named pipes, plus automate/inspect isolated test candidates through --control IPC.",
+      "keywords": [
+        "cli", "sr", "run-rule", "control", "ipc", "named pipe", "stream deck", "ahk", "exit code", "candidate", "run rule", "--control", "server_unavailable", "pipe",
+        "命令行", "短命令", "管道", "退出码", "脚本调用", "控制接口", "运行规则", "命令行调用", "找不到sr", "命令返回"
+      ],
+      "status": "released:v2.02",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "Run rules against a running instance: sr \"RuleNameOrId\" (case-insensitive, ID takes priority); target a specific portable edition with sr --full or sr --lite (archived --legacy also parsed).",
+        "With no resident host, run SonicRoute.exe --run-rule \"selector\" (or -r) for a temporary headless host. If a matching host exists, it receives the request.",
+        "Start UI directly: SonicRoute.exe --main or --panel; print version/help: --version, --help / -h.",
+        "Automate isolated candidates (requires SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID): SonicRoute.exe --control <verb> [args]."
+      ],
+      "mechanism": [
+        "First normal startup appends %LocalAppData%\\SonicRoute\\Command (sr.cmd -> sr-client.ps1) to user-level PATH without admin rights (skipped when SONICROUTE_DATA_DIRECTORY is overridden).",
+        "sr probes the local rule pipe in edition order. Use --full or --lite to avoid hitting a different process. See CLI for pipe names and timeouts.",
+        "Rule results include ExitCode, Code, RuleId, RuleName, Succeeded and Failed. The payload can include Stopped and Skipped. Check Code even for a well-formed response.",
+        "Isolated --control requests go to the matching running candidate. ApplicationHost handles lifecycle; partial ApplicationHost in HostCommands.cs dispatches business commands to automation, routing and ProductAudio."
+      ],
+      "limits": [
+        "sr requires a running SonicRoute instance in the same Windows user SID and login session (exits 6 if absent; never cold-boots).",
+        "Mixing --run-rule/-r/--help/-h with other flags or using --run-rule=... returns exit code 2 (invalid_arguments).",
+        "--control is blocked outside isolated candidate profiles (exit 2) and blocks exit/restart/install while an update transaction is in progress."
+      ],
+      "config": [
+        "%LocalAppData%\\SonicRoute\\Command\\sr.cmd and sr-client.ps1.",
+        "Environment variables: SONICROUTE_DATA_DIRECTORY, SONICROUTE_INSTANCE_ID, SONICROUTE_CANDIDATE_ROOT, SONICROUTE_CANDIDATE_ID, SONICROUTE_DISABLE_DEFAULT_HOTKEYS, SONICROUTE_CANDIDATE_METRICS."
+      ],
+      "source": [
+        "Native/Product/Program.cs",
+        "Native/Product/ApplicationHost.cs",
+        "Native/Product/HostCommands.cs",
+        "Native/Product/Audio/AudioCommands.cs",
+        "Native/Product/Routing/ProductRouting.cs",
+        "Native/Product/Protocol/ProductInstance.cs",
+        "Native/Product/Protocol/CandidateEnvironment.cs",
+        "Native/Product/Protocol/ProductProtocol.cs",
+        "SonicRoute/RuleCommandLine.Parse.cs",
+        "SonicRoute/RuleCommandLine.Selection.cs",
+        "SonicRoute/RuleCommandLine.Wire.cs",
+        "SonicRoute/Resources/RuleCommand.ps1",
+        "SonicRoute.Core/RuleCommandFrame.cs"
+      ],
+      "symbols": [
+        "Program",
+        "ApplicationHost",
+        "EndpointVolumeKey",
+        "ProductInstance",
+        "CandidateEnvironment",
+        "ProductProtocol",
+        "RuleCommandLine",
+        "RuleCommandFrame"
+      ],
+      "perf": "Pipe connection, rule execution and audio delivery have different clocks. The short client waits for completion, including step delays.",
+      "troubleshooting": [
+        "sr not recognized -> launch SonicRoute once normally, completely close and reopen terminal (full Windows Terminal exit), and verify %LocalAppData%\\SonicRoute\\Command is in user PATH.",
+        "Exit code 6 (server_unavailable) -> confirm SonicRoute is running under the same user & session; pass --full/--lite if multiple editions exist, or call SonicRoute.exe --run-rule directly.",
+        "--control returns isolated_profile_required (exit 2) -> set SONICROUTE_CANDIDATE_ROOT and SONICROUTE_CANDIDATE_ID pointing outside production %LocalAppData%\\SonicRoute."
+      ],
+      "related": ["AUTOMATION_ENGINE", "CONFIG_MIGRATION_AND_EXPERIMENTAL", "UPDATE_PACKAGING_AND_RELEASE", "PERFORMANCE_AND_BENCHMARKLAB"],
+      "authorities": ["wiki:05-命令行执行规则", "docs/automation-command-line.md", "Native/Product/README.md"]
+    },
+    {
+      "id": "ANDROID_ADB_CONNECTION",
+      "title": "Pure C# In-Process Android ADB Transport, Pairing & Discovery",
+      "intent": "Connect Windows Full directly to Android devices over authorized USB or wireless ADB without installing adb.exe, scrcpy, or any phone companion APK.",
+      "keywords": [
+        "android", "adb", "winusb", "usb debugging", "wireless debugging", "qr", "spake2", "tls", "mdns", "dns-sd", "compatibility log", "reconnect",
+        "安卓", "连接手机", "无线调试", "扫码配对", "配对码", "兼容日志", "重连", "配对失败", "手机连不上", "连接端口", "配对端口", "USB调试", "ADB授权"
+      ],
+      "status": "released:v2.02; master reconciles the rebuilt helper manifest",
+      "editions": ["Full", "Store"],
+      "usage": [
+        "USB: enable USB debugging, use a data cable and approve the PC on the unlocked phone. No companion APK is required.",
+        "Wireless (Android 11+): open Devices -> Connect devices -> Android -> scan the 2-minute ephemeral QR code or enter IP:port + 6-digit pairing code from Android Wireless Debugging.",
+        "Reconnect after port change: click Direct connect -> Search (one-shot LAN mDNS) or enter the connect port shown on Android's main Wireless Debugging screen.",
+        "Diagnostics: open connected device '...' menu to opt into bounded AndroidCompatibilityLog (48 events) and export locally for issue #17."
+      ],
+      "mechanism": [
+        "ArbitratedAdbTransport uses an existing loopback ADB server when reachable; otherwise DirectAdbTransport handles WinUSB and TCP/TLS in process.",
+        "Pair over wireless debugging with a short-lived QR challenge or IP:port plus six digits. The connection page protects pairing codes from UIA readback.",
+        "Background detection of saved wireless devices uses Windows DnsServiceBrowse (AndroidMdnsDiscovery.WatchConnectionsAsync) to avoid startup firewall prompts when AirPlay is off; explicit search uses short-lived UDP mDNS (_adb-tls-connect._tcp.local, 550 ms budget) + identity verification.",
+        "AndroidConnectionManager matches device identities across USB and Wi-Fi; do not merge devices solely because their display names match.",
+        "AndroidRuntimeBundle extracts and SHA-256-verifies embedded AndroidRuntime/sonicroute-catalog.jar into PhoneRuntime\\ and executes helper classes on-device via app_process."
+      ],
+      "limits": [
+        "Full edition only. Requires USB debugging or Android 11+ Wireless debugging; companion APK is NOT required.",
+        "WinUSB interface is claimed exclusively; if another ADB host holds USB, reports UsbInterfaceInUse.",
+        "Up to 32 saved phone profiles stored in android-phone.json (migrated from legacy android-phones.json).",
+        "Authorize only trusted PCs. An ADB pairing is not an SRAP trust record; linked profiles still use separate transports and permissions."
+      ],
+      "config": [
+        "%LocalAppData%\\SonicRoute\\android-phone.json (up to 32 profiles, channel mode, metadata), android-audio.json, PhoneRuntime\\ (extracted sonicroute-catalog.jar)."
+      ],
+      "source": [
+        "SonicRoute.AndroidAudio/AdbClient.cs",
+        "SonicRoute.AndroidAudio/DirectAdbTransport.cs",
+        "SonicRoute.AndroidAudio/WinUsbAdbTransport.cs",
+        "SonicRoute.AndroidAudio/AdbSocketClient.cs",
+        "SonicRoute.AndroidAudio/AdbKeyStore.cs",
+        "SonicRoute.AndroidAudio/Spake25519.cs",
+        "SonicRoute.AndroidAudio/SspiPairingTls.cs",
+        "SonicRoute.AndroidAudio/AndroidMdnsDiscovery.cs",
+        "SonicRoute.AndroidAudio/AndroidConnectionManager.cs",
+        "SonicRoute.AndroidAudio/AndroidPhoneStore.cs",
+        "SonicRoute.AndroidAudio/AndroidRuntimeBundle.cs",
+        "SonicRoute.AndroidAudio/AndroidCompatibilityLog.cs",
+        "SonicRoute.AndroidAudio/AndroidRuntime.files.json",
+        "Native/Product/Views/PhonePreview.cs",
+        "Native/Product/Views/PhoneDevicePageView.cs",
+        "Native/Product/Views/PhoneDevicePageView.Connection.cs"
+      ],
+      "symbols": [
+        "AdbClient",
+        "DirectAdbTransport",
+        "ArbitratedAdbTransport",
+        "WinUsbAdbLink",
+        "Spake25519",
+        "SspiPairingTls",
+        "AndroidMdnsDiscovery",
+        "AndroidConnectionManager",
+        "AndroidPhoneStore",
+        "AndroidRuntimeBundle",
+        "AndroidCompatibilityLog"
+      ],
+      "perf": "Closing the connection page cancels active searches. Saved-device discovery can continue via DnsServiceBrowse. Public v2.02 reports do not measure physical ADB latency.",
+      "troubleshooting": [
+        "UsbInterfaceInUse -> another ADB server or phone-manager tool owns the USB interface; close it or let ArbitratedAdbTransport share 127.0.0.1:5037.",
+        "Wireless paired but cannot connect -> the 6-digit pairing port is NOT the connect port; use the connect port on the Wireless Debugging main screen or click Search.",
+        "VPN/TUN breaks wireless discovery -> disable LAN blocking in VPN client or connect manually to the phone's current WLAN IP:port."
+      ],
+      "related": ["ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS", "ANDROID_COMPANION_APP_AND_SRAP", "SECURITY_PRIVACY_AND_COMPATIBILITY"],
+      "authorities": ["wiki:10-设备互联", "wiki:06-常见问题", "docs/release-v2.01.md", "docs/release-v2.02.md"],
+      "visual_examples": ["docs/images/phone-management.png"],
+      "aliases": ["ANDROID_CONNECTION_AND_DISCOVERY"]
+    },
+    {
+      "id": "ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS",
+      "title": "Android ADB Bidirectional Audio, Virtual Display, Gamepad, File Transfer & Clipboard",
+      "intent": "Stream phone app/device audio to PC, play PC audio on phone, run interactive per-app Android virtual displays or display0 mirrors with H.264/HEVC & gamepad input, transfer shared-storage files, and sync Unicode clipboard text over ADB.",
+      "keywords": [
+        "phone audio", "opus", "raw pcm", "smartvolume", "virtual display", "mirror", "hevc", "h265", "h264", "d3d11", "gamepad", "ime", "clipboard", "file transfer", "obs", "PCM", "sdcard",
+        "手机声音", "虚拟屏", "投屏", "手柄", "剪贴板", "文件传输", "智能音量", "编码器", "手机传声", "双向音频", "串流", "反控", "投屏黑屏", "有画面没声音", "复制粘贴", "传文件", "手机音频"
+      ],
+      "status": "released:v2.02 (physical multi-output/OEM/full canvas matrix still partial)",
+      "editions": ["Full", "Store"],
+      "usage": [
+        "In Full’s device panel, drag a phone app to PC playback (PC only or both), or drag a PC app to a phone speaker/Bluetooth target. Android device settings include Opus/PCM, Ultra-low/Balanced/Stable, per-app SmartVolume and bitrate/FPS for the next stream.",
+        "Virtual Display / Mirror: drag an ordinary Android app outside both panels for an interactive per-app virtual display; drag the whole-phone card outside for an aspect-locked display0 mirror. Press F11/Esc for fullscreen.",
+        "Files & Clipboard: drop files onto the Android device page or browse /sdcard (default /sdcard/Download); enable opt-in per-device Unicode text clipboard sync (<=64 KiB)."
+      ],
+      "mechanism": [
+        "Embedded sonicroute-catalog.jar runs on Android via app_process: PlaybackAudioCapture (with policy_capture / system_submix / system_submix_mono fallbacks), AudioOutputBridge (with wired/USB sink fallbacks), MediaSessionBridge (play/pause/skip/seek + album art), EncoderCatalog (queries actual Opus/AVC/HEVC bitrate & FPS ranges), SonicRouteServer, AdaptiveBitrateController (USB vs Wi-Fi policies), UnicodeBroker (IME), GamepadController, and ClipboardBridge.",
+        "ScrcpyOpusReceiver (Concentus) or ScrcpyRawPcmReceiver → AndroidPcmSource (PCM conversion, optional SmartVolume) → AndroidAudioSession / PcmOutputMirrors → shared WASAPI rendering.",
+        "NativeVideoWindow hosts the message loop. MediaFoundationH264Decoder handles H.264/HEVC, reconfiguration and keyframe recovery; D3D11VideoSurfaceRenderer presents NV12. Native touch, focus-loss key release and foreground-only NativeGamepadReader cover input.",
+        "PhoneClipboard tracks sequence and origin to avoid echo, rejects sensitive clipboard hints, and marks incoming text to exclude clipboard history/cloud sync. Only enable sync on trusted devices.",
+        "AndroidFileTransfer transfers files via ADB sync with staged .part atomic rename, numeric deduplication, and path/control/symlink rejection."
+      ],
+      "limits": [
+        "Full + ADB is required for these interactive tools. App-only SRAP can share audio and a view-only screen with consent, not control the phone.",
+        "ADB audio needs Android 11+. For ROM restrictions, check whole-device or consented companion sharing. Protected audio can remain silent; shared UIDs can limit per-app isolation.",
+        "H.265 (HEVC) requires both phone HEVC encoder and Windows Media Foundation HEVC decoder (MediaFoundationH264Decoder.SupportsHevc); falls back to H.264 if unsupported or on encoder start failure.",
+        "Codec sliders enforced by AndroidStreamSettings: audio 16k-512k bps, video 100k-50M bps, 1-120 fps. Clipboard limited to Unicode text <=64 KiB UTF-8 (AndroidClipboardClient.MaxTextBytes). ADB file transfer handles files (zip folders first).",
+        "Gamepad input is strictly focus-gated to foreground virtual display HWND (no RIDEV_INPUTSINK); some OEM ROMs require enabling developer 'USB debugging (Security settings)' for remote input.",
+        "For a frozen first frame in OBS Window Capture, try Windows Graphics Capture and match the phone window title exactly."
+      ],
+      "config": [
+        "android-audio.json (AndroidAudioSettingsStore): per-phone codec (Opus/PCM), AudioLatencyProfile (Ultra-low/Balanced/Stable), video codec (H.264/HEVC), bitrate/fps, D3D11 vs CPU decoder mode, per-app SmartVolume.",
+        "phone-clipboard.json (ClipboardPreferences): per-device opt-in clipboard sync toggle.",
+        "android-file-receive-folder.txt: custom desktop download destination."
+      ],
+      "source": [
+        "SonicRoute.AndroidAudio/AndroidAudioManager.cs",
+        "SonicRoute.AndroidAudio/AndroidAudioSession.cs",
+        "SonicRoute.AndroidAudio/AndroidStreamSettings.cs",
+        "SonicRoute.AndroidAudio/AdbMediaVolume.cs",
+        "SonicRoute.AndroidAudio/PcToPhoneAudioManager.cs",
+        "SonicRoute.AndroidAudio/ScrcpyOpusReceiver.cs",
+        "SonicRoute.AndroidAudio/ScrcpyRawPcmReceiver.cs",
+        "SonicRoute.AndroidAudio/AndroidPcmSource.cs",
+        "SonicRoute.AndroidAudio/AudioLatencyProfile.cs",
+        "SonicRoute.AndroidAudio/AndroidMediaSessionClient.cs",
+        "SonicRoute.AndroidAudio/AndroidVirtualDisplayManager.cs",
+        "SonicRoute.AndroidAudio/InProcessVirtualDisplayClient.cs",
+        "SonicRoute.AndroidAudio/MediaFoundationH264Decoder.cs",
+        "SonicRoute.AndroidAudio/D3D11VideoSurfaceRenderer.cs",
+        "SonicRoute.AndroidAudio/NativeVideoWindow.cs",
+        "SonicRoute.AndroidAudio/NativeGamepadReader.cs",
+        "SonicRoute.AndroidAudio/AndroidClipboardClient.cs",
+        "SonicRoute.AndroidAudio/AndroidFileTransfer.cs",
+        "SonicRoute.AndroidAudio/AndroidFileTransfers.cs",
+        "Native/Product/Audio/ExternalAudioBridge.cs",
+        "Native/Product/Views/PhoneAudioWindowView.cs",
+        "Native/Product/Views/CrossDeviceDragHost.cs",
+        "Native/Product/Views/PhoneClipboard.cs",
+        "Native/Product/Views/NativeTextClipboard.cs",
+        "android-helper/src/org/sonicroute/android/SonicRouteServer.java",
+        "android-helper/src/org/sonicroute/android/audio/PlaybackAudioCapture.java",
+        "android-helper/src/org/sonicroute/android/video/AdaptiveBitrateController.java",
+        "android-helper/src/org/sonicroute/android/control/UnicodeBroker.java",
+        "android-helper/src/org/sonicroute/android/control/GamepadController.java",
+        "android-helper/AudioOutputBridge.java",
+        "android-helper/ClipboardBridge.java",
+        "android-helper/EncoderCatalog.java"
+      ],
+      "symbols": [
+        "AndroidAudioManager",
+        "AndroidAudioSession",
+        "AndroidStreamSettings",
+        "PcToPhoneAudioManager",
+        "AndroidPcmSource",
+        "AudioLatencyProfile",
+        "AndroidVirtualDisplayManager",
+        "InProcessVirtualDisplayClient",
+        "MediaFoundationH264Decoder",
+        "D3D11VideoSurfaceRenderer",
+        "NativeVideoWindow",
+        "NativeGamepadReader",
+        "PhoneClipboard",
+        "AndroidClipboardClient",
+        "AndroidFileTransfer",
+        "PhoneAudioWindowView",
+        "CrossDeviceDragHost",
+        "SonicRouteServer",
+        "EncoderCatalog"
+      ],
+      "perf": "The latency profile changes buffering, not support for a particular capture policy. The public desktop measurements are not phone audio or glass-to-glass video tests.",
+      "troubleshooting": [
+        "No phone audio over ADB -> verify Android 11+, unlocked phone, app actively playing; for ROM-blocked apps switch to whole-device audio or cooperative audio sharing via bound SonicRoute-App.",
+        "Stuttering audio -> switch latency profile from Balanced to Stable (or Raw PCM if Opus fails); takes effect on next stream.",
+        "H.265 greyed out or black -> confirm Windows HEVC Video Extensions / MF HEVC decoder and phone HEVC encoder, or select H.264 / CPU decoder mode.",
+        "Phone current output volume locked on PC -> expected when playing on phone's own route; pick a specific PC output or phone speaker/Bluetooth route for PC-side control."
+      ],
+      "related": ["ANDROID_ADB_CONNECTION", "ANDROID_COMPANION_APP_AND_SRAP", "MULTI_OUTPUT_CAPTURE_FORWARDING", "SECURITY_PRIVACY_AND_COMPATIBILITY"],
+      "authorities": ["wiki:10-设备互联", "wiki:06-常见问题", "docs/release-v2.01.md", "docs/release-v2.02.md"],
+      "visual_examples": ["docs/images/phone-audio-drag-demo.gif", "docs/images/phone-codec-settings.png", "docs/images/obs-window-capture.png"],
+      "aliases": ["ANDROID_BIDIRECTIONAL_AUDIO", "VIRTUAL_DISPLAY_AND_MIRRORING", "CLIPBOARD_AND_FILE_TRANSFER"]
+    },
+    {
+      "id": "ANDROID_COMPANION_APP_AND_SRAP",
+      "title": "SonicRoute Android App (v1.2 Standalone & SRAP v1.0 PC Interop)",
+      "intent": "Standalone Android 10+ per-app output switching, multi-output simultaneous copy, and v1.2 floating ball overlay, plus debugging-free LAN SRAP pairing, bidirectional audio, view-only screen sharing, and unified ADB+App profile linking with Windows Full.",
+      "keywords": [
+        "android app", "srap", "companion", "shizuku", "root", "floating ball", "nearby pairing", "mtls", "dual channel", "cooperative audio", "profile linking",
+        "安卓端", "手机端", "手机App", "悬浮球", "局域网配对", "协同共享", "通道模式", "独立分流", "双输出", "免调试", "无需ADB", "手机独立使用", "本机路由", "蓝牙双放", "双通道", "投影授权", "屏幕共享"
+      ],
+      "status": "android_app:v1.2 + released:v2.02 (physical BT dual-output listening & v1.2 hardware handoff pending)",
+      "editions": ["Full", "Store", "AndroidApp(v1.2)"],
+      "usage": [
+        "On Android, add a shortcut under Sound → App output. Choose one device to move its media, or select simultaneous playback to keep the original and add copies (up to eight targets). Capture volume controls the copy, not the source app’s native volume.",
+        "Floating Ball (v1.2): grant Draw Over Other Apps (SYSTEM_ALERT_WINDOW) in Settings -> Floating Ball for non-modal Audio (volume sliders + pinned quick-app grids) and Computer (pairing/sharing/inline app picker) overlay tabs.",
+        "No debugging required: enable Receive and open the pairing window on the phone’s Computer tab. Select it on the same LAN in Windows Full → Devices → Connect. Confirm the same eight digits locally on both sides.",
+        "Dual-channel ADB+App binding (v2.01+): when both verified ADB and paired App are active on the same phone, confirm signed identity challenge to merge into one profile, choose channel mode (AutomaticChannels / AdbOnly / AppOnly), inspect DeviceCapabilities, and use cooperative App audio sharing when ADB capture is blocked.",
+        "For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+ explicitly select the audio source when the projection cannot identify its UID. A prior pairing does not bypass this step."
+      ],
+      "mechanism": [
+        "The optional Android app ships separately; its Sound screen works offline. Pairing uses the Computer tab. Windows Lite has no companion session.",
+        "Standard: own track, media volume, local automation and consented SRAP. Shizuku Shell needs the ROM to grant MODIFY_AUDIO_ROUTING. Shizuku Root and Direct Root also verify permissions and observed routes. Direct Root uses a five-minute lease with renewal at 4m30s while active; only Shizuku Root adds API 36 projection scope readback.",
+        "SRAP v1.0: NSD _sonicroute._tcp, authenticated TLS, SPKI pinning, 16-byte big-endian header and strict UTF-8 control JSON. Protocol constants and cryptographic scope are in NETWORK and the Android repository.",
+        "Flows: s16le-48000-stereo-v1 audio either way; H.264 Annex B view-only phone → PC (up to 1280×720, 20 fps, 2 Mbps); media.control needs sharing and notification access. A temporary authenticated ADB forward proves the two transports belong to the same device.",
+        "Android v1.2 can reuse an authorized capture scope for projection and playback, supports an API 29–33 scope picker, audio fallbacks and opt-in local compatibility reports."
+      ],
+      "limits": [
+        "File transfer and clipboard sync were explicitly removed from SRAP (RetiredFolderAccess.kt cleans legacy grants); both remain ADB-only.",
+        "Virtual display and remote input (display.virtual, display.input, display.control) are unsupported over SRAP; require active ADB.",
+        "Third-party per-app native volume is not implemented on Android (no restorable OEM API verified); SRAP does not expose remote third-party app routing or automation.",
+        "Third-party routes and copies require a supported privileged backend; copies also require capture permission from the source. Communication mode and route verification failures can end playback.",
+        "v1.0/v1.1 signed releases can upgrade in place. An early debug APK has a different signing key; uninstalling it removes local settings and pairings."
+      ],
+      "config": [
+        "Windows: android-phone.json (SrapPeerId, ChannelMode: AutomaticChannels|AdbOnly|AppOnly, single global SmartVolume toggle default off for companion apps).",
+        "Android: Android Keystore ECDSA P-256 identity, FileTrustedPeerStore, sound_access permission preference, floating ball size/opacity/edge-snap/idle-fade, 6 offline volume automation rules (BT/Wired/USB x Connect/Disconnect), 4 theme accents, 9 locales + system default."
+      ],
+      "source": [
+        "SonicRoute.AndroidAudio/SrapClient.cs",
+        "SonicRoute.AndroidAudio/SrapClient.Nearby.cs",
+        "SonicRoute.AndroidAudio/SrapProtocol.cs",
+        "SonicRoute.AndroidAudio/SrapSession.Alias.cs",
+        "SonicRoute.AndroidAudio/SrapOperationAdapter.cs",
+        "SonicRoute.AndroidAudio/SrapPcListening.cs",
+        "SonicRoute.AndroidAudio/SrapPcmCapture.cs",
+        "SonicRoute.AndroidAudio/SrapPcmOutput.cs",
+        "SonicRoute.AndroidAudio/SrapScreenViewer.cs",
+        "Native/Product/Views/PhoneDevicePageView.App.cs",
+        "Native/Product/Views/PhoneDevicePageView.Capabilities.cs",
+        "Native/Product/Views/PhonePreview.AppMetadata.cs",
+        "Native/Product/Views/PhonePreview.SharingRequests.cs",
+        "Native/Product/Views/PhoneAppIconCache.cs",
+        "SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapSession.kt",
+        "SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapCodec.kt",
+        "SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapNearbyPairing.kt",
+        "SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/LanServerController.kt",
+        "SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/NativeAppRouting.kt",
+        "SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/LocalAppAudioForwarder.kt",
+        "SonicRoute-App/app/src/main/kotlin/org/sonicroute/app/FloatingBallWindow.kt",
+        "SonicRoute-App/app/build.gradle.kts",
+        "SonicRoute-App/app/src/main/AndroidManifest.xml",
+        "SonicRoute-App/platform/src/main/AndroidManifest.xml",
+        "SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/NativeAppRoutingPipe.kt"
+      ],
+      "symbols": [
+        "SrapClient",
+        "SrapProtocol",
+        "SrapOperationAdapter",
+        "SrapPcListening",
+        "SrapPcmCapture",
+        "SrapPcmOutput",
+        "SrapScreenViewer",
+        "PhoneAppIconCache",
+        "SonicRoute-App:PairingWindowController",
+        "SonicRoute-App:SrapOperationBridge",
+        "SonicRoute-App:SrapNearbyPairing",
+        "SonicRoute-App:LanServerController",
+        "SonicRoute-App:NativeAppRouting",
+        "SonicRoute-App:LocalAppAudioForwarder",
+        "SonicRoute-App:FloatingBallWindow",
+        "SonicRoute-App:SrapCodec"
+      ],
+      "perf": "The November 2026 handoff measured real LAN reconnect and PCM receipt in specific runs, not speaker latency. Its evidence predates Android v1.2 and does not certify new controls or multi-target listening.",
+      "troubleshooting": [
+        "Phone not discovered in Windows Devices -> verify both are on same LAN (no guest/AP isolation or VPN LAN block) and phone Computer tab Receive + Pairing window are open.",
+        "App screen share cannot be clicked/typed -> expected (SRAP screen share is view-only); bind ADB on the same phone for interactive virtual display/input.",
+        "Third-party app routing unavailable on phone -> Standard mode only routes SonicRoute's own track; start Shizuku (check ROM Shell MODIFY_AUDIO_ROUTING) or grant Direct Root.",
+        "Missing file transfer / clipboard when connected via App -> connect and link ADB; SRAP intentionally excludes file transfer and clipboard."
+      ],
+      "related": ["ANDROID_ADB_CONNECTION", "ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS", "SECURITY_PRIVACY_AND_COMPATIBILITY", "ECOSYSTEM_GOVERNANCE_AND_HISTORY"],
+      "authorities": ["docs/sonicroute-windows-android.md", "wiki:10-设备互联", "SonicRoute-App/README.md", "SonicRoute-App/docs/protocol.md", "SonicRoute-App/docs/permissions.md", "SonicRoute-App/docs/native-app-routing.md", "SonicRoute-App/docs/verified-handoff-20261128.md"],
+      "aliases": ["ANDROID_APP_SRAP"]
+    },
+    {
+      "id": "AIRPLAY_RECEIVER",
+      "title": "Self-Built C# AirPlay Audio & Screen-Mirroring Receiver",
+      "intent": "Receive AirPlay audio and screen mirroring from compatible Apple devices on Windows Full with zero external binaries, optional 4-digit PIN, and multi-output routing to PC or connected Android devices.",
+      "keywords": [
+        "airplay", "apple", "iphone", "ipad", "mac", "aac-eld", "alac", "aac-lc", "mirror", "pin", "firewall", "mdns",
+        "苹果投屏", "隔空播放", "音频接收", "投屏", "配对码", "苹果手机", "无线镜像", "视频无声"
+      ],
+      "status": "released:v2.02 (physical Apple hardware verification pending per #14)",
+      "editions": ["Full", "Store"],
+      "usage": [
+        "Open Devices → Connect devices → AirPlay in Full. Set the receiver name and optionally require a PIN. Enable reception; enter the generated code on the sender if asked.",
+        "Select the Windows PC from Apple Control Center AirPlay audio or Screen Mirroring within ~2 minutes while discovery is advertising.",
+        "Route received AirPlay audio to one or multiple PC outputs and/or connected Android ADB speakers; toggle topmost or F11/Esc fullscreen on the mirror window."
+      ],
+      "mechanism": [
+        "Self-built C# receiver (AirPlayReceiver, AirPlayDiscovery, AirPlayRtsp, AirPlayPairing, AirPlayPinExchange, AirPlayMirrorHandshake, AirPlayMirrorStream) advertising DNS-SD on active IPv4 LAN interfaces (224.0.0.251:5353); stops waiting after ~2 minutes when idle.",
+        "Audio: stereo PCM, ALAC, AAC-LC (Media Foundation) and 44.1/48 kHz stereo AAC-ELD without LD-SBR. The managed decoder adapts selected FFmpeg n8.0 tables and equations; see AacEld.NOTICE.md for attribution.",
+        "AirPlayAudioOutput implements IMultiOutputAudioSession (reusing shared WASAPI AudioTiming/StereoResampler) for simultaneous playback across PC and Android outputs. Mirror window decodes H.264/HEVC into aspect-preserving D3D11 window with track metadata and cover art.",
+        "The optional four-digit PIN is generated per challenge. See NETWORK for attempts, cryptography and listener ports."
+      ],
+      "limits": [
+        "Requires the Full edition, an active IPv4 LAN interface and the supported cryptographic primitives. A receiver with no network cannot advertise.",
+        "AAC-ELD with LD-SBR or non-stereo configurations are unsupported (mirror falls back to video-only).",
+        "Store Full inbound firewall rules apply only to Domain and Private Windows network profiles (Public network profile may block traffic).",
+        "Protocol and UI checks do not certify a particular iOS/macOS sender. Physical Apple verification remains outside the supplied evidence."
+      ],
+      "config": [
+        "config.json: AirPlayReceiverName, AirPlayVideoDecoder (0=Auto/D3D11/CPU), AirPlayRequireCode (false, excluded from .srconfig backup).",
+        "Store Full AppxManifest.xml inbound rules: UDP 5353, UDP 319-320, TCP/UDP 47120-47183 (domainAndPrivate)."
+      ],
+      "source": [
+        "Native/Product/Views/AirPlayPreview.cs",
+        "Native/Product/Views/AirPlayReceiverViewControl.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayReceiver.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayDiscovery.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayAudioOutput.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayMirrorStream.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayListenerPorts.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayPairing.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayPinExchange.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayRtsp.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AacEldDecoder.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AacEldFilterbank.cs"
+      ],
+      "symbols": [
+        "AirPlayPreview",
+        "AirPlayReceiver",
+        "AirPlayDiscovery",
+        "AirPlayAudioOutput",
+        "AirPlayMirrorStream",
+        "AirPlayListenerPorts",
+        "AirPlayPairing",
+        "AacEldDecoder"
+      ],
+      "perf": "The receiver stops advertising after an idle window. No physical Apple casting latency is reported.",
+      "troubleshooting": [
+        "PC not listed? Check the Full receiver, idle timeout, LAN reachability and firewall allowances on a trusted network. Do not expose listener ports to the internet.",
+        "Picture but no sound? Check mute and selected output, try audio-only AirPlay and check the sender codec. Unsupported mirror audio can leave video working."
+      ],
+      "related": ["ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS", "MULTI_OUTPUT_CAPTURE_FORWARDING", "SECURITY_PRIVACY_AND_COMPATIBILITY"],
+      "authorities": ["wiki:10-设备互联", "wiki:06-常见问题", "SonicRoute.AndroidAudio/AirPlay/AacEld.NOTICE.md", "docs/release-v2.02.md"]
+    },
+    {
+      "id": "WINDOWS_LINK",
+      "title": "Windows Link PC-to-PC Audio & File Sharing (LAN + Post-v2.02 Private Relay)",
+      "intent": "Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers over authenticated TLS. Stable v2.02 is LAN-only; later source also offers a private relay.",
+      "keywords": [
+        "windows link", "pc to pc", "lan", "pairing", "file transfer", "folder transfer", "device audio", "relay", "wlr1", "udp 41075", "41076", "WAN",
+        "电脑互联", "双机互联", "局域网传声", "文件互传", "私有中继", "中继服务器", "双机联动", "电脑传文件", "文件夹", "跨网", "两台电脑", "公网"
+      ],
+      "status": "released:v2.02 (LAN-only); source_head_and_beta:v2.02-beta (adds opt-in private relay)",
+      "editions": ["Full", "Store"],
+      "usage": [
+        "Enable Windows Link on both Windows Full PCs (Devices -> Connect devices -> Windows or Quick Panel LinkPanel), optionally set local display name (1-64 chars).",
+        "Find nearby PCs on the same LAN and confirm the matching eight-digit pairing code on both PCs.",
+        "Audio: choose a remote app or whole-PC (DeviceAudio) stream -> Play on this PC only (silences source if spare endpoint available), Play on both PCs, Return to source, or route onward to connected Android ADB outputs.",
+        "Files: browse folders and push or pull files and directories with a trusted peer. Choose a receive folder; pair only PCs you trust with file access.",
+        "Beta/master relay: pair on LAN first, then use the same host:port and private 64-hex key on both PCs under Internet relay (optional). The status distinguishes Direct (LAN) from Via relay. The relay README covers Python, TLS and server setup."
+      ],
+      "mechanism": [
+        "Enabled peers use SRWL discovery on local IPv4 networks. Paused prevents automatic reconnect after a manual disconnect. Limits: 16 trusted peers, 64 catalog entries, four concurrent streams per direction.",
+        "WindowsLinkPeer authenticates P-256 identities and checks the eight-digit pairing commitment. Control/audio frames use a 21-byte header (kind, Guid, LE length); PCM is 48 kHz, stereo, 16-bit, ≤4096 bytes per frame payload.",
+        "WindowsFileLane uses a separate TLS connection and ALPN sonicroute-file/2; 64 KiB chunks, 32-entry pages and 256 KiB maximum request. Operations: Info, Browse, ChangeReceive, Push, Pull.",
+        "WindowsLinkRelayTransport joins reciprocal WLR1 streams, preserving inner mTLS. LAN takes priority when connecting; a healthy relay session is not interrupted to switch routes. Changing relay settings restarts Windows Link and interrupts active sessions."
+      ],
+      "limits": [
+        "Full edition only; does NOT include window sharing, screen mirroring, or remote desktop control.",
+        "Published Stable v2.02 is LAN-only (UDP 41075, TCP 41076-41091); private relay exists only in v2.02-beta and current master source.",
+        "The relay sees IPs, claimed peer fingerprints, size, timing and lifetime, not plaintext audio or files. Protect relay secrets and windows-link.json; the shared token is not a replacement for peer identity.",
+        "Windows Link pairing trust, certificates, peer list, and relay endpoint/secret are excluded from .srconfig backups (only local device display Name exports)."
+      ],
+      "config": [
+        "%LocalAppData%\\SonicRoute\\windows-link.json (Enabled, Name, Trusted peers, Paused; plus post-v2.02 RelayEndpoint, RelayToken — protect this file).",
+        "Store Full AppxManifest.xml inbound rules: UDP 41075, TCP 41076-41091 (domainAndPrivate)."
+      ],
+      "source": [
+        "Native/Product/WindowsLink/WindowsLink.cs",
+        "Native/Product/WindowsLink/WindowsLinkProtocol.cs",
+        "Native/Product/WindowsLink/WindowsLinkPeer.cs",
+        "Native/Product/WindowsLink/WindowsLinkPeer.Files.cs",
+        "Native/Product/WindowsLink/WindowsLinkCatalog.cs",
+        "Native/Product/WindowsLink/WindowsLinkAudio.cs",
+        "Native/Product/WindowsLink/WindowsLinkFiles.cs",
+        "Native/Product/WindowsLink/WindowsFileLane.cs",
+        "Native/Product/WindowsLink/WindowsFileBatch.cs",
+        "Native/Product/WindowsLink/WindowsFileTree.cs",
+        "Native/Product/WindowsLink/WindowsLink.Configuration.cs",
+        "Native/Product/WindowsLink/WindowsLinkRelayTransport.cs",
+        "Native/Product/WindowsLink/ApplicationHost.WindowsLink.cs",
+        "Native/Product/WindowsLink/LocalAppOutputMirrors.WindowsLink.cs",
+        "Native/Product/Views/PhoneAudioWindowView.LinkPanel.cs",
+        "tools/windows-link-relay/relay.py",
+        "tools/windows-link-relay/README.md"
+      ],
+      "symbols": [
+        "WindowsLink",
+        "WindowsLinkProtocol",
+        "WindowsLinkPeer",
+        "WindowsLinkCatalog",
+        "WindowsLinkFiles",
+        "WindowsFileLane",
+        "WindowsLinkRelayTransport",
+        "WindowsLinkRoute",
+        "WindowsLinkSettings"
+      ],
+      "perf": "The release benchmark has no real two-PC results. A LAN or relay connection test cannot establish audible delay or long-run stability.",
+      "troubleshooting": [
+        "Peer not discovered -> confirm both PCs run Full on the same LAN without AP/guest isolation, and allow UDP 41075 + TCP 41076-41091 in Windows Firewall.",
+        "Can't pair over relay -> initial pairing strictly requires LAN; pair on LAN first, then enable identical relay host:port + 64-hex secret on both PCs.",
+        "Relay fails TLS -> relay requires a DNS hostname and TLS certificate chain trusted by Windows Schannel with valid hostname & revocation (TCP passthrough only if behind reverse proxy, not HTTP proxy)."
+      ],
+      "related": ["MULTI_OUTPUT_CAPTURE_FORWARDING", "SECURITY_PRIVACY_AND_COMPATIBILITY", "CONFIG_MIGRATION_AND_EXPERIMENTAL", "BLUETOOTH_A2DP_RECEPTION"],
+      "authorities": ["wiki:10-设备互联", "docs/release-v2.02.md", "tools/windows-link-relay/README.md"]
+    },
+    {
+      "id": "BLUETOOTH_A2DP_RECEPTION",
+      "title": "Bluetooth A2DP Audio Reception (WinRT AudioPlaybackConnection)",
+      "intent": "Turn Windows Full into a Bluetooth A2DP sink receiver for paired phones or audio sources, cleanly routing audio to local speakers or connected Android outputs with endpoint recovery.",
+      "keywords": [
+        "bluetooth", "a2dp", "sink", "AudioPlaybackConnection", "bluetooth receiver", "phone to pc bluetooth",
+        "蓝牙", "蓝牙接收", "蓝牙音箱", "蓝牙音频", "电脑当蓝牙音箱", "手机蓝牙", "蓝牙音响"
+      ],
+      "status": "released:v2.02 (OEM Bluetooth adapter/phone interop depends on physical hardware)",
+      "editions": ["Full", "Store"],
+      "usage": [
+        "Pair the phone or Bluetooth audio source in Windows Bluetooth Settings first.",
+        "Open Devices -> Connect devices -> Bluetooth (or Quick Panel LinkPanel hub), enable Bluetooth reception, and connect the paired source.",
+        "Route incoming Bluetooth audio to local PC speakers/headphones or connected Android ADB outputs with independent gain and mute."
+      ],
+      "mechanism": [
+        "StoreInterop/BluetoothPlayback.cs wraps embedded CsWinRT Windows.Media.Audio.AudioPlaybackConnection (TryCreateFromId, StartAsync, OpenAsync, StateChanged, IsOpen).",
+        "BluetoothEndpoints locates A2DP sink interfaces with cfgmgr32, discovers capture endpoints from the registry and watches changes with RegNotifyChangeKeyValue.",
+        "While routing, disables Windows 'Listen to this device' (MonitorEnabled property key via IPropertyStore) to avoid double playback, guarded by per-endpoint mutex Local\\SonicRoute.BluetoothMonitor.<guid> and crash-recovery marker <DataDir>\\bluetooth-monitor\\<guid>.listen (restored on next startup by BluetoothEndpoints.Recover).",
+        "BluetoothCapture captures WASAPI shared mode (48 kHz stereo float, fallback 44.1 kHz stereo PCM16) in 4096-frame float chunks into AirPlayAudioOutput for multi-output routing.",
+        "BluetoothReceiver tracks connection and routing state, backs off failed attempts, listens for WasapiRecovery.Resuming and monitors capture endpoint removal."
+      ],
+      "limits": [
+        "Full edition only; requires Windows 10 2004 (Build 19041)+ and a Bluetooth adapter/driver supporting A2DP Sink.",
+        "Does not perform Bluetooth pairing itself (source must be paired in Windows Bluetooth Settings first).",
+        "Bluetooth radio/codec tail latency and OEM driver disconnect recovery vary across physical hardware and are not in published v2.02 benchmarks."
+      ],
+      "config": [
+        "android-audio.json (AndroidAudioSettingsStore): Bluetooth enabled state and per-device AutoReconnect/Resume flags.",
+        "%LocalAppData%\\SonicRoute\\bluetooth-monitor\\<guid>.listen: crash-recovery marker for Windows MonitorEnabled restoration."
+      ],
+      "source": [
+        "Native/Product/Bluetooth/BluetoothEndpoints.cs",
+        "Native/Product/Bluetooth/BluetoothCapture.cs",
+        "Native/Product/Bluetooth/BluetoothReceiver.cs",
+        "Native/Product/Bluetooth/PhoneDevicePageView.Bluetooth.cs",
+        "StoreInterop/BluetoothPlayback.cs",
+        "Native/Product/Views/PhoneAudioWindowView.LinkPanel.cs"
+      ],
+      "symbols": [
+        "BluetoothEndpoints",
+        "BluetoothCapture",
+        "BluetoothReceiver",
+        "BluetoothPlayback"
+      ],
+      "perf": "Monitoring is event-driven; reconnect attempts can back off. No measured radio/codec latency is available from the desktop release report.",
+      "troubleshooting": [
+        "Bluetooth reception won't enable or no devices listed -> verify Full edition, Windows 10 2004+, A2DP Sink support on the PC Bluetooth adapter/driver, and that the source is paired in Windows Settings.",
+        "No sound after connecting -> verify target playback device and volume on the Bluetooth card/Quick Panel; check that phone media volume is up and routed to the PC Bluetooth device.",
+        "Windows 'Listen to this device' stayed off after crash -> restart SonicRoute once so BluetoothEndpoints.Recover restores saved .listen markers."
+      ],
+      "related": ["AIRPLAY_RECEIVER", "WINDOWS_LINK", "MULTI_OUTPUT_CAPTURE_FORWARDING"],
+      "authorities": ["wiki:10-设备互联", "wiki:06-常见问题", "docs/release-v2.02.md"],
+      "aliases": ["BLUETOOTH_RECEPTION"]
+    },
+    {
+      "id": "THEME_BACKGROUNDS_AND_LOCALIZATION",
+      "title": "Theme Styling, 4-Frame Background Cropper, On-Demand Motion, Localization & Accessibility",
+      "intent": "Customize light/dark/system themes, accent colors, opacity, 4-frame cropped bitmap backgrounds, selectable release notes, 9 built-in + custom JSON languages, and Windows UI Automation accessibility.",
+      "keywords": [
+        "theme", "background", "crop", "opacity", "animation", "frame clock", "release notes", "language", "i18n", "localization", "accessibility", "uia",
+        "主题", "背景图片", "背景裁切", "透明度", "动效", "语言", "多语言", "无障碍", "更新日志", "皮肤", "裁剪", "换背景", "自定义语言"
+      ],
+      "status": "released:v2.02",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "Theme: choose system/light/dark, accent, opacity or a custom bitmap. Configure panel style and independent microphone OSD switches. Format support depends on installed WIC decoders.",
+        "Click crop on a background to open BackgroundCropWindow: adjust Main, QuickPanel, Extra, and Device frames via drag pan, scroll zoom, and long-press or Space to clear/reset.",
+        "Settings -> Language: hot-switch across 9 built-in locales or export/import custom JSON translation files under More options. ReleaseNotesView supports drag selection, Ctrl+A, Ctrl+C, and clickable links."
+      ],
+      "mechanism": [
+        "WicBackgroundImage + BackgroundPainter + ThemeBackgroundResources decode and scale bitmaps via Windows Imaging Component (WIC) without holding unnecessary decoded surfaces while hidden.",
+        "UiFrameClock + LayeredWindow.Animation + MainWindowShell.NavigationMotion drive 16 ms frames strictly while transitions (sidebar 180 ms, QuickPanel entrance 210 ms, hover/press, drag edge scroll) are active, stopping immediately on completion or hide.",
+        "Product.csproj zips SonicRoute/Resources/Lang/*.json into embedded SonicRoute.Resources.Lang.zip (plus Full WindowsLink/Lang/*.json and Bluetooth/Lang/*.json); missing keys fall back to zh-CN; custom overrides load from %LocalAppData%\\SonicRoute\\Lang\\.",
+        "AccessibleWindow and AccessibilityMap expose key Quick Panel controls to UI Automation; Full avoids reading out pairing codes."
+      ],
+      "limits": [
+        "BackgroundOpacity: 60–100. ThemeBackgroundResources accepts up to 96 MiB per image. A file extension alone does not guarantee decoder support.",
+        "Custom language files must be valid UTF-8 JSON key-value maps; missing keys fall back to zh-CN."
+      ],
+      "config": [
+        "config.json: ThemeMode (system), Accent (blue), BackgroundOpacity (85), MainBackgroundImage, SharedBackgroundImage, MainBackgroundPosition, SharedBackgroundPosition, SharedBackgroundPanelPositions (Quick/Extra/Device), Language (auto), MicMuteOsdPersistent, MicMuteOsdTrackInputMuted.",
+        "%LocalAppData%\\SonicRoute\\Backgrounds\\ (ThemeBackgroundResources) and %LocalAppData%\\SonicRoute\\Lang\\ (custom JSON locales)."
+      ],
+      "source": [
+        "Native/Product/Ui/WicBackgroundImage.cs",
+        "Native/Product/Ui/BackgroundPainter.cs",
+        "Native/Product/Ui/UiFrameClock.cs",
+        "Native/Product/Ui/LayeredWindow.Animation.cs",
+        "Native/Product/Ui/UiTheme.cs",
+        "Native/Product/Ui/AccessibilityProvider.cs",
+        "Native/Product/Ui/AccessibilityWindow.cs",
+        "Native/Product/Views/ThemePageView.cs",
+        "Native/Product/Views/ThemePageView.Backgrounds.cs",
+        "Native/Product/Views/ThemeBackgroundResources.cs",
+        "Native/Product/Views/BackgroundCropWindow.cs",
+        "Native/Product/Views/BackgroundCropCanvas.cs",
+        "Native/Product/Views/QuickPanelWindow.Backgrounds.cs",
+        "Native/Product/Views/MainWindowShell.NavigationMotion.cs",
+        "Native/Product/Views/ReleaseNotesView.cs",
+        "Native/Product/Views/SettingsPageView.cs"
+      ],
+      "symbols": [
+        "WicBackgroundImage",
+        "BackgroundPainter",
+        "UiFrameClock",
+        "ThemeBackgroundResources",
+        "BackgroundCropWindow",
+        "BackgroundCropCanvas",
+        "ReleaseNotesView",
+        "AccessibleWindow",
+        "ThemePageView",
+        "SettingsPageView"
+      ],
+      "perf": "UiFrameClock operates on demand. A rounded tray CPU reading is not proof of zero wakeups.",
+      "troubleshooting": [
+        "Background image rejected or missing after restore -> confirm standard WIC image format (PNG/JPEG/BMP/GIF/TIFF/WebP) within size limit and export via v2 .srconfig (v1 .srconfig did not bundle ThemeBackgroundAssets).",
+        "Custom language missing new strings -> re-export latest template JSON from Settings -> Language -> More options; unmapped keys automatically fall back to zh-CN."
+      ],
+      "related": ["CONFIG_MIGRATION_AND_EXPERIMENTAL", "QUICK_PANEL_TRAY_HOTKEYS_OSD", "APPS_ROUTING_CANVAS"],
+      "authorities": ["wiki:01-使用指南", "docs/release-v2.02.md", "docs/theme-settings.md"]
+    },
+    {
+      "id": "CONFIG_MIGRATION_AND_EXPERIMENTAL",
+      "title": "v2 .srconfig Portable Migration, Config Recovery, Shared Profile & Experimental Mode",
+      "intent": "Export/import portable v2 .srconfig backups with transactional rollback and script-rule safety, recover corrupt configs, protect concurrent multi-edition writes, and unlock/use Experimental Settings.",
+      "keywords": [
+        "srconfig", "backup", "restore", "migration", "import", "export", "reset", "experimental", "corrupt", "shared profile",
+        "配置迁移", "配置备份", "导入配置", "导出配置", "恢复默认", "实验设置", "配置损坏", "备份恢复", "换电脑", "导入失败", "还原设置", "实验模式", "重置"
+      ],
+      "status": "released:v2.02; source_head_and_beta:v2.02-beta adds shared-profile merging",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "Unlock Experimental Settings: click the author label 5 times on the Settings page (sets ExperimentalUnlocked=true and ExperimentalMode=true; toggling ExperimentalMode later shows a restart notice).",
+        "Export/Import/Reset: open Experimental -> Config Files card (supports clicking Export/Import/Clear or dragging .srconfig / .json onto Import). Export destination must be outside %LocalAppData%\\SonicRoute\\.",
+        "When importing rules containing LaunchProgram or RunPowerShell (or parent rules chaining to them via ExecuteRule), choose whether to allow scripts or import them disabled."
+      ],
+      "mechanism": [
+        "ConfigurationTransfer writes UTF-8 JSON (Format=SonicRoute.Configuration, Version=2) with base64 icon and background assets. A .srconfig is not a ZIP. Imports also accept v1 backups and legacy settings JSON.",
+        "v2 carries settings, automation rules, saved playback selections, language overrides, app icons and up to two background assets. Full also carries portable Android preferences and only the Windows Link display name.",
+        "Excluded machine/privacy boundary: AutoStart, AutoStartStore, AirPlayRequireCode, LastUpdateCheckUtc, Windows Link Enabled/trusted peers/certificates/relay endpoint & secret, Android local trust/secrets. Windows OS per-app routes live in Windows itself.",
+        "Legacy input: 64 MiB ceiling. The v2 archive permits additional base64 background data. Apply stages a JSON file, restarts via --restore-configuration, journals .restore-in-progress and rolls back interrupted writes.",
+        "Atomic saves keep config.json.bak. ConfigService.Recovery preserves damaged fields separately. Later SharedProfile uses a mutex and a three-way merge for concurrent edition writes, not a guarantee against conflicting edits."
+      ],
+      "limits": [
+        "Importing a Full .srconfig into Lite flags unsupported Full sections (AndroidAudio/AndroidPhones/WindowsLink) and skips them cleanly.",
+        "Config backups cannot be written inside the active %LocalAppData%\\SonicRoute\\ folder or through reparse-point links.",
+        "BackgroundPollingFallbackEnabled increases background polling (1 s) and should remain off unless WMI/audio notifications misbehave."
+      ],
+      "config": [
+        "%LocalAppData%\\SonicRoute\\config.json, config.json.bak, ConfigBackups\\ (.restore-in-progress, import-<guid>.json), playback-outputs.json, Automation\\*.json, Icons\\, Backgrounds\\, Lang\\.",
+        "config.json: ExperimentalUnlocked (false), ExperimentalMode (false), BackgroundPollingFallbackEnabled (false), ExecutionHistoryEnabled (false), ExecutionHistoryLimitMb (4)."
+      ],
+      "source": [
+        "Native/Product/Protocol/ConfigurationTransfer.cs",
+        "Native/Product/Protocol/ApplicationHost.Configuration.cs",
+        "Native/Product/Views/ExperimentalPageView.cs",
+        "Native/Product/Views/SettingsPageView.cs",
+        "SonicRoute.Core/ConfigService.cs",
+        "SonicRoute.Core/ConfigService.Recovery.cs",
+        "SonicRoute.Core/ConfigService.SharedProfile.cs",
+        "SonicRoute.Core/ConfigurationFiles.cs",
+        "SonicRoute.Core/AtomicFile.cs",
+        "SonicRoute.Core/PersistenceJsonContext.cs"
+      ],
+      "symbols": [
+        "ConfigurationTransfer",
+        "ConfigurationFiles",
+        "ExperimentalPageView",
+        "ConfigService",
+        "AppConfig",
+        "PersistenceJsonContext",
+        "AtomicFile"
+      ],
+      "perf": "Settings writes and transfer validation are not resident benchmark samples. The optional 1 s fallback adds background work.",
+      "troubleshooting": [
+        "Autostart or peer trust missing on a new PC? These stay machine-local. Configure startup again and pair devices locally.",
+        "Restore failed or interrupted mid-restart -> relaunch SonicRoute; Program.Start automatically calls RecoverInterrupted() using ConfigBackups/.restore-in-progress.",
+        "Looking for MicInPanel in Experimental Settings -> it lives under Settings -> Misc directly beneath ExperimentalMic."
+      ],
+      "related": ["AUTOMATION_ENGINE", "THEME_BACKGROUNDS_AND_LOCALIZATION", "WINDOWS_LINK", "SECURITY_PRIVACY_AND_COMPATIBILITY"],
+      "authorities": ["wiki:01-使用指南", "wiki:06-常见问题", "docs/release-v2.02.md"],
+      "aliases": ["THEME_BACKGROUND_AND_CONFIG_TRANSFER"]
+    },
+    {
+      "id": "SECURITY_PRIVACY_AND_COMPATIBILITY",
+      "title": "Security Model, Cryptographic Protocols, Firewall Ports, Privacy & Compatibility",
+      "intent": "Document SonicRoute's zero-driver user-mode isolation, transport cryptography, port/firewall requirements, offline posture, privacy guards, diagnostic logs, anti-cheat/DRM limits, and OS/hardware compatibility.",
+      "keywords": [
+        "security", "privacy", "firewall", "ports", "tls", "encryption", "offline", "anti-cheat", "drm", "compatibility", "diagnostics", "logs", "license",
+        "安全", "隐私", "防火墙", "端口", "加密", "离线", "反作弊", "兼容性", "诊断日志", "许可证", "隐私保护", "崩溃日志", "管理员权限", "防火墙弹窗"
+      ],
+      "status": "released:v2.02 (relay security model applies to source_head_and_beta:v2.02-beta)",
+      "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.2)"],
+      "usage": [
+        "Review offline GPL-3.0-only license and edition-specific third-party notices anytime via Settings -> GPL-3.0 link (SettingsPageView.ShowLicense).",
+        "For crashes or recorded errors, inspect the rotated diagnostics.log locally. Before sharing, remove paths, user names, device identifiers, pairing codes and secrets. Never upload windows-link.json or raw config backups.",
+        "When troubleshooting Android issues (#17), manually enable and export the bounded local AndroidCompatibilityLog (48 events on Windows; 24 events on Android v1.2); off by default and never auto-uploaded."
+      ],
+      "mechanism": [
+        "Privilege & driver isolation: runs asInvoker (portable) / runFullTrust (Store) without kernel drivers, virtual audio cables, or PC target-process DLL injection; user-mode hooks only (SetWinEventHook, single WH_MOUSE_LL).",
+        "See NETWORK for protocol, authentication and port boundaries. Android SRAP, Android ADB and Windows Link each establish their own trust; pairing on one is not authority on another.",
+        "Offline & privacy posture: core routing/automation/CLI/license viewer work 100% offline; portable update auto-check defaults off; ADB clipboard marks entries ExcludeClipboardContentFromMonitorProcessing, CanUploadToCloudClipboard=0, CanIncludeInClipboardHistory=0, and filters password managers; UIA shields pairing codes.",
+        "Android app hardens manifest with allowBackup=false, usesCleartextTraffic=false, no WAKE_LOCK, no RECEIVE_BOOT_COMPLETED, and no QUERY_ALL_PACKAGES."
+      ],
+      "limits": [
+        "Anti-cheat games: no DLL injection or kernel driver reduces risk, but protected/anti-cheat games may still block routing/capture; pre-launch routing is only a possible workaround, not a guaranteed fix.",
+        "DRM & capture policies: Android DRM/protected apps and ALLOW_CAPTURE_BY_NONE policies may return silence on both ADB and SRAP capture.",
+        "A foreground app running at higher integrity can affect input and automation. Check privilege differences before assuming a hotkey or hook is broken.",
+        "Store Full declares inbound rules only for Domain and Private profiles. A public network may block discovery and sessions; do not lower firewall protections on untrusted networks."
+      ],
+      "config": [
+        "%LocalAppData%\\SonicRoute\\Logs\\diagnostics.log (+ .1 rotation ~1 MiB; fallback %TEMP%\\SonicRoute\\diagnostics.log).",
+        "packaging/Store/AppxManifest.xml (Full firewall rules) and packaging/Store/AppxManifest.Lite.xml (no firewall rules)."
+      ],
+      "source": [
+        "SonicRoute.Core/ExceptionDiagnostics.cs",
+        "Native/Product/Views/SettingsPageView.cs",
+        "Native/Product/Views/PhoneClipboard.cs",
+        "Native/Product/Protocol/ConfigurationTransfer.cs",
+        "Native/Product/WindowsLink/WindowsLinkProtocol.cs",
+        "Native/Product/WindowsLink/WindowsLinkRelayTransport.cs",
+        "SonicRoute.AndroidAudio/Spake25519.cs",
+        "SonicRoute.AndroidAudio/SspiPairingTls.cs",
+        "SonicRoute.AndroidAudio/AndroidCompatibilityLog.cs",
+        "SonicRoute.AndroidAudio/AirPlay/AirPlayListenerPorts.cs",
+        "packaging/Store/AppxManifest.xml",
+        "packaging/Store/AppxManifest.Lite.xml"
+      ],
+      "symbols": [
+        "ExceptionDiagnostics",
+        "PhoneClipboard",
+        "ConfigurationTransfer",
+        "WindowsLinkProtocol",
+        "WindowsLinkRelayTransport",
+        "Spake25519",
+        "SspiPairingTls",
+        "AndroidCompatibilityLog",
+        "AirPlayListenerPorts"
+      ],
+      "perf": "ExceptionDiagnostics is error-triggered. Compatibility logs are separate, opt-in and bounded; the public benchmark anonymizer does not sanitize arbitrary user logs.",
+      "troubleshooting": [
+        "Protected/anti-cheat game ignores routing -> record game title, elevation level, and audio API (WASAPI exclusive/ASIO); try setting route before launch, noting it is not guaranteed.",
+        "LAN features fail? Check network trust, firewall scope, guest/AP isolation and VPN routing against NETWORK. Use trusted devices and networks only.",
+        "Firewall popup on startup -> background ADB discovery uses Windows DnsServiceBrowse to avoid prompts when AirPlay is off; AirPlay and Windows Link require LAN allowance only when enabled."
+      ],
+      "related": ["WINDOWS_LINK", "AIRPLAY_RECEIVER", "ANDROID_ADB_CONNECTION", "ANDROID_COMPANION_APP_AND_SRAP", "CONFIG_MIGRATION_AND_EXPERIMENTAL"],
+      "authorities": ["docs/LICENSING.md", "wiki:06-常见问题", "wiki:10-设备互联", "packaging/AndroidLab/THIRD-PARTY-NOTICES.md"]
+    },
+    {
+      "id": "UPDATE_PACKAGING_AND_RELEASE",
+      "title": "Portable Self-Update Protocol 2, Store MSIX Packaging, Build & CI Release Pipeline",
+      "intent": "Choose and install the right Windows build, verify portable releases, troubleshoot updates or build packages. The Microsoft Store manages its own updates.",
+      "keywords": [
+        "update", "updater", "protocol 2", "sha256", "rollback", "msix", "microsoft store", "build", "release", "github actions", "beta channel", "ARM64", "download", "manifest",
+        "更新", "自动更新", "回滚", "商店包", "打包", "构建", "发布流程", "测试通道", "下载", "安装", "便携版", "升级", "自动检查"
+      ],
+      "status": "released:v2.02 (Stable & Beta channel parameterization active)",
+      "editions": ["Full", "Lite", "Store", "StoreLite"],
+      "usage": [
+        "For local Windows audio choose Lite; for device links choose Full. Match x64 or ARM64, compare the downloaded file hash (Get-FileHash -Algorithm SHA256) with SHA256SUMS.txt, then run the EXE. No separate desktop runtime is required. To upgrade manually, exit through the tray before replacing the EXE.",
+        "Portable: Settings → Check for updates. Auto-check defaults off; approve the download and install. Store Full and Lite update through Microsoft Store, not the portable updater.",
+        "Build from the Windows repository root; see BUILD for Native AOT, portable release and Store MSIX entry points."
+      ],
+      "mechanism": [
+        "With AutoCheckUpdates enabled, a due check runs once after a 15 s startup delay (normally 24 h since last check). Stable uses GitHub releases/latest and rejects prereleases. Beta builds inspect matching prereleases.",
+        "Protocol 2 checks edition, runtime, architecture, length and SHA-256. The existing EXE starts the update worker to back up, replace and restart; recovery handles failures. Checksums detect mismatch, not sender identity.",
+        "Build-Product.ps1 publishes Native AOT. Build-PortableRelease.ps1 checks architecture and dependency boundaries, then writes four binaries, an update manifest, checksums and a build receipt.",
+        "release.yml validates candidates and recovered artifact hashes. Publishing requires manual workflow_dispatch on master with dry_run=false and uses the validated artifact.",
+        "GitHub Actions .github/workflows/readme.yml (ubuntu-latest, Node 24) enforces anonymize.test.cjs, docs/performance/render.cjs --check, and docs/readme/generate.cjs --check."
+      ],
+      "limits": [
+        "Legacy/net48 (ended v1.36) and discontinued Lite/net8 (ended v1.29) have no matching 2.00+ auto-update package; switch manually to a Native AOT Full/Lite EXE. v1.24 has no updater.",
+        "Portable updater fails cleanly on write-protected folders (e.g. Program Files) without silent UAC elevation.",
+        "Store MSIX produced by Build-Package.ps1 / CI is unsigned; signed Store install/upgrade requires Partner Center submission.",
+        "ARM64 portable builds are cross-compiled and PE/AOT-validated, not native ARM64 hardware-tested."
+      ],
+      "config": [
+        "build/Version.props (single version source: SonicRouteVersion, SonicRouteReleaseChannel).",
+        "config.json: AutoCheckUpdates (false), IgnoredUpdateVersion, LastUpdateCheckUtc.",
+        "%LocalAppData%\\SonicRoute\\Updates\\ (staged downloads & manifests)."
+      ],
+      "source": [
+        "build/Version.props",
+        "SonicRoute/Updates/UpdateService.cs",
+        "SonicRoute/Updates/UpdateTransport.cs",
+        "SonicRoute/Updates/UpdateProtocol.cs",
+        "SonicRoute/Updates/UpdateInstaller.cs",
+        "SonicRoute/Updates/UpdateBootstrap.cs",
+        "Native/Build-Product.ps1",
+        "Native/Product/Protocol/ProductProtocol.cs",
+        "packaging/Updates/Build-PortableRelease.ps1",
+        "packaging/Updates/Invoke-ReleasePipeline.ps1",
+        "packaging/Updates/ReleaseLayout.ps1",
+        "packaging/Store/Build-Package.ps1",
+        "packaging/Store/AppxManifest.xml",
+        "packaging/Store/AppxManifest.Lite.xml",
+        ".github/workflows/release.yml",
+        ".github/workflows/readme.yml"
+      ],
+      "symbols": [
+        "UpdateService",
+        "UpdateTransport",
+        "UpdateProtocol",
+        "UpdateInstaller",
+        "UpdateBootstrap",
+        "ProductProtocol"
+      ],
+      "perf": "A due startup check is not a periodic polling loop. Manual checks are throttled separately.",
+      "troubleshooting": [
+        "Portable self-update fails with access denied -> move EXE out of protected Program Files directory or manually replace EXE after exiting from tray.",
+        "Legacy v1.36 sees no update -> Legacy net48 ended at v1.36; manually download Native AOT Full or Lite v2.02 x64 EXE.",
+        "IL2xxx or IL3xxx? Inspect the reported call site. For reflection-based serialization, register the exact type in the applicable source-generated JSON context."
+      ],
+      "related": ["CLI_AND_CONTROL_IPC", "CONFIG_MIGRATION_AND_EXPERIMENTAL", "PERFORMANCE_AND_BENCHMARKLAB", "ECOSYSTEM_GOVERNANCE_AND_HISTORY"],
+      "authorities": ["packaging/Updates/README.md", "packaging/Updates/RELEASE-CHECKLIST.md", "packaging/Store/README.md", "Native/Product/README.md", "wiki:08-版本相关"],
+      "aliases": ["UPDATE_AND_RELEASE"]
+    },
+    {
+      "id": "PERFORMANCE_AND_BENCHMARKLAB",
+      "title": "Published v2.02 Performance Evidence, Anonymization Pipeline & BenchmarkLab 2.2",
+      "intent": "Provide verified v2.02 resource, startup, soak, and calibrated digital audio-forwarding latency measurements alongside BenchmarkLab 2.2 methodology, anonymization guarantees, and explicit unmeasured boundaries.",
+      "keywords": [
+        "performance", "benchmark", "latency", "memory", "cpu", "soak", "chirp", "BenchmarkLab", "AudioProbe", "anonymize", "sync skew", "P95",
+        "性能", "实测", "基准测试", "延迟", "内存", "占用", "持续运行", "脱敏", "音频延迟", "回采", "内存占用", "CPU占用", "测量", "性能报告"
+      ],
+      "status": "source_head:master (measures published v2.02 x64 binaries on 2026-12-11; BenchmarkLab is source-only)",
+      "editions": ["Full", "Lite"],
+      "usage": [
+        "For published results, start with docs/performance/generated/comparison.md. Follow the linked anonymized raw JSON to inspect rounds; latest.json supplies the README summary.",
+        "For a new Windows x64 measurement use the complete AudioProbe build, Measure-Release.ps1 and Measure-AudioLatency.ps1 examples in docs/performance/README.md. Supply separate output paths and verified binaries.",
+        "Build the repository’s tools/SonicRoute.BenchmarkLab (net8.0-windows, x64). Start SonicRoute.BenchmarkLab.exe ui for Studio, or list capabilities and scenarios before a CLI run.",
+        "After anonymization, regenerate performance outputs before READMEs. Run the verification commands under BUILD; --check does not write files."
+      ],
+      "mechanism": [
+        "release-resource-v2 serializes three alternating Full/Lite rounds; warm up 20 s, sample 30 s every 2 s, soak separately for 300 s. Job CPU is normalized to host capacity. Time-weighted private working set ≠ private bytes. audiodg is reported separately.",
+        "benchmarklab-2.2-calibrated-v4: QPC-aligned WASAPI observations, alternating 12 ms chirps, negative controls, quadrature correlation and interpolated peaks. Late observations are right-censored, not silently dropped. ReferenceChain is not subtracted. Signed skew = sink 2 − sink 1.",
+        "ScenarioRegistry groups performance, stability and latency. The local HTTP/SSE Studio and CLI support scenario selection, comparisons and reports. A registered scenario is not evidence it ran in the release suite.",
+        "anonymize.cjs allowlists fields and verifies redaction. render.cjs builds summaries and charts; docs/readme/generate.cjs consumes published evidence. Private raw captures are not publication inputs."
+      ],
+      "limits": [
+        "Schema 1 (2026-12-07, 1 kHz tone, 10 s warmup, concurrent soak) and Schema 2 (2026-12-11, 12 ms chirp, 20 s warmup, sequential soak) are NOT comparable and must not be merged into trends.",
+        "Stage 2→8 = paired source and target digital loopback onsets, not Stage 1→8 (submission to target). Neither measures DAC, speaker, Bluetooth radio, microphone or display latency. Release logs do not supply per-pulse capture, queue and submit timestamps for Stages 3/6/7.",
+        "Schema 2 v2.02 ran without a notification area (trayRegistered=false). The tray case excludes icon registration, startup did not clear the file cache and background load varied.",
+        "The Full panel run has two visible windows; Lite has one. A five-minute idle soak does not rule out leaks. Device-link and casting were not run on Full and are unsupported on Lite. No ARM64 or Store results.",
+        "At the report snapshot the project is 2.2.0 but some JSON runner labels still say 2.1.0. Compare protocol revisions and boundaries, not the runner banner alone."
+      ],
+      "config": [
+        "docs/performance/generated/latest.json (feeds README FAQs and README.ai.md), summary.json, history.json, comparison.md.",
+        "docs/performance/results/v2.02/*-v2.json (Schema 2) and historical *.json (Schema 1)."
+      ],
+      "source": [
+        "docs/performance/README.md",
+        "docs/performance/Measure-Release.ps1",
+        "docs/performance/Measure-AudioLatency.ps1",
+        "docs/performance/ProcessProbe.cs",
+        "docs/performance/anonymize.cjs",
+        "docs/performance/anonymize.test.cjs",
+        "docs/performance/render.cjs",
+        "docs/performance/generated/latest.json",
+        "docs/performance/generated/summary.json",
+        "Native/Measurements/README.md",
+        "tools/SonicRoute.BenchmarkLab/README.md",
+        "tools/SonicRoute.BenchmarkLab/Program.cs",
+        "tools/SonicRoute.BenchmarkLab/Core/MeasurementProtocol.cs",
+        "tools/SonicRoute.BenchmarkLab/Scenarios/ScenarioRegistry.cs",
+        "tools/SonicRoute.BenchmarkLab/Scenarios/LatencyScenarios.cs",
+        "tools/SonicRoute.BenchmarkLab/Helpers/WasapiAudioHarness.cs",
+        "tools/SonicRoute.BenchmarkLab/SonicRoute.BenchmarkLab.csproj",
+        "tools/SonicRoute.BenchmarkLab/Engine/BenchmarkExecutionService.cs"
+      ],
+      "symbols": [
+        "MeasurementProtocol",
+        "ScenarioRegistry",
+        "WasapiAudioHarness",
+        "LoopbackPulseDetector",
+        "ChirpCorrelationDetector"
+      ],
+      "perf": "Read PERFORMANCE for release-specific medians and P95. A 0.000% CPU display means no observable increment at this precision, not an absence of work.",
+      "troubleshooting": [
+        "render.cjs --check fails -> run node docs/performance/render.cjs after adding anonymized results and never commit *.private.json.",
+        "BenchmarkLab build fails under repo-root global.json -> build via tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 or from %TEMP% with .NET 8 SDK.",
+        "Memory differs from the tray figure after closing a window? Compare the matching main-close or panel-close row, not a new tray launch."
+      ],
+      "related": ["MULTI_OUTPUT_CAPTURE_FORWARDING", "UPDATE_PACKAGING_AND_RELEASE", "CORE_AUDIO_ROUTING"],
+      "authorities": ["docs/performance/README.md", "docs/performance/generated/comparison.md", "tools/SonicRoute.BenchmarkLab/README.md", "Native/Measurements/README.md"]
+    },
+    {
+      "id": "ECOSYSTEM_GOVERNANCE_AND_HISTORY",
+      "title": "Project Ecosystem, Licensing, Version Evolution, Governance & Support Channels",
+      "intent": "Choose an edition, find product and companion releases, distinguish historical sources, check licensing or report a problem.",
+      "keywords": [
+        "ecosystem", "changelog", "history", "version", "roadmap", "license", "gpl", "wiki", "discussions", "issues", "qq", "email", "sponsor", "afdian", "notice",
+        "项目生态", "版本历史", "更新日志", "开源协议", "路线图", "公告", "反馈", "社区", "赞助", "历史版本", "Full和Lite", "哪个版本", "区别", "免费", "商业使用", "许可证", "音跃"
+      ],
+      "status": "released:v2.02; dated maintenance notices are not release promises",
+      "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.2)", "Legacy(archived:v1.36)"],
+      "usage": [
+        "Choose Lite for local Windows routing and automation, Full for connected devices, or the Android app for standalone mobile use. Use official release links; Store package versions can differ.",
+        "Read the Wiki for user workflows. Use Discussions for questions and the appropriate Windows or Android issue tracker for reproducible bugs. Include edition, version, steps and sanitized evidence.",
+        "Before redistributing, read LICENSE, docs/LICENSING.md and the applicable third-party notices. The project is GPL-3.0-only, not a noncommercial license."
+      ],
+      "mechanism": [
+        "Multi-repo layout: kunkunkunQoQ/SonicRoute (Windows Native AOT desktop, android-helper, docs, performance benchmarks, BenchmarkLab, windows-link-relay), kunkunkunQoQ/SonicRoute-App (optional Android 10+ Kotlin companion), and SonicRoute.wiki (reader-facing Chinese handbook).",
+        "The documentation generator shares release metadata and localized README inputs. AI-specific product records live in docs/readme/ai-knowledge.json.",
+        "Licensing transitioned on 2026-11-17 to GPL-3.0-only for covered authored code while preserving prior MIT/custom grants on older tags/binaries and original third-party notices."
+      ],
+      "limits": [
+        "A release tag, a rolling source branch and a Store listing can differ even at the same version. A maintenance estimate is not an ETA.",
+        "Some guides target older revisions (e.g. v1.30 automation and v2.00 phone docs). For a released build, check the exact tag and edition; for development, use the matching source tree."
+      ],
+      "config": [
+        "docs/readme/shared.json, docs/readme/ai-knowledge.json, docs/readme/locales/*.json, docs/readme/releases/*.json, build/Version.props, LICENSE, docs/LICENSING.md."
+      ],
+      "source": [
+        "LICENSE",
+        "docs/LICENSING.md",
+        "docs/readme/generate.cjs",
+        "docs/readme/shared.json",
+        "docs/readme/README.md",
+        "docs/release-v2.02.md",
+        "docs/release-v2.01.md",
+        "docs/release-v2.00.md",
+        "docs/release-v1.36.md",
+        "EASTER_EGGS.md"
+      ],
+      "symbols": [
+        "renderAI"
+      ],
+      "perf": "Generation uses Node.js and repository inputs without an npm install. Consistency checks are not hardware tests or a semantic guarantee.",
+      "troubleshooting": [
+        "Conflicting docs? Verify the specific symbol and build flags at the relevant tag, then check release notes and measured artifacts. The README summarizes evidence; it is not the evidence itself.",
+        "GitHub unavailable? See SUPPORT for the maintainer’s published alternatives."
+      ],
+      "related": ["UPDATE_PACKAGING_AND_RELEASE", "ANDROID_COMPANION_APP_AND_SRAP", "SECURITY_PRIVACY_AND_COMPATIBILITY", "PERFORMANCE_AND_BENCHMARKLAB"],
+      "authorities": ["wiki:08-版本相关", "wiki:09-版本历史", "docs/LICENSING.md", "docs/release-v2.02.md", "docs/readme/README.md"],
+      "aliases": ["VERSION_ARCHIVE_AND_CHANGELOG"]
+    }
+  ],
+  "networkProtocols": [
+    {
+      "subsystem": "Windows Link (LAN, Full v2.02+)",
+      "ports": "UDP 41075 (discovery 'SRWL'); TCP 41076-41091 (sessions & 'sonicroute-file/2' file lane)",
+      "crypto": "P-256 self-signed mutual TLS 1.2/1.3 + SHA-256 commitment + 8-digit pairing code",
+      "firewallAndScope": "Same reachable IPv4 LAN; Store Full declares inbound domainAndPrivate rules in AppxManifest.xml; no window/screen sharing."
+    },
+    {
+      "subsystem": "Windows Link Private Relay (Full, v2.02-beta & master only)",
+      "ports": "Outbound TCP from each PC to the configured relay (default 41443). No inbound WAN port forwarding on the PCs.",
+      "crypto": "Outer TLS 1.2/1.3 (OS Schannel cert+hostname+revocation) + 101 B 'WLR1' header (role, own FP, target FP, 32 B secret) wrapping unmodified inner mTLS",
+      "firewallAndScope": "LAN pairing first. Inner mTLS remains end to end. Encrypted heartbeat every 30 s; relay defaults to 20 s rendezvous and 15 minutes of bidirectional inactivity."
+    },
+    {
+      "subsystem": "AirPlay receiver (Windows Full)",
+      "ports": "UDP 5353 (mDNS 224.0.0.251), UDP 319-320 (PTP), TCP/UDP 47120-47183 (Store Full bound; Portable ephemeral)",
+      "crypto": "Optional 4-digit PIN (max 6 attempts, excl. 3939) + SRP/HAP + ChaCha20-Poly1305",
+      "firewallAndScope": "Requires active IPv4 LAN interface; Store Full declares inbound domainAndPrivate rules; stops advertising after ~2 min idle."
+    },
+    {
+      "subsystem": "Android App SRAP v1.0 (Full + SonicRoute-App v1.2)",
+      "ports": "mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular)",
+      "crypto": "TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code",
+      "firewallAndScope": "Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input."
+    },
+    {
+      "subsystem": "Android ADB (Windows Full)",
+      "ports": "USB WinUSB or LAN _adb-tls-connect._tcp.local; separate pairing and connect ports. Existing local ADB server: 127.0.0.1:5037.",
+      "crypto": "SPAKE2/Edwards25519 + AES-128-GCM + TLS 1.3 (Windows SSPI SChannel) for wireless pairing/connect",
+      "firewallAndScope": "Same LAN or USB cable; no phone APK or external adb.exe required; DnsServiceBrowse avoids startup firewall prompts when AirPlay is off."
+    },
+    {
+      "subsystem": "Bluetooth A2DP Reception (Full v2.02+)",
+      "ports": "Local Bluetooth A2DP Sink via WinRT AudioPlaybackConnection + cfgmgr32 / RegNotifyChangeKeyValue",
+      "crypto": "OS-managed Windows Bluetooth pairing",
+      "firewallAndScope": "Windows 10 2004 (Build 19041)+ with A2DP Sink adapter/driver; no network ports."
+    },
+    {
+      "subsystem": "Local CLI & Isolated Control IPC (Full & Lite)",
+      "ports": "Named pipes \\\\.\\pipe\\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid} & SonicRoute.NativeControl.{CommandEdition}.{SessionId}.{UserSid}",
+      "crypto": "Windows user SID & login-session local pipe isolation",
+      "firewallAndScope": "Local machine only; --control strictly gated by CandidateEnvironment.IsIsolated=true."
+    }
+  ],
+  "cliSpec": {
+    "shortCommand": "sr [--full|--lite|--legacy] <RuleName|RuleId> (invokes %LocalAppData%\\SonicRoute\\Command\\sr.cmd -> sr-client.ps1; targets running instance, exits 6 if absent)",
+    "pipeLookupOrder": ["Full", "Lite", "Legacy (archived if running)", "Store", "StoreLite"],
+    "pipeEndpoint": "\\\\.\\pipe\\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid}",
+    "timeouts": "sr: each pipe connect 250 ms, write 10 s; waits for completion without a fixed deadline. --run-rule: 5 s connection budget to resident host. Selector ≤16384 UTF-8 bytes.",
+    "executableFlags": [
+      { "flag": "--version", "desc": "Print product version and exit 0" },
+      { "flag": "--help | -h", "desc": "Print localized CLI help and exit 0" },
+      { "flag": "--run-rule <selector> | -r <selector>", "desc": "Execute rule via running instance or cold-boot temporary headless host (no tray/hotkeys/startup rules)" },
+      { "flag": "--main | --panel", "desc": "Start showing Main Window or Quick Panel" },
+      { "flag": "--control <verb> [args...]", "desc": "Isolated diagnostic IPC (requires CandidateEnvironment.IsIsolated=true, else exit 2)" },
+      { "flag": "--sonicroute-restart <pid> <32-hex> [--reset-configuration | --restore-configuration <guid> <allow-scripts|disable-scripts>]", "desc": "Internal restart & transactional configuration restore handoff" },
+      { "flag": "--update-worker | --update-recover | --update-start", "desc": "Internal portable self-updater worker switches (rejected in Store builds)" }
+    ],
+    "controlVerbs": {
+      "hostLifecycle": [
+        "status",
+        "activate",
+        "panel",
+        "osd",
+        "language <code>",
+        "exit",
+        "restart",
+        "install <cached-manifest-path>"
+      ],
+      "routingAndVolume": [
+        "current [foregroundPid]",
+        "devices <render|capture>",
+        "apps [offset]",
+        "default <render|capture> <console|multimedia|communications>",
+        "default-set <render|capture> <id>",
+        "route <pid> <render|capture> [endpointId|default]",
+        "volume <render|capture> <default|pid|endpointId> [level <0..100>|mute <true|false>]",
+        "volume-queue <pid> <0..100>",
+        "volume-flush",
+        "outputs-get <pid>",
+        "outputs-set <pid> <preferred> [selected...]",
+        "outputs-clear-saved",
+        "mirror-status <pid>",
+        "cycle-output [pid]",
+        "output-state"
+      ],
+      "observationAndAutomation": [
+        "observe <render|capture> <subject>",
+        "notifications",
+        "unobserve",
+        "automation-status"
+      ]
+    },
+    "exitCodes": [
+      { "code": 0, "name": "ok", "desc": "Execution succeeded (or --version/--help/activate/--control ok)" },
+      { "code": 1, "name": "step_failed", "desc": "One or more rule steps failed (or --control returned error:...)" },
+      { "code": 2, "name": "invalid_arguments", "desc": "Empty/invalid args, mixed flags, unisolated --control, or bad restore args" },
+      { "code": 3, "name": "rule_not_found", "desc": "Rule ID or name not found in rules store" },
+      { "code": 4, "name": "ambiguous_rule", "desc": "Selector matches multiple rules" },
+      { "code": 5, "name": "rule_busy", "desc": "Target rule is currently executing" },
+      { "code": 6, "name": "server_unavailable", "desc": "Pipe host unavailable, activation timed out, or no isolated host for --control (host_unavailable)" },
+      { "code": 7, "name": "canceled", "desc": "Execution canceled or app shutdown in progress" },
+      { "code": 8, "name": "internal_error", "desc": "Unhandled exception or unrecoverable configuration rollback/busy profile" }
+    ],
+    "envVars": [
+      { "name": "SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID", "desc": "Recommended isolated profile: <root>\\SonicRoute.NativeCandidate\\<id>\\[Store-]<Edition>\\data. An isolated identity enables --control. Use an absolute local root and a fresh ID of 1–80 letters, digits, - or _." },
+      { "name": "SONICROUTE_DATA_DIRECTORY", "desc": "Absolute local data override. A non-production directory creates an isolated candidate identity; registration of the normal sr PATH shortcut is skipped." },
+      { "name": "SONICROUTE_INSTANCE_ID", "desc": "Isolates single-instance mutex, activation window, pipe CommandEdition, and AudioMirror lock prefix (requires non-production data dir)" },
+      { "name": "SONICROUTE_DISABLE_DEFAULT_HOTKEYS=1", "desc": "Clears default global hotkeys and sets TrayWheelPaused=true on fresh isolated profile" },
+      { "name": "SONICROUTE_CANDIDATE_METRICS=1", "desc": "Enables MirrorMeasurement and writes <CandidateRoot>\\last-exit.json COM/MTA/GC exit receipt" },
+      { "name": "SONICROUTE_ISOLATED_ADB_KEYS", "desc": "Overrides ADB RSA/TLS key storage directory (auto-set in candidate mode)" },
+      { "name": "SONICROUTE_TEST_ADB_LOOPBACK_PORT", "desc": "Full isolated test fixture loopback ADB port (49152..65535)" },
+      { "name": "SONICROUTE_AUDIO_ROUTE_LOG", "desc": "Optional diagnostic audio route trace path for AndroidAudioSession" }
+    ]
+  },
+  "automationTriggerDocs": {
+    "0": { "name": "Hotkey", "scope": "GLOBAL_INPUT", "desc": "Global keyboard combination or mouse button (MButton/XButton1/2/WheelUp/Down)" },
+    "1": { "name": "AppStart", "scope": "PROCESS_EVENT", "desc": "Process creation via WMI Win32_ProcessStartTrace (or 1 s fallback; Full includes phone/AirPlay audio sessions)" },
+    "2": { "name": "AppSwitch", "scope": "FOREGROUND_EVENT", "desc": "Foreground window process change (Full includes open Android virtual display & AirPlay mirror windows)" },
+    "3": { "name": "AppExit", "scope": "PROCESS_EVENT", "desc": "Last instance termination via WMI Win32_ProcessStopTrace + ProcessTraceNames timestamp match" },
+    "4": { "name": "Schedule", "scope": "TIME_EVENT", "desc": "Once / Daily / Weekly single nearest-due one-shot timer (skips missed times across sleep/shutdown)" },
+    "5": { "name": "Startup", "scope": "LIFECYCLE_EVENT", "desc": "SonicRoute normal boot completion (once per run; skipped during temporary CLI --run-rule host)" }
+  },
+  "automationActionDocs": {
+    "0": { "name": "SetSystemOutput", "target": "DEFAULT_RENDER_DEVICE", "param": "TargetDeviceId (specific endpoint)" },
+    "1": { "name": "SetSystemInput", "target": "DEFAULT_CAPTURE_DEVICE", "param": "TargetDeviceId (specific endpoint)" },
+    "2": { "name": "SetSystemVolume", "target": "SYSTEM_MASTER_VOLUME", "param": "Volume (0..100)" },
+    "3": { "name": "ToggleSystemMute", "target": "SYSTEM_MASTER_VOLUME", "param": "TOGGLE" },
+    "4": { "name": "SetAppVolume", "target": "APP_PLAYBACK_SESSION", "param": "TargetApp, Volume (0..100)" },
+    "5": { "name": "ToggleAppMute", "target": "APP_PLAYBACK_SESSION", "param": "TargetApp; toggle" },
+    "6": { "name": "SetAppOutput", "target": "APP_PLAYBACK_ROUTING", "param": "TargetApp, TargetDeviceId (empty = system default)" },
+    "7": { "name": "SetAppInput", "target": "APP_CAPTURE_ROUTING", "param": "TargetApp, TargetDeviceId (empty = system default)" },
+    "8": { "name": "LaunchProgram", "target": "OS_EXEC", "param": "LaunchItems (Path, OpenWith), LaunchMode (0=all, 1=random)" },
+    "9": { "name": "RunPowerShell", "target": "OS_EXEC", "param": "ProgramPaths (script paths or commands)" },
+    "10": { "name": "ShowOsd", "target": "UI_HUD", "param": "OsdTitle, OsdText" },
+    "11": { "name": "SetSystemMute", "target": "SYSTEM_MASTER_VOLUME", "param": "Muted (boolean)" },
+    "12": { "name": "SetAppMute", "target": "APP_PLAYBACK_SESSION", "param": "TargetApp, Muted" },
+    "13": { "name": "AdjustSystemVolume", "target": "SYSTEM_MASTER_VOLUME", "param": "VolumeDelta (-100..100)" },
+    "14": { "name": "AdjustAppVolume", "target": "APP_PLAYBACK_SESSION", "param": "TargetApp, VolumeDelta (-100..100)" },
+    "15": { "name": "SetGlobalMicMute", "target": "ALL_CAPTURE_ENDPOINTS", "param": "Muted (boolean)" },
+    "16": { "name": "ToggleGlobalMicMute", "target": "ALL_CAPTURE_ENDPOINTS", "param": "TOGGLE" },
+    "17": { "name": "ExecuteRule", "target": "AUTOMATION_ENGINE", "param": "TargetRuleId (max depth 16; cycles rejected)" },
+    "18": { "name": "SetMicrophoneMute", "target": "SPECIFIC_CAPTURE_ENDPOINT", "param": "TargetDeviceId, Muted" },
+    "19": { "name": "ToggleMicrophoneMute", "target": "SPECIFIC_CAPTURE_ENDPOINT", "param": "TargetDeviceId; toggle" },
+    "20": { "name": "SetPlaybackDeviceVolume", "target": "SPECIFIC_RENDER_ENDPOINT", "param": "TargetDeviceId, Volume (0..100)" },
+    "21": { "name": "AdjustPlaybackDeviceVolume", "target": "SPECIFIC_RENDER_ENDPOINT", "param": "TargetDeviceId, VolumeDelta (-100..100)" },
+    "22": { "name": "SetPlaybackDeviceMute", "target": "SPECIFIC_RENDER_ENDPOINT", "param": "TargetDeviceId, Muted" },
+    "23": { "name": "TogglePlaybackDeviceMute", "target": "SPECIFIC_RENDER_ENDPOINT", "param": "TargetDeviceId; toggle" },
+    "24": { "name": "SetDefaultInputVolume", "target": "RUNTIME_DEFAULT_CAPTURE", "param": "Volume (0..100)" },
+    "25": { "name": "AdjustDefaultInputVolume", "target": "RUNTIME_DEFAULT_CAPTURE", "param": "VolumeDelta (-100..100)" },
+    "26": { "name": "SetDefaultInputMute", "target": "RUNTIME_DEFAULT_CAPTURE", "param": "Muted (boolean)" },
+    "27": { "name": "ToggleDefaultInputMute", "target": "RUNTIME_DEFAULT_CAPTURE", "param": "TOGGLE" },
+    "28": { "name": "SetAppInputMute", "target": "APP_CAPTURE_SESSION", "param": "TargetApp, Muted" },
+    "29": { "name": "ToggleAppInputMute", "target": "APP_CAPTURE_SESSION", "param": "TargetApp; toggle" },
+    "30": { "name": "SetAllAppsVolume", "target": "ALL_ACTIVE_PLAYBACK_SESSIONS", "param": "Volume (0..100)" },
+    "31": { "name": "AdjustAllAppsVolume", "target": "ALL_ACTIVE_PLAYBACK_SESSIONS", "param": "VolumeDelta (-100..100)" },
+    "32": { "name": "SetAllAppsMute", "target": "ALL_ACTIVE_PLAYBACK_SESSIONS", "param": "Muted (boolean)" },
+    "33": { "name": "ToggleAllAppsMute", "target": "ALL_ACTIVE_PLAYBACK_SESSIONS", "param": "TOGGLE" },
+    "34": { "name": "ResetAllAppRouting", "target": "ALL_PERSISTED_APP_ROUTES", "param": "RESET_TO_DEFAULT (keeps volumes/mutes & system defaults)" },
+    "35": { "name": "ShowQuickPanel", "target": "UI_WINDOW", "param": "IDEMPOTENT_SHOW" },
+    "36": { "name": "HideQuickPanel", "target": "UI_WINDOW", "param": "IDEMPOTENT_HIDE" },
+    "37": { "name": "SetCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "Muted (boolean)" },
+    "38": { "name": "ToggleCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "TOGGLE" }
+  },
+  "dataPaths": {
+    "root_dir": "%LocalAppData%\\SonicRoute\\",
+    "config_file": "%LocalAppData%\\SonicRoute\\config.json (+ config.json.bak; atomic temp write; .corrupt-fields-* recovery)",
+    "saved_playback": "%LocalAppData%\\SonicRoute\\playback-outputs.json (SavedPlaybackStore)",
+    "rules_dir": "%LocalAppData%\\SonicRoute\\Automation\\*.json (AutoRuleStore)",
+    "command_dir": "%LocalAppData%\\SonicRoute\\Command\\ (sr.cmd, sr-client.ps1)",
+    "icons_dir": "%LocalAppData%\\SonicRoute\\Icons\\ (managed PNG app icons)",
+    "backgrounds_dir": "%LocalAppData%\\SonicRoute\\Backgrounds\\ (ThemeBackgroundResources WIC images)",
+    "custom_lang_dir": "%LocalAppData%\\SonicRoute\\Lang\\ (custom JSON locale overrides)",
+    "config_backups_dir": "%LocalAppData%\\SonicRoute\\ConfigBackups\\ (.restore-in-progress journal, staged import-<guid>.json)",
+    "history_dir": "%LocalAppData%\\SonicRoute\\ExecutionHistory\\{CommandEdition}\\ (opt-in; recent.jsonl + previous.jsonl)",
+    "diagnostics_log": "%LocalAppData%\\SonicRoute\\Logs\\diagnostics.log (.1 after ~1 MiB; %TEMP%\\SonicRoute fallback only without data override)",
+    "updates_dir": "%LocalAppData%\\SonicRoute\\Updates\\",
+    "full_device_files": "android-phone.json, android-audio.json, phone-clipboard.json, android-file-receive-folder.txt, windows-link.json, PhoneRuntime\\, bluetooth-monitor\\<guid>.listen. Keep device trust and secret-bearing files private.",
+    "root_override": "SONICROUTE_DATA_DIRECTORY (absolute path) or SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID (isolated candidate root)"
+  },
+  "appConfigDefaults": {
+    "startupAndUi": "StartMinimized=true, StartPanelOnStart=false, MainSidebarCollapsed=true, Language=\"\" (auto), ThemeMode=\"system\", Accent=\"blue\", BackgroundOpacity=85 (60..100), AutoStart=false, AutoStartStore=false",
+    "audioAndPanel": "DefaultAppMode=\"recent\" (recent|last|fixed), VolumeStep=4 (1..20), TrayWheelEverywhere=false, TrayWheelPaused=false, PanelChangeSystemDefault=true, ExperimentalMic=true, MicInPanel=false, QuickPanelHeight=450 (350..850), QuickPanelShowAllOutputVolumes=false, PanelOutputVolumesRetainedOnly=false, ShowAppPeakMeter=true",
+    "osd": "OsdPosition=\"TR\", OsdWidth=240 (180..600), OsdVolumeVisualEnabled=true, OsdFadeInMs=100, OsdFadeOutMs=200, OsdFontScale=1.0. MicMuteOsdPersistent=false; MicMuteOsdDefaultInputPersistent defaults off on fresh profiles (legacy MicMuteOsdTrackInputMuted participates in fallback).",
+    "updatesAndAirPlay": "AutoCheckUpdates=false, AirPlayReceiverName=\"\", AirPlayVideoDecoder=0, AirPlayRequireCode=false",
+    "experimentalAndBounds": "ExperimentalUnlocked=false, ExperimentalMode=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)"
+  },
+  "troubleshootingMatrix": {
+    "WHEN user_says_routing_or_mirror_fails": {
+      "CHECK_1": "Find the playing session. Test the native route alone; check for an explicit in-app device or exclusive audio mode.",
+      "CHECK_2": "For additional outputs, confirm process capture delivers PCM. Compare native and forwarded gain/mute separately and check for duplicate endpoints."
+    },
+    "WHEN user_says_android_adb_or_app_fails": {
+      "CHECK_1": "Identify the path first. USB/wireless debugging uses ADB; the companion uses SRAP. Windows must be Full. Local Android use does not require a PC.",
+      "CHECK_2": "Discovery failure, pairing failure, capture denial and a silent target are distinct. Check DeviceCapabilities; an App-only session cannot supply ADB input, files or clipboard."
+    },
+    "WHEN user_says_windows_link_or_airplay_or_bluetooth_fails": {
+      "CHECK_1": "Identify the receiver: Windows Link needs trusted Full PCs, AirPlay needs an active receiver, and A2DP needs Windows Bluetooth pairing and sink support.",
+      "CHECK_2": "For LAN, separate discovery from session reachability. Verify NETWORK and firewall profile. Initial Windows Link pairing cannot use a relay."
+    },
+    "WHEN user_says_cli_or_automation_or_hotkeys_fail": {
+      "CHECK_1": "Check the selector and exit code, then inspect execution history. A working CLI call but no automatic trigger points to trigger conditions, not pipe connectivity.",
+      "CHECK_2": "If the app minimizes to tray, it may never exit. For hotkeys check conflicts; pausing the tray wheel does not disable global bindings."
+    },
+    "WHEN user_says_obs_or_config_or_runtime_fails": {
+      "CHECK_1": "Frozen OBS window capture: try Windows Graphics Capture and exact-title matching.",
+      "CHECK_2": "Missing credentials or startup settings after migration can be intentional. Check Config Files and the machine-local exclusions before restoring again.",
+      "CHECK_3": "A desktop runtime prompt on Windows suggests an older WPF executable; confirm the actual path and version. Native AOT releases include their runtime."
+    },
+    "WHEN user_asks_cpu_or_memory": {
+      "RESPONSE_FACT": "Check PERFORMANCE by protocol, edition and scenario. Tray idle, panel open and post-close are different workloads. Distinguish private working set from private bytes and host CPU from single-core usage."
+    }
+  },
+  "verificationScope": {
+    "verifiedHardwareAndSuite": [
+      "Windows x64 portable v2.02 Full and Lite: published resource, startup, close, five-minute idle soak and calibrated digital loopback reports. See PERFORMANCE and the individual run files.",
+      "Android handoff (2026-11-28): Xiaomi 13, Android 16 and Windows x64 demonstrated nearby pairing, ADB/App linking, Wi-Fi return, two-way audio, media controls and selected third-party output switches. These observations predate v1.2.",
+      "Android 15 emulator: Shizuku Shell/Root routing, Direct Root renewal and copy tests with a simulated sink. On the tested Android 10 emulator Shell lacked routing permission; denial and cleanup were exercised, not universal Shell support."
+    ],
+    "unverifiedHardwareAndGaps": [
+      "Physical Android multi-output listening, broader BLE/SCO/wired/USB and OEM coverage, long-run battery use and v1.2 device-specific overlay/capture behavior.",
+      "Physical Apple senders, real multi-PC LAN/relay media and file stress, OEM A2DP recovery, the full ADB virtual display matrix, ARM64 hardware and signed Store install/upgrade.",
+      "Physical speaker/microphone latency, glass-to-glass video timing and multi-hour stability are outside the published Windows run."
+    ],
+    "notImplementedOrExcluded": [
+      "Windows Link window sharing, screen mirroring, or remote desktop control.",
+      "SRAP file transfer, SRAP clipboard sync (removed; ADB-only), SRAP virtual display & remote input (unsupported; ADB-only), SRAP remote third-party app routing/volume/automation.",
+      "Android third-party per-app native volume control (no restorable OEM API verified).",
+      "Automation device plug/unplug triggers, call-state triggers, persistent volume-cap policies, and cross-rule transactional rollback."
+    ]
+  },
+  "buildAndTest": {
+    "windowsNativeCommands": [
+      "# Build Native AOT Full & Lite (default: ../outputs/native-product-stable/candidate/<Edition>-<Arch>/; fails on any IL2xxx/IL3xxx diagnostic)",
+      "./Native/Build-Product.ps1 -Edition Full -Architecture x64",
+      "./Native/Build-Product.ps1 -Edition Lite -Architecture x64",
+      "./Native/Build-Product.ps1 -Edition Full -Architecture x64 -Channel Beta   # Optional Beta channel -> ../outputs/native-product-beta",
+      "",
+      "# Build 4 portable Native AOT EXEs (Full/Lite x x64/arm64), Protocol 2 manifest & SHA256SUMS.txt",
+      "./packaging/Updates/Build-PortableRelease.ps1 -OutputDirectory ../outputs/release-candidate -Channel Stable",
+      "",
+      "# Package unsigned Store MSIX (Full or Lite x64 Native AOT)",
+      "./packaging/Store/Build-Package.ps1 -Edition Full",
+      "./packaging/Store/Build-Package.ps1 -Edition Lite"
+    ],
+    "verificationCommands": [
+      "# CI README & performance report checks (Node.js 24, zero npm deps)",
+      "node --test docs/performance/anonymize.test.cjs",
+      "node docs/performance/render.cjs --check",
+      "node docs/readme/generate.cjs --check",
+      "",
+      "# Core dual-target build & serialization/locale contract checks",
+      "dotnet build SonicRoute.Core/SonicRoute.Core.csproj -c Release",
+      "dotnet run --project packaging/Tests/SerializationChecks/Checks.csproj -c Release -f net10.0-windows",
+      "",
+      "# Windows SRAP client fixture checks",
+      "$checks = \"checks/AndroidAudioChecks\"; $run = Join-Path $env:TEMP (\"sonicroute-srap-\" + [guid]::NewGuid())",
+      "dotnet run --project $checks -c Release -- --srap-stage2a \"$run/pairing\"",
+      "dotnet run --project $checks -c Release -- --gemini-android-contract \"$run/protocol\" \"$checks/fixtures/srap-v1.txt\"",
+      "dotnet run --project $checks -c Release -- --srap-stage2b \"$run/linking\" \"$checks/fixtures/srap-alias-v1.txt\"",
+      "dotnet run --project $checks -c Release -- --srap-nearby-vectors \"$checks/fixtures/srap-nearby-v1.txt\"",
+      "dotnet run --project $checks -c Release -- --srap-business \"$run/business\" \"$checks/fixtures/srap-business-v1.txt\"",
+      "",
+      "# BenchmarkLab 2.2 isolated checks & Windows Link private relay tests (post-v2.02 / master)",
+      "./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light",
+      "python3 -m unittest discover -v -s tools/windows-link-relay -p test_relay.py   # Python 3.11+, OpenSSL CLI"
+    ],
+    "isolatedCandidateCommands": [
+      "# PowerShell: run in a new shell from the Windows repository root after building Full x64.",
+      "& {",
+      "  $exe = (Resolve-Path \"../outputs/native-product-stable/candidate/Full-x64/SonicRoute.exe\").Path",
+      "  $env:SONICROUTE_CANDIDATE_ROOT = [IO.Path]::GetTempPath()",
+      "  $env:SONICROUTE_CANDIDATE_ID = \"docs-\" + [guid]::NewGuid().ToString(\"N\")",
+      "  $env:SONICROUTE_DISABLE_DEFAULT_HOTKEYS = \"1\"",
+      "  $p = Start-Process -FilePath $exe -WindowStyle Hidden -PassThru",
+      "  try {",
+      "    foreach ($i in 1..30) {",
+      "      Start-Sleep -Milliseconds 200",
+      "      if ($p.HasExited) { throw \"Candidate exited before startup\" }",
+      "      $status = & $exe --control status",
+      "      if ($LASTEXITCODE -eq 0) { $status; return }",
+      "    }",
+      "    throw \"Candidate did not become ready\"",
+      "  } finally { if (!$p.HasExited) { & $exe --control exit } }",
+      "}",
+      "# Close this shell to discard its candidate environment variables."
+    ],
+    "androidCompanionCommands": [
+      "# Run in kunkunkunQoQ/SonicRoute-App repository (JDK 17/21)",
+      ".\\gradlew.bat :app:assembleDebug :app:assembleRelease :app:lintDebug :core:check",
+      "# PowerShell 7.4+ device verification scripts: tools/Check-AndroidLocalUi.ps1, Check-NativeAppRoute.ps1, Check-WindowsInterop.ps1"
+    ],
+    "additionalTestSuites": [
+      "Native/ProductChecks/Test-ProductMirrors.ps1",
+      "Native/ProductChecks/Test-ProductUpdate.ps1",
+      "Native/ProductChecks/AudioIdentityChecks",
+      "Native/FullProbe/WindowsLinkChecks",
+      "Native/Measurements/Measure-Product.ps1",
+      "checks/AndroidAudioChecks",
+      "checks/AndroidUiChecks",
+      "checks/EditionChecks",
+      "checks/ReliabilityChecks",
+      "packaging/Tests",
+      "tools/SonicRoute.BenchmarkLab"
+    ],
+    "developmentConstraints": [
+      "AOT & Trimming: Product.csproj enforces PublishAot=true and JsonSerializerIsReflectionEnabledByDefault=false. Register all new persisted/IPC JSON types in PersistenceJsonContext / HostJson / AndroidJsonContext / UpdateManifestContext; never introduce WPF, WinForms, XAML, NAudio, or System.Management into Native/.",
+      "Documentation: build/Version.props supplies the desktop source version; shared.json records published versions. Update only affected inputs, regenerate and run node docs/readme/generate.cjs --check. Use the performance pipeline first if measured evidence changed.",
+      "Reuse existing native UI and audio services. Prefer event-driven updates; release hidden-view resources and avoid adding idle polling.",
+      "Use a fresh isolated candidate for testing, not a live profile. Isolation separates files and IPC; audio routing, hotkeys or device tests can still have system effects."
+    ]
+  },
+  "changelog": [
+    {
+      "version": "After v2.02: beta vs master",
+      "summary": "Private relay, profile merging and mirror alias handling in beta/master. Later master also updates the helper manifest, retires old packaging and publishes new benchmark evidence. See STATUS."
+    },
+    {
+      "version": "v2.02 (2026-12-06, Published Stable)",
+      "summary": "Windows Link LAN and Bluetooth reception in Full; theme, migration and UI updates in both editions. This release predates the private relay."
+    },
+    {
+      "version": "Android v1.2 (2026-12-03, Published)",
+      "summary": "Floating ball, media actions, capture-scope and diagnostics improvements. v1.1 added multi-target playback, localization and update checks."
+    },
+    {
+      "version": "v2.01 (Published)",
+      "summary": "Shared WASAPI IAudioClient3 period negotiation, StereoResampler & AudioTiming clock drift recovery, Win10 2004+ (Build 19041) ProcessLoopbackSupport with 32-bit IEEE float stereo fallback, unified Android ADB/App channel modes & DeviceCapabilities menu, cooperative app audio sharing, helper display/audio/wired fallbacks, H.264/HEVC reconfig reset, focus-loss key release, failover icon retention, and opt-in 48-event AndroidCompatibilityLog."
+    },
+    {
+      "version": "v2.00 (2026-11-28, A New Beginning) + Android v1.0",
+      "summary": "Windows moves to self-contained Native AOT with Win32/Direct2D, an app routing canvas, per-forward ceilings and isolated IPC. The Android companion adds LAN audio, view-only sharing and local app routing."
+    },
+    {
+      "version": "v1.36 (2026-11-24, Final WPF & Legacy Baseline)",
+      "summary": "Last WPF and Legacy release: multi-output controls, sidebar state, audio notifications, phone latency profiles and Store integration."
+    },
+    {
+      "version": "v1.32-v1.35",
+      "summary": "Pure C# in-process ADB/TLS 1.3/SPAKE2/MediaFoundation/D3D11 backend (removing adb.exe/scrcpy/FFmpeg/SDL2), self-built C# AirPlay audio/mirror receiver (PCM/ALAC/AAC-LC/AAC-ELD), H.265 + H.264 fallback, focus-gated 4-slot gamepad, unified QR+PIN pairing & mDNS recovery, multi-PC playback restore, shared WH_MOUSE_LL hook, 45/500 ms OSD thresholds, Android file transfer, StoreLite MSIX, GPL-3.0-only transition (2026-11-17)."
+    },
+    {
+      "version": "v1.24-v1.31",
+      "summary": ".NET 10 & Protocol 2 updater (v1.25; NET8 retired v1.29), unified QuickPanel + output volume popup (v1.27-v1.29), phone audio + virtual displays + 39 automation actions (v1.30), display0 mirror + 64 KiB text clipboard sync + 9 built-in locales (v1.31)."
+    }
+  ]
+}
