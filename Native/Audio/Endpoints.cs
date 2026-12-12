@@ -89,8 +89,13 @@ internal sealed unsafe class Endpoints : IDisposable
     }
 
     // The control is borrowed only during visit. A client retaining it must Query its own reference.
-    internal static void VisitSessions(Com device, Action<uint, uint, Com> visit)
+    internal static void VisitSessions(Com device, Action<uint, uint, Com> visit) => TryVisitSessions(device, visit);
+
+    // Snapshot consumers can skip a disappearing session. A compatibility probe must
+    // distinguish a complete quiet snapshot from a partially unreadable enumeration.
+    internal static bool TryVisitSessions(Com device, Action<uint, uint, Com> visit)
     {
+        bool complete = true;
         using var manager = Activate(device, SessionManager);
         nint ptr = 0;
         Com.Check(((delegate* unmanaged[Stdcall]<nint,nint*,int>)manager.Slot(5))(manager.Handle,&ptr), "GetSessionEnumerator");
@@ -98,7 +103,11 @@ internal sealed unsafe class Endpoints : IDisposable
         uint count = sessions.UInt32(3);
         for (uint i = 0; i < count; i++)
         {
-            if (((delegate* unmanaged[Stdcall]<nint,uint,nint*,int>)sessions.Slot(4))(sessions.Handle,i,&ptr) < 0 || ptr == 0) continue;
+            if (((delegate* unmanaged[Stdcall]<nint,uint,nint*,int>)sessions.Slot(4))(sessions.Handle,i,&ptr) < 0 || ptr == 0)
+            {
+                complete = false;
+                continue;
+            }
             using var control = new Com(ptr);
             uint pid, state;
             try
@@ -107,9 +116,10 @@ internal sealed unsafe class Endpoints : IDisposable
                 pid = control2.UInt32(14);
                 state = control.UInt32(3);
             }
-            catch (COMException) { continue; } // The session can disappear during enumeration.
+            catch (COMException) { complete = false; continue; } // The session can disappear during enumeration.
             visit(pid, state, control);
         }
+        return complete;
     }
 
     internal static string? DisplayName(Com control)

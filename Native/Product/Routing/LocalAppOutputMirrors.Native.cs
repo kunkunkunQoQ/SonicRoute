@@ -12,6 +12,8 @@ internal static partial class LocalAppOutputMirrors
 {
     private static readonly Dictionary<int, Dictionary<string, MirrorGainState>> LiveMirrorGains = new();
 
+    private static Route? _openingDesktop; // Guarded by GainPreferences.Gate; never returned by Status.
+
     internal static MirrorStatus Status(int pid) => Routes.TryGetValue(pid, out var route)
         ? route.Snapshot() : new(pid,false,false,0,0,0,null,null,null,null,[]);
 
@@ -34,7 +36,13 @@ internal static partial class LocalAppOutputMirrors
         if (pid <= 0 || string.IsNullOrWhiteSpace(sinkId)) return MirrorGainState.Default;
         lock (CaptureForwardGainPreferences.Gate)
         {
-            if (!Routes.TryGetValue(pid, out var route) || route.GetSink(sinkId) is not { } current) return MirrorGainState.Default;
+            if (!Routes.TryGetValue(pid, out var route))
+            {
+                if (_openingDesktop is not { } opening || opening.ProcessId != pid) return MirrorGainState.Default;
+                route = opening;
+                persist = false; // An uncommitted player may only receive live changes.
+            }
+            if (route.GetSink(sinkId, delivery: true) is not { } current) return MirrorGainState.Default;
             var next = ReadGain(route, current).WithChange(volumePercent, muted, toggleMute, maximumVolumePercent);
             if (persist && route.GainAppKey is { } appKey && current.GainOutputId is { } stableOutputId)
             {
@@ -85,24 +93,74 @@ internal static partial class LocalAppOutputMirrors
         private readonly AppCaptureController _captureController = new();
         internal string? GainAppKey { get; private set; }
 
-        internal Sink? GetSink(string id)
+        // Changes admits one transaction. Never publish a pending sink via
+        // Routes / Sinks, nor expose it to a different app with shared gain state.
+        private Sink[] _delivery = [];
+        internal Sink[] Delivery => Volatile.Read(ref _delivery);
+
+        private void OfferFirst(Sink sink, PlaybackAppIdentity authorized, CancellationToken token, Task other)
+        {
+            if (string.IsNullOrWhiteSpace(authorized.Key) || sink.GainOutputId == null ||
+                sink.DesktopPlayer is not { Failure: null } player ||
+                !Ids.Equals(player.EndpointId, sink.Id) || !Ids.Equals(sink.GainOutputId, sink.Id)) return;
+            if (HasExited || PlaybackAppIdentity.Read(ProcessId) != authorized)
+                throw new IOException(L10n.T("Tray.AppUnavailable"));
+            lock (CaptureForwardGainPreferences.Gate)
+            {
+                token.ThrowIfCancellationRequested();
+                if (Capture.IsCompleted || _openingDesktop != null || Routes.ContainsKey(ProcessId) ||
+                    Routes.Values.Any(other => Ids.Equals(other.GainAppKey, authorized.Key))) return;
+                GainAppKey = authorized.Key;
+                ApplyGainToSink(sink, ReadGain(this, sink));
+                // Config loading can block. Revalidate after applying the gain.
+                if (other.IsCompleted || player.Failure != null || !Ids.Equals(player.EndpointId, sink.Id)) return;
+                if (HasExited || PlaybackAppIdentity.Read(ProcessId) != authorized || Capture.IsCompleted)
+                    throw new IOException(L10n.T("Tray.AppUnavailable"));
+                token.ThrowIfCancellationRequested();
+                _openingDesktop = this;
+                Volatile.Write(ref _delivery, [sink]);
+            }
+        }
+
+        private void RevokeFirst()
+        {
+            lock (CaptureForwardGainPreferences.Gate)
+            {
+                if (_openingDesktop != this) return;
+                _openingDesktop = null;
+                LiveMirrorGains.Remove(ProcessId);
+                foreach (var sink in Interlocked.Exchange(ref _delivery, []))
+                    sink.DesktopPlayer!.RequestStop();
+            }
+        }
+
+        internal Sink? GetSink(string id, bool delivery = false)
         {
             string normalized = CaptureForwardGainPreferences.NormalizeOutputId(id);
-            foreach (var sink in Sinks)
+            foreach (var sink in delivery ? Delivery : Sinks)
                 if (Ids.Equals(sink.Id, normalized)) return sink;
             return null;
         }
 
         internal MirrorStatus Snapshot() => _measurement.Snapshot(ProcessId, Sinks.Select(s => s.DesktopPlayer?.Status()).OfType<MirrorSinkStatus>().ToArray());
 
-        private Sink[] PublishSinks(Sink[] next, bool register)
+        private Sink[] PublishSinks(Sink[] next, bool register, PlaybackAppIdentity? authorized, CancellationToken token)
         {
-            if (register) GainAppKey = PlaybackAppIdentity.Read(ProcessId)?.Key;
+            if (register) GainAppKey = authorized?.Key ?? PlaybackAppIdentity.Read(ProcessId)?.Key;
             // Keep gain edits and publication of the players in the same critical section.
             lock (CaptureForwardGainPreferences.Gate)
             {
                 foreach (var sink in next) ApplyGainToSink(sink, ReadGain(this, sink));
+                if (authorized is { } grant)
+                {
+                    if (HasExited || PlaybackAppIdentity.Read(ProcessId) != grant || Capture.IsCompleted ||
+                        next.Any(s => s.DesktopPlayer is not { Failure: null } p || !Ids.Equals(p.EndpointId, s.Id)))
+                        throw new IOException(L10n.T("Tray.AppUnavailable"));
+                    token.ThrowIfCancellationRequested();
+                }
                 var previous = Interlocked.Exchange(ref _sinks, next);
+                Volatile.Write(ref _delivery, next);
+                if (_openingDesktop == this) _openingDesktop = null;
                 if (register) Routes[ProcessId] = this;
                 _captureController.NotifySinksChanged();
                 return previous;
@@ -124,18 +182,23 @@ internal static partial class LocalAppOutputMirrors
             HashSet<string> ActiveDesktopSinkIds()
             {
                 var set = new HashSet<string>(Ids);
-                foreach (var sink in Sinks)
+                foreach (var sink in Delivery)
                     if (sink.DesktopPlayer is { EndpointId: { Length: > 0 } id })
                         set.Add(id);
                 return set;
             }
-            using var sharedResampler = new SharedRateResampler();
-            void Deliver(CapturedPcm pcm)
+            SharedRateResampler? sharedResampler = null;
+            void PushDesktop(Sink[] outputs, CapturedPcm pcm)
             {
-                bool measure = _measurement.Enabled;
-                long before = measure ? Stopwatch.GetTimestamp() : 0;
-                long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
-                var outputs = Sinks;
+                // No alias, group delay or shared rate to resolve for a single local sink.
+                // Muted sinks (gain == 0) still need to consume packets to stay on the clock.
+                if (outputs.Length <= 1)
+                {
+                    if (outputs.Length == 1 &&
+                        outputs[0].DesktopPlayer is { EndpointId.Length: > 0, DeliveryGain: >= 0 } only)
+                        only.Write(pcm);
+                    return;
+                }
                 int desktopCount = 0;
                 Span<int> desktopIndices = outputs.Length <= 16 ? stackalloc int[outputs.Length] : new int[outputs.Length];
                 Span<int> desktopLeads = outputs.Length <= 16 ? stackalloc int[outputs.Length] : new int[outputs.Length];
@@ -168,7 +231,8 @@ internal static partial class LocalAppOutputMirrors
                             if (q.OutputSampleRate == r && q.AcceptsSharedResample) { sharedRate = r; break; }
                         }
                     }
-                    if (sharedRate != 0) sharedPkt = sharedResampler.TryProcess(sharedRate, pcm);
+                    if (sharedRate != 0)
+                        sharedPkt = (sharedResampler ??= new SharedRateResampler()).TryProcess(sharedRate, pcm);
                 }
 
                 try
@@ -184,6 +248,14 @@ internal static partial class LocalAppOutputMirrors
                     }
                 }
                 finally { sharedPkt?.Release(); }
+            }
+            void Deliver(CapturedPcm pcm)
+            {
+                bool measure = _measurement.Enabled;
+                long before = measure ? Stopwatch.GetTimestamp() : 0;
+                long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
+                var outputs = Delivery;
+                PushDesktop(outputs, pcm);
 #if SONICROUTE_PHONE
                 PushToPhones(outputs, pcm, ref phoneScratch);
                 PushWindows(pcm);
@@ -211,6 +283,7 @@ internal static partial class LocalAppOutputMirrors
             }
             finally
             {
+                sharedResampler?.Dispose();
 #if SONICROUTE_PHONE
                 if (phoneScratch != null) ArrayPool<float>.Shared.Return(phoneScratch);
 #endif
@@ -220,19 +293,21 @@ internal static partial class LocalAppOutputMirrors
 #if SONICROUTE_PHONE
         private static void PushToPhones(Sink[] outputs, CapturedPcm pcm, ref float[]? scratch)
         {
-            bool hasPhone = false;
-            foreach (var sink in outputs) hasPhone |= sink.Pcm != null;
-            if (!hasPhone) return;
+            int first = 0;
+            while (first < outputs.Length && outputs[first].Pcm == null) first++;
+            if (first == outputs.Length) return;
             var samples = MemoryMarshal.Cast<byte, short>(pcm.Bytes.Span);
             if (scratch == null || scratch.Length < samples.Length)
             {
+                var next = ArrayPool<float>.Shared.Rent(samples.Length);
                 if (scratch != null) ArrayPool<float>.Shared.Return(scratch);
-                scratch = ArrayPool<float>.Shared.Rent(samples.Length);
+                scratch = next;
             }
             var floats = scratch.AsSpan(0, samples.Length);
-            for (int i = 0; i < samples.Length; i++) floats[i] = samples[i] * (1f / 32768);
+            if (pcm.Silent) floats.Clear();
+            else DesktopMirrorPlayer.ConvertPcm16ToFloat(samples, floats);
             var metrics = pcm.Silent ? (0, 0f) : AndroidPcmSource.Measure(floats);
-            foreach (var sink in outputs) sink.Pcm?.WriteMeasured(floats, metrics);
+            for (int i = first; i < outputs.Length; i++) outputs[i].Pcm?.WriteMeasured(floats, metrics);
         }
 #endif
     }

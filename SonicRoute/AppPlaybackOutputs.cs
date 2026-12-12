@@ -115,7 +115,8 @@ internal static partial class AppPlaybackOutputs
             string? saved = AudioService.GetPersistedEndpoint(pid, EDataFlow.eRender);
             var before = GetSelected(pid, saved);
 #endif
-            var result = await ApplyAsync(pid, outputs, preferred, allowSpeakerMute: true).ConfigureAwait(false);
+            var result = await ApplyAsync(pid, outputs, preferred, allowSpeakerMute: true,
+                authorized: nativeIfUnmanaged ? null : identity).ConfigureAwait(false);
 #if SONICROUTE_PHONE
             if (result.Success && !reset && Volatile.Read(ref _historyEpoch) == epoch)
                 Remember(pid, before.ToArray(), outputs, preferred);
@@ -170,13 +171,14 @@ internal static partial class AppPlaybackOutputs
         physical.FirstOrDefault(id => Ids.Equals(id, preferred)) ?? physical.FirstOrDefault(AudioService.IsSystemDefault) ?? physical.FirstOrDefault();
 
     private static async Task<(bool Success, int HResult, string Message)> ApplyAsync(
-        int pid, string[] outputs, string preferred, bool allowSpeakerMute)
+        int pid, string[] outputs, string preferred, bool allowSpeakerMute, PlaybackAppIdentity? authorized = null)
     {
         var undo = new Stack<Func<Task>>();
         var physical = outputs.Where(id => !ApplicationAudio.IsPhoneOutputDevice(id)).ToArray();
         string? primary = PreferredPrimary(physical, preferred);
         var extras = outputs.Where(id => !Ids.Equals(id, primary)).ToArray();
         string[] oldExtras = LocalAppOutputMirrors.GetExtraOutputs(pid);
+        if (oldExtras.Length != 0 || extras.Length != 2) authorized = null;
 #if SONICROUTE_PHONE
         string? previousPhone = PhoneRoutingHost.TryGetPcAppPhoneOutput(pid);
         bool previousPhoneOnly = LocalAppOutputMirrors.GetExclusivePhone(pid, out bool previousSpeakerMute) != null;
@@ -185,6 +187,7 @@ internal static partial class AppPlaybackOutputs
         {
             using var reservation = outputs.Length > 1 ? LocalAppOutputMirrors.Reserve(pid) : null;
 #if SONICROUTE_PHONE
+            if (previousPhone != null || previousPhoneOnly) authorized = null;
             if (previousPhone != null) StopPhone();
             if (previousPhoneOnly && primary != null)
             {
@@ -199,6 +202,7 @@ internal static partial class AppPlaybackOutputs
                     Console: policy.GetDefaultEndPoint(pid, ERole.eConsole));
                 if (!Ids.Equals(primary, Endpoint(baseline.Media)) || !Ids.Equals(primary, Endpoint(baseline.Console)))
                 {
+                    authorized = null;
                     // The OS may change one render role before returning a failure for the other.
                     undo.Push(() =>
                     {
@@ -218,7 +222,7 @@ internal static partial class AppPlaybackOutputs
                 if (primary == null) await LocalAppOutputMirrors.SetExclusivePhoneOutputsAsync(pid, extras, allowSpeakerMute).ConfigureAwait(false);
                 else
 #endif
-                    await LocalAppOutputMirrors.SetExtraOutputsAsync(pid, extras).ConfigureAwait(false);
+                    await LocalAppOutputMirrors.SetExtraOutputsAsync(pid, extras, authorized: authorized).ConfigureAwait(false);
             }
             return (true, 0, L10n.T("History.Status.success"));
         }

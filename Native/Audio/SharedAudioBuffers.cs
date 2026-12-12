@@ -8,6 +8,7 @@ namespace SonicRoute.Native.Audio;
 // Shared-mode format negotiation and buffer ownership for all Windows renderers.
 internal static unsafe class SharedAudioBuffers
 {
+    internal const int EngineDefault = -1;
     private const uint LoopbackFlag = 0x00020000u;
     private const uint PcmConversion = 0x88000000u;
     private const uint EventCallback = 0x00040000u;
@@ -17,20 +18,31 @@ internal static unsafe class SharedAudioBuffers
     private static readonly Guid PcmSubtype = new("00000001-0000-0010-8000-00AA00389B71");
     private static readonly Guid FloatSubtype = new("00000003-0000-0010-8000-00AA00389B71");
 
-    private readonly record struct LoopbackCacheKey(string EndpointId, uint Rate, ushort Channels, uint NormalPeriod, uint MinPeriod);
-    private sealed class LoopbackCacheKeyComparer : IEqualityComparer<LoopbackCacheKey>
+    private readonly record struct LoopbackCacheKey(string EndpointId, uint Rate, ushort Channels, ushort Tag,
+        ushort Bits, uint NormalPeriod, uint ShortPeriod)
     {
-        internal static readonly LoopbackCacheKeyComparer Instance = new();
-        public bool Equals(LoopbackCacheKey x, LoopbackCacheKey y) =>
-            StringComparer.OrdinalIgnoreCase.Equals(x.EndpointId, y.EndpointId) &&
-            x.Rate == y.Rate && x.Channels == y.Channels && x.NormalPeriod == y.NormalPeriod && x.MinPeriod == y.MinPeriod;
-        public int GetHashCode(LoopbackCacheKey obj) =>
-            HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(obj.EndpointId), obj.Rate, obj.Channels, obj.NormalPeriod, obj.MinPeriod);
+        internal uint ChannelMask { get; init; }
+        internal LoopbackCacheKey(string endpointId, PcmFormat format, uint normal, uint period)
+            : this(endpointId, format.Rate, format.Channels, format.Tag, format.Bits, normal, period) { }
+        public bool Equals(LoopbackCacheKey other) =>
+            StringComparer.OrdinalIgnoreCase.Equals(EndpointId, other.EndpointId) &&
+            Rate == other.Rate && Channels == other.Channels && Tag == other.Tag && Bits == other.Bits &&
+            NormalPeriod == other.NormalPeriod && ShortPeriod == other.ShortPeriod && ChannelMask == other.ChannelMask;
+        public override int GetHashCode() => HashCode.Combine(StringComparer.OrdinalIgnoreCase.GetHashCode(EndpointId),
+            Rate, Channels, Tag, Bits, NormalPeriod, ShortPeriod, ChannelMask);
     }
 
-    // Per-endpoint (format & period keyed) short-period loopback compatibility cache.
-    // Invalidated automatically on power resume, format/period change, and device property/state events.
-    private static readonly ConcurrentDictionary<LoopbackCacheKey, bool> ShortPeriodLoopbackCache = new(LoopbackCacheKeyComparer.Instance);
+    internal enum ProbeOutcome { Inconclusive, Compatible, Incompatible }
+    internal sealed class ProbeEntry
+    {
+        internal volatile ProbeOutcome Outcome;
+        internal bool NoProgress;
+        internal void BackOff() => Volatile.Write(ref RetryAt, Stopwatch.GetTimestamp() + 2 * Stopwatch.Frequency);
+        internal long RetryAt = long.MaxValue; // probing; other openers use the default period without waiting
+    }
+    // Invalidation removes the entry itself. A probe that finishes after a format change,
+    // hotplug or resume can update only its obsolete entry, never reinsert it.
+    private static readonly ConcurrentDictionary<LoopbackCacheKey, ProbeEntry> ShortPeriodLoopbackCache = new();
 
     static SharedAudioBuffers()
     {
@@ -50,15 +62,15 @@ internal static unsafe class SharedAudioBuffers
     internal static void InvalidateEndpoint(string endpointId)
     {
         if (string.IsNullOrEmpty(endpointId) || ShortPeriodLoopbackCache.IsEmpty) return;
-        foreach (var key in ShortPeriodLoopbackCache.Keys)
-            if (StringComparer.OrdinalIgnoreCase.Equals(key.EndpointId, endpointId))
-                ShortPeriodLoopbackCache.TryRemove(key, out _);
+        foreach (var entry in ShortPeriodLoopbackCache)
+            if (StringComparer.OrdinalIgnoreCase.Equals(entry.Key.EndpointId, endpointId))
+                ShortPeriodLoopbackCache.TryRemove(entry);
     }
 
     internal static bool IsShortPeriodLoopbackKnownBroken(string endpointId)
     {
         foreach (var entry in ShortPeriodLoopbackCache)
-            if (StringComparer.OrdinalIgnoreCase.Equals(entry.Key.EndpointId, endpointId) && !entry.Value)
+            if (StringComparer.OrdinalIgnoreCase.Equals(entry.Key.EndpointId, endpointId) && entry.Value.Outcome == ProbeOutcome.Incompatible)
                 return true;
         return false;
     }
@@ -127,7 +139,7 @@ internal static unsafe class SharedAudioBuffers
 
     internal static Com OpenSharedRender(Com endpoint, PcmFormat requested, bool preferMix, Guid? session,
         EventWaitHandle ready, int periodFloorMs, ReadOnlySpan<int> fallbackMs, out RenderStreamFormat settings,
-        bool allowSurround = false)
+        out ProbeEntry? idleRetry, bool allowSurround = false)
     {
         using var query = Endpoints.Activate(endpoint, Endpoints.AudioClient);
         long normal = DefaultPeriod(query);
@@ -142,26 +154,27 @@ internal static unsafe class SharedAudioBuffers
             if (preferMix)
             {
                 int hr = ((delegate* unmanaged[Stdcall]<nint,nint*,int>)query.Slot(8))(query.Handle, &mix);
-                if (hr >= 0 && mix != 0 && TryDescribeMix((PcmFormat*)mix, allowSurround, out PcmFormat native))
+                if (hr >= 0 && mix != 0 && TryDescribeMix((PcmFormat*)mix, allowSurround, out PcmFormat native, out uint mask))
                 {
                     // Native mix format via IAudioClient3 avoids the engine's AUTOCONVERTPCM
                     // pipeline even at default period, while short periods are negotiated per
                     // device after verifying ordinary WASAPI loopback compatibility.
-                    var output = TryLowLatency(endpoint, endpointId, (PcmFormat*)mix, idPtr, ready, periodFloorMs, out uint period);
+                    var output = TryLowLatency(endpoint, endpointId, (PcmFormat*)mix, idPtr, ready, periodFloorMs, out uint period, out bool isDefault, out idleRetry, mask);
                     if (output != null)
                     {
-                        settings = new(native, period, true, 0);
+                        settings = new(native, period, true, 0) { IsEngineDefault = isDefault };
                         return output;
                     }
                 }
             }
 
-            var compatible = TryLowLatency(endpoint, endpointId, &requested, idPtr, ready, periodFloorMs, out uint compatiblePeriod);
+            var compatible = TryLowLatency(endpoint, endpointId, &requested, idPtr, ready, periodFloorMs, out uint compatiblePeriod, out bool isCompatibleDefault, out idleRetry);
             if (compatible != null)
             {
-                settings = new(requested, compatiblePeriod, true, 0);
+                settings = new(requested, compatiblePeriod, true, 0) { IsEngineDefault = isCompatibleDefault };
                 return compatible;
             }
+            idleRetry = null;
             lastError = unchecked((int)0x88890008); // AUDCLNT_E_UNSUPPORTED_FORMAT
             foreach (int duration in fallbackMs)
             {
@@ -185,11 +198,12 @@ internal static unsafe class SharedAudioBuffers
     }
 
     private static Com? TryLowLatency(Com endpoint, string? endpointId, PcmFormat* format, Guid* session,
-        EventWaitHandle ready, int periodFloorMs, out uint period)
+        EventWaitHandle ready, int periodFloorMs, out uint period, out bool isDefault, out ProbeEntry? idleRetry, uint channelMask = 0)
     {
         period = 0;
-        using var baseClient = Endpoints.Activate(endpoint, Endpoints.AudioClient);
-        var client = baseClient.TryQuery(AudioClient3);
+        isDefault = false;
+        idleRetry = null;
+        var client = ActivateAudioClient3(endpoint);
         try
         {
             if (client == null) return null;
@@ -198,69 +212,41 @@ internal static unsafe class SharedAudioBuffers
                 (client.Handle, format, &normal, &quantum, &minimum, &maximum);
             if (hr < 0) return null;
 
-            uint floor = (uint)Math.Ceiling(format->Rate * (periodFloorMs / 1000d));
+            uint floor = periodFloorMs == EngineDefault ? normal : (uint)Math.Ceiling(format->Rate * (periodFloorMs / 1000d));
             period = ChoosePeriod(normal, quantum, minimum, maximum, floor);
             if (period == 0) return null;
 
-            // If this endpoint+format is already known to isolate < default periods from ordinary
-            // WASAPI endpoint loopback, request default period directly (0 ms overhead).
-            LoopbackCacheKey cacheKey = endpointId != null
-                ? new(endpointId, format->Rate, format->Channels, normal, minimum)
-                : default;
-            bool needsProbe = false;
-            if (period < normal && endpointId != null)
-            {
-                if (ShortPeriodLoopbackCache.TryGetValue(cacheKey, out bool cached))
-                {
-                    if (!cached) period = normal;
-                }
-                else needsProbe = true;
-            }
+            // A fallback must not undo the per-device 3 -> 5 -> default ladder or bypass
+            // failed loopback verification by silently retrying the active short period.
+            if (period < normal && (string.IsNullOrEmpty(endpointId) ||
+                !CanTryShortPeriod(new(endpointId, *format, normal, period) { ChannelMask = channelMask }, out idleRetry)))
+                period = normal;
 
             hr = InitializeLowLatency(client, format, period, session);
             if (hr < 0)
             {
-                // Periods can be locked by another client. Read the engine's active period
-                // and retry on a fresh IAudioClient, including after a failed initialization.
                 uint active = CurrentPeriod(client, format->Rate);
-                uint retry = active != 0 && active != period ? active : normal;
+                uint retry = active > period && active <= maximum && active % quantum == 0 ? active : normal;
+                if (retry < normal && !CanTryShortPeriod(new(endpointId!, *format, normal, retry) { ChannelMask = channelMask }, out idleRetry)) retry = normal;
                 if (retry == period || retry < minimum || retry > maximum || retry % quantum != 0) return null;
                 client.Dispose();
                 client = ActivateAudioClient3(endpoint);
                 if (client == null || InitializeLowLatency(client, format, retry, session) < 0) return null;
                 period = retry;
-                needsProbe = period < normal && endpointId != null && !ShortPeriodLoopbackCache.ContainsKey(cacheKey);
             }
             if (SetEvent(client, ready) < 0) return null;
 
-            if (needsProbe && endpointId != null && period < normal)
+            if (period < normal && !VerifyOrReuse(new(endpointId!, *format, normal, period) { ChannelMask = channelMask }, endpoint, client, format, ready, out idleRetry))
             {
-                ProbeOutcome outcome = VerifyShortPeriodLoopback(endpoint, client, format, ready, period, normal);
-                if (outcome != ProbeOutcome.InconclusiveBusy)
-                    ShortPeriodLoopbackCache[cacheKey] = outcome == ProbeOutcome.Compatible;
-                if (outcome != ProbeOutcome.Compatible)
-                {
-                    // Reopen cleanly at default period so ordinary endpoint loopback and
-                    // endpoint peak meters remain 100% functional.
-                    client.Dispose();
-                    client = ActivateAudioClient3(endpoint);
-                    if (client == null) return null;
-                    int normalHr = InitializeLowLatency(client, format, normal, session);
-                    if (normalHr < 0)
-                    {
-                        // If another client locked a shorter period, fall back to the active period.
-                        uint active = CurrentPeriod(client, format->Rate);
-                        if (active == 0 || active == normal) return null;
-                        client.Dispose();
-                        client = ActivateAudioClient3(endpoint);
-                        if (client == null || InitializeLowLatency(client, format, active, session) < 0) return null;
-                        period = active;
-                    }
-                    else period = normal;
-                    if (SetEvent(client, ready) < 0) return null;
-                }
+                client.Dispose();
+                client = ActivateAudioClient3(endpoint);
+                if (client == null || InitializeLowLatency(client, format, normal, session) < 0 ||
+                    SetEvent(client, ready) < 0) return null; // caller tries standard shared mode on a fresh client
+                period = normal;
             }
 
+            if (period != normal) idleRetry = null;
+            isDefault = period >= normal;
             var accepted = client;
             client = null;
             return accepted;
@@ -274,32 +260,89 @@ internal static unsafe class SharedAudioBuffers
         return fresh.TryQuery(AudioClient3);
     }
 
-    private enum ProbeOutcome { Compatible, Incompatible, InconclusiveBusy }
-
-    private static bool HasOtherActiveSessions(Com endpoint)
+    private static bool CanTryShortPeriod(LoopbackCacheKey key, out ProbeEntry? idleRetry)
     {
-        try
-        {
-            uint self = (uint)Environment.ProcessId;
-            bool other = false;
-            Endpoints.VisitSessions(endpoint, (pid, state, _) =>
-            {
-                if (state == 1 && pid != self) other = true;
-            });
-            return other;
-        }
-        catch (COMException) { return false; }
+        idleRetry = null;
+        if (!ShortPeriodLoopbackCache.TryGetValue(key, out var entry)) return true;
+        if (entry.Outcome == ProbeOutcome.Compatible) return true;
+        // Never poll. A later open may retry an inconclusive result after the cooldown.
+        if (entry.Outcome != ProbeOutcome.Inconclusive) return false;
+        long retry = Volatile.Read(ref entry.RetryAt);
+        if (Stopwatch.GetTimestamp() >= retry)
+            return ShortPeriodLoopbackCache.TryRemove(new KeyValuePair<LoopbackCacheKey, ProbeEntry>(key, entry));
+        if (retry != long.MaxValue && entry.NoProgress) idleRetry = entry;
+        return false;
     }
 
-    // Two-stage behavioral verification:
-    // Stage 1 (silent): uses AUDCLNT_BUFFERFLAGS_SILENT only (zero sound). Immediately catches
-    //   0-packet broken virtual endpoints (e.g. Sonar) and compliant short-cadence endpoints (e.g. HDA).
-    // Stage 2 (sub-audible -86 dBFS DC-balanced MLS pilot, ONLY when Stage 1 sees >= threshold
-    //   packets on a quiet endpoint): avoids false negatives on drivers that coalesce 3 ms render
-    //   into 10 ms loopback packets, and avoids false positives when another app is playing.
-    private static ProbeOutcome VerifyShortPeriodLoopback(Com endpoint, Com renderClient, PcmFormat* format,
-        EventWaitHandle renderReady, uint shortPeriod, uint normalPeriod)
+    private static bool VerifyOrReuse(LoopbackCacheKey key, Com endpoint, Com client, PcmFormat* format, EventWaitHandle ready, out ProbeEntry? idleRetry)
     {
+        idleRetry = null;
+        if (ShortPeriodLoopbackCache.TryGetValue(key, out var cached))
+            return cached.Outcome == ProbeOutcome.Compatible;
+        var entry = new ProbeEntry();
+        if (!ShortPeriodLoopbackCache.TryAdd(key, entry)) return false;
+        try
+        {
+            ProbeOutcome outcome = VerifyShortPeriodLoopback(endpoint, client, format, ready, key.ShortPeriod,
+                key.NormalPeriod, out bool reusable, out bool noProgress);
+            if (reusable) entry.Outcome = outcome;
+            // Only a clean, inconclusive zero/zero probe qualifies. Never extend a busy,
+            // contaminated, failed or coalesced attempt, and never cache this as a failure.
+            if (reusable && noProgress)
+            {
+                entry.NoProgress = true;
+                idleRetry = entry;
+            }
+            return entry.Outcome == ProbeOutcome.Compatible &&
+                ShortPeriodLoopbackCache.TryGetValue(key, out var current) && ReferenceEquals(entry, current);
+        }
+        catch (COMException) { return false; } // an API failure is not evidence of loopback support
+        finally
+        {
+            if (entry.Outcome == ProbeOutcome.Inconclusive)
+                entry.BackOff();
+        }
+    }
+
+    private static bool IsQuietEndpoint(Com endpoint)
+    {
+        bool active = false;
+        // Before starting the probe, an existing stream even from this process can
+        // produce unrelated packets. Unknown state is not evidence of compatibility.
+        return Endpoints.TryVisitSessions(endpoint, (_, state, _) =>
+        {
+            if (state == 1) active = true;
+        }) && !active;
+    }
+
+    private static bool ReadProbePacket(Com service, out nint data, out uint frames, out uint flags)
+    {
+        data = 0;
+        frames = flags = 0;
+        if (service.UInt32(5) == 0) return false;
+        nint ptr = 0;
+        uint count = 0, status = 0;
+        int hr = ((delegate* unmanaged[Stdcall]<nint,nint*,uint*,uint*,ulong*,ulong*,int>)service.Slot(3))
+            (service.Handle, &ptr, &count, &status, null, null);
+        Com.Check(hr, "Get loopback probe packet");
+        data = ptr;
+        frames = count;
+        flags = status;
+        return hr == 0 && count != 0;
+    }
+
+    private static void ReleaseProbePacket(Com service, uint frames) =>
+        Com.Check(((delegate* unmanaged[Stdcall]<nint,uint,int>)service.Slot(4))(service.Handle, frames),
+            "Release loopback probe packet");
+
+    // Send silence only: an apparently idle endpoint may still be recorded. A
+    // coalesced default-period read cannot identify this stream, so it is not
+    // enough to cache either success or a permanent failure.
+    private static ProbeOutcome VerifyShortPeriodLoopback(Com endpoint, Com renderClient, PcmFormat* format,
+        EventWaitHandle renderReady, uint shortPeriod, uint normalPeriod, out bool reusable, out bool noProgress)
+    {
+        noProgress = false;
+        reusable = true;
         Com? lbClient = null;
         Com? lbService = null;
         Com? renderService = null;
@@ -308,28 +351,27 @@ internal static unsafe class SharedAudioBuffers
         bool lbStarted = false;
         try
         {
-            bool otherActive = HasOtherActiveSessions(endpoint);
+            if (!IsQuietEndpoint(endpoint)) return ProbeOutcome.Inconclusive;
             lbClient = Endpoints.Activate(endpoint, Endpoints.AudioClient);
             int hrLb = InitializeRaw(lbClient, format, LoopbackFlag, 0, null, lbReady);
-            if (hrLb < 0) return ProbeOutcome.Compatible; // Endpoint cannot open loopback at all; don't block low latency.
+            if (hrLb < 0) return ProbeOutcome.Inconclusive;
             lbService = lbClient.Service(14, CaptureClient);
-            if (lbClient.Call(10) < 0) return ProbeOutcome.Compatible;
+            if (lbClient.Call(10) < 0) return ProbeOutcome.Inconclusive;
             lbStarted = true;
 
             renderService = OpenRenderService(renderClient);
             uint cap = Capacity(renderClient);
             uint prime = Math.Min(cap, shortPeriod);
-            if (prime == 0) return ProbeOutcome.Incompatible;
+            if (prime == 0) return ProbeOutcome.Inconclusive;
             Acquire(renderService, prime);
             Release(renderService, prime, 2); // AUDCLNT_BUFFERFLAGS_SILENT
-            if (renderClient.Call(10) < 0) return ProbeOutcome.Incompatible;
+            if (renderClient.Call(10) < 0) return ProbeOutcome.Inconclusive;
             renderStarted = true;
 
-            uint threshold = (shortPeriod + normalPeriod) / 2;
+            uint threshold = shortPeriod + (normalPeriod - shortPeriod + 1) / 2;
             int budgetMs = Math.Clamp((int)Math.Ceiling(shortPeriod * 4000d / format->Rate), 24, 42);
             WaitHandle[] waits = [lbReady, renderReady];
-            int totalPackets = 0;
-            bool sawNonSilentTraffic = false;
+            int totalPackets = 0, renderedPeriods = 0, shortPackets = 0;
             var watch = Stopwatch.StartNew();
             while (watch.ElapsedMilliseconds < budgetMs)
             {
@@ -344,114 +386,55 @@ internal static unsafe class SharedAudioBuffers
                     {
                         Acquire(renderService, fill);
                         Release(renderService, fill, 2);
+                        renderedPeriods++;
                     }
                 }
                 for (int k = 0; k < 16; k++)
                 {
-                    if (lbService.UInt32(5) == 0) break;
-                    nint data = 0;
-                    uint frames = 0, flags = 0;
-                    ulong pos = 0, qpc = 0;
-                    int hr = ((delegate* unmanaged[Stdcall]<nint,nint*,uint*,uint*,ulong*,ulong*,int>)lbService.Slot(3))
-                        (lbService.Handle, &data, &frames, &flags, &pos, &qpc);
-                    if (hr != 0 || frames == 0) break;
-                    totalPackets++;
-                    if ((flags & 2) == 0 && data != 0 && format->Bits == 32)
+                    if (!ReadProbePacket(lbService, out nint data, out uint frames, out uint flags)) break;
+                    try
                     {
-                        var sp = new ReadOnlySpan<float>((void*)data, (int)Math.Min(frames * format->Channels, 64));
-                        for (int i = 0; i < sp.Length; i++)
-                            if (MathF.Abs(sp[i]) > 2e-4f) { sawNonSilentTraffic = true; break; }
-                    }
-                    ((delegate* unmanaged[Stdcall]<nint,uint,int>)lbService.Slot(4))(lbService.Handle, frames);
-                    // Compliant endpoints switch loopback cadence to shortPeriod (< threshold).
-                    if (frames < threshold) return ProbeOutcome.Compatible;
-                }
-            }
-
-            if (totalPackets == 0) return ProbeOutcome.Incompatible;
-            // Loopback delivered packets, all >= threshold. If loud traffic from another app is
-            // already playing on this endpoint, don't risk an audible pilot or poison the cache.
-            if (otherActive || sawNonSilentTraffic) return ProbeOutcome.InconclusiveBusy;
-
-            // Stage 2: quiet endpoint delivered coalesced >= threshold packets. Confirm with a
-            // -86 dBFS (5e-5f) DC-balanced alternating pilot that our short-period render reaches loopback.
-            if (!TryDescribeMix(format, allowSurround: true, out PcmFormat desc) || desc.Tag != 3)
-                return ProbeOutcome.Incompatible;
-
-            const float pilotAmp = 5e-5f; // -86 dBFS, completely inaudible
-            int ch = desc.Channels;
-            int pilotBudgetMs = Math.Clamp((int)Math.Ceiling(normalPeriod * 3000d / format->Rate), 25, 40);
-            double corrSum0 = 0, corrSum1 = 0, corrSum2 = 0, corrSum3 = 0;
-            int capturedSamples = 0;
-            watch.Restart();
-            long writtenSample = 0;
-            while (watch.ElapsedMilliseconds < pilotBudgetMs)
-            {
-                uint pad = Padding(renderClient);
-                uint fill = Math.Min(cap > pad ? cap - pad : 0, shortPeriod);
-                if (fill > 0)
-                {
-                    nint ptr = Acquire(renderService, fill);
-                    var sp = new Span<float>((void*)ptr, (int)(fill * ch));
-                    sp.Clear();
-                    for (int i = 0; i < fill; i++, writtenSample++)
-                    {
-                        float v = ((writtenSample & 2) == 0 ? 1f : -1f) * pilotAmp;
-                        sp[i * ch] = v;
-                        if (ch > 1) sp[i * ch + 1] = v;
-                    }
-                    Release(renderService, fill, 0);
-                }
-                int remaining = Math.Max(1, pilotBudgetMs - (int)watch.ElapsedMilliseconds);
-                WaitHandle.WaitAny(waits, Math.Min(8, remaining));
-                for (int k = 0; k < 16; k++)
-                {
-                    if (lbService.UInt32(5) == 0) break;
-                    nint data = 0;
-                    uint frames = 0, flags = 0;
-                    ulong pos = 0, qpc = 0;
-                    int hr = ((delegate* unmanaged[Stdcall]<nint,nint*,uint*,uint*,ulong*,ulong*,int>)lbService.Slot(3))
-                        (lbService.Handle, &data, &frames, &flags, &pos, &qpc);
-                    if (hr != 0 || frames == 0) break;
-                    if ((flags & 2) == 0 && data != 0)
-                    {
-                        var sp = new ReadOnlySpan<float>((void*)data, (int)(frames * ch));
-                        for (int i = 0; i < frames; i++)
+                        totalPackets++;
+                        if ((flags & 4) != 0) return ProbeOutcome.Inconclusive; // timestamp error
+                        if ((flags & 2) == 0)
                         {
-                            float s = sp[i * ch];
-                            int idx = capturedSamples++;
-                            corrSum0 += s * (((idx & 2) == 0) ? 1d : -1d);
-                            corrSum1 += s * ((((idx + 1) & 2) == 0) ? 1d : -1d);
-                            corrSum2 += s * ((((idx + 2) & 2) == 0) ? 1d : -1d);
-                            corrSum3 += s * ((((idx + 3) & 2) == 0) ? 1d : -1d);
+                            if (data == 0) return ProbeOutcome.Inconclusive;
+                            // A transient from another stream can occur after a quiet prefix.
+                            // Scan the whole packet; reject implausible lengths without reading.
+                            ulong length = (ulong)frames * format->Channels;
+                            if (length > 65_536) return ProbeOutcome.Inconclusive;
+                            int samples = (int)length;
+                            if (format->Bits == 32)
+                            {
+                                var values = new ReadOnlySpan<float>((void*)data, samples);
+                                foreach (float sample in values)
+                                    if (!(MathF.Abs(sample) <= 2e-4f)) return ProbeOutcome.Inconclusive;
+                            }
+                            else if (format->Bits != 16 || new ReadOnlySpan<short>((void*)data, samples)
+                                .ContainsAnyExceptInRange((short)-6, (short)6)) return ProbeOutcome.Inconclusive;
                         }
                     }
-                    ((delegate* unmanaged[Stdcall]<nint,uint,int>)lbService.Slot(4))(lbService.Handle, frames);
+                    finally { ReleaseProbePacket(lbService, frames); }
+                    // A single truncated packet at startup is not a short cadence.
+                    // An initial discontinuity may start a streak but cannot join a previous one.
+                    if ((flags & 1) != 0) shortPackets = 0;
+                    shortPackets = frames >= shortPeriod / 2 && frames < threshold ? shortPackets + 1 : 0;
+                    if (shortPackets >= 2) return ProbeOutcome.Compatible;
                 }
             }
-            if (capturedSamples >= 64)
-            {
-                double peakCorr = Math.Max(Math.Max(Math.Abs(corrSum0), Math.Abs(corrSum1)),
-                    Math.Max(Math.Abs(corrSum2), Math.Abs(corrSum3))) / capturedSamples;
-                if (peakCorr >= pilotAmp * 0.25) return ProbeOutcome.Compatible;
-            }
-            return ProbeOutcome.Incompatible;
+            noProgress = totalPackets == 0 && renderedPeriods == 0;
+            return totalPackets == 0 && renderedPeriods >= 2
+                ? ProbeOutcome.Incompatible : ProbeOutcome.Inconclusive;
         }
-        catch (COMException) { return ProbeOutcome.Compatible; }
         finally
         {
-            if (renderStarted)
-            {
-                try { renderClient.Call(11); renderClient.Call(12); } catch { }
-            }
-            renderReady.Reset();
-            if (lbStarted && lbClient != null)
-            {
-                try { lbClient.Call(11); } catch { }
-            }
+            // The verified client is reused for real audio only after the probe was drained.
+            if (renderStarted) reusable = renderClient.Call(11) >= 0 && renderClient.Call(12) >= 0;
+            if (lbStarted && lbClient!.Call(11) < 0) reusable = false;
             renderService?.Dispose();
             lbService?.Dispose();
             lbClient?.Dispose();
+            renderReady.Reset();
         }
     }
 
@@ -469,10 +452,13 @@ internal static unsafe class SharedAudioBuffers
     }
 
     internal static bool TryDescribeMix(PcmFormat* format, bool allowSurround, out PcmFormat description)
+        => TryDescribeMix(format, allowSurround, out description, out _);
+
+    private static bool TryDescribeMix(PcmFormat* format, bool allowSurround, out PcmFormat description, out uint mask)
     {
         description = *format;
+        mask = 0;
         if (format->Rate is < 8_000 or > 384_000) return false;
-        uint mask = 0;
         if (format->Tag == 0xfffe && format->Extra >= 22)
         {
             byte* extension = (byte*)format + sizeof(PcmFormat);
@@ -532,4 +518,7 @@ internal static unsafe class SharedAudioBuffers
 }
 
 internal readonly record struct RenderStreamFormat(PcmFormat Format, uint PeriodFrames, bool NegotiatedPeriod,
-    int LegacyBufferRequestMs);
+    int LegacyBufferRequestMs)
+{
+    internal bool IsEngineDefault { get; init; }
+}

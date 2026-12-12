@@ -63,10 +63,11 @@ internal static partial class LocalAppOutputMirrors
         Routes.TryGetValue(processId, out var route) ? route.Sinks.Select(s => s.Id).ToArray() : [];
 
     internal static Task SetExtraOutputsAsync(int processId, IReadOnlyCollection<string> extraOutputIds,
-        CancellationToken token = default) => SetOutputsAsync(processId, extraOutputIds, false, false, token);
+        CancellationToken token = default, PlaybackAppIdentity? authorized = null) =>
+        SetOutputsAsync(processId, extraOutputIds, false, false, token, authorized);
 
     private static Task SetOutputsAsync(int processId, IReadOnlyCollection<string> extraOutputIds,
-        bool phoneOnly, bool allowSpeakerMute, CancellationToken token)
+        bool phoneOnly, bool allowSpeakerMute, CancellationToken token, PlaybackAppIdentity? authorized = null)
     {
         token.ThrowIfCancellationRequested();
         var requested = extraOutputIds.Distinct(Ids).ToArray();
@@ -95,7 +96,7 @@ internal static partial class LocalAppOutputMirrors
                 try
                 {
                     if (starting) await route.StartAsync(lifetime.Token).ConfigureAwait(false);
-                    await route.UpdateAsync(endpoints, phoneOnly, allowSpeakerMute, starting, lifetime.Token).ConfigureAwait(false);
+                    await route.UpdateAsync(endpoints, phoneOnly, allowSpeakerMute, starting, lifetime.Token, authorized).ConfigureAwait(false);
                     if (starting) _ = RetireAfterCaptureAsync(route);
 #if SONICROUTE_PHONE && !SONICROUTE_NATIVE_PC
                     if (HasSystemDefaultMirror()) _defaultWatch ??= DefaultOutputNotifications.Subscribe(QueueRefresh);
@@ -390,14 +391,25 @@ internal static partial class LocalAppOutputMirrors
             try { _stop.Cancel(); } catch (ObjectDisposedException) { }
         }
 
-        internal async Task UpdateAsync(string[] desired, bool phoneOnly, bool allowSpeakerMute, bool register, CancellationToken token)
+        internal async Task UpdateAsync(string[] desired, bool phoneOnly, bool allowSpeakerMute, bool register, CancellationToken token, PlaybackAppIdentity? authorized = null)
         {
             using var change = CancellationTokenSource.CreateLinkedTokenSource(token, _stop.Token);
             var previous = Sinks;
             var staged = new List<Sink>();
             var next = new List<Sink>();
+#if SONICROUTE_NATIVE_PC
+            bool concurrent = CanOpenTogether(desired, previous, phoneOnly);
+            if (!concurrent || !register || previous.Length != 0 || desired.Length != 2 ||
+                Ids.Equals(desired[0], desired[1])) authorized = null;
+            using var revoke = authorized != null ? change.Token.Register(RevokeFirst) : default;
+#endif
             try
             {
+#if SONICROUTE_NATIVE_PC
+                if (concurrent)
+                    await OpenTogetherAsync(desired, previous, staged, next, change, authorized).ConfigureAwait(false);
+                else
+#endif
                 foreach (string id in desired)
                 {
                     var existing = previous.FirstOrDefault(s => Ids.Equals(s.Id, id));
@@ -434,10 +446,89 @@ internal static partial class LocalAppOutputMirrors
                 change.Token.ThrowIfCancellationRequested();
                 if (Capture.IsCompleted) { await Capture.ConfigureAwait(false); throw new IOException(L10n.T("Tray.AppUnavailable")); }
                 UpdateIsolation(phoneOnly, allowSpeakerMute);
-                Replace(next.ToArray(), register);
+                Replace(next.ToArray(), register, authorized, change.Token);
             }
-            catch { foreach (var sink in staged) sink.Dispose(); throw; }
+            catch
+            {
+#if SONICROUTE_NATIVE_PC
+                if (authorized != null) RevokeFirst();
+#endif
+                foreach (var sink in staged) sink.Dispose();
+                throw;
+            }
         }
+
+#if SONICROUTE_NATIVE_PC
+        // Only overlap explicit desktop additions. Aliases of a moving default,
+        // replacement/removal, forwarding and isolation transitions use the existing path.
+        private bool CanOpenTogether(string[] desired, Sink[] previous, bool phoneOnly)
+        {
+            if (phoneOnly || desired.Length < previous.Length + 2 || desired.Any(AudioService.IsSystemDefault))
+                return false;
+#if SONICROUTE_PHONE
+            if (PhoneOnly || HasWindowsSinks || desired.Any(AndroidOutputIdentity.IsPhoneOutput)) return false;
+#endif
+            return previous.All(s => s.DesktopPlayer is { Failure: null } player &&
+                Ids.Equals(player.EndpointId, s.Id) && desired.Contains(s.Id, Ids));
+        }
+
+        private async Task OpenTogetherAsync(string[] desired, Sink[] previous, List<Sink> staged,
+            List<Sink> next, CancellationTokenSource change, PlaybackAppIdentity? authorized)
+        {
+            // New workers open concurrently. Only a verified, explicitly requested
+            // pair on a new route can receive private delivery before final commit.
+            var lost = new TaskCompletionSource<Exception>(TaskCreationOptions.RunContinuationsAsynchronously);
+            void OnFailure(Exception error) => lost.TrySetResult(error);
+            var pending = new List<Task>(desired.Length + 2) { Capture, lost.Task };
+            try
+            {
+                foreach (string id in desired)
+                {
+                    change.Token.ThrowIfCancellationRequested();
+                    var existing = previous.FirstOrDefault(s => Ids.Equals(s.Id, id));
+                    if (existing != null) { next.Add(existing); continue; }
+                    var (player, ready) = DesktopMirrorPlayer.BeginOpen(id, _measurement, change.Token);
+                    pending.Add(ready);
+                    Sink sink;
+                    try { sink = BindDesktopSink(id, player, false); }
+                    catch { player.Dispose(); throw; }
+                    staged.Add(sink);
+                    player.Failed += OnFailure;
+                    if (player.Failure is { } failure) throw failure;
+                    next.Add(sink);
+                }
+                while (pending.Count > 2)
+                {
+                    var done = await Task.WhenAny(pending).ConfigureAwait(false);
+                    if (done == lost.Task) throw await lost.Task.ConfigureAwait(false);
+                    await done.ConfigureAwait(false);
+                    if (done == Capture) throw new IOException(L10n.T("Tray.AppUnavailable"));
+                    if (authorized is { } grant && pending.Count == 4)
+                    {
+                        int index = pending.IndexOf(done) - 2;
+                        var other = pending[3 - index];
+                        if (!other.IsCompleted) OfferFirst(staged[index], grant, change.Token, other);
+                    }
+                    pending.Remove(done);
+                }
+                if (HasExited) throw new IOException(L10n.T("Tray.AppUnavailable"));
+                foreach (var sink in next)
+                    if (sink.DesktopPlayer!.Failure is { } error) throw error;
+            }
+            catch
+            {
+                change.Cancel();
+                // Observe every outstanding ready task, never await a live capture here.
+                pending.RemoveRange(0, 2);
+                try { await Task.WhenAll(pending).ConfigureAwait(false); } catch { }
+                throw;
+            }
+            finally
+            {
+                foreach (var sink in staged) sink.DesktopPlayer!.Failed -= OnFailure;
+            }
+        }
+#endif
 
         internal Sink CreateDesktopSink(string id, bool reopening = false)
         {
@@ -446,6 +537,11 @@ internal static partial class LocalAppOutputMirrors
                 , _measurement
 #endif
             );
+            return BindDesktopSink(id, player, reopening);
+        }
+
+        private Sink BindDesktopSink(string id, DesktopMirrorPlayer player, bool reopening)
+        {
             var sink = new Sink(id, player) { DesktopReopenedAt = reopening ? Stopwatch.GetTimestamp() : 0 };
             int reported = 0;
             void Failed(Exception error)
@@ -521,10 +617,11 @@ internal static partial class LocalAppOutputMirrors
 
         internal Task PruneFailed(Sink sink) => PruneAsync((route, value) => route == this && ReferenceEquals(value, sink), recover: true);
 
-        internal void Replace(Sink[] next, bool register = false)
+        internal void Replace(Sink[] next, bool register = false, PlaybackAppIdentity? authorized = null,
+            CancellationToken token = default)
         {
 #if SONICROUTE_NATIVE_PC
-            var previous = PublishSinks(next, register);
+            var previous = PublishSinks(next, register, authorized, token);
 #else
             var previous = Interlocked.Exchange(ref _sinks, next);
             if (register) Routes[ProcessId] = this;

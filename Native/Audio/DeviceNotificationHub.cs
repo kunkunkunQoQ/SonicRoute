@@ -86,7 +86,11 @@ internal sealed partial class DeviceBroadcast : IDeviceNotifications
         return 0;
     }
     public int OnDeviceAdded(nint id)
-    { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceAdded(id); return 0; }
+    {
+        DeviceNotificationHub.NotifyEndpointInvalidated(id);
+        foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceAdded(id);
+        return 0;
+    }
     public int OnDeviceRemoved(nint id)
     {
         DeviceNotificationHub.NotifyEndpointInvalidated(id);
@@ -96,10 +100,12 @@ internal sealed partial class DeviceBroadcast : IDeviceNotifications
     public int OnDefaultDeviceChanged(int flow, int role, nint id)
     { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDefaultDeviceChanged(flow, role, id); return 0; }
     private static readonly Guid AudioEngineProps = new("F19F064D-082C-4E27-BC73-6882A1BB8E4C");
+    private static readonly Guid AudioOemFormat = new("E4870E26-3CC5-4CD2-BA46-CA0A9A70ED04");
     private static readonly Guid AudioEndpointProps = new("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E");
 
     internal static bool IsFormatOrEnhancementKey(PropertyKey key) =>
-        (key.Format == AudioEngineProps && key.Id is 0 or 3) ||
+        (key.Format == AudioEngineProps && key.Id == 0) ||
+        (key.Format == AudioOemFormat && key.Id == 3) ||
         (key.Format == AudioEndpointProps && key.Id == 5);
 
     public int OnPropertyValueChanged(nint id, PropertyKey key)

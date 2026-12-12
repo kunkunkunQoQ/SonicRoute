@@ -34,6 +34,7 @@ internal sealed unsafe class AudioClockReader : IDisposable
     private readonly ulong _frequency;
     private long _nextRead, _startedAt;
     private int _startupReads;
+    private ulong _previousPosition;
     private AudioClockEstimate _estimate;
 
     private AudioClockReader(Com service, ulong frequency) => (_service, _frequency) = (service, frequency);
@@ -79,6 +80,11 @@ internal sealed unsafe class AudioClockReader : IDisposable
             if (((delegate* unmanaged[Stdcall]<nint,ulong*,ulong*,int>)_service.Slot(4))(_service.Handle, &position, &qpc) == 0 &&
                 AudioClockEstimate.IsPlausible(qpc, reference))
             {
+                // Keep the zero-position startup path. Ignore a backwards nonzero pair,
+                // but rebase on the raw reading so one bad high value cannot lock us out.
+                ulong previous = _previousPosition;
+                _previousPosition = position;
+                if (position != 0 && position < previous) return _estimate.RateAt(reference);
                 _estimate.Observe(position, qpc, _frequency);
                 if (position != 0)
                 {
@@ -96,6 +102,7 @@ internal sealed unsafe class AudioClockReader : IDisposable
         _nextRead = 0;
         _startedAt = 0;
         _startupReads = 0;
+        _previousPosition = 0;
         _estimate = default;
     }
 
@@ -194,6 +201,15 @@ internal static class WasapiRecovery
 {
     internal static event Action? Resuming;
     internal static void NotifyResume() => Resuming?.Invoke();
+
+    // A previously running endpoint may temporarily disappear during a device or
+    // service restart. Process activation has a different lifetime and keeps its own rules.
+    internal static bool CanReopenEndpoint(COMException error) => CanReopen(error) || (uint)error.HResult is
+        0x80070490 or // E_NOTFOUND from GetDevice / GetDefaultAudioEndpoint
+        0x80010108 or // RPC_E_DISCONNECTED
+        0x800706BA or // RPC_S_SERVER_UNAVAILABLE
+        0x8889000A or // device in exclusive use
+        0x8889000F;   // endpoint creation failed
 
     internal static bool CanReopen(COMException error) => (uint)error.HResult is
         0x88890004 or // device invalidated
