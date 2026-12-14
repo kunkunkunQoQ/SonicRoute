@@ -135,6 +135,13 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         Task<IPcmPlayer>? preparingOutput = null;
         AndroidPcmSource? warmPcm = null;
         var streaming = (_streaming?.Invoke(device) ?? new()).Normalize();
+        if (app.IsDeviceMic)
+            // Phone-as-microphone favors minimum latency: uncompressed PCM, tightest buffer profile.
+            streaming = streaming with
+            {
+                AudioDecoder = AndroidStreamSettings.RawPcmDecoder,
+                AudioLatencyMode = AndroidStreamSettings.LatencyModeUltraLow
+            };
         try
         {
             if (warmPhoneRoute)
@@ -153,11 +160,15 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             _renderFailure = null;
             runToken.ThrowIfCancellationRequested();
             Update(s => s with { State = CaptureState.Starting, Device = device, App = app,
-                SmartVolume = _hasSmartVolumePreference ? s.SmartVolume : !device.IsApp, Error = null, ErrorCode = null });
+                // SmartVolume is a playback loudness limiter (12–22 dB attenuation); microphone
+                // capture stays at unity so applications hear the phone at its real level.
+                SmartVolume = !app.IsDeviceMic && (_hasSmartVolumePreference ? s.SmartVolume : !device.IsApp),
+                Error = null, ErrorCode = null });
             if (device.IsApp)
             {
                 var session = AppSession?.Invoke(device) ?? throw new SrapException("unsupported");
-                AppCapturePermission.Require(session.Capabilities.Capture, app, keepPhoneAudio);
+                AppCapturePermission.Require(app.IsDeviceMic ? session.Capabilities.MicCapture : session.Capabilities.Capture,
+                    app, keepPhoneAudio);
                 _appCapture = new SrapPcmCapture(session, app);
                 Log($"Start {app.Package}, playback capture, {SrapSession.PcmEncoding}, latency {streaming.AudioLatencyMode}");
             }
@@ -326,6 +337,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
     }
     public void SetSmartVolume(bool enabled)
     {
+        if (State.App?.IsDeviceMic == true) enabled = false; // microphone capture never uses the playback limiter
         if (_hasSmartVolumePreference && State.SmartVolume == enabled) return;
         ChangeSmartVolume(enabled);
     }

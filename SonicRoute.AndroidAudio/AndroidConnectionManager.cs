@@ -148,7 +148,9 @@ internal sealed class AndroidConnectionManager
             PhoneFeature.Catalog => caps.Allows("catalog.apps"),
             PhoneFeature.Outputs => caps.Allows("audio.devices"),
             PhoneFeature.Playback => session.SupportsPcm,
-            PhoneFeature.Capture => caps.Capture?.LocalSourceKey is { } grant && (package == null || grant == package),
+            PhoneFeature.Capture => package == AndroidApp.DeviceMicPackage
+                ? caps.MicCapture != null
+                : caps.Capture?.LocalSourceKey is { } grant && (package == null || grant == package),
             PhoneFeature.Media => caps.Allows("media.control"),
             PhoneFeature.RouteTest => caps.Allows("audio.devices") && caps.Allows("audio.play") && caps.Allows("audio.route.owned"),
             PhoneFeature.SharedScreen => session.ScreenGrant != null,

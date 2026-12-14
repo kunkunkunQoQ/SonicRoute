@@ -87,6 +87,8 @@ internal sealed class PhoneAppIconCache(ApplicationHost host, int capacity, Acti
     private async Task ReadMetadataAsync(AndroidDevice device, string package, (string, string) key,
         CancellationToken attachment, long catalogEpoch, CancellationToken visible)
     {
+        // The reserved phone-microphone identity is not an installable package: no catalog icon to read.
+        if (package == AndroidApp.DeviceMicPackage) return;
         var phone = host.Phone;
         AndroidApp? resolved = null;
         try

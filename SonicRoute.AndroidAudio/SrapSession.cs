@@ -15,6 +15,7 @@ internal sealed record SrapCapabilitySnapshot(long Revision, IReadOnlyDictionary
 {
     internal bool Allows(string id) => Entries.TryGetValue(id, out var value) && value.State == "available";
     internal AppCapturePermission? Capture { get; } = AppCapturePermission.Read(Entries);
+    internal AppCapturePermission? MicCapture { get; } = AppCapturePermission.ReadMic(Entries);
 }
 
 internal sealed partial class SrapSession : IDisposable

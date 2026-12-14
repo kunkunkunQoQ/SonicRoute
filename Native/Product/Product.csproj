@@ -32,6 +32,7 @@
     <ProjectReference Include="../../StoreInterop/StoreInterop.csproj" />
     <Compile Include="../../SonicRoute/CoalescedVolumeWriter.cs;../../SonicRoute/ForegroundChangeSource.cs;../../SonicRoute/L10n.cs;../../SonicRoute/LanguageFiles.cs;../../SonicRoute/LanguageJsonContext.cs;../../SonicRoute/HostStartup.cs;../../SonicRoute/CommandOutput.cs" />
     <BuiltinLanguage Include="../../SonicRoute/Resources/Lang/*.json" />
+    <None Include="../../vbcable/**" LinkBase="vbcable" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="WindowsLink/Lang/*.json" LogicalName="SonicRoute.Resources.WindowsLink.%(Filename)%(Extension)" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="Bluetooth/Lang/*.json" LogicalName="SonicRoute.Resources.Bluetooth.%(Filename)%(Extension)" />

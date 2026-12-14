@@ -145,6 +145,9 @@ namespace SonicRoute.Core
 
         public bool StartMinimized { get; set; } = true;
 
+        /// <summary>捆绑 VB-CABLE 首启引导结果："" 未处理 / "done" 已安装或已有回环线缆 / "declined" 用户取消或安装失败（不再自动尝试）。</summary>
+        public string VbCableBootstrap { get; set; } = "";
+
         /// <summary>Portable editions check once at startup when the last attempt is at least 24 hours old.</summary>
         public bool AutoCheckUpdates { get; set; } = false;
         public string IgnoredUpdateVersion { get; set; } = "";

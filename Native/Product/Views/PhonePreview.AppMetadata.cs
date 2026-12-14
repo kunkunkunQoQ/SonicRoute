@@ -17,6 +17,7 @@ internal sealed partial class PhonePreview
     internal AndroidApp ResolveKnownAppMetadata(AndroidDevice? device, string package, string? hintLabel = null, byte[]? hintIconPng = null)
     {
         if (package == AndroidApp.DeviceAudioPackage) return AndroidApp.DeviceAudio;
+        if (package == AndroidApp.DeviceMicPackage) return AndroidApp.DeviceMic;
 
         string? bestName = IsMeaningfulName(hintLabel, package) ? hintLabel!.Trim() : null;
         byte[]? bestIcon = hintIconPng is { Length: > 0 } ? hintIconPng : null;
@@ -77,7 +78,7 @@ internal sealed partial class PhonePreview
 
     internal string? TryGetCachedAppName(string deviceKey, string package)
     {
-        if (string.IsNullOrWhiteSpace(package) || package == AndroidApp.DeviceAudioPackage) return null;
+        if (string.IsNullOrWhiteSpace(package) || package == AndroidApp.DeviceAudioPackage || package == AndroidApp.DeviceMicPackage) return null;
         lock (appMetadataGate)
         {
             if (appMetadata.TryGetValue((deviceKey, package), out var entry) && !entry.Attachment.IsCancellationRequested
@@ -89,7 +90,7 @@ internal sealed partial class PhonePreview
 
     internal void CacheResolvedAppMetadata(AndroidDevice device, AndroidApp resolved, CancellationToken attachment, long catalogEpoch)
     {
-        if (resolved.IsDeviceAudio || string.IsNullOrWhiteSpace(resolved.Package)) return;
+        if (resolved.IsDeviceAudio || resolved.IsDeviceMic || string.IsNullOrWhiteSpace(resolved.Package)) return;
         if (attachment.IsCancellationRequested || !Connections.IsCurrentAudioAttachment(device)) return;
         if (Operations.AppCatalogRevision(device) != catalogEpoch) return;
 

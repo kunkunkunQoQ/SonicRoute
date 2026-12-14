@@ -154,7 +154,9 @@ public sealed class AndroidAudioManager : IAsyncDisposable
                 && replaced.Session.State.State != CaptureState.Failed)
                 return replaced.Started.Task; // a repeated drop shares the exact in-flight start or live source
             bool Conflicts(AndroidAudioSource other) => AndroidDeviceIdentity.Matches(other.Device, device)
-                && (other.App.Package == app.Package || other.App.IsDeviceAudio || app.IsDeviceAudio);
+                && (other.App.Package == app.Package
+                    // Phone-mic uses its own AudioRecord and may run beside playback capture.
+                    || (other.App.IsDeviceAudio || app.IsDeviceAudio) && !other.App.IsDeviceMic && !app.IsDeviceMic);
             var conflicts = _sources.Where(Conflicts).ToArray();
             // Include already-retiring captures: a rapid device -> app -> second app
             // switch must finish releasing the device policy before either app starts.

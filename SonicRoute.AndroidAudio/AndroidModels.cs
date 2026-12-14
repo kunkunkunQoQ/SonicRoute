@@ -367,6 +367,12 @@ public sealed record AndroidApp(string Package, string Name, int Uid, string Cat
     public static AndroidApp DeviceAudio { get; } = new(DeviceAudioPackage, "整机", -1, "device");
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsDeviceAudio => Package == DeviceAudioPackage && Uid == -1;
+    // Phone microphone as a PC microphone input: same reserved-identity pattern, own capture
+    // source (audio_source=mic) and its own session so it can run beside playback capture.
+    public const string DeviceMicPackage = "sonicroute:device-mic";
+    public static AndroidApp DeviceMic { get; } = new(DeviceMicPackage, "手机麦克风", -1, "device");
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDeviceMic => Package == DeviceMicPackage && Uid == -1;
     public override string ToString() => Name;
 }
 

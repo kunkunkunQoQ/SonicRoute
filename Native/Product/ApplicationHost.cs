@@ -77,6 +77,9 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
                 RepairAutoStart();
                 string help = L10n.T("Auto.ShortCliHelp");
                 _ = Task.Run(() => RuleCommandLine.EnsureShortCommand(help));
+#if SONICROUTE_PHONE
+                VbCableBootstrap.Ensure(_config, _window.Handle, TryPost);
+#endif
             }
         }
         StartServices(selector == null);

@@ -6,9 +6,10 @@ using System.Threading.Channels;
 namespace SonicRoute.AndroidAudio;
 
 internal sealed record AppCapturePermission(string? Package, string? Reason, string? Grant, bool PlayOnComputer = false,
-    bool IsDeviceMedia = false, string? Label = null)
+    bool IsDeviceMedia = false, string? Label = null, bool IsDeviceMic = false)
 {
-    internal string? LocalSourceKey => IsDeviceMedia ? AndroidApp.DeviceAudioPackage : Package;
+    internal string? LocalSourceKey => IsDeviceMic ? AndroidApp.DeviceMicPackage
+        : IsDeviceMedia ? AndroidApp.DeviceAudioPackage : Package;
 
     internal bool SameGrant(AppCapturePermission? other) =>
         other != null
@@ -16,7 +17,8 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
         && Reason == other.Reason
         && Grant == other.Grant
         && PlayOnComputer == other.PlayOnComputer
-        && IsDeviceMedia == other.IsDeviceMedia;
+        && IsDeviceMedia == other.IsDeviceMedia
+        && IsDeviceMic == other.IsDeviceMic;
 
     internal static string?[] WithLocalPlayback(AndroidDevice source, IReadOnlyList<string?> desired)
     {
@@ -66,8 +68,27 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
         return new(package, null, grant, autoplay, Label: label);
     }
 
+    // The phone microphone grant is independent of the playback-capture pair:
+    // mic sharing needs no MediaProjection and may run beside it.
+    internal static AppCapturePermission? ReadMic(IReadOnlyDictionary<string, SrapCapability> entries)
+    {
+        if (!entries.TryGetValue("audio.capture.mic", out var cap) || cap.State != "available") return null;
+        if (cap.Limits?.GetValueOrDefault("pcm") != SrapSession.PcmEncoding ||
+            cap.Limits.GetValueOrDefault("mode") != "mic_capture" ||
+            cap.Scope != "phone_mic") return null;
+        string? grant = cap.Limits.GetValueOrDefault("grant");
+        bool hasGrant = grant is { Length: > 0 and <= 20 } && grant.All(char.IsAsciiDigit);
+        return hasGrant ? new(null, null, grant, IsDeviceMic: true) : null;
+    }
+
     internal static void Require(AppCapturePermission? grant, AndroidApp app, bool keepPhoneAudio)
     {
+        if (app.IsDeviceMic)
+        {
+            // Mic capture never duplicates phone playback; only the grant matters.
+            if (grant?.IsDeviceMic != true) throw new SrapException("unsupported");
+            return;
+        }
         if (!keepPhoneAudio || grant == null) throw new SrapException("unsupported");
         if (app.IsDeviceAudio)
         {
@@ -88,8 +109,8 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
     private readonly Channel<ReadOnlyMemory<byte>> packets = Channel.CreateBounded<ReadOnlyMemory<byte>>(
         new BoundedChannelOptions(Window) { SingleReader = true, SingleWriter = true });
     private readonly object gate = new();
-    private readonly AppCapturePermission? expected = session.Capabilities.Capture;
-    private readonly string capability = app.IsDeviceAudio ? "audio.capture.device" : "audio.capture.app";
+    private readonly AppCapturePermission? expected = app.IsDeviceMic ? session.Capabilities.MicCapture : session.Capabilities.Capture;
+    private readonly string capability = app.IsDeviceMic ? "audio.capture.mic" : app.IsDeviceAudio ? "audio.capture.device" : "audio.capture.app";
     private CancellationTokenSource? run;
     private HashSet<uint>? canceledBeforeStart = [];
     private Exception? failure;
@@ -117,7 +138,8 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
             {
                 ["encoding"] = SrapSession.PcmEncoding, ["keepPhoneAudio"] = true
             };
-            if (app.IsDeviceAudio) parameters["scope"] = "device_media";
+            if (app.IsDeviceMic) parameters["scope"] = "phone_mic";
+            else if (app.IsDeviceAudio) parameters["scope"] = "device_media";
             else parameters["appKey"] = app.Package;
             var result = await session.RequestAsync("audio.capture.start", capability, parameters, ct).ConfigureAwait(false);
             if (!result.TryGetProperty("streamId", out var field) || !field.TryGetUInt32(out uint id) || id == 0 || (id & 1) != 0)
@@ -228,7 +250,8 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
 
     private void Recheck()
     {
-        if (expected == null || !expected.SameGrant(session.Capabilities.Capture))
+        var current = app.IsDeviceMic ? session.Capabilities.MicCapture : session.Capabilities.Capture;
+        if (expected == null || !expected.SameGrant(current))
             lock (gate) FailLocked("permission_lost");
     }
 

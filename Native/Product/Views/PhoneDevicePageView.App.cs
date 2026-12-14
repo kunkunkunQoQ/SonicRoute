@@ -150,14 +150,21 @@ internal sealed partial class PhoneDevicePageView
         bool screen = mayAsk || _channels != null && phone.Connections.ForCurrentChannels(_channels, PhoneFeature.SharedScreen) != null;
         string package = CapturePackage(app);
         bool sound = mayAsk || _channels != null && phone.Connections.ForCurrentChannels(_channels, PhoneFeature.Capture, package) != null;
-        if (!screen && !sound) return null;
+        // Phone-as-microphone runs over ADB or the app channel and keeps working beside phone audio playback.
+        bool mic = _channels != null
+            && phone.Connections.ForCurrentChannels(_channels, PhoneFeature.Capture, AndroidApp.DeviceMicPackage) != null;
+        bool micOn = ActiveAudio(device, AndroidApp.DeviceMicPackage) != null;
+        if (!screen && !sound && !mic) return null;
         bool playing = ActiveAudio(device, package) != null;
         string soundLabel = L10n.T(playing ? "Phone.SrapCaptureStop" : "Phone.PlayPhoneAudio");
         string screenLabel = L10n.T("Phone.MirrorPhone");
+        string micLabel = L10n.T(micOn ? "Phone.StopPhoneMic" : "Phone.UsePhoneAsMic");
         float soundW = sound ? PhoneTextWidth(soundLabel, 12f) + 24f : 0f;
         float screenW = screen ? PhoneTextWidth(screenLabel, 12f) + 24f : 0f;
-        bool icons = more.X - nameX - screenW - soundW < 140f;
+        float micW = mic ? PhoneTextWidth(micLabel, 12f) + 24f : 0f;
+        bool icons = more.X - nameX - screenW - soundW - micW < 140f;
         float right = more.X - 6f;
+        if (mic) Draw("phone.app.mic", micLabel, micOn ? UiIcon.Pause : UiIcon.Microphone, micW);
         if (sound) Draw("phone.app.sound", soundLabel, playing ? UiIcon.Pause : UiIcon.Headphones, soundW);
         if (screen) Draw("phone.app.screen", screenLabel, UiIcon.Phone, screenW);
         return right;
@@ -174,6 +181,19 @@ internal sealed partial class PhoneDevicePageView
 
     private AndroidAudioSource? ActiveAudio(AndroidDevice device, string package) => _actions.Host.Phone.Sources.Sources.FirstOrDefault(source =>
         AndroidDeviceIdentity.Matches(source.Device, device) && source.App.Package == package && source.Session.State.State != CaptureState.Failed);
+
+    // Virtual-cable loopback pairs (VB-CABLE, VAC, …) whose render side accepts the phone mic
+    // stream so apps can capture the pair's endpoint as a PC microphone.
+    // ProductAudio.Devices initializes MTA: call only from a background thread (e.g. RunBusy).
+    private static VirtualMicPair? FindVirtualMicPair()
+    {
+        var render = ProductAudio.Devices(SonicRoute.Native.Audio.Flow.Render);
+        var capture = ProductAudio.Devices(SonicRoute.Native.Audio.Flow.Capture);
+        var pairs = VirtualMicTargets.Match(
+            render.Select(e => (e.Id, e.Name)).ToList(),
+            capture.Select(e => (e.Id, e.Name)).ToList());
+        return pairs.Count > 0 ? pairs[0] : null;
+    }
 
     private string CapturePackage(AndroidDevice? app) => app == null ? AndroidApp.DeviceAudioPackage :
         _actions.Host.Phone.Operations.AppCapture(app)?.LocalSourceKey ?? AndroidApp.DeviceAudioPackage;
@@ -292,6 +312,28 @@ internal sealed partial class PhoneDevicePageView
             }
             else if (device != null && host.Phone.CanRequestPhoneSharing(device))
                 RequestSharing(device, screen: false);
+            return true;
+        }
+        if (id == "phone.app.mic")
+        {
+            if (ActiveAudio(_activeDevice, AndroidApp.DeviceMicPackage) is { } phoneMic)
+                RunBusy(ct => host.Phone.Sources.RemoveApplicationAsync(phoneMic.Device, AndroidApp.DeviceMicPackage).WaitAsync(ct));
+            else if (host.Phone.Connections.ForFeature(_activeDevice, PhoneFeature.Capture, AndroidApp.DeviceMicPackage) is { } micTarget)
+            {
+                // Endpoint enumeration initializes MTA (RoInitialize), so it must not run on
+                // the STA UI thread — FindVirtualMicPair runs inside RunBusy's Task.Run.
+                bool noVirtualDevice = false;
+                string? micEndpoint = null;
+                RunBusy(async ct =>
+                {
+                    var pair = FindVirtualMicPair();
+                    if (pair == null) { noVirtualDevice = true; return; }
+                    micEndpoint = pair.CaptureName;
+                    await host.Phone.Sources.AddAsync(micTarget, AndroidApp.DeviceMic,
+                        keepPhoneAudio: false, outputId: pair.RenderId).WaitAsync(ct).ConfigureAwait(false);
+                }, completedText: () => noVirtualDevice ? L10n.T("Phone.NoVirtualMicDevice")
+                    : micEndpoint == null ? "" : L10n.T("Phone.PhoneMicReady") + micEndpoint);
+            }
             return true;
         }
         switch (id)

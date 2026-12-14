@@ -425,7 +425,8 @@ public sealed partial class AndroidAudioSettingsStore
     // A finite write coalescer, started only by a changed preference. No idle timer.
     private static void ValidateSourceKey(string package)
     {
-        if (package != AndroidApp.DeviceAudioPackage) AdbClient.ValidatePackage(package);
+        if (package != AndroidApp.DeviceAudioPackage && package != AndroidApp.DeviceMicPackage)
+            AdbClient.ValidatePackage(package);
     }
 
     private async Task SaveAsync()

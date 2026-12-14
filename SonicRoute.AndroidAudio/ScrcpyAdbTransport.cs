@@ -42,7 +42,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
             throw AndroidError.WithCode(new NotSupportedException("应用音频捕获要求 Android 11 或更高版本。"), AndroidErrorCode.Android11Required);
         if (sdk is >= 30 and <= 99)
             AndroidCompatibilityLog.Record(device, "platform", "api_" + sdk.ToString(CultureInfo.InvariantCulture));
-        if (!app.IsDeviceAudio)
+        if (!app.IsDeviceAudio && !app.IsDeviceMic)
         {
             int uid = await _adb.ResolveUidAsync(device, app.Package, app.Uid, token).ConfigureAwait(false);
             if (uid != app.Uid) throw AndroidError.WithCode(new IOException("应用 UID 已改变，请刷新列表后重新拖入。"), AndroidErrorCode.AppUidChanged);
@@ -114,7 +114,10 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     {
         streaming = streaming.Normalize();
         bool rawPcm = ScrcpyAudioProtocol.IsRawPcmDecoder(streaming.AudioDecoder);
-        string source = app.IsDeviceAudio && !keepPhoneAudio ? "output" : "playback";
+        // DeviceMic captures the phone microphone (direct AudioRecord); device/app capture keeps
+        // the playback-capture sources. Phone-mic streams prefer raw PCM for minimum latency.
+        string source = app.IsDeviceMic ? "mic" : app.IsDeviceAudio && !keepPhoneAudio ? "output" : "playback";
+        if (app.IsDeviceMic) rawPcm = true;
         string codecOptions = rawPcm
             ? $"audio_codec=raw audio_source={source} " + CaptureOptions(app, keepPhoneAudio)
             : $"audio_codec=opus audio_source={source} " + CaptureOptions(app, keepPhoneAudio) + " " + streaming.AudioOptions();
@@ -126,7 +129,9 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
 
     internal static string CaptureOptions(AndroidApp app, bool keepPhoneAudio)
     {
-        if (!app.IsDeviceAudio) AdbClient.ValidatePackage(app.Package);
+        if (!app.IsDeviceAudio && !app.IsDeviceMic) AdbClient.ValidatePackage(app.Package);
+        // Mic capture is whole-device and never duplicates playback; skip the UID filter entirely.
+        if (app.IsDeviceMic) return "audio_dup=false audio_mix_mode=uid";
         string target = app.IsDeviceAudio ? "" : " audio_target_packages="
             + (app.Uid > 0 ? app.Uid.ToString(CultureInfo.InvariantCulture) : app.Package);
         return $"audio_dup={keepPhoneAudio.ToString().ToLowerInvariant()}{target} audio_mix_mode=uid";
