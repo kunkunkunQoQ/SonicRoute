@@ -248,7 +248,7 @@ public sealed class AndroidWirelessConnection
     public Task<AndroidConnectionResult> ReconnectAsync(AndroidDevice device, CancellationToken token) => ReconnectAsync(device, null, token);
 
     internal async Task<AndroidConnectionResult> ReconnectAsync(AndroidDevice device, string? discoveredAddress, CancellationToken token,
-        IReadOnlyList<AndroidDevice>? initialDevices = null, bool retryMissingIdentity = true)
+        IReadOnlyList<AndroidDevice>? initialDevices = null, bool retryMissingIdentity = true, WirelessReconnectAttempt? attempt = null)
     {
         if (!device.IsWifi) throw AndroidError.WithCode(new InvalidOperationException("请连接 USB 并在手机确认调试授权，然后刷新设备。"), AndroidErrorCode.UsbReconnectHint);
         bool hasSavedIdentity = AndroidDeviceIdentity.StableKey(device) != null;
@@ -273,7 +273,8 @@ public sealed class AndroidWirelessConnection
         {
             var currentDevices = initialDevices ?? await ReadReconnectDevicesAsync(deadline.Token).ConfigureAwait(false);
             if (hasSavedIdentity)
-                return await ReconnectSavedDeviceAsync(device, address, guid, currentDevices, retryMissingIdentity, deadline.Token).ConfigureAwait(false);
+                return await ReconnectSavedDeviceAsync(device, address, guid, currentDevices, retryMissingIdentity,
+                    attempt ?? new(), deadline.Token).ConfigureAwait(false);
 
             var ready = FindMatchingReadyDevice(currentDevices, host, address, guid, device);
             if (ready != null) return await EnrichReadyResultAsync(new(ready, currentDevices), retryMissingIdentity, deadline.Token).ConfigureAwait(false);
@@ -306,7 +307,8 @@ public sealed class AndroidWirelessConnection
             return await EnrichReadyResultAsync(await WaitForDeviceAsync(host, address, guid, device.Serial, deadline.Token, connectedToAddress: true).ConfigureAwait(false), retryMissingIdentity, deadline.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw AndroidError.WithCode(new IOException("设备未连接，请开启手机无线调试，或填写首页的当前连接地址。"), AndroidErrorCode.DeviceNotConnectedWifiHint); }
+        { throw AndroidError.WithCode(new IOException("设备未连接，请开启手机无线调试，或填写首页的当前连接地址。"),
+            hasSavedIdentity ? AndroidErrorCode.WifiTransportTimeout : AndroidErrorCode.DeviceNotConnectedWifiHint); }
     }
 
     // Reading a missing fingerprint on a known hardware ID preserves the key used by active streams.
@@ -336,7 +338,7 @@ public sealed class AndroidWirelessConnection
     }
 
     private async Task<AndroidConnectionResult> ReconnectSavedDeviceAsync(AndroidDevice saved, string? savedAddress, string? guid,
-        IReadOnlyList<AndroidDevice> initialDevices, bool retryMissingIdentity, CancellationToken token)
+        IReadOnlyList<AndroidDevice> initialDevices, bool retryMissingIdentity, WirelessReconnectAttempt progress, CancellationToken token)
     {
         string identity = AndroidDeviceIdentity.StableKey(saved)!;
         bool hasHardwareId = !string.IsNullOrWhiteSpace(saved.HardwareId);
@@ -348,7 +350,9 @@ public sealed class AndroidWirelessConnection
         var unavailable = new HashSet<(string, string?)>();
         var advertised = new HashSet<AndroidMdnsService>();
         var sentConnections = new HashSet<string>(StringComparer.Ordinal);
-        bool awaitingTransport = false;
+        var rejected = new HashSet<string>(StringComparer.Ordinal);
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        bool conflicting = false, unauthorized = false;
 
         bool Matches(AndroidDevice device) => device.IsWifi && device.State == "device"
             && !AndroidDeviceIdentity.ConflictingEvidence(saved, device)
@@ -376,6 +380,14 @@ public sealed class AndroidWirelessConnection
                 }
                 devices = await Task.WhenAll(devices.Select(VerifyAsync)).ConfigureAwait(false);
             }
+            foreach (var d in devices)
+            {
+                if (!d.IsWifi || !(d.Serial == savedAddress || sentConnections.Contains(d.Serial) ||
+                    advertised.Any(s => s.Address == d.Serial || SameServiceTransport(s.Name + "." + ConnectType, d.Serial)))) continue;
+                if (d.State == "unauthorized") { unauthorized = true; rejected.Add(d.Serial); }
+                if (d.State == "device" && AndroidDeviceIdentity.ConflictingEvidence(saved, d))
+                { conflicting = true; rejected.Add(d.Serial); }
+            }
             var matching = devices.Where(d => Matches(d) && !unavailable.Contains(Instance(d)))
                 .OrderByDescending(d => d.Serial == saved.Serial)
                 .Take(MaxAddressesPerDevice).ToArray();
@@ -387,7 +399,7 @@ public sealed class AndroidWirelessConnection
                 bool usable;
                 if (_adb != null)
                     usable = queriedHardware.Contains(Instance(live)) && live.HardwareId != null
-                        || await ConfirmLiveTransportAsync(live, identity, token).ConfigureAwait(false);
+                        || await ConfirmLiveTransportAsync(live, token).ConfigureAwait(false);
                 else
                     usable = NormalizeEndpoint(live.Serial) is not { } endpoint || reachable.Contains(endpoint);
                 if (usable) { picked ??= live; }
@@ -414,23 +426,40 @@ public sealed class AndroidWirelessConnection
 
         async Task<AndroidConnectionResult?> TryAddressesAsync(IEnumerable<string> candidates)
         {
-            var addresses = candidates.Select(NormalizeEndpoint).OfType<string>().Where(attempted.Add).Take(MaxAddressesPerDevice).ToArray();
+            int remaining = MaxAddressesPerDevice - attempted.Count;
+            var addresses = candidates.Select(NormalizeEndpoint).OfType<string>()
+                .Where(a => !sentConnections.Contains(a) && !rejected.Contains(a))
+                .Where(attempted.Add).Take(remaining).ToArray();
+            if (addresses.Length == 0) return null;
+            seen.UnionWith(addresses);
+            progress.Candidates = seen.Count;
+            progress.Stage = "probe";
             await CheckAddressesAsync(addresses).ConfigureAwait(false);
             foreach (string address in addresses.Where(reachable.Contains))
             {
+                token.ThrowIfCancellationRequested();
+                if (rejected.Contains(address)) continue;
                 using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
                 budget.CancelAfter(TimeSpan.FromSeconds(2));
-                try { await SendConnectAsync(address, budget.Token).ConfigureAwait(false); sentConnections.Add(address); awaitingTransport = true; }
+                progress.Stage = "connect";
+                ++progress.Dials;
+                try { await SendConnectAsync(address, budget.Token).ConfigureAwait(false); sentConnections.Add(address); }
+                catch (System.Security.Authentication.AuthenticationException) { rejected.Add(address); continue; }
                 catch (Exception ex) when (ex is IOException or SocketException) { continue; }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { continue; }
+                progress.Stage = "verify";
                 var ready = await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
                 if (ready != null) return ready;
             }
             return null;
         }
 
-        IEnumerable<string> Addresses(IReadOnlyList<AndroidMdnsService> services) =>
-            services.Where(s => AndroidDeviceIdentity.MatchesWirelessService(saved, s)).Select(s => s.Address);
+        IEnumerable<string> Remember(IReadOnlyList<AndroidMdnsService> services)
+        {
+            var matches = services.Where(s => AndroidDeviceIdentity.MatchesWirelessService(saved, s)).ToArray();
+            advertised.UnionWith(matches);
+            return matches.Select(s => s.Address);
+        }
 
         if (await ReuseAsync(initialDevices).ConfigureAwait(false) is { } live)
         {
@@ -438,39 +467,69 @@ public sealed class AndroidWirelessConnection
                 return live with { WirelessAddress = AddressOfService(live.Device, await ReadConnectionServicesAsync(token).ConfigureAwait(false)) };
             return live;
         }
-        if (savedAddress != null && await TryAddressesAsync([savedAddress]).ConfigureAwait(false) is { } direct) return direct;
-
-        var native = await DiscoverConnectionEndpointsAsync(savedAddress == null ? null : Host(savedAddress), guid, saved, token).ConfigureAwait(false);
-        advertised.UnionWith(native);
-        // ADB may have established its own transport while the one-shot mDNS request was in flight.
-        if (await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false) is { } discovered) return discovered;
-        if (await TryAddressesAsync(Addresses(native)).ConfigureAwait(false) is { } fromMdns) return fromMdns;
-
-        var backend = await ReadConnectionServicesAsync(token).ConfigureAwait(false);
-        advertised.UnionWith(backend);
-        if (await TryAddressesAsync(Addresses(backend)).ConfigureAwait(false) is { } fromBackend) return fromBackend;
-
-        for (int attempt = 0; awaitingTransport; ++attempt)
+        // Only negative, transient evidence expires between rounds. A successful connect is never redialed.
+        for (int round = 0; round < 3; ++round)
         {
-            await _delay(RetryDelay(attempt), token).ConfigureAwait(false);
-            if (await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false) is { } ready) return ready;
-            token.ThrowIfCancellationRequested();
+            if (round > 0)
+            {
+                await _delay(TimeSpan.FromMilliseconds(round == 1 ? 350 : 1000), token).ConfigureAwait(false);
+                attempted.Clear();
+                checkedAddresses.Clear();
+                reachable.Clear();
+                unavailable.Clear();
+                refreshed.Clear();
+                if (await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false) is { } ready) return ready;
+            }
+            if (progress.LatestAddress is { } hint && await TryAddressesAsync([hint]).ConfigureAwait(false) is { } hinted) return hinted;
+            // Keep room for newly advertised addresses even if several stale aliases were seen.
+            if (round > 0 && await TryAddressesAsync(advertised.Select(s => s.Address).TakeLast(1)).ConfigureAwait(false) is { } retry) return retry;
+            if (savedAddress != null && await TryAddressesAsync([savedAddress]).ConfigureAwait(false) is { } direct) return direct;
+
+            progress.Stage = "discover";
+            var native = await DiscoverConnectionEndpointsAsync(savedAddress == null ? null : Host(savedAddress), guid, saved, token).ConfigureAwait(false);
+            var nativeAddresses = Remember(native);
+            // An existing ADB host can establish the transport while discovery is in flight.
+            if (await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false) is { } discovered) return discovered;
+            if (progress.LatestAddress is { } current && await TryAddressesAsync([current]).ConfigureAwait(false) is { } incoming) return incoming;
+            if (await TryAddressesAsync(nativeAddresses).ConfigureAwait(false) is { } fromMdns) return fromMdns;
+
+            var backend = await ReadConnectionServicesAsync(token).ConfigureAwait(false);
+            if (await TryAddressesAsync(Remember(backend)).ConfigureAwait(false) is { } fromBackend) return fromBackend;
+            if (progress.LatestAddress is { } recent && await TryAddressesAsync([recent]).ConfigureAwait(false) is { } notified) return notified;
+            if (conflicting || unauthorized) break;
+        }
+
+        if (conflicting) throw AndroidError.WithCode(new IOException("Saved phone identity mismatch."), AndroidErrorCode.WifiIdentityConflict);
+        if (unauthorized) throw AndroidError.WithCode(new IOException("ADB authorization required."), AndroidErrorCode.AuthorizeAdbFirst);
+        if (sentConnections.Count != 0)
+        {
+            progress.Stage = "await-device";
+            for (int retry = 0; !token.IsCancellationRequested; ++retry)
+            {
+                await _delay(RetryDelay(retry), token).ConfigureAwait(false);
+                if (progress.LatestAddress is { } hint && await TryAddressesAsync([hint]).ConfigureAwait(false) is { } result) return result;
+                if (await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false) is { } ready) return ready;
+                if (conflicting || unauthorized) throw AndroidError.WithCode(new IOException("Device verification failed."),
+                    conflicting ? AndroidErrorCode.WifiIdentityConflict : AndroidErrorCode.AuthorizeAdbFirst);
+            }
         }
         token.ThrowIfCancellationRequested();
-        throw AndroidError.WithCode(new IOException("设备未连接，请开启手机无线调试，或填写首页的当前连接地址。"), AndroidErrorCode.DeviceNotConnectedWifiHint);
+        throw AndroidError.WithCode(new IOException("Saved wireless connection failed."), progress.Dials > 0 ? AndroidErrorCode.WifiHandshakeFailed
+            : advertised.Count == 0 && progress.LatestAddress == null ? AndroidErrorCode.WifiServiceMissing : AndroidErrorCode.WifiEndpointUnreachable);
     }
 
     private static string? NormalizeEndpoint(string address) =>
         IPEndPoint.TryParse(address, out var endpoint) && endpoint.Port > 0 ? endpoint.ToString() : null;
 
-    private async Task<bool> ConfirmLiveTransportAsync(AndroidDevice device, string identity, CancellationToken token)
+    private async Task<bool> ConfirmLiveTransportAsync(AndroidDevice device, CancellationToken token)
     {
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
         budget.CancelAfter(EndpointProbeTimeout);
         try
         {
             string serial = (await RunAsync(budget.Token, "-s", device.CommandTarget, "shell", "getprop", "ro.serialno").ConfigureAwait(false)).Trim();
-            return string.Equals("device:" + serial, identity, StringComparison.OrdinalIgnoreCase);
+            // Matches already verified the current Android user and fingerprint. ro.serialno has no user suffix.
+            return serial.Length != 0 && AndroidDeviceIdentity.StableKey(device with { HardwareId = serial }) == AndroidDeviceIdentity.StableKey(device);
         }
         catch (Exception ex) when (ex is IOException or SocketException) { return false; }
         catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }

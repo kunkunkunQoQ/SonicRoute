@@ -18,6 +18,39 @@ internal sealed partial class PhonePreview
     private CancellationTokenSource? wirelessWatch;
     private Task wirelessWatchTask = Task.CompletedTask;
     private bool watchingWirelessNetwork;
+    private string? visibleAdbProfile;
+    private CancellationTokenSource? openingDevice;
+
+    // UI thread. A visible saved phone has its own demand, independent of audio restoration.
+    internal void SetVisibleAdbProfile(string? profileId)
+    {
+        if (Volatile.Read(ref visibleAdbProfile) == profileId) return;
+        Volatile.Write(ref visibleAdbProfile, profileId);
+        openingDevice?.Cancel();
+        openingDevice?.Dispose();
+        openingDevice = null;
+        if (Volatile.Read(ref closed) != 0) return;
+        QueueSourceReconciliation();
+        if (profileId == null || Store.Profile is not { ManuallyDisconnected: false, AdbBindingRevoked: false,
+            ConnectionPolicy: not AndroidConnectionPolicy.AppOnly, LastDevice: { IsApp: false } saved }
+            || Connections.Get(saved).Adb != null) return;
+        openingDevice = CancellationTokenSource.CreateLinkedTokenSource(token);
+        _ = CheckVisiblePhoneAsync(profileId, saved, openingDevice.Token);
+    }
+
+    private async Task CheckVisiblePhoneAsync(string profileId, AndroidDevice saved, CancellationToken cancel)
+    {
+        try
+        {
+            using var scan = CancellationTokenSource.CreateLinkedTokenSource(cancel);
+            scan.CancelAfter(TimeSpan.FromSeconds(10));
+            var devices = await Discovery.ReadAsync(scan.Token).ConfigureAwait(false);
+            if (Store.Profile.Id == profileId && Connections.Get(saved).State == AndroidManagedConnectionState.Offline)
+                await RecoverMissingWirelessAsync(saved, devices, cancel, discoverFromUsb: true).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) { }
+        catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.VisibleDiscovery", new IOException(error.GetType().Name)); }
+    }
 
     private void QueueSourceReconciliation() => QueueSourceReconciliation(refreshRoutes: false);
 
@@ -79,12 +112,13 @@ internal sealed partial class PhonePreview
         var legacy = Settings.GetSavedSources();
         var keys = saved.Where(p => p.App != null && p.Resume).Select(p => p.DeviceKey!).Concat(legacy.Select(p => p.DeviceKey))
             .ToHashSet(StringComparer.Ordinal);
+        var visible = Volatile.Read(ref visibleAdbProfile);
         UpdateWirelessWatch(Store.Profiles.Where(p => !p.ManuallyDisconnected && !p.AdbBindingRevoked
             && p.ConnectionPolicy != AndroidConnectionPolicy.AppOnly
-            && p.WirelessReconnectTarget(discoverFromUsb: false) != null
-            && AndroidDeviceIdentity.StableKey(p.LastDevice) is { } key && keys.Contains(key)
+            && p.WirelessReconnectTarget(discoverFromUsb: p.Id == visible) != null
+            && AndroidDeviceIdentity.StableKey(p.LastDevice) is { } key && (keys.Contains(key) || p.Id == visible)
             && Connections.Get(p.LastDevice) is { Adb: null, State: AndroidManagedConnectionState.Offline or AndroidManagedConnectionState.Connected })
-            .Select(p => p.LastDevice!).ToArray());
+            .Select(p => p.WirelessReconnectTarget(discoverFromUsb: p.Id == visible)!).ToArray());
         foreach (var choice in saved)
         {
             if (!choice.Resume || choice.App == null || Connections.ResolveCaptureKey(choice.DeviceKey!, choice.App.Package,
@@ -212,6 +246,7 @@ internal sealed partial class PhonePreview
                         await adbDiscovery.WatchSavedAsync(s => OnWirelessAdvertisement(s, lifetime.Token), lifetime.Token)
                             .ConfigureAwait(false);
                 }
+                catch (OperationCanceledException) when (lifetime.IsCancellationRequested) { }
                 catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.RecoveryDiscovery", error); }
                 finally
                 {
@@ -233,19 +268,24 @@ internal sealed partial class PhonePreview
 
     private async Task OnWirelessAdvertisement(AndroidMdnsService service, CancellationToken cancel)
     {
-        if (cancel.IsCancellationRequested || AndroidDeviceIdentity.WirelessServiceIdentity(service) is not { } advertised) return;
+        if (cancel.IsCancellationRequested || Discovery.CurrentDevices is not { } devices) return;
         AndroidDevice? device;
         lock (wirelessWatchGate)
         {
-            device = offlineWirelessPhones.FirstOrDefault(d => AndroidDeviceIdentity.SamePhysicalDevice(d, advertised));
+            device = offlineWirelessPhones.FirstOrDefault(d => AndroidDeviceIdentity.MatchesWirelessService(d, service));
             if (device == null) return;
+            if (adbDiscovery.OfferWirelessAddress(device, service.Address)) return;
             long now = Environment.TickCount64;
             string key = AndroidDeviceIdentity.Key(device);
             if (wirelessAttempts.TryGetValue(key, out var previous) && service.Address == previous.Address && now - previous.Time < 20000) return;
-            wirelessAttempts[key] = (service.Address, now);
         }
-        if (Discovery.CurrentDevices is { } devices)
-            await RecoverMissingWirelessAsync(device, devices, cancel, advertisedAddress: service.Address).ConfigureAwait(false);
+        bool started = false;
+        await RecoverMissingWirelessAsync(device, devices, cancel, discoverFromUsb: true, advertisedAddress: service.Address,
+            started: () => started = true).ConfigureAwait(false);
+        if (!started || cancel.IsCancellationRequested) return;
+        lock (wirelessWatchGate)
+            if (!cancel.IsCancellationRequested && offlineWirelessPhones.Contains(device))
+                wirelessAttempts[AndroidDeviceIdentity.Key(device)] = (service.Address, Environment.TickCount64);
     }
 
     private void StopWirelessWatch()

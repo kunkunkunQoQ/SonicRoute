@@ -31,7 +31,6 @@ internal sealed partial class PhoneDevicePageView
         _actions.CloseInlineEdit(commit: false);
         _adbTab = tab;
         UpdateQrPairing();
-        if (tab == AdbConnectionTab.Direct && !_searchedSaved) SearchSaved(manual: false);
         _actions.Invalidate();
     }
 

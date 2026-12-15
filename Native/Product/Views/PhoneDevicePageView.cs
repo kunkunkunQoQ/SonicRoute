@@ -103,7 +103,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool IsConnectionPage => _showConnection;
     private bool AndroidConnectionVisible => _active && IsConnectionPage && SelectedPlatformTab == 0;
     private bool _pauseWirelessPairing;
-    private bool CanAcceptSavedSearch => AndroidConnectionVisible && !_pauseWirelessPairing;
+    private bool CanAcceptSavedSearch => AndroidConnectionVisible && _adbTab == AdbConnectionTab.Direct && !_pauseWirelessPairing;
     private bool CanShowQr => AndroidConnectionVisible && _adbTab == AdbConnectionTab.Qr && !_pauseWirelessPairing;
     private bool HasPairingInput => !string.IsNullOrWhiteSpace(_pairAddress) && _pairCode.Length == 6 && _pairCode.All(char.IsAsciiDigit);
     private bool UseHevc => _streamSettings.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder;
@@ -210,7 +210,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
             _actions.Host.Bluetooth?.QueueDiscovery();
         }
-        if (!IsWindowsPage && phone.Discovery.CurrentDevices == null && (IsConnectionPage ? AndroidConnectionVisible : phone.Store.Profile.LastDevice != null))
+        if (!IsWindowsPage && phone.Discovery.CurrentDevices == null && (IsConnectionPage ? AndroidConnectionVisible : phone.Store.Profile.LastDevice?.IsApp == true))
             _ = phone.RefreshAsync();
         RefreshData();
         if (AndroidConnectionVisible) SearchAppCandidates();
@@ -239,6 +239,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         }
         DetachWindowsFiles();
         phone.SetPairingPageVisible(false);
+        phone.SetVisibleAdbProfile(null);
 
         _airPlay.Detach();
         _appIcons.Clear();
@@ -280,6 +281,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     {
         var phone = _actions.Host.Phone;
         var profile = phone.Store.Profile;
+        phone.SetVisibleAdbProfile(_active && !IsConnectionPage && !IsWindowsPage && profile.LastDevice is { IsApp: false }
+            ? profile.Id : null);
         _deviceProfiles = IsConnectionPage ? [] : phone.Store.Profiles.Where(p => p.LastDevice != null).ToArray();
         if (_pinnedOrder.Pressed && _pinnedOrderProfile != profile.Id) FinishPinnedOrder(commit: false);
         _appIcons.SetProfile(profile.Id);
@@ -2470,7 +2473,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private void SearchSaved(bool manual)
     {
-        if (!CanShowQr || (!manual && _searchedSaved)) return;
+        if (!CanAcceptSavedSearch || (!manual && _searchedSaved)) return;
         _searchedSaved = true;
         if (manual)
         {
@@ -2502,7 +2505,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 bool requested = _manualSearch;
                 _manualSearch = false;
                 _savedSearchStatus = requested && found.Count == 0 ? "Phone.SavedDevicesNotFound" : null;
-                if (CanAcceptSavedSearch && (requested || (_connectAddress.Length == 0 && _actions.ActiveInlineEditTag != "phone.connaddr")))
+                if (CanAcceptSavedSearch && _connectAddress.Length == 0 && _actions.ActiveInlineEditTag != "phone.connaddr")
                 {
                     _savedConnections = found;
                     _savedChoice = found.FirstOrDefault(item => _savedChoice is { } old &&
@@ -2526,7 +2529,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _appSearchComplete = false;
             ResetSavedSearch();
         }
-        else SearchSaved(manual: false);
+        else if (CanAcceptSavedSearch) SearchSaved(manual: false);
+        else if (_adbTab != AdbConnectionTab.Direct) ResetSavedSearch();
         if (!CanShowQr)
         {
             StopQrPairing();

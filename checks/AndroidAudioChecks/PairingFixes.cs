@@ -173,6 +173,7 @@ internal static partial class Program
         Check(rejected && !cleanupCalled && unknown.Pushed == 0 && unknown.Commands.Count == 0,
             "an unverified external identity is rejected before stopping audio, pushing helpers or changing pairing");
 
+        await CheckSharedReconnectAsync(runtime).WaitAsync(safety.Token);
         await CheckConnectionRegressionsAsync().WaitAsync(safety.Token);
         await CheckDeviceDiscoveryAsync().WaitAsync(safety.Token);
         await CheckSspiPairingLoopbackAsync().WaitAsync(safety.Token);
@@ -272,12 +273,14 @@ internal static partial class Program
         internal readonly HashSet<string> FirstIdentityReadFailures = new();
         internal readonly Dictionary<string, int> IdentityReads = new();
         internal readonly List<string> Commands = new();
+        internal int User;
+        internal Func<CancellationToken, Task<IReadOnlyList<AndroidDevice>>>? ReadDevices;
         internal int Pushed;
-        public Task<IReadOnlyList<AndroidDevice>> DevicesAsync(CancellationToken token) => Task.FromResult(Devices);
+        public Task<IReadOnlyList<AndroidDevice>> DevicesAsync(CancellationToken token) => ReadDevices?.Invoke(token) ?? Task.FromResult(Devices);
         public Task<AdbShellResult> RunShellAsync(string serial, string command, CancellationToken token)
         {
             Commands.Add(command);
-            if (command == "am get-current-user") return Task.FromResult(new AdbShellResult("0", 0));
+            if (command == "am get-current-user") return Task.FromResult(new AdbShellResult(User.ToString(), 0));
             if (command == "getprop ro.serialno")
             {
                 int count = IdentityReads.GetValueOrDefault(serial) + 1; IdentityReads[serial] = count;

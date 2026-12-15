@@ -14,9 +14,96 @@ internal sealed class AdbTransportDiscovery(AdbClient adb) : IPhoneTransportDisc
     public Task<IReadOnlyList<AndroidDevice>> ReadAsync(CancellationToken token) => adb.DevicesAsync(token, deduplicate: false);
     public Task TrackAsync(Action<IReadOnlyList<AndroidDevice>> changed, CancellationToken token) => adb.TrackDevicesAsync(changed, token);
     internal Task<AndroidConnectionResult> ConnectAsync(string address, CancellationToken token) => _wireless.ConnectAsync(address, token);
-    internal Task<AndroidConnectionResult> ReconnectAsync(AndroidDevice device, string? address, CancellationToken token,
-        IReadOnlyList<AndroidDevice>? devices = null, bool retryMissingIdentity = true) =>
-        _wireless.ReconnectAsync(device, address, token, devices, retryMissingIdentity);
+    private sealed class PendingReconnect
+    {
+        internal readonly CancellationTokenSource Stop = new();
+        internal readonly WirelessReconnectAttempt Progress = new();
+        internal readonly TaskCompletionSource<AndroidConnectionResult> Completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        internal int Waiters;
+    }
+
+    private readonly Dictionary<(string Key, string? Proof), PendingReconnect> _reconnects = [];
+    internal Action<string>? ReconnectFailure { get; init; }
+
+    internal bool OfferWirelessAddress(AndroidDevice device, string address)
+    {
+        lock (_reconnects)
+        {
+            if (!_reconnects.TryGetValue((AndroidDeviceIdentity.Key(device), device.IdentityFingerprint), out var pending)
+                || pending.Completion.Task.IsCompleted || pending.Stop.IsCancellationRequested) return false;
+            pending.Progress.LatestAddress = address;
+            return true;
+        }
+    }
+
+    internal void CancelReconnect(AndroidDevice device)
+    {
+        lock (_reconnects)
+            if (_reconnects.TryGetValue((AndroidDeviceIdentity.Key(device), device.IdentityFingerprint), out var pending))
+                pending.Stop.Cancel();
+    }
+
+    internal async Task<AndroidConnectionResult> ReconnectAsync(AndroidDevice device, string? address, CancellationToken token,
+        IReadOnlyList<AndroidDevice>? devices = null, bool retryMissingIdentity = true, bool automatic = false, bool advertised = false)
+    {
+        token.ThrowIfCancellationRequested();
+        if (AndroidDeviceIdentity.StableKey(device) is not { } identity)
+            return await _wireless.ReconnectAsync(device, address, token, devices, retryMissingIdentity).ConfigureAwait(false);
+
+        var key = (identity, device.IdentityFingerprint);
+        PendingReconnect pending;
+        bool start;
+        lock (_reconnects)
+        {
+            start = !_reconnects.TryGetValue(key, out pending!) || pending.Completion.Task.IsCompleted || pending.Stop.IsCancellationRequested;
+            if (start) _reconnects[key] = pending = new();
+            if (advertised && address != null) pending.Progress.LatestAddress = address;
+            ++pending.Waiters;
+        }
+        if (start) _ = RunAsync();
+        try { return await pending.Completion.Task.WaitAsync(token).ConfigureAwait(false); }
+        finally
+        {
+            lock (_reconnects)
+            {
+                if (--pending.Waiters == 0)
+                {
+                    if (_reconnects.GetValueOrDefault(key) == pending) _reconnects.Remove(key);
+                    if (!pending.Completion.Task.IsCompleted) pending.Stop.Cancel();
+                }
+            }
+        }
+
+        async Task RunAsync()
+        {
+            try
+            {
+                var result = await _wireless.ReconnectAsync(device, address, pending.Stop.Token, devices,
+                    retryMissingIdentity, pending.Progress).ConfigureAwait(false);
+                pending.Stop.Token.ThrowIfCancellationRequested();
+                pending.Completion.TrySetResult(result);
+            }
+            catch (OperationCanceledException) { pending.Completion.TrySetCanceled(); }
+            catch (Exception ex)
+            {
+                pending.Completion.TrySetException(ex);
+                _ = pending.Completion.Task.Exception;
+                if (!pending.Stop.IsCancellationRequested)
+                {
+                    string outcome = AndroidError.TryGetCode(ex, out var code) ? code.ToString() : ex.GetType().Name;
+                    ReconnectFailure?.Invoke($"trigger={(automatic ? "auto" : "manual")} {pending.Progress.Summary} result={outcome}");
+                }
+            }
+            finally
+            {
+                lock (_reconnects)
+                {
+                    if (_reconnects.GetValueOrDefault(key) == pending) _reconnects.Remove(key);
+                    pending.Stop.Dispose();
+                }
+            }
+        }
+    }
     internal Task<AndroidPairingResult> PairCodeAsync(string address, string code, CancellationToken token) => _wireless.PairCodeAsync(address, code, token);
     internal Task<AndroidPairingResult> PairQrAsync(AndroidQrPairing qr, CancellationToken token) => _wireless.PairQrAsync(qr, token);
     internal Task<AndroidConnectionResult> FinishPairingAsync(AndroidPairingResult pairing, CancellationToken token) =>

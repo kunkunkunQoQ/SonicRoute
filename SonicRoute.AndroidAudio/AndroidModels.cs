@@ -439,7 +439,12 @@ public enum AndroidErrorCode
     InvalidAudioStream,
     AudioCapturePermissionDenied,
     AudioCaptureSilenced,
-    AudioCaptureUnavailable
+    AudioCaptureUnavailable,
+    WifiServiceMissing,
+    WifiEndpointUnreachable,
+    WifiHandshakeFailed,
+    WifiIdentityConflict,
+    WifiTransportTimeout
 }
 
 public static class AndroidError

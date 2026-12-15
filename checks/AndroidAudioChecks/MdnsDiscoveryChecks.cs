@@ -40,6 +40,12 @@ internal static partial class Program
             question = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
             Check(buffer.AsSpan(0, question.ReceivedBytes).SequenceEqual(AndroidMdnsDiscovery.BuildQuery(type, name)),
                 "a PTR-only reply is followed by a query for its SRV record");
+            // Drop the first SRV reply. The next scheduled probe must include the unresolved instance.
+            question = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+            Check(buffer.AsSpan(0, question.ReceivedBytes).SequenceEqual(browse), "the next ADB browse stays inside the same query window");
+            question = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+            Check(buffer.AsSpan(0, question.ReceivedBytes).SequenceEqual(AndroidMdnsDiscovery.BuildQuery(type, name)),
+                "a lost ADB SRV reply is retried without a second PTR notification");
             await relay.SendToAsync(DnsReply((instance, 33, DnsServiceTarget(target, port)),
                 ("other.local", 1, [192, 0, 2, 99]), (target, 1, [192, 0, 2, 23])),
                 SocketFlags.None, question.RemoteEndPoint, deadline.Token);
@@ -105,6 +111,7 @@ internal static partial class Program
         Check(reused.Device.Serial == movedAddress && attempts.Count == 0,
             "a verified live connection takes precedence over the saved port and does not open another ADB connection");
 
+        await CheckReconnectRetriesAsync();
         await CheckSrapMdnsRecordsAsync();
 
         if (lan)

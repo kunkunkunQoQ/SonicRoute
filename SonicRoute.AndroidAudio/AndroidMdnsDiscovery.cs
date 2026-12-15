@@ -320,6 +320,7 @@ public static class AndroidMdnsDiscovery
         byte[] buffer = new byte[4096];
         var remoteTemplate = new IPEndPoint(ipv6 ? IPAddress.IPv6Any : IPAddress.Any, 0);
         var requestedInstances = new HashSet<ServiceInstance>();
+        var resolvedConnections = new HashSet<ServiceInstance>();
         var appRecords = new Dictionary<ServiceInstance, (ServiceRecord Record, IPAddress Address)>();
         var appText = new Dictionary<ServiceInstance, SrapAdvertisement>();
         using var queryLifetime = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -335,6 +336,8 @@ public static class AndroidMdnsDiscovery
                 // Use the existing bounded probe window to retry only the missing records.
                 foreach (var instance in requestedInstances)
                 {
+                    if (instance.Type == ConnectType && !resolvedConnections.Contains(instance))
+                        await socket.SendToAsync(BuildQuery(ConnectType, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
                     if (instance.Type != AppType) continue;
                     if (!appRecords.ContainsKey(instance))
                         await socket.SendToAsync(BuildQuery(AppType, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
@@ -375,11 +378,14 @@ public static class AndroidMdnsDiscovery
                                 await socket.SendToAsync(BuildQuery(AppType, record.Instance.Name, txt: true), SocketFlags.None, endpoint, token).ConfigureAwait(false);
                             continue;
                         }
+                        if (record.Instance.Type == ConnectType && resolvedConnections.Count < 32)
+                            resolvedConnections.Add(record.Instance);
                         if (onService(record.ToService(address), address)) return;
                     }
                     foreach (var instance in response.Instances)
                     {
                         if (requestedInstances.Count >= 32 || !types.Contains(instance.Type, StringComparer.OrdinalIgnoreCase)
+                            || resolvedConnections.Contains(instance)
                             || response.Services.Any(s => s.Instance == instance) || !requestedInstances.Add(instance)) continue;
                         await socket.SendToAsync(BuildQuery(instance.Type, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
                         if (instance.Type == AppType)

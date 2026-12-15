@@ -183,6 +183,8 @@ internal static partial class Program
                 else await StreamPerformanceAsync(args[1], args.Contains("--pcm-only"));
                 return 0;
             }
+            if (args is ["--wireless-reconnect-live", var phoneFile, var savedHost])
+            { await CheckLiveWirelessReconnectAsync(phoneFile, System.Net.IPAddress.Parse(savedHost)); return 0; }
             if (args.Length > 0 && args[0] == "--pairing-fixes") { await PairingFixesAsync(args[1]); return 0; }
             if (args.Length > 0 && args[0] == "--managed-connections") { await ManagedConnectionsAsync(args[1]); return 0; }
             if (args is ["--capture-restore", var captureDirectory]) { await CheckCaptureRestoreAsync(captureDirectory); return 0; }
