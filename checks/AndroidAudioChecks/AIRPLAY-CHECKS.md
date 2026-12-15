@@ -18,7 +18,7 @@ python checks/AndroidAudioChecks/airplay_simulator.py (Get-Command dotnet).Sourc
 
 本机支持 HEVC 时追加 `--require-hevc`。模拟覆盖 DNS-SD、PIN 验证、加密控制、NTP、UDP/TCP 音频、媒体信息、H.264/HEVC 画面、支持与不支持的低延迟音频、输出切换和断线退役。合成音频通过模拟输出判定，合成画面由 Windows 解码并渲染到测试窗口。模拟脚本还用 PyAV 自带的 FFmpeg 解码器独立比对 AAC-ELD 音频；合成文件及来源见 [fixtures](fixtures/README.md)。
 
-- `AndroidUiChecks <输出目录> --device-panel-airplay --airplay-lan-start` 检查设备切换、九语和配置恢复、共享开关、拖放，并启动与停止实际 Windows LAN 监听。界面验证需要独立 Windows 桌面环境。`--airplay-window-modes` 属于 AndroidAudioChecks，检查原生窗口从普通/最大化进入并退出全屏。
+- `--airplay-window-modes` 属于 AndroidAudioChecks，检查原生窗口从普通/最大化进入并退出全屏。
 - `AndroidAudioChecks --airplay-phone-output <输出目录>` 模拟安卓扬声器转发、目标失败、静音、回到系统和断线回退。`--output-startup` 与 `--explicit-output` 覆盖安卓原生应用切换，包括捕获释放时准备目标扬声器、原路由保留和重复选择。
 
 真机上把正在播放的安卓应用接管进快速面板，保持播放，从「系统输出」切到手机扬声器，再切手机已连接的蓝牙音频设备，并切回系统输出。确认选择和实际出声一致，重复选中当前设备不会打断播放。Apple 设备发现、实际格式协商、真人听音与真机切换耗时均需设备验证。

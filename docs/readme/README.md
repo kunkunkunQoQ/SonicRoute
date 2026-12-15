@@ -19,7 +19,7 @@
 
 2.00 首页并排展示快速面板动图与应用路由画布截图。两张预览均为 1008 × 720 像素，保留界面原始比例。点击预览可打开动图或 Wiki 原图。标题与替代文字随 README 语言切换。[快速面板动图](../images/quick-panel-output-v2.00.gif) · [画布截图原图](https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png)
 
-用 `features` 概括用户能做什么。保持 `useCaseNames` 和 `useCaseActions` 的顺序一致。修改文案时保留原字段所需的占位符，`{release}` 对应手册版本，`{triggerCount}` 和 `{actionCount}` 对应数量，`{faq}` 和 `{history}` 对应文档链接。命令名 `sr` 保持原样，示例规则名称可本地化。界面名称按 `SonicRoute/Resources/Lang` 核对。
+用 `features` 概括用户能做什么。保持 `useCaseNames` 和 `useCaseActions` 的顺序一致。修改文案时保留原字段所需的占位符，`{release}` 对应手册版本，`{triggerCount}` 和 `{actionCount}` 对应数量，`{faq}` 和 `{history}` 对应文档链接。命令名 `sr` 保持原样，示例规则名称可本地化。界面名称按 `shared/Localization/Lang` 核对。
 
 从仓库根目录使用 Node.js 24 运行，无需安装依赖。
 

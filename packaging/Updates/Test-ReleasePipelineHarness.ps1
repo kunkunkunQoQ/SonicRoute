@@ -5,7 +5,8 @@
 param([string]$AssetsDirectory,[string]$ReportPath)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/Invoke-ReleasePipeline.ps1"
-$harnessRoot=Join-Path $root ('build-artifacts/release-harness-'+[guid]::NewGuid().ToString('N'))
+. "$PSScriptRoot/../WorkspaceOutputs.ps1"
+$harnessRoot=Resolve-ManagedRunDirectory -OutputsRoot (Resolve-WorkspaceOutputsRoot $root) -SlotName 'release-harness'
 New-Item -ItemType Directory -Path $harnessRoot -Force|Out-Null
 $localGit=(Get-Command git -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
 $dirtySource=Join-Path $harnessRoot 'git-source'

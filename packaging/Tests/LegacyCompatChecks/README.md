@@ -1,13 +1,11 @@
 # Legacy compatibility checks
 
-Build with the .NET 10 SDK and run with .NET Framework 4.8 on Windows. This harness references the real Legacy project and
-loads its compiled update bootstrap; it does not construct the WPF application or
-execute audio actions.
+Build with the .NET 10 SDK and run with .NET Framework 4.8 on Windows. This harness links the production update sources from `shared/Updates` and references Core for net48. No desktop project or historical installation is needed.
 
 From the repository root, run this in a dedicated PowerShell session with a fresh output directory.
 
 ```powershell
-$out = [IO.Path]::GetFullPath('../outputs/legacy-compat/中文 空格')
+$out = [IO.Path]::GetFullPath('../outputs/runs/active/legacy-compat/中文 空格')
 dotnet build packaging/Tests/LegacyCompatChecks/Checks.csproj -c Release -o $out
 $env:SONICROUTE_DATA_DIRECTORY = Join-Path (Split-Path -Parent $out) 'data'
 & (Join-Path $out 'LegacyCompatChecks.exe') checks

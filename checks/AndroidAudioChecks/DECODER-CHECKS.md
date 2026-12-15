@@ -4,14 +4,12 @@
 
 ```powershell
 dotnet build checks/AndroidAudioChecks/AndroidAudioChecks.csproj -c Release -p:SonicRouteEdition=Full
-dotnet run --no-build --project checks/AndroidAudioChecks/AndroidAudioChecks.csproj -c Release -p:SonicRouteEdition=Full -- --decoder-settings ../outputs/manual-decoder-checks
-dotnet build checks/AndroidUiChecks/AndroidUiChecks.csproj -c Release -p:SonicRouteEdition=Full
-dotnet run --no-build --project checks/AndroidUiChecks/AndroidUiChecks.csproj -c Release -p:SonicRouteEdition=Full -- ../outputs/manual-decoder-ui --panel-stream-settings --file-log
+dotnet run --no-build --project checks/AndroidAudioChecks/AndroidAudioChecks.csproj -c Release -p:SonicRouteEdition=Full -- --decoder-settings ../outputs/runs/active/manual-decoder-checks
 ```
 
 库层覆盖旧配置兼容、按物理手机保存、自动/显式Concentus输出一致、声音会话应用选择、编码器缓存与手动失效及取消竞态。合成Opus流进入真正解码器，合成H.264流进入Windows Media Foundation的自动、D3D11优先及软件模式；显式软件模式不绑定渲染设备。不会连接手机或打开真实音频输出。
 
-UI使用隔离配置和注入的编码器查询；检查进入对应设备页才读取、后台准备、不重复查询、加载提示不可选、隐藏取消、迟到结果隔离、九语原名和两行浅/深主题。夹具创建自己的WPF窗口，不启动正常产品；本机交付验证另使用既有私有桌面启动器，未切换用户桌面。
+在 Native 手机设备页另行验证按需加载、隐藏取消、九种语言和浅深主题。库层检查不启动产品窗口。
 
 声音的自动模式使用 Concentus。画面可选自动、Windows H.264 加速或软件解码，以及系统支持的 H.265。打开 Android 设置页可先保存 H.265 偏好，Windows 解码器缺失或已确认手机无法编码时，该选项置灰并说明原因。两种格式各自保留编码器，HEVC 选项标出 CQ 和 HDR 型号并保留原名。手机无法启动 HEVC 编码时在同一次连接使用 H.264，保存的偏好保留到下次使用。偏好在重新开启对应流时生效。
 

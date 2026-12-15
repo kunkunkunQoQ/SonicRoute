@@ -1,5 +1,5 @@
 param(
-    [string]$SourceImage=(Join-Path $PSScriptRoot '../../SonicRoute/SonicRoute.png'),
+    [string]$SourceImage=(Join-Path $PSScriptRoot '../../shared/Branding/SonicRoute.png'),
     [Parameter(Mandatory=$true)][string]$AssetsDirectory
 )
 $ErrorActionPreference='Stop'

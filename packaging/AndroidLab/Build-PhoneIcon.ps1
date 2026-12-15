@@ -4,10 +4,7 @@ if ([Threading.Thread]::CurrentThread.ApartmentState -ne [Threading.ApartmentSta
 }
 Add-Type -AssemblyName PresentationCore,WindowsBase
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
-$source = [IO.File]::ReadAllText((Join-Path $repo 'SonicRoute\AutomationIcons.cs'))
-$match = [regex]::Match($source, 'Geometry Phone\s*\{\s*get;\s*\}\s*=\s*Frozen\("([^"]+)"\)')
-if (!$match.Success) { throw 'Shared phone geometry not found.' }
-$geometry = [Windows.Media.Geometry]::Parse($match.Groups[1].Value)
+$geometry = [Windows.Media.Geometry]::Parse('M7,1 L17,1 Q19,1 19,3 L19,21 Q19,23 17,23 L7,23 Q5,23 5,21 L5,3 Q5,1 7,1 Z M10,3 L14,3 M10,21 L14,21')
 $pen = [Windows.Media.Pen]::new([Windows.Media.SolidColorBrush]::new([Windows.Media.Color]::FromRgb(128,128,128)),1.5)
 # A white phone face keeps the gray outline legible on dark/inactive native captions;
 # the area outside the shared geometry remains transparent.

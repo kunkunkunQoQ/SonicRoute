@@ -10,7 +10,7 @@ internal static class Program
     const BindingFlags StaticPrivate = BindingFlags.Static | BindingFlags.NonPublic;
     static int Count;
     static void Check(bool value, string message) { if (!value) throw new Exception(message); Count++; Console.WriteLine("PASS " + message); }
-    static Type Bootstrap => Assembly.LoadFrom(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "SonicRoute.exe")).GetType("SonicRoute.Updates.UpdateBootstrap", true)!;
+    static Type Bootstrap => typeof(SonicRoute.Updates.UpdateBootstrap);
     static Func<string> PathGetter() => (Func<string>)Delegate.CreateDelegate(typeof(Func<string>), Bootstrap.GetProperty("ExecutablePath", StaticPrivate)!.GetGetMethod(true)!);
     static void Checks()
     {

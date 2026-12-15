@@ -6,9 +6,9 @@
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../../SonicRoute/Updates/UpdateProtocol.cs" Link="UpdateProtocol.cs"/>
-    <Compile Include="../../../../SonicRoute/Updates/UpdateTransport.cs" Link="UpdateTransport.cs"/>
-    <Compile Include="../../../../SonicRoute/Updates/UpdateInstaller.cs" Link="UpdateInstaller.cs"/>
-    <Compile Include="../../../../SonicRoute/Updates/UpdateBootstrap.cs" Link="UpdateBootstrap.cs"/>
+    <Compile Include="../../../../shared/Updates/UpdateProtocol.cs" Link="UpdateProtocol.cs"/>
+    <Compile Include="../../../../shared/Updates/UpdateTransport.cs" Link="UpdateTransport.cs"/>
+    <Compile Include="../../../../shared/Updates/UpdateInstaller.cs" Link="UpdateInstaller.cs"/>
+    <Compile Include="../../../../shared/Updates/UpdateBootstrap.cs" Link="UpdateBootstrap.cs"/>
   </ItemGroup>
 </Project>

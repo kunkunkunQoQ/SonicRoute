@@ -11,7 +11,7 @@
     <AssemblyName>SonicRoute.ForegroundProbe</AssemblyName>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../SonicRoute/ForegroundChangeSource.cs" Link="Product/ForegroundChangeSource.cs" />
+    <Compile Include="../../Monitoring/ForegroundChangeSource.cs" Link="Product/ForegroundChangeSource.cs" />
     <Compile Include="../WindowApi.cs" Link="WindowApi.cs" />
     <Compile Include="../../Graphics/DirectDrawing.cs" Link="Graphics/DirectDrawing.cs" />
   </ItemGroup>

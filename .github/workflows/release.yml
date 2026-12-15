@@ -7,7 +7,10 @@ on:
       - '.github/workflows/release.yml'
       - 'Native/**'
       - 'AndroidRuntime/**'
-      - 'SonicRoute*/**'
+      - 'SonicRoute.Core/**'
+      - 'SonicRoute.AndroidAudio/**'
+      - 'checks/EditionChecks/**'
+      - 'checks/ReliabilityChecks/**'
       - 'SonicRoute.Native.slnx'
       - 'StoreInterop/**'
       - 'Directory.Build.*'
@@ -86,6 +89,17 @@ jobs:
       - name: Verify README consistency
         run: node docs/readme/generate.cjs --check
 
+      - name: Check Native build inputs, edition boundaries and configuration recovery
+        shell: pwsh
+        run: |
+          ./checks/EditionChecks/Check-BuildContracts.ps1 -DotnetPath (Get-Command dotnet).Source
+          foreach ($edition in 'Full','Lite') {
+            foreach ($suite in 'EditionChecks','ReliabilityChecks') {
+              dotnet run --project "checks/$suite" -c Release "-p:SonicRouteEdition=$edition" -- "$env:RUNNER_TEMP/$suite-$edition"
+              if ($LASTEXITCODE) { throw "$suite failed for $edition" }
+            }
+          }
+
       - name: Build Native AOT Full and Lite for x64 and ARM64
         run: |
           $ErrorActionPreference = 'Stop'
@@ -125,6 +139,10 @@ jobs:
       - name: Build the unsigned Full x64 Microsoft Store candidate
         run: |
           .\packaging\Store\Build-Package.ps1 -Edition Full -PublishDirectory "$env:CANDIDATE_DIRECTORY/full-net10.0-windows-x64" -OutputDirectory "$env:RUNNER_TEMP/sonicroute-store"
+
+      - name: Validate the independent Lite x64 Store package
+        run: |
+          .\packaging\Store\Build-Package.ps1 -Edition Lite -PublishDirectory "$env:CANDIDATE_DIRECTORY/lite-net10.0-windows-x64" -OutputDirectory "$env:RUNNER_TEMP/sonicroute-store-lite"
 
       - name: Full dry run without write credentials
         env:

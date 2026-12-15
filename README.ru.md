@@ -124,7 +124,7 @@ Windows сохраняет основное устройство воспрои�
 | Сочетания клавиш по умолчанию, переназначение и выбор приложения | [Горячие клавиши](https://github.com/kunkunkunQoQ/SonicRoute/wiki/03-%E5%BF%AB%E6%8D%B7%E9%94%AE) |
 | Триггеры, действия и запуск правил из скриптов | [Автоматизация](https://github.com/kunkunkunQoQ/SonicRoute/wiki/04-%E8%87%AA%E5%8A%A8%E5%8C%96%E8%A7%84%E5%88%99) · [Командная строка](https://github.com/kunkunkunQoQ/SonicRoute/wiki/05-%E5%91%BD%E4%BB%A4%E8%A1%8C%E6%89%A7%E8%A1%8C%E8%A7%84%E5%88%99) |
 | Установка и устранение неполадок | [Частые вопросы](https://github.com/kunkunkunQoQ/SonicRoute/wiki/06-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98) |
-| Исходный код, сборки и выпуски | [Техническая реализация](https://github.com/kunkunkunQoQ/SonicRoute/wiki/07-%E6%8A%80%E6%9C%AF%E5%AE%9E%E7%8E%B0) · [Сведения о версии](https://github.com/kunkunkunQoQ/SonicRoute/wiki/08-%E7%89%88%E6%9C%AC%E7%9B%B8%E5%85%B3) · [История версий](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2) |
+| Исходный код, сборки и выпуски | [Техническая реализация](https://github.com/kunkunkunQoQ/SonicRoute/wiki/07-%E6%8A%80%E6%9C%AF%E5%AE%9E%E7%8E%B0) · [Native AOT](Native/Product/README.md) · [Сведения о версии](https://github.com/kunkunkunQoQ/SonicRoute/wiki/08-%E7%89%88%E6%9C%AC%E7%9B%B8%E5%85%B3) · [История версий](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2) |
 
 > [!TIP]
 > **Работа с ИИ-помощником**: Если вы разбираетесь в устройстве SonicRoute, ищете причину ошибки или пишете скрипт, передайте помощнику файл [README.ai.md](README.ai.md). В нём кратко описаны архитектура, команды и порядок диагностики для таких инструментов, как Cursor, Copilot, ChatGPT и Claude.

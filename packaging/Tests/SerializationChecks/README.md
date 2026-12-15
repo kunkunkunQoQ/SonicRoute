@@ -1,7 +1,6 @@
 # History and language serialization checks
 
-Build `Checks.csproj -c Release -f <TFM>` using SDK 10 for `net10.0-windows`,
-`net8.0-windows`, or `net48`. Run with the matching runtime host or Framework EXE.
+Build `Checks.csproj -c Release -f <TFM>` using SDK 10 for `net10.0-windows` or `net48`. Run with the matching runtime host or Framework EXE.
 Each functional invocation creates a fresh `isolated-serialization-*` directory
 beside the harness and sets the product data root before first use. Never substitute
 the real user data directory. No audio, hotkeys, timers or application startup run.

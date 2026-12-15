@@ -3,6 +3,5 @@
   <ItemGroup>
     <ProjectReference Include="../../SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
-    <Compile Include="../../shared/WindowsAudio/WasapiDeviceLease.cs" Link="TestSupport/WasapiDeviceLease.cs" />
   </ItemGroup>
 </Project>

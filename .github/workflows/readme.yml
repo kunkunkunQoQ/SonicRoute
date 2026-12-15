@@ -8,11 +8,14 @@ on:
       - 'docs/performance/**'
       - 'build/Version.props'
       - 'SonicRoute.Core/Models/AutoRule.cs'
-      - 'SonicRoute/HotkeyActions.cs'
+      - 'Native/**'
+      - 'shared/**'
+      - 'checks/**'
+      - 'packaging/**'
+      - 'tools/history/**'
       - 'SonicRoute.AndroidAudio/AndroidRuntime.files.json'
       - 'AndroidRuntime/sonicroute-catalog.jar'
       - 'docs/automation-command-line.md'
-      - 'SonicRoute/Resources/Lang/*.json'
       - '.github/workflows/readme.yml'
   pull_request:
     paths:
@@ -21,11 +24,14 @@ on:
       - 'docs/performance/**'
       - 'build/Version.props'
       - 'SonicRoute.Core/Models/AutoRule.cs'
-      - 'SonicRoute/HotkeyActions.cs'
+      - 'Native/**'
+      - 'shared/**'
+      - 'checks/**'
+      - 'packaging/**'
+      - 'tools/history/**'
       - 'SonicRoute.AndroidAudio/AndroidRuntime.files.json'
       - 'AndroidRuntime/sonicroute-catalog.jar'
       - 'docs/automation-command-line.md'
-      - 'SonicRoute/Resources/Lang/*.json'
       - '.github/workflows/readme.yml'
   workflow_dispatch:
 

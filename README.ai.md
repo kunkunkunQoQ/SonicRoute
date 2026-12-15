@@ -735,14 +735,18 @@ See [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) for reproducti
 | Project | Target | Role | Notes |
 | --- | --- | --- | --- |
 | [SonicRoute.Native.slnx](SonicRoute.Native.slnx) | .NET 10 Native AOT | Active v2.10 Full & Lite desktop solution | Contains Native/Product, Native/Audio, SonicRoute.AndroidAudio, SonicRoute.Core, StoreInterop. Retired SonicRoute.sln was removed on master. |
-| [Product.csproj](Native/Product/Product.csproj) | net10.0-windows (PublishAot=true) | Native AOT WinExe desktop host (Full / Lite) | Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; links selected shared C# via Native/Product/{Protocol/Protocol,Routing/Routing,Automation/Automation}.targets; Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth. |
+| [Product.csproj](Native/Product/Product.csproj) | net10.0-windows (PublishAot=true) | Native AOT WinExe desktop host (Full / Lite) | Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; owns Automation, Protocol and Routing directly. Product.csproj selects shared sources and resources. Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth. |
 | [Audio.csproj](Native/Audio/Audio.csproj) | net10.0-windows (IsAotCompatible) | AOT COM Core Audio, Policy, Process Loopback & shared WASAPI render | No external NuGet packages. Generated COM and raw vtable calls cover device, capture and render paths on MTA workers. |
 | [SonicRoute.Core.csproj](SonicRoute.Core/SonicRoute.Core.csproj) | net10.0-windows;net48 | Shared config, rules, stores, recovery & Core Audio models | PersistenceJsonContext source-gen on net10; System.Text.Json on net48; includes ConfigService.Recovery and ConfigService.SharedProfile. |
-| [SonicRoute.AndroidAudio.csproj](SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj) | net10.0-windows (Full only) | Pure C# ADB, Android A/V, Virtual Display, SRAP client & AirPlay receiver | Uses Concentus (Opus), SONICROUTE_NATIVE_LOOPBACK, embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices. |
+| [SonicRoute.AndroidAudio.csproj](SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj) | net10.0-windows (Full only) | Pure C# ADB, Android A/V, Virtual Display, SRAP client & AirPlay receiver | Uses Concentus (Opus) and Native/Audio process capture. Embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices. |
 | [StoreInterop.csproj](StoreInterop/StoreInterop.csproj) | net10.0-windows | Embedded CsWinRT MSIX identity, StartupTask, AUMID & Bluetooth AudioPlaybackConnection | CsWinRT build-time embedded projection (WinRT.Runtime.dll stripped for net10); BluetoothPlayback.cs excluded in Lite. |
 | [android-helper](android-helper) | Java -> AndroidRuntime/sonicroute-catalog.jar (min-API 30) | On-device ADB helper launched via app_process | SonicRouteServer, Catalog, ClipboardBridge, AudioOutputBridge, MediaSessionBridge, EncoderCatalog, PlaybackAudioCapture, AdaptiveBitrateController, UnicodeBroker, GamepadController. |
-| [SonicRoute.csproj](SonicRoute/SonicRoute.csproj) | net10.0-windows (WPF, archived) | Archived WPF desktop sources retained for compatibility checks & shared C# links | Not part of SonicRoute.Native.slnx; Native/Product links non-WPF C# logic files via .targets; SonicRoute.Legacy links WPF sources. |
-| [SonicRoute.Legacy.csproj](SonicRoute.Legacy/SonicRoute.Legacy.csproj) | net48 (x64 only, archived) | Archived v1.36 Legacy WPF compatibility project | Final portable release was v1.36; uses NAudio.Wasapi/Core 2.2.1; no phone/AirPlay/Windows Link/Bluetooth/v2.00 canvas. |
+| [Localization.targets](shared/Localization/Localization.targets) | Desktop and serialization tests | L10n, LanguageFiles, LanguageJsonContext and the nine built-in language tables | Pack Lang/*.json as SonicRoute.Resources.Lang.zip. Full adds WindowsLink and Bluetooth overlays in Product.csproj. |
+| [Updates](shared/Updates) | Desktop, probes and compatibility tests | Update protocol, transport, bootstrap and installer | Native/Product/Protocol owns UpdateService and the command client. The net48 checks exercise historical client behavior without building a desktop executable. |
+| [Branding](shared/Branding) | Full, Lite and Store | SonicRoute.ico and SonicRoute.png | Generate-App-Icon.ps1 owns the pair. The Store asset generator consumes the PNG. |
+| [WindowsInterop](shared/WindowsInterop) | Desktop and AndroidAudio | WIC image decoding, Win32 and COM helpers | SONICROUTE_NATIVE selects the desktop namespace. Lite compiles the shared helpers independently of the phone module. |
+| [WindowsAudio](shared/WindowsAudio) | Product, Audio and AndroidAudio | Process tree, capture identity and loopback support | The phone streaming adapter lives in SonicRoute.AndroidAudio. Only the Android audio test harness links NAudio for measurement. |
+| [history](tools/history) | Independent v1.36 fixtures | Frozen WPF process measurement hook and historical updater bridge | Opt-in tools outside the solution and packaging graph. Use the v1.36 tag for desktop sources. |
 | [SonicRoute.BenchmarkLab.csproj](tools/SonicRoute.BenchmarkLab/SonicRoute.BenchmarkLab.csproj) | net8.0-windows (x64, source-only) | BenchmarkLab 2.2 calibrated performance & audio-latency harness + local Studio UI | Separate MSBuild props/targets, no external NuGet packages, not bundled with SonicRoute. The working directory affects SDK selection via global.json. |
 | [relay.py](tools/windows-link-relay/relay.py) | Python 3.11+ stdlib (Stable v2.10+) | Optional self-hostable E2E encrypted Windows Link rendezvous relay | Standard library relay; outer TLS forwards the inner peer connection. See test_relay.py and transport-tests. |
 | [SonicRoute-App/settings.gradle.kts](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/settings.gradle.kts) | Android minSdk 29 / targetSdk 35; Kotlin 2.0.21 / Gradle 8.9 | Optional Android companion & standalone per-app audio router (v1.3) | 3 runtime modules (:core pure JVM protocol/state, :platform Android services/AIDL/Shizuku/Direct Root, :app UI/Floating Ball) + optional :routefixture. |
@@ -781,9 +785,9 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 - Event-driven first: WinEventHook (only while foreground tracking needed), CoreAudio IMMNotificationClient/IAudioSessionNotification (DeviceNotificationHub / AudioDeviceNotificationHub), Win32 device/power/session/theme/time broadcasts, MTA WMI process trace, Windows DnsServiceBrowse, and RegNotifyChangeKeyValue for Bluetooth capture endpoints.
 - CoalescedVolumeWriter batches volume changes. Canvas layout saves are debounced; wire geometry and device catalogs are reused until invalidated.
 - UiFrameClock schedules active transitions. PanelPeakMeter tracks visible peak displays and uses session notifications to avoid constant resampling.
-- MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources. The Lite trim define is not proof of trimming: App.Memory.cs belongs to the archived WPF build.
+- MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources.
 
-**14 [built-in hotkey actions](SonicRoute/HotkeyActions.cs)** · defaults, not guaranteed registrations.
+**14 [built-in hotkey actions](Native/Product/Automation/HotkeyActions.cs)** · defaults, not guaranteed registrations.
 
 | Action | Default |
 | --- | --- |
@@ -990,7 +994,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 ./Native/Build-Product.ps1 -Edition Full -Architecture x64 -Channel Beta   # Optional Beta channel -> ../outputs/native-product-beta
 
 # Build 4 portable Native AOT EXEs (Full/Lite x x64/arm64), Protocol 2 manifest & SHA256SUMS.txt
-./packaging/Updates/Build-PortableRelease.ps1 -OutputDirectory ../outputs/release-candidate -Channel Stable
+./packaging/Updates/Build-PortableRelease.ps1 -Channel Stable
 
 # Package unsigned Store MSIX (Full or Lite x64 Native AOT)
 ./packaging/Store/Build-Package.ps1 -Edition Full
@@ -1006,7 +1010,8 @@ node docs/performance/render.cjs --check
 node docs/readme/generate.cjs --check
 
 # Core dual-target build & serialization/locale contract checks
-dotnet build SonicRoute.Core/SonicRoute.Core.csproj -c Release
+dotnet build SonicRoute.Native.slnx -c Release
+dotnet run --project checks/EditionChecks -c Release -p:SonicRouteEdition=Lite -- (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
 dotnet run --project packaging/Tests/SerializationChecks/Checks.csproj -c Release -f net10.0-windows
 
 # Windows SRAP client fixture checks
@@ -1053,7 +1058,7 @@ python3 -m unittest discover -v -s tools/windows-link-relay -p test_relay.py   #
 # PowerShell 7.4+ device verification scripts: tools/Check-AndroidLocalUi.ps1, Check-NativeAppRoute.ps1, Check-WindowsInterop.ps1
 ```
 
-Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors.ps1) · [Test-ProductUpdate.ps1](Native/ProductChecks/Test-ProductUpdate.ps1) · [AudioIdentityChecks](Native/ProductChecks/AudioIdentityChecks) · [WindowsLinkChecks](Native/FullProbe/WindowsLinkChecks) · [Measure-Product.ps1](Native/Measurements/Measure-Product.ps1) · [AndroidAudioChecks](checks/AndroidAudioChecks) · [AndroidUiChecks](checks/AndroidUiChecks) · [EditionChecks](checks/EditionChecks) · [ReliabilityChecks](checks/ReliabilityChecks) · [Tests](packaging/Tests) · [SonicRoute.BenchmarkLab](tools/SonicRoute.BenchmarkLab)
+Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors.ps1) · [Test-ProductUpdate.ps1](Native/ProductChecks/Test-ProductUpdate.ps1) · [AudioIdentityChecks](Native/ProductChecks/AudioIdentityChecks) · [WindowsLinkChecks](Native/FullProbe/WindowsLinkChecks) · [Measure-Product.ps1](Native/Measurements/Measure-Product.ps1) · [AndroidAudioChecks](checks/AndroidAudioChecks) · [LegacyCompatChecks](packaging/Tests/LegacyCompatChecks) · [RuntimeChecks](packaging/Updates/tests/RuntimeChecks) · [EditionChecks](checks/EditionChecks) · [ReliabilityChecks](checks/ReliabilityChecks) · [Tests](packaging/Tests) · [SonicRoute.BenchmarkLab](tools/SonicRoute.BenchmarkLab)
 
 **Development constraints**
 
@@ -1154,9 +1159,9 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Performance:** Compare paired digital onsets (Stage 2→8) for one path and SyncSkew for the difference between two sinks. Neither is physical speaker latency; do not compare against a render-clock timestamp. Published latency figures are historical v2.02 measurements and do not certify v2.10.
 
-**Declarations:** [`AppPlaybackOutputs`](SonicRoute/AppPlaybackOutputs.cs) · [`AppPlaybackRestore`](SonicRoute/AppPlaybackRestore.cs) · [`LocalAppOutputMirrors`](SonicRoute/LocalAppOutputMirrors.cs) · [`LocalAppOutputMirrors`](Native/Product/Routing/LocalAppOutputMirrors.Native.cs) · [`DesktopMirrorPlayer`](Native/Product/Routing/DesktopMirrorPlayer.cs) · [`MirrorAliasPolicy`](Native/Product/Routing/MirrorAliasPolicy.cs) · [`PhoneMirrorIsolation`](Native/Product/Routing/PhoneMirrorIsolation.cs) · [`SharedAudioBuffers`](Native/Audio/SharedAudioBuffers.cs) · [`StereoResampler`](Native/Audio/StereoResampler.cs) · [`AudioClockReader`, `AudioDrift`](Native/Audio/AudioTiming.cs) · [`CapturedPcm`](Native/Audio/CapturedPcm.cs) · [`ProcessCapture`](Native/Audio/Streams.cs) · [`ProcessLoopbackSupport`](shared/WindowsAudio/ProcessLoopbackSupport.cs) · [`SavedPlaybackStore`](SonicRoute.Core/SavedPlaybackStore.cs)
+**Declarations:** [`AppPlaybackOutputs`](Native/Product/Routing/AppPlaybackOutputs.cs) · [`AppPlaybackRestore`](Native/Product/Routing/AppPlaybackRestore.cs) · [`LocalAppOutputMirrors`](Native/Product/Routing/LocalAppOutputMirrors.cs) · [`LocalAppOutputMirrors`](Native/Product/Routing/LocalAppOutputMirrors.Native.cs) · [`DesktopMirrorPlayer`](Native/Product/Routing/DesktopMirrorPlayer.cs) · [`MirrorAliasPolicy`](Native/Product/Routing/MirrorAliasPolicy.cs) · [`PhoneMirrorIsolation`](Native/Product/Routing/PhoneMirrorIsolation.cs) · [`SharedAudioBuffers`](Native/Audio/SharedAudioBuffers.cs) · [`StereoResampler`](Native/Audio/StereoResampler.cs) · [`AudioClockReader`, `AudioDrift`](Native/Audio/AudioTiming.cs) · [`CapturedPcm`](Native/Audio/CapturedPcm.cs) · [`ProcessCapture`](Native/Audio/Streams.cs) · [`ProcessLoopbackSupport`](shared/WindowsAudio/ProcessLoopbackSupport.cs) · [`SavedPlaybackStore`](SonicRoute.Core/SavedPlaybackStore.cs)
 
-**Other sources:** [CaptureForwardGainPreferences.cs](Native/Product/Routing/CaptureForwardGainPreferences.cs) · [AudioGroups.cs](Native/Product/Audio/AudioGroups.cs) · [ProductAudio.Links.cs](Native/Product/Audio/ProductAudio.Links.cs) · [OutputVolumesPopupWindow.cs](Native/Product/Views/OutputVolumesPopupWindow.cs) · [PlaybackSessionWatch.cs](Native/Product/Routing/PlaybackSessionWatch.cs) · [ExternalAudioBridge.MirrorGains.cs](Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs) · [PcProcessLoopbackCapture.cs](shared/WindowsAudio/PcProcessLoopbackCapture.cs) · [MirrorGainState.cs](SonicRoute.Core/Models/MirrorGainState.cs)
+**Other sources:** [CaptureForwardGainPreferences.cs](Native/Product/Routing/CaptureForwardGainPreferences.cs) · [AudioGroups.cs](Native/Product/Audio/AudioGroups.cs) · [ProductAudio.Links.cs](Native/Product/Audio/ProductAudio.Links.cs) · [OutputVolumesPopupWindow.cs](Native/Product/Views/OutputVolumesPopupWindow.cs) · [PlaybackSessionWatch.cs](Native/Product/Routing/PlaybackSessionWatch.cs) · [ExternalAudioBridge.MirrorGains.cs](Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs) · [PcProcessLoopbackCapture.cs](SonicRoute.AndroidAudio/PcProcessLoopbackCapture.cs) · [MirrorGainState.cs](SonicRoute.Core/Models/MirrorGainState.cs)
 
 **References:** [wiki:01-使用指南] · [wiki:06-常见问题] · [wiki:07-技术实现] · [release-v2.10.md](docs/release-v2.10.md) · [docs/performance/README.md](docs/performance/README.md)
 
@@ -1174,7 +1179,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Performance:** Compare panel and panel-close separately. The published Full panel run includes the Device panel; Lite opens only Quick Panel.
 
-**Declarations:** [`QuickPanelWindow`](Native/Product/Views/QuickPanelWindow.cs) · [`OutputVolumesPopupWindow`](Native/Product/Views/OutputVolumesPopupWindow.cs) · [`OsdWindow`](Native/Product/Views/OsdWindow.cs) · [`TrayMenuController`](Native/Product/Views/TrayMenuController.cs) · [`HotkeysPageView`](Native/Product/Views/HotkeysPageView.cs) · [`PanelPeakMeter`](Native/Product/Audio/PanelPeakMeter.cs) · [`NativeAppIconService`](Native/Product/Ui/NativeAppIconService.cs) · [`NativeMouseBindings`](Native/Product/Automation/NativeMouseBindings.cs) · [`HotkeyActions`](SonicRoute/HotkeyActions.cs) · [`HotkeyService`](SonicRoute/HotkeyService.cs)
+**Declarations:** [`QuickPanelWindow`](Native/Product/Views/QuickPanelWindow.cs) · [`OutputVolumesPopupWindow`](Native/Product/Views/OutputVolumesPopupWindow.cs) · [`OsdWindow`](Native/Product/Views/OsdWindow.cs) · [`TrayMenuController`](Native/Product/Views/TrayMenuController.cs) · [`HotkeysPageView`](Native/Product/Views/HotkeysPageView.cs) · [`PanelPeakMeter`](Native/Product/Audio/PanelPeakMeter.cs) · [`NativeAppIconService`](Native/Product/Ui/NativeAppIconService.cs) · [`NativeMouseBindings`](Native/Product/Automation/NativeMouseBindings.cs) · [`HotkeyActions`](Native/Product/Automation/HotkeyActions.cs) · [`HotkeyService`](Native/Product/Automation/HotkeyService.cs)
 
 **Other sources:** [Tray.cs](Native/Product/Shell/Tray.cs) · [Mouse.cs](Native/Product/Shell/Mouse.cs) · [ThemePageView.cs](Native/Product/Views/ThemePageView.cs)
 
@@ -1195,9 +1200,9 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Performance:** For scaling, lifecycle and dispatch scenarios, inspect ScenarioRegistry. A dispatch receipt does not measure audible completion.
 
-**Declarations:** [`ProductAutomation`](Native/Product/Automation/ProductAutomation.cs) · [`ProductAutomation`](Native/Product/Automation/AutomationAudio.cs) · [`ProductAutomation`](Native/Product/Automation/AudioGroupActions.cs) · [`ProcessChangeSource`](Native/Product/Automation/ProcessChangeSource.cs) · [`ProcessTraceSubscription`](Native/Monitoring/ProcessTraceSubscription.cs) · [`AutomationPageView`](Native/Product/Views/AutomationPageView.cs) · [`AutoRuleService`](SonicRoute/AutoRuleService.cs) · [`AutoRuleScheduler`](SonicRoute/AutoRuleScheduler.cs) · [`AutoRuleTrigger`, `AutoRuleAction`](SonicRoute.Core/Models/AutoRule.cs) · [`AutoRuleStore`](SonicRoute.Core/AutoRuleStore.cs) · [`ExecutionHistoryStore`](SonicRoute.Core/ExecutionHistoryStore.cs)
+**Declarations:** [`ProductAutomation`](Native/Product/Automation/ProductAutomation.cs) · [`ProductAutomation`](Native/Product/Automation/AutomationAudio.cs) · [`ProductAutomation`](Native/Product/Automation/AudioGroupActions.cs) · [`ProcessChangeSource`](Native/Product/Automation/ProcessChangeSource.cs) · [`ProcessTraceSubscription`](Native/Monitoring/ProcessTraceSubscription.cs) · [`AutomationPageView`](Native/Product/Views/AutomationPageView.cs) · [`AutoRuleService`](Native/Product/Automation/AutoRuleService.cs) · [`AutoRuleScheduler`](Native/Product/Automation/AutoRuleScheduler.cs) · [`AutoRuleTrigger`, `AutoRuleAction`](SonicRoute.Core/Models/AutoRule.cs) · [`AutoRuleStore`](SonicRoute.Core/AutoRuleStore.cs) · [`ExecutionHistoryStore`](SonicRoute.Core/ExecutionHistoryStore.cs)
 
-**Other sources:** [ProductMicMonitor.cs](Native/Product/Automation/ProductMicMonitor.cs) · [HistoryWindow.cs](Native/Product/Views/HistoryWindow.cs) · [ExperimentalPageView.cs](Native/Product/Views/ExperimentalPageView.cs) · [AutoRuleTemplates.cs](SonicRoute/AutoRuleTemplates.cs)
+**Other sources:** [ProductMicMonitor.cs](Native/Product/Automation/ProductMicMonitor.cs) · [HistoryWindow.cs](Native/Product/Views/HistoryWindow.cs) · [ExperimentalPageView.cs](Native/Product/Views/ExperimentalPageView.cs) · [AutoRuleTemplates.cs](Native/Product/Automation/AutoRuleTemplates.cs)
 
 **References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [automation-scenario-designs.md](docs/automation-scenario-designs.md) · [release-v2.10.md](docs/release-v2.10.md)
 
@@ -1214,9 +1219,9 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Performance:** Pipe connection, rule execution and audio delivery have different clocks. The short client waits for completion, including step delays.
 
-**Declarations:** [`Program`](Native/Product/Program.cs) · [`ApplicationHost`](Native/Product/ApplicationHost.cs) · [`ApplicationHost`, `EndpointVolumeKey`](Native/Product/HostCommands.cs) · [`ProductInstance`](Native/Product/Protocol/ProductInstance.cs) · [`CandidateEnvironment`](Native/Product/Protocol/CandidateEnvironment.cs) · [`ProductProtocol`](Native/Product/Protocol/ProductProtocol.cs) · [`RuleCommandLine`](SonicRoute/RuleCommandLine.Parse.cs) · [`RuleCommandLine`](SonicRoute/RuleCommandLine.Selection.cs) · [`RuleCommandLine`](SonicRoute/RuleCommandLine.Wire.cs) · [`RuleCommandFrame`](SonicRoute.Core/RuleCommandFrame.cs)
+**Declarations:** [`Program`](Native/Product/Program.cs) · [`ApplicationHost`](Native/Product/ApplicationHost.cs) · [`ApplicationHost`, `EndpointVolumeKey`](Native/Product/HostCommands.cs) · [`ProductInstance`](Native/Product/Protocol/ProductInstance.cs) · [`CandidateEnvironment`](Native/Product/Protocol/CandidateEnvironment.cs) · [`ProductProtocol`](Native/Product/Protocol/ProductProtocol.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Registration.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Parse.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Selection.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Wire.cs) · [`RuleCommandFrame`](SonicRoute.Core/RuleCommandFrame.cs)
 
-**Other sources:** [AudioCommands.cs](Native/Product/Audio/AudioCommands.cs) · [ProductRouting.cs](Native/Product/Routing/ProductRouting.cs) · [RuleCommand.ps1](SonicRoute/Resources/RuleCommand.ps1)
+**Other sources:** [AudioCommands.cs](Native/Product/Audio/AudioCommands.cs) · [ProductRouting.cs](Native/Product/Routing/ProductRouting.cs) · [RuleCommand.ps1](Native/Product/Protocol/RuleCommand.ps1)
 
 **References:** [wiki:05-命令行执行规则] · [automation-command-line.md](docs/automation-command-line.md) · [Native/Product/README.md](Native/Product/README.md)
 
@@ -1348,7 +1353,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 - WicBackgroundImage + BackgroundPainter + ThemeBackgroundResources decode and scale bitmaps via Windows Imaging Component (WIC) without holding unnecessary decoded surfaces while hidden.
 - UiFrameClock + LayeredWindow.Animation + MainWindowShell.NavigationMotion drive 16 ms frames strictly while transitions (sidebar 180 ms, QuickPanel entrance 210 ms, hover/press, drag edge scroll) are active, stopping immediately on completion or hide.
-- Product.csproj zips SonicRoute/Resources/Lang/*.json into embedded SonicRoute.Resources.Lang.zip (plus Full WindowsLink/Lang/*.json and Bluetooth/Lang/*.json); missing keys fall back to zh-CN; custom overrides load from %LocalAppData%\SonicRoute\Lang\.
+- Localization.targets zips shared/Localization/Lang/*.json into embedded SonicRoute.Resources.Lang.zip (plus Full WindowsLink/Lang/*.json and Bluetooth/Lang/*.json); missing keys fall back to zh-CN; custom overrides load from %LocalAppData%\SonicRoute\Lang\.
 - AccessibleWindow and AccessibilityMap expose key Quick Panel controls to UI Automation; Full avoids reading out pairing codes.
 
 **Performance:** UiFrameClock operates on demand. A rounded tray CPU reading is not proof of zero wakeups.
@@ -1412,7 +1417,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Performance:** A due startup check is not a periodic polling loop. Manual checks are throttled separately.
 
-**Declarations:** [`UpdateService`](SonicRoute/Updates/UpdateService.cs) · [`UpdateTransport`](SonicRoute/Updates/UpdateTransport.cs) · [`UpdateProtocol`](SonicRoute/Updates/UpdateProtocol.cs) · [`UpdateInstaller`](SonicRoute/Updates/UpdateInstaller.cs) · [`UpdateBootstrap`](SonicRoute/Updates/UpdateBootstrap.cs) · [`ProductProtocol`](Native/Product/Protocol/ProductProtocol.cs)
+**Declarations:** [`UpdateService`](Native/Product/Protocol/UpdateService.cs) · [`UpdateTransport`](shared/Updates/UpdateTransport.cs) · [`UpdateProtocol`](shared/Updates/UpdateProtocol.cs) · [`UpdateInstaller`](shared/Updates/UpdateInstaller.cs) · [`UpdateBootstrap`](shared/Updates/UpdateBootstrap.cs) · [`ProductProtocol`](Native/Product/Protocol/ProductProtocol.cs)
 
 **Other sources:** [Version.props](build/Version.props) · [Build-Product.ps1](Native/Build-Product.ps1) · [Build-PortableRelease.ps1](packaging/Updates/Build-PortableRelease.ps1) · [Invoke-ReleasePipeline.ps1](packaging/Updates/Invoke-ReleasePipeline.ps1) · [ReleaseLayout.ps1](packaging/Updates/ReleaseLayout.ps1) · [Build-Package.ps1](packaging/Store/Build-Package.ps1) · [AppxManifest.xml](packaging/Store/AppxManifest.xml) · [AppxManifest.Lite.xml](packaging/Store/AppxManifest.Lite.xml) · [release.yml](.github/workflows/release.yml) · [readme.yml](.github/workflows/readme.yml)
 

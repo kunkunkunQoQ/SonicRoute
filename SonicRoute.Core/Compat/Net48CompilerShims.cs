@@ -7,12 +7,9 @@
 //
 // 可见性必须是 public（而非 internal）：
 //   编译器查找这些"well-known 特性"时会搜索引用程序集，但要求从使用点可访问。
-//   SonicRoute（net8）与 SonicRoute.Legacy（net48）都通过 ProjectReference 引用本程序集，
-//   Legacy 分支链接的共享源码里含 required / init（AppItem.cs、L10n.cs 等），
-//   若声明为 internal 则 Legacy 编译报 CS0656（缺少编译器所需的成员）。
-//   因此这里 public 暴露，仅在 net48 目标下存在。
+//   net48 的配置、语言及更新测试通过 Core 引用这些特性。
 //
-// 说明：本文件仅在 net48 目标下参与编译（net8.0-windows 分支由 BCL 提供同名类型，
+// 说明：本文件仅在 net48 目标下参与编译（net10.0-windows 分支由 BCL 提供同名类型，
 // 若不加条件会导致 CS0433「类型同时存在于两个程序集」）。
 // =====================================================================
 

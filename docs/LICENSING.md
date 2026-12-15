@@ -11,8 +11,8 @@ WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR
 A PARTICULAR PURPOSE. See the GNU General Public License for more details.
 
 The complete, unmodified license text is in [LICENSE](../LICENSE).
-New Full, Lite and Legacy builds embed that text in the application; the
-settings page's `GPL-3.0` link opens it offline on demand. Legacy ZIP and Store
+Full and Lite builds embed that text in the application; the
+settings page's `GPL-3.0` link opens it offline on demand. Historical Legacy ZIPs and current Store
 packages also include a separate `LICENSE` file. These changes do not update
 previously built or installed applications.
 

@@ -1,6 +1,6 @@
 # Full 媒体与互联的 Native AOT 验证
 
-本工程引用隔离树内真正的 SonicRoute.AndroidAudio 和 QRCoder，入口为独立的验收程序。正式 UI 的程序逻辑仍在原项目，Windows Link Beta 独立。ViewLifetimeChecks 是仅在开发机上运行的 WPF 行为基线；FullProbe.csproj 已将它从 AOT 程序的编译项剔除。
+本工程直接引用 SonicRoute.AndroidAudio 和 QRCoder。独立的 [WindowsLinkChecks](WindowsLinkChecks/) 引用 Native/Product，验证互联、蓝牙与显示逻辑。
 
 ## 可重放步骤
 
@@ -16,7 +16,6 @@ foreach ($arch in @('x64', 'arm64')) {
 }
 & "$stageRoot/x64/FullProbe.exe" "$stageRoot/check-$([guid]::NewGuid())"
 if ($LASTEXITCODE) { throw 'Full x64 probe failed' }
-& $dotnet run --project Native/FullProbe/ViewLifetimeChecks/ViewLifetimeChecks.csproj -c Release "-p:ArtifactsPath=$stageRoot/build-views" -- "$stageRoot/view-$([guid]::NewGuid())"
 ```
 
 ## 证据与边界
@@ -24,7 +23,7 @@ if ($LASTEXITCODE) { throw 'Full x64 probe failed' }
 | 路径 | 实际操作 | 证据边界 |
 |---|---|---|
 | 安卓 ABI 与数据 | 发布体展开原嵌入 JAR 并核 SHA-256，回写/重开手机与音频配置；真实 AdbSocketClient 对独占回环端口执行 SYNC RECV，检查字节、原子提交、取消和所有权 | 协议对端模拟安卓。TLS 另用真实 Windows SChannel 的 TLS 1.3 和 SPAKE2 完成回环双端交换，独立临时身份在结束时删除。真机 USB、无线调试、系统/蓝牙播放仍需设备。 |
-| 确认后的文件任务 | 旧页仅挂/卸 Changed 观察，按持久 profile.Id 恢复进度。AndroidAudioHost.StartFileTransfer 核验当前设备，挂接管理令牌；AndroidFileTransfers 持有已开始的批次、逐项检查传输并处理用户取消/设备吊销/退出。主线程无需等待拷贝 | AOT 运行同一协调器；独立 JIT/WPF 夹具在同一条拿到确认的接收任务上真实关闭、重开设备页面所在 HWND，检查进行中和完成后的界面状态并核对接收内容。最终原生管理控件尚需接入。 |
+| 确认后的文件任务 | FileTransferProbe 通过模拟 ADB 对端检查接收、取消及文件所有权。 | 设备页关闭与重开后的进度显示须在 Native 手工验收。 |
 | QRCoder / WIC | 生成模块矩阵及 PNG，经 WIC 解到 BGRA，校验尺寸/像素；另一条入口把真实手机 PNG 转 HICON 后销毁 | 未在本轮用真实手机相机扫描。 |
 | Concentus / AAC-ELD | 使用产品 ScrcpyOpusReceiver 解一个 20 ms DTX/静音包，验证 960 帧共 1920 个采样值；两个 ELD 合成夹具各 16 个访问单元输出非静音 PCM | Opus 此向量检查时长和解码路径；实际内容、丢包和多端点时延另验。 |
 | AirPlay | 真 AirPlayReceiver 在私有回环 socket 回答 RTSP OPTIONS；AAC-LC/ALAC 系统 MFT 解码独立生成音调；ALAC 每个访问单元验证长度、全部 24576 样本与原音调逐样本比较 | 协议握手和解码各自验过。真实 Apple 发送、加密媒体完整接收、同步和镜像属于上机验收。 |

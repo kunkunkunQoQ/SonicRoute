@@ -1,4 +1,4 @@
-# SonicRoute 阶段 1 验证目标
+# SonicRoute Native 产品与独立探针
 
 当前 Full 和 Lite 使用 `SonicRoute.Native.slnx` 开发，构建方式见 [Native AOT 产品入口](Product/README.md)。以下命令用于独立探针和基准验证。旧 WPF 解决方案和便携发布配置可在 [v1.36 源码](https://github.com/kunkunkunQoQ/SonicRoute/tree/v1.36) 查阅。
 
@@ -10,8 +10,8 @@
 | Graphics / GraphicsProbe | Win32/D2D/DWrite 独立资源和四个按需窗口。交互与私有桌面方式详见 [GraphicsProbe 说明](GraphicsProbe/README.md)。 |
 | GraphicsProbe/Foreground/ForegroundProbe | 直接链接现有前台 WinEvent 监听。在私有桌面向测试 HWND 注入通知，验证安装、注销和重注册。 |
 | Monitoring / HostProbe | MTA 原生 WMI 进程订阅、取消与状态故障；宿主按需调用。验证 Core 真实数据、规则文件通知、共享管道帧/结果、互斥量和更新计划。Store 模式只验证启动与身份。 |
-| FullProbe | 引用本树 AndroidAudio 实现，运行本地 ADB、编解码、AirPlay/图形/声音样本。ViewLifetimeChecks 为开发机行为夹具，独立于发布体。 |
-| UpdateBridgeCheck | 开发机上编译**未修改的 1.36 更新器源码**，与当前候选做真实文件事务。设置 BaselineSource 指向原始 1.36 检出。 |
+| FullProbe | 引用本树 AndroidAudio 实现，运行本地 ADB、编解码、AirPlay/图形/声音样本。WindowsLinkChecks 单独引用当前桌面项目。 |
+| [历史对照工具](../tools/history/README.md) | WpfSnapshot 用于冻结的 1.36 版本。UpdateBridgeCheck 从外部基线读取旧版更新协议。 |
 
 ## 独立发布
 

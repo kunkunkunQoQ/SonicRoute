@@ -102,7 +102,7 @@
       "repo": "SonicRoute",
       "target": "net10.0-windows (PublishAot=true)",
       "role": "Native AOT WinExe desktop host (Full / Lite)",
-      "notes": "Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; links selected shared C# via Native/Product/{Protocol/Protocol,Routing/Routing,Automation/Automation}.targets; Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth."
+      "notes": "Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; owns Automation, Protocol and Routing directly. Product.csproj selects shared sources and resources. Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth."
     },
     {
       "path": "Native/Audio/Audio.csproj",
@@ -123,7 +123,7 @@
       "repo": "SonicRoute",
       "target": "net10.0-windows (Full only)",
       "role": "Pure C# ADB, Android A/V, Virtual Display, SRAP client & AirPlay receiver",
-      "notes": "Uses Concentus (Opus), SONICROUTE_NATIVE_LOOPBACK, embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices."
+      "notes": "Uses Concentus (Opus) and Native/Audio process capture. Embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices."
     },
     {
       "path": "StoreInterop/StoreInterop.csproj",
@@ -140,18 +140,46 @@
       "notes": "SonicRouteServer, Catalog, ClipboardBridge, AudioOutputBridge, MediaSessionBridge, EncoderCatalog, PlaybackAudioCapture, AdaptiveBitrateController, UnicodeBroker, GamepadController."
     },
     {
-      "path": "SonicRoute/SonicRoute.csproj",
+      "path": "shared/Localization/Localization.targets",
       "repo": "SonicRoute",
-      "target": "net10.0-windows (WPF, archived)",
-      "role": "Archived WPF desktop sources retained for compatibility checks & shared C# links",
-      "notes": "Not part of SonicRoute.Native.slnx; Native/Product links non-WPF C# logic files via .targets; SonicRoute.Legacy links WPF sources."
+      "target": "Desktop and serialization tests",
+      "role": "L10n, LanguageFiles, LanguageJsonContext and the nine built-in language tables",
+      "notes": "Pack Lang/*.json as SonicRoute.Resources.Lang.zip. Full adds WindowsLink and Bluetooth overlays in Product.csproj."
     },
     {
-      "path": "SonicRoute.Legacy/SonicRoute.Legacy.csproj",
+      "path": "shared/Updates",
       "repo": "SonicRoute",
-      "target": "net48 (x64 only, archived)",
-      "role": "Archived v1.36 Legacy WPF compatibility project",
-      "notes": "Final portable release was v1.36; uses NAudio.Wasapi/Core 2.2.1; no phone/AirPlay/Windows Link/Bluetooth/v2.00 canvas."
+      "target": "Desktop, probes and compatibility tests",
+      "role": "Update protocol, transport, bootstrap and installer",
+      "notes": "Native/Product/Protocol owns UpdateService and the command client. The net48 checks exercise historical client behavior without building a desktop executable."
+    },
+    {
+      "path": "shared/Branding",
+      "repo": "SonicRoute",
+      "target": "Full, Lite and Store",
+      "role": "SonicRoute.ico and SonicRoute.png",
+      "notes": "Generate-App-Icon.ps1 owns the pair. The Store asset generator consumes the PNG."
+    },
+    {
+      "path": "shared/WindowsInterop",
+      "repo": "SonicRoute",
+      "target": "Desktop and AndroidAudio",
+      "role": "WIC image decoding, Win32 and COM helpers",
+      "notes": "SONICROUTE_NATIVE selects the desktop namespace. Lite compiles the shared helpers independently of the phone module."
+    },
+    {
+      "path": "shared/WindowsAudio",
+      "repo": "SonicRoute",
+      "target": "Product, Audio and AndroidAudio",
+      "role": "Process tree, capture identity and loopback support",
+      "notes": "The phone streaming adapter lives in SonicRoute.AndroidAudio. Only the Android audio test harness links NAudio for measurement."
+    },
+    {
+      "path": "tools/history",
+      "repo": "SonicRoute",
+      "target": "Independent v1.36 fixtures",
+      "role": "Frozen WPF process measurement hook and historical updater bridge",
+      "notes": "Opt-in tools outside the solution and packaging graph. Use the v1.36 tag for desktop sources."
     },
     {
       "path": "tools/SonicRoute.BenchmarkLab/SonicRoute.BenchmarkLab.csproj",
@@ -191,7 +219,7 @@
       "Event-driven first: WinEventHook (only while foreground tracking needed), CoreAudio IMMNotificationClient/IAudioSessionNotification (DeviceNotificationHub / AudioDeviceNotificationHub), Win32 device/power/session/theme/time broadcasts, MTA WMI process trace, Windows DnsServiceBrowse, and RegNotifyChangeKeyValue for Bluetooth capture endpoints.",
       "CoalescedVolumeWriter batches volume changes. Canvas layout saves are debounced; wire geometry and device catalogs are reused until invalidated.",
       "UiFrameClock schedules active transitions. PanelPeakMeter tracks visible peak displays and uses session notifications to avoid constant resampling.",
-      "MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources. The Lite trim define is not proof of trimming: App.Memory.cs belongs to the archived WPF build."
+      "MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources."
     ]
   },
   "modules": [
@@ -362,9 +390,9 @@
         "config.json (v2.10): AudioGroups, PlaybackVolumeLinks, MirrorSyncClusterSpreadMs (0–80, default 45; 0 disables alignment)."
       ],
       "source": [
-        "SonicRoute/AppPlaybackOutputs.cs",
-        "SonicRoute/AppPlaybackRestore.cs",
-        "SonicRoute/LocalAppOutputMirrors.cs",
+        "Native/Product/Routing/AppPlaybackOutputs.cs",
+        "Native/Product/Routing/AppPlaybackRestore.cs",
+        "Native/Product/Routing/LocalAppOutputMirrors.cs",
         "Native/Product/Routing/LocalAppOutputMirrors.Native.cs",
         "Native/Product/Routing/DesktopMirrorPlayer.cs",
         "Native/Product/Routing/CaptureForwardGainPreferences.cs",
@@ -381,7 +409,7 @@
         "Native/Audio/CapturedPcm.cs",
         "Native/Audio/Streams.cs",
         "shared/WindowsAudio/ProcessLoopbackSupport.cs",
-        "shared/WindowsAudio/PcProcessLoopbackCapture.cs",
+        "SonicRoute.AndroidAudio/PcProcessLoopbackCapture.cs",
         "SonicRoute.Core/Models/MirrorGainState.cs",
         "SonicRoute.Core/SavedPlaybackStore.cs"
       ],
@@ -452,8 +480,8 @@
         "Native/Product/Audio/PanelPeakMeter.cs",
         "Native/Product/Ui/NativeAppIconService.cs",
         "Native/Product/Automation/NativeMouseBindings.cs",
-        "SonicRoute/HotkeyActions.cs",
-        "SonicRoute/HotkeyService.cs",
+        "Native/Product/Automation/HotkeyActions.cs",
+        "Native/Product/Automation/HotkeyService.cs",
         "Native/Product/Views/ThemePageView.cs"
       ],
       "symbols": [
@@ -525,14 +553,14 @@
         "Native/Product/Automation/ProductMicMonitor.cs",
         "Native/Monitoring/ProcessTraceSubscription.cs",
         "Native/Product/Views/AutomationPageView.cs",
-        "SonicRoute/AutoRuleService.cs",
-        "SonicRoute/AutoRuleScheduler.cs",
+        "Native/Product/Automation/AutoRuleService.cs",
+        "Native/Product/Automation/AutoRuleScheduler.cs",
         "SonicRoute.Core/Models/AutoRule.cs",
         "SonicRoute.Core/AutoRuleStore.cs",
         "SonicRoute.Core/ExecutionHistoryStore.cs",
         "Native/Product/Views/HistoryWindow.cs",
         "Native/Product/Views/ExperimentalPageView.cs",
-        "SonicRoute/AutoRuleTemplates.cs"
+        "Native/Product/Automation/AutoRuleTemplates.cs"
       ],
       "symbols": [
         "ProductAutomation",
@@ -596,10 +624,11 @@
         "Native/Product/Protocol/ProductInstance.cs",
         "Native/Product/Protocol/CandidateEnvironment.cs",
         "Native/Product/Protocol/ProductProtocol.cs",
-        "SonicRoute/RuleCommandLine.Parse.cs",
-        "SonicRoute/RuleCommandLine.Selection.cs",
-        "SonicRoute/RuleCommandLine.Wire.cs",
-        "SonicRoute/Resources/RuleCommand.ps1",
+        "Native/Product/Protocol/RuleCommandLine.Registration.cs",
+        "Native/Product/Protocol/RuleCommandLine.Parse.cs",
+        "Native/Product/Protocol/RuleCommandLine.Selection.cs",
+        "Native/Product/Protocol/RuleCommandLine.Wire.cs",
+        "Native/Product/Protocol/RuleCommand.ps1",
         "SonicRoute.Core/RuleCommandFrame.cs"
       ],
       "symbols": [
@@ -1097,7 +1126,7 @@
       "mechanism": [
         "WicBackgroundImage + BackgroundPainter + ThemeBackgroundResources decode and scale bitmaps via Windows Imaging Component (WIC) without holding unnecessary decoded surfaces while hidden.",
         "UiFrameClock + LayeredWindow.Animation + MainWindowShell.NavigationMotion drive 16 ms frames strictly while transitions (sidebar 180 ms, QuickPanel entrance 210 ms, hover/press, drag edge scroll) are active, stopping immediately on completion or hide.",
-        "Product.csproj zips SonicRoute/Resources/Lang/*.json into embedded SonicRoute.Resources.Lang.zip (plus Full WindowsLink/Lang/*.json and Bluetooth/Lang/*.json); missing keys fall back to zh-CN; custom overrides load from %LocalAppData%\\SonicRoute\\Lang\\.",
+        "Localization.targets zips shared/Localization/Lang/*.json into embedded SonicRoute.Resources.Lang.zip (plus Full WindowsLink/Lang/*.json and Bluetooth/Lang/*.json); missing keys fall back to zh-CN; custom overrides load from %LocalAppData%\\SonicRoute\\Lang\\.",
         "AccessibleWindow and AccessibilityMap expose key Quick Panel controls to UI Automation; Full avoids reading out pairing codes."
       ],
       "limits": [
@@ -1308,11 +1337,11 @@
       ],
       "source": [
         "build/Version.props",
-        "SonicRoute/Updates/UpdateService.cs",
-        "SonicRoute/Updates/UpdateTransport.cs",
-        "SonicRoute/Updates/UpdateProtocol.cs",
-        "SonicRoute/Updates/UpdateInstaller.cs",
-        "SonicRoute/Updates/UpdateBootstrap.cs",
+        "Native/Product/Protocol/UpdateService.cs",
+        "shared/Updates/UpdateTransport.cs",
+        "shared/Updates/UpdateProtocol.cs",
+        "shared/Updates/UpdateInstaller.cs",
+        "shared/Updates/UpdateBootstrap.cs",
         "Native/Build-Product.ps1",
         "Native/Product/Protocol/ProductProtocol.cs",
         "packaging/Updates/Build-PortableRelease.ps1",
@@ -1706,7 +1735,7 @@
       "./Native/Build-Product.ps1 -Edition Full -Architecture x64 -Channel Beta   # Optional Beta channel -> ../outputs/native-product-beta",
       "",
       "# Build 4 portable Native AOT EXEs (Full/Lite x x64/arm64), Protocol 2 manifest & SHA256SUMS.txt",
-      "./packaging/Updates/Build-PortableRelease.ps1 -OutputDirectory ../outputs/release-candidate -Channel Stable",
+      "./packaging/Updates/Build-PortableRelease.ps1 -Channel Stable",
       "",
       "# Package unsigned Store MSIX (Full or Lite x64 Native AOT)",
       "./packaging/Store/Build-Package.ps1 -Edition Full",
@@ -1719,7 +1748,8 @@
       "node docs/readme/generate.cjs --check",
       "",
       "# Core dual-target build & serialization/locale contract checks",
-      "dotnet build SonicRoute.Core/SonicRoute.Core.csproj -c Release",
+      "dotnet build SonicRoute.Native.slnx -c Release",
+      "dotnet run --project checks/EditionChecks -c Release -p:SonicRouteEdition=Lite -- (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))",
       "dotnet run --project packaging/Tests/SerializationChecks/Checks.csproj -c Release -f net10.0-windows",
       "",
       "# Windows SRAP client fixture checks",
@@ -1766,7 +1796,8 @@
       "Native/FullProbe/WindowsLinkChecks",
       "Native/Measurements/Measure-Product.ps1",
       "checks/AndroidAudioChecks",
-      "checks/AndroidUiChecks",
+      "packaging/Tests/LegacyCompatChecks",
+      "packaging/Updates/tests/RuntimeChecks",
       "checks/EditionChecks",
       "checks/ReliabilityChecks",
       "packaging/Tests",

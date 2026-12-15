@@ -11,7 +11,7 @@ internal static partial class Program
 {
     private static void CheckCommandRouting(string output)
     {
-        using var input=typeof(App).Assembly.GetManifestResourceStream("SonicRoute.Resources.RuleCommand.ps1")!;
+        using var input=typeof(L10n).Assembly.GetManifestResourceStream("SonicRoute.Resources.RuleCommand.ps1")!;
         string script=new StreamReader(input).ReadToEnd();
         string prefix="EditionFixture"+Guid.NewGuid().ToString("N")+"_";
         foreach(string edition in new[]{"Full","Lite","Legacy","Store","StoreLite"}) script=script.Replace("'"+edition+"'","'"+prefix+edition+"'");

@@ -8,7 +8,7 @@ internal static partial class Program
 {
     private static void CheckPayload(string output,string payload)
     {
-        var assembly=typeof(App).Assembly;
+        var assembly=typeof(L10n).Assembly;
         var installer=assembly.GetType("SonicRoute.Updates.UpdateInstaller")!;
         var packageType=assembly.GetType("SonicRoute.Updates.UpdatePackage")!;
         var releaseType=assembly.GetType("SonicRoute.Updates.UpdateRelease")!;

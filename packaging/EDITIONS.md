@@ -1,6 +1,6 @@
 # SonicRoute 构建版本
 
-SonicRoute 2.00 的便携发行矩阵包括 Full 和 Lite。两者使用内置 .NET 10 Native AOT 运行时的单文件 EXE，并按 x64 或 ARM64 架构构建。
+SonicRoute 2.x 的便携发行矩阵包括 Full 和 Lite。两者使用内置 .NET 10 Native AOT 运行时的单文件 EXE，并按 x64 或 ARM64 架构构建。
 
 | 版型 | 发行文件 | 功能范围 |
 | --- | --- | --- |
@@ -31,4 +31,4 @@ Full 和 Lite 的单实例、激活、命令及更新身份各自独立，普通
 
 ## 历史版与独立维护工具
 
-Legacy x64 的 .NET Framework 4.8 ZIP 和曾发布的 NET8 兼容包见相应 [历史发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases)。已有 Legacy 客户端只匹配同版型、运行时和架构的历史 ZIP。需复现旧版时可按对应标签构建。也可以单独运行 `dotnet build SonicRoute.Legacy/SonicRoute.Legacy.csproj -c Release` 做本地兼容性检查，正式候选只收录上表四个 EXE。
+Legacy x64 的 .NET Framework 4.8 ZIP 和曾发布的 NET8 兼容包见相应 [历史发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases)。已有 Legacy 客户端只匹配同版型、运行时和架构的历史 ZIP。需复现旧版时可按对应标签构建。[net48 兼容测试](Tests/LegacyCompatChecks/README.md) 直接使用共享更新代码和 Core。当前便携候选只收录上表四个 EXE。

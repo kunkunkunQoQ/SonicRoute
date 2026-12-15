@@ -1,6 +1,6 @@
 param(
     [Parameter(Mandatory=$true)][string]$SourceImage,
-    [string]$OutputDirectory=(Join-Path $PSScriptRoot '../SonicRoute')
+    [string]$OutputDirectory=(Join-Path $PSScriptRoot '../shared/Branding')
 )
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName System.Drawing

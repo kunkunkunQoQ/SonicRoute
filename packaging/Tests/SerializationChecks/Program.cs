@@ -97,7 +97,8 @@ internal static class Program
         int count = 0;
         foreach (string code in new[] { "zh-CN", "zh-TW", "en-US", "ja-JP", "ko-KR", "fr-FR", "de-DE", "es-ES", "ru-RU" })
         {
-            using var resource = typeof(L10n).Assembly.GetManifestResourceStream("SonicRoute.Resources.Lang." + code + ".json")!;
+            using var archive = new System.IO.Compression.ZipArchive(typeof(L10n).Assembly.GetManifestResourceStream("SonicRoute.Resources.Lang.zip")!);
+            using var resource = archive.GetEntry(code + ".json")!.Open();
             using var reader = new StreamReader(resource);
             string json = reader.ReadToEnd();
             var expected = JsonSerializer.Deserialize<Dictionary<string, string>>(json)!;

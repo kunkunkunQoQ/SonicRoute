@@ -3,17 +3,16 @@ using System.Diagnostics;
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
-using System.Windows.Threading;
 using SonicRoute;
 using SonicRoute.Core;
 using SonicRoute.Core.Compat;
 
 internal static partial class Program
 {
-    private static Type RestartType => typeof(App).Assembly.GetType("SonicRoute.RestartCoordinator")!;
+    private static Type RestartType => typeof(L10n).Assembly.GetType("SonicRoute.RestartCoordinator")!;
     private static Task<bool> StartReplacement(Func<ProcessStartInfo, Process?> starter, int timeout = 2000) =>
         (Task<bool>)RestartType.GetMethod("TryStartAsync", StaticHidden)!.Invoke(null,
-            new object[] { AppInfo.ExecutablePath!, starter, timeout })!;
+            new object?[] { AppInfo.ExecutablePath!, starter, timeout, null })!;
 
     private static int RestartHelper(string output, string[] args)
     {
@@ -91,21 +90,9 @@ internal static partial class Program
         }
     }
 
-    private static void CheckDiagnostics(ProbeApp app, string output)
+    private static void CheckDiagnostics(string output)
     {
         ExceptionDiagnostics.InstallProcessHandlers(); ExceptionDiagnostics.InstallProcessHandlers();
-        bool seen = false, wasUnhandled = false;
-        DispatcherUnhandledExceptionEventHandler controlled = (_, e) =>
-        {
-            if (e.Exception.Message != "synthetic-dispatcher-probe") return;
-            wasUnhandled = !e.Handled; seen = true; e.Handled = true; // This test handler alone keeps the fixture alive.
-        };
-        app.DispatcherUnhandledException += controlled;
-        app.Dispatcher.BeginInvoke(new Action(() => throw new InvalidOperationException("synthetic-dispatcher-probe")));
-        Pump(app.Dispatcher.InvokeAsync(() => { }, DispatcherPriority.ContextIdle).Task);
-        app.DispatcherUnhandledException -= controlled;
-        Check(seen && wasUnhandled && File.ReadAllText(ExceptionDiagnostics.LogPath).Contains("synthetic-dispatcher-probe"),
-            "the real App dispatcher handler records errors without declaring unsafe exceptions handled");
         for (int i = 0; i < 35; i++) ExceptionDiagnostics.Record("size-probe", new InvalidOperationException(new string('x', 40000)));
         Check(File.Exists(ExceptionDiagnostics.LogPath + ".1") && new FileInfo(ExceptionDiagnostics.LogPath).Length < 1100000
             && new FileInfo(ExceptionDiagnostics.LogPath + ".1").Length < 1100000,

@@ -88,7 +88,7 @@ internal readonly struct D2dColorF
 }
 
 /// <summary>
-/// Theme tokens matching SonicRoute/ThemeService.cs and SonicRoute/App.xaml verbatim.
+/// Theme tokens preserve the v1.36 desktop palette.
 /// </summary>
 internal sealed class UiThemePalette
 {

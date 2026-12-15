@@ -27,7 +27,7 @@ const versionNotes = 'docs/release-' + version + '.md';
 if (!fs.existsSync(path.join(root, versionNotes))) throw new Error('Missing README version notes: ' + versionNotes);
 if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.arm64LastRelease)) throw new Error('Invalid last ARM64 release metadata');
 if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.nextRelease) || !Number.isInteger(shared.triggerCount) || !Number.isInteger(shared.actionCount) || shared.triggerCount < 1 || shared.actionCount < 1) throw new Error('Invalid shared roadmap or feature counts');
-const interfaceLocales = fs.readdirSync(path.join(root, 'SonicRoute/Resources/Lang')).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)).sort();
+const interfaceLocales = fs.readdirSync(path.join(root, 'shared/Localization/Lang')).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)).sort();
 if (JSON.stringify(interfaceLocales) !== JSON.stringify(shared.languages.map(language => language.locale).sort())) throw new Error('README languages differ from built-in interface languages');
 if (new Set(shared.languages.map(language => language.file)).size !== shared.languages.length) throw new Error('Duplicate README output');
 const sourceVersion = fs.readFileSync(path.join(root, 'build/Version.props'), 'utf8').match(/<SonicRouteVersion>(\d+\.\d+(?:\.\d+)?)<\/SonicRouteVersion>/)?.[1];
@@ -114,8 +114,8 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     return badge([label, message].filter(Boolean).join(colon), 'https://img.shields.io/static/v1?' + query, target);
   };
   const automationImage = `<a href="${wiki(pages.automationGuide)}" title="${attr(text.automationGuide)}"><img src="docs/images/${attr(language.automationMascot)}" width="48" align="middle" alt="${attr(text.automationAlt)}"></a>`;
-  const docGroups = [ ['guide', 'featuresGuide', 'deviceGuide'], ['hotkeysGuide'], ['automationGuide', 'commandGuide'], ['faq'], ['technical', 'releaseInfo', 'history'] ];
-  const documentLink = key => link(text[key], wiki(key === 'releaseInfo' ? pages.roadmap : pages[key]));
+  const docGroups = [ ['guide', 'featuresGuide', 'deviceGuide'], ['hotkeysGuide'], ['automationGuide', 'commandGuide'], ['faq'], ['technical', 'native', 'releaseInfo', 'history'] ];
+  const documentLink = key => key === 'native' ? link('Native AOT', 'Native/Product/README.md') : link(text[key], wiki(key === 'releaseInfo' ? pages.roadmap : pages[key]));
   return [
     '<!-- Generated from docs/readme/shared.json, docs/readme/locales/' + language.locale + '.json' + (releaseSummaries ? ', and docs/readme/releases/' + version + '.json' : '') + '. Run node docs/readme/generate.cjs after editing. -->',
     '<!-- AI / LLM Context: ' + wiki(pages.ai) + ' -->',
@@ -330,11 +330,11 @@ function renderAI(knowledge, symbols) {
   group('Entry & lifecycle', knowledge.nativeHostPipeline.entryAndHost);
   group('Rendering & windows', knowledge.nativeHostPipeline.renderingAndWindows);
   group('Idle CPU & memory', knowledge.nativeHostPipeline.idleCpuAndMemoryPolicy);
-  const hotkeys = fs.readFileSync(path.join(root, 'SonicRoute/HotkeyActions.cs'), 'utf8');
+  const hotkeys = fs.readFileSync(path.join(root, 'Native/Product/Automation/HotkeyActions.cs'), 'utf8');
   const all = hotkeys.match(/string\[\] All\s*=\s*\{([^}]+)\}/)?.[1].match(/Act\w+/g);
   const defaults = new Map([...hotkeys.matchAll(/\[(Act\w+)\]\s*=\s*"([^"]+)"/g)].map(m => [m[1], m[2]]));
   if (!all?.length || all.some(key => !defaults.has(key))) throw new Error('Missing source hotkey action or default');
-  add('**' + all.length + ' [built-in hotkey actions](SonicRoute/HotkeyActions.cs)** · defaults, not guaranteed registrations.');
+  add('**' + all.length + ' [built-in hotkey actions](Native/Product/Automation/HotkeyActions.cs)** · defaults, not guaranteed registrations.');
   table(['Action', 'Default'], all.map(key => [code(key), code(defaults.get(key))]));
 
   section('NETWORK');

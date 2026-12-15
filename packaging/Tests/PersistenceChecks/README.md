@@ -9,9 +9,7 @@ It does not execute audio actions. Set `SONICROUTE_DATA_DIRECTORY` **in the pare
 process** to a new disposable directory before each invocation (`checks` and
 `legacy` must use separate directories). Never point it at production user data.
 
-Build with SDK 10 for `net10.0-windows`, `net8.0-windows`, and `net48`. Run NET8 with
-the installed NET8 host, NET10 with the installed NET10 host, and Framework with
-`Checks.exe`. The installed SDK host and runtime host can live in different places.
+Build with SDK 10 for `net10.0-windows` and `net48`. Run the matching executable with a fresh isolated data directory.
 
 NET10 also accepts:
 

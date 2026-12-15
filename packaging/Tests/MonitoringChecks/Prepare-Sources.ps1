@@ -7,7 +7,7 @@ $files = @('SonicRoute.Core/AudioMeterService.cs','SonicRoute.Core/MicrophoneSta
     'SonicRoute.Core/EndpointVolumeSubscription.cs','SonicRoute.Core/OutputVolumeMonitor.cs',
     'SonicRoute.Core/Compat/MathEx.cs',
     'SonicRoute.Core/Interop/AudioNotificationInterfaces.cs','SonicRoute.Core/Interop/WasapiInterfaces.cs',
-    'SonicRoute.Core/Interop/ComInterop.cs','SonicRoute/ProcessChangeSource.cs')
+    'SonicRoute.Core/Interop/ComInterop.cs')
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText((Join-Path $sourceRoot $file))
     # Replace OS construction/release only. Run loops, COM registration/state,
@@ -19,5 +19,7 @@ foreach ($file in $files) {
     }
     $text = $text.Replace('new MMDeviceEnumeratorComObject()', $enumerator)
     $text = $text.Replace('Marshal.ReleaseComObject(', 'MonitoringChecks.Boundary.Release(')
-    [IO.File]::WriteAllText((Join-Path $OutputDirectory ([IO.Path]::GetFileName($file))), $text, [Text.UTF8Encoding]::new($false))
+    $name = [IO.Path]::GetFileName($file)
+    [IO.File]::WriteAllText((Join-Path $OutputDirectory $name), $text, [Text.UTF8Encoding]::new($false))
+    Write-Output $name
 }

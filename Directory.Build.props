@@ -8,6 +8,9 @@
     <_OutputsRoot Condition="'$(_OutputsRoot)' == ''">$(MSBuildThisFileDirectory)..\outputs</_OutputsRoot>
     <_RepoSlotName>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildThisFileDirectory)'))))</_RepoSlotName>
     <_RepoSlotName Condition="'$(_RepoSlotName)' == ''">default</_RepoSlotName>
+    <!-- CsWinRT 2.x reads relative projection paths from a response file using the system
+         code page. Keep the worktree-specific cache segment ASCII on every build host. -->
+    <_RepoSlotName Condition="$([System.Text.RegularExpressions.Regex]::IsMatch('$(_RepoSlotName)', '[^\x00-\x7F]'))">repo-$([MSBuild]::StableStringHash('$(_RepoSlotName)'))</_RepoSlotName>
     <UseArtifactsOutput>true</UseArtifactsOutput>
     <ArtifactsPath Condition="'$(ArtifactsPath)' == ''">$(_OutputsRoot)\cache\artifacts\$(_RepoSlotName)\$(SonicRouteEdition)</ArtifactsPath>
   </PropertyGroup>

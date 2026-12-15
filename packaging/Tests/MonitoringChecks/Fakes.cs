@@ -13,7 +13,6 @@ namespace MonitoringChecks
         {
             Devices.Clear(); Notifications.Clear();
             Enumerators = NotificationEnumerators = Scans = Activations = Releases = DeviceRegistrationFailures = CallbackReleases = 0;
-            System.Management.ManagementEventWatcher.Reset();
         }
         internal static IMMDeviceEnumerator CreateEnumerator() { Interlocked.Increment(ref Enumerators); return new Enumerator(); }
         internal static IMMDeviceEnumerator CreateNotificationEnumerator() { Interlocked.Increment(ref NotificationEnumerators); return new Enumerator(); }
@@ -155,25 +154,4 @@ namespace SonicRoute.Core
     }
     internal static class SessionVolumeService { internal static void InvalidateCache() { } }
     internal static class GlobalMicMuteService { internal static bool IsAnyMuted(bool track) => false; }
-}
-namespace SonicRoute { internal static class AutoRuleScheduler { internal static void Log(string message) { } } }
-namespace System.Management
-{
-    public sealed class ManagementBaseObject : IDisposable
-    { public object? this[string key] => "test.exe"; public void Dispose() { } }
-    public sealed class EventArrivedEventArgs : EventArgs { public ManagementBaseObject NewEvent { get; } = new(); }
-    public sealed class StoppedEventArgs : EventArgs { }
-    public sealed class ManagementEventWatcher : IDisposable
-    {
-        internal static readonly ConcurrentBag<ManagementEventWatcher> Instances = new();
-        internal static int Failures, Starts, Disposals;
-        public event EventHandler<EventArrivedEventArgs>? EventArrived;
-        public event EventHandler<StoppedEventArgs>? Stopped;
-        internal static void Reset() { while (Instances.TryTake(out _)) { } Failures = Starts = Disposals = 0; }
-        public ManagementEventWatcher(string query) { if (query.Contains("WITHIN")) throw new Exception("Hidden polling"); Instances.Add(this); }
-        public void Start() { Interlocked.Increment(ref Starts); if (Interlocked.Decrement(ref Failures) >= 0) throw new Exception("WMI unavailable"); }
-        internal void Emit() => EventArrived?.Invoke(this, new EventArrivedEventArgs());
-        internal void StopUnexpectedly() => Stopped?.Invoke(this, new StoppedEventArgs());
-        public void Dispose() { Interlocked.Increment(ref Disposals); }
-    }
 }

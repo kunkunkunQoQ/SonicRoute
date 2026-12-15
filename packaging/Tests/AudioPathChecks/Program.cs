@@ -38,14 +38,6 @@ internal static partial class Program
     {
         if (args.Length > 0 && args[0] == "--perf-session") return SessionPerformance(args.Length > 1 && args[1] == "concurrent");
 #if !BASELINE
-        if (args.Contains("--application-audio"))
-        {
-            RunApplicationAudioChecks();
-            Console.WriteLine($"RESULT passed={_passed} failed={_failed} runtime={Environment.Version} OS_BOUNDARIES=FAKES_ONLY");
-            return _failed == 0 ? 0 : 1;
-        }
-#endif
-#if !BASELINE
         if (args.Contains("--abcde"))
         {
             RunAbcdeChecks();
@@ -181,27 +173,6 @@ internal static partial class Program
             var first = AudioService.GetApps(true); Boundary.ClearCounts();
             Assert(ReferenceEquals(first, AudioService.GetApps()) && Boundary.Enumerators == 0, "cache miss");
         });
-        Case("panel route names share one policy per batch", () =>
-        {
-            var apps = Enumerable.Range(120, 5).Select(pid => new AudioAppInfo { ProcessId = (uint)pid }).ToList();
-            Boundary.Add(EDataFlow.eRender, apps.Select(a => new Session(a.ProcessId)).ToArray());
-            var rows = PanelRows.Read(apps, true);
-            Assert(rows.Count == 5 && rows[120].output == "endpoint120", "panel state");
-            Metric("panelRoutePolicyObjects", Boundary.Policies, 5, 1);
-            Assert(Boundary.PolicyDisposals == Boundary.Policies, "policy release");
-        });
-        Case("disabled route names create no policy", () =>
-        {
-            Boundary.Add(EDataFlow.eRender, new Session(130));
-            var rows = PanelRows.Read(new List<AudioAppInfo> { new() { ProcessId = 130 } }, false);
-            Assert(rows[130].output == null && Boundary.Policies == 0, "disabled feature loaded");
-        });
-        Case("one route failure does not stop other rows", () =>
-        {
-            Boundary.Add(EDataFlow.eRender, new Session(131), new Session(132)); Boundary.RouteFailures.Add(131);
-            var rows = PanelRows.Read(new List<AudioAppInfo> { new() { ProcessId = 131 }, new() { ProcessId = 132 } }, true);
-            Assert(rows[131].output == AudioService.SystemDefaultDeviceId && rows[132].output == "endpoint132", "route error recovery");
-        });
         Case("input mute still forces post-write discovery and validation", () =>
         {
             var session = new Session(140); Boundary.Add(EDataFlow.eCapture, session);
@@ -231,19 +202,6 @@ internal static partial class Program
             Assert(string.Join(",", Boundary.PolicyRoles) == (Expected(0, 1) == 0 ? "1" : "0,1"), "input roles");
         });
 #if !BASELINE
-        Case("empty visible list skips session discovery with route names disabled", () =>
-        {
-            var rows = PanelRows.Read(new List<AudioAppInfo>(), false);
-            Assert(rows.Count == 0 && Boundary.Enumerators == 0 && Boundary.Policies == 0,
-                $"empty list enumerators={Boundary.Enumerators} policies={Boundary.Policies}");
-        });
-        Case("all hidden apps skip discovery and route policy creation", () =>
-        {
-            Boundary.Add(EDataFlow.eRender, new Session(143));
-            var rows = PanelRows.Read(new List<AudioAppInfo>(), true);
-            Assert(rows.Count == 0 && Boundary.Enumerators == 0 && Boundary.Policies == 0,
-                $"hidden apps enumerators={Boundary.Enumerators} policies={Boundary.Policies}");
-        });
         Case("volume readback failure keeps unknown actual value", () =>
         {
             var d = Boundary.Add(EDataFlow.eRender); d.Volume.VolumeReadFailures = 10;

@@ -4,7 +4,7 @@
     <LangVersion>latest</LangVersion><Nullable>enable</Nullable><ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../../SonicRoute/Updates/UpdateProtocol.cs" Link="UpdateProtocol.cs" />
-    <Compile Include="../../../SonicRoute/Updates/UpdateTransport.cs" Link="UpdateTransport.cs" />
+    <Compile Include="../../../shared/Updates/UpdateProtocol.cs" Link="UpdateProtocol.cs" />
+    <Compile Include="../../../shared/Updates/UpdateTransport.cs" Link="UpdateTransport.cs" />
   </ItemGroup>
 </Project>

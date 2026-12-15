@@ -13,13 +13,33 @@ if ($OutputDirectory) {
 $output = Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName 'build-contracts' -ExplicitDirectory $OutputDirectory -AlreadyExistsMessage 'Choose a new fixture directory inside the Lab.'
 New-Item -ItemType Directory -Path $output | Out-Null
 Initialize-SharedDotnetCache -OutputsRoot $outputsRoot
-$project = Join-Path $repo 'SonicRoute/SonicRoute.csproj'
+$project = Join-Path $repo 'Native/Product/Product.csproj'
 $results = [Collections.Generic.List[string]]::new()
 function Check([bool]$Success,[string]$Message) {
     if (!$Success) { throw ('FAIL ' + $Message) }
     $results.Add($Message)
     Write-Output ('PASS ' + $Message)
 }
+# Evaluate the actual SDK globs and imported targets in both editions.
+foreach ($edition in 'Full','Lite') {
+    $json = & $DotnetPath msbuild $project -nologo "-p:SonicRouteEdition=$edition" -p:Configuration=Release `
+        -getProperty:ApplicationIcon,UseWPF,PublishAot -getItem:Compile,EmbeddedResource,BuiltinLanguage,ProjectReference
+    if ($LASTEXITCODE) { throw "Cannot evaluate the $edition project." }
+    $graph = ($json -join "`n") | ConvertFrom-Json
+    $paths = @($graph.Items.PSObject.Properties | ForEach-Object { $_.Value.FullPath })
+    $paths += [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $project) $graph.Properties.ApplicationIcon))
+    $unexpected = @($paths | Where-Object {
+        !$_.StartsWith($repo + '\',[StringComparison]::OrdinalIgnoreCase) -or
+        $_.Substring($repo.Length + 1) -notmatch '^(Native|shared|build|packaging|StoreInterop|SonicRoute\.(Core|AndroidAudio))\\|^LICENSE$'
+    })
+    if ($unexpected.Count) { throw "Unexpected $edition build inputs: $unexpected" }
+    Check ($graph.Properties.UseWPF -ne 'true' -and $graph.Properties.PublishAot -eq 'true') `
+        "$edition AOT inputs stay in product and shared directories"
+    $phone = @($paths | Where-Object { $_ -match '\\SonicRoute\.AndroidAudio\\' })
+    Check (($phone.Count -gt 0) -eq ($edition -eq 'Full')) "$edition phone dependency matches the selected edition"
+    Check ($graph.Items.BuiltinLanguage.Count -eq 9) "$edition selects all nine language tables"
+}
+
 $log = Join-Path $output 'invalid-edition.log'
 & $DotnetPath msbuild $project -t:ValidateSonicRouteEdition -p:SonicRouteEdition=Unknown -p:TargetFramework=net10.0-windows *> $log
 Check ($LASTEXITCODE -ne 0 -and (Get-Content -LiteralPath $log -Raw).Contains('SonicRouteEdition must be Full or Lite.')) 'unknown editions fail before compilation'
@@ -34,7 +54,7 @@ $log = Join-Path $output 'mixed-publish.log'
 Check ($LASTEXITCODE -ne 0 -and (Get-Content -LiteralPath $log -Raw).Contains('Lite output contains phone files') -and
     (Get-FileHash -LiteralPath $owned).Hash -ceq $before) 'Lite rejects a phone-containing output without deleting existing files'
 
-# Both ends of this link are isolated fixtures in the authorized Lab. Leave it as test evidence.
+# Remove only the junction after checking rejection so the output slot can be reused.
 $target = Join-Path $output 'junction-target'
 New-Item -ItemType Directory -Path $target | Out-Null
 $link = Join-Path $output 'linked-build-root'
@@ -42,6 +62,7 @@ New-Item -ItemType Junction -Path $link -Target $target | Out-Null
 $rejected = $false
 try { & (Join-Path $repo 'packaging/Build-Edition.ps1') -Edition Lite -OutputRoot $link }
 catch { $rejected = $_.Exception.Message -eq 'Edition output paths cannot contain links or junctions.' }
+finally { [IO.Directory]::Delete($link) }
 Check ($rejected -and @(Get-ChildItem -LiteralPath $target -Force).Count -eq 0) 'linked output roots are rejected before any build or output write'
 
 $rejected = $false
@@ -50,5 +71,5 @@ catch { $rejected = $_.Exception.Message -eq 'Edition artifacts must stay inside
 Check $rejected 'output roots outside the authorized workspace are rejected'
 
 [ordered]@{Created=(Get-Date -Format o);Assertions=$results.Count;Results=$results;DeviceAccess=$false;
-    ProductLaunched=$false;JunctionFixture=$link;JunctionTarget=$target} |
+    ProductLaunched=$false;JunctionTarget=$target} |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8

@@ -1,4 +1,3 @@
-using SonicRoute;
 using SonicRoute.Core;
 using SonicRoute.Core.Interop;
 
@@ -14,7 +13,7 @@ internal static class Program
     private static void Case(string name, Action test)
     {
         if (_endpointVolumesOnly && !name.StartsWith("output ") && !name.Contains("microphone") && !name.StartsWith("missing device notification")) return;
-        if (_meterOnly && (name.StartsWith("output ") || name.Contains("microphone") || name.StartsWith("missing device notification") || name.StartsWith("WMI "))) return;
+        if (_meterOnly && (name.StartsWith("output ") || name.Contains("microphone") || name.StartsWith("missing device notification"))) return;
         try { Boundary.Reset(); test(); Assert(Boundary.CallbackReleases == 0, "COM released inside a callback"); _passed++; Console.WriteLine("PASS " + name); } catch (Exception error) { _failed++; Console.WriteLine("FAIL " + name + ": " + error); }
     }
     private sealed class Probe : IDisposable
@@ -187,20 +186,6 @@ internal static class Program
                 monitor.RequestRebuild(); monitor.ReadAsync(false).GetAwaiter().GetResult(); Assert(Boundary.Activations == 3, "explicit rebuild ignored");
             }
             finally { monitor.Dispose(); monitor.Completion.GetAwaiter().GetResult(); }
-        });
-        Case("WMI startup failure and stopped event retain availability and disposal semantics", () =>
-        {
-            System.Management.ManagementEventWatcher.Failures = 1; int signals = 0;
-            var source = new ProcessChangeSource(_ => Interlocked.Increment(ref signals));
-            source.StartAsync().GetAwaiter().GetResult(); Assert(!source.IsAvailable && source.Startup.IsCompleted && signals == 1, "failed source availability");
-            source.Dispose(); source.Completion.GetAwaiter().GetResult();
-            var replacement = new ProcessChangeSource(_ => Interlocked.Increment(ref signals));
-            replacement.StartAsync().GetAwaiter().GetResult(); Assert(replacement.IsAvailable, "replacement not available");
-            foreach (var watcher in System.Management.ManagementEventWatcher.Instances) watcher.StopUnexpectedly();
-            Assert(!replacement.IsAvailable, "stopped watcher stays healthy");
-            replacement.Dispose(); replacement.Completion.GetAwaiter().GetResult();
-            int before = signals; foreach (var watcher in System.Management.ManagementEventWatcher.Instances) watcher.Emit();
-            Assert(signals == before, "retired callback delivered");
         });
         Case("meter ignores invalid peaks and clamps positive infinity", () =>
         {

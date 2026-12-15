@@ -2,6 +2,21 @@
 
 Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和蓝牙接收，Lite 提供电脑音频功能。桌面窗口、托盘、配置、规则、音频和更新功能均由本项目实现。使用仓库根目录的 `SonicRoute.Native.slnx` 开发。
 
+## 源码索引
+
+| 维护内容 | 入口 |
+|---|---|
+| 窗口、绘制、托盘与主机 | [ApplicationHost.cs](ApplicationHost.cs)、[Views](Views/)、[Ui](Ui/)、[Shell](Shell/) |
+| 自动化、定时与热键 | [Automation](Automation/)、[前台与进程通知](../Monitoring/) |
+| 设备、音量写入与镜像路由 | [Audio](Audio/)、[Routing](Routing/)、[原生音频库](../Audio/)、[Windows 进程音频](../../shared/WindowsAudio/) |
+| 命令行、启动身份、更新服务 | [Protocol](Protocol/)、[共享更新协议与安装器](../../shared/Updates/) |
+| 配置、规则与历史兼容 | [Core](../../SonicRoute.Core/)、[配置回归](../../packaging/Tests/PersistenceChecks/)、[旧客户端检查](../../packaging/Tests/LegacyCompatChecks/) |
+| 语言、品牌和系统互操作 | [语言打包规则](../../shared/Localization/Localization.targets)、[九语表](../../shared/Localization/Lang/)、[图标](../../shared/Branding/)、[WIC 与 Win32](../../shared/WindowsInterop/) |
+
+[Product.csproj](Product.csproj) 按 SDK 默认规则收录本目录源码，显式选择 Full 专用文件与外部共享输入。Full 另嵌入 WindowsLink 和 Bluetooth 语言表。Lite 无需引用 AndroidAudio，两个版型都使用同一个语言 ZIP 和图标源。历史测量工具单独放在 [tools/history](../../tools/history/README.md)。
+
+修改后可用 [EditionChecks](../../checks/EditionChecks/) 检查两个版型的依赖、真实资源与命令管道。[ReliabilityChecks](../../checks/ReliabilityChecks/README.md) 覆盖配置恢复、日志和重启交接。
+
 ## 编译与启动
 
 在源码根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。Stable 候选默认写入 `../outputs/native-product-stable/candidate/<版型>-<架构>/`。指定 `-Channel Beta` 可构建 Beta 更新通道，输出到 `../outputs/native-product-beta`。自定义目录用 `-OutputRoot`。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。

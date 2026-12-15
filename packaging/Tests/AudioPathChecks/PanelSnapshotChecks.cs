@@ -51,17 +51,6 @@ internal static partial class Program
             SessionVolumeService.ReadPanelState(new[] { 716 });
             Assert(Boundary.Enumerators == 2, "invalidated snapshot accepted");
         });
-        Case("actual panel reader skips routes when names off and returns shared global result", () =>
-        {
-            Boundary.Add(EDataFlow.eRender, new Session(717) { Muted = true }, new Session(718) { Muted = false });
-            var state = PanelRows.ReadSnapshot(new List<AudioAppInfo> { new() { ProcessId = 717, ProcessName = "panel" } }, false);
-            Assert(state.States[717].muted && state.AllMuted == false && Boundary.Enumerators == 1 && Boundary.Policies == 0, "reader boundary");
-        });
-        Case("empty panel defers global read and creates no route policy", () =>
-        {
-            var state = PanelRows.ReadSnapshot(new List<AudioAppInfo>(), true);
-            Assert(state.States.Count == 0 && state.AllMuted == null && Boundary.Enumerators == 0 && Boundary.Policies == 0, "empty reader became eager");
-        });
     }
 #endif
 }

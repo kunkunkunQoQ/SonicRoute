@@ -61,10 +61,11 @@ if __name__ == "__main__":
             assets = json.loads((args.output_root/"build"/variant/"obj/Product/project.assets.json").read_text(encoding="utf-8-sig"))
             graph = sorted(assets["libraries"])
             assert not any(re.match(r"(NAudio|System.Management/|Microsoft.WindowsDesktop.App)", x, re.I) for x in graph)
-            log = (published/"publish.log").read_text(encoding="utf-8-sig")
+            log = (args.output_root/"build"/variant/"publish.log").read_text(encoding="utf-8-sig")
             assert not re.search(r"\bIL[23]\d{3}\s*:", log)
             info["assetGraph"] = graph
             info["trimOrAotWarningsInPublishLog"] = 0
             result[variant] = info
     out = args.output_root / "evidence" / "artifacts.json"
+    out.parent.mkdir(exist_ok=True)
     out.write_text(json.dumps(result, indent=2), encoding="utf-8")

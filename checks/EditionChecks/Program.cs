@@ -1,14 +1,7 @@
-using System.Collections;
-using System.IO;
+using System.IO.Compression;
 using System.Reflection;
-using System.Resources;
 using System.Text.Json;
-using System.Windows;
-using System.Windows.Controls;
 using SonicRoute;
-using SonicRoute.Core;
-using SonicRoute.Core.Models;
-using Application = System.Windows.Application;
 
 internal static partial class Program
 {
@@ -30,23 +23,48 @@ internal static partial class Program
 #else
             bool phone = false; const string edition = "Lite", name = "SonicRoute Lite";
 #endif
-            var assembly = typeof(App).Assembly;
+            var assembly = typeof(L10n).Assembly;
             Check(assembly.GetCustomAttribute<AssemblyTitleAttribute>()?.Title == name, "assembly title identifies " + name);
             var identityType = assembly.GetType("SonicRoute.BuildIdentity")!;
             Check((string)identityType.GetField("Edition", Hidden)!.GetRawConstantValue()! == edition,
                 "compiled edition identity is " + edition);
-            string[] phoneTypes = {"PhoneAudioWindow","PhoneAppItem","PhoneDevicePage","AndroidAudioHost","AndroidAppDragController","AndroidAppDrag","AndroidLabRuntime"};
-            Check(phoneTypes.All(t => (assembly.GetType("SonicRoute." + t) != null) == phone),
-                "phone windows, provider, virtual-display drag and Lab startup code exist only in the full assembly");
+            string[] phoneTypes = { "PhonePreview", "BluetoothReceiver", "WindowsLink" };
+            Check(phoneTypes.All(t => (assembly.GetType("SonicRoute.Native.Product." + t) != null) == phone),
+                "native phone, Bluetooth and Windows Link types follow the edition");
+            Check(assembly.GetType("SonicRoute.Native.Product.Views.QuickPanelWindow") != null,
+                "desktop panel is available in both editions");
+            Check(!assembly.GetReferencedAssemblies().Any(a => a.Name is "PresentationFramework" or "PresentationCore" or "System.Windows.Forms" or "System.Management" || a.Name!.StartsWith("NAudio")),
+                "desktop host has no WPF, WinForms, managed WMI or NAudio references");
             string[] phoneReferences = {"SonicRoute.AndroidAudio","QRCoder","Concentus"};
             Check(assembly.GetReferencedAssemblies().Any(a => a.Name == "SonicRoute.AndroidAudio") == phone
                 && (phone || !assembly.GetReferencedAssemblies().Any(a => phoneReferences.Contains(a.Name))),
                 "Lite has no Android provider, QR or audio decoder assembly dependency");
-            using (var resources = new ResourceReader(assembly.GetManifestResourceStream("SonicRoute.g.resources")!))
+            var resources = assembly.GetManifestResourceNames();
+            foreach (string resource in new[] { "SonicRoute.SonicRoute.png", "SonicRoute.Resources.RuleCommand.ps1", "SonicRoute.License" })
             {
-                var keys = resources.Cast<DictionaryEntry>().Select(e => (string)e.Key).ToArray();
-                Check(keys.Any(k => k.EndsWith("phoneaudiowindow.baml")) == phone && keys.Any(k => k.EndsWith("phonedevicepage.baml")) == phone,
-                    "compiled phone XAML is excluded from Lite resources");
+                using var embedded = assembly.GetManifestResourceStream(resource);
+                Check(embedded is { Length: > 0 }, "embedded " + resource);
+            }
+            using (var archive = new ZipArchive(assembly.GetManifestResourceStream("SonicRoute.Resources.Lang.zip")!))
+            {
+                var codes = L10n.SupportedLanguages.Select(l => l.Code).ToArray();
+                Check(codes.Length == 9 && archive.Entries.Count == codes.Length, "nine built-in language tables");
+                foreach (string code in codes)
+                {
+                    using var data = archive.GetEntry(code + ".json")!.Open();
+                    var table = JsonSerializer.Deserialize<Dictionary<string,string>>(data)!;
+                    foreach (string feature in new[] { "WindowsLink", "Bluetooth" })
+                    {
+                        using var overlay = assembly.GetManifestResourceStream($"SonicRoute.Resources.{feature}.{code}.json");
+                        Check((overlay != null) == phone, feature + " " + code);
+                        if (overlay != null)
+                            foreach (var pair in JsonSerializer.Deserialize<Dictionary<string,string>>(overlay)!)
+                                table[pair.Key] = pair.Value;
+                    }
+                    L10n.Instance.SetLanguage(code);
+                    Check(table.Count > 0 && table.Where(pair => pair.Key is not ("Lang.Code" or "Lang.NativeName" or "Lang.Custom"))
+                        .All(pair => L10n.T(pair.Key) == pair.Value), code + " localization lookup");
+                }
             }
             Check(assembly.GetManifestResourceNames().Contains("SonicRoute.FullRelease.files.json") == phone,
                 "phone runtime package layout is embedded only in the full edition");
@@ -58,34 +76,10 @@ internal static partial class Program
             string expectedStoreEdition = "EditionChecks_" + (phone ? "Store" : "StoreLite");
             Check((string)runtimeIdentity.GetProperty("CommandEdition", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(packagedId)! == expectedStoreEdition,
                 "packaged store endpoints isolate Full Store and Lite Store instances");
-            var application = new App(); application.InitializeComponent();
-            var panel = new QuickPanelModernWindow();
-            try
-            {
-                Check(panel.Title == name && (panel.FindName("PhoneAudioButton") != null) == phone
-                    && new[]{"AndroidDropHighlight","AndroidComputerDropZone","AndroidSharedDropZone"}.All(n => (panel.FindName(n) != null) == phone)
-                    && ((ScrollViewer)panel.FindName("AppListScroll")).AllowDrop == phone,
-                    "quick panel identity, phone button, drop overlays and drag handlers match the compiled edition");
-                Check(panel.FindName("VolumeSlider") != null && panel.FindName("AppListPanel") != null,
-                    "desktop volume controls and application list remain available");
-            }
-            finally { panel.Close(); }
-            var main = new MainWindow();
-            try
-            {
-                if (phone) typeof(MainWindow).GetMethod("InitializePhoneManagement", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(main, null);
-                Check((main.FindName("PhoneDevicesHost") != null) == phone && (main.FindName("PhoneDetailsHost") != null) == phone,
-                    "Lite constructs no device sidebar or phone details host");
-                Check(main.Title.StartsWith(name + " ") && main.FindName("AppsListBox") != null,
-                    "full desktop app management remains available with the edition title");
-            }
-            finally { main.Close(); }
-            var audio = assembly.GetType("SonicRoute.ApplicationAudio")!;
-            if (!phone) Check(!(bool)audio.GetProperty("HasExternal", Hidden)!.GetValue(null)!, "Lite has no external phone audio provider");
             CheckUpdatePackages(assembly,phone);
             if (phone) CheckCommandRouting(output);
             File.WriteAllText(Path.Combine(output,"result.json"),JsonSerializer.Serialize(new{Edition=edition,Assertions=_checks,PhoneCompiled=phone,
-                ProductAssembly=assembly.Location,DeviceAccess=false,ProductLaunched=false,Scope="Offline build/resource/UI/protocol checks; no App.Run, ADB, real audio controls or global input"},new JsonSerializerOptions{WriteIndented=true}));
+                ProductAssembly=assembly.Location,DeviceAccess=false,ProductLaunched=false,Scope="Offline Native assembly, resources, identity and protocol checks"},new JsonSerializerOptions{WriteIndented=true}));
             Console.WriteLine($"PASS {_checks} {edition} edition assertions; offline only");
             return 0;
         }

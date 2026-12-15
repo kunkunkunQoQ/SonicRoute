@@ -13,10 +13,7 @@ namespace SonicRoute.Core.Compat
     ///   - min &gt; max 时返回 min（与 BCL 行为一致）
     ///   - double.NaN 参与比较恒为 false，最终返回 NaN（与 BCL 行为一致）
     ///
-    /// 两个 TFM 共用同一实现（net8.0-windows 也走这里），保证单一代码路径与行为一致。
-    ///
-    /// 可见性为 public：SonicRoute（net8）与 SonicRoute.Legacy（net48）都通过 ProjectReference
-    /// 引用本程序集，共享源码中的调用点位于别的程序集内，internal 会报 CS0122。
+    /// Core 和引用它的兼容测试使用同一实现。
     /// </summary>
     public static class MathEx
     {

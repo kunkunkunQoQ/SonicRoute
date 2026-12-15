@@ -9,13 +9,13 @@
     <SourceRoot Condition="'$(SourceRoot)' == ''">$(MSBuildProjectDirectory)/../../..</SourceRoot>
     <DefineConstants Condition="'$(BaselineRevision)' != ''">$(DefineConstants);BASELINE</DefineConstants>
   </PropertyGroup>
-  <ItemGroup><Compile Include="Program.cs;Fakes.cs;TuningChecks.cs;InputStateChecks.cs;PanelSnapshotChecks.cs;AbcdeChecks.cs;ApplicationAudioChecks.cs" /></ItemGroup>
-  <ItemGroup Condition="'$(BaselineRevision)' == ''">
-    <Compile Include="../Fixtures/LocalPlaybackBoundaries.cs" Link="LocalPlaybackBoundaries.cs" />
-  </ItemGroup>
+  <ItemGroup><Compile Include="Program.cs;Fakes.cs;TuningChecks.cs;InputStateChecks.cs;PanelSnapshotChecks.cs;AbcdeChecks.cs" /></ItemGroup>
   <Target Name="PrepareAudioSources" BeforeTargets="CoreCompile">
     <PropertyGroup><PreparedSources Condition="'$(PreparedSources)' == ''">$(IntermediateOutputPath)prepared/$(BaselineRevision)</PreparedSources></PropertyGroup>
-    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/Prepare-Sources.ps1&quot; -SourceRoot &quot;$(SourceRoot)&quot; -OutputDirectory &quot;$(PreparedSources)&quot; -Revision &quot;$(BaselineRevision)&quot;" />
-    <ItemGroup><Compile Include="$(PreparedSources)/*.cs" /></ItemGroup>
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/Prepare-Sources.ps1&quot; -SourceRoot &quot;$(SourceRoot)&quot; -OutputDirectory &quot;$(PreparedSources)&quot; -Revision &quot;$(BaselineRevision)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_PreparedSource" />
+    </Exec>
+    <!-- Only compile files emitted by this invocation, even when older fixtures remain in obj. -->
+    <ItemGroup><Compile Include="@(_PreparedSource->'$(PreparedSources)/%(Identity)')" /></ItemGroup>
   </Target>
 </Project>

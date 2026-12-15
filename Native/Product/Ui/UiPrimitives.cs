@@ -650,7 +650,7 @@ internal static class UiPrimitives
         g.FillEllipse(thumbX, rect.CenterY, rad, rad, thumbCol);
     }
 
-    /// <summary>Verbatim SonicRoute/PanelDevices.ShortName device pill truncation (head before '(', max 12 graphemes).</summary>
+    /// <summary>Device pill truncation (head before '(', max 12 graphemes).</summary>
     public static string ShortDeviceName(string? full)
     {
         if (string.IsNullOrWhiteSpace(full)) return "";

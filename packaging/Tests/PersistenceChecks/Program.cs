@@ -70,6 +70,8 @@ internal static partial class Program
                 config.SaveCanvasLayout("canvas.exe", new AppCanvasLayout { Zoom = 1.25f, AppNode = new CanvasPoint { X = 12, Y = 56 } });
             else if (type == typeof(Dictionary<string, Dictionary<string, MirrorGainState>>))
                 config.SetCaptureForwardGain("canvas.exe", "device", new MirrorGainState(72, true, 130));
+            else if (type == typeof(Dictionary<string, string[]>))
+                property.SetValue(config, new Dictionary<string, string[]> { ["system"] = ["fixture-a", "fixture-b"] });
             else if (type == typeof(AudioGroup[]))
                 property.SetValue(config, new AudioGroup[]
                 {

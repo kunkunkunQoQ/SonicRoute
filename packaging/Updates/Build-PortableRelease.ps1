@@ -22,33 +22,25 @@ try {
     & $dotnet build "$root/SonicRoute.Native.slnx" -c Release "-p:SonicRouteReleaseChannel=$Channel" "-p:ArtifactsPath=$output/solution" --nologo
     if($LASTEXITCODE -ne 0){throw 'Solution Release build failed.'}
     foreach($variant in $matrix){
-        if($variant.Edition -in @('Lite','Full')){
-            $destination=Join-Path $output "$($variant.Edition.ToLowerInvariant())-$($variant.Framework)-$($variant.Architecture)"
-            Write-Host "Publishing $($variant.Asset) ($($variant.Framework), win-$($variant.Architecture))..."
-            & "$root/Native/Build-Product.ps1" -Edition $variant.Edition -Architecture $variant.Architecture `
-                -OutputRoot $output -PublishDirectory $destination -Dotnet $dotnet -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel | Out-Null
-            $buildPath=Join-Path $output "build/$($variant.Edition)-$($variant.Architecture)"
-            $restore=Get-Content -LiteralPath (Join-Path $buildPath 'obj/Product/project.assets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-            $libraries=$restore.libraries.PSObject.Properties.Name
-            $frameworks=$restore.project.frameworks.PSObject.Properties.Value
-            $frameworkReferences=@(foreach($framework in $frameworks){$framework.frameworkReferences.PSObject.Properties.Name})
-            $hasPhone=[bool]($libraries -match '^SonicRoute\.AndroidAudio/')
-            $aotPack="^runtime\.win-$($variant.Architecture)\.Microsoft\.DotNet\.ILCompiler/"
-            if($hasPhone -ne ($variant.Edition -eq 'Full') -or !($libraries -match $aotPack) -or
-                $libraries -match '^(NAudio[^/]*|System\.Management|Microsoft\.WindowsDesktop\.App[^/]*)/' -or
-                $frameworkReferences -match '^Microsoft\.WindowsDesktop\.App'){
-                throw "Unexpected dependency graph for $($variant.Asset)."
-            }
-            if (Test-Path -LiteralPath (Join-Path $destination 'AndroidRuntime')) { throw 'Single-EXE publish contains obsolete loose phone components.' }
-            Copy-Item -LiteralPath (Join-Path $destination 'SonicRoute.exe') -Destination (Join-Path $assets $variant.Asset)
-        } else {
-            $destination=Join-Path $output 'legacy-x64'
-            & $dotnet build "$root/SonicRoute.Legacy/SonicRoute.Legacy.csproj" -c Release "-p:ArtifactsPath=$output/legacy-build" -o $destination --nologo
-            if($LASTEXITCODE -ne 0){throw 'Legacy build failed.'}
-            Copy-Item -LiteralPath "$root/LICENSE" -Destination (Join-Path $destination 'LICENSE')
-            $legacyFiles=@(Get-LegacyReleaseFiles|ForEach-Object{Join-Path $destination $_})
-            Compress-Archive -LiteralPath $legacyFiles -DestinationPath (Join-Path $assets $variant.Asset)
+        if($variant.Edition -notin @('Full','Lite')){throw 'Use the historical source tag to build pre-2.0 releases.'}
+        $destination=Join-Path $output "$($variant.Edition.ToLowerInvariant())-$($variant.Framework)-$($variant.Architecture)"
+        Write-Host "Publishing $($variant.Asset) ($($variant.Framework), win-$($variant.Architecture))..."
+        & "$root/Native/Build-Product.ps1" -Edition $variant.Edition -Architecture $variant.Architecture `
+            -OutputRoot $output -PublishDirectory $destination -Dotnet $dotnet -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel | Out-Null
+        $buildPath=Join-Path $output "build/$($variant.Edition)-$($variant.Architecture)"
+        $restore=Get-Content -LiteralPath (Join-Path $buildPath 'obj/Product/project.assets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        $libraries=$restore.libraries.PSObject.Properties.Name
+        $frameworks=$restore.project.frameworks.PSObject.Properties.Value
+        $frameworkReferences=@(foreach($framework in $frameworks){$framework.frameworkReferences.PSObject.Properties.Name})
+        $hasPhone=[bool]($libraries -match '^SonicRoute\.AndroidAudio/')
+        $aotPack="^runtime\.win-$($variant.Architecture)\.Microsoft\.DotNet\.ILCompiler/"
+        if($hasPhone -ne ($variant.Edition -eq 'Full') -or !($libraries -match $aotPack) -or
+            $libraries -match '^(NAudio[^/]*|System\.Management|Microsoft\.WindowsDesktop\.App[^/]*)/' -or
+            $frameworkReferences -match '^Microsoft\.WindowsDesktop\.App'){
+            throw "Unexpected dependency graph for $($variant.Asset)."
         }
+        if (Test-Path -LiteralPath (Join-Path $destination 'AndroidRuntime')) { throw 'Single-EXE publish contains obsolete loose phone components.' }
+        Copy-Item -LiteralPath (Join-Path $destination 'SonicRoute.exe') -Destination (Join-Path $assets $variant.Asset)
     }
     & "$PSScriptRoot/New-UpdateManifest.ps1" -AssetsDirectory $assets -Version $version -Channel $Channel
     $after=Get-ReleaseSourceState $root

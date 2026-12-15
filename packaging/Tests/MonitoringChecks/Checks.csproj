@@ -7,7 +7,10 @@
   <ItemGroup><Compile Include="Program.cs;Fakes.cs;OutputVolumes.cs;PanelPerformance.cs" /></ItemGroup>
   <Target Name="PrepareMonitoringSources" BeforeTargets="CoreCompile">
     <PropertyGroup><PreparedSources Condition="'$(PreparedSources)' == ''">$(IntermediateOutputPath)prepared</PreparedSources></PropertyGroup>
-    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/Prepare-Sources.ps1&quot; -OutputDirectory &quot;$(PreparedSources)&quot;" />
-    <ItemGroup><Compile Include="$(PreparedSources)/*.cs" /></ItemGroup>
+    <Exec Command="pwsh -NoProfile -File &quot;$(MSBuildProjectDirectory)/Prepare-Sources.ps1&quot; -OutputDirectory &quot;$(PreparedSources)&quot;" ConsoleToMSBuild="true" StandardOutputImportance="Low">
+      <Output TaskParameter="ConsoleOutput" ItemName="_PreparedSource" />
+    </Exec>
+    <!-- Only compile files emitted by this invocation, even when older fixtures remain in obj. -->
+    <ItemGroup><Compile Include="@(_PreparedSource->'$(PreparedSources)/%(Identity)')" /></ItemGroup>
   </Target>
 </Project>

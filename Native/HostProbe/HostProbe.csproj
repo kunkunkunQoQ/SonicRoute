@@ -11,13 +11,13 @@
     <AssemblyTitle>SonicRoute</AssemblyTitle>
     <AssemblyTitle Condition="'$(SonicRouteEdition)'=='Lite'">SonicRoute Lite</AssemblyTitle>
     <Product>SonicRoute Phase 1 verification host</Product>
-    <ApplicationIcon>../../SonicRoute/SonicRoute.ico</ApplicationIcon>
+    <ApplicationIcon>../../shared/Branding/SonicRoute.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../../SonicRoute.Core/SonicRoute.Core.csproj" />
     <ProjectReference Include="../../StoreInterop/StoreInterop.csproj" />
-    <Compile Include="../../SonicRoute/RuleCommandLine.Wire.cs;../../SonicRoute/Updates/UpdateProtocol.cs;../../SonicRoute/Updates/UpdateInstaller.cs;../../SonicRoute/AppRuntimeIdentity.cs;../../SonicRoute/BuildIdentity.cs" />
-    <Compile Include="../Monitoring/*.cs" />
+    <Compile Include="../Product/Protocol/RuleCommandLine.Wire.cs;../../shared/Updates/UpdateProtocol.cs;../../shared/Updates/UpdateInstaller.cs;../Product/Protocol/AppRuntimeIdentity.cs;../Product/Protocol/BuildIdentity.cs" />
+    <Compile Include="../Monitoring/ProcessTraceSubscription.cs" />
     <EmbeddedResource Include="../../build/FullRelease.files.json" LogicalName="SonicRoute.FullRelease.files.json" Condition="'$(SonicRouteEdition)'=='Full'"/>
   </ItemGroup>
 </Project>

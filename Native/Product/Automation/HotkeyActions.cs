@@ -1,0 +1,95 @@
+﻿using System.Collections.Generic;
+
+namespace SonicRoute
+{
+    /// <summary>快捷键动作定义与组合键解析。</summary>
+    public static class HotkeyActions
+    {
+        public const string ActSwitchOutput = "切换当前应用快捷设备";
+        public const string ActMute = "静音当前应用";
+        public const string ActMuteInput = "麦克风静音当前应用";
+        public const string ActVolUp = "增大当前应用音量";
+        public const string ActVolDown = "减小当前应用音量";
+        public const string ActSystemVolUp = "增大系统默认输出音量";
+        public const string ActSystemVolDown = "减小系统默认输出音量";
+        public const string ActPanel = "打开快速面板";
+        /// <summary>切换全局应用的输出设备（所有有音频会话的应用切到下一个保留设备）。</summary>
+        public const string ActSwitchAllOutput = "切换全局应用输出设备";
+        /// <summary>清除全部应用（含已退出应用）的持久化输出/输入路由；保留音量与系统默认设备。</summary>
+        public const string ActResetAllApps = "还原全部应用默认设备";
+        /// <summary>切换全局应用的输入设备（跟随麦克风选项，同 ActSwitchInput）。</summary>
+        public const string ActSwitchAllInput = "切换全局应用输入设备";
+        /// <summary>切换系统默认输出设备（改的是系统默认，非按应用路由）。</summary>
+        public const string ActSetDefaultOutput = "切换系统默认输出设备";
+        /// <summary>切换系统默认输入设备（无需开启麦克风选项，始终可用）。</summary>
+        public const string ActSetDefaultInput = "切换系统默认输入设备";
+        /// <summary>麦克风选项开启后才显示/注册的动作：切换当前应用的录音（输入）设备。</summary>
+        public const string ActSwitchInput = "切换当前应用麦克风设备";
+
+        public static readonly string[] All =
+        {
+            ActVolUp,
+            ActVolDown,
+            ActSystemVolUp,
+            ActSystemVolDown,
+            ActSwitchOutput,
+            ActMute,
+            ActMuteInput,
+            ActSwitchAllOutput,
+            ActSwitchAllInput,
+            ActResetAllApps,
+            ActSetDefaultOutput,
+            ActSetDefaultInput,
+            ActSwitchInput,
+            ActPanel
+        };
+
+        /// <summary>快捷键分组：L10n 分类键 → 该组动作（用于快捷键设置页分类展示）。</summary>
+        public static readonly (string L10nKey, string[] Actions)[] Groups =
+        {
+            ("Hk.CatVolume", new[] { ActVolUp, ActVolDown, ActSystemVolUp, ActSystemVolDown, ActMute, ActMuteInput }),
+            ("Hk.CatApp", new[] { ActSwitchOutput, ActSwitchInput }),
+            ("Hk.CatGlobal", new[] { ActSwitchAllOutput, ActSwitchAllInput, ActResetAllApps, ActSetDefaultOutput, ActSetDefaultInput }),
+            ("Hk.CatUi", new[] { ActPanel }),
+        };
+
+        public static readonly Dictionary<string, string> Defaults = new()
+        {
+            [ActVolUp] = "Ctrl+Alt+WheelUp",
+            [ActVolDown] = "Ctrl+Alt+WheelDown",
+            [ActSystemVolUp] = "Ctrl+Alt+Shift+WheelUp",
+            [ActSystemVolDown] = "Ctrl+Alt+Shift+WheelDown",
+            [ActSwitchOutput] = "Ctrl+Alt+D",
+            [ActMute] = "Ctrl+Shift+M",   // Ctrl+Alt+M 常被其他程序注册（本机实测被占用），改用 Ctrl+Shift+M
+            [ActMuteInput] = "Ctrl+Shift+N",      // 麦克风静音，与扬声器静音 Ctrl+Shift+M 区分
+            [ActSwitchAllOutput] = "Ctrl+Alt+Shift+O", // 切换全局应用输出设备
+            [ActSwitchAllInput] = "Ctrl+Alt+Shift+I",  // 切换全局应用输入设备
+            [ActResetAllApps] = "Ctrl+Alt+Shift+R",     // 还原全部应用默认设备
+            [ActSetDefaultOutput] = "Ctrl+Alt+O", // 切换系统默认输出设备
+            [ActSetDefaultInput] = "Ctrl+Alt+I",  // 切换系统默认输入设备（无需麦克风选项）
+            [ActSwitchInput] = "Ctrl+Alt+Shift+D", // 麦克风选项开启后：切换当前应用麦克风设备
+            [ActPanel] = "Ctrl+Alt+Space",
+        };
+
+        /// <summary>动作的本地化显示名。</summary>
+        public static string DisplayName(string action) => action switch
+        {
+            ActSwitchOutput => L10n.T("Act.SwitchOutput"),
+            ActMute => L10n.T("Act.Mute"),
+            ActMuteInput => L10n.T("Act.MuteInput"),
+            ActVolUp => L10n.T("Act.VolUp"),
+            ActVolDown => L10n.T("Act.VolDown"),
+            ActSystemVolUp => L10n.T("Act.SystemVolUp"),
+            ActSystemVolDown => L10n.T("Act.SystemVolDown"),
+            ActPanel => L10n.T("Act.Panel"),
+            ActResetAllApps => L10n.T("Act.ResetAllApps"),
+            ActSwitchAllOutput => L10n.T("Act.SwitchAllOutput"),
+            ActSwitchAllInput => L10n.T("Act.SwitchAllInput"),
+            ActSetDefaultOutput => L10n.T("Act.SetDefaultOutput"),
+            ActSetDefaultInput => L10n.T("Act.SetDefaultInput"),
+            ActSwitchInput => L10n.T("Act.SwitchInput"),
+            _ => action
+        };
+
+    }
+}
