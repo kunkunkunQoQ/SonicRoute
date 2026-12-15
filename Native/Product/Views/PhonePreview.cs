@@ -727,6 +727,24 @@ internal sealed partial class PhonePreview : IDisposable
         return confirmed;
     }
 
+    internal async Task DetachAppAsync(string id, string pin)
+    {
+        var detached = Connections.DetachAppAlias(id, pin);
+        QueueSourceReconciliation();
+        ScheduleAdbToolsReconciliation();
+        UpdatePlaybackConnections();
+        await Store.FlushAsync().ConfigureAwait(false);
+        Notify();
+        if (detached != null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try { await appTransport.ReconnectAsync(detached, token).ConfigureAwait(false); }
+                catch { }
+            }, CancellationToken.None);
+        }
+    }
+
     internal void SetPolicy(string id, AndroidConnectionPolicy mode)
     {
         Connections.SetConnectionPolicy(id, mode);

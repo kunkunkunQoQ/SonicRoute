@@ -30,6 +30,14 @@ internal sealed partial class PhoneDevicePageView
         bool Selected() => _active && !IsConnectionPage && !_busy && phone.Store.Profile.Id == profile.Id;
         if (profile.AppPublicKeySha256 is { } pin)
         {
+            items.Add(new UiMenuItem
+            {
+                Text = L10n.T("Phone.UnlinkApp"),
+                Click = () =>
+                {
+                    if (Selected()) RunBusy(_ => phone.DetachAppAsync(profile.Id, pin), "Phone.UnlinkAppDone");
+                }
+            });
             items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasForget"), Click = () =>
             {
                 bool confirmed = false;
@@ -58,6 +66,8 @@ internal sealed partial class PhoneDevicePageView
         }
         items.Add(new UiMenuItem { Text = L10n.T("Phone.SrapAliasBind"), Enabled = choices.Count != 0,
             Tooltip = choices.Count == 0 ? L10n.T("Phone.SrapAliasAvailability") : null, SubItems = choices });
+        items.Add(new UiMenuItem { Text = L10n.T("Phone.UnlinkApp"), Enabled = false,
+            Tooltip = L10n.T("Phone.UnlinkAppUnavailable") });
     }
 
     private float RenderAppConnection(D2dTarget g, UiThemePalette t, float x, float y, float w)
@@ -191,7 +201,8 @@ internal sealed partial class PhoneDevicePageView
     }
 
     private AndroidAudioSource? ActiveAudio(AndroidDevice device, string package) => _actions.Host.Phone.Sources.Sources.FirstOrDefault(source =>
-        AndroidDeviceIdentity.Matches(source.Device, device) && source.App.Package == package && source.Session.State.State != CaptureState.Failed);
+        AndroidDeviceIdentity.Matches(source.Device, device) && source.Session.State.State != CaptureState.Failed &&
+        (source.Device.IsApp || source.App.Package == package));
 
     private string CapturePackage(AndroidDevice? app) => app == null ? AndroidApp.DeviceAudioPackage :
         _actions.Host.Phone.Operations.AppCapture(app)?.LocalSourceKey ?? AndroidApp.DeviceAudioPackage;
@@ -287,7 +298,14 @@ internal sealed partial class PhoneDevicePageView
             var permission = device == null ? null : host.Phone.Operations.AppCapture(device);
             string package = permission?.LocalSourceKey ?? AndroidApp.DeviceAudioPackage;
             if (ActiveAudio(_activeDevice, package) is { } playing)
-                RunBusy(ct => host.Phone.Sources.RemoveApplicationAsync(playing.Device, package).WaitAsync(ct));
+                RunBusy(ct => host.Phone.Sources.RemoveAsync(playing.Id).WaitAsync(ct));
+            else if (device != null && permission != null && permission.LocalSourceKey != null)
+            {
+                var initialTargets = permission.IsDeviceMedia
+                    ? SrapCaptureTargets.WholeDevice
+                    : SrapCaptureTargets.ForApps([package]);
+                ApplyAppCaptureTargets(device, initialTargets, "replace");
+            }
             else if (host.Phone.Connections.ForFeature(_activeDevice, PhoneFeature.Capture, package) is { } target)
             {
                 var app = package == AndroidApp.DeviceAudioPackage ? AndroidApp.DeviceAudio :
@@ -302,7 +320,8 @@ internal sealed partial class PhoneDevicePageView
                     {
                         if (await host.Phone.TryStartCooperativeAppCaptureAsync(target, app, false, ct).ConfigureAwait(false) == null)
                         {
-                            await host.Phone.RequestPhoneSharingAsync(device, false, ct).ConfigureAwait(false);
+                            var targets = app.IsDeviceAudio ? SrapCaptureTargets.WholeDevice : SrapCaptureTargets.ForApps([app.Package]);
+                            await host.Phone.RequestPhoneSharingAsync(device, false, ct, targets).ConfigureAwait(false);
                             awaitingPermission = true;
                         }
                     }
@@ -342,6 +361,24 @@ internal sealed partial class PhoneDevicePageView
             default:
                 return false;
         }
+    }
+
+    private void ApplyAppCaptureTargets(AndroidDevice appDevice, SrapCaptureTargets targets, string action)
+    {
+        bool waitingConsent = false;
+        bool busy = false;
+        RunBusy(async ct =>
+        {
+            try
+            {
+                (_, waitingConsent) = await _actions.Host.Phone.SetAppCaptureTargetsAsync(appDevice, targets, action, ct).ConfigureAwait(false);
+            }
+            catch (SrapException error) when (error.Code == "busy") { busy = true; }
+        }, completedText: () =>
+        {
+            if (waitingConsent || busy) _requestedSharing = (appDevice, false);
+            return busy ? L10n.T("Phone.SharingBusy") : waitingConsent ? L10n.T("Phone.WaitPhoneSharing") : "";
+        });
     }
 
     private void RequestSharing(AndroidDevice device, bool screen)

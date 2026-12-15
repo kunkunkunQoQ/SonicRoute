@@ -4,8 +4,14 @@ namespace SonicRoute.AndroidAudio;
 public sealed class AndroidAudioSource
 {
     private AndroidApp _app;
+    private SrapCaptureTargets? _captureTargets;
+    private string? _dynamicDisplayName;
+    private byte[]? _dynamicIconPng;
     public AndroidDevice Device { get; }
     public AndroidApp App => Volatile.Read(ref _app);
+    public SrapCaptureTargets? CaptureTargets => Volatile.Read(ref _captureTargets);
+    public string? DynamicDisplayName => Volatile.Read(ref _dynamicDisplayName);
+    public byte[]? DynamicIconPng => Volatile.Read(ref _dynamicIconPng);
     public string Id { get; }
     public AndroidAudioSession Session { get; }
     public bool KeepPhoneAudio { get; }
@@ -16,6 +22,7 @@ public sealed class AndroidAudioSource
     internal object? DisplayOwner;
     internal string? InitialOutputId;
     internal string?[]? InitialOutputs;
+    internal IReadOnlyList<string>? InitialTargetPackages;
     internal bool RememberRestoredSelection;
     internal bool Resuming;
     internal bool SuppressRetention;
@@ -26,6 +33,27 @@ public sealed class AndroidAudioSource
         Device = device; _app = app; Session = session; KeepPhoneAudio = keepPhoneAudio;
         Id = $"android:{device.Serial}:{app.Package}:{app.Uid}";
         Lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime, attachment);
+        if (device.IsApp)
+        {
+            _captureTargets = app.IsDeviceAudio
+                ? SrapCaptureTargets.WholeDevice
+                : new SrapCaptureTargets(false, [app.Package]);
+        }
+    }
+
+    internal bool UpdateCaptureTargets(SrapCaptureTargets targets, string? displayName, byte[]? iconPng)
+    {
+        var currentTargets = Volatile.Read(ref _captureTargets);
+        string? currentName = Volatile.Read(ref _dynamicDisplayName);
+        byte[]? currentIcon = Volatile.Read(ref _dynamicIconPng);
+        bool sameIcon = ReferenceEquals(iconPng, currentIcon)
+            || iconPng != null && currentIcon != null && iconPng.AsSpan().SequenceEqual(currentIcon);
+        if (targets.SameTargets(currentTargets) && string.Equals(displayName, currentName, StringComparison.Ordinal) && sameIcon)
+            return false;
+        Volatile.Write(ref _captureTargets, targets);
+        Volatile.Write(ref _dynamicDisplayName, displayName);
+        Volatile.Write(ref _dynamicIconPng, iconPng);
+        return true;
     }
 
     internal bool UpdateMetadata(AndroidApp resolved)
@@ -114,15 +142,20 @@ public sealed class AndroidAudioManager : IAsyncDisposable
     public Task<AndroidAudioSource> AddAsync(AndroidDevice device, AndroidApp app, bool keepPhoneAudio = true, string? outputId = null, bool displayOwned = false) =>
         AddCore(device, app, keepPhoneAudio, outputId, displayOwned, null);
 
+    internal Task<AndroidAudioSource> AddWithTargetsAsync(AndroidDevice device, AndroidApp app, IReadOnlyList<string>? targetPackages,
+        bool keepPhoneAudio = true, string? outputId = null, bool displayOwned = false) =>
+        AddCore(device, app, keepPhoneAudio, outputId, displayOwned, null, targetPackages: targetPackages);
+
     internal Task<AndroidAudioSource> ResumeAsync(AndroidDevice device, AndroidApp app, string?[] outputs) =>
         AddCore(device, app, outputs.Contains(AndroidAudioSession.SourcePhoneOutputId), outputs[0], false, outputs);
 
-    internal Task<AndroidAudioSource> PlayPhoneRequestAsync(AndroidDevice device, AndroidApp app, string?[] computerOutputs) =>
+    internal Task<AndroidAudioSource> PlayPhoneRequestAsync(AndroidDevice device, AndroidApp app, string?[] computerOutputs,
+        IReadOnlyList<string>? targetPackages = null) =>
         AddCore(device, app, true, computerOutputs[0], false,
-            AppCapturePermission.WithLocalPlayback(device, computerOutputs), phoneRequest: true);
+            AppCapturePermission.WithLocalPlayback(device, computerOutputs), phoneRequest: true, targetPackages: targetPackages);
 
     private Task<AndroidAudioSource> AddCore(AndroidDevice device, AndroidApp app, bool keepPhoneAudio, string? outputId,
-        bool displayOwned, string?[]? initialOutputs, bool phoneRequest = false)
+        bool displayOwned, string?[]? initialOutputs, bool phoneRequest = false, IReadOnlyList<string>? targetPackages = null)
     {
         if (_mayCapture?.Invoke(device) == false) throw new OperationCanceledException();
         if (device.IsApp) AppCapturePermission.Require(_appCapture?.Invoke(device), app, keepPhoneAudio);
@@ -154,7 +187,7 @@ public sealed class AndroidAudioManager : IAsyncDisposable
                 && replaced.Session.State.State != CaptureState.Failed)
                 return replaced.Started.Task; // a repeated drop shares the exact in-flight start or live source
             bool Conflicts(AndroidAudioSource other) => AndroidDeviceIdentity.Matches(other.Device, device)
-                && (other.App.Package == app.Package || other.App.IsDeviceAudio || app.IsDeviceAudio);
+                && ((other.Device.IsApp && device.IsApp) || other.App.Package == app.Package || other.App.IsDeviceAudio || app.IsDeviceAudio);
             var conflicts = _sources.Where(Conflicts).ToArray();
             // Include already-retiring captures: a rapid device -> app -> second app
             // switch must finish releasing the device policy before either app starts.
@@ -180,6 +213,9 @@ public sealed class AndroidAudioManager : IAsyncDisposable
             foreach (var conflict in conflicts) Detach(conflict);
             source = CreateSource(device, app, keepPhoneAudio, outputId, displayOwned ? new object() : null, previous, index);
             source.InitialOutputs = initialOutputs;
+            source.InitialTargetPackages = device.IsApp && targetPackages is { Count: > 0 } ? targetPackages : null;
+            if (source.InitialTargetPackages is { Count: > 0 } initialApps)
+                source.UpdateCaptureTargets(SrapCaptureTargets.ForApps(initialApps), null, null);
             source.Resuming = initialOutputs != null;
             starts.Add(new PendingStart(source, releaseBeforeStart));
             if (app.IsDeviceAudio && previousApps.Count != 0) _resumeAfterDevice[source] = previousApps;
@@ -283,6 +319,22 @@ public sealed class AndroidAudioManager : IAsyncDisposable
             source.Session.SetSmartVolume(resolve(source.Device, source.App.Package));
     }
 
+    internal bool UpdateCaptureTargets(AndroidAudioSource source, SrapCaptureTargets targets, string? displayName, byte[]? iconPng)
+    {
+        bool changed;
+        lock (_gate)
+        {
+            if (!_sources.Contains(source)) return false;
+            changed = source.UpdateCaptureTargets(targets, displayName, iconPng);
+        }
+        if (changed)
+        {
+            NotifySource(source.Id);
+            Notify();
+        }
+        return changed;
+    }
+
     internal bool UpdateAppMetadata(AndroidDevice device, AndroidApp resolved, Func<bool>? isCurrent = null)
     {
         if (resolved.IsDeviceAudio || string.IsNullOrWhiteSpace(resolved.Package)) return false;
@@ -320,7 +372,7 @@ public sealed class AndroidAudioManager : IAsyncDisposable
             if (source.InitialOutputs != null)
                 await ((IMultiOutputAudioSession)source.Session).SetOutputsAsync(source.InitialOutputs).ConfigureAwait(false);
             else await source.Session.SetOutputAsync(outputId).ConfigureAwait(false);
-            await source.Session.StartAsync(source.Device, source.App, keepPhoneAudio, source.Lifetime.Token).ConfigureAwait(false);
+            await source.Session.StartAsync(source.Device, source.App, keepPhoneAudio, source.Lifetime.Token, source.InitialTargetPackages).ConfigureAwait(false);
             if (source.RememberRestoredSelection)
             {
                 lock (_gate)

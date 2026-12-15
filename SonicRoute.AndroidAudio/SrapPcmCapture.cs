@@ -5,10 +5,72 @@ using System.Threading.Channels;
 
 namespace SonicRoute.AndroidAudio;
 
+public sealed record SrapCaptureTargets(bool DeviceMedia, IReadOnlyList<string> AppKeys)
+{
+    public const int MaxApps = 32;
+    public static readonly SrapCaptureTargets WholeDevice = new(true, Array.Empty<string>());
+
+    public static SrapCaptureTargets ForApps(IEnumerable<string> packages)
+    {
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>();
+        foreach (string pkg in packages)
+        {
+            if (string.IsNullOrEmpty(pkg) || pkg.Length > 255) throw new SrapException("invalid_argument");
+            try { AdbClient.ValidatePackage(pkg); }
+            catch (ArgumentException) { throw new SrapException("invalid_argument"); }
+            if (seen.Add(pkg)) list.Add(pkg);
+            if (list.Count > MaxApps) throw new SrapException("invalid_argument");
+        }
+        if (list.Count == 0) throw new SrapException("invalid_argument");
+        return new(false, list.ToArray());
+    }
+
+    public bool ContainsApp(string package) =>
+        !DeviceMedia && AppKeys.Contains(package, StringComparer.Ordinal);
+
+    public bool SameTargets(SrapCaptureTargets? other) =>
+        other != null && DeviceMedia == other.DeviceMedia &&
+        AppKeys.Count == other.AppKeys.Count &&
+        AppKeys.SequenceEqual(other.AppKeys, StringComparer.Ordinal);
+
+    internal static SrapCaptureTargets? TryParse(JsonElement body)
+    {
+        string? mode = SrapClient.Text(body, "mode");
+        if (mode == "device_media")
+        {
+            if (body.TryGetProperty("appKeys", out var emptyArr) &&
+                (emptyArr.ValueKind != JsonValueKind.Array || emptyArr.GetArrayLength() != 0))
+                return null;
+            return WholeDevice;
+        }
+        if (mode != "apps" || !body.TryGetProperty("appKeys", out var arr) || arr.ValueKind != JsonValueKind.Array)
+            return null;
+        int len = arr.GetArrayLength();
+        if (len is < 1 or > MaxApps) return null;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var list = new List<string>(len);
+        foreach (var item in arr.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.String || item.GetString() is not { Length: >= 1 and <= 255 } pkg)
+                return null;
+            try { AdbClient.ValidatePackage(pkg); }
+            catch (ArgumentException) { return null; }
+            if (seen.Add(pkg)) list.Add(pkg);
+        }
+        return list.Count == 0 ? null : new(false, list.ToArray());
+    }
+}
+
 internal sealed record AppCapturePermission(string? Package, string? Reason, string? Grant, bool PlayOnComputer = false,
-    bool IsDeviceMedia = false, string? Label = null)
+    bool IsDeviceMedia = false, string? Label = null, bool SupportsDynamicTargets = false, bool Reusable = false)
 {
     internal string? LocalSourceKey => IsDeviceMedia ? AndroidApp.DeviceAudioPackage : Package;
+
+    internal bool AllowsPackage(string package) =>
+        package == AndroidApp.DeviceAudioPackage
+            ? IsDeviceMedia
+            : SupportsDynamicTargets || string.Equals(Package, package, StringComparison.Ordinal);
 
     internal bool SameGrant(AppCapturePermission? other) =>
         other != null
@@ -16,7 +78,9 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
         && Reason == other.Reason
         && Grant == other.Grant
         && PlayOnComputer == other.PlayOnComputer
-        && IsDeviceMedia == other.IsDeviceMedia;
+        && IsDeviceMedia == other.IsDeviceMedia
+        && SupportsDynamicTargets == other.SupportsDynamicTargets
+        && Reusable == other.Reusable;
 
     internal static string?[] WithLocalPlayback(AndroidDevice source, IReadOnlyList<string?> desired)
     {
@@ -54,7 +118,13 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
         string? grant = cap.Limits.GetValueOrDefault("grant");
         bool hasGrant = grant is { Length: > 0 and <= 20 } && grant.All(char.IsAsciiDigit);
         bool autoplay = hasGrant && cap.Limits.GetValueOrDefault("autoplay") == "pc_output_v1";
-        if (deviceMedia) return cap.Scope == "device_media" && hasGrant ? new(null, null, grant, autoplay, true) : null;
+        if (deviceMedia)
+        {
+            if (cap.Scope != "device_media" || !hasGrant) return null;
+            bool dynamicTargets = cap.Limits.GetValueOrDefault("targets") == "dynamic_multi_v1";
+            bool reusable = cap.Limits.GetValueOrDefault("reusable") == "1";
+            return new(null, null, grant, autoplay, true, null, dynamicTargets, reusable);
+        }
         const string prefix = "other_app:";
         if (cap.Scope?.StartsWith(prefix, StringComparison.Ordinal) != true) return null;
         string package = cap.Scope[prefix.Length..];
@@ -74,6 +144,14 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
             if (!grant.IsDeviceMedia) throw new SrapException("unsupported");
             return;
         }
+        if (grant.SupportsDynamicTargets)
+        {
+            if (string.IsNullOrEmpty(app.Package) || app.Package.Length > 255)
+                throw new SrapException("invalid_argument");
+            try { AdbClient.ValidatePackage(app.Package); }
+            catch (ArgumentException) { throw new SrapException("invalid_argument"); }
+            return;
+        }
         if (grant.Package == null || !string.Equals(grant.Package, app.Package, StringComparison.Ordinal))
             throw new SrapException("permission_required", grant.Reason);
     }
@@ -81,7 +159,7 @@ internal sealed record AppCapturePermission(string? Package, string? Reason, str
 
 // The TLS reader only validates and enqueues complete packets. The receiver grants
 // new credit after writing PCM into the existing playback source.
-internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
+internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app, IReadOnlyList<string>? targetPackages = null)
 {
     private const int Window = SrapPcmOutput.Window;
     private const int Header = 12;
@@ -89,7 +167,8 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
         new BoundedChannelOptions(Window) { SingleReader = true, SingleWriter = true });
     private readonly object gate = new();
     private readonly AppCapturePermission? expected = session.Capabilities.Capture;
-    private readonly string capability = app.IsDeviceAudio ? "audio.capture.device" : "audio.capture.app";
+    private readonly string capability = app.IsDeviceAudio || session.Capabilities.Capture?.SupportsDynamicTargets == true
+        ? "audio.capture.device" : "audio.capture.app";
     private CancellationTokenSource? run;
     private HashSet<uint>? canceledBeforeStart = [];
     private Exception? failure;
@@ -117,7 +196,15 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app)
             {
                 ["encoding"] = SrapSession.PcmEncoding, ["keepPhoneAudio"] = true
             };
-            if (app.IsDeviceAudio) parameters["scope"] = "device_media";
+            if (targetPackages is { Count: > 0 })
+            {
+                if (expected?.SupportsDynamicTargets != true) throw new SrapException("unsupported");
+                var validated = SrapCaptureTargets.ForApps(targetPackages);
+                var array = new JsonArray();
+                foreach (string pkg in validated.AppKeys) array.Add((JsonNode?)JsonValue.Create(pkg));
+                parameters["appKeys"] = array;
+            }
+            else if (app.IsDeviceAudio) parameters["scope"] = "device_media";
             else parameters["appKey"] = app.Package;
             var result = await session.RequestAsync("audio.capture.start", capability, parameters, ct).ConfigureAwait(false);
             if (!result.TryGetProperty("streamId", out var field) || !field.TryGetUInt32(out uint id) || id == 0 || (id & 1) != 0)

@@ -118,8 +118,22 @@ internal sealed partial class PhonePreview
     private bool PublishAppMetadata(AndroidDevice device, AndroidApp app, CancellationToken attachment, long epoch)
     {
         var session = device.IsApp ? appTransport.Session(device) : null;
-        return Sources.UpdateAppMetadata(device, app, () => !attachment.IsCancellationRequested
+        bool updated = Sources.UpdateAppMetadata(device, app, () => !attachment.IsCancellationRequested
             && (!device.IsApp || session != null && !session.Token.IsCancellationRequested && session.CatalogEpoch == epoch));
+        if (device.IsApp && !attachment.IsCancellationRequested)
+        {
+            foreach (var source in Sources.Sources)
+            {
+                if (!source.Device.IsApp || !AndroidDeviceIdentity.Matches(source.Device, device)) continue;
+                var targets = source.CaptureTargets;
+                if (targets is { DeviceMedia: false } && targets.ContainsApp(app.Package))
+                {
+                    var (label, icon) = FormatAppCaptureTargetDisplay(source.Device, targets);
+                    updated |= Sources.UpdateCaptureTargets(source, targets, label, icon);
+                }
+            }
+        }
+        return updated;
     }
 
     internal void PruneDisconnectedAppMetadata()

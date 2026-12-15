@@ -90,6 +90,11 @@ internal sealed partial class PhoneDevicePageView
                     _ => UiMenuItem.Information(title, route != null)
                 });
             }
+            if (channels.App is { } appDevice && (phone.Operations.AppCapture(appDevice)?.SupportsDynamicTargets == true || phone.CanRequestPhoneSharing(appDevice)))
+            {
+                items.Add(UiMenuItem.Separator());
+                items.Add(CaptureTargetsMenu(appDevice, profile, profileId));
+            }
             if (channels.App != null && PcListeningMenu(channels.App, profileId) is { } listen)
             {
                 items.Add(UiMenuItem.Separator());
@@ -120,6 +125,97 @@ internal sealed partial class PhoneDevicePageView
                 })) read.Dispose();
             }
         }
+    }
+
+    private UiMenuItem CaptureTargetsMenu(AndroidDevice appDevice, AndroidPhoneProfile profile, string profileId)
+    {
+        var phone = _actions.Host.Phone;
+        var active = phone.FindActiveAppCapture(appDevice);
+        var current = phone.EffectiveAppCaptureTargets(appDevice);
+        bool Current() => _active && !_busy && !IsConnectionPage && phone.Store.Profile.Id == profileId && CurrentApp(appDevice);
+
+        var sub = new List<UiMenuItem>
+        {
+            new()
+            {
+                Text = L10n.T("Phone.CaptureAllAudio"),
+                Icon = UiIcon.Phone,
+                Checked = active != null && current?.DeviceMedia == true,
+                Click = () =>
+                {
+                    if (Current()) ApplyAppCaptureTargets(appDevice, SrapCaptureTargets.WholeDevice, "replace");
+                }
+            }
+        };
+
+        var candidatePackages = new List<string>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (current is { DeviceMedia: false })
+        {
+            foreach (string pkg in current.AppKeys)
+                if (seen.Add(pkg)) candidatePackages.Add(pkg);
+        }
+        foreach (var retained in profile.RetainedApps)
+        {
+            if (retained.IsDeviceAudio) continue;
+            if (seen.Add(retained.Package)) candidatePackages.Add(retained.Package);
+            if (candidatePackages.Count >= 12) break;
+        }
+
+        if (candidatePackages.Count > 0)
+        {
+            sub.Add(UiMenuItem.Separator());
+            foreach (string pkg in candidatePackages)
+            {
+                var meta = phone.ResolveKnownAppMetadata(appDevice, pkg);
+                bool selected = active != null && current?.ContainsApp(pkg) == true;
+                sub.Add(new UiMenuItem
+                {
+                    Text = meta.Name,
+                    Checked = selected,
+                    Click = () =>
+                    {
+                        if (!Current()) return;
+                        string action = selected
+                            ? "remove"
+                            : (active != null && current is { DeviceMedia: false } ? "add" : "replace");
+                        ApplyAppCaptureTargets(appDevice, SrapCaptureTargets.ForApps([pkg]), action);
+                    }
+                });
+            }
+        }
+
+        if (phone.Operations.CanListApps(appDevice))
+        {
+            sub.Add(UiMenuItem.Separator());
+            sub.Add(new UiMenuItem
+            {
+                Text = L10n.T("Phone.ManagePhoneApps"),
+                Icon = UiIcon.Apps,
+                Click = () => { if (Current()) OpenCatalog(appDevice); }
+            });
+        }
+
+        if (active != null)
+        {
+            sub.Add(UiMenuItem.Separator());
+            sub.Add(new UiMenuItem
+            {
+                Text = L10n.T("Phone.SrapCaptureStop"),
+                Icon = UiIcon.Pause,
+                Click = () =>
+                {
+                    if (Current()) RunBusy(ct => phone.Sources.RemoveAsync(active.Id).WaitAsync(ct));
+                }
+            });
+        }
+
+        return new UiMenuItem
+        {
+            Text = L10n.T("Phone.CaptureTargetsMenu"),
+            Icon = UiIcon.Headphones,
+            SubItems = sub
+        };
     }
 
     private static string ChannelLabel(AndroidDevice? device) =>

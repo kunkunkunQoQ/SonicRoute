@@ -8,6 +8,7 @@ internal sealed partial class PhonePreview
 {
     private readonly Dictionary<string, (SrapSession Session, string Grant)> screenRequests = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource> openingMirrors = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (SrapSession Session, SrapCaptureTargets Targets)> pendingAudioTargets = new(StringComparer.Ordinal);
 
     private (AndroidDevice Device, Task<IVirtualDisplayClient> Ready)? ExistingAdbDisplay(AndroidManagedConnection channels, bool mirror)
     {
@@ -96,29 +97,130 @@ internal sealed partial class PhonePreview
             { State: "available", Scope: "local_confirmation" };
     }
 
-    internal async Task RequestPhoneSharingAsync(AndroidDevice device, bool screen, CancellationToken cancel)
+    internal Task RequestPhoneSharingAsync(AndroidDevice device, bool screen, CancellationToken cancel) =>
+        RequestPhoneSharingAsync(device, screen, cancel, targets: null);
+
+    internal async Task RequestPhoneSharingAsync(AndroidDevice device, bool screen, CancellationToken cancel, SrapCaptureTargets? targets)
     {
         if (!CanRequestPhoneSharing(device) || appTransport.Session(device) is not { } session)
             throw new SrapException("permission_required");
+        if (!screen && targets != null && Store.FindProfile(device) is { Id: var profileId })
+        {
+            lock (pendingAudioTargets) pendingAudioTargets[profileId] = (session, targets);
+        }
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel, session.Token, Connections.OperationToken(device));
         string kind = screen ? "screen" : "audio";
-        var result = await session.RequestAsync("sharing.request", "sharing.prompt", new() { ["kind"] = kind }, request.Token)
-            .ConfigureAwait(false);
-        if (SrapClient.Text(result, "kind") != kind || SrapClient.Text(result, "state") != "awaiting_local_consent")
-            throw new SrapException("invalid_argument");
+        await session.RequestSharingAsync(kind, screen ? null : targets, request.Token).ConfigureAwait(false);
     }
 
-    internal async Task RequestCooperativeAppAudioAsync(AndroidDevice device, CancellationToken cancel)
+    internal Task RequestCooperativeAppAudioAsync(AndroidDevice device, CancellationToken cancel) =>
+        RequestCooperativeAppAudioAsync(device, cancel, targets: null);
+
+    internal async Task RequestCooperativeAppAudioAsync(AndroidDevice device, CancellationToken cancel, SrapCaptureTargets? targets)
     {
         var target = device.IsApp ? (Connections.IsCurrent(device) ? device : null) : Connections.BoundAppForAudio(device);
         if (target == null || appTransport.Session(target) is not { } session || !CanRequestCooperativeAppAudio(device))
             throw new SrapException("permission_required");
+        if (targets != null && Store.FindProfile(target) is { Id: var profileId })
+        {
+            lock (pendingAudioTargets) pendingAudioTargets[profileId] = (session, targets);
+        }
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel, session.Token,
             device.IsApp ? Connections.OperationToken(device) : token);
-        var result = await session.RequestAsync("sharing.request", "sharing.prompt", new() { ["kind"] = "audio" }, request.Token)
-            .ConfigureAwait(false);
-        if (SrapClient.Text(result, "kind") != "audio" || SrapClient.Text(result, "state") != "awaiting_local_consent")
-            throw new SrapException("invalid_argument");
+        await session.RequestSharingAsync("audio", targets, request.Token).ConfigureAwait(false);
+    }
+
+    internal AndroidAudioSource? FindActiveAppCapture(AndroidDevice device) =>
+        Sources.Sources.FirstOrDefault(source => source.Device.IsApp && AndroidDeviceIdentity.Matches(source.Device, device)
+            && source.Session.State.State is CaptureState.Starting or CaptureState.Receiving);
+
+    internal SrapCaptureTargets? EffectiveAppCaptureTargets(AndroidDevice device)
+    {
+        var channels = Connections.Get(device);
+        var appDevice = channels.App;
+        if (appDevice == null) return null;
+        if (appTransport.Session(appDevice)?.CaptureTargets is { } live) return live;
+        if (FindActiveAppCapture(appDevice)?.CaptureTargets is { } fromSource) return fromSource;
+        var perm = Operations.AppCapture(appDevice);
+        if (perm == null) return null;
+        return perm.IsDeviceMedia ? SrapCaptureTargets.WholeDevice
+            : perm.Package != null ? new SrapCaptureTargets(false, [perm.Package]) : null;
+    }
+
+    internal (string DisplayName, byte[]? IconPng) FormatAppCaptureTargetDisplay(AndroidDevice device, SrapCaptureTargets targets)
+    {
+        if (targets.DeviceMedia || targets.AppKeys.Count == 0)
+            return (Store.GetDisplayName(device), null);
+        foreach (string pkg in targets.AppKeys) EnqueueAppMetadataResolution(device, pkg);
+        var first = ResolveKnownAppMetadata(device, targets.AppKeys[0]);
+        string label = targets.AppKeys.Count == 1 ? first.Name : $"{first.Name} +{targets.AppKeys.Count - 1}";
+        return (label, first.IconPng);
+    }
+
+    internal async Task<(AndroidAudioSource? Source, bool WaitingConsent)> SetAppCaptureTargetsAsync(
+        AndroidDevice device, SrapCaptureTargets targets, string action = "replace", CancellationToken cancel = default)
+    {
+        var channels = Connections.Get(device);
+        var appDevice = channels.App ?? throw new SrapException("stale_session");
+        var session = appTransport.Session(appDevice) ?? throw new SrapException("stale_session");
+        var active = FindActiveAppCapture(appDevice);
+        if (active != null && session.SupportsDynamicCaptureTargets)
+        {
+            if (action == "remove")
+            {
+                var currentTargets = session.CaptureTargets ?? active.CaptureTargets;
+                if (currentTargets is { DeviceMedia: false })
+                {
+                    var remaining = currentTargets.AppKeys.Where(pkg => !targets.AppKeys.Contains(pkg, StringComparer.Ordinal)).ToArray();
+                    if (remaining.Length == 0)
+                    {
+                        await Sources.RemoveAsync(active.Id).WaitAsync(cancel).ConfigureAwait(false);
+                        return (null, false);
+                    }
+                }
+            }
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, session.Token, Connections.OperationToken(appDevice));
+            var updated = await session.SetCaptureTargetsAsync(targets.DeviceMedia, targets.AppKeys, action, linked.Token).ConfigureAwait(false);
+            var (label, icon) = FormatAppCaptureTargetDisplay(appDevice, updated);
+            Sources.UpdateCaptureTargets(active, updated, label, icon);
+            return (active, false);
+        }
+        var perm = session.Capabilities.Capture;
+        bool canOpenNow = perm != null && (targets.DeviceMedia
+            ? perm.IsDeviceMedia
+            : perm.SupportsDynamicTargets || (targets.AppKeys.Count == 1 && string.Equals(perm.Package, targets.AppKeys[0], StringComparison.Ordinal)));
+        if (canOpenNow)
+        {
+            if (action == "remove") return (null, false);
+            var startApp = targets.DeviceMedia ? AndroidApp.DeviceAudio : ResolveKnownAppMetadata(appDevice, targets.AppKeys[0], perm?.Label);
+            if (!targets.DeviceMedia)
+                foreach (string pkg in targets.AppKeys) EnqueueAppMetadataResolution(appDevice, pkg);
+            var started = await Sources.AddWithTargetsAsync(appDevice, startApp, targets.DeviceMedia ? null : targets.AppKeys, keepPhoneAudio: true)
+                .WaitAsync(cancel).ConfigureAwait(false);
+            var (label, icon) = FormatAppCaptureTargetDisplay(appDevice, targets);
+            Sources.UpdateCaptureTargets(started, targets, label, icon);
+            return (started, false);
+        }
+        if (CanRequestPhoneSharing(appDevice))
+        {
+            if (action == "remove") return (null, false);
+            await RequestPhoneSharingAsync(appDevice, screen: false, cancel, targets).ConfigureAwait(false);
+            return (null, true);
+        }
+        throw new SrapException("permission_required");
+    }
+
+    private SrapCaptureTargets? ConsumePendingAudioTargets(string profileId, SrapSession session)
+    {
+        lock (pendingAudioTargets)
+        {
+            if (pendingAudioTargets.TryGetValue(profileId, out var pending) && ReferenceEquals(pending.Session, session))
+            {
+                pendingAudioTargets.Remove(profileId);
+                return pending.Targets;
+            }
+            return null;
+        }
     }
 
     internal async Task<AndroidAudioSource?> TryStartCooperativeAppCaptureAsync(AndroidDevice adbDevice, AndroidApp app, bool displayOwned, CancellationToken cancel)
@@ -126,16 +228,21 @@ internal sealed partial class PhonePreview
         // Only reached after the selected ADB capture explicitly reported permission denial.
         if (adbDevice.IsApp || Connections.BoundAppForAudio(adbDevice) is not { } boundApp) return null;
         var permission = Operations.AppCapture(boundApp);
-        if (permission is not { LocalSourceKey: { } grantedKey }) return null;
-        bool matches = app.IsDeviceAudio ? permission.IsDeviceMedia
-            : string.Equals(grantedKey, app.Package, StringComparison.Ordinal);
-        if (!matches) return null;
-        var appTarget = permission.IsDeviceMedia ? AndroidApp.DeviceAudio
-            : ResolveKnownAppMetadata(boundApp, grantedKey,
-                string.Equals(app.Name, grantedKey, StringComparison.Ordinal) ? permission.Label : app.Name,
+        if (permission == null || !permission.AllowsPackage(app.Package)) return null;
+        var appTarget = app.IsDeviceAudio ? AndroidApp.DeviceAudio
+            : ResolveKnownAppMetadata(boundApp, app.Package,
+                string.Equals(app.Name, app.Package, StringComparison.Ordinal) ? permission.Label : app.Name,
                 app.IconPng);
-        if (!permission.IsDeviceMedia) EnqueueAppMetadataResolution(boundApp, grantedKey);
-        return await Sources.AddAsync(boundApp, appTarget, keepPhoneAudio: true, displayOwned: displayOwned).WaitAsync(cancel).ConfigureAwait(false);
+        if (!app.IsDeviceAudio) EnqueueAppMetadataResolution(boundApp, app.Package);
+        var targets = app.IsDeviceAudio ? SrapCaptureTargets.WholeDevice : SrapCaptureTargets.ForApps([app.Package]);
+        var active = FindActiveAppCapture(boundApp);
+        if (active != null && permission.SupportsDynamicTargets)
+        {
+            var (source, _) = await SetAppCaptureTargetsAsync(boundApp, targets, "replace", cancel).ConfigureAwait(false);
+            return source;
+        }
+        return await Sources.AddWithTargetsAsync(boundApp, appTarget, app.IsDeviceAudio ? null : [app.Package], keepPhoneAudio: true, displayOwned: displayOwned)
+            .WaitAsync(cancel).ConfigureAwait(false);
     }
 
     // Called by the serialized source reconciler. Each local screen grant opens one viewer.

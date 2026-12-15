@@ -157,19 +157,68 @@ internal sealed partial class PhoneDevicePageView
     {
         if (_catalogDevice is not { } device || !CurrentCatalog(device)) return;
         if (!_selectedCatalog.Contains(package)) SelectCatalogRow(package, false, false);
-        var store = _actions.Host.Phone.Store;
+        var phone = _actions.Host.Phone;
+        var store = phone.Store;
         string profile = store.Profile.Id;
         var apps = _filteredCatalog.Where(app => _selectedCatalog.Contains(app.Package) &&
             !store.Profile.RetainedApps.Any(kept => kept.Package == app.Package)).ToArray();
-        _actions.ShowMenuAtCursor([new UiMenuItem
+        var selectedPackages = _filteredCatalog.Where(app => _selectedCatalog.Contains(app.Package))
+            .Select(app => app.Package).Take(SrapCaptureTargets.MaxApps).ToArray();
+        var items = new List<UiMenuItem>
         {
-            Text = apps.Length == 0 ? L10n.T("Phone.AddSelectedApps") : string.Format(L10n.T("Phone.AddSelectedAppsCount"), apps.Length),
-            Enabled = apps.Length > 0 && !_busy && !_catalogLoading,
-            Click = () =>
+            new()
             {
-                if (_active && _showCatalog && !_busy && !_catalogLoading && store.Profile.Id == profile && CurrentCatalog(device)) store.RetainMany(apps);
+                Text = apps.Length == 0 ? L10n.T("Phone.AddSelectedApps") : string.Format(L10n.T("Phone.AddSelectedAppsCount"), apps.Length),
+                Enabled = apps.Length > 0 && !_busy && !_catalogLoading,
+                Click = () =>
+                {
+                    if (_active && _showCatalog && !_busy && !_catalogLoading && store.Profile.Id == profile && CurrentCatalog(device)) store.RetainMany(apps);
+                }
             }
-        }]);
+        };
+        var channels = phone.Connections.Get(store.Profile.LastDevice);
+        if (channels.App is { } appDevice && selectedPackages.Length > 0 && !_busy && !_catalogLoading)
+        {
+            var perm = phone.Operations.AppCapture(appDevice);
+            bool canSelectTargets = perm?.SupportsDynamicTargets == true || phone.CanRequestPhoneSharing(appDevice);
+            if (canSelectTargets)
+            {
+                var targets = SrapCaptureTargets.ForApps(selectedPackages);
+                var active = phone.FindActiveAppCapture(appDevice);
+                var liveTargets = phone.EffectiveAppCaptureTargets(appDevice);
+                items.Add(UiMenuItem.Separator());
+                items.Add(new UiMenuItem
+                {
+                    Text = selectedPackages.Length == 1
+                        ? L10n.T("Phone.CaptureOnlyApp")
+                        : string.Format(L10n.T("Phone.CaptureSelectedApps"), selectedPackages.Length),
+                    Icon = UiIcon.Headphones,
+                    Click = () => ApplyAppCaptureTargets(appDevice, targets, "replace")
+                });
+                if (active != null && perm?.SupportsDynamicTargets == true && liveTargets is { DeviceMedia: false })
+                {
+                    bool anyNew = selectedPackages.Any(pkg => !liveTargets.ContainsApp(pkg));
+                    if (anyNew)
+                    {
+                        items.Add(new UiMenuItem
+                        {
+                            Text = L10n.T("Phone.CaptureAddApp"),
+                            Click = () => ApplyAppCaptureTargets(appDevice, targets, "add")
+                        });
+                    }
+                    bool anyPresent = selectedPackages.Any(pkg => liveTargets.ContainsApp(pkg));
+                    if (anyPresent)
+                    {
+                        items.Add(new UiMenuItem
+                        {
+                            Text = L10n.T("Phone.CaptureRemoveApp"),
+                            Click = () => ApplyAppCaptureTargets(appDevice, targets, "remove")
+                        });
+                    }
+                }
+            }
+        }
+        _actions.ShowMenuAtCursor(items);
     }
 }
 #endif

@@ -397,6 +397,104 @@ internal static partial class Program
         await legacy;
         Check((await operations.AppsAsync(peer, ct, [package])).Single() is { Name: "Fixture player", IconPng: null },
             "an older catalog returns the real label without an unsupported icon request");
+
+        // Dynamic multi-app capture, live switching, target change events, and consent reuse
+        var dynamicCaps = new JsonArray
+        {
+            new JsonObject
+            {
+                ["id"] = "audio.capture.device", ["state"] = "available", ["scope"] = "device_media",
+                ["limits"] = new JsonObject
+                {
+                    ["mode"] = "playback_capture", ["pcm"] = SrapSession.PcmEncoding, ["grant"] = "15",
+                    ["targets"] = "dynamic_multi_v1", ["reusable"] = "1"
+                }
+            },
+            new JsonObject { ["id"] = "audio.capture.app", ["state"] = "needs_authorization", ["reason"] = "local_playback_capture_consent" },
+            new JsonObject { ["id"] = "sharing.prompt", ["state"] = "available", ["scope"] = "local_confirmation", ["limits"] = new JsonObject { ["targets"] = "1" } },
+            new JsonObject { ["id"] = "display.mirror", ["state"] = "available", ["scope"] = "one_projection", ["limits"] = new JsonObject { ["codec"] = "h264", ["maxUnit"] = "524288", ["grant"] = "1", ["reusable"] = "1" } }
+        };
+        await Publish(dynamicCaps);
+        Check(session.Capabilities.Capture is { IsDeviceMedia: true, SupportsDynamicTargets: true, Reusable: true, PlayOnComputer: false }
+            && session.Capabilities.Capture.AllowsPackage(AndroidApp.DeviceAudioPackage)
+            && session.Capabilities.Capture.AllowsPackage(package)
+            && session.Capabilities.Capture.AllowsPackage("example.another")
+            && session.SupportsSharingTargets,
+            "dynamic multi-app capability advertises reusable device capture without conflicting with capture.app");
+
+        // sharing.request includes appKeys when sharing.prompt advertises targets=1
+        var shareTask = session.RequestSharingAsync("audio", SrapCaptureTargets.ForApps([package, "example.another"]), ct);
+        var shareReq = await Request("sharing.request");
+        var shareParams = SrapClient.Body(shareReq).GetProperty("params");
+        Check(SrapClient.Text(shareParams, "kind") == "audio" && SrapClient.Text(shareParams, "mode") == "apps"
+            && shareParams.GetProperty("appKeys").EnumerateArray().Select(e => e.GetString()).SequenceEqual([package, "example.another"]),
+            "sharing.request forwards multi-app targets when peer advertises targets=1");
+        await Reply(shareReq, new() { ["kind"] = "audio", ["state"] = "awaiting_local_consent" });
+        await shareTask;
+
+        // Open multi-app capture stream directly via appKeys, then hot-swap targets while PCM stays continuous
+        var multiStart = directCapture.StartAsync(device, app, keepPhoneAudio: true, token: ct, targetPackages: [package, "example.another"]);
+        var multiOpen = await Request("audio.capture.start");
+        var multiParams = SrapClient.Body(multiOpen).GetProperty("params");
+        Check(multiParams.EnumerateObject().Count() == 3
+            && SrapClient.Text(multiParams, "encoding") == SrapSession.PcmEncoding
+            && multiParams.GetProperty("keepPhoneAudio").GetBoolean()
+            && multiParams.GetProperty("appKeys").EnumerateArray().Select(e => e.GetString()).SequenceEqual([package, "example.another"]),
+            "multi-app audio.capture.start sends appKeys array under dynamic_multi_v1");
+        await Reply(multiOpen, new() { ["streamId"] = 60, ["encoding"] = SrapSession.PcmEncoding, ["credit"] = 4 });
+        var multiCredit = await Request("audio.capture.credit");
+        await Ack(multiCredit, 60, 0);
+        await Data(60, 0, 0, [0, 32, 0, 224]);
+        await multiStart;
+        var livePcm = directCapture.Pcm!;
+
+        // Live add a third app without closing stream or PCM player
+        var addTask = session.SetCaptureTargetsAsync(false, ["example.third"], "add", ct);
+        var addReq = await Request("audio.capture.targets.set");
+        var addParams = SrapClient.Body(addReq).GetProperty("params");
+        Check(SrapClient.Text(addParams, "mode") == "apps" && SrapClient.Text(addParams, "action") == "add"
+            && addParams.GetProperty("appKeys").EnumerateArray().Select(e => e.GetString()).SequenceEqual(["example.third"]),
+            "audio.capture.targets.set sends live add request");
+        await Reply(addReq, new() { ["mode"] = "apps", ["appKeys"] = new JsonArray(package, "example.another", "example.third"), ["streamId"] = 60 });
+        var addedTargets = await addTask;
+        Check(!addedTargets.DeviceMedia && addedTargets.AppKeys.SequenceEqual([package, "example.another", "example.third"]),
+            "session updates cached CaptureTargets after live add");
+
+        // Receive audio.capture.targets.changed push event while streaming
+        var targetEventSeen = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnTargetEvent() { if (session.CaptureTargets?.DeviceMedia == true) targetEventSeen.TrySetResult(); }
+        session.CaptureTargetsChanged += OnTargetEvent;
+        try
+        {
+            var pushedEv = new JsonObject
+            {
+                ["type"] = "event", ["seq"] = 100, ["session"] = parent,
+                ["body"] = new JsonObject { ["name"] = "audio.capture.targets.changed", ["mode"] = "device_media", ["appKeys"] = new JsonArray(), ["streamId"] = 60 }
+            };
+            await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Control, 0, JsonSerializer.SerializeToUtf8Bytes(pushedEv))), ct);
+            await targetEventSeen.Task.WaitAsync(ct);
+        }
+        finally { session.CaptureTargetsChanged -= OnTargetEvent; }
+        Check(session.CaptureTargets?.DeviceMedia == true, "audio.capture.targets.changed event updates session targets live");
+
+        // Unrelated display.mirror update (parallel screen toggle) preserves active audio stream & PCM!
+        var withAutoview = (JsonArray)dynamicCaps.DeepClone();
+        withAutoview[3]!["limits"]!["grant"] = "2";
+        withAutoview[3]!["limits"]!["autoview"] = "pc_viewer_v1";
+        await Publish(withAutoview);
+        await Data(60, 1, 1, [0, 32, 0, 224]);
+        await AckConsumed(60, 2);
+        Check(ReferenceEquals(directCapture.Pcm, livePcm) && directCapture.PacketsDecoded == 2 && directCapture.State.State == CaptureState.Receiving,
+            "parallel screen capability updates and live target switches keep audio stream and PCM continuous");
+
+        // Stop stream cleanly; session and reusable grant remain alive
+        var stopMulti = directCapture.StopAsync();
+        await ConfirmStop(60);
+        await stopMulti;
+        Check(directCapture.State.State == CaptureState.Idle && !session.Token.IsCancellationRequested
+            && session.Capabilities.Capture is { Reusable: true, SupportsDynamicTargets: true },
+            "stopping dynamic capture keeps TLS session and reusable grant available");
+
         await store.FlushAsync();
         Console.WriteLine($"PASS {_checks} SRAP capture checks");
     }

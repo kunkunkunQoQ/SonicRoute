@@ -148,7 +148,7 @@ internal sealed class AndroidConnectionManager
             PhoneFeature.Catalog => caps.Allows("catalog.apps"),
             PhoneFeature.Outputs => caps.Allows("audio.devices"),
             PhoneFeature.Playback => session.SupportsPcm,
-            PhoneFeature.Capture => caps.Capture?.LocalSourceKey is { } grant && (package == null || grant == package),
+            PhoneFeature.Capture => caps.Capture != null && (package == null ? caps.Capture.LocalSourceKey != null : caps.Capture.AllowsPackage(package)),
             PhoneFeature.Media => caps.Allows("media.control"),
             PhoneFeature.RouteTest => caps.Allows("audio.devices") && caps.Allows("audio.play") && caps.Allows("audio.route.owned"),
             PhoneFeature.SharedScreen => session.ScreenGrant != null,
@@ -339,6 +339,13 @@ internal sealed class AndroidConnectionManager
     {
         store.SetAppTransportPreference(id, fingerprint, preferApp);
         if (preferApp == null) app?.Close(id);
+    }
+
+    internal AndroidPhoneProfile? DetachAppAlias(string id, string fingerprint)
+    {
+        var detached = store.DetachAppAlias(id, fingerprint);
+        app?.Close(id);
+        return detached;
     }
 
     internal void SetConnectionPolicy(string id, AndroidConnectionPolicy policy)

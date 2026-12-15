@@ -61,6 +61,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private UiThemePalette _theme;
     private ComboPopupWindow? _comboPopup;
+    private PopupMenuWindow? _contextMenu;
     private bool _linkSelected;
     private IReadOnlyList<AndroidAudioSource>? _visibleSources;
     private AndroidDevice? _visibleDevice;
@@ -111,7 +112,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private bool _wired;
     private int _phoneChangePending;
 
-    internal bool HasOpenModal => (_comboPopup is { IsVisible: true }) || _inlineEdit.IsOpen;
+    internal bool HasOpenModal => (_comboPopup is { IsVisible: true }) || (_contextMenu is { IsDisposed: false, IsVisible: true }) || _inlineEdit.IsOpen;
 
     internal PhoneAudioWindowView(
         ApplicationHost host,
@@ -413,6 +414,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     {
         _inlineEdit.Close(commit: true, viaEnter: false);
         ComboPopupWindow.Close(ref _comboPopup);
+        CloseContextMenu();
     }
 
     protected override void OnDpiChanged(uint newDpi) => _panel?.ScheduleSharedBackgroundDpiRefresh();
@@ -432,6 +434,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _inlineChanged = null;
         _inlineCommitted = null;
         ComboPopupWindow.Close(ref _comboPopup);
+        CloseContextMenu();
         StopMediaWatch();
         ClearArtworkState();
         ClearVisibleApps();
@@ -459,6 +462,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _inlineChanged = null;
         _inlineCommitted = null;
         ComboPopupWindow.Close(ref _comboPopup);
+        CloseContextMenu();
         StopMediaWatch();
         ClearArtworkState();
         ClearVisibleApps();
@@ -1036,12 +1040,13 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                 var app = _appIcons.Resolve(_catalogDevice, apps[i]);
                 var rowRect = new UiRect(listRect.X + 4f, iy + 2f, MathF.Max(1f, itemW - 6f), itemH);
                 string rowId = $"companion.app:{app.Package}";
-                bool isPlayingApp = IsAppCurrentlyPlaying(app);
+                bool isCapturedApp = IsAppCaptured(online, app);
+                bool isPlayingApp = IsAppCurrentlyPlaying(app) || isCapturedApp;
                 string rowName = app.IsDeviceAudio ? phone.Store.GetProfileDisplayName(profile) : app.Name;
                 string rowSub = grant?.IsDeviceMedia == true && app.IsDeviceAudio
                     ? L10n.T("Phone.DeviceMediaDescription") : PhoneAppPresentation.Description(app);
-                bool grantNeeded = online?.IsApp == true && grant?.LocalSourceKey != app.Package;
-                bool selected = _selectedPackage == app.Package;
+                bool grantNeeded = online?.IsApp == true && !(grant?.AllowsPackage(app.Package) == true);
+                bool selected = _selectedPackage == app.Package || isCapturedApp;
                 _hit.Add(rowId, rowRect, UiCursorKind.Hand, grantNeeded ? L10n.T("Phone.SrapCaptureGrant") : rowName, animateColor: !selected);
                 PaintAppRow(g, rowRect, rowId, selected, isPlayingApp);
 
@@ -1256,6 +1261,14 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (e.Button == UiMouseButton.Right)
         {
             if (_dragIcon != null) { ReleasePointerCapture(); return; }
+            var rightHit = _hit.HitTest(e.X, e.Y);
+            if (rightHit is { } rowHit && rowHit.Id.StartsWith(AppPrefix, StringComparison.Ordinal) && _activeDevice is { } activeDev)
+            {
+                string pkg = rowHit.Id[AppPrefix.Length..];
+                _selectedPackage = pkg;
+                Invalidate();
+                ShowAppRowContextMenu(activeDev, pkg, e.X, e.Y);
+            }
             return;
         }
         if (e.Button != UiMouseButton.Left) return;
@@ -1618,9 +1631,130 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             _dropStatusMessage = L10n.T("Phone.SrapCaptureGrant");
             return;
         }
-        // Older peers open the local source picker. The grant is checked again on the next capture action.
-        _ = RunCompanionCommand(() => phone.RequestPhoneSharingAsync(app, screen: false, phone.Lifetime),
+        var targets = package == AndroidApp.DeviceAudioPackage
+            ? SrapCaptureTargets.WholeDevice
+            : SrapCaptureTargets.ForApps([package]);
+        _ = RunCompanionCommand(() => phone.RequestPhoneSharingAsync(app, screen: false, phone.Lifetime, targets),
             () => _dropStatusMessage = L10n.T("Phone.WaitPhoneSharing"));
+    }
+
+    private void ShowAppRowContextMenu(AndroidDevice device, string package, float xDip, float yDip)
+    {
+        var phone = _host.Phone;
+        var channels = phone.Connections.Get(device);
+        var appDevice = channels.App;
+        if (appDevice == null) return;
+        var perm = phone.Operations.AppCapture(appDevice);
+        if (perm?.SupportsDynamicTargets != true && !phone.CanRequestPhoneSharing(appDevice)) return;
+
+        var active = phone.FindActiveAppCapture(appDevice);
+        var liveTargets = phone.EffectiveAppCaptureTargets(appDevice);
+        bool isDeviceAudio = package == AndroidApp.DeviceAudioPackage;
+        var items = new List<UiMenuItem>();
+
+        void RunTargets(SrapCaptureTargets nextTargets, string action)
+        {
+            _ = RunCompanionCommand(async () =>
+            {
+                var (_, waiting) = await phone.SetAppCaptureTargetsAsync(appDevice, nextTargets, action, phone.Lifetime).ConfigureAwait(false);
+                if (waiting)
+                    _host.TryPost(() => { _dropStatusMessage = L10n.T("Phone.WaitPhoneSharing"); Invalidate(); });
+            });
+        }
+
+        if (isDeviceAudio)
+        {
+            items.Add(new UiMenuItem
+            {
+                Text = L10n.T("Phone.CaptureAllAudio"),
+                Icon = UiIcon.Phone,
+                Checked = active != null && liveTargets?.DeviceMedia == true,
+                Click = () => RunTargets(SrapCaptureTargets.WholeDevice, "replace")
+            });
+        }
+        else
+        {
+            var singleTarget = SrapCaptureTargets.ForApps([package]);
+            bool inActiveSet = active != null && liveTargets?.ContainsApp(package) == true;
+            if (inActiveSet)
+            {
+                items.Add(new UiMenuItem
+                {
+                    Text = L10n.T("Phone.CaptureRemoveApp"),
+                    Click = () => RunTargets(singleTarget, "remove")
+                });
+                if (liveTargets!.AppKeys.Count > 1)
+                {
+                    items.Add(new UiMenuItem
+                    {
+                        Text = L10n.T("Phone.CaptureOnlyApp"),
+                        Click = () => RunTargets(singleTarget, "replace")
+                    });
+                }
+            }
+            else
+            {
+                if (active != null && perm?.SupportsDynamicTargets == true && liveTargets is { DeviceMedia: false })
+                {
+                    items.Add(new UiMenuItem
+                    {
+                        Text = L10n.T("Phone.CaptureAddApp"),
+                        Click = () => RunTargets(singleTarget, "add")
+                    });
+                }
+                items.Add(new UiMenuItem
+                {
+                    Text = L10n.T("Phone.CaptureOnlyApp"),
+                    Icon = UiIcon.Headphones,
+                    Click = () => RunTargets(singleTarget, "replace")
+                });
+            }
+            if (active != null && liveTargets?.DeviceMedia != true)
+            {
+                items.Add(UiMenuItem.Separator());
+                items.Add(new UiMenuItem
+                {
+                    Text = L10n.T("Phone.CaptureAllAudio"),
+                    Icon = UiIcon.Phone,
+                    Click = () => RunTargets(SrapCaptureTargets.WholeDevice, "replace")
+                });
+            }
+        }
+
+        if (active != null)
+        {
+            items.Add(UiMenuItem.Separator());
+            items.Add(new UiMenuItem
+            {
+                Text = L10n.T("Phone.SrapCaptureStop"),
+                Icon = UiIcon.Pause,
+                Click = () => _ = RunCompanionCommand(() => phone.Sources.RemoveAsync(active.Id))
+            });
+        }
+
+        if (items.Count == 0) return;
+        CloseContextMenu();
+        var (sx, sy) = DipToScreenPx(xDip, yDip);
+        _contextMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, sx, sy);
+    }
+
+    private void CloseContextMenu()
+    {
+        if (_contextMenu is { } menu)
+        {
+            _contextMenu = null;
+            if (!menu.IsDisposed) menu.CloseWindow();
+        }
+    }
+
+    private bool IsAppCaptured(AndroidDevice? device, AndroidApp app)
+    {
+        if (device == null) return false;
+        var active = _host.Phone.FindActiveAppCapture(device);
+        if (active == null) return false;
+        var targets = _host.Phone.EffectiveAppCaptureTargets(device) ?? active.CaptureTargets;
+        if (targets == null) return active.App.Package == app.Package;
+        return app.IsDeviceAudio ? targets.DeviceMedia : targets.ContainsApp(app.Package);
     }
 
     private AndroidApp[] GetVisibleApps()
@@ -1634,25 +1768,37 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         string? query = adb ? _searchText.Trim() : null;
         var sources = phone.Sources.Sources;
         var grantPermission = _capturePermission;
-        var grant = grantPermission?.LocalSourceKey;
+        var activeTargets = device == null ? null : phone.EffectiveAppCaptureTargets(device);
+        var grant = (grantPermission?.LocalSourceKey ?? "") + "|" + (grantPermission?.SupportsDynamicTargets == true ? "dyn" : "std") +
+            "|" + (activeTargets == null ? "" : activeTargets.DeviceMedia ? "dev" : string.Join(",", activeTargets.AppKeys));
         if (ReferenceEquals(_visibleDevice, device) && ReferenceEquals(_visibleSources, sources)
             && ReferenceEquals(_visibleMedia, _mediaState) && _visibleGrant == grant &&
             ReferenceEquals(_visiblePinned, pinned) && _visibleQuery == query) return _visibleApps;
 
         var apps = new Dictionary<string, AndroidApp>(StringComparer.Ordinal);
-        if (profile.LastDevice is { IsApp: false } || grant == AndroidApp.DeviceAudioPackage)
+        if (profile.LastDevice is { IsApp: false } || grantPermission != null || (device != null && phone.CanRequestPhoneSharing(device)))
             apps.Add(AndroidApp.DeviceAudioPackage, AndroidApp.DeviceAudio);
         if (pinned != null)
             foreach (var app in pinned) apps[app.Package] = app;
-        foreach (var source in sources)
-            if (device != null && AndroidDeviceIdentity.Matches(source.Device, device) && source.Session.State.State != CaptureState.Failed)
-                apps[source.App.Package] = source.App;
         void AddPackage(string? package, string? hintLabel = null)
         {
             if (string.IsNullOrEmpty(package) || apps.ContainsKey(package)) return;
             apps.Add(package, phone.ResolveKnownAppMetadata(device, package, hintLabel));
         }
-        AddPackage(grant, grantPermission?.Label);
+        foreach (var source in sources)
+        {
+            if (device == null || !AndroidDeviceIdentity.Matches(source.Device, device) || source.Session.State.State == CaptureState.Failed)
+                continue;
+            if (source.CaptureTargets is { DeviceMedia: false } multi)
+            {
+                foreach (string pkg in multi.AppKeys) AddPackage(pkg);
+            }
+            else if (!apps.ContainsKey(source.App.Package))
+            {
+                apps[source.App.Package] = source.App;
+            }
+        }
+        AddPackage(grantPermission?.LocalSourceKey, grantPermission?.Label);
         if (_mediaState is { } media)
         {
             if (media.Playing) AddPackage(media.Package);

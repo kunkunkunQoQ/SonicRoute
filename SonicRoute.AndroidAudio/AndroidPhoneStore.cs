@@ -455,6 +455,48 @@ public sealed partial class AndroidPhoneStore
         return next == profile ? state : state with { Profiles = Array.AsReadOnly(state.Profiles.Select(p => p.Id == id ? next : p).ToArray()) };
     }, durable: true, management: true);
 
+    internal AndroidPhoneProfile? DetachAppAlias(string adbId, string fingerprint)
+    {
+        AndroidPhoneProfile? detached = null;
+        Change(state =>
+        {
+            var profile = state.Profiles.FirstOrDefault(p => p.Id == adbId);
+            if (profile?.LastDevice is not { IsApp: false } || profile.AppPublicKeySha256 != fingerprint)
+                throw new SrapException("stale_session");
+            var adbProfile = profile with
+            {
+                AppPublicKeySha256 = null,
+                LastAppAddress = null,
+                AppTrustRevoked = false,
+                ConnectionPolicy = profile.ConnectionPolicy == AndroidConnectionPolicy.AppOnly
+                    ? AndroidConnectionPolicy.Automatic : profile.ConnectionPolicy
+            };
+            var profiles = state.Profiles.Select(p => p.Id == adbId ? adbProfile : p).ToList();
+            if (!profile.AppTrustRevoked)
+            {
+                if (profiles.Count >= 32)
+                    throw AndroidError.WithCode(new InvalidOperationException("Too many phones."), AndroidErrorCode.MaxSavedPhones);
+                if (!profiles.Any(p => p.AppPublicKeySha256 == fingerprint)
+                    && !(state.RemovedProfiles ?? []).Any(p => p.AppPublicKeySha256 == fingerprint))
+                {
+                    var saved = new AndroidDevice(fingerprint, "SonicRoute", "offline", true) { IsApp = true };
+                    detached = new AndroidPhoneProfile(profile.Name, saved, [])
+                    {
+                        AppPublicKeySha256 = fingerprint,
+                        LastAppAddress = profile.LastAppAddress,
+                        ManuallyDisconnected = false,
+                        AppTrustRevoked = false,
+                        CompatibilityReporting = profile.CompatibilityReporting,
+                        DefaultSmartVolume = profile.DefaultSmartVolume
+                    };
+                    profiles.Add(detached);
+                }
+            }
+            return state with { Profiles = Array.AsReadOnly(profiles.ToArray()) };
+        }, durable: true, management: true);
+        return detached;
+    }
+
     private static string? NormalizeAppFingerprint(string? fingerprint) =>
         fingerprint?.Length == 64 && fingerprint.All(char.IsAsciiHexDigit) ? fingerprint.ToUpperInvariant() : null;
 

@@ -43,15 +43,67 @@ internal static class CrossDeviceDragHost
         try
         {
             if (returnToPhone)
-                await host.Phone.ReturnAndroidToPhoneAsync(device, app.Package).ConfigureAwait(false);
+            {
+                if (device.IsApp && !app.IsDeviceAudio
+                    && host.Phone.FindActiveAppCapture(device) is { CaptureTargets: { DeviceMedia: false, AppKeys.Count: > 1 } multi }
+                    && multi.ContainsApp(app.Package))
+                {
+                    await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.ForApps([app.Package]), "remove", host.Phone.Lifetime).ConfigureAwait(false);
+                }
+                else if (device.IsApp && host.Phone.FindActiveAppCapture(device) is { } activeApp)
+                {
+                    await host.Phone.Sources.RemoveAsync(activeApp.Id).ConfigureAwait(false);
+                }
+                else
+                {
+                    await host.Phone.ReturnAndroidToPhoneAsync(device, app.Package).ConfigureAwait(false);
+                }
+            }
             else if (shared is { } keepPhoneAudio)
             {
                 if (!host.Phone.Connections.IsCurrent(device)) throw new SrapException("stale_session");
                 var target = host.Phone.Connections.ForFeature(device, PhoneFeature.Capture, app.Package);
-                if (target == null) throw new SrapException("permission_required");
+                if (target == null)
+                {
+                    var sharer = host.Phone.Connections.ForFeature(device, PhoneFeature.SharingRequest);
+                    if (sharer != null && keepPhoneAudio)
+                    {
+                        var requestedTargets = app.IsDeviceAudio ? SrapCaptureTargets.WholeDevice : SrapCaptureTargets.ForApps([app.Package]);
+                        bool busy = false;
+                        try { await host.Phone.RequestPhoneSharingAsync(sharer, screen: false, host.Phone.Lifetime, requestedTargets).ConfigureAwait(false); }
+                        catch (SrapException srap) when (srap.Code == "busy") { busy = true; }
+                        string notice = L10n.T(busy ? "Phone.SharingBusy" : "Phone.WaitPhoneSharing");
+                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: true));
+                        return;
+                    }
+                    throw new SrapException("permission_required");
+                }
                 if (target.IsApp && !keepPhoneAudio)
                     target = host.Phone.Connections.Get(device).Adb ?? throw new SrapException("unsupported");
                 device = target;
+                if (device.IsApp)
+                {
+                    var perm = host.Phone.Operations.AppCapture(device);
+                    var activeApp = host.Phone.FindActiveAppCapture(device);
+                    if (perm?.SupportsDynamicTargets == true && activeApp != null)
+                    {
+                        var currentTargets = host.Phone.EffectiveAppCaptureTargets(device);
+                        if (app.IsDeviceAudio)
+                        {
+                            await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.WholeDevice, "replace", host.Phone.Lifetime).ConfigureAwait(false);
+                        }
+                        else if (currentTargets is { DeviceMedia: false } currentApps)
+                        {
+                            if (!currentApps.ContainsApp(app.Package))
+                                await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.ForApps([app.Package]), "add", host.Phone.Lifetime).ConfigureAwait(false);
+                        }
+                        else
+                        {
+                            await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.ForApps([app.Package]), "replace", host.Phone.Lifetime).ConfigureAwait(false);
+                        }
+                        return;
+                    }
+                }
                 if (!device.IsApp) app = await host.Phone.ResolveAdbAppAsync(device, app).ConfigureAwait(false);
                 try
                 {
@@ -64,8 +116,9 @@ internal static class CrossDeviceDragHost
                         return;
                     if (host.Phone.CanRequestCooperativeAppAudio(device))
                     {
+                        var requestedTargets = app.IsDeviceAudio ? SrapCaptureTargets.WholeDevice : SrapCaptureTargets.ForApps([app.Package]);
                         bool busy = false;
-                        try { await host.Phone.RequestCooperativeAppAudioAsync(device, host.Phone.Lifetime).ConfigureAwait(false); }
+                        try { await host.Phone.RequestCooperativeAppAudioAsync(device, host.Phone.Lifetime, requestedTargets).ConfigureAwait(false); }
                         catch (SrapException srap) when (srap.Code == "busy") { busy = true; }
                         string notice = L10n.T(busy ? "Phone.SharingBusy" : "Phone.CooperativeAppAudioRequested");
                         host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: true));

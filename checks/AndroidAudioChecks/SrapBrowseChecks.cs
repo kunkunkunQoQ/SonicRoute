@@ -87,6 +87,79 @@ internal static partial class Program
         transport.OnNetworkAddressChanged();
         Check(starts == 2 && store.Profile.AppTrustRevoked && transport.Resolve(store.Profile) == null && session.Token.IsCancellationRequested,
             "revocation cancels the registration and later network changes cannot reattach the peer");
+        await SrapReconnectChecksAsync(directory);
         Console.WriteLine($"PASS {_checks} SRAP browse recovery checks");
+    }
+
+    private static async Task SrapReconnectChecksAsync(string directory)
+    {
+        using var identity = new SrapIdentity(directory);
+        using var signer = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+        using var cert = SrapFixtureCertificate(signer);
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(24));
+        var ct = deadline.Token;
+        using var listener = new TcpListener(IPAddress.Loopback, 0);
+        listener.Start();
+        var endpoint = (IPEndPoint)listener.LocalEndpoint;
+        string pin = Convert.ToHexString(SHA256.HashData(signer.ExportSubjectPublicKeyInfo()));
+        var store = new AndroidPhoneStore(Path.Combine(directory, "reconnect.json"));
+        var profile = store.RegisterApp(pin, endpoint, store.ManagementRevision);
+        static AndroidMdnsService Advertise(IPEndPoint address) =>
+            new("sr-test", AndroidMdnsDiscovery.AppType, address.ToString());
+        async IAsyncEnumerable<bool> Watch([EnumeratorCancellation] CancellationToken active)
+        {
+            await Task.Delay(Timeout.Infinite, active);
+            yield break;
+        }
+        Task<System.Net.Security.SslStream> Accept(TcpListener socket) =>
+            AcceptSrapFixtureAsync(socket, cert, identity.Fingerprint, Guid.NewGuid().ToString("N"),
+                [new JsonObject { ["id"] = "volume.device", ["state"] = "available" }], ct);
+
+        await using (var manual = new SrapPhoneTransport(store, directory, Watch, discoverServices: _ =>
+            Task.FromResult<IReadOnlyList<AndroidMdnsService>>([Advertise(endpoint), Advertise(endpoint)])))
+        {
+            var dial = manual.ReconnectAsync(profile, ct);
+            (await listener.AcceptSocketAsync(ct)).Dispose();
+            var accepted = Accept(listener);
+            var device = await dial;
+            using var peer = await accepted;
+            Check(ReferenceEquals(manual.Resolve(profile), device) && !listener.Pending(),
+                "manual reconnect retries a freshly advertised saved endpoint after a transient failure");
+        }
+
+        using var moved = new TcpListener(IPAddress.Loopback, 0);
+        moved.Start();
+        var next = (IPEndPoint)moved.LocalEndpoint;
+        int discoveries = 0;
+        var lastSearch = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<IReadOnlyList<AndroidMdnsService>> Discover(CancellationToken active)
+        {
+            int number = Interlocked.Increment(ref discoveries);
+            if (number == 3)
+            {
+                lastSearch.TrySetResult();
+                await finish.Task.WaitAsync(active);
+            }
+            return number > 3 ? [Advertise(next)] : [];
+        }
+        await using var auto = new SrapPhoneTransport(store, directory, Watch, discoverServices: Discover);
+        var online = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        auto.Changed += () =>
+        {
+            if (!auto.IsDialing(profile.Id) && auto.Resolve(store.Profile) != null) online.TrySetResult();
+        };
+        auto.Start();
+        for (int i = 0; i < 3; i++) (await listener.AcceptSocketAsync(ct)).Dispose();
+        await lastSearch.Task.WaitAsync(ct);
+        auto.OnNetworkAddressChanged();
+        auto.OnNetworkAddressChanged();
+        await Task.Delay(150, ct);
+        finish.SetResult();
+        (await listener.AcceptSocketAsync(ct)).Dispose();
+        using var connected = await Accept(moved);
+        await online.Task.WaitAsync(ct);
+        Check(discoveries == 4 && store.Profile.LastAppAddress == next.ToString() && !store.Profile.AppTrustRevoked,
+            "coalesced recovery saves the new port after mutual TLS");
     }
 }

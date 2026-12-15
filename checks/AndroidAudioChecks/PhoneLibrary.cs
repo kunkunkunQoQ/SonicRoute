@@ -235,6 +235,15 @@ internal static partial class Program
         Check(scopes.BindExplicit(restoredAdb, ownerProfile, scopes.ManagementRevision, restoreAdbBinding: true)
             && !scopes.Profile.AdbBindingRevoked, "explicit recovery on the authorized identified attachment restores the ADB channel");
         scopes.MergeVerifiedAppAlias(ownerProfile, appId, pin, scopes.LibraryRevision, true, () => { }, null);
+        scopes.SetConnectionPolicy(ownerProfile, AndroidConnectionPolicy.AppOnly);
+        var detachedApp = scopes.DetachAppAlias(ownerProfile, pin);
+        Check(detachedApp != null && detachedApp.Id != ownerProfile && detachedApp.LastDevice?.IsApp == true
+            && detachedApp.AppPublicKeySha256 == pin && !detachedApp.AppTrustRevoked
+            && scopes.FindProfile(primaryUser)?.AppPublicKeySha256 == null
+            && scopes.FindProfile(primaryUser)?.ConnectionPolicy == AndroidConnectionPolicy.Automatic
+            && scopes.FindProfile(primaryUser)!.RetainedApps.Single() == appA,
+            "detaching an App alias separates ADB and App into independent profiles without revoking App trust");
+        scopes.MergeVerifiedAppAlias(ownerProfile, detachedApp!.Id, pin, scopes.LibraryRevision, true, () => { }, null);
         scopes.RevokeAppTrust(ownerProfile, pin);
         var repaired = scopes.RegisterApp(pin, new(System.Net.IPAddress.Loopback, 4321), scopes.ManagementRevision);
         Check(repaired.Id != ownerProfile && repaired.LastDevice!.IsApp

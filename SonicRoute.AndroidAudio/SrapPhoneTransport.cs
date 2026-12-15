@@ -17,6 +17,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private sealed record Attachment(AndroidDevice Device, string Fingerprint, SrapSession Session);
     private readonly AndroidPhoneStore store;
     private readonly Func<CancellationToken, IAsyncEnumerable<bool>> watchServices;
+    private readonly Func<CancellationToken, Task<IReadOnlyList<AndroidMdnsService>>> discoverServices;
     private readonly Func<bool> hasDiscoveryInterface;
     private readonly Lazy<SrapIdentity> identity;
     private readonly CancellationTokenSource lifetime = new();
@@ -40,14 +41,17 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private bool closed;
     private readonly Dictionary<string, ConnectionAttempt> attempts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> retries = new(StringComparer.Ordinal);
+    private readonly HashSet<string> pendingRecovery = new(StringComparer.Ordinal);
     internal bool IsDialing(string id) { lock (gate) return attempts.ContainsKey(id); }
     internal event Action? Changed;
 
     internal SrapPhoneTransport(AndroidPhoneStore store, string directory,
-        Func<CancellationToken, IAsyncEnumerable<bool>>? watchServices = null, Func<bool>? hasDiscoveryInterface = null)
+        Func<CancellationToken, IAsyncEnumerable<bool>>? watchServices = null, Func<bool>? hasDiscoveryInterface = null,
+        Func<CancellationToken, Task<IReadOnlyList<AndroidMdnsService>>>? discoverServices = null)
     {
         this.store = store;
         this.watchServices = watchServices ?? AndroidMdnsDiscovery.WatchAppsAsync;
+        this.discoverServices = discoverServices ?? DiscoverAsync;
         this.hasDiscoveryInterface = hasDiscoveryInterface ?? AndroidMdnsDiscovery.HasDiscoveryInterface;
         identity = new(() => new(directory));
         token = lifetime.Token;
@@ -291,6 +295,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             online.Remove(current.Id, out prior);
             online.Add(current.Id, attachment);
             session.CapabilitiesChanged += OnCapabilities;
+            session.CaptureTargetsChanged += OnCapabilities;
             monitors.RemoveWhere(t => t.IsCompleted);
             monitors.Add(Task.Run(() => MonitorAsync(current.Id, attachment)));
         }
@@ -331,7 +336,11 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             Changed?.Invoke();
             Signal();
         }
-        finally { attachment.Session.CapabilitiesChanged -= OnCapabilities; }
+        finally
+        {
+            attachment.Session.CapabilitiesChanged -= OnCapabilities;
+            attachment.Session.CaptureTargetsChanged -= OnCapabilities;
+        }
     }
 
     private async Task<(SrapSession Session, IPEndPoint Endpoint)> DialAsync(AndroidPhoneProfile profile, long revision,
@@ -343,9 +352,12 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         var client = new SrapClient(identity.Value);
         IPEndPoint? last = profile.LastAppAddress == null ? null : IPEndPoint.Parse(profile.LastAppAddress);
         if (last?.Port > 0 && await TryEndpoint(last).ConfigureAwait(false) is { } direct) return (direct, last);
-        var candidates = await (discovery?.Invoke() ?? DiscoverAsync(cancel)).ConfigureAwait(false);
+        var candidates = await (discovery?.Invoke() ?? discoverServices(cancel)).ConfigureAwait(false);
+        // A fresh announcement can arrive after the saved port failed during startup.
+        // Prefer a changed port on that host, then retry the advertised old port once.
         foreach (var endpoint in candidates.Take(16).Select(c => IPEndPoint.TryParse(c.Address, out var address) ? address : null)
-            .OfType<IPEndPoint>().Where(e => !e.Equals(last)).Distinct().Take(8))
+            .OfType<IPEndPoint>().Where(e => e.Port > 0).Distinct()
+            .OrderBy(e => !e.Address.Equals(last?.Address)).ThenBy(e => e.Equals(last)).Take(8))
             if (await TryEndpoint(endpoint).ConfigureAwait(false) is { } session) return (session, endpoint);
         if (profile.LastDevice != null)
             AndroidCompatibilityLog.Record(profile.LastDevice, "app_connection", "no_verified_lan_endpoint");
@@ -463,16 +475,14 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             await foreach (var _ in wake.Reader.ReadAllAsync(token).ConfigureAwait(false))
             {
                 var missing = store.Profiles.Where(p => Eligible(p) && Resolve(p) == null).ToArray();
-                var discovery = new Lazy<Task<IReadOnlyList<AndroidMdnsService>>>(() => DiscoverAsync(token));
+                var discovery = new Lazy<Task<IReadOnlyList<AndroidMdnsService>>>(() => discoverServices(token));
                 foreach (var profile in missing)
                 {
                     lock (gate)
                     {
-                        if (closed || retries.ContainsKey(profile.Id)) continue;
-                        var retry = CancellationTokenSource.CreateLinkedTokenSource(token);
-                        retries.Add(profile.Id, retry);
-                        monitors.RemoveWhere(t => t.IsCompleted);
-                        monitors.Add(Task.Run(() => RestoreProfileAsync(profile, discovery, retry)));
+                        if (closed) return;
+                        if (retries.ContainsKey(profile.Id)) pendingRecovery.Add(profile.Id);
+                        else StartRestoreLocked(profile, discovery);
                     }
                 }
             }
@@ -480,21 +490,30 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
     }
 
-    private async Task RestoreProfileAsync(AndroidPhoneProfile saved, Lazy<Task<IReadOnlyList<AndroidMdnsService>>> firstDiscovery,
+    private void StartRestoreLocked(AndroidPhoneProfile profile, Lazy<Task<IReadOnlyList<AndroidMdnsService>>>? discovery)
+    {
+        var retry = CancellationTokenSource.CreateLinkedTokenSource(token);
+        retries.Add(profile.Id, retry);
+        monitors.RemoveWhere(t => t.IsCompleted);
+        monitors.Add(Task.Run(() => RestoreProfileAsync(profile, discovery, retry)));
+    }
+
+    private async Task RestoreProfileAsync(AndroidPhoneProfile saved, Lazy<Task<IReadOnlyList<AndroidMdnsService>>>? firstDiscovery,
         CancellationTokenSource retry)
     {
         try
         {
-            // An outage starts one bounded burst. Further attempts need a real network,
-            // discovery or trust event after the burst has finished.
+            // A late notification gets one final fresh lookup, never another retry burst.
             foreach (int delay in new[] { 0, 2, 8 })
             {
+                if (delay > 0 && firstDiscovery == null) break;
                 if (delay > 0) await Task.Delay(TimeSpan.FromSeconds(delay), retry.Token).ConfigureAwait(false);
+                lock (gate) pendingRecovery.Remove(saved.Id);
                 var profile = store.Profiles.FirstOrDefault(p => p.Id == saved.Id);
                 if (profile == null || !Eligible(profile) || Resolve(profile) != null) return;
                 try
                 {
-                    await ConnectProfileAsync(profile, false, delay == 0 ? () => firstDiscovery.Value : null, retry.Token).ConfigureAwait(false);
+                    await ConnectProfileAsync(profile, false, delay == 0 && firstDiscovery != null ? () => firstDiscovery.Value : null, retry.Token).ConfigureAwait(false);
                     return;
                 }
                 catch (Exception ex) when (ex is IOException or SocketException or AuthenticationException
@@ -504,7 +523,12 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         catch (OperationCanceledException) when (retry.IsCancellationRequested) { }
         finally
         {
-            lock (gate) retries.Remove(saved.Id);
+            lock (gate)
+            {
+                retries.Remove(saved.Id);
+                if (pendingRecovery.Remove(saved.Id) && firstDiscovery != null && !closed && !retry.IsCancellationRequested)
+                    StartRestoreLocked(saved, null);
+            }
             if (retry.IsCancellationRequested && !token.IsCancellationRequested && store.Profiles.Any(p => p.Id == saved.Id && Eligible(p))) Signal();
             retry.Dispose();
         }

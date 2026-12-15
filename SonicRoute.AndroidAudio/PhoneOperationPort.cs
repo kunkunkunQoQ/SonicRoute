@@ -142,6 +142,9 @@ internal interface IPhoneOperationPort
     bool CanListOutputs(AndroidDevice device);
     bool CanPlayPcm(AndroidDevice device);
     AppCapturePermission? AppCapture(AndroidDevice device) => null;
+    SrapCaptureTargets? ActiveCaptureTargets(AndroidDevice device) => null;
+    Task<SrapCaptureTargets> GetCaptureTargetsAsync(AndroidDevice device, CancellationToken token) => throw new SrapException("unsupported");
+    Task<SrapCaptureTargets> SetCaptureTargetsAsync(AndroidDevice device, bool deviceMedia, IReadOnlyList<string> appKeys, string action, CancellationToken token) => throw new SrapException("unsupported");
     bool CanViewSharedScreen(AndroidDevice device) => false;
     bool NeedsScreenConsent(AndroidDevice device) => false;
     Task ViewSharedScreenAsync(AndroidDevice device, string title, CancellationToken token) => throw new SrapException("unsupported");

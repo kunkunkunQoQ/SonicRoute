@@ -20,6 +20,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
     private IAudioTransport? _transport;
     internal Func<AndroidDevice, SrapSession>? AppSession { private get; set; }
     private SrapPcmCapture? _appCapture;
+    private IReadOnlyList<string>? _appTargetPackages;
     private IPcmPlayer? _player;
     private AndroidPcmSource? _pcm;
     private readonly PcmOutputMirrors _mirrors;
@@ -98,7 +99,8 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         public void Dispose() { }
     }
 
-    public async Task StartAsync(AndroidDevice device, AndroidApp app, bool keepPhoneAudio = true, CancellationToken token = default)
+    public async Task StartAsync(AndroidDevice device, AndroidApp app, bool keepPhoneAudio = true, CancellationToken token = default,
+        IReadOnlyList<string>? targetPackages = null)
     {
         await _operations.WaitAsync(token).ConfigureAwait(false);
         try
@@ -106,6 +108,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             ObjectDisposedException.ThrowIf(_disposed, this);
             if (device.IsApp) AppCapturePermission.Require(AppSession?.Invoke(device).Capabilities.Capture, app, keepPhoneAudio);
             _initialKeepPhoneAudio = keepPhoneAudio;
+            _appTargetPackages = device.IsApp && targetPackages is { Count: > 0 } ? targetPackages : null;
             bool nativeAlias = IsSourcePhoneCurrent(device, State.OutputId) || _extraIds.Any(id => IsSourcePhoneCurrent(device, id));
             if (nativeAlias)
             {
@@ -170,7 +173,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             {
                 var session = AppSession?.Invoke(device) ?? throw new SrapException("unsupported");
                 AppCapturePermission.Require(session.Capabilities.Capture, app, keepPhoneAudio);
-                _appCapture = new SrapPcmCapture(session, app);
+                _appCapture = new SrapPcmCapture(session, app, _appTargetPackages);
                 Log($"Start {app.Package}, playback capture, {SrapSession.PcmEncoding}, latency {streaming.AudioLatencyMode}");
             }
             else

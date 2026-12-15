@@ -195,16 +195,25 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             result.Add(AirPlayCard(airPlay.Name, airPlay.PreferenceKey, airPlay));
     }
 
-    private static AudioAppInfo AndroidCard(AndroidApp app, string phoneName, string? key, AndroidAudioSource? live) =>
-        new()
+    private static AudioAppInfo AndroidCard(AndroidApp app, string phoneName, string? key, AndroidAudioSource? live)
+    {
+        var targets = live?.CaptureTargets;
+        string displayName = targets != null
+            ? (targets.DeviceMedia ? phoneName : live!.DynamicDisplayName ?? app.Name)
+            : (app.IsDeviceAudio ? phoneName : app.Name);
+        byte[]? iconPng = targets != null
+            ? (targets.DeviceMedia ? null : live!.DynamicIconPng ?? app.IconPng)
+            : app.IconPng;
+        return new()
         {
             ProcessId = 0, ExternalSourceId = live?.Id ?? key, ExternalPreferenceKey = key,
-            ProcessName = "android:" + app.Package, DisplayName = app.IsDeviceAudio ? phoneName : app.Name,
+            ProcessName = "android:" + app.Package, DisplayName = displayName,
             SourceLabel = string.Format(L10n.T(live?.Device.IsApp == true ? "Phone.AppCaptureSource" : "Phone.FromDevice"), phoneName),
-            ExternalIconPng = app.IconPng,
+            ExternalIconPng = iconPng,
             HasActiveSession = live?.Session.State.State == CaptureState.Receiving,
             IsExternalOffline = live?.Session.State.State != CaptureState.Receiving,
         };
+    }
 
     private static AudioAppInfo AirPlayCard(string name, string? key, AirPlayAudioOutput? live) =>
         new()
@@ -221,13 +230,18 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal NativeAppIconService.IconBitmap? GetExternalIcon(AudioAppInfo app) => Windows?.FindSource(app.ExternalSourceId)?.Icon;
 
-    internal UiIcon? GetExternalGlyph(AudioAppInfo app) => app.ProcessName switch
+    internal UiIcon? GetExternalGlyph(AudioAppInfo app)
     {
-        { } key when ExternalAudioPreference.IsBluetoothKey(key) => UiIcon.Bluetooth,
-        "airplay:receiver" => UiIcon.AirPlay,
-        "android:sonicroute:device-audio" => UiIcon.Phone,
-        _ => Windows?.FindSource(app.ExternalSourceId)?.App.DeviceAudio == true ? WindowsLinkUi.DeviceIcon : null
-    };
+        if (app.ExternalSourceId is { Length: > 0 } extId && _tryGetPhone()?.Sources.FindSource(extId) is { CaptureTargets.DeviceMedia: true })
+            return UiIcon.Phone;
+        return app.ProcessName switch
+        {
+            { } key when ExternalAudioPreference.IsBluetoothKey(key) => UiIcon.Bluetooth,
+            "airplay:receiver" => UiIcon.AirPlay,
+            "android:sonicroute:device-audio" => UiIcon.Phone,
+            _ => Windows?.FindSource(app.ExternalSourceId)?.App.DeviceAudio == true ? WindowsLinkUi.DeviceIcon : null
+        };
+    }
 
     internal async Task StopExternalSourceAsync(AudioAppInfo app)
     {

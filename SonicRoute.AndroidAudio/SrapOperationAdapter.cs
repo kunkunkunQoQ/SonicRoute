@@ -29,6 +29,11 @@ internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTra
     public bool CanListOutputs(AndroidDevice device) => device.IsApp ? Allows(device, "audio.devices") : HasAdbAttachment(device);
     public bool CanPlayPcm(AndroidDevice device) => device.IsApp ? Selected(device)?.SupportsPcm == true : HasAdbAttachment(device);
     public AppCapturePermission? AppCapture(AndroidDevice device) => device.IsApp ? Selected(device)?.Capabilities.Capture : null;
+    public SrapCaptureTargets? ActiveCaptureTargets(AndroidDevice device) => device.IsApp ? Selected(device)?.CaptureTargets : null;
+    public Task<SrapCaptureTargets> GetCaptureTargetsAsync(AndroidDevice device, CancellationToken token) =>
+        device.IsApp ? Require(device).GetCaptureTargetsAsync(token) : Task.FromException<SrapCaptureTargets>(new SrapException("unsupported"));
+    public Task<SrapCaptureTargets> SetCaptureTargetsAsync(AndroidDevice device, bool deviceMedia, IReadOnlyList<string> appKeys, string action, CancellationToken token) =>
+        device.IsApp ? Require(device).SetCaptureTargetsAsync(deviceMedia, appKeys, action, token) : Task.FromException<SrapCaptureTargets>(new SrapException("unsupported"));
     public bool CanViewSharedScreen(AndroidDevice device) => device.IsApp && Selected(device)?.ScreenGrant != null;
     public bool NeedsScreenConsent(AndroidDevice device) => device.IsApp && Selected(device)?.Capabilities.Entries
         .GetValueOrDefault("display.mirror") is { Scope: "one_projection", State: "needs_authorization" };

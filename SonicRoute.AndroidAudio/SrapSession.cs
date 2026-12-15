@@ -30,10 +30,16 @@ internal sealed partial class SrapSession : IDisposable
     private long seq = -1;
     private int disposed;
     private SrapCapabilitySnapshot capabilities;
+    private SrapCaptureTargets? captureTargets;
     internal SrapCapabilitySnapshot Capabilities => Volatile.Read(ref capabilities);
+    internal SrapCaptureTargets? CaptureTargets => Volatile.Read(ref captureTargets);
+    internal bool SupportsDynamicCaptureTargets => Capabilities.Capture?.SupportsDynamicTargets == true;
+    internal bool SupportsSharingTargets => Capabilities.Entries.TryGetValue("sharing.prompt", out var cap)
+        && cap is { State: "available", Scope: "local_confirmation" } && cap.Limits?.GetValueOrDefault("targets") == "1";
     internal long CatalogEpoch => Capabilities.CatalogEpoch;
     internal Task<string?> Completion { get; }
     internal event Action? CapabilitiesChanged;
+    internal event Action? CaptureTargetsChanged;
     internal event Action? MediaChanged;
     internal event Action<JsonElement>? StreamEvent;
     internal event Action<string, long?>? RequestSent;
@@ -58,7 +64,7 @@ internal sealed partial class SrapSession : IDisposable
     internal Task<JsonElement> RequestAsync(string op, string? capability, JsonObject parameters, CancellationToken cancel,
         string? routeTarget = null, Action? beforeWrite = null)
         => routeTarget == null && beforeWrite == null &&
-            (op is "audio.devices.list" or "catalog.list" or "catalog.icon" or "volume.get" or "display.next" or "audio.listen.offer" or "audio.listen.status" ||
+            (op is "audio.devices.list" or "catalog.list" or "catalog.icon" or "volume.get" or "display.next" or "audio.listen.offer" or "audio.listen.status" or "audio.capture.targets.get" ||
              op == "media.get")
             ? ReadWithFreshCapabilitiesAsync(op, capability, parameters, cancel)
             : RequestOnceAsync(op, capability, parameters, cancel, routeTarget, beforeWrite);
@@ -234,6 +240,7 @@ internal sealed partial class SrapSession : IDisposable
                                 update.Capabilities.GetValueOrDefault("catalog.apps"));
                             Volatile.Write(ref capabilities, new SrapCapabilitySnapshot(update.Revision, update.Capabilities,
                                 previous.CatalogEpoch + (sameCatalog ? 0 : 1)));
+                            if (Capabilities.Capture == null) Volatile.Write(ref captureTargets, null);
                             Volatile.Read(ref aliasExchange)?.Fail(Capabilities.Allows(AliasCapability) ? "stale_session" : "permission_lost");
                             CapabilitiesChanged?.Invoke();
                         }
@@ -252,6 +259,11 @@ internal sealed partial class SrapSession : IDisposable
                         StreamEvent?.Invoke(body);
                         if (name == "audio.routed") Publish(Text(body, "requestId"), body);
                         if (name == "media.changed") MediaChanged?.Invoke();
+                        if (name == "audio.capture.targets.changed" && SrapCaptureTargets.TryParse(body) is { } parsedTargets)
+                        {
+                            Volatile.Write(ref captureTargets, parsedTargets);
+                            CaptureTargetsChanged?.Invoke();
+                        }
                         if (name == "alias.bind.proof") Volatile.Read(ref aliasExchange)?.Proof(body);
                         break;
                     default:

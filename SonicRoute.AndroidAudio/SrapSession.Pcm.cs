@@ -49,6 +49,61 @@ internal sealed partial class SrapSession
             throw new SrapException("io_failure");
     }
 
+    internal async Task<SrapCaptureTargets> GetCaptureTargetsAsync(CancellationToken token)
+    {
+        var result = await RequestAsync("audio.capture.targets.get", "audio.capture.device", new(), token).ConfigureAwait(false);
+        var parsed = SrapCaptureTargets.TryParse(result) ?? throw new SrapException("invalid_argument");
+        Volatile.Write(ref captureTargets, parsed);
+        return parsed;
+    }
+
+    internal async Task<SrapCaptureTargets> SetCaptureTargetsAsync(bool deviceMedia, IReadOnlyList<string> appKeys, string action, CancellationToken token)
+    {
+        if (!SupportsDynamicCaptureTargets) throw new SrapException("unsupported");
+        if (action is not ("replace" or "add" or "remove")) throw new SrapException("invalid_argument");
+        var parameters = new System.Text.Json.Nodes.JsonObject
+        {
+            ["mode"] = deviceMedia ? "device_media" : "apps",
+            ["action"] = action
+        };
+        if (deviceMedia)
+        {
+            if (action != "replace" || appKeys.Count != 0) throw new SrapException("invalid_argument");
+        }
+        else
+        {
+            var validated = SrapCaptureTargets.ForApps(appKeys);
+            var arr = new System.Text.Json.Nodes.JsonArray();
+            foreach (string pkg in validated.AppKeys) arr.Add((System.Text.Json.Nodes.JsonNode?)System.Text.Json.Nodes.JsonValue.Create(pkg));
+            parameters["appKeys"] = arr;
+        }
+        var result = await RequestAsync("audio.capture.targets.set", "audio.capture.device", parameters, token).ConfigureAwait(false);
+        var parsed = SrapCaptureTargets.TryParse(result) ?? throw new SrapException("invalid_argument");
+        Volatile.Write(ref captureTargets, parsed);
+        CaptureTargetsChanged?.Invoke();
+        return parsed;
+    }
+
+    internal async Task RequestSharingAsync(string kind, SrapCaptureTargets? targets, CancellationToken token)
+    {
+        if (kind is not ("screen" or "audio")) throw new SrapException("invalid_argument");
+        var parameters = new System.Text.Json.Nodes.JsonObject { ["kind"] = kind };
+        if (kind == "audio" && targets != null && SupportsSharingTargets)
+        {
+            parameters["mode"] = targets.DeviceMedia ? "device_media" : "apps";
+            if (!targets.DeviceMedia)
+            {
+                var validated = SrapCaptureTargets.ForApps(targets.AppKeys);
+                var arr = new System.Text.Json.Nodes.JsonArray();
+                foreach (string pkg in validated.AppKeys) arr.Add((System.Text.Json.Nodes.JsonNode?)System.Text.Json.Nodes.JsonValue.Create(pkg));
+                parameters["appKeys"] = arr;
+            }
+        }
+        var result = await RequestAsync("sharing.request", "sharing.prompt", parameters, token).ConfigureAwait(false);
+        if (SrapClient.Text(result, "kind") != kind || SrapClient.Text(result, "state") != "awaiting_local_consent")
+            throw new SrapException("invalid_argument");
+    }
+
     internal async Task WriteDataFrameAsync(uint streamId, ReadOnlyMemory<byte> payload, CancellationToken cancel)
     {
         if (payload.Length is < 1 or > SrapProtocol.MaxPayload) throw new SrapException("invalid_argument");

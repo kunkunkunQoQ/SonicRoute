@@ -98,6 +98,7 @@ internal sealed partial class PhonePreview
     {
         StartRequestedScreenViewers();
         await StartPhoneRequestedPlaybackAsync().ConfigureAwait(false);
+        SyncLiveAppCaptureTargets();
         foreach (var source in Sources.Sources)
             if (source.Device.IsApp && !source.App.IsDeviceAudio)
                 EnqueueAppMetadataResolution(source.Device, source.App.Package);
@@ -159,6 +160,17 @@ internal sealed partial class PhonePreview
         }
     }
 
+    private void SyncLiveAppCaptureTargets()
+    {
+        foreach (var source in Sources.Sources)
+        {
+            if (!source.Device.IsApp || source.Session.State.State == CaptureState.Failed) continue;
+            if (appTransport.Session(source.Device)?.CaptureTargets is not { } liveTargets) continue;
+            var (label, icon) = FormatAppCaptureTargetDisplay(source.Device, liveTargets);
+            Sources.UpdateCaptureTargets(source, liveTargets, label, icon);
+        }
+    }
+
     private async Task StartPhoneRequestedPlaybackAsync()
     {
         var profiles = Store.Profiles;
@@ -171,23 +183,44 @@ internal sealed partial class PhonePreview
             if (Operations.AppCapture(device) is not { PlayOnComputer: true, Grant: { } grant, LocalSourceKey: { } key } permission) continue;
             if (phonePlaybackRequests.TryGetValue(profile.Id, out var previous) && ReferenceEquals(previous.Device, device)
                 && previous.Grant == grant) continue;
-            if (Sources.Sources.Any(source => AndroidDeviceIdentity.Matches(source.Device, device)
-                && source.App.Package == key && source.Session.State.State != CaptureState.Failed))
+            var session = appTransport.Session(device);
+            var activeAppSource = Sources.Sources.FirstOrDefault(source => AndroidDeviceIdentity.Matches(source.Device, device)
+                && source.Device.IsApp && source.Session.State.State != CaptureState.Failed);
+            if (activeAppSource != null)
             {
                 phonePlaybackRequests[profile.Id] = (device, grant);
                 continue;
             }
             try
             {
-                var app = permission.IsDeviceMedia ? AndroidApp.DeviceAudio : ResolveKnownAppMetadata(device, key, permission.Label);
+                var requestedTargets = session != null
+                    ? (session.CaptureTargets ?? ConsumePendingAudioTargets(profile.Id, session))
+                    : null;
+                if (requestedTargets == null)
+                {
+                    requestedTargets = permission.IsDeviceMedia
+                        ? SrapCaptureTargets.WholeDevice
+                        : SrapCaptureTargets.ForApps([key]);
+                }
+                else if (!permission.SupportsDynamicTargets && !requestedTargets.DeviceMedia)
+                {
+                    requestedTargets = permission.IsDeviceMedia ? SrapCaptureTargets.WholeDevice : SrapCaptureTargets.ForApps([key]);
+                }
+                var app = requestedTargets.DeviceMedia
+                    ? AndroidApp.DeviceAudio
+                    : ResolveKnownAppMetadata(device, requestedTargets.AppKeys[0], permission.Label);
                 if (!permission.SameGrant(Operations.AppCapture(device)) || !Connections.IsCurrentAudioAttachment(device)) continue;
                 phonePlaybackRequests[profile.Id] = (device, grant);
                 var preferences = Settings.FindExternalAudio(ExternalAudioPreference.AndroidKey(device, app.Package));
                 var selected = preferences?.Outputs ?? Settings.Get(device, app.Package).ResumeOutputs ?? [null];
                 var local = ExternalAudioBridge.ResolveAvailableOutputs(selected)
                     .Where(id => id != AndroidAudioSession.SourcePhoneOutputId && !AndroidOutputIdentity.IsPhoneOutput(id)).ToArray();
-                if (!permission.IsDeviceMedia) EnqueueAppMetadataResolution(device, key);
-                await Sources.PlayPhoneRequestAsync(device, app, local.Length == 0 ? [null] : local).ConfigureAwait(false);
+                if (!requestedTargets.DeviceMedia)
+                    foreach (string pkg in requestedTargets.AppKeys) EnqueueAppMetadataResolution(device, pkg);
+                var started = await Sources.PlayPhoneRequestAsync(device, app, local.Length == 0 ? [null] : local,
+                    targetPackages: requestedTargets.DeviceMedia ? null : requestedTargets.AppKeys).ConfigureAwait(false);
+                var (label, icon) = FormatAppCaptureTargetDisplay(device, requestedTargets);
+                Sources.UpdateCaptureTargets(started, requestedTargets, label, icon);
             }
             catch (OperationCanceledException) { }
             catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.StartSharedAudio", error); }
@@ -198,7 +231,7 @@ internal sealed partial class PhonePreview
     {
         token.ThrowIfCancellationRequested();
         var grant = online.IsApp ? Operations.AppCapture(online) : null;
-        if (online.IsApp && (grant?.LocalSourceKey != app.Package
+        if (online.IsApp && (grant == null || !grant.AllowsPackage(app.Package)
             || !outputs.Contains(AndroidAudioSession.SourcePhoneOutputId))) return;
         if (Sources.Sources.Any(s => AndroidDeviceIdentity.Matches(s.Device, online)
             && (s.App.Package == app.Package || s.App.IsDeviceAudio || app.IsDeviceAudio))) return;
