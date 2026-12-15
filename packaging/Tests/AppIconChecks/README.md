@@ -4,9 +4,8 @@ Windows only; requires the .NET 10 SDK and the corresponding Desktop Runtimes
 (.NET 10, .NET 8, and .NET Framework 4.8). No administrator access is required.
 
 ```powershell
-dotnet build packaging/Tests/AppIconChecks/Checks.csproj -c Release
 foreach ($framework in 'net10.0-windows', 'net8.0-windows', 'net48') {
-    & "packaging/Tests/AppIconChecks/bin/Release/$framework/Checks.exe"
+    dotnet run --project packaging/Tests/AppIconChecks/Checks.csproj -c Release -f $framework
     if ($LASTEXITCODE -ne 0) { throw "Icon checks failed: $framework" }
 }
 ```

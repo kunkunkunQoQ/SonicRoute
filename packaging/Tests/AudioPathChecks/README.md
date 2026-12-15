@@ -3,8 +3,7 @@
 Build and run with .NET 10 SDK on Windows:
 
 ```powershell
-dotnet build packaging/Tests/AudioPathChecks/Checks.csproj -c Release -f net10.0-windows
-& packaging/Tests/AudioPathChecks/bin/Release/net10.0-windows/AudioPathChecks.exe
+dotnet run --project packaging/Tests/AudioPathChecks/Checks.csproj -c Release -f net10.0-windows
 ```
 
 Repeat with `net8.0-windows` and `net48` for compatibility. `-p:BaselineRevision=<commit>` compiles the corresponding Git sources and runs the common before/after cases, with the old public APIs on that side.

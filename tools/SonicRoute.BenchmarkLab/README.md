@@ -1,4 +1,4 @@
-# SonicRoute BenchmarkLab 2.1
+# SonicRoute BenchmarkLab 2.2
 
 AI 优先、同时支持人工可视化操作的 **SonicRoute 综合性能、稳定性、延迟测试与版本回归平台**。位于仓库 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行），通过自带 `Directory.Build.props` / `Directory.Build.targets` 完全独立于主应用构建配置，可统一测试 Native AOT Full/Lite、Beta、WPF、Legacy 及任意 Windows 可执行目标。
 
@@ -8,7 +8,7 @@ AI 优先、同时支持人工可视化操作的 **SonicRoute 综合性能、稳
 
 启动数字从创建进程前计至确认规则管道应答。首次和重复启动均使用新配置，系统文件缓存状态未知。数字转发偏移、真实会话音量回读、后台窗口消息往返分开报告。声学延迟和屏幕首帧需要额外设备。测量边界、误差和复核方法见 [TESTING.md](TESTING.md)。
 
-原 `target_absent` 映射到相同的 `rules_scaling_10`，不会再重复加载。工具空载开销可单独选 `tool_self_overhead`，每次运行还会自动校时并核对系统计数器。2.0 原始文件仍可查阅，不能直接参与 2.1 的回归判定。
+原 `target_absent` 映射到相同的 `rules_scaling_10`，不会再重复加载。工具空载开销可单独选 `tool_self_overhead`，每次运行还会自动校时并核对系统计数器。2.0 原始文件仍可查阅，不能直接参与 2.1+ 的回归判定。
 
 ## 核心能力
 

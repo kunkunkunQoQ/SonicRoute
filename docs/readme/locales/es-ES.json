@@ -140,7 +140,7 @@
     "releaseHighlightsTitle": "Aspectos destacados de la versión {release}",
     "fullRequirement": "EXE portátil con .NET 10 Native AOT integrado. No requiere instalar un entorno de ejecución aparte.",
     "editionFull": "Full (PC, Windows Link, Bluetooth, Android y AirPlay)",
-    "editionLite": "Lite (.NET 10, solo audio de PC)",
+    "editionLite": "Lite (solo audio de PC)",
     "platformLabel": "Sistema",
     "architectureLabel": "Arquitectura",
     "downloadCountLabel": "Descargas",

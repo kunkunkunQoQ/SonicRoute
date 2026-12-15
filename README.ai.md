@@ -95,7 +95,7 @@ Interactive node-and-wire graph for configuring per-app native routes, capture-f
 - Zoom clamped to 0.35..1.80; pan clamped to -10000..10000.
 - AppCanvasLayouts persists up to 256 apps and 64 devices per app.
 - Microphone capture partition is disabled for external Android/AirPlay/Windows Link/Bluetooth sources.
-- Deleting an audio group restores member configuration; existing automation rules that target that group must select a new target. Volume links only affect explicitly linked outputs and each output remains clamped to its own 0–100% range.
+- Deleting an audio group restores member configuration; existing automation rules that target that group must select a new target. Volume links apply to explicitly linked outputs in the Output Volumes popup (system playback devices, or an expanded app/group's outputs), and each output remains clamped to its own configured range (0–100% for native/system outputs, up to its 1%–300% ceiling for forwarded outputs).
 
 **Configuration**
 
@@ -343,12 +343,12 @@ Standalone Android 10+ per-app output switching, multi-output simultaneous copy,
 - Virtual display and remote input (display.virtual, display.input, display.control) are unsupported over SRAP; require active ADB.
 - Third-party per-app native volume is not implemented on Android (no restorable OEM API verified); SRAP does not expose remote third-party app routing or automation.
 - Third-party routes and copies require a supported privileged backend; copies also require capture permission from the source. Communication mode and route verification failures can end playback.
-- v1.0/v1.1 signed releases can upgrade in place. An early debug APK has a different signing key; uninstalling it removes local settings and pairings.
+- v1.0/v1.1/v1.2 signed releases can upgrade in place. An early debug APK has a different signing key; uninstalling it removes local settings and pairings.
 
 **Configuration**
 
 - Windows: android-phone.json (SrapPeerId, ChannelMode: AutomaticChannels|AdbOnly|AppOnly, single global SmartVolume toggle default off for companion apps).
-- Android: Android Keystore ECDSA P-256 identity, FileTrustedPeerStore, sound_access permission preference, floating ball size/opacity/edge-snap/idle-fade, 6 offline volume automation rules (BT/Wired/USB x Connect/Disconnect), 4 theme accents, 9 locales + system default.
+- Android: Android Keystore ECDSA P-256 identity, FileTrustedPeerStore, sound_access permission preference, floating ball size/opacity/edge-snap/idle-fade, 6 offline volume automation rules (BT/Wired/USB x Connect/Disconnect), 5 theme accents, 9 locales + system default.
 
 **Troubleshoot**
 
@@ -413,14 +413,14 @@ Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers ov
 
 **Configuration**
 
-- %LocalAppData%\SonicRoute\windows-link.json (Enabled, Name, Trusted peers, Paused; plus RelayEndpoint and RelayToken when an Internet relay is configured — protect this file).
+- %LocalAppData%\SonicRoute\windows-link.json (Enabled, Name, Trusted peers, Paused; plus RelayEndpoint, RelayToken, and optional RelayCertFingerprint when an Internet relay is configured — protect this file).
 - Store Full AppxManifest.xml inbound rules: UDP 41075, TCP 41076-41091 (domainAndPrivate).
 
 **Troubleshoot**
 
 - Peer not discovered -> confirm both PCs run Full on the same LAN without AP/guest isolation, and allow UDP 41075 + TCP 41076-41091 in Windows Firewall.
-- Can't pair over relay -> initial pairing strictly requires LAN; pair on LAN first, then enable identical relay host:port + 64-hex secret on both PCs.
-- Relay fails TLS -> relay requires a DNS hostname and TLS certificate chain trusted by Windows Schannel with valid hostname & revocation (TCP passthrough only if behind reverse proxy, not HTTP proxy).
+- Can't pair over relay -> initial pairing strictly requires LAN; pair on LAN first, then configure the same relay address and passphrase (8–256 chars) or 64-hex key (or paste/sync the sr-relay:// link) on both PCs.
+- Relay fails TLS -> either pin the self-signed leaf SHA-256 fingerprint via sr-relay://...?fp=<64-hex> (works with raw IPs, no domain/CA needed) or use a DNS hostname with a CA certificate chain trusted by Windows Schannel (valid hostname & revocation; TCP passthrough only if behind reverse proxy, not HTTP proxy).
 
 [Evidence](#src-windows_link) · Related: [MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) · [SECURITY_PRIVACY_AND_COMPATIBILITY](#security_privacy_and_compatibility) · [CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · [BLUETOOTH_A2DP_RECEPTION](#bluetooth_a2dp_reception)
 
@@ -474,7 +474,7 @@ Customize light/dark/system themes, accent colors, opacity, 4-frame cropped bitm
 
 **Configuration**
 
-- config.json: ThemeMode (system), Accent (blue), BackgroundOpacity (85), MainBackgroundImage, SharedBackgroundImage, MainBackgroundPosition, SharedBackgroundPosition, SharedBackgroundPanelPositions (Quick/Extra/Device), Language (auto), MicMuteOsdPersistent, MicMuteOsdTrackInputMuted.
+- config.json: ThemeMode (system), Accent (blue), BackgroundOpacity (85), MainBackgroundImage, SharedBackgroundImage, MainBackgroundPosition, SharedBackgroundPosition, SharedBackgroundPanelPositions (Quick/Extra/Device), Language (auto), MicMuteOsdPersistent, MicMuteOsdDefaultInputPersistent.
 - %LocalAppData%\SonicRoute\Backgrounds\ (ThemeBackgroundResources) and %LocalAppData%\SonicRoute\Lang\ (custom JSON locales).
 
 **Troubleshoot**
@@ -525,7 +525,7 @@ Document SonicRoute's zero-driver user-mode isolation, transport cryptography, p
 
 - Review offline GPL-3.0-only license and edition-specific third-party notices anytime via Settings -> GPL-3.0 link (SettingsPageView.ShowLicense).
 - For crashes or recorded errors, inspect the rotated diagnostics.log locally. Before sharing, remove paths, user names, device identifiers, pairing codes and secrets. Never upload windows-link.json or raw config backups.
-- When troubleshooting Android issues (#17), manually enable and export the bounded local AndroidCompatibilityLog (48 events on Windows; 24 events on Android v1.2); off by default and never auto-uploaded.
+- When troubleshooting Android issues (#17), manually enable and export the bounded local AndroidCompatibilityLog (48 events on Windows; 24 events on Android v1.2+); off by default and never auto-uploaded.
 
 **Limits**
 
@@ -630,7 +630,7 @@ Choose an edition, find product and companion releases, distinguish historical s
 **Limits**
 
 - A release tag, a rolling source branch and a Store listing can differ even at the same version. A maintenance estimate is not an ETA.
-- Some guides target older revisions (e.g. v1.30 automation and v2.00 phone docs). For a released build, check the exact tag and edition; for development, use the matching source tree.
+- Some historical docs target earlier snapshots; for a released build, check the exact tag and edition, and for development use the matching source tree.
 
 **Configuration**
 
@@ -807,7 +807,7 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 | Scope | Ports / transport | Trust | Access & limitations |
 | --- | --- | --- | --- |
 | Windows Link (LAN, Full v2.02+; optional relay v2.10+) | UDP 41075 (discovery 'SRWL'); TCP 41076-41091 (sessions & 'sonicroute-file/2' file lane) | P-256 self-signed mutual TLS 1.2/1.3 + SHA-256 commitment + 8-digit pairing code | Same reachable IPv4 LAN; Store Full declares inbound domainAndPrivate rules in AppxManifest.xml; no window/screen sharing. |
-| Windows Link Private Relay (Full, v2.10+) | Outbound TCP from each PC to the configured relay (default 41443). No inbound WAN port forwarding on the PCs. | Outer TLS 1.2/1.3 (OS Schannel cert+hostname+revocation) + 101 B 'WLR1' header (role, own FP, target FP, 32 B secret) wrapping unmodified inner mTLS | LAN pairing first. Inner mTLS remains end to end. Encrypted heartbeat every 30 s; relay defaults to 20 s rendezvous and 15 minutes of bidirectional inactivity. |
+| Windows Link Private Relay (Full, v2.10+) | Outbound TCP from each PC to the configured relay (default 41443). No inbound WAN port forwarding on the PCs. | Outer TLS 1.2/1.3 (OS Schannel CA+hostname+revocation, or strict pinned ?fp= leaf SHA-256 fingerprint) + 101 B 'WLR1' header (role, own FP, target FP, 32 B secret/derived passphrase) wrapping unmodified inner mTLS | LAN pairing first. Inner mTLS remains end to end. Encrypted heartbeat every 30 s; relay defaults to 20 s rendezvous and 15 minutes of bidirectional inactivity. |
 | AirPlay receiver (Windows Full) | UDP 5353 (mDNS 224.0.0.251), UDP 319-320 (PTP), TCP/UDP 47120-47183 (Store Full bound; Portable ephemeral) | Optional 4-digit PIN (max 6 attempts, excl. 3939) + SRP/HAP + ChaCha20-Poly1305 | Requires active IPv4 LAN interface; Store Full declares inbound domainAndPrivate rules; stops advertising after ~2 min idle. |
 | Android App SRAP v1.0 (Full + SonicRoute-App v1.3) | mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular) | TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code | Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input. |
 | Android ADB (Windows Full) | USB WinUSB or LAN _adb-tls-connect._tcp.local; separate pairing and connect ports. Existing local ADB server: 127.0.0.1:5037. | SPAKE2/Edwards25519 + AES-128-GCM + TLS 1.3 (Windows SSPI SChannel) for wireless pairing/connect | Same LAN or USB cable; no phone APK or external adb.exe required; DnsServiceBrowse avoids startup firewall prompts when AirPlay is off. |
@@ -1310,7 +1310,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - Enabled peers use SRWL discovery on local IPv4 networks. Paused prevents automatic reconnect after a manual disconnect. Limits: 16 trusted peers, 64 catalog entries, four concurrent streams per direction.
 - WindowsLinkPeer authenticates P-256 identities and checks the eight-digit pairing commitment. Control/audio frames use a 21-byte header (kind, Guid, LE length); PCM is 48 kHz, stereo, 16-bit, ≤4096 bytes per frame payload.
 - WindowsFileLane uses a separate TLS connection and ALPN sonicroute-file/2; 64 KiB chunks, 32-entry pages and 256 KiB maximum request. Operations: Info, Browse, ChangeReceive, Push, Pull.
-- WindowsLinkRelayTransport joins reciprocal WLR1 streams, preserving inner mTLS. LAN takes priority when connecting; a healthy relay session is not interrupted to switch routes. Changing relay settings restarts Windows Link and interrupts active sessions.
+- WindowsLinkRelayTransport joins reciprocal WLR1 streams, preserving inner mTLS. LAN takes priority when connecting; a healthy relay session is not interrupted to switch routes. Changing or removing relay settings hot-reloads only the relay transport without interrupting active direct LAN sessions.
 
 **Performance:** The release benchmark has no real two-PC results. A LAN or relay connection test cannot establish audible delay or long-run stability.
 
@@ -1318,7 +1318,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Other sources:** [WindowsLinkAudio.cs](Native/Product/WindowsLink/WindowsLinkAudio.cs) · [WindowsFileBatch.cs](Native/Product/WindowsLink/WindowsFileBatch.cs) · [WindowsFileTree.cs](Native/Product/WindowsLink/WindowsFileTree.cs) · [WindowsLink.Configuration.cs](Native/Product/WindowsLink/WindowsLink.Configuration.cs) · [ApplicationHost.WindowsLink.cs](Native/Product/WindowsLink/ApplicationHost.WindowsLink.cs) · [LocalAppOutputMirrors.WindowsLink.cs](Native/Product/WindowsLink/LocalAppOutputMirrors.WindowsLink.cs) · [PhoneAudioWindowView.LinkPanel.cs](Native/Product/Views/PhoneAudioWindowView.LinkPanel.cs) · [relay.py](tools/windows-link-relay/relay.py)
 
-**References:** [wiki:10-设备互联] · [release-v2.02.md](docs/release-v2.02.md) · [tools/windows-link-relay/README.md](tools/windows-link-relay/README.md)
+**References:** [wiki:10-设备互联] · [release-v2.10.md](docs/release-v2.10.md) · [release-v2.02.md](docs/release-v2.02.md) · [tools/windows-link-relay/README.md](tools/windows-link-relay/README.md)
 
 ### SRC-BLUETOOTH_A2DP_RECEPTION
 
@@ -1388,7 +1388,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - Privilege & driver isolation: runs asInvoker (portable) / runFullTrust (Store) without kernel drivers, virtual audio cables, or PC target-process DLL injection; user-mode hooks only (SetWinEventHook, single WH_MOUSE_LL).
 - See NETWORK for protocol, authentication and port boundaries. Android SRAP, Android ADB and Windows Link each establish their own trust; pairing on one is not authority on another.
 - Offline & privacy posture: core routing/automation/CLI/license viewer work 100% offline; portable update auto-check defaults off; ADB clipboard marks entries ExcludeClipboardContentFromMonitorProcessing, CanUploadToCloudClipboard=0, CanIncludeInClipboardHistory=0, and filters password managers; UIA shields pairing codes.
-- Android app hardens manifest with allowBackup=false, usesCleartextTraffic=false, no WAKE_LOCK, no RECEIVE_BOOT_COMPLETED, and no QUERY_ALL_PACKAGES.
+- Android app hardens manifest with allowBackup=false, usesCleartextTraffic=false, no WAKE_LOCK, no QUERY_ALL_PACKAGES, and opt-in RECEIVE_BOOT_COMPLETED (SonicRouteBootReceiver enabled=false by default for Start on boot).
 
 **Performance:** ExceptionDiagnostics is error-triggered. Compatibility logs are separate, opt-in and bounded; the public benchmark anonymizer does not sanitize arbitrary user logs.
 
@@ -1453,7 +1453,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Other sources:** [LICENSE](LICENSE) · [shared.json](docs/readme/shared.json) · [release-v2.01.md](docs/release-v2.01.md) · [release-v2.00.md](docs/release-v2.00.md) · [release-v1.36.md](docs/release-v1.36.md) · [EASTER_EGGS.md](EASTER_EGGS.md)
 
-**References:** [wiki:08-版本相关] · [wiki:09-版本历史] · [LICENSING.md](docs/LICENSING.md) · [release-v2.02.md](docs/release-v2.02.md) · [docs/readme/README.md](docs/readme/README.md)
+**References:** [wiki:08-版本相关] · [wiki:09-版本历史] · [LICENSING.md](docs/LICENSING.md) · [release-v2.10.md](docs/release-v2.10.md) · [release-v2.02.md](docs/release-v2.02.md) · [docs/readme/README.md](docs/readme/README.md)
 
 [wiki:02-功能特性]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/02-%E5%8A%9F%E8%83%BD%E7%89%B9%E6%80%A7
 [wiki:01-使用指南]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97

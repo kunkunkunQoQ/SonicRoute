@@ -179,7 +179,7 @@
 | 规则 | `ScheduleMode` / `ScheduleTime` / `ScheduleWeekdays` / `LastRunKey` | 定时模式、时间、星期与防重复领取记录 |
 | 规则 | `Actions` | 按顺序保存的步骤列表；旧单动作字段只是兼容入口 / 首步骤镜像 |
 | 步骤 | `Action` | 本步动作 ID |
-| 步骤 | `TargetApp` | 指定目标进程名，不保存 PID |
+| 步骤 | `TargetApp` | 指定目标进程名（不保存 PID），或音频分组 `group:<稳定ID>`（编号 4 / 5 / 6 / 7 / 12 / 14 / 41 / 42） |
 | 步骤 | `TargetDeviceId` | 目标设备 ID；只有应用路由动作允许选择“跟随系统默认”虚拟项 |
 | 步骤 | `TargetRuleId` | 被调用规则的 ID |
 | 步骤 | `Volume` / `VolumeDelta` | 绝对音量 0–100 / 相对变化 −100–100 个百分点，结果限制在 0–100 |
@@ -220,14 +220,11 @@
 | 查阅内容 | 来源 |
 |---|---|
 | 触发 / 动作 ID、字段、参数分类 | [AutoRule.cs](../SonicRoute.Core/Models/AutoRule.cs) |
-| 触发监听、执行、目标解析、结果 | [AutoRuleService.cs](../SonicRoute/AutoRuleService.cs) |
+| 现行 Native AOT 触发监听、执行与分组动作 | [ProductAutomation.cs](../Native/Product/Automation/ProductAutomation.cs) · [AutomationAudio.cs](../Native/Product/Automation/AutomationAudio.cs) · [AudioGroupActions.cs](../Native/Product/Automation/AudioGroupActions.cs) |
+| 现行 Native AOT 规则编辑器与最近执行记录 | [AutomationPageView.cs](../Native/Product/Views/AutomationPageView.cs) · [HistoryWindow.cs](../Native/Product/Views/HistoryWindow.cs) · [ExecutionHistoryStore.cs](../SonicRoute.Core/ExecutionHistoryStore.cs) |
 | 定时等待、迟到与时间变化 | [AutoRuleScheduler.cs](../SonicRoute/AutoRuleScheduler.cs) |
 | 规则保存、定时领取和停用 | [AutoRuleStore.cs](../SonicRoute.Core/AutoRuleStore.cs) |
-| 编辑器必填校验、草稿保存 | [MainWindow.AutomationTemplates.cs](../SonicRoute/MainWindow.AutomationTemplates.cs) |
-| 当前应用选择 | [CurrentAppService.cs](../SonicRoute/CurrentAppService.cs) |
-| 应用会话与批量操作 | [SessionVolumeService.cs](../SonicRoute.Core/SessionVolumeService.cs) |
-| 全部麦克风静音 | [GlobalMicMuteService.cs](../SonicRoute.Core/GlobalMicMuteService.cs) |
-| 托盘收藏的直接执行 | [App.AutomationExtras.cs](../SonicRoute/App.AutomationExtras.cs) |
-| 现有单规则模板，供核对现状 | [AutoRuleTemplates.cs](../SonicRoute/AutoRuleTemplates.cs) |
+| 当前应用选择与规则模板 | [CurrentAppSelection.cs](../SonicRoute.Core/CurrentAppSelection.cs) · [ProductCurrentApp.cs](../Native/Product/CurrentApp/ProductCurrentApp.cs) · [AutoRuleTemplates.cs](../SonicRoute/AutoRuleTemplates.cs) |
+| 归档 WPF 触发执行与模板校验参考 | [AutoRuleService.cs](../SonicRoute/AutoRuleService.cs) · [MainWindow.AutomationTemplates.cs](../SonicRoute/MainWindow.AutomationTemplates.cs) · [SessionVolumeService.cs](../SonicRoute.Core/SessionVolumeService.cs) · [GlobalMicMuteService.cs](../SonicRoute.Core/GlobalMicMuteService.cs) · [App.AutomationExtras.cs](../SonicRoute/App.AutomationExtras.cs) |
 
 后续修改触发、动作、目标范围或执行语义时，先核对实际实现，再同步本文对应段落。场景仍在设计阶段的内容单独维护，不写成已实现模板。
