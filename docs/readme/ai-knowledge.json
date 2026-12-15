@@ -35,8 +35,8 @@
       "compileSdk": 35,
       "license": "GPL-3.0-only",
       "stack": "Kotlin 2.0.21; Gradle 8.9; AGP 8.7.3; JVM 17; Shizuku 13.1.5.",
-      "releaseDate": "2026-12-03",
-      "versionCode": 4
+      "releaseDate": "2026-12-15",
+      "versionCode": 5
     }
   },
   "statusBoundary": {
@@ -59,12 +59,12 @@
       ]
     },
     "androidCompanion": {
-      "version": "v1.2",
-      "date": "2026-12-03",
+      "version": "v1.3",
+      "date": "2026-12-15",
       "scope": [
         "Separate Android repository, package org.sonicroute.app. Optional for Full; not required by ADB. SRAP denotes the PC protocol, not the APK version.",
         "v1.0: standalone routing/copy, SRAP v1.0 nearby pairing, audio, view-only projection and ADB linking. v1.1 adds multi-target copies, nine locales and release checks.",
-        "v1.2 adds floating controls, opt-in compatibility export, media controls, capture-scope reuse and audio fallbacks."
+        "v1.2 adds floating controls, opt-in compatibility export, media controls, capture-scope reuse and audio fallbacks. v1.3 adds dynamic multi-app audio capture targets (1–32 apps), reusable system projection grants, App unlink, Start on boot and refreshed UI."
       ]
     },
     "experimental": [
@@ -172,7 +172,7 @@
       "path": "SonicRoute-App/settings.gradle.kts",
       "repo": "SonicRoute-App",
       "target": "Android minSdk 29 / targetSdk 35; Kotlin 2.0.21 / Gradle 8.9",
-      "role": "Optional Android companion & standalone per-app audio router (v1.2)",
+      "role": "Optional Android companion & standalone per-app audio router (v1.3)",
       "notes": "3 runtime modules (:core pure JVM protocol/state, :platform Android services/AIDL/Shizuku/Direct Root, :app UI/Floating Ball) + optional :routefixture."
     }
   ],
@@ -779,27 +779,28 @@
     },
     {
       "id": "ANDROID_COMPANION_APP_AND_SRAP",
-      "title": "SonicRoute Android App (v1.2 Standalone & SRAP v1.0 PC Interop)",
-      "intent": "Standalone Android 10+ per-app output switching, multi-output simultaneous copy, and v1.2 floating ball overlay, plus debugging-free LAN SRAP pairing, bidirectional audio, view-only screen sharing, and unified ADB+App profile linking with Windows Full.",
+      "title": "SonicRoute Android App (v1.3 Standalone & SRAP v1.0 PC Interop)",
+      "intent": "Standalone Android 10+ per-app output switching, multi-output simultaneous copy, floating ball overlay and Start on boot, plus debugging-free LAN SRAP pairing, dynamic multi-app audio capture (1–32 apps) with reusable projection grants, bidirectional audio, view-only screen sharing, and unified ADB+App profile linking with Windows Full.",
       "keywords": [
         "android app", "srap", "companion", "shizuku", "root", "floating ball", "nearby pairing", "mtls", "dual channel", "cooperative audio", "profile linking",
         "安卓端", "手机端", "手机App", "悬浮球", "局域网配对", "协同共享", "通道模式", "独立分流", "双输出", "免调试", "无需ADB", "手机独立使用", "本机路由", "蓝牙双放", "双通道", "投影授权", "屏幕共享"
       ],
-      "status": "android_app:v1.2 + released:v2.02 (physical BT dual-output listening & v1.2 hardware handoff pending)",
-      "editions": ["Full", "Store", "AndroidApp(v1.2)"],
+      "status": "android_app:v1.3 + released:v2.02 (physical BT dual-output listening & v1.3 hardware handoff pending)",
+      "editions": ["Full", "Store", "AndroidApp(v1.3)"],
       "usage": [
         "On Android, add a shortcut under Sound → App output. Choose one device to move its media, or select simultaneous playback to keep the original and add copies (up to eight targets). Capture volume controls the copy, not the source app’s native volume.",
         "Floating Ball (v1.2): grant Draw Over Other Apps (SYSTEM_ALERT_WINDOW) in Settings -> Floating Ball for non-modal Audio (volume sliders + pinned quick-app grids) and Computer (pairing/sharing/inline app picker) overlay tabs.",
         "No debugging required: enable Receive and open the pairing window on the phone’s Computer tab. Select it on the same LAN in Windows Full → Devices → Connect. Confirm the same eight digits locally on both sides.",
         "Dual-channel ADB+App binding (v2.01+): when both verified ADB and paired App are active on the same phone, confirm signed identity challenge to merge into one profile, choose channel mode (AutomaticChannels / AdbOnly / AppOnly), inspect DeviceCapabilities, and use cooperative App audio sharing when ADB capture is blocked.",
-        "For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+ explicitly select the audio source when the projection cannot identify its UID. A prior pairing does not bypass this step."
+        "For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+, v1.3 requests the default-display projection directly (API 29–33 or unsupported ROMs fall back); one grant can be reused for screen and audio within the same PC session. A prior pairing does not bypass this first approval.",
+        "Android v1.3: switch or add/remove audio capture targets (1–32 apps) from a compatible PC while sharing, unlink the App while keeping it as a standalone paired device, enable Start on boot, and use the refreshed UI."
       ],
       "mechanism": [
         "The optional Android app ships separately; its Sound screen works offline. Pairing uses the Computer tab. Windows Lite has no companion session.",
         "Standard: own track, media volume, local automation and consented SRAP. Shizuku Shell needs the ROM to grant MODIFY_AUDIO_ROUTING. Shizuku Root and Direct Root also verify permissions and observed routes. Direct Root uses a five-minute lease with renewal at 4m30s while active; only Shizuku Root adds API 36 projection scope readback.",
         "SRAP v1.0: NSD _sonicroute._tcp, authenticated TLS, SPKI pinning, 16-byte big-endian header and strict UTF-8 control JSON. Protocol constants and cryptographic scope are in NETWORK and the Android repository.",
         "Flows: s16le-48000-stereo-v1 audio either way; H.264 Annex B view-only phone → PC (up to 1280×720, 20 fps, 2 Mbps); media.control needs sharing and notification access. A temporary authenticated ADB forward proves the two transports belong to the same device.",
-        "Android v1.2 can reuse an authorized capture scope for projection and playback, supports an API 29–33 scope picker, audio fallbacks and opt-in local compatibility reports."
+        "Android v1.2 added reusable capture scope for projection and playback, an API 29–33 scope picker, audio fallbacks and opt-in local compatibility reports; v1.3 unifies MediaProjection in SharedProjectionSession for parallel screen/audio reuse, supports 1–32 dynamic addMatchingUid app targets and App unlink."
       ],
       "limits": [
         "File transfer and clipboard sync were explicitly removed from SRAP (RetiredFolderAccess.kt cleans legacy grants); both remain ADB-only.",
@@ -1196,7 +1197,7 @@
         "安全", "隐私", "防火墙", "端口", "加密", "离线", "反作弊", "兼容性", "诊断日志", "许可证", "隐私保护", "崩溃日志", "管理员权限", "防火墙弹窗"
       ],
       "status": "released:v2.02 (relay security model applies to source_head_and_beta:v2.02-beta)",
-      "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.2)"],
+      "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.3)"],
       "usage": [
         "Review offline GPL-3.0-only license and edition-specific third-party notices anytime via Settings -> GPL-3.0 link (SettingsPageView.ShowLicense).",
         "For crashes or recorded errors, inspect the rotated diagnostics.log locally. Before sharing, remove paths, user names, device identifiers, pairing codes and secrets. Never upload windows-link.json or raw config backups.",
@@ -1399,7 +1400,7 @@
         "项目生态", "版本历史", "更新日志", "开源协议", "路线图", "公告", "反馈", "社区", "赞助", "历史版本", "Full和Lite", "哪个版本", "区别", "免费", "商业使用", "许可证", "音跃"
       ],
       "status": "released:v2.02; dated maintenance notices are not release promises",
-      "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.2)", "Legacy(archived:v1.36)"],
+      "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.3)", "Legacy(archived:v1.36)"],
       "usage": [
         "Choose Lite for local Windows routing and automation, Full for connected devices, or the Android app for standalone mobile use. Use official release links; Store package versions can differ.",
         "Read the Wiki for user workflows. Use Discussions for questions and the appropriate Windows or Android issue tracker for reproducible bugs. Include edition, version, steps and sanitized evidence.",
@@ -1462,7 +1463,7 @@
       "firewallAndScope": "Requires active IPv4 LAN interface; Store Full declares inbound domainAndPrivate rules; stops advertising after ~2 min idle."
     },
     {
-      "subsystem": "Android App SRAP v1.0 (Full + SonicRoute-App v1.2)",
+      "subsystem": "Android App SRAP v1.0 (Full + SonicRoute-App v1.3)",
       "ports": "mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular)",
       "crypto": "TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code",
       "firewallAndScope": "Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input."
@@ -1760,6 +1761,10 @@
     {
       "version": "After v2.02: beta vs master",
       "summary": "Private relay, profile merging and mirror alias handling in beta/master. Later master also updates the helper manifest, retires old packaging and publishes new benchmark evidence. See STATUS."
+    },
+    {
+      "version": "Android v1.3 (2026-12-15, Published)",
+      "summary": "Reusable MediaProjection grants, dynamic multi-app capture targets (1–32 apps), App unlink, Start on boot and refreshed UI."
     },
     {
       "version": "v2.02 (2026-12-06, Published Stable)",

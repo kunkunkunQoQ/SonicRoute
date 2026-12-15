@@ -5,9 +5,9 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.02](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02) (2026-12-06) · [Manual v2.02](docs/release-v2.02.md) · [Source version 2.10](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.02](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02) (2026-12-06) · [Manual v2.10](docs/release-v2.10.md) · [Source version 2.10](build/Version.props) · [License](LICENSE).
 
-**Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.2 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/README.md#install).
+**Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.3 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/README.md#install).
 
 **Quick start.** Run the self-contained portable EXE or install from Microsoft Store ([Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6)). Play audio, open the tray panel and choose an output under the app. Exiting stops capture forwarding, tray gestures, hotkeys, automation and device connections. It does not reset Windows app routing or session volumes. An app can recreate a session or choose a different device.
 
@@ -29,7 +29,7 @@ Read one [L1](#l1) card for usage, constraints and fixes; follow its evidence li
 | [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) | Rule CLI (sr / --run-rule) & Isolated Diagnostic Control IPC (--control) | cli, sr, run-rule, control, ipc, named pipe, stream deck, ahk, exit code, candidate, run rule, --control, server_unavailable, pipe, 命令行, 短命令, 管道, 退出码, 脚本调用, 控制接口, 运行规则, 命令行调用, 找不到sr, 命令返回 |  |
 | [ANDROID_ADB_CONNECTION](#android_adb_connection) | Pure C# In-Process Android ADB Transport, Pairing & Discovery | android, adb, winusb, usb debugging, wireless debugging, qr, spake2, tls, mdns, dns-sd, compatibility log, reconnect, 安卓, 连接手机, 无线调试, 扫码配对, 配对码, 兼容日志, 重连, 配对失败, 手机连不上, 连接端口, 配对端口, USB调试, ADB授权 | ANDROID_CONNECTION_AND_DISCOVERY |
 | [ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS](#android_audio_virtual_display_tools) | Android ADB Bidirectional Audio, Virtual Display, Gamepad, File Transfer & Clipboard | phone audio, opus, raw pcm, smartvolume, virtual display, mirror, hevc, h265, h264, d3d11, gamepad, ime, clipboard, file transfer, obs, PCM, sdcard, 手机声音, 虚拟屏, 投屏, 手柄, 剪贴板, 文件传输, 智能音量, 编码器, 手机传声, 双向音频, 串流, 反控, 投屏黑屏, 有画面没声音, 复制粘贴, 传文件, 手机音频 | ANDROID_BIDIRECTIONAL_AUDIO, VIRTUAL_DISPLAY_AND_MIRRORING, CLIPBOARD_AND_FILE_TRANSFER |
-| [ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) | SonicRoute Android App (v1.2 Standalone & SRAP v1.0 PC Interop) | android app, srap, companion, shizuku, root, floating ball, nearby pairing, mtls, dual channel, cooperative audio, profile linking, 安卓端, 手机端, 手机App, 悬浮球, 局域网配对, 协同共享, 通道模式, 独立分流, 双输出, 免调试, 无需ADB, 手机独立使用, 本机路由, 蓝牙双放, 双通道, 投影授权, 屏幕共享 | ANDROID_APP_SRAP |
+| [ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) | SonicRoute Android App (v1.3 Standalone & SRAP v1.0 PC Interop) | android app, srap, companion, shizuku, root, floating ball, nearby pairing, mtls, dual channel, cooperative audio, profile linking, 安卓端, 手机端, 手机App, 悬浮球, 局域网配对, 协同共享, 通道模式, 独立分流, 双输出, 免调试, 无需ADB, 手机独立使用, 本机路由, 蓝牙双放, 双通道, 投影授权, 屏幕共享 | ANDROID_APP_SRAP |
 | [AIRPLAY_RECEIVER](#airplay_receiver) | Self-Built C# AirPlay Audio & Screen-Mirroring Receiver | airplay, apple, iphone, ipad, mac, aac-eld, alac, aac-lc, mirror, pin, firewall, mdns, 苹果投屏, 隔空播放, 音频接收, 投屏, 配对码, 苹果手机, 无线镜像, 视频无声 |  |
 | [WINDOWS_LINK](#windows_link) | Windows Link PC-to-PC Audio & File Sharing (LAN + Post-v2.02 Private Relay) | windows link, pc to pc, lan, pairing, file transfer, folder transfer, device audio, relay, wlr1, udp 41075, 41076, WAN, 电脑互联, 双机互联, 局域网传声, 文件互传, 私有中继, 中继服务器, 双机联动, 电脑传文件, 文件夹, 跨网, 两台电脑, 公网 |  |
 | [BLUETOOTH_A2DP_RECEPTION](#bluetooth_a2dp_reception) | Bluetooth A2DP Audio Reception (WinRT AudioPlaybackConnection) | bluetooth, a2dp, sink, AudioPlaybackConnection, bluetooth receiver, phone to pc bluetooth, 蓝牙, 蓝牙接收, 蓝牙音箱, 蓝牙音频, 电脑当蓝牙音箱, 手机蓝牙, 蓝牙音响 | BLUETOOTH_RECEPTION |
@@ -315,9 +315,9 @@ Examples: [phone-audio-drag-demo.gif](docs/images/phone-audio-drag-demo.gif) · 
 
 ### ANDROID_COMPANION_APP_AND_SRAP
 
-**Full, Store, AndroidApp(v1.2)** · android_app:v1.2 + released:v2.02 (physical BT dual-output listening & v1.2 hardware handoff pending)
+**Full, Store, AndroidApp(v1.3)** · android_app:v1.3 + released:v2.02 (physical BT dual-output listening & v1.3 hardware handoff pending)
 
-Standalone Android 10+ per-app output switching, multi-output simultaneous copy, and v1.2 floating ball overlay, plus debugging-free LAN SRAP pairing, bidirectional audio, view-only screen sharing, and unified ADB+App profile linking with Windows Full.
+Standalone Android 10+ per-app output switching, multi-output simultaneous copy, floating ball overlay and Start on boot, plus debugging-free LAN SRAP pairing, dynamic multi-app audio capture (1–32 apps) with reusable projection grants, bidirectional audio, view-only screen sharing, and unified ADB+App profile linking with Windows Full.
 
 **Use**
 
@@ -325,7 +325,8 @@ Standalone Android 10+ per-app output switching, multi-output simultaneous copy,
 - Floating Ball (v1.2): grant Draw Over Other Apps (SYSTEM_ALERT_WINDOW) in Settings -> Floating Ball for non-modal Audio (volume sliders + pinned quick-app grids) and Computer (pairing/sharing/inline app picker) overlay tabs.
 - No debugging required: enable Receive and open the pairing window on the phone’s Computer tab. Select it on the same LAN in Windows Full → Devices → Connect. Confirm the same eight digits locally on both sides.
 - Dual-channel ADB+App binding (v2.01+): when both verified ADB and paired App are active on the same phone, confirm signed identity challenge to merge into one profile, choose channel mode (AutomaticChannels / AdbOnly / AppOnly), inspect DeviceCapabilities, and use cooperative App audio sharing when ADB capture is blocked.
-- For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+ explicitly select the audio source when the projection cannot identify its UID. A prior pairing does not bypass this step.
+- For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+, v1.3 requests the default-display projection directly (API 29–33 or unsupported ROMs fall back); one grant can be reused for screen and audio within the same PC session. A prior pairing does not bypass this first approval.
+- Android v1.3: switch or add/remove audio capture targets (1–32 apps) from a compatible PC while sharing, unlink the App while keeping it as a standalone paired device, enable Start on boot, and use the refreshed UI.
 
 **Limits**
 
@@ -507,7 +508,7 @@ Export/import portable v2 .srconfig backups with transactional rollback and scri
 
 ### SECURITY_PRIVACY_AND_COMPATIBILITY
 
-**Full, Lite, Store, StoreLite, AndroidApp(v1.2)** · released:v2.02 (relay security model applies to source_head_and_beta:v2.02-beta)
+**Full, Lite, Store, StoreLite, AndroidApp(v1.3)** · released:v2.02 (relay security model applies to source_head_and_beta:v2.02-beta)
 
 Document SonicRoute's zero-driver user-mode isolation, transport cryptography, port/firewall requirements, offline posture, privacy guards, diagnostic logs, anti-cheat/DRM limits, and OS/hardware compatibility.
 
@@ -606,7 +607,7 @@ Provide verified v2.02 resource, startup, soak, and calibrated digital audio-for
 
 ### ECOSYSTEM_GOVERNANCE_AND_HISTORY
 
-**Full, Lite, Store, StoreLite, AndroidApp(v1.2), Legacy(archived:v1.36)** · released:v2.02; dated maintenance notices are not release promises
+**Full, Lite, Store, StoreLite, AndroidApp(v1.3), Legacy(archived:v1.36)** · released:v2.02; dated maintenance notices are not release promises
 
 Choose an edition, find product and companion releases, distinguish historical sources, check licensing or report a problem.
 
@@ -653,11 +654,11 @@ Choose an edition, find product and companion releases, distinguish historical s
 - Master reconciled the rebuilt min-API 30 Android helper manifest at 06e0bdc. Check the manifest for the exact source revision; v2.02-beta predates this fix.
 - Master only after the beta tag: retirement of the old WPF solution and obsolete Android lab packaging, BenchmarkLab 2.2 calibrated chirps and new Schema 2 measurements of the published v2.02 binaries. A shared 2.02 product version does not imply identical commits or binaries.
 
-**[Android v1.2](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.2) · 2026-12-03**
+**[Android v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.3) · 2026-12-15**
 
 - Separate Android repository, package org.sonicroute.app. Optional for Full; not required by ADB. SRAP denotes the PC protocol, not the APK version.
 - v1.0: standalone routing/copy, SRAP v1.0 nearby pairing, audio, view-only projection and ADB linking. v1.1 adds multi-target copies, nine locales and release checks.
-- v1.2 adds floating controls, opt-in compatibility export, media controls, capture-scope reuse and audio fallbacks.
+- v1.2 adds floating controls, opt-in compatibility export, media controls, capture-scope reuse and audio fallbacks. v1.3 adds dynamic multi-app audio capture targets (1–32 apps), reusable system projection grants, App unlink, Start on boot and refreshed UI.
 
 **Experimental**
 
@@ -733,9 +734,9 @@ See [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) for reproducti
 | [SonicRoute.Legacy.csproj](SonicRoute.Legacy/SonicRoute.Legacy.csproj) | net48 (x64 only, archived) | Archived v1.36 Legacy WPF compatibility project | Final portable release was v1.36; uses NAudio.Wasapi/Core 2.2.1; no phone/AirPlay/Windows Link/Bluetooth/v2.00 canvas. |
 | [SonicRoute.BenchmarkLab.csproj](tools/SonicRoute.BenchmarkLab/SonicRoute.BenchmarkLab.csproj) | net8.0-windows (x64, source-only) | BenchmarkLab 2.2 calibrated performance & audio-latency harness + local Studio UI | Separate MSBuild props/targets, no external NuGet packages, not bundled with SonicRoute. The working directory affects SDK selection via global.json. |
 | [relay.py](tools/windows-link-relay/relay.py) | Python 3.11+ stdlib (post-v2.02 / v2.02-beta & master) | Optional self-hostable E2E encrypted Windows Link rendezvous relay | Standard library relay; outer TLS forwards the inner peer connection. See test_relay.py and transport-tests. |
-| [SonicRoute-App/settings.gradle.kts](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/settings.gradle.kts) | Android minSdk 29 / targetSdk 35; Kotlin 2.0.21 / Gradle 8.9 | Optional Android companion & standalone per-app audio router (v1.2) | 3 runtime modules (:core pure JVM protocol/state, :platform Android services/AIDL/Shizuku/Direct Root, :app UI/Floating Ball) + optional :routefixture. |
+| [SonicRoute-App/settings.gradle.kts](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/settings.gradle.kts) | Android minSdk 29 / targetSdk 35; Kotlin 2.0.21 / Gradle 8.9 | Optional Android companion & standalone per-app audio router (v1.3) | 3 runtime modules (:core pure JVM protocol/state, :platform Android services/AIDL/Shizuku/Direct Root, :app UI/Floating Ball) + optional :routefixture. |
 
-**Android** `org.sonicroute.app` · versionCode 4 · min/target/compile SDK 29/35/35 · GPL-3.0-only. Kotlin 2.0.21; Gradle 8.9; AGP 8.7.3; JVM 17; Shizuku 13.1.5.
+**Android** `org.sonicroute.app` · versionCode 5 · min/target/compile SDK 29/35/35 · GPL-3.0-only. Kotlin 2.0.21; Gradle 8.9; AGP 8.7.3; JVM 17; Shizuku 13.1.5.
 
 **Windows baselines:** v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a). Built-in locales: [zh-CN](README.md) · [en-US](README.en.md) · [zh-TW](README.zh-TW.md) · [ja-JP](README.ja.md) · [ko-KR](README.ko.md) · [de-DE](README.de.md) · [fr-FR](README.fr.md) · [es-ES](README.es.md) · [ru-RU](README.ru.md).
 
@@ -797,7 +798,7 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 | Windows Link (LAN, Full v2.02+) | UDP 41075 (discovery 'SRWL'); TCP 41076-41091 (sessions & 'sonicroute-file/2' file lane) | P-256 self-signed mutual TLS 1.2/1.3 + SHA-256 commitment + 8-digit pairing code | Same reachable IPv4 LAN; Store Full declares inbound domainAndPrivate rules in AppxManifest.xml; no window/screen sharing. |
 | Windows Link Private Relay (Full, v2.02-beta & master only) | Outbound TCP from each PC to the configured relay (default 41443). No inbound WAN port forwarding on the PCs. | Outer TLS 1.2/1.3 (OS Schannel cert+hostname+revocation) + 101 B 'WLR1' header (role, own FP, target FP, 32 B secret) wrapping unmodified inner mTLS | LAN pairing first. Inner mTLS remains end to end. Encrypted heartbeat every 30 s; relay defaults to 20 s rendezvous and 15 minutes of bidirectional inactivity. |
 | AirPlay receiver (Windows Full) | UDP 5353 (mDNS 224.0.0.251), UDP 319-320 (PTP), TCP/UDP 47120-47183 (Store Full bound; Portable ephemeral) | Optional 4-digit PIN (max 6 attempts, excl. 3939) + SRP/HAP + ChaCha20-Poly1305 | Requires active IPv4 LAN interface; Store Full declares inbound domainAndPrivate rules; stops advertising after ~2 min idle. |
-| Android App SRAP v1.0 (Full + SonicRoute-App v1.2) | mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular) | TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code | Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input. |
+| Android App SRAP v1.0 (Full + SonicRoute-App v1.3) | mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular) | TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code | Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input. |
 | Android ADB (Windows Full) | USB WinUSB or LAN _adb-tls-connect._tcp.local; separate pairing and connect ports. Existing local ADB server: 127.0.0.1:5037. | SPAKE2/Edwards25519 + AES-128-GCM + TLS 1.3 (Windows SSPI SChannel) for wireless pairing/connect | Same LAN or USB cable; no phone APK or external adb.exe required; DnsServiceBrowse avoids startup firewall prompts when AirPlay is off. |
 | Bluetooth A2DP Reception (Full v2.02+) | Local Bluetooth A2DP Sink via WinRT AudioPlaybackConnection + cfgmgr32 / RegNotifyChangeKeyValue | OS-managed Windows Bluetooth pairing | Windows 10 2004 (Build 19041)+ with A2DP Sink adapter/driver; no network ports. |
 | Local CLI & Isolated Control IPC (Full & Lite) | `Named pipes \\.\pipe\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid} & SonicRoute.NativeControl.{CommandEdition}.{SessionId}.{UserSid}` | Windows user SID & login-session local pipe isolation | Local machine only; --control strictly gated by CandidateEnvironment.IsIsolated=true. |
@@ -851,7 +852,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 
 ### AUTOMATION
 
-[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 6 triggers · 41 source actions (published v2.02: 39; IDs 39 and 40 retired). IDs below are enum values, not execution order.
+[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 6 triggers · 41 actions. IDs below are enum values, not execution order.
 
 | ID | Trigger | Scope | Meaning |
 | --- | --- | --- | --- |
@@ -1054,6 +1055,8 @@ Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors
 
 **After v2.02: beta vs master** · Private relay, profile merging and mirror alias handling in beta/master. Later master also updates the helper manifest, retires old packaging and publishes new benchmark evidence. See STATUS.
 
+**Android v1.3 (2026-12-15, Published)** · Reusable MediaProjection grants, dynamic multi-app capture targets (1–32 apps), App unlink, Start on boot and refreshed UI.
+
 **v2.02 (2026-12-06, Published Stable)** · Windows Link LAN and Bluetooth reception in Full; theme, migration and UI updates in both editions. This release predates the private relay.
 
 **Android v1.2 (2026-12-03, Published)** · Floating ball, media actions, capture-scope and diagnostics improvements. v1.1 added multi-target playback, localization and update checks.
@@ -1084,7 +1087,7 @@ Notices: [THIRD-PARTY-NOTICES.md](packaging/AndroidLab/THIRD-PARTY-NOTICES.md) �
 
 ### SOURCE
 
-Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.2) denotes the separate Android repository at v1.2. Declaration links use local type/function names, not a compiled call graph. Android symbols are separate lookup keys.
+Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.3) denotes the separate Android repository at v1.3. Declaration links use local type/function names, not a compiled call graph. Android symbols are separate lookup keys.
 
 ### SRC-CORE_AUDIO_ROUTING
 
@@ -1242,7 +1245,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-ANDROID_COMPANION_APP_AND_SRAP
 
-[ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) · android_app:v1.2 + released:v2.02 (physical BT dual-output listening & v1.2 hardware handoff pending)
+[ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) · android_app:v1.3 + released:v2.02 (physical BT dual-output listening & v1.3 hardware handoff pending)
 
 **Mechanism**
 
@@ -1250,17 +1253,17 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - Standard: own track, media volume, local automation and consented SRAP. Shizuku Shell needs the ROM to grant MODIFY_AUDIO_ROUTING. Shizuku Root and Direct Root also verify permissions and observed routes. Direct Root uses a five-minute lease with renewal at 4m30s while active; only Shizuku Root adds API 36 projection scope readback.
 - SRAP v1.0: NSD _sonicroute._tcp, authenticated TLS, SPKI pinning, 16-byte big-endian header and strict UTF-8 control JSON. Protocol constants and cryptographic scope are in NETWORK and the Android repository.
 - Flows: s16le-48000-stereo-v1 audio either way; H.264 Annex B view-only phone → PC (up to 1280×720, 20 fps, 2 Mbps); media.control needs sharing and notification access. A temporary authenticated ADB forward proves the two transports belong to the same device.
-- Android v1.2 can reuse an authorized capture scope for projection and playback, supports an API 29–33 scope picker, audio fallbacks and opt-in local compatibility reports.
+- Android v1.2 added reusable capture scope for projection and playback, an API 29–33 scope picker, audio fallbacks and opt-in local compatibility reports; v1.3 unifies MediaProjection in SharedProjectionSession for parallel screen/audio reuse, supports 1–32 dynamic addMatchingUid app targets and App unlink.
 
 **Performance:** The November 2026 handoff measured real LAN reconnect and PCM receipt in specific runs, not speaker latency. Its evidence predates Android v1.2 and does not certify new controls or multi-target listening.
 
 **Declarations:** [`SrapClient`](SonicRoute.AndroidAudio/SrapClient.cs) · [`SrapClient`](SonicRoute.AndroidAudio/SrapClient.Nearby.cs) · [`SrapProtocol`](SonicRoute.AndroidAudio/SrapProtocol.cs) · [`SrapOperationAdapter`](SonicRoute.AndroidAudio/SrapOperationAdapter.cs) · [`SrapPcListening`](SonicRoute.AndroidAudio/SrapPcListening.cs) · [`SrapPcmCapture`](SonicRoute.AndroidAudio/SrapPcmCapture.cs) · [`SrapPcmOutput`](SonicRoute.AndroidAudio/SrapPcmOutput.cs) · [`SrapScreenViewer`](SonicRoute.AndroidAudio/SrapScreenViewer.cs) · [`PhoneAppIconCache`](Native/Product/Views/PhoneAppIconCache.cs)
 
-**Other sources:** [SrapSession.Alias.cs](SonicRoute.AndroidAudio/SrapSession.Alias.cs) · [PhoneDevicePageView.App.cs](Native/Product/Views/PhoneDevicePageView.App.cs) · [PhoneDevicePageView.Capabilities.cs](Native/Product/Views/PhoneDevicePageView.Capabilities.cs) · [PhonePreview.AppMetadata.cs](Native/Product/Views/PhonePreview.AppMetadata.cs) · [PhonePreview.SharingRequests.cs](Native/Product/Views/PhonePreview.SharingRequests.cs) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapSession.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/core/src/main/kotlin/org/sonicroute/core/SrapSession.kt) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapCodec.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/core/src/main/kotlin/org/sonicroute/core/SrapCodec.kt) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapNearbyPairing.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/core/src/main/kotlin/org/sonicroute/core/SrapNearbyPairing.kt) · [SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/LanServerController.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/platform/src/main/kotlin/org/sonicroute/platform/LanServerController.kt) · [SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/NativeAppRouting.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/platform/src/main/kotlin/org/sonicroute/platform/NativeAppRouting.kt) · [SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/LocalAppAudioForwarder.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/platform/src/main/kotlin/org/sonicroute/platform/LocalAppAudioForwarder.kt) · [SonicRoute-App/app/src/main/kotlin/org/sonicroute/app/FloatingBallWindow.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/app/src/main/kotlin/org/sonicroute/app/FloatingBallWindow.kt) · [SonicRoute-App/app/build.gradle.kts](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/app/build.gradle.kts) · [SonicRoute-App/app/src/main/AndroidManifest.xml](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/app/src/main/AndroidManifest.xml) · [SonicRoute-App/platform/src/main/AndroidManifest.xml](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/platform/src/main/AndroidManifest.xml) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/NativeAppRoutingPipe.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/core/src/main/kotlin/org/sonicroute/core/NativeAppRoutingPipe.kt)
+**Other sources:** [SrapSession.Alias.cs](SonicRoute.AndroidAudio/SrapSession.Alias.cs) · [PhoneDevicePageView.App.cs](Native/Product/Views/PhoneDevicePageView.App.cs) · [PhoneDevicePageView.Capabilities.cs](Native/Product/Views/PhoneDevicePageView.Capabilities.cs) · [PhonePreview.AppMetadata.cs](Native/Product/Views/PhonePreview.AppMetadata.cs) · [PhonePreview.SharingRequests.cs](Native/Product/Views/PhonePreview.SharingRequests.cs) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapSession.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/core/src/main/kotlin/org/sonicroute/core/SrapSession.kt) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapCodec.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/core/src/main/kotlin/org/sonicroute/core/SrapCodec.kt) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/SrapNearbyPairing.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/core/src/main/kotlin/org/sonicroute/core/SrapNearbyPairing.kt) · [SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/LanServerController.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/platform/src/main/kotlin/org/sonicroute/platform/LanServerController.kt) · [SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/NativeAppRouting.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/platform/src/main/kotlin/org/sonicroute/platform/NativeAppRouting.kt) · [SonicRoute-App/platform/src/main/kotlin/org/sonicroute/platform/LocalAppAudioForwarder.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/platform/src/main/kotlin/org/sonicroute/platform/LocalAppAudioForwarder.kt) · [SonicRoute-App/app/src/main/kotlin/org/sonicroute/app/FloatingBallWindow.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/app/src/main/kotlin/org/sonicroute/app/FloatingBallWindow.kt) · [SonicRoute-App/app/build.gradle.kts](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/app/build.gradle.kts) · [SonicRoute-App/app/src/main/AndroidManifest.xml](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/app/src/main/AndroidManifest.xml) · [SonicRoute-App/platform/src/main/AndroidManifest.xml](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/platform/src/main/AndroidManifest.xml) · [SonicRoute-App/core/src/main/kotlin/org/sonicroute/core/NativeAppRoutingPipe.kt](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/core/src/main/kotlin/org/sonicroute/core/NativeAppRoutingPipe.kt)
 
 **Android symbols:** `SonicRoute-App:PairingWindowController`, `SonicRoute-App:SrapOperationBridge`, `SonicRoute-App:SrapNearbyPairing`, `SonicRoute-App:LanServerController`, `SonicRoute-App:NativeAppRouting`, `SonicRoute-App:LocalAppAudioForwarder`, `SonicRoute-App:FloatingBallWindow`, `SonicRoute-App:SrapCodec`
 
-**References:** [sonicroute-windows-android.md](docs/sonicroute-windows-android.md) · [wiki:10-设备互联] · [SonicRoute-App/README.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/README.md) · [SonicRoute-App/docs/protocol.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/docs/protocol.md) · [SonicRoute-App/docs/permissions.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/docs/permissions.md) · [SonicRoute-App/docs/native-app-routing.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/docs/native-app-routing.md) · [SonicRoute-App/docs/verified-handoff-20261128.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/docs/verified-handoff-20261128.md)
+**References:** [sonicroute-windows-android.md](docs/sonicroute-windows-android.md) · [wiki:10-设备互联] · [SonicRoute-App/README.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/README.md) · [SonicRoute-App/docs/protocol.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/docs/protocol.md) · [SonicRoute-App/docs/permissions.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/docs/permissions.md) · [SonicRoute-App/docs/native-app-routing.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/docs/native-app-routing.md) · [SonicRoute-App/docs/verified-handoff-20261128.md](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/docs/verified-handoff-20261128.md)
 
 ### SRC-AIRPLAY_RECEIVER
 
