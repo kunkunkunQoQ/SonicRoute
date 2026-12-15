@@ -267,7 +267,7 @@ function renderAI(knowledge, symbols) {
 
   add('## L2');
   section('STATUS');
-  group('Published ' + stable.tag + ' · ' + link(stable.commit.slice(0, 12), shared.repository + '/commit/' + stable.commit), stable.scope);
+  group('Published ' + stable.tag + ' · ' + link(stable.commit, shared.repository + '/commit/' + stable.commit), stable.scope);
   table(['Stable', 'Portable x64', 'ARM64 (experimental)', 'Store manifest identity (source)'], ['Full', 'Lite'].map(edition => {
     const file = 'packaging/Store/AppxManifest' + (edition === 'Lite' ? '.Lite' : '') + '.xml';
     const identity = fs.readFileSync(path.join(root, file), 'utf8').match(/<Identity\b[^>]*\bName="([^"]+)"/)?.[1];
@@ -275,7 +275,7 @@ function renderAI(knowledge, symbols) {
     return [edition, portableFile(edition, 'x64', stable.tag),
       stable.tag === shared.arm64LastRelease ? portableFile(edition, 'arm64', stable.tag) : 'n/a', link(identity, file)];
   }));
-  group('Source changes & ' + link(beta.betaTag, shared.repository + '/tree/' + beta.betaTag) + ' (distinct snapshots)', beta.scope);
+  group('Beta preview ' + link(beta.betaTag, shared.repository + '/tree/' + beta.betaTag) + ' (older snapshot; superseded by Stable ' + stable.tag + ')', beta.scope);
   group(link('Android ' + android.version, shared.androidRepository + '/tree/' + android.version) + ' · ' + android.date, android.scope);
   group('Experimental', status.experimental);
   group('Historical / discontinued', status.historicalAndDiscontinued);
@@ -300,6 +300,7 @@ function renderAI(knowledge, symbols) {
   ];
   table(['Portable process', 'Full', 'Lite'], metricRows.filter(([, values]) => values).map(([name, values]) => [name, ...values]));
   add('A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.');
+  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as v2.10 or any newer release. No v2.10 benchmark suite has been published.');
   if (p.loopbackProtocol) {
     add(code(p.loopbackProtocol) + ' · ' + p.loopbackBoundary + '. Do not mix protocols or subtract the reference chain.');
     const audio = ['Full', 'Lite'].map((edition, i) => {

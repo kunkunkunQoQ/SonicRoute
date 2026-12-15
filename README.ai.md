@@ -22,10 +22,10 @@ Read one [L1](#l1) card for usage, constraints and fixes; follow its evidence li
 | L1 module | Task | Search terms / 检索词 | Earlier IDs |
 | --- | --- | --- | --- |
 | [CORE_AUDIO_ROUTING](#core_audio_routing) | Per-App Primary Audio Routing, Devices & Current App Selection | route, audio, endpoint, headset, speaker, microphone, default device, wasapi, AudioPolicyConfig, current app, 音频路由, 分流, 播放设备, 录音设备, 默认设备, 当前应用, 耳机, 音箱, 麦克风, 按应用, 切换输出, 跟随系统, 改名, 隐藏设备 | ROUTE_CORE_AUDIO |
-| [APPS_ROUTING_CANVAS](#apps_routing_canvas) | Visual Per-App Audio Routing Canvas & Adaptive Dock Rail | canvas, wire, node, dock, zoom, pan, layout, apps page, popup, 路由画布, 画布, 连线, 节点, 应用页, 缩放, 自动整理, 侧边栏, 麦克风连线, 加号, 拖拽 |  |
-| [MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) | Simultaneous Multi-Output Playback, Process Loopback & Capture Forwarding | multi-output, mirror, simultaneous, loopback, process loopback, capture forwarding, gain, ceiling, resampler, drift, isolation, forward, 多设备, 同时播放, 捕获转发, 转发, 环回, 音量上限, 重采样, 隔离, 一拖二, 双路, 多路输出, 耳机和音箱, 回声, 不同步, 延迟, 双输出, 多设备出声 | MULTI_OUTPUT_AND_CAPTURE_FORWARDING |
+| [APPS_ROUTING_CANVAS](#apps_routing_canvas) | Visual Per-App Audio Routing Canvas, Audio Groups & Adaptive Dock Rail | canvas, wire, node, dock, zoom, pan, layout, apps page, popup, audio group, volume link, sync window, 路由画布, 画布, 连线, 节点, 应用页, 缩放, 自动整理, 侧边栏, 麦克风连线, 加号, 拖拽, 音频分组, 音量联动, 多输出同步窗口 |  |
+| [MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) | Simultaneous Multi-Output Playback, Process Loopback & Capture Forwarding | multi-output, mirror, simultaneous, loopback, process loopback, capture forwarding, gain, ceiling, resampler, drift, isolation, forward, sync window, volume link, 多设备, 同时播放, 捕获转发, 转发, 环回, 音量上限, 重采样, 隔离, 一拖二, 双路, 多路输出, 耳机和音箱, 回声, 不同步, 延迟, 双输出, 多设备出声, 音量联动, 多输出同步窗口 | MULTI_OUTPUT_AND_CAPTURE_FORWARDING |
 | [QUICK_PANEL_TRAY_HOTKEYS_OSD](#quick_panel_tray_hotkeys_osd) | Quick Panel, Output Volumes Popup, Tray Wheel, Global Hotkeys, OSD & Custom Icons | quick panel, tray, tray wheel, hotkey, shortcut, mouse hook, osd, peak meter, custom icon, output volumes, quickpanel, Ctrl+Shift+M, 快速面板, 快捷面板, 托盘, 托盘滚轮, 快捷键, 鼠标快捷键, 悬浮提示, 电平条, 自定义图标, 附加音量, 一键闭麦, 静音, 电平表, 经典, 简洁, 托盘图标, 音量步长, 滚轮 | PANEL_TRAY_AND_HOTKEYS |
-| [AUTOMATION_ENGINE](#automation_engine) | Automation Rule Engine (6 Triggers x 41 Actions, WMI Trace & Scheduler) | automation, rule, trigger, action, wmi, schedule, chain, ExecuteRule, powershell, template, execution history, 自动化, 规则, 触发器, 动作, 定时, 规则链, 执行记录, 脚本, 自动切换, 程序启动, 应用退出, 切前台, 开机, 延时, 开机自动执行 |  |
+| [AUTOMATION_ENGINE](#automation_engine) | Automation Rule Engine (6 Triggers x 41 Actions, WMI Trace & Scheduler) | automation, rule, trigger, action, wmi, schedule, chain, ExecuteRule, powershell, template, execution history, audio group, group action, 自动化, 规则, 触发器, 动作, 定时, 规则链, 执行记录, 脚本, 自动切换, 程序启动, 应用退出, 切前台, 开机, 延时, 开机自动执行, 音频分组, 分组动作 |  |
 | [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) | Rule CLI (sr / --run-rule) & Isolated Diagnostic Control IPC (--control) | cli, sr, run-rule, control, ipc, named pipe, stream deck, ahk, exit code, candidate, run rule, --control, server_unavailable, pipe, 命令行, 短命令, 管道, 退出码, 脚本调用, 控制接口, 运行规则, 命令行调用, 找不到sr, 命令返回 |  |
 | [ANDROID_ADB_CONNECTION](#android_adb_connection) | Pure C# In-Process Android ADB Transport, Pairing & Discovery | android, adb, winusb, usb debugging, wireless debugging, qr, spake2, tls, mdns, dns-sd, compatibility log, reconnect, 安卓, 连接手机, 无线调试, 扫码配对, 配对码, 兼容日志, 重连, 配对失败, 手机连不上, 连接端口, 配对端口, USB调试, ADB授权 | ANDROID_CONNECTION_AND_DISCOVERY |
 | [ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS](#android_audio_virtual_display_tools) | Android ADB Bidirectional Audio, Virtual Display, Gamepad, File Transfer & Clipboard | phone audio, opus, raw pcm, smartvolume, virtual display, mirror, hevc, h265, h264, d3d11, gamepad, ime, clipboard, file transfer, obs, PCM, sdcard, 手机声音, 虚拟屏, 投屏, 手柄, 剪贴板, 文件传输, 智能音量, 编码器, 手机传声, 双向音频, 串流, 反控, 投屏黑屏, 有画面没声音, 复制粘贴, 传文件, 手机音频 | ANDROID_BIDIRECTIONAL_AUDIO, VIRTUAL_DISPLAY_AND_MIRRORING, CLIPBOARD_AND_FILE_TRANSFER |
@@ -80,7 +80,7 @@ Assign per-app Windows primary playback and microphone capture endpoints, manage
 
 **Full, Lite, Store, StoreLite** · released:v2.10
 
-Interactive node-and-wire graph for configuring per-app native routes, capture-forwarded outputs, microphone inputs, per-output volumes, and device properties.
+Interactive node-and-wire graph for configuring per-app native routes, capture-forwarded outputs, microphone inputs, per-output volumes, audio groups, linked volume/mute, the multi-output sync window, and device properties.
 
 **Use**
 
@@ -88,16 +88,19 @@ Interactive node-and-wire graph for configuring per-app native routes, capture-f
 - Drag solid wire from primary output port to switch Windows native output; click '+' or drag '+ Add output' to open continuous non-closing OutputConnectionPopupWindow and add capture-forwarded outputs; drag emerald-green wire for microphone input.
 - Right-click a capture-forward slider/row to set volume ceiling (1%-300%, default 100%, presets 150/200/250/300% or custom). Right-click device nodes to set native/mic route, rename, hide, or change Windows default.
 - Drag blank canvas to pan; zoom 0.35x-1.80x; use toolbar for auto-arrange, fit-to-canvas, or reset layout; drag-drop PNG/JPEG/ICO onto app icon or use context menu to import custom icons.
+- Audio groups and links (v2.10): open New audio group from the Apps dock rail or context menu; add apps through the Add to group submenu or canvas wiring; rename/reorder/import an icon/set color/show-hide members/delete a group. Deleting a group restores member settings and group-targeted rules need a new target. In the Output Volumes popup, Ctrl+click toggles per-output volume/mute links for the app or group; Settings -> Multi-output sync window (MirrorSyncClusterSpreadMs 0–80 ms, default 45 ms; 0 disables alignment) aligns local sinks within the threshold.
 
 **Limits**
 
 - Zoom clamped to 0.35..1.80; pan clamped to -10000..10000.
 - AppCanvasLayouts persists up to 256 apps and 64 devices per app.
 - Microphone capture partition is disabled for external Android/AirPlay/Windows Link/Bluetooth sources.
+- Deleting an audio group restores member configuration; existing automation rules that target that group must select a new target. Volume links only affect explicitly linked outputs and each output remains clamped to its own 0–100% range.
 
 **Configuration**
 
 - config.json: AppCanvasLayouts (MaxCanvasLayouts=256, MaxDevices=64, Zoom, Pan, Auto), CaptureForwardGains, ExperimentalMic, AppIcons.
+- config.json (v2.10): AudioGroups, PendingPlaybackRoutes, PlaybackVolumeLinks (per app/group linked output IDs), MirrorSyncClusterSpreadMs (0–80, default 45; 0 disables).
 
 **Troubleshoot**
 
@@ -111,15 +114,16 @@ Examples: [routing-canvas-v2.00-preview.png](docs/images/routing-canvas-v2.00-pr
 
 ### MULTI_OUTPUT_CAPTURE_FORWARDING
 
-**Full, Lite, Store, StoreLite** · released:v2.10 (includes MirrorAliasPolicy)
+**Full, Lite, Store, StoreLite** · released:v2.10 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)
 
-Play one app on multiple outputs. Both editions forward local PC audio; only Full supports external sources and phone targets.
+Play one app on multiple outputs. Both editions forward local PC audio, support audio groups, linked output volume/mute and a configurable multi-output sync window; only Full supports external sources and phone targets.
 
 **Use**
 
 - On Apps Canvas, keep the solid primary route and click '+' to add additional dashed capture-forwarded outputs; adjust each forward's independent volume slider, mute, and right-click ceiling (1%-300%).
 - In Quick Panel, expand an active app: Click selects single output, Ctrl+Click toggles an additional output, Shift+Click appends a range, Ctrl+Shift+Click sets a PC output as primary while keeping additional outputs.
 - Multi-output selections save automatically and restore when the app restarts or a disconnected device returns; switching back to a single output clears the saved multi-output set.
+- v2.10: group apps into an audio group for shared output/input/volume/mute; Ctrl+click rows in the Output Volumes popup to link/unlink output volume and mute for the app or group; Settings -> Multi-output sync window sets MirrorSyncClusterSpreadMs (0–80 ms, default 45 ms; 0 disables alignment) so local outputs within the threshold align while high-latency devices such as Bluetooth do not hold them back.
 
 **Limits**
 
@@ -127,16 +131,18 @@ Play one app on multiple outputs. Both editions forward local PC audio; only Ful
 - Requires SonicRoute to remain running; exiting stops capture forwarding while Windows retains the primary native route.
 - Actual capture availability on Windows 10 Builds 19041-20347, protected/anti-cheat games, and Bluetooth acoustic tail latency depend on runtime OS and hardware.
 - Exclusive PC-to-phone isolation requires an available spare non-default muted endpoint or speaker mute lease.
+- Deleting an audio group restores its members' prior configuration and rules targeting that group require a new target; volume links are per app/group and each linked output remains clamped to its own 0–100% range.
 
 **Configuration**
 
 - config.json: CaptureForwardGains (per stable source+output gain/mute/ceiling 1%-300%, live apply on drag, commit on release; unstable AirPlay name-only sources keep session-local values).
 - playback-outputs.json (SavedPlaybackStore): persisted multi-output playback sets per app.
+- config.json (v2.10): AudioGroups, PlaybackVolumeLinks, MirrorSyncClusterSpreadMs (0–80, default 45; 0 disables alignment).
 
 **Troubleshoot**
 
 - Second output silent -> verify Windows 10 2004+ (winver >= 19041) runtime loopback availability, confirm app is actively playing, ensure SonicRoute is running, and verify no sibling SonicRoute edition holds Local\SonicRoute.AudioMirror.{pid}.
-- Echo after a default-device change? Check if SystemDefault and an explicit endpoint now resolve to the same output. Distinguish v2.02 from later alias handling.
+- Echo after a default-device change? Check whether SystemDefault and an explicit endpoint resolve to the same output; v2.10 applies MirrorAliasPolicy so aliases resolving to the same endpoint forward once (v2.02 did not).
 - Forward volume capped at 100% -> right-click the forwarded row slider on Apps Canvas to raise volume ceiling up to 300%.
 
 [Evidence](#src-multi_output_capture_forwarding) · Related: [CORE_AUDIO_ROUTING](#core_audio_routing) · [APPS_ROUTING_CANVAS](#apps_routing_canvas) · [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) · [ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS](#android_audio_virtual_display_tools)
@@ -177,20 +183,23 @@ Examples: [quick-panel-output-v2.00.gif](docs/images/quick-panel-output-v2.00.gi
 
 **Full, Lite, Store, StoreLite** · released:v2.10
 
-Automate multi-step audio routing, volume/mute changes, program launching, PowerShell scripts, OSD alerts, and chained rules via global hotkeys, app lifecycle, schedules, or startup.
+Automate multi-step audio routing, volume/mute changes, program launching, PowerShell scripts, OSD alerts, audio-group actions and chained rules via global hotkeys, app lifecycle, schedules, or startup; optional execution history records trigger sources, step results and durations.
 
 **Use**
 
 - Create rules on the Automation page from scratch or from built-in starter templates; reorder rules/steps using drag handles (edge-scrolls, Esc cancels).
 - Pick one trigger per rule, then order its actions. DelayMs (0–60000) applies before that step. StopOnFailure stops later steps after that failure; it does not undo earlier ones.
 - For example, AppStart → SetAppOutput routes a named player to a device; delay the step if its audio session appears late. ExecuteRule chains rules by TargetRuleId (depth ≤16, no cycles). Favorite rules appear in the tray.
+- Audio-group targets and actions (v2.10): actions 4/5/6/7/12/14 can target an existing audio group (TargetApp=group:\<stable-id>); actions 41/42 CycleGroupOutput/CycleGroupInput cycle a group's next visible playback or capture device and fail when the group is missing. Delete/group changes require rules to select a new target.
+- Execution history (default off): enable ExperimentalMode and ExecutionHistoryEnabled, then open the History viewer from Experimental settings to inspect/search/filter/refresh/clear recent runs (trigger sources, step results, confirmed targets, durations); limit 1–64 MB (default 4 MB), oldest records pruned, up to the first 100 steps kept per run.
 
 **Limits**
 
 - No device plug/unplug trigger, no call-state trigger, no persistent volume-cap policy, and no transactional state snapshot/rollback across rules.
 - AppExit fires when the last instance of a process name terminates (minimizing to tray does not trigger); Startup trigger does not fire during temporary CLI --run-rule cold runs.
 - Actions 37/38 (SetCurrentAppInputMute / ToggleCurrentAppInputMute) require an active capture session on the current app.
-- ExecutionHistory writes rotated JSONL only when both ExperimentalMode and ExecutionHistoryEnabled are true.
+- Group targets (TargetApp=group:\<stable-id>) must reference an existing audio group; deleting a group restores member configuration and leaves affected rules requiring a new target. Actions 41/42 cycle the next visible device for that group.
+- Execution history is off by default; ExecutionHistoryStore writes rotated JSONL only when both ExperimentalMode and ExecutionHistoryEnabled are true, with a 1–64 MB cap (default 4 MB), oldest-record pruning and up to the first 100 steps per run; turning it off stops reads/writes and keeps existing files.
 - Disabled automatic triggers are not a security boundary: a manual or CLI run may still execute the selected rule. Inspect imported script steps before running them.
 
 **Configuration**
@@ -566,16 +575,16 @@ Choose and install the right Windows build, verify portable releases, troublesho
 **Troubleshoot**
 
 - Portable self-update fails with access denied -> move EXE out of protected Program Files directory or manually replace EXE after exiting from tray.
-- Legacy v1.36 sees no update -> Legacy net48 ended at v1.36; manually download Native AOT Full or Lite v2.02 x64 EXE.
+- Legacy v1.36 sees no update -> Legacy net48 ended at v1.36; manually download the current Native AOT Full or Lite x64 EXE (v2.10).
 - IL2xxx or IL3xxx? Inspect the reported call site. For reflection-based serialization, register the exact type in the applicable source-generated JSON context.
 
 [Evidence](#src-update_packaging_and_release) · Related: [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) · [CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) · [ECOSYSTEM_GOVERNANCE_AND_HISTORY](#ecosystem_governance_and_history)
 
 ### PERFORMANCE_AND_BENCHMARKLAB
 
-**Full, Lite** · source_head:master (measures published v2.02 x64 binaries on 2026-12-11; BenchmarkLab is source-only)
+**Full, Lite** · historical v2.02 measurements (published v2.02 x64 binaries, 2026-12-11; no v2.10 benchmark published; BenchmarkLab is source-only)
 
-Provide verified v2.02 resource, startup, soak, and calibrated digital audio-forwarding latency measurements alongside BenchmarkLab 2.2 methodology, anonymization guarantees, and explicit unmeasured boundaries.
+Provide verified historical v2.02 resource, startup, soak, and calibrated digital audio-forwarding latency measurements alongside BenchmarkLab 2.2 methodology, anonymization guarantees, and explicit unmeasured boundaries. No v2.10 benchmark results have been published; never relabel v2.02 data as v2.10.
 
 **Use**
 
@@ -591,6 +600,7 @@ Provide verified v2.02 resource, startup, soak, and calibrated digital audio-for
 - Schema 2 v2.02 ran without a notification area (trayRegistered=false). The tray case excludes icon registration, startup did not clear the file cache and background load varied.
 - The Full panel run has two visible windows; Lite has one. A five-minute idle soak does not rule out leaks. Device-link and casting were not run on Full and are unsupported on Lite. No ARM64 or Store results.
 - At the report snapshot the project is 2.2.0 but some JSON runner labels still say 2.1.0. Compare protocol revisions and boundaries, not the runner banner alone.
+- All published performance reports were measured on v2.02 x64 binaries and carry v2.02 release labels. They are retained as historical evidence and must not be renamed, re-tagged or presented as v2.10 measurements.
 
 **Configuration**
 
@@ -637,7 +647,7 @@ Choose an edition, find product and companion releases, distinguish historical s
 
 ### STATUS
 
-**Published v2.10 · [eba0a4a9eff1](https://github.com/kunkunkunQoQ/SonicRoute/commit/eba0a4a9eff169d8c5b6f8d147c448fb58527c52)**
+**Published v2.10 · [eba0a4a9eff169d8c5b6f8d147c448fb58527c52](https://github.com/kunkunkunQoQ/SonicRoute/commit/eba0a4a9eff169d8c5b6f8d147c448fb58527c52)**
 
 - Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently.
 - Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, group automation actions, execution history, theme backgrounds and v2 .srconfig migration.
@@ -648,11 +658,11 @@ Choose an edition, find product and companion releases, distinguish historical s
 | Full | [`SonicRoute-v2.10-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-x64.exe) | [`SonicRoute-v2.10-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-arm64.exe) | [8B44F47E.SonicRoute](packaging/Store/AppxManifest.xml) |
 | Lite | [`SonicRoute-v2.10-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-Lite-x64.exe) | [`SonicRoute-v2.10-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-Lite-arm64.exe) | [8B44F47E.SonicRouteLite](packaging/Store/AppxManifest.Lite.xml) |
 
-**Source changes & [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta) (distinct snapshots)**
+**Beta preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta) (older snapshot; superseded by Stable v2.10)**
 
-- v2.02-beta introduced optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination and duplicate-output handling (MirrorAliasPolicy); these shipped in Stable v2.10.
-- Master reconciled the rebuilt min-API 30 Android helper manifest at 06e0bdc. Check the manifest for the exact source revision; v2.02-beta predates this fix.
-- Master only after the beta tag: retirement of the old WPF solution and obsolete Android lab packaging, BenchmarkLab 2.2 calibrated chirps and new Schema 2 measurements of the published v2.02 binaries. A shared 2.02 product version does not imply identical commits or binaries.
+- v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.10 (tag v2.10, commit eba0a4a9eff169d8c5b6f8d147c448fb58527c52); it predates the rebuilt min-API 30 Android helper manifest at 06e0bdc and the v2.10 features below.
+- Stable v2.10 includes optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination, duplicate-output handling (MirrorAliasPolicy), audio groups, volume links, multi-output sync window, Android 1.3 companion integration, group automation actions and execution history.
+- master after the v2.10 release contains documentation commits (for example 827c9e181a4653e6ce3580701a669d5509b82213 activating README release links); use tag v2.10 for shipped behavior. A shared product version does not imply identical commits or binaries.
 
 **[Android v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.3) · 2026-12-15**
 
@@ -664,7 +674,6 @@ Choose an edition, find product and companion releases, distinguish historical s
 
 - Experimental Settings: click the author label five times in Settings. Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.
 - ARM64 portable Native AOT builds (win-arm64 cross-compiled and PE/AOT-verified, not hardware-executed).
-- Windows Link private relay is part of Stable v2.10 as an optional self-hosted relay; LAN direct connections remain preferred.
 
 **Historical / discontinued**
 
@@ -710,6 +719,8 @@ v2.02 · x64 · 2026-12-11 · `release-resource-v2` · [Methods](docs/performanc
 
 A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.
 
+All published performance measurements above were collected on the published v2.02 x64 binaries; they are historical evidence and must not be relabeled as v2.10 or any newer release. No v2.10 benchmark suite has been published.
+
 `benchmarklab-2.2-calibrated-v4` · Digital WASAPI loopback onset (Stage 2->8, excludes physical DAC/speaker/air). Do not mix protocols or subtract the reference chain.
 
 | Edition | Method | Rounds | Valid/attempted | P50 ms | P95 ms | Submit→sink P50 ms | Absolute dual-sink skew P50 ms |
@@ -723,17 +734,17 @@ See [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) for reproducti
 
 | Project | Target | Role | Notes |
 | --- | --- | --- | --- |
-| [SonicRoute.Native.slnx](SonicRoute.Native.slnx) | .NET 10 Native AOT | Active v2.02 Full & Lite desktop solution | Contains Native/Product, Native/Audio, SonicRoute.AndroidAudio, SonicRoute.Core, StoreInterop. Retired SonicRoute.sln was removed on master. |
+| [SonicRoute.Native.slnx](SonicRoute.Native.slnx) | .NET 10 Native AOT | Active v2.10 Full & Lite desktop solution | Contains Native/Product, Native/Audio, SonicRoute.AndroidAudio, SonicRoute.Core, StoreInterop. Retired SonicRoute.sln was removed on master. |
 | [Product.csproj](Native/Product/Product.csproj) | net10.0-windows (PublishAot=true) | Native AOT WinExe desktop host (Full / Lite) | Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; links selected shared C# via Native/Product/{Protocol/Protocol,Routing/Routing,Automation/Automation}.targets; Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth. |
 | [Audio.csproj](Native/Audio/Audio.csproj) | net10.0-windows (IsAotCompatible) | AOT COM Core Audio, Policy, Process Loopback & shared WASAPI render | No external NuGet packages. Generated COM and raw vtable calls cover device, capture and render paths on MTA workers. |
-| [SonicRoute.Core.csproj](SonicRoute.Core/SonicRoute.Core.csproj) | net10.0-windows;net48 | Shared config, rules, stores, recovery & Core Audio models | PersistenceJsonContext source-gen on net10; System.Text.Json on net48; includes ConfigService.Recovery and post-v2.02 ConfigService.SharedProfile. |
+| [SonicRoute.Core.csproj](SonicRoute.Core/SonicRoute.Core.csproj) | net10.0-windows;net48 | Shared config, rules, stores, recovery & Core Audio models | PersistenceJsonContext source-gen on net10; System.Text.Json on net48; includes ConfigService.Recovery and ConfigService.SharedProfile. |
 | [SonicRoute.AndroidAudio.csproj](SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj) | net10.0-windows (Full only) | Pure C# ADB, Android A/V, Virtual Display, SRAP client & AirPlay receiver | Uses Concentus (Opus), SONICROUTE_NATIVE_LOOPBACK, embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices. |
 | [StoreInterop.csproj](StoreInterop/StoreInterop.csproj) | net10.0-windows | Embedded CsWinRT MSIX identity, StartupTask, AUMID & Bluetooth AudioPlaybackConnection | CsWinRT build-time embedded projection (WinRT.Runtime.dll stripped for net10); BluetoothPlayback.cs excluded in Lite. |
 | [android-helper](android-helper) | Java -> AndroidRuntime/sonicroute-catalog.jar (min-API 30) | On-device ADB helper launched via app_process | SonicRouteServer, Catalog, ClipboardBridge, AudioOutputBridge, MediaSessionBridge, EncoderCatalog, PlaybackAudioCapture, AdaptiveBitrateController, UnicodeBroker, GamepadController. |
 | [SonicRoute.csproj](SonicRoute/SonicRoute.csproj) | net10.0-windows (WPF, archived) | Archived WPF desktop sources retained for compatibility checks & shared C# links | Not part of SonicRoute.Native.slnx; Native/Product links non-WPF C# logic files via .targets; SonicRoute.Legacy links WPF sources. |
 | [SonicRoute.Legacy.csproj](SonicRoute.Legacy/SonicRoute.Legacy.csproj) | net48 (x64 only, archived) | Archived v1.36 Legacy WPF compatibility project | Final portable release was v1.36; uses NAudio.Wasapi/Core 2.2.1; no phone/AirPlay/Windows Link/Bluetooth/v2.00 canvas. |
 | [SonicRoute.BenchmarkLab.csproj](tools/SonicRoute.BenchmarkLab/SonicRoute.BenchmarkLab.csproj) | net8.0-windows (x64, source-only) | BenchmarkLab 2.2 calibrated performance & audio-latency harness + local Studio UI | Separate MSBuild props/targets, no external NuGet packages, not bundled with SonicRoute. The working directory affects SDK selection via global.json. |
-| [relay.py](tools/windows-link-relay/relay.py) | Python 3.11+ stdlib (post-v2.02 / v2.02-beta & master) | Optional self-hostable E2E encrypted Windows Link rendezvous relay | Standard library relay; outer TLS forwards the inner peer connection. See test_relay.py and transport-tests. |
+| [relay.py](tools/windows-link-relay/relay.py) | Python 3.11+ stdlib (Stable v2.10+) | Optional self-hostable E2E encrypted Windows Link rendezvous relay | Standard library relay; outer TLS forwards the inner peer connection. See test_relay.py and transport-tests. |
 | [SonicRoute-App/settings.gradle.kts](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/settings.gradle.kts) | Android minSdk 29 / targetSdk 35; Kotlin 2.0.21 / Gradle 8.9 | Optional Android companion & standalone per-app audio router (v1.3) | 3 runtime modules (:core pure JVM protocol/state, :platform Android services/AIDL/Shizuku/Direct Root, :app UI/Floating Ball) + optional :routefixture. |
 
 **Android** `org.sonicroute.app` · versionCode 5 · min/target/compile SDK 29/35/35 · GPL-3.0-only. Kotlin 2.0.21; Gradle 8.9; AGP 8.7.3; JVM 17; Shizuku 13.1.5.
@@ -795,8 +806,8 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 
 | Scope | Ports / transport | Trust | Access & limitations |
 | --- | --- | --- | --- |
-| Windows Link (LAN, Full v2.02+) | UDP 41075 (discovery 'SRWL'); TCP 41076-41091 (sessions & 'sonicroute-file/2' file lane) | P-256 self-signed mutual TLS 1.2/1.3 + SHA-256 commitment + 8-digit pairing code | Same reachable IPv4 LAN; Store Full declares inbound domainAndPrivate rules in AppxManifest.xml; no window/screen sharing. |
-| Windows Link Private Relay (Full, v2.02-beta & master only) | Outbound TCP from each PC to the configured relay (default 41443). No inbound WAN port forwarding on the PCs. | Outer TLS 1.2/1.3 (OS Schannel cert+hostname+revocation) + 101 B 'WLR1' header (role, own FP, target FP, 32 B secret) wrapping unmodified inner mTLS | LAN pairing first. Inner mTLS remains end to end. Encrypted heartbeat every 30 s; relay defaults to 20 s rendezvous and 15 minutes of bidirectional inactivity. |
+| Windows Link (LAN, Full v2.02+; optional relay v2.10+) | UDP 41075 (discovery 'SRWL'); TCP 41076-41091 (sessions & 'sonicroute-file/2' file lane) | P-256 self-signed mutual TLS 1.2/1.3 + SHA-256 commitment + 8-digit pairing code | Same reachable IPv4 LAN; Store Full declares inbound domainAndPrivate rules in AppxManifest.xml; no window/screen sharing. |
+| Windows Link Private Relay (Full, v2.10+) | Outbound TCP from each PC to the configured relay (default 41443). No inbound WAN port forwarding on the PCs. | Outer TLS 1.2/1.3 (OS Schannel cert+hostname+revocation) + 101 B 'WLR1' header (role, own FP, target FP, 32 B secret) wrapping unmodified inner mTLS | LAN pairing first. Inner mTLS remains end to end. Encrypted heartbeat every 30 s; relay defaults to 20 s rendezvous and 15 minutes of bidirectional inactivity. |
 | AirPlay receiver (Windows Full) | UDP 5353 (mDNS 224.0.0.251), UDP 319-320 (PTP), TCP/UDP 47120-47183 (Store Full bound; Portable ephemeral) | Optional 4-digit PIN (max 6 attempts, excl. 3939) + SRP/HAP + ChaCha20-Poly1305 | Requires active IPv4 LAN interface; Store Full declares inbound domainAndPrivate rules; stops advertising after ~2 min idle. |
 | Android App SRAP v1.0 (Full + SonicRoute-App v1.3) | mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular) | TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code | Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input. |
 | Android ADB (Windows Full) | USB WinUSB or LAN _adb-tls-connect._tcp.local; separate pairing and connect ports. Existing local ADB server: 127.0.0.1:5037. | SPAKE2/Edwards25519 + AES-128-GCM + TLS 1.3 (Windows SSPI SChannel) for wireless pairing/connect | Same LAN or USB cable; no phone APK or external adb.exe required; DnsServiceBrowse avoids startup firewall prompts when AirPlay is off. |
@@ -1006,7 +1017,7 @@ dotnet run --project $checks -c Release -- --srap-stage2b "$run/linking" "$check
 dotnet run --project $checks -c Release -- --srap-nearby-vectors "$checks/fixtures/srap-nearby-v1.txt"
 dotnet run --project $checks -c Release -- --srap-business "$run/business" "$checks/fixtures/srap-business-v1.txt"
 
-# BenchmarkLab 2.2 isolated checks & Windows Link private relay tests (post-v2.02 / master)
+# BenchmarkLab 2.2 isolated checks & Windows Link private relay tests (Stable v2.10+; source)
 ./tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light
 python3 -m unittest discover -v -s tools/windows-link-relay -p test_relay.py   # Python 3.11+, OpenSSL CLI
 ```
@@ -1053,7 +1064,7 @@ Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors
 
 ### HISTORY
 
-**After v2.02: beta vs master** · Private relay, profile merging and mirror alias handling in beta/master. Later master also updates the helper manifest, retires old packaging and publishes new benchmark evidence. See STATUS.
+**After v2.02 → v2.10 (development)** · Private relay, shared-profile merging, mirror alias handling, audio groups, volume links, multi-output sync window, group automation, execution history, rebuilt Android helper manifest, retired WPF/packaging entry points, BenchmarkLab 2.2 calibrated chirps and v2.02 Schema 2 benchmark evidence; shipped in Stable v2.10 except source-only BenchmarkLab.
 
 **v2.10 (2026-12-15, Published Stable)** · Audio groups, volume links, configurable multi-output sync window, group automation actions and execution history, optional Windows Link Internet relay, Android 1.3 dynamic multi-app capture and reusable projection grants.
 
@@ -1118,16 +1129,19 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - Solid wire = Windows native playback. Dashed wire = forwarded copy. Reverse green wire = microphone input.
 - AppsCanvasLayoutEngine partitions nodes, preserves manual positions (Auto=false) and reuses layout when BuildLayoutSignature is unchanged.
 - CanvasWireGeometryCache reuses ID2D1PathGeometry when endpoints move <0.25f and prunes unused wires every frame; 6 DIP drag-vs-click threshold; asymmetric low-zoom port hit reach; 450 ms debounced layout save.
+- AudioGroups/AudioGroups.Routing persist group membership and route members through existing per-PID serializers; AudioGroups.Actions back group automation and OutputVolumesPopupWindow/ProductAudio.Links apply volume and mute links per linked output.
 
 **Performance:** Main-window measurements include the whole UI. The main-close scenario measures the hidden, warmed-up process, not a fresh tray launch.
 
-**Declarations:** [`AppsPageView`](Native/Product/Views/AppsPageView.cs) · [`AppsPageView`](Native/Product/Views/AppsPageView.Canvas.cs) · [`AppsPageView`](Native/Product/Views/AppsPageView.Dock.cs) · [`AppsCanvasLayoutEngine`, `CanvasWireGeometryCache`](Native/Product/Views/AppsCanvasEngine.cs) · [`OutputConnectionPopupWindow`](Native/Product/Views/OutputConnectionPopupWindow.cs) · [`UiDockRail`](Native/Product/Ui/UiDockRail.cs) · [`CanvasViewport`](Native/Product/Ui/CanvasViewport.cs)
+**Declarations:** [`AppsPageView`](Native/Product/Views/AppsPageView.cs) · [`AppsPageView`](Native/Product/Views/AppsPageView.Canvas.cs) · [`AppsPageView`](Native/Product/Views/AppsPageView.Dock.cs) · [`AppsPageView`](Native/Product/Views/AppsPageView.Groups.cs) · [`AppsCanvasLayoutEngine`, `CanvasWireGeometryCache`](Native/Product/Views/AppsCanvasEngine.cs) · [`OutputConnectionPopupWindow`](Native/Product/Views/OutputConnectionPopupWindow.cs) · [`UiDockRail`](Native/Product/Ui/UiDockRail.cs) · [`CanvasViewport`](Native/Product/Ui/CanvasViewport.cs)
 
-**References:** [wiki:01-使用指南] · [wiki:02-功能特性] · [release-v2.00.md](docs/release-v2.00.md)
+**Other sources:** [OutputVolumesPopupWindow.cs](Native/Product/Views/OutputVolumesPopupWindow.cs) · [AudioGroups.cs](Native/Product/Audio/AudioGroups.cs) · [ProductAudio.Links.cs](Native/Product/Audio/ProductAudio.Links.cs)
+
+**References:** [wiki:01-使用指南] · [wiki:02-功能特性] · [release-v2.10.md](docs/release-v2.10.md) · [release-v2.00.md](docs/release-v2.00.md)
 
 ### SRC-MULTI_OUTPUT_CAPTURE_FORWARDING
 
-[MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) · released:v2.10 (includes MirrorAliasPolicy)
+[MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) · released:v2.10 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)
 
 **Mechanism**
 
@@ -1136,15 +1150,15 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - A PC process capture feeds pooled CapturedPcm chunks to bounded queues per sink. Received external PCM can be fanned out directly; it does not need another PC process capture.
 - SharedAudioBuffers negotiates IAudioClient3 periods with shared-stream fallback. DesktopMirrorPlayer uses per-output render workers, gain, format conversion when needed, drift control (QPC, IAudioClock, watermarks) and independent recovery.
 - AppPlaybackRestore uses SavedPlaybackStore and PlaybackSessionWatch. In Full, PhoneMirrorIsolation can reserve an unused muted endpoint or a speaker mute lease for phone-only playback and restore the prior state.
-- In beta/master, MirrorAliasPolicy.Winner forwards once for aliases resolving to the same endpoint, preferring the loudest live gain and retaining the first on ties.
+- In v2.10+, MirrorAliasPolicy.Winner forwards once for aliases resolving to the same endpoint, preferring the loudest live gain and retaining the first on ties.
 
-**Performance:** Compare paired digital onsets (Stage 2→8) for one path and SyncSkew for the difference between two sinks. Neither is physical speaker latency; do not compare against a render-clock timestamp.
+**Performance:** Compare paired digital onsets (Stage 2→8) for one path and SyncSkew for the difference between two sinks. Neither is physical speaker latency; do not compare against a render-clock timestamp. Published latency figures are historical v2.02 measurements and do not certify v2.10.
 
 **Declarations:** [`AppPlaybackOutputs`](SonicRoute/AppPlaybackOutputs.cs) · [`AppPlaybackRestore`](SonicRoute/AppPlaybackRestore.cs) · [`LocalAppOutputMirrors`](SonicRoute/LocalAppOutputMirrors.cs) · [`LocalAppOutputMirrors`](Native/Product/Routing/LocalAppOutputMirrors.Native.cs) · [`DesktopMirrorPlayer`](Native/Product/Routing/DesktopMirrorPlayer.cs) · [`MirrorAliasPolicy`](Native/Product/Routing/MirrorAliasPolicy.cs) · [`PhoneMirrorIsolation`](Native/Product/Routing/PhoneMirrorIsolation.cs) · [`SharedAudioBuffers`](Native/Audio/SharedAudioBuffers.cs) · [`StereoResampler`](Native/Audio/StereoResampler.cs) · [`AudioClockReader`, `AudioDrift`](Native/Audio/AudioTiming.cs) · [`CapturedPcm`](Native/Audio/CapturedPcm.cs) · [`ProcessCapture`](Native/Audio/Streams.cs) · [`ProcessLoopbackSupport`](shared/WindowsAudio/ProcessLoopbackSupport.cs) · [`SavedPlaybackStore`](SonicRoute.Core/SavedPlaybackStore.cs)
 
-**Other sources:** [CaptureForwardGainPreferences.cs](Native/Product/Routing/CaptureForwardGainPreferences.cs) · [PlaybackSessionWatch.cs](Native/Product/Routing/PlaybackSessionWatch.cs) · [ExternalAudioBridge.MirrorGains.cs](Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs) · [PcProcessLoopbackCapture.cs](shared/WindowsAudio/PcProcessLoopbackCapture.cs) · [MirrorGainState.cs](SonicRoute.Core/Models/MirrorGainState.cs)
+**Other sources:** [CaptureForwardGainPreferences.cs](Native/Product/Routing/CaptureForwardGainPreferences.cs) · [AudioGroups.cs](Native/Product/Audio/AudioGroups.cs) · [ProductAudio.Links.cs](Native/Product/Audio/ProductAudio.Links.cs) · [OutputVolumesPopupWindow.cs](Native/Product/Views/OutputVolumesPopupWindow.cs) · [PlaybackSessionWatch.cs](Native/Product/Routing/PlaybackSessionWatch.cs) · [ExternalAudioBridge.MirrorGains.cs](Native/Product/Audio/ExternalAudioBridge.MirrorGains.cs) · [PcProcessLoopbackCapture.cs](shared/WindowsAudio/PcProcessLoopbackCapture.cs) · [MirrorGainState.cs](SonicRoute.Core/Models/MirrorGainState.cs)
 
-**References:** [wiki:01-使用指南] · [wiki:06-常见问题] · [wiki:07-技术实现] · [release-v2.01.md](docs/release-v2.01.md) · [docs/performance/README.md](docs/performance/README.md)
+**References:** [wiki:01-使用指南] · [wiki:06-常见问题] · [wiki:07-技术实现] · [release-v2.10.md](docs/release-v2.10.md) · [docs/performance/README.md](docs/performance/README.md)
 
 ### SRC-QUICK_PANEL_TRAY_HOTKEYS_OSD
 
@@ -1177,14 +1191,15 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - AutoRuleScheduler uses a single nearest-due one-shot Timer (Once / Daily / Weekly) and skips missed times across sleep/shutdown (2 min late tolerance); Once rules auto-disable when claimed.
 - In Full, phone and AirPlay audio sessions can trigger AppStart/AppExit rules, and AppSwitch rules can target open Android virtual display or AirPlay mirror windows (including video-only sessions); editing preserves offline targets.
 - Same rule rejects concurrent re-entry (exit 5 rule_busy); different rules may run concurrently. Rules persist as individual JSON files in %LocalAppData%\SonicRoute\Automation\.
+- AudioGroupActions execute group targets through AudioGroups and existing per-PID route serializers; ExecutionHistoryStore persists recent.jsonl/previous.jsonl per edition on demand, and HistoryWindow refreshes on open/manual action rather than background polling.
 
 **Performance:** For scaling, lifecycle and dispatch scenarios, inspect ScenarioRegistry. A dispatch receipt does not measure audible completion.
 
-**Declarations:** [`ProductAutomation`](Native/Product/Automation/ProductAutomation.cs) · [`ProductAutomation`](Native/Product/Automation/AutomationAudio.cs) · [`ProcessChangeSource`](Native/Product/Automation/ProcessChangeSource.cs) · [`ProcessTraceSubscription`](Native/Monitoring/ProcessTraceSubscription.cs) · [`AutomationPageView`](Native/Product/Views/AutomationPageView.cs) · [`AutoRuleService`](SonicRoute/AutoRuleService.cs) · [`AutoRuleScheduler`](SonicRoute/AutoRuleScheduler.cs) · [`AutoRuleTrigger`, `AutoRuleAction`](SonicRoute.Core/Models/AutoRule.cs) · [`AutoRuleStore`](SonicRoute.Core/AutoRuleStore.cs) · [`ExecutionHistoryStore`](SonicRoute.Core/ExecutionHistoryStore.cs)
+**Declarations:** [`ProductAutomation`](Native/Product/Automation/ProductAutomation.cs) · [`ProductAutomation`](Native/Product/Automation/AutomationAudio.cs) · [`ProductAutomation`](Native/Product/Automation/AudioGroupActions.cs) · [`ProcessChangeSource`](Native/Product/Automation/ProcessChangeSource.cs) · [`ProcessTraceSubscription`](Native/Monitoring/ProcessTraceSubscription.cs) · [`AutomationPageView`](Native/Product/Views/AutomationPageView.cs) · [`AutoRuleService`](SonicRoute/AutoRuleService.cs) · [`AutoRuleScheduler`](SonicRoute/AutoRuleScheduler.cs) · [`AutoRuleTrigger`, `AutoRuleAction`](SonicRoute.Core/Models/AutoRule.cs) · [`AutoRuleStore`](SonicRoute.Core/AutoRuleStore.cs) · [`ExecutionHistoryStore`](SonicRoute.Core/ExecutionHistoryStore.cs)
 
-**Other sources:** [ProductMicMonitor.cs](Native/Product/Automation/ProductMicMonitor.cs) · [AutoRuleTemplates.cs](SonicRoute/AutoRuleTemplates.cs)
+**Other sources:** [ProductMicMonitor.cs](Native/Product/Automation/ProductMicMonitor.cs) · [HistoryWindow.cs](Native/Product/Views/HistoryWindow.cs) · [ExperimentalPageView.cs](Native/Product/Views/ExperimentalPageView.cs) · [AutoRuleTemplates.cs](SonicRoute/AutoRuleTemplates.cs)
 
-**References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [automation-scenario-designs.md](docs/automation-scenario-designs.md) · [release-v2.02.md](docs/release-v2.02.md)
+**References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [automation-scenario-designs.md](docs/automation-scenario-designs.md) · [release-v2.10.md](docs/release-v2.10.md)
 
 ### SRC-CLI_AND_CONTROL_IPC
 
@@ -1405,7 +1420,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-PERFORMANCE_AND_BENCHMARKLAB
 
-[PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) · source_head:master (measures published v2.02 x64 binaries on 2026-12-11; BenchmarkLab is source-only)
+[PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) · historical v2.02 measurements (published v2.02 x64 binaries, 2026-12-11; no v2.10 benchmark published; BenchmarkLab is source-only)
 
 **Mechanism**
 
