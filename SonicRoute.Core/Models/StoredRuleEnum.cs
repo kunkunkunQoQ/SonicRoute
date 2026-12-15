@@ -12,6 +12,12 @@ internal sealed class StoredRuleEnum<T> : JsonConverter<T> where T : struct, Enu
             return (T)Enum.ToObject(typeof(T), number);
         if (reader.TokenType == JsonTokenType.String && Enum.TryParse<T>(reader.GetString(), true, out var named)
             && Enum.IsDefined(typeof(T), named)) return named;
+        // Read-only migration for the two action names accepted by the former
+        // preview. AutoRuleStore drops these steps without remapping their IDs.
+        if (typeof(T) == typeof(AutoRuleAction) && reader.TokenType == JsonTokenType.String &&
+            reader.GetString() is { } old && (old.Equals("SetGroupSolo", StringComparison.OrdinalIgnoreCase)
+                || old.Equals("ToggleGroupSolo", StringComparison.OrdinalIgnoreCase)))
+            return (T)Enum.ToObject(typeof(T), 39);
         throw new JsonException("Unrecognized automation rule enum value.");
     }
 

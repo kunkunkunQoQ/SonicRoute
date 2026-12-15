@@ -39,8 +39,17 @@ internal sealed partial class ProductCurrentApp
     {
         var outputs = selected.Select(Normal).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         var effective = outputs.Length == 0 ? [AudioService.SystemDefaultDeviceId] : outputs;
+        if (effective.Any(AudioGroup.IsTarget) || AudioGroup.IsTarget(preferred))
+        {
+            if (!AudioGroup.IsTarget(preferred) || !effective.Contains(preferred, StringComparer.OrdinalIgnoreCase) ||
+                effective.Count(AudioGroup.IsTarget) != 1)
+                return Task.FromResult(new ControlReply("error: invalid_group_target"));
+            return QueueOutput(pid, 0, preferred, 1, outputs, failureFeedback: failureFeedback);
+        }
         var primaryChoices = effective;
 #if SONICROUTE_PHONE
+        if (AudioGroups.PhonePrimaryConflict(preferred, effective))
+            return Task.FromResult(new ControlReply("error: " + L10n.T("Group.PhonePrimaryConflict")));
         var local = effective.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id)).ToArray();
         if (local.Length > 0) primaryChoices = local;
 #endif
@@ -81,7 +90,7 @@ internal sealed partial class ProductCurrentApp
                 {
                     AudioAppInfo? resolvedApp = explicitTarget is null
                         ? Resolve(pid, hwnd)
-                        : audio.Apps().FirstOrDefault(a => !a.IsExternal && (int)a.ProcessId == pid);
+                        : audio.FindLocalApp(pid);
                     int targetPid = explicitTarget is null ? checked((int)(resolvedApp?.ProcessId ?? 0)) : pid;
                     if (requiredPid.HasValue && targetPid != requiredPid.Value) throw new InvalidOperationException("Requested session is unavailable.");
                     if (targetPid <= 0 && resolvedApp is not { IsExternal: true }) throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
@@ -168,12 +177,16 @@ internal sealed partial class ProductCurrentApp
             bool matched = primaryMatched && (observed == null ||
                 observed.SetEquals(selected!.Length == 0 ? [AudioService.SystemDefaultDeviceId] : selected));
             bool success = !result.Text.StartsWith("error", StringComparison.OrdinalIgnoreCase) && matched;
+            string? notice = !matched && RouteFeedback.AppliedNotSaved(result.Text) ? null : RouteFeedback.Notice(result.Text);
             var config = ConfigService.Load();
             Publish(new(generation, pid, target, actual, success ? OutputIntentStatus.Confirmed : OutputIntentStatus.Rejected, selected, observed?.ToArray()),
                 success ? FormatFinalTitle(appName) : FormatFailedTitle(appName),
-                showOsd ? "🔊 " + Label(actual, Visible(config, app), config) : "", showOsd);
+                showOsd ? notice ?? "🔊 " + Label(actual, Visible(config, app), config) : "", showOsd);
             audio.NotifyAudioChanged();
-            if (!matched) return new("error: output_readback_mismatch, actual=" + (actual ?? AudioService.SystemDefaultDeviceId));
+            // A rejected combination intentionally leaves the previous state in
+            // place. Do not replace the actionable reason with a readback error.
+            if (!matched && notice == null)
+                return new("error: output_readback_mismatch, actual=" + (actual ?? AudioService.SystemDefaultDeviceId));
             return result;
         }
         catch (Exception error)
@@ -186,7 +199,7 @@ internal sealed partial class ProductCurrentApp
 
     private List<Endpoint> Visible(AppConfig config, AudioAppInfo? app)
     {
-        var devices = audio.RenderDevicesWithPhone(app, includePhoneCurrent: true)
+        var devices = audio.AppOutputChoices(app, audio.RenderDevicesWithPhone(app, includePhoneCurrent: true))
             .Where(d => config.IsDeviceShown(EDataFlow.eRender, d.PreferenceId)).ToList();
         if (config.IsDeviceShown(EDataFlow.eRender, AudioService.SystemDefaultDeviceId))
             devices.Insert(0, new(AudioService.SystemDefaultDeviceId, L10n.T("Dev.SystemDefaultOut")));

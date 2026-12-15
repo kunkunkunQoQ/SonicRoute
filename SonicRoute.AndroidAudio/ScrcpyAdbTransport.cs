@@ -34,7 +34,7 @@ public sealed class ScrcpyAdbTransport : IAudioTransport
     {
         _device = device;
         _serial = device.CommandTarget;
-        var streaming = (_streaming?.Invoke(device) ?? new()).Normalize();
+        var streaming = (_streaming?.Invoke(device) ?? AndroidStreamSettings.Default).Normalize();
         await _adb.PrepareRuntimeAsync("audio", token).ConfigureAwait(false);
         _adb.ValidateCatalog();
         string sdkText = await _adb.RunAsync(token, "-s", _serial, "shell", "getprop", "ro.build.version.sdk").ConfigureAwait(false);

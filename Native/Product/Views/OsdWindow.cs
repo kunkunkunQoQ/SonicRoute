@@ -2,6 +2,9 @@ using System;
 using System.Diagnostics;
 using SonicRoute.Core;
 using SonicRoute.Native.Ui;
+#if SONICROUTE_HOLIDAYS
+using SonicRoute.Native.Ui.Holidays;
+#endif
 
 namespace SonicRoute.Native.Product.Views;
 
@@ -190,6 +193,9 @@ internal sealed class OsdWindow : LayeredWindow
         CancelFade();
         StopBarAnimation();
         if (_adjusting) EndAdjustFlags();
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.ReleaseGeometriesIfIdle();
+#endif
     }
 
     protected override bool HasAnimatedPanelContent => _barAnimating || _fadeDuration > 0;
@@ -307,10 +313,20 @@ internal sealed class OsdWindow : LayeredWindow
 
         float contentW = MathF.Max(10f, widthDip - padX * 2f);
         var titleRect = new UiRect(padX, padY, contentW, 18f * s);
-        g.DrawText(_title, titleRect, _theme.OsdTitleText.WithAlphaFraction(alphaFrac),
+        bool hasVol = !_adjusting && _config.OsdVolumeVisualEnabled && _parsedPercent >= 0;
+        float titleReserve = 0f;
+#if SONICROUTE_HOLIDAYS
+        HolidayId holidayId = _adjusting || _theme.HighContrastScrollInk != null ? HolidayId.None : HolidayCalendar.Resolve(_config);
+        if (holidayId != HolidayId.None)
+        {
+            HolidayEffectHost.DrawOsdHolidayDecor(g, _config, _theme, surface, radius, s, alphaFrac, titleRect, _parsedPercent, hasVol);
+            titleReserve = holidayId is HolidayId.SpringFestival or HolidayId.NationalDay && hasVol && (_parsedPercent == 88 || _parsedPercent == 100) ? 34f * s : 18f * s;
+        }
+#endif
+        g.DrawText(_title, new UiRect(titleRect.X, titleRect.Y, MathF.Max(10f, titleRect.Width - titleReserve), titleRect.Height),
+            _theme.OsdTitleText.WithAlphaFraction(alphaFrac),
             12f * s, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
 
-        bool hasVol = !_adjusting && _config.OsdVolumeVisualEnabled && _parsedPercent >= 0;
         if (!hasVol)
         {
             var textRect = new UiRect(padX, titleRect.Bottom + 3f * s, contentW, 27f * s);
@@ -355,6 +371,15 @@ internal sealed class OsdWindow : LayeredWindow
         {
             UiColor barColor = (_muted ? _theme.OsdTitle : _theme.OsdAccent).WithAlphaFraction(alphaFrac);
             g.FillRoundedRect(new UiRect(padX, trackY, fillW, trackH), trackR, barColor);
+#if SONICROUTE_HOLIDAYS
+            if (holidayId != HolidayId.None && !_muted)
+            {
+                var spec = HolidayCatalog.Get(holidayId);
+                UiColor sparkCol = spec.SecondaryColor.WithAlphaFraction(alphaFrac);
+                g.FillEllipse(padX + fillW, trackY + trackR, trackR * 1.9f, trackR * 1.9f, sparkCol.WithAlphaFraction(0.38f));
+                g.FillEllipse(padX + fillW, trackY + trackR, trackR * 0.95f, trackR * 0.95f, sparkCol);
+            }
+#endif
         }
     }
 

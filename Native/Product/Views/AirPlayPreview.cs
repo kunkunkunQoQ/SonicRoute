@@ -100,7 +100,8 @@ internal sealed class AirPlayPreview : IDisposable
                             useStorePorts: _isPackaged,
                             preferences: _preferences,
                             resolveOutputs: ExternalAudioBridge.ResolveAvailableOutputs,
-                            resolveMirrorGain: ExternalAudioBridge.ResolveSavedMirrorGain);
+                            resolveMirrorGain: ExternalAudioBridge.ResolveSavedMirrorGain,
+                            resolveGroupLevel: AudioGroups.ExternalLevel);
                         receiver.Changed += ReceiverChanged;
                         receiver.DisplayChanged += ReceiverChanged;
                         Volatile.Write(ref _receiver, receiver);
@@ -229,9 +230,11 @@ internal sealed class AirPlayPreview : IDisposable
             try
             {
                 if (Source is not { } source || _preferences?.FindExternalAudio(source.PreferenceKey) is not { Visible: true } choice) continue;
+                if (PcRoutingApi.Groups?.OwnsPlayback("ext:" + choice.Key) == true) continue;
                 var available = ExternalAudioBridge.ResolveAvailableOutputs(choice.Outputs);
                 if (!((IMultiOutputAudioSession)source).GetOutputs().ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(available))
-                    await source.RestoreOutputsAsync(available, () => ReferenceEquals(Source, source)
+                    await source.RestoreOutputsAsync(available, () => PcRoutingApi.Groups?.OwnsPlayback("ext:" + choice.Key) != true
+                        && ReferenceEquals(Source, source)
                         && ReferenceEquals(_preferences.FindExternalAudio(choice.Key)?.Outputs, choice.Outputs)).ConfigureAwait(false);
             }
             catch (OperationCanceledException) { }

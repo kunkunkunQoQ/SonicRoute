@@ -1,17 +1,16 @@
-param([Parameter(Mandatory)][ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Label,
-    [string]$BaselineAppDirectory, [string]$MetricFilter)
+param([ValidatePattern('^[A-Za-z0-9_-]+$')][string]$Label = 'latest',
+    [string]$BaselineAppDirectory, [string]$MetricFilter, [switch]$KeepHistory)
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
-$labRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-$env:DOTNET_CLI_HOME = Join-Path $labRoot 'outputs\dotnet-home'
-$env:NUGET_PACKAGES = Join-Path $labRoot 'outputs\nuget-packages'
-$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+. (Join-Path $repositoryRoot 'packaging\WorkspaceOutputs.ps1')
+$labRoot = Resolve-WorkspaceContainerRoot -StartPath $repositoryRoot
+$outputsRoot = Resolve-WorkspaceOutputsRoot -StartPath $repositoryRoot
+Initialize-SharedDotnetCache -OutputsRoot $outputsRoot
 . (Join-Path $PSScriptRoot '../Updates/ReleaseLayout.ps1')
 $dotnetExe = Resolve-ReleaseDotnet
 $project = Join-Path $repositoryRoot 'checks\AndroidPerformanceChecks\AndroidPerformanceChecks.csproj'
-$output = Join-Path $labRoot ('outputs\performance-' + $Label)
-if (Test-Path -LiteralPath $output) { throw 'Performance evidence already exists; choose another label.' }
-New-Item -ItemType Directory -Path $output | Out-Null
+$output = Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("android-perf-$Label") -KeepHistory:$KeepHistory
+New-Item -ItemType Directory -Path $output -Force | Out-Null
 $build = Join-Path $output 'build.log'
 & $dotnetExe publish $project -c Release --self-contained false -p:PublishReadyToRun=false -p:UseSharedCompilation=false -o (Join-Path $output 'app') *> $build
 if ($LASTEXITCODE -ne 0) { Get-Content -LiteralPath $build -Tail 25; throw 'Performance harness build failed.' }

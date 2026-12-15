@@ -11,6 +11,10 @@ internal sealed partial class ExternalAudioBridge
     private static readonly StringComparer MirrorIds = StringComparer.OrdinalIgnoreCase;
     private readonly ConditionalWeakTable<IMultiOutputAudioSession, Dictionary<string, int>> _liveMirrorLimits = new();
 
+    internal bool HasAdjustableMirror(AudioAppInfo app, string sink) =>
+        FindSession(app.ExternalSourceId) is IPhoneAudioSession { State.State: CaptureState.Receiving } session &&
+        session is IMultiOutputAudioSession multi && FindMirrorId(app, multi, sink) != null;
+
     internal MirrorGainState GetMirrorGain(AudioAppInfo app, string sinkId)
     {
         lock (CaptureForwardGainPreferences.Gate)
@@ -27,7 +31,7 @@ internal sealed partial class ExternalAudioBridge
     }
 
     internal MirrorGainState SetMirrorGain(AudioAppInfo app, string sinkId, int? volumePercent, bool? muted,
-        bool toggleMute, int? maximumVolumePercent, bool persist)
+        bool toggleMute, int? maximumVolumePercent, bool persist, VolumeDrag? drag = null)
     {
         MirrorGainState next;
         lock (CaptureForwardGainPreferences.Gate)
@@ -46,12 +50,12 @@ internal sealed partial class ExternalAudioBridge
             if (persist && appKey != null && outputId != null)
             {
                 if (_liveMirrorLimits.TryGetValue(multi, out var limits)) limits.Remove(id);
-                CaptureForwardGainPreferences.Save(appKey, outputId, next);
+                CaptureForwardGainPreferences.Save(appKey, outputId, next, drag);
             }
             else if (maximumVolumePercent.HasValue)
                 _liveMirrorLimits.GetValue(multi, static _ => new(MirrorIds))[id] = next.MaximumVolumePercent;
         }
-        if (persist) _onChanged();
+        if (persist && drag == null) _onChanged();
         return next;
     }
 

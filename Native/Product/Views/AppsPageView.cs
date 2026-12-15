@@ -38,7 +38,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private Endpoint[] _outputs = Array.Empty<Endpoint>();
     private Endpoint[] _inputs = Array.Empty<Endpoint>();
     private string? _outputChoicesIdentity;
-    private string? _windowsDefaultRenderId;
+    private string? _windowsDefaultRenderId, _routingDefaultRenderId;
     private string? _windowsDefaultCaptureId;
     private Dictionary<string, bool> _mutedByIdentity = new(StringComparer.Ordinal);
 
@@ -178,6 +178,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     public void OnDeactivated()
     {
         _active = false;
+        _pendingGroupRename = null;
+        StopGroupPeak();
+        if (_groupPress != null) EndGroupDrag(null);
         _activationGen++;
         _refreshPending = false;
         _forceAppsRefreshPending = false;
@@ -220,6 +223,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     internal void RefreshSettings()
     {
         if (!_active) return;
+        RefreshGroupPeak();
 #if SONICROUTE_PHONE
         RefreshExternalPeakTarget();
 #endif
@@ -234,6 +238,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     public void OnCaptureLost()
     {
+        if (_groupPress != null) EndGroupDrag(null);
         CancelCanvasInteraction(commitLayout: false);
         _dockResultsScroll.EndDrag();
         ResetDockHover();
@@ -242,17 +247,20 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     public void OnFilesDropped(string[] paths, string? targetId)
     {
-        if (targetId != "canvas.app.icon") return;
-        if (paths.Length != 1 || _selectedApp == null || string.IsNullOrWhiteSpace(_selectedApp.ProcessName))
+        if (targetId == null || paths.Length != 1) return;
+        if (!_appRows.TryGetValue(targetId, out var app))
         {
-            if (_selectedApp == null) _actions.ShowNotice(L10n.T("Apps.SelectHint"));
-            return;
+            var source = SourceByHit(ref targetId);
+            if (targetId != "canvas.app.icon") return;
+            app = source?.App ?? _selectedApp;
         }
+        if (app == null) { _actions.ShowNotice(L10n.T("Apps.SelectHint")); return; }
+        if (string.IsNullOrWhiteSpace(app.IconKey)) return;
         string ext = Path.GetExtension(paths[0]);
         if (IdCmp.Equals(ext, ".png") || IdCmp.Equals(ext, ".jpg") || IdCmp.Equals(ext, ".jpeg")
             || IdCmp.Equals(ext, ".ico") || IdCmp.Equals(ext, ".exe"))
         {
-            ImportCustomIconFromPath(_selectedApp.ProcessName!, paths[0]);
+            ImportCustomIconFromPath(app.IconKey, paths[0]);
         }
         else
         {
@@ -309,6 +317,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 Click = UnhideAllPanelApps,
             });
         }
+        items.Add(UiMenuItem.Separator());
+        items.Add(new UiMenuItem { Text = L10n.T("Group.New"), Icon = UiIcon.Plus, Click = () => CreateGroup() });
         _actions.ShowMenu(_filterBtnRect, items);
     }
 
@@ -334,7 +344,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     {
         var cfg = _actions.Config;
         string stableKey = GetStableAppKey(app);
-        if (cfg.AppCanvasLayouts.ContainsKey(stableKey)) return true;
+        if (cfg.AppCanvasLayouts.ContainsKey(stableKey) || Groups.For(app) != null) return true;
         if (!string.IsNullOrWhiteSpace(app.ProcessName))
         {
             string proc = app.ProcessName!;
@@ -355,7 +365,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         for (int i = 0; i < _apps.Count; i++)
         {
             var app = _apps[i];
-            if (_filterMode == AppFilterMode.Active && !app.HasActiveSession) continue;
+            if (_filterMode == AppFilterMode.Active && !app.HasActiveSession && (app.AudioGroupId == null || Groups.Status(app.AudioGroupId).Live == 0)) continue;
             if (_filterMode == AppFilterMode.Saved && !HasSavedConfig(app)) continue;
             if (_filterMode == AppFilterMode.Hidden &&
                 (string.IsNullOrWhiteSpace(app.ProcessName) || !_actions.Config.HiddenPanelApps.Contains(app.ProcessName!, IdCmp)))
@@ -378,6 +388,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         // Stable sort independent of transient HasActiveSession changes so rows never jump during playback pauses.
         apps.Sort((a, b) =>
         {
+            if (a.AudioGroupId != null || b.AudioGroupId != null)
+                return a.AudioGroupId == null ? 1 : b.AudioGroupId == null ? -1 :
+                    Array.FindIndex(Groups.All, g => g.Id == a.AudioGroupId).CompareTo(Array.FindIndex(Groups.All, g => g.Id == b.AudioGroupId));
             int extCmp = (a.IsExternal ? 1 : 0).CompareTo(b.IsExternal ? 1 : 0);
             if (extCmp != 0) return extCmp;
             int nameCmp = StringComparer.CurrentCultureIgnoreCase.Compare(GetAppDisplayLabel(a), GetAppDisplayLabel(b));
@@ -393,6 +406,11 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private UiItemIcon ResolveAppIcon(AudioAppInfo app, string label)
     {
+        if (Groups.Find(app.AudioGroupId) is { } group)
+        {
+            if (Groups.CustomIcon(group) is not { } file) return new(null, Initial: group.Icon);
+            return new(NativeAppIconService.GetCustomIcon(file, _appIconLoaded), UiIcon.Templates);
+        }
         bool hasCustomIcon = !string.IsNullOrWhiteSpace(app.ProcessName)
             && AppIconFiles.GetFileName(_actions.Config, app.ProcessName!) != null;
         if (hasCustomIcon && NativeAppIconService.GetAppIcon(
@@ -450,7 +468,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         string? targetIdentity = _selectedIdentity;
         bool autoSelectApp = _autoSelectApp;
         var selectedSnapshot = _selectedApp;
-        bool readMic = _actions.Config.ExperimentalMic;
+        bool readMic = ShowMic;
+        var groupsAtRead = Groups.All;
 
         _ = Task.Run(() =>
         {
@@ -460,9 +479,15 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 var outs = _actions.Host.Audio.RenderDevicesWithPhone(selectedSnapshot, windows: winRender, includePhoneCurrent: true);
                 var ins = readMic ? ProductAudio.Devices(Flow.Capture) : Array.Empty<Endpoint>();
                 string? defRenderId = winRender.Length > 0 ? TryReadDefaultId(Flow.Render) : null;
+                string? routeDefault = groupsAtRead.Length > 0 && winRender.Length > 0
+                    ? TryReadDefaultId(Flow.Render, Role.Multimedia) : null;
                 string? defCaptureId = readMic && ins.Length > 0 ? TryReadDefaultId(Flow.Capture) : null;
 
                 var apps = _actions.Host.Audio.Apps(forceAppsRefresh, includeOfflineExternal: true);
+                if (groupsAtRead.Length != 0) foreach (var app in apps) _ = Groups.Key(app);
+                if (groupsAtRead.Length > 0) apps.InsertRange(0, groupsAtRead.Select(AudioGroups.Node));
+                var levels = new Dictionary<string, int>(StringComparer.Ordinal);
+                var micRoutes = new Dictionary<string, string>(StringComparer.Ordinal);
                 var mutedMap = new Dictionary<string, bool>(apps.Count, StringComparer.Ordinal);
 
                 // Read shared device endpoint volumes & mute states
@@ -497,7 +522,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     {
                         var sortedPreview = new List<AudioAppInfo>(apps);
                         SortAppsStably(sortedPreview);
-                        liveSelected = sortedPreview[0];
+                        liveSelected = sortedPreview.FirstOrDefault(a => a.AudioGroupId == null) ?? sortedPreview[0];
                     }
                     // Re-fetch phone outputs scoped for the auto-selected app if external
                     if (liveSelected.IsExternal)
@@ -510,6 +535,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     {
                         var volume = _actions.Host.Audio.Volume(app);
                         mutedMap[app.Identity] = volume.Muted;
+                        if (groupsAtRead.Length != 0 && volume.Count > 0) levels[app.Identity] = volume.Percent;
                         if (ReferenceEquals(app, liveSelected))
                         {
                             vol = volume.Count > 0 ? volume.Percent : -1;
@@ -517,6 +543,14 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         }
                     }
                     catch { mutedMap[app.Identity] = false; }
+                    if (readMic && liveSelected?.AudioGroupId is { } selectedGroup &&
+                        !app.IsExternal && app.AudioGroupId == null && Groups.For(app) is { Input: null } parent &&
+                        parent.Id == selectedGroup && Groups.Member(app)?.Input == null)
+                    {
+                        try { micRoutes[app.Identity] = _actions.Host.Audio.ReadDeviceRoute((int)app.ProcessId, Flow.Capture)
+                                ?? AudioService.SystemDefaultInputDeviceId; }
+                        catch { /* A session can disappear during the snapshot. */ }
+                    }
                 }
 
                 if (liveSelected != null)
@@ -538,7 +572,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     {
                         try
                         {
-                            string? persistedIn = _actions.Host.Audio.ReadRoute((int)liveSelected.ProcessId, Flow.Capture);
+                            string? persistedIn = _actions.Host.Audio.ReadRoute(liveSelected, Flow.Capture);
                             natIn = string.IsNullOrWhiteSpace(persistedIn) || AudioService.IsSystemDefault(persistedIn)
                                 ? AudioService.SystemDefaultInputDeviceId
                                 : AudioPolicyConfig.UnpackDeviceId(persistedIn);
@@ -551,7 +585,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 {
                     _refreshing = false;
                     if (!_active) return;
-                    if (activation != _activationGen || readMic != _actions.Config.ExperimentalMic)
+                    if (activation != _activationGen || readMic != ShowMic || !ReferenceEquals(groupsAtRead, Groups.All))
                     {
                         TriggerRefresh(forceAppsRefresh: false);
                         return;
@@ -560,7 +594,13 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     SortAppsStably(apps);
                     _apps = apps;
                     _mutedByIdentity = mutedMap;
+                    if (appVolAtRead != _actions.Host.AppVolumeRevision)
+                        foreach (var c in _sources)
+                            if (c.Volume >= 0 && !c.App.IsExternalOffline && !c.Bus) levels[c.App.Identity] = c.Volume;
+                    _visibleLevels = levels;
+                    _visibleInputs = micRoutes;
                     _windowsDefaultRenderId = defRenderId;
+                    _routingDefaultRenderId = routeDefault;
                     _windowsDefaultCaptureId = defCaptureId;
 
                     if (readMic)
@@ -639,11 +679,12 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         else if (_selectedApp != null)
                         {
                             ClearAppSelection();
-                            if (_apps.Count > 0) SelectSingleApp(_apps[0]);
+                            if (_apps.Count > 0) SelectSingleApp(_apps.FirstOrDefault(a => a.AudioGroupId == null) ?? _apps[0]);
                             else _autoSelectApp = true;
                         }
                     }
 
+                    RefreshGroupPeak();
 #if SONICROUTE_PHONE
                     RefreshExternalPeakTarget();
 #endif
@@ -666,9 +707,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         });
     }
 
-    private string? TryReadDefaultId(Flow flow)
+    private string? TryReadDefaultId(Flow flow, Role role = Role.Console)
     {
-        try { return ProductAudio.DefaultId(flow); }
+        try { return ProductAudio.DefaultId(flow, role); }
         catch { return null; }
     }
 
@@ -700,6 +741,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private void HandleAppRowClick(AudioAppInfo app, bool ctrl, bool shift)
     {
+        if (app.AudioGroupId != null || _selectedApp?.AudioGroupId != null) { SelectSingleApp(app); return; }
         if (shift && _selectionAnchorIdentity != null)
         {
             int a = _filteredApps.FindIndex(x => x.Identity == _selectionAnchorIdentity);
@@ -755,6 +797,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _autoSelectApp = false;
         _selectedIdentity = app.Identity;
         _selectedApp = app;
+        StopGroupPeak();
+        RefreshGroupPeak();
 #if SONICROUTE_PHONE
         RefreshExternalPeakTarget();
 #endif
@@ -774,6 +818,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _autoSelectApp = false;
         _selectedIdentity = null;
         _selectedApp = null;
+        StopGroupPeak();
 #if SONICROUTE_PHONE
         SetExternalPeakTarget(null);
 #endif
@@ -784,6 +829,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private void ResetSelectionRouting()
     {
+        _pendingGroupRename = null;
+        _sources.Clear();
         _stateGen++;
         _outputEditGen++;
         _inputEditGen++;
@@ -809,9 +856,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _wireCache.Clear();
     }
 
-    private void ShowAppContextMenu(AudioAppInfo primary, UiRect? anchor = null, bool fromAppList = false)
+    private void ShowAppContextMenu(AudioAppInfo primary, UiRect anchor, bool fromAppList = false)
     {
-        var selectedApps = _apps.Where(a => _multiSelected.Contains(a.Identity)).ToList();
+        if (Groups.Find(primary.AudioGroupId) is { } group) { ShowGroupMenu(group, anchor); return; }
+        var selectedApps = _apps.Where(a => a.AudioGroupId == null && _multiSelected.Contains(a.Identity)).ToList();
         if (selectedApps.Count == 0 || !selectedApps.Any(a => a.Identity == primary.Identity))
             selectedApps = new List<AudioAppInfo> { primary };
         var availableApps = selectedApps.Where(a => !a.IsExternalOffline).ToList();
@@ -822,10 +870,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         var items = new List<UiMenuItem>();
         if (!multi && hasProc)
         {
-            items.Add(new UiMenuItem { Text = L10n.T("Apps.Rename"), Icon = UiIcon.Edit, Click = BeginInlineRename });
-            items.Add(new UiMenuItem { Text = L10n.T("AppIcons.Import"), Icon = UiIcon.Apps, Click = () => ImportCustomIcon(primary) });
-            bool canResetIcon = AppIconFiles.GetFileName(_actions.Config, primary.ProcessName!) != null;
-            items.Add(new UiMenuItem { Text = L10n.T("AppIcons.Reset"), Icon = UiIcon.Reset, Enabled = canResetIcon, Click = () => ResetCustomIcon(primary) });
+            items.Add(new UiMenuItem { Text = L10n.T("Apps.Rename"), Icon = UiIcon.Edit, Click = () => RenameCard(primary) });
+            AddIconMenuItems(items, primary.ProcessName!);
         }
 
         if (availableApps.Count != 0)
@@ -844,6 +890,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         if (availableApps.Count != 0)
         {
             items.Add(UiMenuItem.Separator());
+            AddGroupOutputMenu(items, availableApps);
             items.Add(new UiMenuItem
             {
                 Text = L10n.T("Dev.SystemDefault"),
@@ -865,8 +912,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
 #endif
 
-        if (anchor is { } rect) _actions.ShowMenu(rect, items);
-        else _actions.ShowMenuAtCursor(items);
+        _actions.ShowMenu(anchor, items);
     }
 
     private void AddBatchSettingsItems(List<AudioAppInfo> selectedApps, List<UiMenuItem> items)
@@ -893,17 +939,21 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         });
     }
 
-    private void ShowAppIconContextMenu(AudioAppInfo app)
+    private void AddIconMenuItems(List<UiMenuItem> items, string key)
     {
-        bool hasProc = !string.IsNullOrWhiteSpace(app.ProcessName);
-        if (!hasProc) return;
-        bool canResetIcon = AppIconFiles.GetFileName(_actions.Config, app.ProcessName!) != null;
-        var items = new List<UiMenuItem>
-        {
-            new() { Text = L10n.T("AppIcons.Import"), Icon = UiIcon.Apps, Click = () => ImportCustomIcon(app) },
-            new() { Text = L10n.T("AppIcons.Reset"), Icon = UiIcon.Reset, Enabled = canResetIcon, Click = () => ResetCustomIcon(app) },
-        };
-        _actions.ShowMenuAtCursor(items);
+        items.Add(new() { Text = L10n.T("AppIcons.Import"), Icon = UiIcon.Apps, Click = () => ImportCustomIcon(key) });
+        items.Add(new() { Text = L10n.T("AppIcons.Reset"), Icon = UiIcon.Reset,
+            Enabled = AppIconFiles.GetFileName(_actions.Config, key) != null, Click = () => ResetCustomIcon(key) });
+    }
+
+    private void ShowAppIconContextMenu(AudioAppInfo app, UiRect anchor)
+    {
+        if (Groups.Find(app.AudioGroupId) is { } group) { ShowGroupMenu(group, anchor); return; }
+        if (string.IsNullOrWhiteSpace(app.ProcessName)) return;
+        var items = new List<UiMenuItem>();
+        AddIconMenuItems(items, app.ProcessName);
+        AddGroupOutputMenu(items, [app]);
+        _actions.ShowMenu(anchor, items);
     }
 
 #if SONICROUTE_PHONE
@@ -978,9 +1028,11 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     output = QueueExternalOutputs(app, [AudioService.SystemDefaultDeviceId]);
                 else
 #endif
-                    output = _actions.Host.CurrentApp.SelectOutputAsync((int)app.ProcessId, AudioService.SystemDefaultDeviceId, FeedbackKind.AppsWarning);
+                    output = _actions.Host.CurrentApp.SetOutputsAsync((int)app.ProcessId, AudioService.SystemDefaultDeviceId, [], FeedbackKind.AppsWarning);
                 var input = !app.IsExternal && resetMic ? QueueInputRoute((int)app.ProcessId, null) : Task.FromResult<string?>(null);
                 var reply = await output.ConfigureAwait(false);
+                if (RouteFeedback.Notice(reply.Text) is { } notice)
+                    _actions.Host.TryPost(() => { if (_active) _actions.ShowNotice(notice); });
                 return await input.ConfigureAwait(false) == null && !reply.Text.StartsWith("error", StringComparison.OrdinalIgnoreCase);
             }
             catch (Exception ex)
@@ -1005,9 +1057,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private void BeginInlineRename()
     {
+        if (_selectedApp?.AudioGroupId is { } group) { EditGroupName(group); return; }
         if (_selectedApp == null || string.IsNullOrWhiteSpace(_selectedApp.ProcessName)) return;
         string proc = _selectedApp.ProcessName!;
-        var screenRect = WorldToScreen(_appRenameWorldRect);
+        var screenRect = WorldToScreen(_mainPorts.Rename);
         if (screenRect.IsEmpty) return;
         _aliasEditor.Open("apps.rename", screenRect, proc, device: false, displayName: GetAppDisplayLabel(_selectedApp));
     }
@@ -1019,17 +1072,17 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _aliasEditor.Open("canvas.dev.rename:" + node.NodeKey, screenRect, node.DeviceId, device: true, displayName: node.PrimaryName);
     }
 
-    private void ImportCustomIcon(AudioAppInfo app)
+    private void ImportCustomIcon(string key)
     {
-        if (string.IsNullOrWhiteSpace(app.ProcessName)) return;
         string? path = NativeDialogs.Open(_actions.OwnerWindow.Handle, "PNG / JPEG / ICO / EXE|*.png;*.jpg;*.jpeg;*.ico;*.exe");
         if (!string.IsNullOrWhiteSpace(path))
-            ImportCustomIconFromPath(app.ProcessName, path);
+            ImportCustomIconFromPath(key, path);
     }
 
-    private void ImportCustomIconFromPath(string proc, string path)
+    private void ImportCustomIconFromPath(string key, string path)
     {
-        if (_actions.Config.AppIcons.Count >= AppIconFiles.MaxIcons && !_actions.Config.AppIcons.ContainsKey(proc))
+        if (AudioGroup.IsTarget(key) && Groups.Target(key) == null) return;
+        if (_actions.Config.AppIcons.Count >= AppIconFiles.MaxIcons && !_actions.Config.AppIcons.ContainsKey(key))
         {
             _actions.ShowNotice(L10n.T("AppIcons.Limit"));
             return;
@@ -1071,9 +1124,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             }
 
             byte[] png64 = EncodePng64(bgra, w, h);
-            string? previous = AppIconFiles.GetFileName(_actions.Config, proc);
+            string? previous = AppIconFiles.GetFileName(_actions.Config, key);
             string savedName = AppIconFiles.SavePngIfChanged(png64, out bool changed);
-            if (!ConfigService.TrySetAppIcon(proc, savedName))
+            if (!ConfigService.TrySetAppIcon(key, savedName))
             {
                 _actions.ShowNotice(L10n.T("AppIcons.SaveFailed"));
                 return;
@@ -1090,25 +1143,26 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
     }
 
-    private void ResetCustomIcon(AudioAppInfo app)
+    private bool ResetCustomIcon(string key, bool notify = true)
     {
-        if (string.IsNullOrWhiteSpace(app.ProcessName)) return;
-        string proc = app.ProcessName;
-        string? previous = AppIconFiles.GetFileName(_actions.Config, proc);
-        if (!ConfigService.TrySetAppIcon(proc, null))
+        string? previous = AppIconFiles.GetFileName(_actions.Config, key);
+        if (previous == null) return true;
+        if (!ConfigService.TrySetAppIcon(key, null))
         {
             _actions.ShowNotice(L10n.T("AppIcons.SaveFailed"));
-            return;
+            return false;
         }
-        if (!string.IsNullOrEmpty(previous)) NativeAppIconService.InvalidateCustomIcon(previous);
+        NativeAppIconService.InvalidateCustomIcon(previous);
         AppIconFiles.CleanupUnused(_actions.Config);
         _actions.Host.ViewSettingsChanged();
-        _actions.ShowNotice(L10n.T("AppIcons.ResetDone"));
+        if (notify) _actions.ShowNotice(L10n.T("AppIcons.ResetDone"));
+        return true;
     }
 
     // --- Routing Submission (reuses existing optimistic UI + serialized write + rollback) ---
 
-    private void SubmitOutputsChange(AudioAppInfo app, string[] nextOutputs, string preferred, bool singleNativeSwitch)
+    private void SubmitOutputsChange(AudioAppInfo app, string[] nextOutputs, string preferred, bool singleNativeSwitch,
+        bool primaryOnly = false)
     {
         if (app.Identity != _selectedIdentity || app.Identity != _outputChoicesIdentity || app.IsExternalOffline) return;
 
@@ -1116,20 +1170,30 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         if (normalized.Length == 0) normalized = [AudioService.SystemDefaultDeviceId];
 
 #if SONICROUTE_PHONE
+        if (app.IsExternal && ExternalAudioBridge.DefaultPrimaryConflict(app.ExternalSourceId, preferred, normalized))
+        {
+            _actions.ShowNotice(L10n.T("Group.DefaultPrimaryOnly"));
+            return;
+        }
         if (app.IsExternal && _actions.Host.Audio.ExternalAudio?.FindSession(app.ExternalSourceId) is AndroidAudioSession android && android.State.Device is { } sourceDevice)
         {
             bool OwnForcedOutput(string id) => AndroidOutputIdentity.TryParseDeviceId(id, out var key, out _)
                 && string.Equals(key, AndroidDeviceIdentity.Key(sourceDevice), StringComparison.OrdinalIgnoreCase);
-            if (normalized.Contains(AndroidAudioSession.SourcePhoneOutputId, IdCmp) && normalized.Any(OwnForcedOutput))
+            if (normalized.Contains(AndroidAudioSession.SourcePhoneOutputId, IdCmp) &&
+                (normalized.Any(OwnForcedOutput) || primaryOnly && normalized.Length > 1 &&
+                    IdCmp.Equals(preferred, AndroidAudioSession.SourcePhoneOutputId)))
             {
-                normalized = IdCmp.Equals(preferred, AndroidAudioSession.SourcePhoneOutputId)
-                    ? normalized.Where(id => !OwnForcedOutput(id)).ToArray()
-                    : normalized.Where(id => !IdCmp.Equals(id, AndroidAudioSession.SourcePhoneOutputId)).ToArray();
-                if (normalized.Length == 0) normalized = [AudioService.SystemDefaultDeviceId];
+                _actions.ShowNotice(L10n.T("Group.OriginalPrimary"));
+                return;
             }
         }
 #endif
 
+        if (!app.IsExternal && AudioGroups.PhonePrimaryConflict(preferred, normalized))
+        {
+            _actions.ShowNotice(L10n.T("Group.PhonePrimaryConflict"));
+            return;
+        }
         string effectivePrimary = PlaybackSelection.SelectPrimary(
             normalized,
             preferred,
@@ -1145,6 +1209,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _actions.Invalidate();
 
         Task<ControlReply> write;
+        if (app.AudioGroupId is { } groupId)
+            write = Groups.Select(groupId, effectivePrimary, primaryOnly ? null : normalized);
+        else
 #if SONICROUTE_PHONE
         if (app.IsExternal)
             write = QueueExternalOutputs(app, normalized, effectivePrimary);
@@ -1170,16 +1237,18 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         var current = DisplayedOutputs;
         if (current.Contains(deviceId, IdCmp)) return;
         string currentPrimary = GetDisplayedPrimaryOutput();
-        string preferred = !app.IsExternal && PcRoutingApi.IsPhoneOutputDevice(currentPrimary) && !PcRoutingApi.IsPhoneOutputDevice(deviceId)
-            ? deviceId
-            : currentPrimary;
-        SubmitOutputsChange(app, [.. current, deviceId], preferred, singleNativeSwitch: false);
+        SubmitOutputsChange(app, [.. current, deviceId], currentPrimary, singleNativeSwitch: false);
     }
 
     private void DisconnectOutputDevice(AudioAppInfo app, string deviceId)
     {
         var current = DisplayedOutputs;
         if (!current.Contains(deviceId, IdCmp)) return;
+        if (AudioGroup.IsTarget(deviceId))
+        {
+            SwitchNativeOutputDevice(app, AudioService.SystemDefaultDeviceId);
+            return;
+        }
         var remaining = current.Where(id => !IdCmp.Equals(id, deviceId)).ToArray();
         if (remaining.Length == 0)
         {
@@ -1192,25 +1261,15 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             ? PlaybackSelection.SelectPrimary(remaining, null, preferPhysical: !app.IsExternal,
                 lowPriorityId: PlaybackSelection.LowPriorityOutputId(_actions.Host.Audio, app))
             : currentPrimary;
-        SubmitOutputsChange(app, remaining, preferred, singleNativeSwitch: remaining.Length == 1 && !PcRoutingApi.IsPhoneOutputDevice(preferred));
+        SubmitOutputsChange(app, remaining, preferred, singleNativeSwitch: false);
     }
 
     private void SwitchNativeOutputDevice(AudioAppInfo app, string newNativeId)
     {
-        if (!app.IsExternal && PcRoutingApi.IsPhoneOutputDevice(newNativeId))
-        {
-            // Phone output cannot be a Windows native policy endpoint; route to phone via existing exclusive/mirror flow.
-            if (DisplayedOutputs.Length <= 1)
-                SubmitOutputsChange(app, [newNativeId], newNativeId, singleNativeSwitch: true);
-            else
-                ConnectOutputDevice(app, newNativeId);
-            return;
-        }
-
-        string? oldNative = GetDisplayedNativeOutputId(app);
-        if (oldNative != null && IdCmp.Equals(oldNative, newNativeId)) return;
-        var next = DisplayedOutputs.Where(id => !IdCmp.Equals(id, oldNative)).Append(newNativeId).Distinct(IdCmp).ToArray();
-        SubmitOutputsChange(app, next, newNativeId, singleNativeSwitch: next.Length == 1);
+        string? oldNative = GetDisplayedPrimaryOutput();
+        if (IdCmp.Equals(oldNative, newNativeId)) return;
+        var next = PlaybackSelection.ReplacePrimary(DisplayedOutputs, oldNative, newNativeId);
+        SubmitOutputsChange(app, next, newNativeId, singleNativeSwitch: next.Length == 1, primaryOnly: true);
     }
 
     private void RetargetForwardOutput(AudioAppInfo app, string oldForwardId, string newTargetId)
@@ -1247,10 +1306,11 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private async Task FinishOutputAsync(Task<ControlReply> write, string identity, int generation)
     {
-        string? error = null;
+        string? error = null, notice = null;
         try
         {
             var reply = await write.ConfigureAwait(false);
+            notice = RouteFeedback.Notice(reply.Text);
             if (reply.Text.StartsWith("error", StringComparison.OrdinalIgnoreCase)) error = reply.Text;
         }
         catch (Exception ex) { error = ex.Message; }
@@ -1268,7 +1328,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             _pendingPrimary = null;
             _stateGen++;
             if (!_active) return;
-            if (error != null) _actions.ShowNotice(readbackMismatch ? FormatOutputReadbackMismatch(error) : error);
+            if (notice != null) _actions.ShowNotice(notice);
+            else if (error != null) _actions.ShowNotice(readbackMismatch ? FormatOutputReadbackMismatch(error) : error);
             ReconcileCanvasIfAppHeightChanged();
             SyncOutputPopupIfOpen();
             _actions.Invalidate();
@@ -1305,7 +1366,12 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private void SelectInputRoute(string deviceId)
     {
-        if (!_actions.Config.ExperimentalMic || _selectedApp == null || _selectedApp.IsExternal
+        if (_selectedApp?.AudioGroupId is { } groupId)
+        {
+            ObservePrimary(Groups.SelectGroupInput(groupId, deviceId));
+            return;
+        }
+        if (!ShowMic || _selectedApp == null || _selectedApp.IsExternal
             || _outputChoicesIdentity != _selectedIdentity || IdCmp.Equals(deviceId, DisplayedInput)) return;
         int pid = (int)_selectedApp.ProcessId;
         string identity = _selectedApp.Identity;
@@ -1323,7 +1389,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         var write = Task.Run(async () =>
         {
             await previous.ConfigureAwait(false);
-            try { _actions.Host.Audio.SetRoute(pid, Flow.Capture, deviceId); return (string?)null; }
+            try { return _actions.Host.Audio.SetRoute(pid, Flow.Capture, deviceId) ? (string?)null : L10n.T("Ov.CurrentUnavailable"); }
             catch (Exception ex) { return ex.Message; }
         });
         _inputWrites = write;
@@ -1389,8 +1455,17 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             || !DisplayedOutputs.Contains(targetDeviceId, IdCmp)
             || IdCmp.Equals(GetDisplayedNativeOutputId(app), targetDeviceId)) return;
         _mirrorGainRevision++;
-        _mirrorGains[targetDeviceId] = _actions.Host.Audio.SetMirrorGain(app, targetDeviceId,
-            volumePercent: percent, toggleMute: toggleMute, maximumVolumePercent: maximumVolumePercent, persist: persist);
+        try
+        {
+            _mirrorGains[targetDeviceId] = _actions.Host.Audio.SetMirrorGain(app, targetDeviceId,
+                volumePercent: percent, toggleMute: toggleMute, maximumVolumePercent: maximumVolumePercent, persist: persist);
+        }
+        catch (Exception error)
+        {
+            ExceptionDiagnostics.Record("Native.Apps.MirrorGain", error);
+            _actions.ShowNotice(error.Message);
+            TriggerRefresh(false);
+        }
         _actions.Invalidate();
     }
 
@@ -1446,10 +1521,49 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             Apply(sysNode);
     }
 
+    internal void ConfirmVolume(VolumeUpdate update)
+    {
+        if (!_active) return;
+        var (identity, output, state) = update;
+        if (identity == null)
+        {
+            if (!_deviceNodes.TryGetValue(DeviceNodeKey(Flow.Render, output!), out var node)) return;
+            SetLocalDeviceVolumeAndMirrorDefault(node,
+                _interaction == InteractionMode.DraggingDeviceVolume && _dragDeviceNodeKey == node.NodeKey ? null : state.Percent,
+                state.Muted);
+        }
+        else
+        {
+            var card = _sources.Find(c => c.App.Identity == identity);
+            if (card == null && _selectedIdentity != identity) return;
+            if (output == null)
+            {
+                ConfirmAppVolume(identity, state.Percent);
+                _mutedByIdentity[identity] = state.Muted;
+                if (card != null) card.Muted = state.Muted;
+                if (_selectedIdentity == identity) _selectedMuted = state.Muted;
+            }
+            else
+            {
+                if (_interaction == InteractionMode.DraggingForwardVolume && IdCmp.Equals(output, _dragForwardDeviceId)
+                    && (_dragSource?.App.Identity ?? _selectedIdentity) == identity) return;
+                var gain = new MirrorGainState(state.Percent, state.Muted, state.Maximum);
+                if (card != null && card.Gains.ContainsKey(output)) card.Gains[output] = gain;
+                if (_selectedIdentity == identity && _mirrorGains.ContainsKey(output)) _mirrorGains[output] = gain;
+                ++_mirrorGainRevision;
+            }
+        }
+        _actions.Invalidate();
+    }
+
     internal void ConfirmAppVolume(string identity, int actual)
     {
-        if (!_active || _selectedApp?.Identity != identity || _interaction == InteractionMode.DraggingAppVolume || _selectedVolume == actual) return;
-        _selectedVolume = actual;
+        if (!_active || _interaction == InteractionMode.DraggingAppVolume &&
+            (_dragSource?.App.Identity ?? _selectedIdentity) == identity) return;
+        var card = _sources.Find(c => c.App.Identity == identity && !c.App.IsExternalOffline);
+        if (card != null) { card.Volume = actual; _visibleLevels[identity] = actual; }
+        if (_selectedIdentity == identity) _selectedVolume = actual;
+        else if (card == null) return;
         _actions.Invalidate();
     }
 
@@ -1465,19 +1579,19 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
     }
 
-    private void ToggleDisableAutoSwitch()
+    private void ToggleDisableAutoSwitch(AudioAppInfo? target = null)
     {
-        if (_selectedApp == null || string.IsNullOrWhiteSpace(_selectedApp.ProcessName)) return;
-        string proc = _selectedApp.ProcessName!;
+        if (string.IsNullOrWhiteSpace((target ?? _selectedApp)?.ProcessName)) return;
+        string proc = (target ?? _selectedApp)!.ProcessName!;
         var list = _actions.Config.DisabledAutoSwitchApps;
         if (list.RemoveAll(x => IdCmp.Equals(x, proc)) == 0) list.Add(proc);
         _actions.CommitSettings(notify: true);
     }
 
-    private void ToggleShowInQuickPanel()
+    private void ToggleShowInQuickPanel(AudioAppInfo? target = null)
     {
-        if (_selectedApp == null || string.IsNullOrWhiteSpace(_selectedApp.ProcessName)) return;
-        string proc = _selectedApp.ProcessName!;
+        if (string.IsNullOrWhiteSpace((target ?? _selectedApp)?.ProcessName)) return;
+        string proc = (target ?? _selectedApp)!.ProcessName!;
         var list = _actions.Config.HiddenPanelApps;
         if (list.RemoveAll(x => IdCmp.Equals(x, proc)) == 0) list.Add(proc);
         _actions.CommitSettings(notify: true);
@@ -1487,6 +1601,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private static string GetStableAppKey(AudioAppInfo app)
     {
+        if (app.AudioGroupId != null) return app.Identity;
         if (!string.IsNullOrWhiteSpace(app.ExternalPreferenceKey)) return app.ExternalPreferenceKey!;
         if (!string.IsNullOrWhiteSpace(app.ProcessName)) return "proc:" + app.ProcessName!.Trim();
         return "label:" + app.Label;
@@ -1497,6 +1612,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private string DeviceLabel(string? id, Flow flow, string? fallback = null)
     {
+        if (Groups.Target(id) is { } group) return group.Name;
         if (id != null && (flow == Flow.Render || !AudioService.IsSystemDefault(id))
             && _actions.Config.DeviceNames.TryGetValue(id, out string? custom) && !string.IsNullOrWhiteSpace(custom))
             return custom;
@@ -1614,6 +1730,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     {
         OnDeactivated();
         _wireCache.Dispose();
+        if (_groupPicker is { IsDisposed: false }) _groupPicker.CloseWindow();
         _aliasEditor.Dispose();
     }
 }

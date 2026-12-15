@@ -334,21 +334,22 @@ internal static class PcProcessLoopbackCapture
         AutoResetEvent sampleEvent, out bool useEventCallback, out bool floatSamples, bool excludeProcessTree)
     {
         useEventCallback = true;
-        floatSamples = false;
-        var client = TryInitialize(events: true, useFloat: false, out int hr);
+        floatSamples = true;
+        var client = TryInitialize(events: true, useFloat: true, out int hr);
         if (client == null && ProcessLoopbackSupport.IsFormatRejection(hr))
         {
-            client = TryInitialize(events: true, useFloat: true, out hr);
-            floatSamples = client != null;
+            client = TryInitialize(events: true, useFloat: false, out hr);
+            floatSamples = false;
         }
         if (client == null)
         {
             useEventCallback = false;
-            client = TryInitialize(events: false, useFloat: false, out hr);
+            floatSamples = true;
+            client = TryInitialize(events: false, useFloat: true, out hr);
             if (client == null && ProcessLoopbackSupport.IsFormatRejection(hr))
             {
-                client = TryInitialize(events: false, useFloat: true, out hr);
-                floatSamples = client != null;
+                client = TryInitialize(events: false, useFloat: false, out hr);
+                floatSamples = false;
             }
         }
         Marshal.ThrowExceptionForHR(hr);
@@ -444,6 +445,21 @@ internal static class PcProcessLoopbackCapture
                                     if (floatSamples)
                                         ProcessLoopbackSupport.FloatToPcm16(MemoryMarshal.Cast<byte, float>(workBuffer.AsSpan(0, inputBytes)),
                                             MemoryMarshal.Cast<byte, short>(workBuffer.AsSpan(0, byteCount)));
+                                    else
+                                    {
+                                        // Suppress +/-1 LSB TPDF dither injected by 16-bit process loopback on silence.
+                                        var pcm16 = MemoryMarshal.Cast<byte, short>(workBuffer.AsSpan(0, byteCount));
+                                        bool onlyDither = true;
+                                        for (int i = 0; i < pcm16.Length; i++)
+                                        {
+                                            if (pcm16[i] < -1 || pcm16[i] > 1) { onlyDither = false; break; }
+                                        }
+                                        if (onlyDither)
+                                        {
+                                            Array.Clear(workBuffer, 0, byteCount);
+                                            silent = true;
+                                        }
+                                    }
                                 }
                             }
                             uint acquired = numFrames;
@@ -460,7 +476,7 @@ internal static class PcProcessLoopbackCapture
                                 if (onPacketStreamed != null)
                                 {
                                     int nonSilent = 0;
-                                    if ((flags & AUDCLNT_BUFFERFLAGS_SILENT) == 0)
+                                    if (!silent)
                                     {
                                         for (int i = 0; i < byteCount; i++)
                                         {

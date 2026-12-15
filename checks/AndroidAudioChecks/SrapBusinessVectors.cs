@@ -38,6 +38,11 @@ internal static partial class Program
             }
             vectors.Add(fields[0], new(fields[1], meta, frame, wire));
         }
+        string[] required = ["display.annexb", "volume.index", "volume.mixed", "volume.scope",
+            "sharing.screen", "sharing.audio", "sharing.mixed", "listen.request"];
+        var missing = required.Except(vectors.Keys, StringComparer.Ordinal).ToArray();
+        if (missing.Length > 0)
+            throw new InvalidDataException("Missing SRAP business vectors: " + string.Join(", ", missing));
         var screen = vectors["display.annexb"];
         var assembler = new ScreenFrameAssembler();
         assembler.Begin();

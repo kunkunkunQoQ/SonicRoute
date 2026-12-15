@@ -334,7 +334,81 @@ internal static partial class Program
             pcm.HeaderGain = 1f;
             Array.Fill(loud, 0.9f);
             pcm.Write(loud);
-            Check(pcm.EffectiveGain < 0.025f, $"{mode}: SmartVolume attenuates full-scale signal at low volume");
+            pcm.Read(buf, 0, buf.Length);
+            Check(pcm.EffectiveGain < 0.025f, $"{mode}: SmartVolume attenuates full-scale signal at low volume on read");
+        }
+
+        // Verify read-side downward RMS AGC: future queued loud audio does not prematurely duck earlier quiet audio,
+        // release tracking is time-normalized across packet sizes, noise gate stays bounded at -12 dB pad,
+        // low-slider attenuation stays gentle at 6%, and soft limiter caps boosted peaks cleanly.
+        {
+            var pcm = new AndroidPcmSource(AudioLatencyMode.Stable) { SmartVolume = true, Volume = 1f };
+            float[] quiet = new float[960]; // 10 ms @ 48 kHz stereo
+            Array.Fill(quiet, 0.04f);
+            float[] loud = new float[960];
+            Array.Fill(loud, 0.9f);
+            pcm.Write(quiet);
+            for (int i = 0; i < 4; i++) pcm.Write(loud); // 40 ms of loud audio queued behind quiet in ring buffer
+            byte[] chunk = new byte[960 * sizeof(float)];
+            pcm.Read(chunk, 0, chunk.Length);
+            float gainOnQuiet = pcm.EffectiveGain;
+            for (int i = 0; i < 4; i++) pcm.Read(chunk, 0, chunk.Length);
+            float gainOnLoud = pcm.EffectiveGain;
+            Check(gainOnQuiet >= 0.249f && gainOnQuiet <= 0.251f && gainOnLoud < 0.14f,
+                $"SmartVolume detects at playback read position so queued future loud packets do not duck current quiet audio (quiet={gainOnQuiet:F3}, loud={gainOnLoud:F3})");
+
+            // Low-slider check: 6% slider on loud phone audio stays very quiet (< 0.001 total gain).
+            var lowVol = new AndroidPcmSource { SmartVolume = true, Volume = 0.06f };
+            lowVol.Write(loud);
+            lowVol.Read(chunk, 0, chunk.Length);
+            Check(lowVol.EffectiveGain > 0f && lowVol.EffectiveGain < 0.001f,
+                $"SmartVolume keeps 6% slider genuinely quiet on loud phone audio (gain={lowVol.EffectiveGain:F5})");
+
+            // Time-normalized recovery: 5 ms vs 20 ms chunks recovering from loud (0.60) to quiet (0.04) over 0.8 s converge closely.
+            static float TrackRecovery(int chunkSamples, int loudChunks, int quietChunks)
+            {
+                var src = new AndroidPcmSource { SmartVolume = true, Volume = 1f };
+                float[] hi = new float[chunkSamples]; Array.Fill(hi, 0.60f);
+                float[] lo = new float[chunkSamples]; Array.Fill(lo, 0.04f);
+                byte[] outBuf = new byte[chunkSamples * sizeof(float)];
+                for (int i = 0; i < loudChunks; i++) { src.Write(hi); src.Read(outBuf, 0, outBuf.Length); }
+                for (int i = 0; i < quietChunks; i++) { src.Write(lo); src.Read(outBuf, 0, outBuf.Length); }
+                return src.EffectiveGain;
+            }
+            float gain5ms = TrackRecovery(480, 40, 300);   // 200 ms loud + 1.5 s quiet
+            float gain20ms = TrackRecovery(1920, 10, 75);  // 200 ms loud + 1.5 s quiet
+            Check(gain5ms > 0.12f && gain5ms < 0.25f && MathF.Abs(gain5ms - gain20ms) < 0.01f,
+                $"SmartVolume recovers with time-normalized RMS independent of packet duration (5ms={gain5ms:F4}, 20ms={gain20ms:F4})");
+
+            // Noise gate: silence/hiss never boosts above -12 dB ceiling pad, and relaxes attenuated gain smoothly during silence.
+            var gatePcm = new AndroidPcmSource { SmartVolume = true, Volume = 1f };
+            float[] hiss = new float[1920];
+            Array.Fill(hiss, 0.0005f);
+            byte[] gateOut = new byte[1920 * sizeof(float)];
+            for (int i = 0; i < 60; i++) { gatePcm.Write(hiss); gatePcm.Read(gateOut, 0, gateOut.Length); }
+            Check(MathF.Abs(gatePcm.EffectiveGain - 0.25f) < 0.001f,
+                "SmartVolume noise gate stays at -12 dB ceiling pad during sub-threshold silence/hiss");
+
+            var relaxPcm = new AndroidPcmSource { SmartVolume = true, Volume = 1f };
+            float[] loud20 = new float[1920]; Array.Fill(loud20, 0.60f);
+            for (int i = 0; i < 15; i++) { relaxPcm.Write(loud20); relaxPcm.Read(gateOut, 0, gateOut.Length); }
+            float ducked = relaxPcm.EffectiveGain;
+            for (int i = 0; i < 150; i++) { relaxPcm.Write(hiss); relaxPcm.Read(gateOut, 0, gateOut.Length); } // 3 s silence
+            Check(ducked < 0.07f && relaxPcm.EffectiveGain > ducked + 0.08f && relaxPcm.EffectiveGain <= 0.251f,
+                $"SmartVolume noise gate relaxes attenuated gain smoothly toward pad ceiling during silence ({ducked:F3} -> {relaxPcm.EffectiveGain:F3})");
+
+            // Soft limiter: sudden transient spike with 300% mirror boost and header gain caps smoothly in (0.85, 1.0).
+            var limPcm = new AndroidPcmSource { SmartVolume = true, Volume = 1f, MirrorGain = 3f, HeaderGain = 2f };
+            float[] spike = new float[1920];
+            Array.Fill(spike, 0.005f);
+            spike[0] = 0.98f;
+            spike[1] = -0.98f;
+            limPcm.Write(spike);
+            limPcm.Read(gateOut, 0, gateOut.Length);
+            float[] limSamples = MemoryMarshal.Cast<byte, float>(gateOut).ToArray();
+            float maxAbs = limSamples.Max(MathF.Abs);
+            Check(maxAbs > 0.85f && maxAbs < 1f && limSamples.All(float.IsFinite),
+                $"SmartVolume soft limiter smoothly caps hot transients below 1.0 (peak={maxAbs:F4})");
         }
 
         // Verify PcmOutputMirrors synchronizes LatencyMode across new and existing mirror queues.

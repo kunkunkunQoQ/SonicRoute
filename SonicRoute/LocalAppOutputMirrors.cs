@@ -338,6 +338,7 @@ internal static partial class LocalAppOutputMirrors
     {
         internal readonly string Id = id;
         internal long DesktopReopenedAt { get; init; }
+        internal int FailureReported, RecoveryStarted;
 #if SONICROUTE_NATIVE_PC
         internal readonly string? GainOutputId = CaptureForwardGainPreferences.PersistentOutputId(id);
 #endif
@@ -543,10 +544,9 @@ internal static partial class LocalAppOutputMirrors
         private Sink BindDesktopSink(string id, DesktopMirrorPlayer player, bool reopening)
         {
             var sink = new Sink(id, player) { DesktopReopenedAt = reopening ? Stopwatch.GetTimestamp() : 0 };
-            int reported = 0;
             void Failed(Exception error)
             {
-                if (Interlocked.Exchange(ref reported, 1) == 0) RecordAndPruneFailed(sink, error);
+                if (Interlocked.Exchange(ref sink.FailureReported, 1) == 0) RecordAndPruneFailed(sink, error);
             }
             player.Failed += Failed;
 #if SONICROUTE_NATIVE_PC
@@ -570,43 +570,54 @@ internal static partial class LocalAppOutputMirrors
 
         private async Task RecoverDesktopSinkAsync(Sink failed, long failedAt)
         {
+            if (Interlocked.Exchange(ref failed.RecoveryStarted, 1) != 0) return;
+
+            bool Active() => Routes.TryGetValue(ProcessId, out var active) && ReferenceEquals(active, this)
+                && !_stop.IsCancellationRequested && !Capture.IsCompleted;
+
             await Changes.WaitAsync().ConfigureAwait(false);
             try
             {
-                if (!Routes.TryGetValue(ProcessId, out var active) || !ReferenceEquals(active, this)
-                    || _stop.IsCancellationRequested || Capture.IsCompleted) return;
+                if (!Active() || !Sinks.Contains(failed)) return;
+            }
+            finally { Changes.Release(); }
+
+            // Endpoint discovery and initialization can take hundreds of ms.
+            // While staging, no packets can reach the replacement and other
+            // processes can still change routes, retire or stop this capture.
+            Sink? replacement = null;
+            if (failed.DesktopReopenedAt == 0 || failedAt - failed.DesktopReopenedAt >= 5 * Stopwatch.Frequency)
+            {
+                try
+                {
+                    if (ResolveOutputs([failed.Id], strict: false).Length != 0)
+                        replacement = CreateDesktopSink(failed.Id, reopening: true);
+                }
+                catch (Exception error) { ExceptionDiagnostics.Record("LocalAppOutputMirrors.ReopenDesktop", error); }
+            }
+
+            await Changes.WaitAsync().ConfigureAwait(false);
+            try
+            {
+                if (!Active()) return;
                 var current = Sinks;
                 int index = Array.IndexOf(current, failed);
                 if (index < 0) return;
-
-                Sink? replacement = null;
-                // Retire an immediately failing replacement instead of reopening in a loop.
-                if (failed.DesktopReopenedAt == 0 || failedAt - failed.DesktopReopenedAt >= 5 * Stopwatch.Frequency)
+                if (replacement != null && Volatile.Read(ref replacement.FailureReported) == 0)
                 {
-                    try
-                    {
-                        if (ResolveOutputs([failed.Id], strict: false).Length != 0)
-                            replacement = CreateDesktopSink(failed.Id, reopening: true);
-                    }
-                    catch (Exception error) { ExceptionDiagnostics.Record("LocalAppOutputMirrors.ReopenDesktop", error); }
+                    var next = current.ToArray();
+                    next[index] = replacement;
+                    Replace(next);
+                    replacement = null;
                 }
-
-                if (replacement != null)
-                {
-                    try
-                    {
-                        if (_stop.IsCancellationRequested || Capture.IsCompleted) return;
-                        var next = current.ToArray();
-                        next[index] = replacement;
-                        Replace(next);
-                    }
-                    finally { if (!Sinks.Contains(replacement)) replacement.Dispose(); }
-                    return;
-                }
-
-                await ReplaceLocalAsync(this, current.Where(sink => !ReferenceEquals(sink, failed)).ToArray()).ConfigureAwait(false);
+                else
+                    await ReplaceLocalAsync(this, current.Where(sink => !ReferenceEquals(sink, failed)).ToArray()).ConfigureAwait(false);
             }
-            finally { ReleaseChanges(); }
+            finally
+            {
+                ReleaseChanges();
+                replacement?.Dispose();
+            }
         }
 
         partial void UpdateIsolation(bool phoneOnly, bool allowSpeakerMute);

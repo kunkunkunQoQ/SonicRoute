@@ -27,15 +27,22 @@ public sealed class AudioAppCatalog
 
     public string? ProcessName(uint pid) => GetProcess(pid).Name;
 
-    public List<AudioAppInfo> Sorted(Func<AudioAppInfo, string?>? fallbackName = null)
+    public List<AudioAppInfo> Sorted(Func<AudioAppInfo, string?>? fallbackName = null) =>
+        InDisplayOrder(Entries(fallbackName));
+
+    // A caller looking up one PID needs the same merged sessions and labels, not a locale sort.
+    public IReadOnlyCollection<AudioAppInfo> Entries(Func<AudioAppInfo, string?>? fallbackName = null)
     {
         if (fallbackName != null)
             foreach (var app in _apps.Values)
                 if (string.IsNullOrWhiteSpace(app.DisplayName))
                     app.DisplayName = fallbackName(app);
-        return _apps.Values.OrderByDescending(app => app.HasActiveSession)
-            .ThenBy(app => app.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+        return _apps.Values;
     }
+
+    public static List<AudioAppInfo> InDisplayOrder(IEnumerable<AudioAppInfo> entries) =>
+        entries.OrderByDescending(app => app.HasActiveSession)
+            .ThenBy(app => app.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
 
     private (string? Name, bool Alive) GetProcess(uint pid)
     {

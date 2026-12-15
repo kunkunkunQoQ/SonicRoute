@@ -2,12 +2,16 @@
 param(
     [Parameter(Mandatory)][string]$Executable,
     [Parameter(Mandatory)][string]$AudioSource,
-    [Parameter(Mandatory)][string]$OutputDirectory,
-    [ValidateSet('Full','Lite')][string]$Edition='Full'
+    [string]$OutputDirectory,
+    [ValidateSet('Full','Lite')][string]$Edition='Full',
+    [switch]$Reuse,
+    [switch]$KeepHistory
 )
 $ErrorActionPreference='Stop'
-$root=[IO.Path]::GetFullPath($OutputDirectory)
-if(Test-Path $root){throw 'Supply a fresh fixture directory.'}
+$repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repoRoot 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $repoRoot
+$root=Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("current-app-$Edition") -ExplicitDirectory $OutputDirectory -Reuse:$Reuse -KeepHistory:$KeepHistory -AlreadyExistsMessage 'Supply a fresh fixture directory.'
 $id='Current'+[guid]::NewGuid().ToString('N')
 $sourceName='SRA'+[guid]::NewGuid().ToString('N').Substring(0,10)
 $fixture=Join-Path $root "SonicRoute.NativeCandidate/$id/$Edition"

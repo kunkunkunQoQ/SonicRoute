@@ -42,6 +42,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool _statusError;
 
     // Connection view state
+    private enum AdbConnectionTab { Qr, Code, Direct }
+    private AdbConnectionTab _adbTab = AdbConnectionTab.Qr;
+    private int _externalStatusQueued;
     private string _pairAddress = "";
     private string _pairCode = "";
     private string _connectAddress = "";
@@ -86,18 +89,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         [4000000, 16000000, 24000000, 32000000, 50000000, 1000000, 8000000, 12000000, 6000000]);
     private static readonly UiNumericRange VideoFpsRange = new(AndroidStreamSettings.MinVideoFps,
         AndroidStreamSettings.MaxVideoFps, 1, 1, "fps", [15, 30, 60, 120, 24]);
-    private AndroidStreamSettings _streamSettings = new();
+    private AndroidStreamSettings _streamSettings = AndroidStreamSettings.Default;
     private string? _streamDeviceKey;
     private AndroidEncoderCatalog? _streamEncoders;
     private CancellationTokenSource? _encoderCts;
     private string? _encoderError;
     private bool? _windowsHevcAvailable;
     private bool _hevcLoadStarted;
+    private bool _streamAdvancedExpanded;
+    private string? _lastOpusAudioDecoder;
+    private string? _lastAvcVideoDecoder;
 
     private bool IsConnectionPage => _showConnection;
     private bool AndroidConnectionVisible => _active && IsConnectionPage && SelectedPlatformTab == 0;
     private bool _pauseWirelessPairing;
-    private bool CanShowQr => AndroidConnectionVisible && !_pauseWirelessPairing;
+    private bool CanAcceptSavedSearch => AndroidConnectionVisible && !_pauseWirelessPairing;
+    private bool CanShowQr => AndroidConnectionVisible && _adbTab == AdbConnectionTab.Qr && !_pauseWirelessPairing;
     private bool HasPairingInput => !string.IsNullOrWhiteSpace(_pairAddress) && _pairCode.Length == 6 && _pairCode.All(char.IsAsciiDigit);
     private bool UseHevc => _streamSettings.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder;
     public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect)
@@ -163,6 +170,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _bluetoothConnectionChoice = bluetooth;
         _windowsConfigId = windowsId;
         _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+        _textSwitches.Clear();
         if (_active && IsBluetoothPage) _actions.Host.Bluetooth?.QueueDiscovery();
         UpdateNavigationSelection(wasConnection, previousPlatform);
         if (_active) RefreshWindowsFiles();
@@ -184,6 +192,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _active = true;
         var phone = _actions.Host.Phone;
         phone.Changed += OnPhoneChanged;
+        _actions.Host.AirPlay.Changed += OnExternalStatusChanged;
+        if (_actions.Host.Bluetooth is { } bt)
+            bt.DevicesChanged += OnExternalStatusChanged;
         if (_actions.Host.Windows is { } link)
         {
             link.DevicesChanged += OnWindowsDevicesChanged;
@@ -210,12 +221,16 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         if (!_active) return;
         _active = false;
         ResetNavigationSelection();
+        _textSwitches.Clear();
         CancelViewOperation();
         _actions.CloseInlineEdit(commit: false);
         CloseRelayEditor();
         OnCaptureLost();
         var phone = _actions.Host.Phone;
         phone.Changed -= OnPhoneChanged;
+        _actions.Host.AirPlay.Changed -= OnExternalStatusChanged;
+        if (_actions.Host.Bluetooth is { } bt)
+            bt.DevicesChanged -= OnExternalStatusChanged;
         if (_actions.Host.Windows is { } link)
         {
             link.DevicesChanged -= OnWindowsDevicesChanged;
@@ -318,11 +333,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         })) Interlocked.Exchange(ref _refreshQueued, 0);
     }
 
+    private void OnExternalStatusChanged()
+    {
+        if (Interlocked.Exchange(ref _externalStatusQueued, 1) != 0) return;
+        if (!_actions.Host.TryPost(() =>
+        {
+            Interlocked.Exchange(ref _externalStatusQueued, 0);
+            if (_active && IsConnectionPage) _actions.Invalidate();
+        })) Interlocked.Exchange(ref _externalStatusQueued, 0);
+    }
+
 
 
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
         _deviceConnectionButtons.BeginRender();
+        _textSwitches.BeginRender();
         _hit = hit;
         _pinnedOrder.ClearRows();
         _windowsProfiles = IsConnectionPage ? [] : _actions.Host.Windows?.Devices ?? [];
@@ -479,29 +505,33 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         float headerY = hintY + pinHintH + 7f;
         const float libRowH = 36f, columnHeaderH = 22f;
         float bodyY = headerY + (apps.Count == 0 ? 0f : columnHeaderH);
-        var libCard = new UiRect(x, y, w, bodyY - y + (apps.Count == 0 ? 24f : apps.Count * libRowH) + 8f);
+        string emptyHint = L10n.T("Phone.RetainedEmptyHint");
+        float emptyHintH = apps.Count == 0 ? MathF.Max(22f, PhoneTextHeight(emptyHint, lw, 11.5f)) : 0f;
+        var libCard = new UiRect(x, y, w, bodyY - y + (apps.Count == 0 ? emptyHintH + 4f : apps.Count * libRowH) + 8f);
         UiPrimitives.DrawCard(g, t, libCard, DeviceCardRadius);
 
         string addLabel = L10n.T("Phone.AddAppsShort");
-        float addWidth = PhoneTextWidth(addLabel, 12f) + 46f;
+        float addWidth = MathF.Min(lw * 0.46f, UiPrimitives.MeasureSecondaryButtonWidth(addLabel, 12f, hasIcon: true));
         var addRect = new UiRect(right - addWidth, ly, addWidth, DeviceControlHeight);
         string title = L10n.T("Phone.QuickPanelAppsTitle");
         string count = string.Format(L10n.T("Phone.RetainedCountFormat"), apps.Count);
         float titleW = PhoneTextWidth(title, DeviceHeadingSize, 600);
-        float titleArea = addRect.X - lx - 10f;
+        float titleArea = MathF.Max(40f, addRect.X - lx - 10f);
         if (titleW + 10f + PhoneTextWidth(count, 11f) <= titleArea)
         {
             g.DrawText(count, new UiRect(lx + titleW + 10f, ly, titleArea - titleW - 10f, DeviceControlHeight), t.TextSecondary, 11f);
             titleArea = titleW + 2f;
         }
-        g.DrawText(title, new UiRect(lx, ly, titleArea, DeviceControlHeight), t.TextPrimary, DeviceHeadingSize, 600);
+        var titleRect = new UiRect(lx, ly, titleArea, DeviceControlHeight);
+        g.DrawText(title, titleRect, t.TextPrimary, DeviceHeadingSize, 600);
+        if (titleW > titleArea) _hit.Add("phone.retained.title.tip", titleRect, UiCursorKind.Arrow, $"{title} ({count})");
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.addapps", addRect, addLabel, enabled: online && !_busy,
             fontSize: 12f, icon: UiIcon.Plus, tooltip: addLabel);
         g.DrawText(pinHint, new UiRect(lx, hintY, lw, pinHintH), t.TextSecondary, 11f, wrap: true);
 
         if (apps.Count == 0)
         {
-            g.DrawText(L10n.T("Phone.RetainedEmptyHint"), new UiRect(lx, bodyY, lw, 24f), t.TextSecondary, 11.5f);
+            g.DrawText(emptyHint, new UiRect(lx, bodyY, lw, emptyHintH), t.TextSecondary, 11.5f, wrap: true);
             return libCard.Bottom + DeviceCardGap;
         }
 
@@ -572,79 +602,449 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return libCard.Bottom + DeviceCardGap;
     }
 
+    private bool IsHevcAvailable() => _windowsHevcAvailable == true && _streamEncoders?.Hevc is not { Count: 0 };
+
+    private int GetMatchedStreamPreset(bool hevcAvailable)
+    {
+        bool rawPcm = _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
+        string latency = _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced;
+        bool hevcMatch = hevcAvailable ? UseHevc : !UseHevc;
+
+        if (rawPcm && latency == AndroidStreamSettings.LatencyModeUltraLow
+            && _streamSettings.VideoBitRate == 16_000_000 && _streamSettings.MaxFps == 60 && hevcMatch)
+            return 0;
+        if (rawPcm && latency == AndroidStreamSettings.LatencyModeBalanced
+            && _streamSettings.VideoBitRate == 32_000_000 && _streamSettings.MaxFps == 60 && hevcMatch)
+            return 1;
+        if (!rawPcm && _streamSettings.AudioBitRate == 128_000 && latency == AndroidStreamSettings.LatencyModeBalanced
+            && !UseHevc && _streamSettings.VideoBitRate == 8_000_000 && _streamSettings.MaxFps == 30)
+            return 2;
+        return 3;
+    }
+
+    private static float MeasureStreamChip(string label, string value)
+    {
+        float labelW = PhoneTextWidth(label, 11.5f, 400);
+        float valueW = PhoneTextWidth(value, 12f, 500);
+        return 10f + labelW + 5f + valueW + 22f;
+    }
+
+    private void DrawStreamChip(D2dTarget g, UiThemePalette t, string id, UiRect rect,
+        string label, string value, bool enabled, string? tooltip = null)
+    {
+        string accessible = $"{label} {value}";
+        if (enabled) _hit.Add(id, rect, UiCursorKind.Hand, tooltip ?? accessible);
+        _hit.DescribeControl(id, rect, accessible, UiAccessibleRole.ComboBox, null, enabled);
+
+        bool hot = enabled && (_hit.IsHover(id) || _hit.IsActive(id));
+        bool focused = enabled && _hit.ShowFocus && _hit.FocusId == id;
+        float opacity = enabled ? 1f : 0.5f;
+        var bg = hot ? UiColor.Blend(t.SurfaceBg, t.NavHover, 0.5) : t.SurfaceBg;
+        g.FillRoundedRect(rect, 7f, bg.WithAlphaFraction(opacity));
+        g.DrawRoundedRect(rect, 7f, (hot || focused ? t.Accent : t.Border).WithAlphaFraction(opacity), 1f);
+
+        float labelW = PhoneTextWidth(label, 11.5f, 400);
+        float textX = rect.X + 10f;
+        float rightLimit = rect.Right - 20f;
+        g.DrawText(label, new UiRect(textX, rect.Y, MathF.Min(labelW, MathF.Max(0f, rightLimit - textX)), rect.Height),
+            t.TextSecondary.WithAlphaFraction(opacity), 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float valX = textX + labelW + 5f;
+        g.DrawText(value, new UiRect(valX, rect.Y, MathF.Max(0f, rightLimit - valX), rect.Height),
+            t.TextPrimary.WithAlphaFraction(opacity), 12f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float arrowRight = rect.Right - 10f;
+        float arrowTop = rect.CenterY - 2f;
+        var arrowColor = t.TextSecondary.WithAlphaFraction(opacity);
+        g.DrawLine(arrowRight - 7f, arrowTop, arrowRight - 3.5f, arrowTop + 3.5f, arrowColor, 1.5f);
+        g.DrawLine(arrowRight - 3.5f, arrowTop + 3.5f, arrowRight, arrowTop, arrowColor, 1.5f);
+    }
+
+    private static float LayoutStreamRow(float cx, float cy, float cw, float headerW, float ctrlH, float gap,
+        ReadOnlySpan<float> itemWidths, out UiRect headerRect, Span<UiRect> itemRects)
+    {
+        int count = itemWidths.Length;
+        float controlsW = 0f;
+        for (int i = 0; i < count; i++) controlsW += itemWidths[i];
+        if (count > 1) controlsW += (count - 1) * gap;
+
+        if (headerW + 12f + controlsW <= cw)
+        {
+            headerRect = new UiRect(cx, cy, headerW, ctrlH);
+            float ix = cx + cw - controlsW;
+            for (int i = 0; i < count; i++)
+            {
+                itemRects[i] = new UiRect(ix, cy, itemWidths[i], ctrlH);
+                ix += itemWidths[i] + gap;
+            }
+            return ctrlH;
+        }
+
+        headerRect = new UiRect(cx, cy, cw, 20f);
+        float rowY = cy + 24f;
+        if (controlsW <= cw)
+        {
+            float ix = cx;
+            for (int i = 0; i < count; i++)
+            {
+                itemRects[i] = new UiRect(ix, rowY, itemWidths[i], ctrlH);
+                ix += itemWidths[i] + gap;
+            }
+            return 24f + ctrlH;
+        }
+
+        float fx = cx;
+        for (int i = 0; i < count; i++)
+        {
+            float itemW = MathF.Min(itemWidths[i], cw);
+            if (fx > cx && fx + itemW > cx + cw + 0.5f)
+            {
+                fx = cx;
+                rowY += ctrlH + 6f;
+            }
+            itemRects[i] = new UiRect(fx, rowY, itemW, ctrlH);
+            fx += itemW + gap;
+        }
+        return rowY + ctrlH - cy;
+    }
+
     private float RenderStreamingCard(D2dTarget g, UiThemePalette t, float x, float y, float w, bool enabled)
     {
-        const float gap = 10f, labelSize = 11.5f, valueSize = 12f;
+        const float ctrlH = 28f, gap = 8f, sepPad = 9f, footerH = 28f, drawerPad = 10f;
+        const float labelSize = 11.5f, valueSize = 12f;
         float cx = x + DeviceCardPadding;
         float cw = w - 2f * DeviceCardPadding;
-        int columns = cw >= 700f ? 4 : 2;
-        float available = cw - (columns - 1) * gap;
-        ReadOnlySpan<float> shares = columns == 4 ? [0.27f, 0.39f, 0.15f, 0.19f] : [0.5f, 0.5f];
 
-        bool opus = enabled && _streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder;
+        bool rawPcm = _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
+        bool opus = enabled && !rawPcm;
+        bool hevcAvailable = IsHevcAvailable();
+        string latencyMode = _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced;
         string? videoEncoder = UseHevc ? _streamSettings.HevcEncoder : _streamSettings.VideoEncoder;
-        ReadOnlySpan<(string Id, string Label, (string Text, string? Tooltip) Value, bool Enabled)> fields =
+
+        // --- Zone 0: Presets (Plan C header) ---
+        string presetTitle = L10n.T("Phone.StreamPresetsTitle");
+        string presetVideoCodecTag = hevcAvailable ? "H.265" : "H.264";
+        string gamingTip = $"{L10n.T("Phone.StreamPresetGaming")} · {L10n.T("Phone.StreamAudioModeRaw")} · {L10n.T("Phone.StreamLatencyUltraLow")} · {presetVideoCodecTag} 16 Mbps 60 fps";
+        string cinemaTip = $"{L10n.T("Phone.StreamPresetCinema")} · {L10n.T("Phone.StreamAudioModeRaw")} · {L10n.T("Phone.StreamLatencyBalanced")} · {presetVideoCodecTag} 32 Mbps 60 fps";
+        string saverTip = $"{L10n.T("Phone.StreamPresetSaver")} · Opus 128 Kbps · {L10n.T("Phone.StreamLatencyBalanced")} · H.264 8 Mbps 30 fps";
+        ReadOnlySpan<UiTextSegment> presetSegments =
         [
-            ("phone.stream.audioenc", L10n.T("Phone.StreamEncoder"), GetEncoderSelectedLabel(_streamSettings.AudioEncoder), opus),
-            ("phone.stream.audiodec", L10n.T("Phone.StreamDecoder"), (GetAudioDecoderLabel(_streamSettings.AudioDecoder), null), enabled),
-            ("phone.stream.audiobr", L10n.T("Phone.StreamBitRate"), (AudioBitRateRange.Format(_streamSettings.AudioBitRate), null), opus),
-            ("phone.stream.audiolat", L10n.T("Phone.StreamAudioLatency"), (GetLatencyLabel(_streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced), null), enabled),
-            ("phone.stream.videoenc", L10n.T("Phone.StreamEncoder"), GetEncoderSelectedLabel(videoEncoder), enabled),
-            ("phone.stream.videodec", L10n.T("Phone.StreamDecoder"), (GetVideoDecoderLabel(_streamSettings.VideoDecoder), null), enabled),
-            ("phone.stream.videobr", L10n.T("Phone.StreamBitRate"), (VideoBitRateRange.Format(_streamSettings.VideoBitRate), null), enabled),
-            ("phone.stream.videofps", L10n.T("Phone.StreamFps"), (VideoFpsRange.Format(_streamSettings.MaxFps), null), enabled),
+            new("phone.stream.preset.gaming", L10n.T("Phone.StreamPresetGaming"), true, gamingTip),
+            new("phone.stream.preset.cinema", L10n.T("Phone.StreamPresetCinema"), true, cinemaTip),
+            new("phone.stream.preset.saver", L10n.T("Phone.StreamPresetSaver"), true, saverTip),
+            new("phone.stream.preset.custom", L10n.T("Phone.StreamPresetCustom"), true, L10n.T("Phone.StreamApplyHint"), Interactive: false),
         ];
+        Span<float> presetWeights = stackalloc float[4];
+        float presetBarW = UiSegmentedSwitch.MeasureTextSegments(presetSegments, presetWeights, 11.5f, 16f, 42f);
+        float presetTitleW = PhoneTextWidth(presetTitle, DeviceHeadingSize, 600);
+        int activePreset = GetMatchedStreamPreset(hevcAvailable);
 
-        Span<UiRect> labels = stackalloc UiRect[8];
-        Span<UiRect> controls = stackalloc UiRect[8];
-        Span<float> rowLabelHeights = stackalloc float[2];
         float cy = y + DeviceCardPadding;
-        float audioY = cy, videoY = 0f;
-        for (int i = 0; i < fields.Length; i += columns)
+        UiRect presetTitleRect, presetBarRect;
+        if (presetTitleW + 12f + presetBarW <= cw)
         {
-            if (i == 4)
+            presetTitleRect = new UiRect(cx, cy, presetTitleW, ctrlH);
+            presetBarRect = new UiRect(cx + cw - presetBarW, cy, presetBarW, ctrlH);
+            cy += ctrlH;
+        }
+        else
+        {
+            presetTitleRect = new UiRect(cx, cy, cw, 20f);
+            presetBarRect = new UiRect(cx, cy + 24f, cw, ctrlH);
+            cy += 24f + ctrlH;
+        }
+        float sep0Y = cy + sepPad;
+        cy += 2f * sepPad;
+
+        // --- Zone 1: Audio Primary Row ---
+        string audioLabel = L10n.T("Phone.StreamAudioLabel");
+        float audioHeaderW = 14f + 6f + PhoneTextWidth(audioLabel, 13f, 600);
+        ReadOnlySpan<UiTextSegment> audioModeSegments =
+        [
+            new("phone.stream.audiomode.raw", L10n.T("Phone.StreamAudioModeRaw"), true, GetAudioDecoderFullLabel(AndroidStreamSettings.RawPcmDecoder)),
+            new("phone.stream.audiomode.opus", L10n.T("Phone.StreamAudioModeOpus"), true, GetAudioDecoderFullLabel(_lastOpusAudioDecoder ?? AndroidStreamSettings.ConcentusDecoder)),
+        ];
+        Span<float> audioModeWeights = stackalloc float[2];
+        float audioModeW = UiSegmentedSwitch.MeasureTextSegments(audioModeSegments, audioModeWeights, 11.5f, 16f, 52f);
+
+        string bitrateLabel = L10n.T("Phone.StreamBitRate");
+        string audioBrText = AudioBitRateRange.Format(_streamSettings.AudioBitRate);
+        float audioBrW = MeasureStreamChip(bitrateLabel, audioBrText);
+
+        string latencyTitle = L10n.T("Phone.StreamAudioLatency");
+        ReadOnlySpan<UiTextSegment> latencySegments =
+        [
+            new("phone.stream.audiolat.ultralow", L10n.T("Phone.StreamLatencyUltraLowShort"), true, $"{latencyTitle} · {L10n.T("Phone.StreamLatencyUltraLow")}"),
+            new("phone.stream.audiolat.balanced", L10n.T("Phone.StreamLatencyBalanced"), true, $"{latencyTitle} · {L10n.T("Phone.StreamLatencyBalanced")}"),
+            new("phone.stream.audiolat.stable", L10n.T("Phone.StreamLatencyStable"), true, $"{latencyTitle} · {L10n.T("Phone.StreamLatencyStable")}"),
+        ];
+        Span<float> latencyWeights = stackalloc float[3];
+        float latencyW = UiSegmentedSwitch.MeasureTextSegments(latencySegments, latencyWeights, 11.5f, 14f, 38f);
+        int activeLatency = latencyMode switch
+        {
+            AndroidStreamSettings.LatencyModeUltraLow => 0,
+            AndroidStreamSettings.LatencyModeStable => 2,
+            _ => 1
+        };
+
+        int audioControlCount = rawPcm ? 2 : 3;
+        Span<float> audioItemWidths = stackalloc float[3];
+        Span<UiRect> audioItemRects = stackalloc UiRect[3];
+        audioItemWidths[0] = audioModeW;
+        if (rawPcm)
+        {
+            audioItemWidths[1] = latencyW;
+        }
+        else
+        {
+            audioItemWidths[1] = audioBrW;
+            audioItemWidths[2] = latencyW;
+        }
+        cy += LayoutStreamRow(cx, cy, cw, audioHeaderW, ctrlH, gap, audioItemWidths[..audioControlCount],
+            out var audioHeaderRect, audioItemRects[..audioControlCount]);
+        float sep1Y = cy + sepPad;
+        cy += 2f * sepPad;
+
+        // --- Zone 2: Video Primary Row ---
+        string videoLabel = L10n.T("Phone.StreamVideoLabel");
+        float videoHeaderW = 14f + 6f + PhoneTextWidth(videoLabel, 13f, 600);
+        string hevcUnavailableTip = _windowsHevcAvailable == false
+            ? L10n.T("Phone.StreamDecoderHevcWindowsUnavailable")
+            : L10n.T("Phone.StreamDecoderHevcAndroidUnavailable");
+        string hevcSegmentTip = hevcAvailable
+            ? GetVideoDecoderFullLabel(AndroidStreamSettings.WindowsHevcDecoder)
+            : hevcUnavailableTip;
+        ReadOnlySpan<UiTextSegment> videoCodecSegments =
+        [
+            new("phone.stream.videocodec.avc", "H.264", true, GetVideoDecoderFullLabel(UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder)),
+            new("phone.stream.videocodec.hevc", "H.265", hevcAvailable || UseHevc, hevcSegmentTip),
+        ];
+        Span<float> videoCodecWeights = stackalloc float[2];
+        float videoCodecW = UiSegmentedSwitch.MeasureTextSegments(videoCodecSegments, videoCodecWeights, 11.5f, 16f, 48f);
+
+        string videoBrText = VideoBitRateRange.Format(_streamSettings.VideoBitRate);
+        float videoBrW = MeasureStreamChip(bitrateLabel, videoBrText);
+        string fpsLabel = L10n.T("Phone.StreamFps");
+        string videoFpsText = VideoFpsRange.Format(_streamSettings.MaxFps);
+        float videoFpsW = MeasureStreamChip(fpsLabel, videoFpsText);
+
+        Span<float> videoItemWidths = [videoCodecW, videoBrW, videoFpsW];
+        Span<UiRect> videoItemRects = stackalloc UiRect[3];
+        cy += LayoutStreamRow(cx, cy, cw, videoHeaderW, ctrlH, gap, videoItemWidths,
+            out var videoHeaderRect, videoItemRects);
+        float sep2Y = cy + sepPad;
+        cy += sepPad + 5f;
+
+        // --- Zone 3: Collapsible Codec Pipeline Footer & Drawer ---
+        var footerRect = new UiRect(cx, cy, cw, footerH);
+        cy += footerH;
+
+        var videoEncVal = GetEncoderSelectedLabel(videoEncoder);
+        var audioEncVal = GetEncoderSelectedLabel(_streamSettings.AudioEncoder);
+        var videoDecVal = GetVideoDecoderCompactLabel(_streamSettings.VideoDecoder);
+        var audioDecVal = GetAudioDecoderCompactLabel(_streamSettings.AudioDecoder);
+
+        UiRect drawerRect = default;
+        UiRect videoGroupTitleRect = default, audioGroupTitleRect = default;
+        UiRect videoDecLblRect = default, videoDecCtrlRect = default, videoEncLblRect = default, videoEncCtrlRect = default;
+        UiRect audioDecLblRect = default, audioDecCtrlRect = default, audioEncLblRect = default, audioEncCtrlRect = default;
+        UiRect rawPcmHintRect = default;
+        string rawPcmHint = L10n.T("Phone.StreamRawPcmNoCodecHint");
+        string pcDecoderLabel = L10n.T("Phone.StreamPcDecoder");
+        string phoneEncoderLabel = L10n.T("Phone.StreamPhoneEncoder");
+
+        if (_streamAdvancedExpanded)
+        {
+            cy += 8f;
+            float dx = cx + drawerPad;
+            float dw = MathF.Max(1f, cw - 2f * drawerPad);
+            float dy = cy + drawerPad;
+            bool sideBySide = dw >= 640f;
+            float subLabelH = 16f;
+            float groupHeaderH = 18f;
+
+            if (sideBySide)
             {
-                cy += 4f;
-                videoY = cy;
-            }
-            if (i is 0 or 4) cy += 24f;
-            int row = i % 4 / columns;
-            if (i < 4)
-            {
-                float height = 16f;
-                for (int col = 0; col < columns; col++)
+                const float groupGap = 14f;
+                float leftW = (dw - groupGap) * 0.52f;
+                float rightW = dw - groupGap - leftW;
+                float rx = dx + leftW + groupGap;
+
+                videoGroupTitleRect = new UiRect(dx, dy, leftW, groupHeaderH);
+                audioGroupTitleRect = new UiRect(rx, dy, rightW, groupHeaderH);
+                float fieldsY = dy + groupHeaderH + 4f;
+
+                float vColW = (leftW - gap) * 0.5f;
+                videoDecLblRect = new UiRect(dx, fieldsY, vColW, subLabelH);
+                videoDecCtrlRect = new UiRect(dx, fieldsY + subLabelH + 3f, vColW, ctrlH);
+                videoEncLblRect = new UiRect(dx + vColW + gap, fieldsY, vColW, subLabelH);
+                videoEncCtrlRect = new UiRect(dx + vColW + gap, fieldsY + subLabelH + 3f, vColW, ctrlH);
+
+                float fieldsH = subLabelH + 3f + ctrlH;
+                if (rawPcm)
                 {
-                    float width = available * shares[col];
-                    height = MathF.Max(height, PhoneTextHeight(fields[i + col].Label, width, labelSize));
-                    height = MathF.Max(height, PhoneTextHeight(fields[i + col + 4].Label, width, labelSize));
+                    float hintH = MathF.Max(fieldsH, PhoneTextHeight(rawPcmHint, rightW - 20f, 11.5f) + 12f);
+                    rawPcmHintRect = new UiRect(rx, fieldsY, rightW, hintH);
+                    fieldsH = MathF.Max(fieldsH, hintH);
                 }
-                rowLabelHeights[row] = height;
-            }
+                else
+                {
+                    float aColW = (rightW - gap) * 0.5f;
+                    audioDecLblRect = new UiRect(rx, fieldsY, aColW, subLabelH);
+                    audioDecCtrlRect = new UiRect(rx, fieldsY + subLabelH + 3f, aColW, ctrlH);
+                    audioEncLblRect = new UiRect(rx + aColW + gap, fieldsY, aColW, subLabelH);
+                    audioEncCtrlRect = new UiRect(rx + aColW + gap, fieldsY + subLabelH + 3f, aColW, ctrlH);
+                }
 
-            float labelH = rowLabelHeights[row];
-            float left = cx;
-            for (int col = 0; col < columns; col++)
+                float drawerH = drawerPad + groupHeaderH + 4f + fieldsH + drawerPad;
+                drawerRect = new UiRect(cx, cy, cw, drawerH);
+                cy += drawerH;
+            }
+            else
             {
-                float width = available * shares[col];
-                labels[i + col] = new UiRect(left, cy, width, labelH);
-                controls[i + col] = new UiRect(left, cy + labelH + 3f, width, DeviceControlHeight);
-                left += width + gap;
+                videoGroupTitleRect = new UiRect(dx, dy, dw, groupHeaderH);
+                float vFieldsY = dy + groupHeaderH + 4f;
+                float colW = (dw - gap) * 0.5f;
+                videoDecLblRect = new UiRect(dx, vFieldsY, colW, subLabelH);
+                videoDecCtrlRect = new UiRect(dx, vFieldsY + subLabelH + 3f, colW, ctrlH);
+                videoEncLblRect = new UiRect(dx + colW + gap, vFieldsY, colW, subLabelH);
+                videoEncCtrlRect = new UiRect(dx + colW + gap, vFieldsY + subLabelH + 3f, colW, ctrlH);
+
+                float aGroupY = vFieldsY + subLabelH + 3f + ctrlH + 10f;
+                audioGroupTitleRect = new UiRect(dx, aGroupY, dw, groupHeaderH);
+                float aFieldsY = aGroupY + groupHeaderH + 4f;
+                float aBottom;
+                if (rawPcm)
+                {
+                    float hintH = MathF.Max(36f, PhoneTextHeight(rawPcmHint, dw - 20f, 11.5f) + 14f);
+                    rawPcmHintRect = new UiRect(dx, aFieldsY, dw, hintH);
+                    aBottom = rawPcmHintRect.Bottom;
+                }
+                else
+                {
+                    audioDecLblRect = new UiRect(dx, aFieldsY, colW, subLabelH);
+                    audioDecCtrlRect = new UiRect(dx, aFieldsY + subLabelH + 3f, colW, ctrlH);
+                    audioEncLblRect = new UiRect(dx + colW + gap, aFieldsY, colW, subLabelH);
+                    audioEncCtrlRect = new UiRect(dx + colW + gap, aFieldsY + subLabelH + 3f, colW, ctrlH);
+                    aBottom = audioDecCtrlRect.Bottom;
+                }
+
+                float drawerH = aBottom - cy + drawerPad;
+                drawerRect = new UiRect(cx, cy, cw, drawerH);
+                cy += drawerH;
             }
-            cy += labelH + 3f + DeviceControlHeight + 7f;
         }
 
-        var card = new UiRect(x, y, w, cy - y - 7f + DeviceCardPadding);
+        float bottomPad = _streamAdvancedExpanded ? DeviceCardPadding : 10f;
+        var card = new UiRect(x, y, w, cy - y + bottomPad);
         UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
-        g.DrawText(L10n.T("Phone.StreamAudioLabel"), new UiRect(cx, audioY, cw, 20f), t.TextPrimary, DeviceHeadingSize, 600);
-        g.DrawLine(cx, videoY - 5f, cx + cw, videoY - 5f, t.Border, 1f);
-        g.DrawText(L10n.T("Phone.StreamVideoLabel"), new UiRect(cx, videoY, cw, 20f), t.TextPrimary, DeviceHeadingSize, 600);
-        for (int i = 0; i < fields.Length; i++)
+
+        // Draw Zone 0: Presets
+        g.DrawText(presetTitle, presetTitleRect, t.TextPrimary, DeviceHeadingSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        UiSegmentedSwitch.DrawTextSegments(g, t, _hit, presetBarRect, presetSegments, presetWeights, activePreset, enabled, motion: _textSwitches);
+        g.DrawLine(cx, sep0Y, cx + cw, sep0Y, t.Border, 1f);
+
+        // Draw Zone 1: Audio Primary Row
+        g.DrawIcon(UiIcon.Speaker, new UiRect(audioHeaderRect.X, audioHeaderRect.CenterY - 7f, 14f, 14f), t.Accent, 1.7f);
+        g.DrawText(audioLabel, audioHeaderRect.Deflate(20f, 0f, 0f, 0f), t.TextPrimary, 13f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        UiSegmentedSwitch.DrawTextSegments(g, t, _hit, audioItemRects[0], audioModeSegments, audioModeWeights, rawPcm ? 0 : 1, enabled, motion: _textSwitches);
+        if (rawPcm)
         {
-            var field = fields[i];
-            g.DrawText(field.Label, labels[i], t.TextSecondary, labelSize, wrap: true);
-            UiPrimitives.DrawComboBox(g, t, _hit, field.Id, controls[i], field.Value.Text, fontSize: valueSize,
-                enabled: field.Enabled, tooltip: field.Value.Tooltip);
+            UiSegmentedSwitch.DrawTextSegments(g, t, _hit, audioItemRects[1], latencySegments, latencyWeights, activeLatency, enabled, motion: _textSwitches);
         }
+        else
+        {
+            DrawStreamChip(g, t, "phone.stream.audiobr", audioItemRects[1], bitrateLabel, audioBrText, opus,
+                $"{audioLabel} · {bitrateLabel} · {audioBrText}");
+            UiSegmentedSwitch.DrawTextSegments(g, t, _hit, audioItemRects[2], latencySegments, latencyWeights, activeLatency, enabled, motion: _textSwitches);
+        }
+        g.DrawLine(cx, sep1Y, cx + cw, sep1Y, t.Border, 1f);
+
+        // Draw Zone 2: Video Primary Row
+        g.DrawIcon(UiIcon.Monitor, new UiRect(videoHeaderRect.X, videoHeaderRect.CenterY - 7f, 14f, 14f), t.Accent, 1.7f);
+        g.DrawText(videoLabel, videoHeaderRect.Deflate(20f, 0f, 0f, 0f), t.TextPrimary, 13f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        UiSegmentedSwitch.DrawTextSegments(g, t, _hit, videoItemRects[0], videoCodecSegments, videoCodecWeights, UseHevc ? 1 : 0, enabled, motion: _textSwitches);
+        DrawStreamChip(g, t, "phone.stream.videobr", videoItemRects[1], bitrateLabel, videoBrText, enabled,
+            $"{videoLabel} · {bitrateLabel} · {videoBrText}");
+        DrawStreamChip(g, t, "phone.stream.videofps", videoItemRects[2], fpsLabel, videoFpsText, enabled,
+            $"{videoLabel} · {fpsLabel} · {videoFpsText}");
+        g.DrawLine(cx, sep2Y, cx + cw, sep2Y, t.Border, 1f);
+
+        // Draw Zone 3: Collapsible Codec Pipeline Footer
+        const string toggleId = "phone.stream.advanced.toggle";
+        string codecLabel = L10n.T("Phone.StreamCodecDetails");
+        string toggleText = L10n.T(_streamAdvancedExpanded ? "Phone.StreamCollapse" : "Phone.StreamExpand");
+        string audioSummary = rawPcm
+            ? L10n.T("Phone.StreamAudioModeRaw")
+            : $"Opus ({audioEncVal.Text})";
+        string videoSummary = $"{videoEncVal.Text} → {videoDecVal.ModeShort}";
+        string summaryText = $"{audioSummary}  ·  {videoSummary}";
+        string footerTip = $"{codecLabel} · {summaryText}";
+        if (enabled) _hit.Add(toggleId, footerRect, UiCursorKind.Hand, footerTip);
+        _hit.DescribeControl(toggleId, footerRect, $"{codecLabel}: {summaryText}", UiAccessibleRole.Button, _streamAdvancedExpanded, enabled);
+
+        float footerOpacity = enabled ? 1f : 0.5f;
+        bool footerHot = enabled && (_hit.IsHover(toggleId) || _hit.IsActive(toggleId));
+        bool footerFocused = enabled && _hit.ShowFocus && _hit.FocusId == toggleId;
+        if (footerHot) g.FillRoundedRect(footerRect, 6f, t.NavHover);
+        if (footerFocused) g.DrawRoundedRect(footerRect, 6f, t.Accent, 1f);
+
+        float rightActionW = PhoneTextWidth(toggleText, 11.5f, 500) + 16f;
+        float rightActionX = footerRect.Right - rightActionW - 4f;
+        g.DrawIcon(UiIcon.Options, new UiRect(footerRect.X + 4f, footerRect.CenterY - 6.5f, 13f, 13f),
+            t.TextSecondary.WithAlphaFraction(footerOpacity), 1.6f);
+        float codecLabelX = footerRect.X + 23f;
+        float codecLabelW = PhoneTextWidth(codecLabel, 12f, 500);
+        g.DrawText(codecLabel, new UiRect(codecLabelX, footerRect.Y, MathF.Min(codecLabelW, MathF.Max(0f, rightActionX - codecLabelX - 6f)), footerRect.Height),
+            t.TextSecondary.WithAlphaFraction(footerOpacity), 12f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float summaryX = codecLabelX + codecLabelW + 8f;
+        float summaryW = rightActionX - summaryX - 8f;
+        if (summaryW > 32f)
+        {
+            g.DrawText(summaryText, new UiRect(summaryX, footerRect.Y, summaryW, footerRect.Height),
+                t.TextSecondary.WithAlphaFraction(0.76f * footerOpacity), 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+        }
+
+        var actionColor = t.Accent.WithAlphaFraction(footerOpacity);
+        g.DrawText(toggleText, new UiRect(rightActionX, footerRect.Y, rightActionW - 14f, footerRect.Height),
+            actionColor, 11.5f, 500, UiTextAlign.Trailing, UiVertAlign.Center);
+        g.DrawIcon(_streamAdvancedExpanded ? UiIcon.ChevronUp : UiIcon.ChevronDown,
+            new UiRect(footerRect.Right - 15f, footerRect.CenterY - 5.5f, 11f, 11f), actionColor, 1.7f);
+
+        // Draw Expanded Codec Drawer
+        if (_streamAdvancedExpanded)
+        {
+            g.FillRoundedRect(drawerRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
+            g.DrawRoundedRect(drawerRect, 8f, t.Border, 1f);
+
+            g.DrawText($"{videoLabel} · {codecLabel}", videoGroupTitleRect, t.TextSecondary, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+            g.DrawText(pcDecoderLabel, videoDecLblRect, t.TextSecondary, labelSize);
+            UiPrimitives.DrawComboBox(g, t, _hit, "phone.stream.videodec", videoDecCtrlRect, videoDecVal.Short,
+                fontSize: valueSize, enabled: enabled, tooltip: videoDecVal.Full);
+            g.DrawText(phoneEncoderLabel, videoEncLblRect, t.TextSecondary, labelSize);
+            UiPrimitives.DrawComboBox(g, t, _hit, "phone.stream.videoenc", videoEncCtrlRect, videoEncVal.Text,
+                fontSize: valueSize, enabled: enabled, tooltip: videoEncVal.Tooltip ?? videoEncVal.Text);
+
+            g.DrawText($"{audioLabel} · {codecLabel}", audioGroupTitleRect, t.TextSecondary, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+            if (rawPcm)
+            {
+                g.FillRoundedRect(rawPcmHintRect, 7f, t.SurfaceBg.WithAlphaFraction(0.35f));
+                g.DrawRoundedRect(rawPcmHintRect, 7f, t.Border.WithAlphaFraction(0.75f), 1f);
+                g.DrawText(rawPcmHint, rawPcmHintRect.Deflate(10f, 6f), t.TextSecondary, 11.5f, 400,
+                    UiTextAlign.Leading, UiVertAlign.Center, wrap: true);
+            }
+            else
+            {
+                g.DrawText(pcDecoderLabel, audioDecLblRect, t.TextSecondary, labelSize);
+                UiPrimitives.DrawComboBox(g, t, _hit, "phone.stream.audiodec", audioDecCtrlRect, audioDecVal.Short,
+                    fontSize: valueSize, enabled: enabled, tooltip: audioDecVal.Full);
+                g.DrawText(phoneEncoderLabel, audioEncLblRect, t.TextSecondary, labelSize);
+                UiPrimitives.DrawComboBox(g, t, _hit, "phone.stream.audioenc", audioEncCtrlRect, audioEncVal.Text,
+                    fontSize: valueSize, enabled: opus, tooltip: audioEncVal.Tooltip ?? audioEncVal.Text);
+            }
+        }
+
         return card.Bottom + DeviceCardGap;
     }
 
@@ -768,7 +1168,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                         t.TextPrimary, 13f, 400, UiTextAlign.Leading, UiVertAlign.Center);
                     if (hasDate)
                         g.DrawText(DateTime.FromFileTimeUtc(f.Modified).ToLocalTime().ToString("g"),
-                            new UiRect(textLeft, rowRect.Y + 21f, MathF.Max(20f, rowRect.Right - 40f - textLeft), 16f),
+                            new UiRect(textLeft, rowRect.Y + 21f, MathF.Max(20f, rowRect.Right - rightReserved - textLeft), 16f),
                             t.TextSecondary, 10.5f);
                     if (!f.Directory)
                         g.DrawText(f.SizeText, new UiRect(rowRect.Right - 99f, rowRect.Y, 64f, rowRect.Height),
@@ -785,11 +1185,16 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             string actionText = !_choosingPhoneFolder && selCount > 0 ? $"{actionBase} ({selCount})" : actionBase;
             bool canAct = _choosingPhoneFolder ? !files.Windows || _remoteFolder.Length != 0 : selCount > 0;
             bool actionEnabled = !_remoteLoading && _remoteError == null && files.Root != null && canAct;
-            if (files.Windows && _windowsMore)
-                UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.filemore", new UiRect(fx, fy, MathF.Min(116f, fw - 172f), 30f),
-                    L10n.T("WindowsLink.File.More"), enabled: !_remoteLoading && files.Root != null, fontSize: 11.5f);
-            UiPrimitives.DrawAccentButton(g, t, _hit, "phone.rfileact", new UiRect(fileCard.Right - 180f, fy, 168f, 30f),
-                actionText, enabled: actionEnabled, fontSize: 11.5f);
+            bool showMore = files.Windows && _windowsMore;
+            string moreText = L10n.T("WindowsLink.File.More");
+            float moreW = showMore ? MathF.Min(fw * 0.36f, MathF.Max(92f, PhoneTextWidth(moreText, 11.5f) + 22f)) : 0f;
+            float maxActW = MathF.Max(120f, fw - (showMore ? moreW + 8f : 0f));
+            float actW = Math.Clamp(PhoneTextWidth(actionText, 11.5f, 600) + 26f, MathF.Min(136f, maxActW), maxActW);
+            if (showMore)
+                UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.filemore", new UiRect(fx, fy, moreW, 30f),
+                    moreText, enabled: !_remoteLoading && files.Root != null, fontSize: 11.5f, tooltip: moreText);
+            UiPrimitives.DrawAccentButton(g, t, _hit, "phone.rfileact", new UiRect(fileCard.Right - 12f - actW, fy, actW, 30f),
+                actionText, enabled: actionEnabled, fontSize: 11.5f, tooltip: actionText);
 
             return fileCard.Bottom + DeviceCardGap;
         }
@@ -851,10 +1256,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         {
             string change = L10n.T("Phone.FileChangeFolder");
             float actionW = MathF.Min(cw * 0.34f, PhoneTextWidth(change, 11f) + 18f);
-            float labelW = MathF.Min(cw * 0.38f, PhoneTextWidth(label, 11f));
-            g.DrawText(label, new UiRect(x0, y0, labelW, 24f), t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            float labelW = MathF.Min(cw * 0.42f, PhoneTextWidth(label, 11f) + 2f);
+            var labelRect = new UiRect(x0, y0, labelW, 24f);
+            g.DrawText(label, labelRect, t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             float pathX = x0 + labelW + 9f;
-            g.DrawText(location, new UiRect(pathX, y0, MathF.Max(1f, x0 + cw - actionW - pathX - 6f), 24f), t.TextPrimary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var pathRect = new UiRect(pathX, y0, MathF.Max(1f, x0 + cw - actionW - pathX - 6f), 24f);
+            g.DrawText(location, pathRect, t.TextPrimary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            if (PhoneTextWidth(label, 11f) > labelRect.Width || PhoneTextWidth(location, 11f) > pathRect.Width)
+                _hit.Add(id + ".tip", new UiRect(x0, y0, MathF.Max(1f, x0 + cw - actionW - x0 - 4f), 24f), UiCursorKind.Arrow, $"{label}\n{location}");
             var action = new UiRect(x0 + cw - actionW, y0, actionW, 24f);
             if (enabled)
             {
@@ -961,9 +1370,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             case AndroidConnectionTab: ShowConnectionPage(); return true;
             case AirPlayConnectionTab: ShowConnectionPage(airPlay: true); return true;
             case WindowsConnectionTab: ShowWindowsConnection(); return true;
+            case AdbTabQr: SelectAdbTab(AdbConnectionTab.Qr); return true;
+            case AdbTabCode: SelectAdbTab(AdbConnectionTab.Code); return true;
+            case AdbTabDirect: SelectAdbTab(AdbConnectionTab.Direct); return true;
         }
 
-        if (id == "phone.qrrefresh")
+        if (id is "phone.qrrefresh" or "phone.qrrefresh.btn")
         {
             if (CanShowQr)
             {
@@ -1401,8 +1813,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         CancelEncoderRead();
         _streamDeviceKey = key;
         _streamEncoders = null;
+        _streamAdvancedExpanded = false;
         var phone = _actions.Host.Phone;
-        _streamSettings = device == null ? new() : phone.Settings.GetStreaming(device);
+        _streamSettings = device == null ? AndroidStreamSettings.Default : phone.Settings.GetStreaming(device);
+        _lastOpusAudioDecoder = _streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder ? _streamSettings.AudioDecoder : null;
+        _lastAvcVideoDecoder = _streamSettings.VideoDecoder != AndroidStreamSettings.WindowsHevcDecoder ? _streamSettings.VideoDecoder : null;
 
         if (_active && !IsConnectionPage && _activeDevice != null && device != null)
         {
@@ -1464,7 +1879,100 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private bool HandleStreamComboClick(string id, UiRect anchor, AndroidDevice online)
     {
-        var phone = _actions.Host.Phone;
+        if (id == "phone.stream.advanced.toggle")
+        {
+            _streamAdvancedExpanded = !_streamAdvancedExpanded;
+            if (_streamAdvancedExpanded) RetryEncodersIfNeeded(online);
+            _actions.Invalidate();
+            return true;
+        }
+        if (id is "phone.stream.preset.gaming" or "phone.stream.preset.cinema" or "phone.stream.preset.saver")
+        {
+            if (_streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder)
+                _lastOpusAudioDecoder = _streamSettings.AudioDecoder;
+            if (!UseHevc)
+                _lastAvcVideoDecoder = _streamSettings.VideoDecoder;
+
+            bool hevcOk = IsHevcAvailable();
+            string? preferredHighVideoDecoder = hevcOk
+                ? AndroidStreamSettings.WindowsHevcDecoder
+                : (UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder);
+
+            AndroidStreamSettings next = id switch
+            {
+                "phone.stream.preset.gaming" => _streamSettings with
+                {
+                    AudioDecoder = AndroidStreamSettings.RawPcmDecoder,
+                    AudioLatencyMode = AndroidStreamSettings.LatencyModeUltraLow,
+                    VideoDecoder = preferredHighVideoDecoder,
+                    VideoBitRate = 16_000_000,
+                    MaxFps = 60,
+                },
+                "phone.stream.preset.cinema" => _streamSettings with
+                {
+                    AudioDecoder = AndroidStreamSettings.RawPcmDecoder,
+                    AudioLatencyMode = AndroidStreamSettings.LatencyModeBalanced,
+                    VideoDecoder = preferredHighVideoDecoder,
+                    VideoBitRate = 32_000_000,
+                    MaxFps = 60,
+                },
+                _ => _streamSettings with
+                {
+                    AudioDecoder = _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder
+                        ? (_lastOpusAudioDecoder ?? AndroidStreamSettings.ConcentusDecoder)
+                        : _streamSettings.AudioDecoder,
+                    AudioBitRate = 128_000,
+                    AudioLatencyMode = AndroidStreamSettings.LatencyModeBalanced,
+                    VideoDecoder = UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder,
+                    VideoBitRate = 8_000_000,
+                    MaxFps = 30,
+                }
+            };
+            SaveStreaming(online, next);
+            return true;
+        }
+        if (id == "phone.stream.audiomode.raw")
+        {
+            if (_streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder)
+            {
+                _lastOpusAudioDecoder = _streamSettings.AudioDecoder;
+                SaveStreaming(online, _streamSettings with { AudioDecoder = AndroidStreamSettings.RawPcmDecoder });
+            }
+            return true;
+        }
+        if (id == "phone.stream.audiomode.opus")
+        {
+            if (_streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder)
+                SaveStreaming(online, _streamSettings with { AudioDecoder = _lastOpusAudioDecoder ?? AndroidStreamSettings.ConcentusDecoder });
+            return true;
+        }
+        if (id is "phone.stream.audiolat.ultralow" or "phone.stream.audiolat.balanced" or "phone.stream.audiolat.stable")
+        {
+            string mode = id switch
+            {
+                "phone.stream.audiolat.ultralow" => AndroidStreamSettings.LatencyModeUltraLow,
+                "phone.stream.audiolat.stable" => AndroidStreamSettings.LatencyModeStable,
+                _ => AndroidStreamSettings.LatencyModeBalanced
+            };
+            if (_streamSettings.AudioLatencyMode != mode)
+                SaveStreaming(online, _streamSettings with { AudioLatencyMode = mode });
+            return true;
+        }
+        if (id == "phone.stream.videocodec.avc")
+        {
+            if (UseHevc)
+                SaveStreaming(online, _streamSettings with { VideoDecoder = _lastAvcVideoDecoder });
+            return true;
+        }
+        if (id == "phone.stream.videocodec.hevc")
+        {
+            if (!UseHevc && IsHevcAvailable())
+            {
+                _lastAvcVideoDecoder = _streamSettings.VideoDecoder;
+                SaveStreaming(online, _streamSettings with { VideoDecoder = AndroidStreamSettings.WindowsHevcDecoder });
+            }
+            return true;
+        }
         if (id == "phone.stream.audioenc")
         {
             if (_streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder) return true;
@@ -1510,7 +2018,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 new(AndroidStreamSettings.RawPcmDecoder, string.Format(L10n.T("Phone.StreamDecoderRawPcm"), "Raw PCM")),
             };
             _actions.ShowCombo(anchor, choices, _streamSettings.AudioDecoder ?? "", picked =>
-                SaveStreaming(online, _streamSettings with { AudioDecoder = NullIfEmpty(picked.Key) }), fitChoices: true);
+            {
+                string? nextDec = NullIfEmpty(picked.Key);
+                if (nextDec != AndroidStreamSettings.RawPcmDecoder) _lastOpusAudioDecoder = nextDec;
+                SaveStreaming(online, _streamSettings with { AudioDecoder = nextDec });
+            }, fitChoices: true);
             return true;
         }
         if (id == "phone.stream.videodec")
@@ -1535,7 +2047,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 choices.Add(new(AndroidStreamSettings.WindowsHevcDecoder, label));
             }
             _actions.ShowCombo(anchor, choices, _streamSettings.VideoDecoder ?? "", picked =>
-                SaveStreaming(online, _streamSettings with { VideoDecoder = NullIfEmpty(picked.Key) }), fitChoices: true);
+            {
+                string? nextDec = NullIfEmpty(picked.Key);
+                if (nextDec != AndroidStreamSettings.WindowsHevcDecoder) _lastAvcVideoDecoder = nextDec;
+                SaveStreaming(online, _streamSettings with { VideoDecoder = nextDec });
+            }, fitChoices: true);
             return true;
         }
         if (id == "phone.stream.audiobr")
@@ -1548,18 +2064,6 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     SaveStreaming(online, _streamSettings with { AudioBitRate = value });
                 return _streamSettings.AudioBitRate;
             });
-            return true;
-        }
-        if (id == "phone.stream.audiolat")
-        {
-            var choices = new List<ComboChoice>
-            {
-                new(AndroidStreamSettings.LatencyModeUltraLow, L10n.T("Phone.StreamLatencyUltraLow")),
-                new(AndroidStreamSettings.LatencyModeBalanced, L10n.T("Phone.StreamLatencyBalanced")),
-                new(AndroidStreamSettings.LatencyModeStable, L10n.T("Phone.StreamLatencyStable")),
-            };
-            _actions.ShowCombo(anchor, choices, _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced, picked =>
-                SaveStreaming(online, _streamSettings with { AudioLatencyMode = picked.Key }), fitChoices: true);
             return true;
         }
         if (id == "phone.stream.videobr")
@@ -1647,21 +2151,28 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private (string Text, string? Tooltip) GetEncoderSelectedLabel(string? selected)
     {
-        if (string.IsNullOrEmpty(selected)) return (L10n.T("Phone.StreamAutomatic"), null);
+        if (string.IsNullOrEmpty(selected)) return (L10n.T("Phone.StreamAutoShort"), L10n.T("Phone.StreamAutomatic"));
         var kind = _streamEncoders?.Kinds != null && _streamEncoders.Kinds.TryGetValue(selected, out var k)
             ? k : AndroidEncoderKind.Unknown;
         var labels = FormatEncoderLabels(selected, kind);
         return labels.Compact != null ? (labels.Compact, labels.Full) : (labels.Full, null);
     }
 
-    private static string GetAudioDecoderLabel(string? decoder) => decoder switch
+    private static string GetAudioDecoderFullLabel(string? decoder) => decoder switch
     {
         AndroidStreamSettings.ConcentusDecoder => string.Format(L10n.T("Phone.StreamDecoderManaged"), "Concentus Opus"),
         AndroidStreamSettings.RawPcmDecoder => string.Format(L10n.T("Phone.StreamDecoderRawPcm"), "Raw PCM"),
         _ => L10n.T("Phone.StreamDecoderAutomatic")
     };
 
-    private static string GetVideoDecoderLabel(string? decoder) => decoder switch
+    private static (string Short, string Full) GetAudioDecoderCompactLabel(string? decoder) => decoder switch
+    {
+        AndroidStreamSettings.ConcentusDecoder => ("Opus (Concentus)", GetAudioDecoderFullLabel(decoder)),
+        AndroidStreamSettings.RawPcmDecoder => (L10n.T("Phone.StreamAudioModeRaw"), GetAudioDecoderFullLabel(decoder)),
+        _ => (L10n.T("Phone.StreamAutoShort"), GetAudioDecoderFullLabel(decoder))
+    };
+
+    private static string GetVideoDecoderFullLabel(string? decoder) => decoder switch
     {
         AndroidStreamSettings.WindowsVideoDecoder => string.Format(L10n.T("Phone.StreamDecoderAccelerated"), "Microsoft H.264 / D3D11"),
         AndroidStreamSettings.SoftwareVideoDecoder => string.Format(L10n.T("Phone.StreamDecoderSoftware"), "Microsoft H.264 / CPU"),
@@ -1669,11 +2180,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _ => L10n.T("Phone.StreamDecoderAutomatic")
     };
 
-    private static string GetLatencyLabel(string mode) => mode switch
+    private static (string Short, string ModeShort, string Full) GetVideoDecoderCompactLabel(string? decoder) => decoder switch
     {
-        AndroidStreamSettings.LatencyModeUltraLow => L10n.T("Phone.StreamLatencyUltraLow"),
-        AndroidStreamSettings.LatencyModeStable => L10n.T("Phone.StreamLatencyStable"),
-        _ => L10n.T("Phone.StreamLatencyBalanced")
+        AndroidStreamSettings.WindowsVideoDecoder => ($"H.264 · {L10n.T("Phone.StreamDecoderHardwareShort")}", L10n.T("Phone.StreamDecoderHardwareShort"), GetVideoDecoderFullLabel(decoder)),
+        AndroidStreamSettings.SoftwareVideoDecoder => ($"H.264 · {L10n.T("Phone.StreamDecoderSoftwareShort")}", L10n.T("Phone.StreamDecoderSoftwareShort"), GetVideoDecoderFullLabel(decoder)),
+        AndroidStreamSettings.WindowsHevcDecoder => ($"H.265 · {L10n.T("Phone.StreamDecoderHardwareShort")}", L10n.T("Phone.StreamDecoderHardwareShort"), GetVideoDecoderFullLabel(decoder)),
+        _ => ($"H.264 · {L10n.T("Phone.StreamAutoShort")}", L10n.T("Phone.StreamAutoShort"), GetVideoDecoderFullLabel(decoder))
     };
 
     private static (string? VendorKey, AndroidEncoderKind FallbackKind) ClassifyEncoder(string name)
@@ -1704,10 +2216,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _ => L10n.T("Phone.StreamEncoderCustom")
         };
         string? compact = null;
-        if (name.Contains(".hevc", StringComparison.OrdinalIgnoreCase) || name.Contains(".h265", StringComparison.OrdinalIgnoreCase))
+        bool isHevc = name.Contains(".hevc", StringComparison.OrdinalIgnoreCase) || name.Contains(".h265", StringComparison.OrdinalIgnoreCase);
+        if (isHevc)
         {
             compact = name.EndsWith(".cq", StringComparison.OrdinalIgnoreCase) ? "H.265 CQ"
-                : name.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase) ? "H.265 HDR" : null;
+                : name.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase) ? "H.265 HDR" : "H.265";
             string format = compact switch
             {
                 "H.265 CQ" => L10n.T("Phone.StreamEncoderHevcCq"),
@@ -1720,7 +2233,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         string full = vendor != null
             ? string.Format(L10n.T("Phone.StreamEncoderVendorFormat"), vendor, kindText, name)
             : string.Format(L10n.T("Phone.StreamEncoderFormat"), kindText, name);
-        return (full, compact != null && vendor != null ? $"{compact} · {vendor}" : compact);
+        string? compactLabel = compact != null
+            ? (vendor != null ? $"{compact} · {vendor}" : compact)
+            : (vendor != null ? $"{vendor} · {kindText}" : null);
+        return (full, compactLabel);
     }
 
     private static string? NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;
@@ -1986,7 +2502,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 bool requested = _manualSearch;
                 _manualSearch = false;
                 _savedSearchStatus = requested && found.Count == 0 ? "Phone.SavedDevicesNotFound" : null;
-                if (CanShowQr && (requested || (_connectAddress.Length == 0 && _actions.ActiveInlineEditTag != "phone.connaddr")))
+                if (CanAcceptSavedSearch && (requested || (_connectAddress.Length == 0 && _actions.ActiveInlineEditTag != "phone.connaddr")))
                 {
                     _savedConnections = found;
                     _savedChoice = found.FirstOrDefault(item => _savedChoice is { } old &&

@@ -4,40 +4,66 @@ Run this **optional** relay on a server reachable by both Windows PCs when the P
 
 The relay only joins two reciprocal Windows Link connections with a shared deployment secret. It does not discover PCs, pair them, dial a requested IP/port, expose a SOCKS proxy, or terminate the inner Windows Link TLS session. Pair your own PCs and retain both original device identities. File operations still use Windows Link's regular checks and independent data connections.
 
-## Set up a private server
+## Quick start (no domain or CA certificate required)
 
-Requirements: Python **3.11+** (no pip dependencies), a DNS name pointing to your server, a TLS certificate chain valid for that name, and its private key. Use a certificate trusted by both Windows installations. A private CA is possible if you administer both PCs and have already verified the CA out of band. Never disable certificate or hostname validation.
+Requirements: Python **3.11+** (no pip dependencies) and the `openssl` CLI for auto-generating a self-signed TLS certificate.
 
-1. Provision a dedicated 32-byte random secret into a private file. On Unix:
+1. Start the relay on your server (replace `203.0.113.10` with your server's public IP or hostname):
+
+   ```sh
+   python3 relay.py --init --public-host 203.0.113.10
+   ```
+
+   On first run, `--init` creates `./relay-data/` containing a random 22-character secret (`relay.secret`) and a 10-year self-signed EC P-256 certificate (`cert.pem`, `key.pem`), binds `0.0.0.0:41443`, and prints a single-line connection string:
+
+   ```text
+   sr-relay://203.0.113.10:41443?fp=<64-hex-cert-sha256>#<secret>
+   ```
+
+   Permit inbound TCP on port `41443` (or your chosen `--port`). Use `--show-link --data-dir ./relay-data --public-host 203.0.113.10` later if you need to print the connection string again.
+
+2. Pair both Full PCs once on the same LAN (**Devices → Connect devices → Windows → Find PCs**).
+3. On **one** PC, open **Name & relay**, click **Paste link** (or paste the `sr-relay://...` string straight into the address box), optionally click **Test** to verify reachability, certificate pin and key, then click **Save relay**.
+4. Click **Sync to connected PCs** to push the relay configuration over the existing encrypted LAN link to your other PC (confirm once on the other PC) — or paste the same `sr-relay://...` link there directly.
+
+> When a connection string carries `?fp=<sha256>`, Windows Link strictly pins that exact 256-bit leaf certificate fingerprint instead of relying on a public CA, so raw IP addresses work safely without buying a domain.
+
+## Custom domain & CA certificate (optional)
+
+If you already have a DNS name and a CA-trusted certificate (such as Let's Encrypt):
+
+1. Save either a passphrase (8–256 characters) or a 64-digit hex key into a private file (or pass `SONICROUTE_RELAY_SECRET` via environment variable):
 
    ```sh
    umask 077
-   python3 -c 'import secrets; print(secrets.token_hex(32))' > relay.secret
+   printf '%s\n' 'my-home-relay-passphrase' > relay.secret
    ```
 
-   Transfer the resulting 64 hex digits to the two authorized PCs privately. Do not put them in Git, support logs, screenshots, public invitation links, or command-line arguments.
-2. Start the server under an unprivileged service account with read access only to the required files:
+2. Start the server under an unprivileged service account:
 
    ```sh
    python3 relay.py --bind 0.0.0.0 --port 41443 \
-     --cert /path/to/fullchain.pem --key /path/to/privkey.pem --secret-file /path/to/relay.secret
+     --cert /path/to/fullchain.pem --key /path/to/privkey.pem \
+     --secret-file /path/to/relay.secret --public-host relay.example.com --print-link
    ```
 
-   The default bind is **127.0.0.1**. The explicit bind above exposes the relay on all IPv4 interfaces: select a specific server address instead where possible. The bind value is numeric and IPv6 is also supported. Only permit TCP to the chosen port on the relay host; no UDP discovery or Windows PC listener ports need to be published. If using a reverse proxy, use **TCP passthrough** to this TLS service, not an HTTP proxy.
-3. On both Full PCs, open **Devices → Connect devices → Windows** and turn on Windows Link. Pair on the same LAN using **Find PCs** and confirm the matching eight digits on both PCs. LAN-only users can stop here.
-4. On both PCs, open **Internet relay (optional)** and save the same relay address (for example, `relay.example.com:41443`) and 64-digit hex key. Do this once, not on every connection. Paired PCs reconnect automatically unless you disconnect manually. Their status shows **Direct (LAN)** or **Via relay** for the current connection. Windows Link prefers a direct route on the next connection when the PC is reachable on the LAN; it does not interrupt a healthy relay session to switch routes.
+   `relay.py` automatically reloads `--cert` and `--key` when renewed on disk (checked lazily on new connections at most once every 30 seconds), so certificate renewal does not require a restart.
 
-Changing or removing the relay settings restarts Windows Link and interrupts active links. Restart the relay service after certificate renewal or secret rotation; update both PCs if the secret changes. Stop the relay service and remove the server firewall rule to withdraw it.
+3. In SonicRoute you can paste the printed `sr-relay://relay.example.com:41443#<secret>` link, or manually enter `relay.example.com` (default port `41443` may be omitted) and your passphrase/key.
+
+Changing or removing relay settings hot-reloads only the relay transport without interrupting active direct LAN sessions.
 
 ## What the operator can see
 
-The outer TLS connection authenticates the relay to each PC and protects the deployment secret in transit. Windows Link performs its separate mutually authenticated TLS handshake inside that pipe: the relay does **not** authenticate either Windows peer on behalf of the other. The operator can see PC source IPs, claimed public-key fingerprints, traffic size/timing and connection lifetime, but doesn't receive plaintext audio, files or pairing secrets. The client stores the relay token in its SonicRoute app-data file, `windows-link.json`; protect access to this file and do not distribute it or its backups. Treat the relay secret like a password: someone with it can consume relay capacity or interfere with rendezvous even though it does not authenticate them as a paired PC. Use separate deployments for unrelated trust groups.
+The outer TLS connection authenticates the relay to each PC (via system CA or pinned `?fp=` SHA-256 certificate fingerprint) and protects the deployment secret in transit. Windows Link performs its separate mutually authenticated TLS handshake inside that pipe: the relay does **not** authenticate either Windows peer on behalf of the other. The operator can see PC source IPs, claimed public-key fingerprints, traffic size/timing and connection lifetime, but doesn't receive plaintext audio, files or pairing secrets. The client stores the relay token in its SonicRoute app-data file, `windows-link.json`; protect access to this file and do not distribute it or its backups. Treat the relay secret like a password: someone with it can consume relay capacity or interfere with rendezvous even though it does not authenticate them as a paired PC.
 
 ## Protocol and limits
 
-After validating the relay TLS certificate, each PC sends a 101-byte header with no delimiters: `WLR1`, role byte (1=dial, 2=listen), own fingerprint (32 bytes), target fingerprint (32 bytes), deployment secret (32 bytes). The relay pairs a dial only with a listen that supplies the reverse pair of IDs. Each receives a single byte `01` hex, followed by the normal Windows Link connection bytes. File and control streams use independent rendezvous; no multiplexing changes the payload. On rejection or dial timeout the relay closes the socket without disclosing whether a peer is online. A valid passive listener whose lease expires normally receives byte 02 hex before closure and immediately renews; other failures back off.
+After validating the relay TLS certificate, each PC sends a 101-byte header with no delimiters: `WLR1`, role byte (`1`=dial, `2`=listen, `3`=probe), own fingerprint (32 bytes), target fingerprint (32 bytes), wire secret (32 bytes). A legacy 64-digit hex secret is decoded directly to 32 bytes; any other 8–256 character passphrase is derived deterministically as `SHA-256("SonicRoute-WLR1-Secret\0" || UTF-8(passphrase))`.
 
-Defaults: 5 seconds for TLS and 5 seconds for the header, 20 seconds to meet a reciprocal connection, 15 minutes of **bidirectional inactivity** before closing an established pair, 128 sockets total, 48 per source IP and 8 waiting per directed role/peer pair. The total and per-IP socket bounds include handshakes. Relayed control sessions send an encrypted heartbeat every 30 seconds, including during file-only transfers. A genuinely inactive lane closes after 15 minutes. The service does not persist activity or content and prints no per-connection secrets. As with any publicly reachable listener, use normal OS and hosting-provider resource controls; application limits do not prevent network-level denial of service.
+For `role=3` (probe), a valid secret receives `01` hex immediately and closes so the client can verify reachability, TLS trust/pin, and key validity in one round trip. For `role=1/2`, the relay pairs a dial only with a listen that supplies the reverse pair of IDs, sends `01` hex to both, and forwards bytes transparently. File and control streams use independent rendezvous. On rejection or dial timeout the relay closes the socket without disclosing whether a peer is online. A valid passive listener whose lease expires normally receives byte `02` hex before closure and immediately renews; other failures back off.
+
+Defaults: 5 seconds for TLS and 5 seconds for the header, 20 seconds to meet a reciprocal connection, 15 minutes of **bidirectional inactivity** before closing an established pair, 128 sockets total, 48 per source IP and 8 waiting per directed role/peer pair. Relayed control sessions send an encrypted heartbeat every 30 seconds, including during file-only transfers. A genuinely inactive lane closes after 15 minutes.
 
 ## Local checks
 
@@ -45,6 +71,6 @@ Defaults: 5 seconds for TLS and 5 seconds for the header, 20 seconds to meet a r
 python3 -m unittest -v test_relay
 ```
 
-Tests require the OpenSSL CLI solely to generate a temporary localhost certificate. They use real local TLS sockets, not a public server.
+Tests require the OpenSSL CLI solely to generate temporary localhost certificates. They use real local TLS sockets, not a public server.
 
 For C# transport tests on Linux with .NET 10, run `sh tools/windows-link-relay/transport-tests/run.sh` from the repository root.

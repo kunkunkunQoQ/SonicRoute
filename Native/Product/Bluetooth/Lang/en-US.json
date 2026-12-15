@@ -14,5 +14,9 @@
   "Bluetooth.WindowsPlayback": "Playing through Windows",
   "Bluetooth.Failed": "Connection failed",
   "Bluetooth.Disconnecting": "Disconnecting…",
-  "Bluetooth.SettingsFailed": "Could not open Windows Bluetooth settings."
+  "Bluetooth.SettingsFailed": "Could not open Windows Bluetooth settings.",
+  "Bluetooth.Off": "Off",
+  "Bluetooth.On": "On",
+  "Bluetooth.ConnectedCount": "{0} connected",
+  "Bluetooth.PairedSources": "Paired Bluetooth sources"
 }

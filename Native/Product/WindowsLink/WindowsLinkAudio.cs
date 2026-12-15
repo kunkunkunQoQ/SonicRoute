@@ -120,7 +120,7 @@ internal sealed class WindowsLinkReceive : IAsyncDisposable
             DefaultOutputNotifications.Subscribe, Token, preferences, PreferenceKey,
             static outputs => ExternalAudioBridge.ResolveAvailableOutputs(outputs
                 .Where(id => id != AndroidAudioSession.SourcePhoneOutputId).ToArray()),
-            ExternalAudioBridge.ResolveSavedMirrorGain);
+            ExternalAudioBridge.ResolveSavedMirrorGain, AudioGroups.ExternalLevel);
     }
 
     internal AudioAppInfo Card() => new()

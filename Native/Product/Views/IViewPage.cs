@@ -58,6 +58,7 @@ internal interface IViewHostActions
     void SetInlineEditText(string tag, string text);
     void CloseInlineEdit(bool commit);
     void NavigateTo(MainNavTab tab);
+    void OpenNewHotkeyRule();
 }
 
 internal interface IViewPage : IDisposable

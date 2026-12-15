@@ -1,16 +1,25 @@
 param([switch]$LiveDrop, [switch]$LiveMulti, [switch]$Lifecycle, [ValidateRange(1,600)][int]$Seconds = 120)
 $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+. (Join-Path $repositoryRoot 'packaging\WorkspaceOutputs.ps1')
 . (Join-Path $PSScriptRoot '../Updates/ReleaseLayout.ps1')
 $dotnetExe = Resolve-ReleaseDotnet
-$labRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..\..'))
-$env:DOTNET_CLI_HOME = Join-Path $labRoot 'outputs\dotnet-home'
-$env:NUGET_PACKAGES = Join-Path $labRoot 'outputs\nuget-packages'
-$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+$outputsRoot = Resolve-WorkspaceOutputsRoot -StartPath $repositoryRoot
+Initialize-SharedDotnetCache -OutputsRoot $outputsRoot
 $project = Join-Path $repositoryRoot 'checks\AndroidUiChecks\AndroidUiChecks.csproj'
-$log = Join-Path $labRoot ('outputs\ui-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.log')
-$testArgs = @((Join-Path $labRoot 'outputs\ui'),(Join-Path $labRoot 'outputs\catalog.json'))
-$mediaPreview = Get-ChildItem -LiteralPath (Join-Path $labRoot 'outputs') -Filter 'media-*.json' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+$log = Get-RotatedLogPath -OutputsRoot $outputsRoot -Category 'android-ui' -Prefix 'ui'
+$uiOutput = Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName 'android-ui'
+New-Item -ItemType Directory -Path $uiOutput -Force | Out-Null
+$catalogFixture = Join-Path $outputsRoot 'runs\fixtures\catalog.json'
+if (!(Test-Path -LiteralPath $catalogFixture)) { $catalogFixture = Join-Path $outputsRoot 'catalog.json' }
+$testArgs = @($uiOutput, $catalogFixture)
+$mediaDir = Join-Path $outputsRoot 'runs\logs\android-backend'
+$mediaPreview = if (Test-Path -LiteralPath $mediaDir) {
+    Get-ChildItem -LiteralPath $mediaDir -Filter 'media-*.json' -File | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+} else { $null }
+if (-not $mediaPreview) {
+    $mediaPreview = Get-ChildItem -LiteralPath $outputsRoot -Filter 'media-*.json' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTimeUtc -Descending | Select-Object -First 1
+}
 if ($mediaPreview) { $testArgs += @('--media-preview', $mediaPreview.FullName) }
 if ($LiveDrop) { $testArgs += @('--live-drop','--seconds',$Seconds.ToString()) }
 if ($LiveMulti) { $testArgs += @('--live-multi','--seconds',$Seconds.ToString()) }

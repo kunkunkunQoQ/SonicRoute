@@ -10,6 +10,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 {
     private readonly IViewHostActions _actions;
     private readonly UiScrollState _scroll = new();
+    private readonly UiSegmentedSwitchMotion _switches = new();
     private readonly Dictionary<string, Action> _clicks = new(StringComparer.Ordinal);
 
     private UiRect _viewportRect;
@@ -23,7 +24,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     private UiRect _hexBoxRect;
     private string? _draggingSlider;
     private double _initialSliderValue;
-    private bool _osdMoreExpanded;
+    private bool _behaviorPanelTab;
     private ColorPickerWindow? _pickerWindow;
 
     internal ThemePageView(IViewHostActions actions)
@@ -38,6 +39,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         FinishSliderDrag(preview: false);
         ClearBackgroundPress();
         FinishAnimationPatches();
+        _switches.Clear();
         _previewTabsHit = null;
         CloseEditorWindows();
         if (_previewShared) UpdateSharedPreviewVisibility(false);
@@ -61,6 +63,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
         _clicks.Clear();
+        _switches.BeginRender();
         _previewTabsBounds = default;
         _viewportRect = contentRect;
         var cfg = _actions.Config;
@@ -68,33 +71,34 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         string pageHint = L10n.T("Th.PageHint");
         float hintH = D2dSharedContext.Instance.MeasureText(pageHint, UiMetrics.FontFamily, 11.5f, 400, contentRect.Width, 60f, wrap: true).Height;
 
-        float accentWidth = contentRect.Width - UiMetrics.ScrollBarWidth - 4f - 2f * AccentCardInset;
-        var accent = MeasureAccentCard(accentWidth);
+        float cardWidthWithScrollbar = contentRect.Width - UiMetrics.ScrollBarWidth - 4f;
+        var accent = MeasureAccentCard(cardWidthWithScrollbar - 2f * AccentCardInset);
         float card1H = accent.Height + 2f * AccentCardVerticalInset;
-        float card2H = 148f;
-        float headerWidth = contentRect.Width - UiMetrics.ScrollBarWidth - 44f;
-        var osdHeader = MeasureActionHeader(headerWidth, "Theme.OsdAppearanceSettings", "Th.OsdHint",
-            _actions.Host.IsOsdAdjusting ? "Exp.OsdAdjustCancel" : "Exp.OsdAdjust", "Exp.OsdReset");
-        var panelHeader = MeasureActionHeader(headerWidth, "Exp.PanelPosSection", "Th.PanelHint",
-            _actions.Host.IsPanelAdjusting ? "Exp.PanelPosAdjustCancel" : "Exp.PanelPosAdjust", "Exp.PanelPosReset");
-        float card3H = 266f + osdHeader.ExtraHeight + (_osdMoreExpanded ? 164f : 0f);
-        float card4H = 308f + panelHeader.ExtraHeight;
-        float totalH = 33f + hintH + 20f + card1H + 14f + card2H + 14f + card3H + 14f + card4H + 16f;
+        var behavior = MeasureBehaviorCard(cardWidthWithScrollbar - 2f * AccentCardInset);
+        float card2H = behavior.Height + 2f * AccentCardVerticalInset;
+        float totalH = 35f + hintH + 16f + card1H + 14f + card2H + 16f;
 
         _scroll.ViewportHeight = contentRect.Height;
         _scroll.ContentHeight = totalH;
         _scroll.Clamp();
 
-        float w = _scroll.MaxOffset > 0.5f ? contentRect.Width - UiMetrics.ScrollBarWidth - 4f : contentRect.Width;
+        float w = _scroll.MaxOffset > 0.5f ? cardWidthWithScrollbar : contentRect.Width;
+        if (_scroll.MaxOffset <= 0.5f)
+        {
+            accent = MeasureAccentCard(w - 2f * AccentCardInset);
+            card1H = accent.Height + 2f * AccentCardVerticalInset;
+            behavior = MeasureBehaviorCard(w - 2f * AccentCardInset);
+            card2H = behavior.Height + 2f * AccentCardVerticalInset;
+        }
 
         g.PushClip(contentRect);
         hit.PushClip(contentRect);
         float y = contentRect.Y - _scroll.Offset;
 
-        g.DrawText(L10n.T("Nav.Theme"), new UiRect(contentRect.X, y, w, 28f), t.TextPrimary, 22f, 600);
-        y += 33f;
+        g.DrawText(L10n.T("Nav.Theme"), new UiRect(contentRect.X, y, w, 30f), t.TextPrimary, 22f, 600);
+        y += 35f;
         g.DrawText(pageHint, new UiRect(contentRect.X, y, w, hintH + 2f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-        y += hintH + 20f;
+        y += hintH + 16f;
 
         var card1 = new UiRect(contentRect.X, y, w, card1H);
         bool accentVisible = card1.Bottom > contentRect.Y && card1.Y < contentRect.Bottom;
@@ -102,109 +106,183 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         if (accentVisible)
         {
             UiPrimitives.DrawCard(g, t, card1, UiMetrics.CardCornerRadius);
-            RenderAccentCard(g, t, hit, card1.Deflate(AccentCardInset, AccentCardVerticalInset), accent);
+            RenderAccentCard(g, t, hit, card1.Deflate(AccentCardInset, AccentCardVerticalInset), accent, cfg);
         }
         y += card1H + 14f;
 
         var card2 = new UiRect(contentRect.X, y, w, card2H);
         UiPrimitives.DrawCard(g, t, card2, UiMetrics.CardCornerRadius);
-        RenderOpacityCard(g, t, hit, card2.Deflate(18f), cfg);
-        y += card2H + 14f;
-
-        var card3 = new UiRect(contentRect.X, y, w, card3H);
-        UiPrimitives.DrawCard(g, t, card3, 16f);
-        RenderOsdCard(g, t, hit, card3.Deflate(20f), cfg, osdHeader);
-        y += card3H + 14f;
-
-        var card4 = new UiRect(contentRect.X, y, w, card4H);
-        UiPrimitives.DrawCard(g, t, card4, 16f);
-        RenderPanelCard(g, t, hit, card4.Deflate(20f), cfg, panelHeader);
+        RenderBehaviorCard(g, t, hit, card2.Deflate(AccentCardInset, AccentCardVerticalInset), behavior, cfg);
 
         hit.PopClip();
         g.PopClip();
         _scroll.Draw(g, t, hit, "th.scroll", contentRect);
     }
 
-    private const float AccentCardInset = 30f;
-    private const float AccentCardVerticalInset = 22f;
-    private const float AccentControlGap = 10f;
+    private const float AccentCardInset = 18f;
+    private const float AccentCardVerticalInset = 16f;
+    private const float AccentControlGap = 8f;
     private const float AccentPreviewGap = 18f;
-    private const float AccentPreviewHeight = 184f;
-    private const float AccentControlsTop = 58f;
-    private const float AccentButtonHeight = 38f;
-    private const float AccentButtonFont = 13.5f;
-    private const float AccentRowGap = 12f;
+    private const float AccentButtonHeight = 34f;
+    private const float AccentButtonFont = 12.5f;
+    private const float AccentLeftHeight = 180f;
+    private const float AccentPreviewBelowHeight = 172f;
+
+    private static readonly (string Id, UiColor Color, string Hex)[] QuickAccentSwatches =
+    [
+        ("th.accent.0", UiColor.FromRgb(0x00, 0xFF, 0xFF), "#00FFFF"),
+        ("th.accent.1", UiColor.FromRgb(0x00, 0xCB, 0xE9), "#00CBE9"),
+        ("th.accent.2", UiColor.FromRgb(0x3B, 0x82, 0xF6), "#3B82F6"),
+        ("th.accent.3", UiColor.FromRgb(0xA8, 0x55, 0xF7), "#A855F7"),
+        ("th.accent.4", UiColor.FromRgb(0xF4, 0x72, 0xB6), "#F472B6"),
+        ("th.accent.5", UiColor.FromRgb(0x22, 0xC5, 0x5E), "#22C55E"),
+        ("th.accent.6", UiColor.FromRgb(0xF5, 0x9E, 0x0B), "#F59E0B"),
+    ];
+
     private readonly record struct AccentSizing(string PickLabel, string MainLabel, string QuickLabel,
-        PreviewTabsSizing PreviewTabs, float HexColumnWidth, float PickerColumnWidth, float PreviewWidth,
-        bool PreviewBelow, float Height);
+        PreviewTabsSizing PreviewTabs, float PickerWidth, float PreviewWidth, bool PreviewBelow, float Height);
 
     private static AccentSizing MeasureAccentCard(float width)
     {
         string pick = L10n.T("Th.ChooseColor");
-        string main = L10n.T(MainBackgroundLabel);
-        string quick = L10n.T(QuickBackgroundLabel);
+        string main = L10n.T("Th.PreviewMain");
+        string quick = L10n.T("Th.PreviewQuick");
+        float pickerWidth = UiPrimitives.MeasureSecondaryButtonWidth(pick, AccentButtonFont, hasIcon: true, minWidth: 92f);
         float hexMinWidth = MathF.Ceiling(D2dSharedContext.Instance.MeasureText("#FFFFFF", UiMetrics.MonoFontFamily,
             AccentButtonFont, 400, width, AccentButtonHeight, false).Width) + 52f;
-        float hexColumnWidth = MathF.Max(MeasureButton(main), hexMinWidth);
-        float pickerColumnWidth = MathF.Max(MeasureButton(pick), MeasureButton(quick));
-        float controlsWidth = hexColumnWidth + AccentControlGap + pickerColumnWidth;
+        float slotMinW = MathF.Max(MeasureThemeText(main, AccentButtonFont, 500), MeasureThemeText(quick, AccentButtonFont, 500)) + 58f;
+        float minLeftWidth = MathF.Max(280f, MathF.Max(hexMinWidth + AccentControlGap + pickerWidth, slotMinW * 2f + AccentControlGap));
+
         var tabs = MeasurePreviewTabs(width);
-        float minPreviewWidth = MathF.Max(200f, tabs.RequiredWidth);
-        float roomForPreview = width - AccentPreviewGap - controlsWidth;
+        float minPreviewWidth = MathF.Max(220f, tabs.RequiredWidth);
+        float roomForPreview = width - AccentPreviewGap - minLeftWidth;
         bool previewBelow = roomForPreview < minPreviewWidth;
         float previewWidth = previewBelow ? width
-            : Math.Clamp(width * .40f, minPreviewWidth, roomForPreview);
-        float controlsHeight = AccentControlsTop + 2f * AccentButtonHeight + AccentRowGap;
-        float height = previewBelow ? controlsHeight + AccentPreviewGap + AccentPreviewHeight
-            : MathF.Max(controlsHeight, AccentPreviewHeight);
-        return new(pick, main, quick, tabs, hexColumnWidth, pickerColumnWidth, previewWidth, previewBelow, height);
-
-        float MeasureButton(string label)
-        {
-            float textWidth = D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily,
-                AccentButtonFont, 400, width, AccentButtonHeight, false).Width;
-            return MathF.Max(104f, MathF.Ceiling(textWidth) + 42f);
-        }
+            : Math.Clamp(width * 0.39f, minPreviewWidth, MathF.Min(304f, roomForPreview));
+        float height = previewBelow ? AccentLeftHeight + AccentPreviewGap + AccentPreviewBelowHeight : AccentLeftHeight;
+        return new(pick, main, quick, tabs, pickerWidth, previewWidth, previewBelow, height);
     }
 
-    private void RenderAccentCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AccentSizing sizing)
+    private void RenderAccentCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AccentSizing sizing, AppConfig cfg)
     {
-        float leftWidth = sizing.PreviewBelow ? inner.Width : inner.Width - sizing.PreviewWidth - AccentPreviewGap;
-        g.DrawText(L10n.T("Th.CustomTitle"), new UiRect(inner.X, inner.Y, leftWidth, 24f), t.TextPrimary, 16f, 600);
-        g.DrawText(L10n.T("Th.CustomHint"), new UiRect(inner.X, inner.Y + 27f, leftWidth, 20f), t.TextSecondary, 12.5f, 400);
+        float leftWidth = sizing.PreviewBelow ? inner.Width : MathF.Max(1f, inner.Width - sizing.PreviewWidth - AccentPreviewGap);
+        float y = inner.Y;
 
-        float columnSpace = MathF.Max(0f, leftWidth - AccentControlGap);
-        float columnScale = MathF.Min(1f, columnSpace / (sizing.HexColumnWidth + sizing.PickerColumnWidth));
-        float rowY = inner.Y + AccentControlsTop;
+        // --- Row 1: Accent Color (Label + Quick Swatches + Paired Hex / Picker Bar) ---
+        string accentLabel = L10n.T("Th.AccentColor");
+        float accentLabelW = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(accentLabel, UiMetrics.FontFamily,
+            12f, 600, leftWidth, 20f, false).Width);
+        g.DrawText(accentLabel, new UiRect(inner.X, y, MathF.Min(accentLabelW, leftWidth), 20f),
+            t.TextSecondary, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
-        _hexBoxRect = new UiRect(inner.X, rowY, sizing.HexColumnWidth * columnScale, AccentButtonHeight);
-        UiPrimitives.DrawTextBox(g, t, hit, "th.hex", _hexBoxRect, t.Accent.ToHexRgb(), "#2F80ED",
+        const float dotSize = 18f, dotGap = 6f;
+        float swatchAreaLeft = inner.X + accentLabelW + 10f;
+        float swatchAreaW = inner.X + leftWidth - swatchAreaLeft;
+        int maxDots = swatchAreaW >= dotSize
+            ? Math.Min(QuickAccentSwatches.Length, (int)((swatchAreaW + dotGap) / (dotSize + dotGap)))
+            : 0;
+        if (maxDots > 0)
+        {
+            float dotsTotalW = maxDots * dotSize + (maxDots - 1) * dotGap;
+            float sx = inner.X + leftWidth - dotsTotalW;
+            float cy = y + 10f;
+            for (int i = 0; i < maxDots; i++)
+            {
+                var sw = QuickAccentSwatches[i];
+                var dotRect = new UiRect(sx, cy - dotSize * 0.5f, dotSize, dotSize);
+                hit.Add(sw.Id, dotRect, UiCursorKind.Hand, sw.Hex);
+                bool active = t.Accent == sw.Color;
+                bool hot = hit.IsHover(sw.Id) || hit.IsActive(sw.Id);
+                bool focused = hit.ShowFocus && hit.FocusId == sw.Id;
+                hit.DescribeControl(sw.Id, dotRect, $"{accentLabel} {sw.Hex}", UiAccessibleRole.Button, active ? true : null, true);
+
+                float r = hot ? 8.5f : 7.5f;
+                g.FillEllipse(dotRect.CenterX, dotRect.CenterY, r, r, sw.Color);
+                if (active || focused)
+                    g.DrawEllipse(dotRect.CenterX, dotRect.CenterY, 9.5f, 9.5f, t.TextPrimary, 1.5f);
+                else if (hot)
+                    g.DrawEllipse(dotRect.CenterX, dotRect.CenterY, 9.5f, 9.5f, t.Border, 1.2f);
+                string hexValue = sw.Hex;
+                _clicks[sw.Id] = () => ApplyAccent(hexValue);
+                sx += dotSize + dotGap;
+            }
+        }
+
+        float colorRowY = y + 27f;
+        float pickW = MathF.Min(sizing.PickerWidth, MathF.Max(leftWidth * 0.45f, leftWidth - 116f - AccentControlGap));
+        float hexW = MathF.Max(80f, leftWidth - pickW - AccentControlGap);
+        _hexBoxRect = new UiRect(inner.X, colorRowY, hexW, AccentButtonHeight);
+        UiPrimitives.DrawTextBox(g, t, hit, "th.hex", _hexBoxRect, t.Accent.ToHexRgb(), "#00CBE9",
             _actions.ActiveInlineEditTag == "th.hex", mono: true, fontSize: AccentButtonFont, swatch: t.Accent);
         _clicks["th.hex"] = () =>
         {
             _actions.StartInlineEdit("th.hex", _hexBoxRect, t.Accent.ToHexRgb(), null, (val, _) => CommitHex(val), mono: true);
         };
 
-        var pickBtn = new UiRect(_hexBoxRect.Right + AccentControlGap, rowY,
-            sizing.PickerColumnWidth * columnScale, AccentButtonHeight);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.chooseColor", pickBtn, sizing.PickLabel, fontSize: AccentButtonFont, icon: UiIcon.Theme);
+        var pickBtn = new UiRect(_hexBoxRect.Right + AccentControlGap, colorRowY, pickW, AccentButtonHeight);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.chooseColor", pickBtn, sizing.PickLabel, fontSize: AccentButtonFont, icon: UiIcon.Theme, tooltip: sizing.PickLabel);
         _clicks["th.chooseColor"] = OpenColorPicker;
 
-        float pictureY = rowY + AccentButtonHeight + AccentRowGap;
-        var mainBtn = _hexBoxRect with { Y = pictureY };
-        var quickBtn = pickBtn with { Y = pictureY };
-        RenderBackgroundButton(g, t, hit, mainBtn, sizing.MainLabel, shared: false);
-        RenderBackgroundButton(g, t, hit, quickBtn, sizing.QuickLabel, shared: true);
+        // --- Row 2: Window Backgrounds (Main / Quick Status Slots + Explicit Clear ×) ---
+        float bgHeaderY = colorRowY + AccentButtonHeight + 12f;
+        string bgLabel = L10n.T("Th.WindowBackground");
+        float bgLabelW = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(bgLabel, UiMetrics.FontFamily,
+            12f, 600, leftWidth, 18f, false).Width);
+        g.DrawText(bgLabel, new UiRect(inner.X, bgHeaderY, MathF.Min(bgLabelW, leftWidth), 18f),
+            t.TextSecondary, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
+        string bgHint = L10n.T("Th.BgHintShort");
+        float hintSpace = leftWidth - bgLabelW - 10f;
+        if (hintSpace >= 80f)
+        {
+            g.DrawText(bgHint, new UiRect(inner.X + bgLabelW + 10f, bgHeaderY, hintSpace, 18f),
+                t.TextSecondary.WithAlphaFraction(0.74f), 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
+        }
+
+        float bgRowY = bgHeaderY + 24f;
+        float slotW = MathF.Max(80f, (leftWidth - AccentControlGap) * 0.5f);
+        var mainSlot = new UiRect(inner.X, bgRowY, slotW, AccentButtonHeight);
+        var quickSlot = new UiRect(mainSlot.Right + AccentControlGap, bgRowY, leftWidth - slotW - AccentControlGap, AccentButtonHeight);
+        RenderBackgroundButton(g, t, hit, mainSlot, sizing.MainLabel, shared: false);
+        RenderBackgroundButton(g, t, hit, quickSlot, sizing.QuickLabel, shared: true);
+
+        // --- Row 3: Integrated Compact Opacity Slider ---
+        float sepY = bgRowY + AccentButtonHeight + 10f;
+        g.DrawLine(inner.X, sepY, inner.X + leftWidth, sepY, t.Border, 1f, roundCaps: false);
+
+        float opRowY = sepY + 9f;
+        const float opRowH = 30f;
+        string opLabel = L10n.T("St.Opacity");
+        string opTooltip = L10n.T("Th.OpacityHint") + "\n" + L10n.T("St.OpacityHint");
+        float opLabelTextW = MathF.Min(leftWidth * 0.42f, MathF.Ceiling(D2dSharedContext.Instance.MeasureText(opLabel, UiMetrics.FontFamily,
+            12f, 600, leftWidth, opRowH, false).Width));
+        float opLabelTotalW = 14f + 6f + opLabelTextW;
+        var opLabelRect = new UiRect(inner.X, opRowY, opLabelTotalW, opRowH);
+        hit.Add("th.opacity.label", opLabelRect, UiCursorKind.Arrow, opTooltip);
+        g.DrawIcon(UiIcon.Transparency, new UiRect(inner.X, opLabelRect.CenterY - 7f, 14f, 14f), t.Accent, 1.7f);
+        g.DrawText(opLabel, opLabelRect.Deflate(20f, 0f, 0f, 0f), t.TextSecondary, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        var badgeRect = new UiRect(inner.X + leftWidth - 48f, opRowY + 2f, 48f, 26f);
+        g.FillRoundedRect(badgeRect, 7f, t.SurfaceAlt);
+        g.DrawRoundedRect(badgeRect, 7f, t.Border, 1f);
+        g.DrawText($"{cfg.BackgroundOpacity}%", badgeRect, t.TextPrimary, 12f, 600, UiTextAlign.Center, UiVertAlign.Center);
+
+        float sliderX = opLabelRect.Right + 10f;
+        float sliderW = MathF.Max(60f, badgeRect.X - sliderX - 10f);
+        _opacitySliderRect = new UiRect(sliderX, opRowY, sliderW, opRowH);
+        UiPrimitives.DrawValueSlider(g, t, hit, "th.opacity", _opacitySliderRect, cfg.BackgroundOpacity / 100f);
+
+        // --- Right Column (or Below): Live Theme Preview ---
         var prevRect = sizing.PreviewBelow
-            ? new UiRect(inner.X, inner.Bottom - AccentPreviewHeight, inner.Width, AccentPreviewHeight)
-            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, AccentPreviewHeight);
+            ? new UiRect(inner.X, inner.Bottom - AccentPreviewBelowHeight, inner.Width, AccentPreviewBelowHeight)
+            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, AccentLeftHeight);
         RenderThemePreview(g, t, hit, prevRect, sizing.PreviewTabs);
     }
 
     private void RenderThemePreview(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect rect, PreviewTabsSizing tabs)
     {
         g.FillRoundedRect(rect, 11f, t.SurfaceAlt);
+        g.DrawRoundedRect(rect, 11f, t.Border, 1f);
         var inner = rect.Deflate(PreviewInset);
         RenderBackgroundPreviewTabs(g, t, hit, inner, tabs);
 
@@ -216,7 +294,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             UiIcon.Edit, enabled: image != null, tooltip: L10n.T("Th.BgEditCrop"));
         if (image != null) _clicks[EditBackground] = OpenBackgroundCrop;
         if (layout is { } ready)
-            BackgroundCropCanvas.Draw(g, t, hit, canvas, ready, _previewShared, image, BackgroundCrops.From(_actions.Config));
+            BackgroundCropCanvas.Draw(g, t, hit, canvas, ready, _previewShared, image, BackgroundCrops.From(_actions.Config),
+                sidebarCollapsed: _actions.Config.MainSidebarCollapsed);
         else
         {
             g.FillRoundedRect(canvas, 8f, t.WindowBg);
@@ -225,252 +304,798 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         }
     }
 
-    internal static void DrawMainPreviewControls(D2dTarget g, UiThemePalette t, UiRect frame)
+    internal static void DrawMainPreviewControls(D2dTarget g, UiThemePalette t, UiRect frame, bool sidebarCollapsed = true)
     {
         if (frame.Width < 50f || frame.Height < 42f) return;
-        var bIn = frame.Deflate(5f);
+        var clip = frame.Deflate(2f);
+        float s = MathF.Max(0.55f, MathF.Min(frame.Width / 160f, frame.Height / 108f));
 
-        g.PushClip(bIn);
-        float navW = MathF.Min(54f, bIn.Width * 0.36f);
-        g.FillRoundedRect(new UiRect(bIn.X + 4f, bIn.Y + 6f, navW - 12f, 5f), 2.5f, t.SliderBg);
-        var activePill = new UiRect(bIn.X, bIn.Y + 18f, navW - 4f, 16f);
-        g.FillRoundedRect(activePill, 4f, t.NavSelected);
-        g.FillRoundedRect(activePill.Deflate(5f, 5.5f), 2.5f, t.Accent);
-        g.FillRoundedRect(new UiRect(bIn.X + 4f, bIn.Y + 42f, navW - 16f, 5f), 2.5f, t.SliderBg);
+        g.PushClip(clip);
 
-        float rx = bIn.X + navW + 4f;
-        float rw = MathF.Max(30f, bIn.Right - rx);
-        g.FillRoundedRect(new UiRect(rx, bIn.Y + 4f, MathF.Min(55f, rw * 0.65f), 5f), 2.5f, t.SliderBg);
-        g.FillEllipse(bIn.Right - 6f, bIn.Y + 6.5f, 5.5f, 5.5f, t.Accent);
+        // 1. Slim top titlebar (app title on left, subtle — □ × caption controls on right)
+        float titleH = MathF.Max(8.5f, frame.Height * 0.095f);
+        float titleY = frame.Y + titleH * 0.5f;
+        var titleInk = t.TextSecondary.WithAlphaFraction(0.52f);
+        g.FillRoundedRect(new UiRect(frame.X + 6f * s, titleY - 1.2f * s, MathF.Min(26f * s, frame.Width * 0.18f), 2.4f * s), 1.2f * s, titleInk);
 
-        var miniCard = new UiRect(rx, bIn.Y + 18f, rw, MathF.Max(28f, bIn.Height - 20f));
-        g.DrawRoundedRect(miniCard, 5f, t.Border, 1f);
-        var mcIn = miniCard.Deflate(6f);
-        g.FillRoundedRect(new UiRect(mcIn.X, mcIn.Y, 22f, 22f), 4f, t.NavSelected);
-        g.FillRoundedRect(new UiRect(mcIn.X + 28f, mcIn.Y + 4f, MathF.Max(10f, mcIn.Width - 30f), 5f), 2.5f, t.SliderBg);
-        g.FillRoundedRect(new UiRect(mcIn.X + 28f, mcIn.Y + 13f, MathF.Min(35f, MathF.Max(8f, mcIn.Width - 30f)), 4f), 2f, t.Border);
-        g.PopClip();
-    }
+        float capSize = 3.2f * s;
+        float capStep = 7.5f * s;
+        float capRight = frame.Right - 6f * s;
+        float capStroke = MathF.Max(0.8f, 0.9f * s);
+        // Close ×
+        float xCx = capRight - capSize * 0.5f;
+        g.DrawLine(xCx - capSize * 0.45f, titleY - capSize * 0.45f, xCx + capSize * 0.45f, titleY + capSize * 0.45f, titleInk, capStroke);
+        g.DrawLine(xCx + capSize * 0.45f, titleY - capSize * 0.45f, xCx - capSize * 0.45f, titleY + capSize * 0.45f, titleInk, capStroke);
+        // Maximize □
+        float maxCx = xCx - capStep;
+        g.DrawRoundedRect(new UiRect(maxCx - capSize * 0.45f, titleY - capSize * 0.45f, capSize * 0.9f, capSize * 0.9f), 0.7f * s, titleInk, capStroke);
+        // Minimize —
+        float minCx = maxCx - capStep;
+        g.DrawLine(minCx - capSize * 0.45f, titleY, minCx + capSize * 0.45f, titleY, titleInk, capStroke);
 
-    private void RenderOpacityCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AppConfig cfg)
-    {
-        DrawSectionBadgeHeader(g, t, new UiRect(inner.X, inner.Y, inner.Width, 38f), UiIcon.Transparency, L10n.T("St.Opacity"), L10n.T("Th.OpacityHint"));
+        // 2. Real-proportioned Left Navigation Rail (slim collapsed ~8.5% or expanded ~20.5%)
+        float bodyTop = frame.Y + titleH + 1f * s;
+        float bodyBottom = frame.Bottom - 4f * s;
+        float bodyH = MathF.Max(20f, bodyBottom - bodyTop);
+        float navW = sidebarCollapsed
+            ? Math.Clamp(frame.Width * 0.088f, 11f, 34f)
+            : Math.Clamp(frame.Width * 0.205f, 26f, 82f);
 
-        float rowY = inner.Y + 50f;
-        var badgeRect = new UiRect(inner.Right - 58f, rowY, 58f, 34f);
-        g.FillRoundedRect(badgeRect, 12f, t.SurfaceAlt);
-        g.DrawText($"{cfg.BackgroundOpacity}%", badgeRect, t.TextPrimary, 14f, 600, UiTextAlign.Center, UiVertAlign.Center);
+        float navRight = frame.X + navW;
+        g.DrawLine(navRight, bodyTop, navRight, bodyBottom, t.Border.WithAlphaFraction(0.35f), MathF.Max(0.75f, 0.8f * s), roundCaps: false);
 
-        _opacitySliderRect = new UiRect(inner.X + 36f, rowY + 2f, MathF.Max(60f, badgeRect.X - inner.X - 50f), 30f);
-        UiPrimitives.DrawValueSlider(g, t, hit, "th.opacity", _opacitySliderRect, cfg.BackgroundOpacity / 100f);
+        float switcherH = sidebarCollapsed ? MathF.Min(18f * s, bodyH * 0.25f) : MathF.Min(8.5f * s, bodyH * 0.13f);
+        float navItemsAvail = MathF.Max(14f, bodyH - switcherH - 7f * s);
+        const int navCount = 5;
+        const int activeNav = 3; // Theme tab
+        float itemStep = MathF.Min(10.5f * s, navItemsAvail / navCount);
+        float itemH = MathF.Max(5.5f, itemStep - 1.6f * s);
 
-        g.DrawText(L10n.T("St.OpacityHint"), new UiRect(inner.X + 36f, rowY + 40f, inner.Width - 36f, 20f), t.TextSecondary, 11.5f, 400);
-    }
-
-    private readonly record struct ActionHeader(string Title, string Hint, string Adjust, string Reset,
-        float AdjustWidth, float ResetWidth, float ExtraHeight);
-
-    private static float MeasureActionButton(string label, float width) =>
-        MathF.Max(92f, MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily,
-            12f, 400, width, 36f, false).Width) + 42f);
-
-    private static ActionHeader MeasureActionHeader(float width, string titleKey, string hintKey, string adjustKey, string resetKey)
-    {
-        string title = L10n.T(titleKey), hint = L10n.T(hintKey);
-        string adjust = L10n.T(adjustKey), reset = L10n.T(resetKey);
-        float adjustWidth = MeasureActionButton(adjust, width), resetWidth = MeasureActionButton(reset, width);
-        var ctx = D2dSharedContext.Instance;
-        float titleWidth = ctx.MeasureText(title, UiMetrics.FontFamily, 16f, 600, width, 22f, false).Width;
-        float hintWidth = ctx.MeasureText(hint, UiMetrics.FontFamily, 11.5f, 400, width, 18f, false).Width;
-        float textWidth = 52f + MathF.Max(titleWidth, hintWidth);
-        float buttons = adjustWidth + resetWidth + 8f;
-        float extra = buttons > width ? 84f : textWidth + buttons + 10f > width ? 44f : 0f;
-        return new(title, hint, adjust, reset, MathF.Min(width, adjustWidth), MathF.Min(width, resetWidth), extra);
-    }
-
-    private static (UiRect Adjust, UiRect Reset) DrawActionHeader(D2dTarget g, UiThemePalette t, UiRect inner,
-        UiIcon icon, ActionHeader header)
-    {
-        float top = inner.Y + (header.ExtraHeight > 0f ? 46f : 2f);
-        bool separateRows = header.ExtraHeight > 44f;
-        float resetX = inner.Right - header.ResetWidth;
-        float adjustX = separateRows ? inner.Right - header.AdjustWidth : resetX - 8f - header.AdjustWidth;
-        var adjust = new UiRect(adjustX, top, header.AdjustWidth, 36f);
-        var reset = new UiRect(resetX, separateRows ? top + 40f : top, header.ResetWidth, 36f);
-        float textWidth = header.ExtraHeight > 0f ? inner.Width : adjust.X - inner.X - 10f;
-        DrawThemeCardHeader(g, t, new UiRect(inner.X, inner.Y, textWidth, 42f), icon, header.Title, header.Hint);
-        return (adjust, reset);
-    }
-
-    private void RenderOsdCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AppConfig cfg, ActionHeader header)
-    {
-        float y = inner.Y;
-
-        var (adjBtn, rstBtn) = DrawActionHeader(g, t, inner, UiIcon.Monitor, header);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.osd.adjust", adjBtn, header.Adjust, fontSize: 12f, icon: UiIcon.Position, tooltip: L10n.T("Exp.OsdAdjustHint"));
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.osd.reset", rstBtn, header.Reset, fontSize: 12f, icon: UiIcon.Reset, tooltip: L10n.T("Exp.OsdResetHint"));
-        _clicks["th.osd.adjust"] = () =>
+        for (int i = 0; i < navCount; i++)
         {
-            if (_actions.Host.IsOsdAdjusting) _actions.Host.CancelOsdAdjust();
-            else _actions.Host.BeginOsdAdjust();
-        };
-        _clicks["th.osd.reset"] = ResetOsdSettings;
-
-        y += 56f + header.ExtraHeight;
-
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
-        y += 12f;
-
-        DrawToggleRow(g, t, hit, "th.osd.volvisual", new UiRect(inner.X, y, inner.Width, 38f),
-            L10n.T("Theme.OsdVolumeVisual"), L10n.T("Theme.OsdVolumeVisualHint"), cfg.OsdVolumeVisualEnabled,
-            () => { cfg.OsdVolumeVisualEnabled = !cfg.OsdVolumeVisualEnabled; _actions.CommitSettings(notify: true); });
-        y += 44f;
-
-        DrawToggleRow(g, t, hit, "th.osd.micpersist", new UiRect(inner.X, y, inner.Width, 28f),
-            L10n.T("Theme.MicMuteOsdPersist"), null, cfg.MicMuteOsdPersistent,
-            () => { cfg.MicMuteOsdPersistent = !cfg.MicMuteOsdPersistent; _actions.CommitSettings(notify: true); });
-        y += 34f;
-
-        DrawToggleRow(g, t, hit, "th.osd.mictrack", new UiRect(inner.X, y, inner.Width, 28f),
-            L10n.T("Theme.MicMuteTrackInput"), null, cfg.MicMuteOsdDefaultInputPersistent,
-            () => { cfg.MicMuteOsdDefaultInputPersistent = !cfg.MicMuteOsdDefaultInputPersistent; _actions.CommitSettings(notify: true); });
-        y += 36f;
-
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
-        y += 12f;
-
-        var moreBtn = new UiRect(inner.Right - 96f, y - 2f, 96f, 26f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.osd.more", moreBtn, L10n.T("Exp.MoreOptions"), fontSize: 11.5f, active: _osdMoreExpanded);
-        _clicks["th.osd.more"] = () => { _osdMoreExpanded = !_osdMoreExpanded; _actions.Invalidate(); };
-        g.DrawText(L10n.T("Theme.OsdStyle"), new UiRect(inner.X, y, inner.Width - 108f, 24f), t.TextPrimary, 14.5f, 600);
-        y += 34f;
-
-        if (_osdMoreExpanded)
-        {
-            _osdWidthSliderRect = DrawLabeledSlider(g, t, hit, "th.osd.w", new UiRect(inner.X, y, inner.Width, 38f),
-                L10n.T("Exp.OsdWidthLabel"), $"{cfg.OsdWidth}px", (cfg.OsdWidth - 180f) / (600f - 180f));
-            y += 40f;
-
-            double fontScale = Math.Clamp(cfg.OsdFontScale, 0.7, 2.0);
-            _osdFontSliderRect = DrawLabeledSlider(g, t, hit, "th.osd.font", new UiRect(inner.X, y, inner.Width, 38f),
-                L10n.T("Exp.OsdFontLabel"), $"{(int)Math.Round(fontScale * 100)}%", (float)((fontScale - 0.7) / (2.0 - 0.7)));
-            y += 40f;
-
-            _osdFadeInSliderRect = DrawLabeledSlider(g, t, hit, "th.osd.fin", new UiRect(inner.X, y, inner.Width, 38f),
-                L10n.T("Exp.OsdFadeInLabel"), $"{cfg.OsdFadeInMs}ms", cfg.OsdFadeInMs / 500f);
-            y += 40f;
-
-            _osdFadeOutSliderRect = DrawLabeledSlider(g, t, hit, "th.osd.fout", new UiRect(inner.X, y, inner.Width, 38f),
-                L10n.T("Exp.OsdFadeOutLabel"), $"{cfg.OsdFadeOutMs}ms", cfg.OsdFadeOutMs / 1000f);
+            float iy = bodyTop + 2f * s + i * itemStep;
+            bool isActive = i == activeNav;
+            if (sidebarCollapsed)
+            {
+                float pillW = MathF.Max(7f, navW - 3.6f * s);
+                var pill = new UiRect(frame.X + (navW - pillW) * 0.5f, iy, pillW, itemH);
+                if (isActive)
+                {
+                    g.FillRoundedRect(pill, 2.2f * s, t.NavSelected);
+                    g.DrawRoundedRect(pill, 2.2f * s, t.Accent.WithAlphaFraction(0.45f), MathF.Max(0.75f, 0.75f * s));
+                }
+                float dotSide = MathF.Min(4.2f * s, MathF.Min(pill.Width, pill.Height) * 0.52f);
+                g.FillRoundedRect(new UiRect(pill.CenterX - dotSide * 0.5f, pill.CenterY - dotSide * 0.5f, dotSide, dotSide),
+                    1.1f * s, isActive ? t.Accent : t.TextSecondary.WithAlphaFraction(0.45f));
+            }
+            else
+            {
+                var pill = new UiRect(frame.X + 3f * s, iy, MathF.Max(12f, navW - 6f * s), itemH);
+                if (isActive)
+                {
+                    g.FillRoundedRect(pill, 2.2f * s, t.NavSelected);
+                    g.DrawRoundedRect(pill, 2.2f * s, t.Accent.WithAlphaFraction(0.45f), MathF.Max(0.75f, 0.75f * s));
+                }
+                float iconSide = MathF.Min(3.8f * s, itemH * 0.56f);
+                float iconX = pill.X + 2.8f * s;
+                var ink = isActive ? t.Accent : t.TextSecondary.WithAlphaFraction(0.48f);
+                g.FillRoundedRect(new UiRect(iconX, pill.CenterY - iconSide * 0.5f, iconSide, iconSide), 1f * s, ink);
+                float labelX = iconX + iconSide + 2.4f * s;
+                float labelW = MathF.Max(4f, (pill.Right - 3f * s - labelX) * (i % 2 == 0 ? 0.82f : 0.65f));
+                g.FillRoundedRect(new UiRect(labelX, pill.CenterY - 1.1f * s, labelW, 2.2f * s), 1.1f * s, ink);
+            }
         }
-    }
 
-    private void RenderPanelCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AppConfig cfg, ActionHeader header)
-    {
-        float y = inner.Y;
-
-        var (adjBtn, rstBtn) = DrawActionHeader(g, t, inner, UiIcon.Application, header);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.panel.adjust", adjBtn, header.Adjust, fontSize: 12f, icon: UiIcon.Position);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "th.panel.reset", rstBtn, header.Reset, fontSize: 12f, icon: UiIcon.Reset);
-        _clicks["th.panel.adjust"] = () =>
+        // Bottom theme-mode switcher capsule (vertical when collapsed, horizontal when expanded)
+        if (sidebarCollapsed)
         {
-            if (_actions.Host.IsPanelAdjusting) _actions.Host.CancelPanelAdjust();
-            else _actions.Host.BeginQuickPanelAdjust();
-        };
-        _clicks["th.panel.reset"] = () =>
-        {
-            _actions.Host.CancelPanelAdjust();
-            cfg.QuickPanelPosMode = "default";
-            cfg.QuickPanelCustomX = -1;
-            cfg.QuickPanelCustomY = -1;
-            if (!_actions.CommitSettings(notify: true)) return;
-            _actions.ShowNotice(L10n.T("Exp.PanelPosResetDone"));
-        };
-
-        y += 56f + header.ExtraHeight;
-
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
-        y += 12f;
-
-        string positionHint = L10n.T("Exp.PanelPosHint2");
-        float hintHeight = D2dSharedContext.Instance.MeasureText(positionHint, UiMetrics.FontFamily, 11.5f, 400, inner.Width, 100f, true).Height;
-        g.DrawText(positionHint, new UiRect(inner.X, y, inner.Width, hintHeight), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
-        y += hintHeight + 12f;
-
-        int pHeight = Math.Clamp(cfg.QuickPanelHeight, 350, 850);
-        _panelHeightSliderRect = DrawLabeledSlider(g, t, hit, "th.panel.h", new UiRect(inner.X, y, inner.Width, 38f),
-            L10n.T("Exp.PanelHeight"), $"{pHeight} px", (pHeight - 350f) / (850f - 350f));
-        y += 44f;
-
-        DrawToggleRow(g, t, hit, "th.panel.peak", new UiRect(inner.X, y, inner.Width, 30f),
-            L10n.T("Theme.AppPeakMeter"), null, cfg.ShowAppPeakMeter,
-            () => { cfg.ShowAppPeakMeter = !cfg.ShowAppPeakMeter; _actions.CommitSettings(notify: true); });
-        y += 38f;
-
-        DrawToggleRow(g, t, hit, "th.panel.legacy", new UiRect(inner.X, y, inner.Width, 38f),
-            L10n.T("Theme.PanelLegacyRows"), L10n.T("Theme.PanelLegacyRowsHint"), cfg.QuickPanelUseLegacyAppRows,
-            () => { cfg.QuickPanelUseLegacyAppRows = !cfg.QuickPanelUseLegacyAppRows; _actions.CommitSettings(notify: true); });
-        y += 46f;
-
-        if (cfg.QuickPanelUseLegacyAppRows)
-        {
-            DrawToggleRow(g, t, hit, "th.panel.compactOut", new UiRect(inner.X + 20f, y, inner.Width - 20f, 36f),
-                L10n.T("Theme.PanelCompactOutputName"), L10n.T("Theme.PanelCompactOutputNameHint"), cfg.QuickPanelCompactShowOutputName,
-                () => { cfg.QuickPanelCompactShowOutputName = !cfg.QuickPanelCompactShowOutputName; _actions.CommitSettings(notify: true); });
+            float swW = MathF.Min(navW - 4.4f * s, 7.6f * s);
+            var swRect = new UiRect(frame.X + (navW - swW) * 0.5f, bodyBottom - switcherH, swW, switcherH);
+            g.FillRoundedRect(swRect, 2.5f * s, t.SurfaceAlt.WithAlphaFraction(0.75f));
+            g.DrawRoundedRect(swRect, 2.5f * s, t.Border.WithAlphaFraction(0.60f), MathF.Max(0.7f, 0.7f * s));
+            float dotR = MathF.Min(1.25f * s, swW * 0.22f);
+            int activeDot = t.IsDark ? 2 : 1;
+            for (int d = 0; d < 3; d++)
+            {
+                float dy = swRect.Y + switcherH * (0.22f + d * 0.28f);
+                g.FillEllipse(swRect.CenterX, dy, dotR, dotR, d == activeDot ? t.Accent : t.TextSecondary.WithAlphaFraction(0.42f));
+            }
         }
         else
         {
-            DrawToggleRow(g, t, hit, "th.panel.fullOut", new UiRect(inner.X, y, inner.Width, 36f),
-                L10n.T("Theme.PanelOutputName"), L10n.T("Theme.PanelOutputNameHint"), cfg.QuickPanelShowOutputName,
-                () => { cfg.QuickPanelShowOutputName = !cfg.QuickPanelShowOutputName; _actions.CommitSettings(notify: true); });
+            var swRect = new UiRect(frame.X + 3.5f * s, bodyBottom - switcherH, MathF.Max(14f, navW - 7f * s), switcherH);
+            g.FillRoundedRect(swRect, 2.5f * s, t.SurfaceAlt.WithAlphaFraction(0.75f));
+            g.DrawRoundedRect(swRect, 2.5f * s, t.Border.WithAlphaFraction(0.60f), MathF.Max(0.7f, 0.7f * s));
+            float dotR = MathF.Min(1.3f * s, switcherH * 0.22f);
+            int activeDot = t.IsDark ? 2 : 1;
+            for (int d = 0; d < 3; d++)
+            {
+                float dx = swRect.X + swRect.Width * (0.22f + d * 0.28f);
+                g.FillEllipse(dx, swRect.CenterY, dotR, dotR, d == activeDot ? t.Accent : t.TextSecondary.WithAlphaFraction(0.42f));
+            }
+        }
+
+        // 3. Main Content Area (clean translucent page header + 2 stacked wireframe cards)
+        float cx = navRight + 6f * s;
+        float cw = MathF.Max(26f, frame.Right - cx - 6f * s);
+        float cy = bodyTop + 1.5f * s;
+
+        // Page title & subtitle
+        g.FillRoundedRect(new UiRect(cx, cy, MathF.Min(22f * s, cw * 0.26f), 3.6f * s), 1.6f * s, t.TextPrimary.WithAlphaFraction(0.72f));
+        cy += 5.4f * s;
+        g.FillRoundedRect(new UiRect(cx, cy, MathF.Min(54f * s, cw * 0.56f), 2f * s), 1f * s, t.TextSecondary.WithAlphaFraction(0.42f));
+        cy += 5.5f * s;
+
+        float remH = MathF.Max(22f, bodyBottom - cy);
+        float cardGap = 4f * s;
+        float card1H = MathF.Max(16f, (remH - cardGap) * 0.50f);
+        float card2H = MathF.Max(12f, remH - cardGap - card1H);
+        var cardWash = t.SurfaceBg.WithAlphaFraction(0.16f);
+        var cardEdge = t.Border.WithAlphaFraction(0.62f);
+        float cardRadius = 3.5f * s;
+        float edgeStroke = MathF.Max(0.8f, 0.85f * s);
+
+        // Card 1: Theme/Control card silhouette (swatch + bar + accent slider)
+        var card1 = new UiRect(cx, cy, cw, card1H);
+        g.FillRoundedRect(card1, cardRadius, cardWash);
+        g.DrawRoundedRect(card1, cardRadius, cardEdge, edgeStroke);
+        var c1 = card1.Deflate(4.5f * s, 4f * s);
+        if (c1.Height >= 10f && c1.Width >= 20f)
+        {
+            float swSize = MathF.Min(5.5f * s, c1.Height * 0.34f);
+            g.FillRoundedRect(new UiRect(c1.X, c1.Y, swSize, swSize), 1.5f * s, t.Accent);
+            g.FillRoundedRect(new UiRect(c1.X + swSize + 3.5f * s, c1.Y + swSize * 0.25f, MathF.Min(36f * s, c1.Width * 0.42f), 2.4f * s),
+                1.2f * s, t.TextSecondary.WithAlphaFraction(0.50f));
+
+            // Subtle accent slider bar at bottom of Card 1
+            float trackY = c1.Bottom - 2.4f * s;
+            float trackW = MathF.Max(14f, c1.Width * 0.68f);
+            var track = new UiRect(c1.X, trackY, trackW, 2.2f * s);
+            g.FillRoundedRect(track, 1.1f * s, t.SliderBg.WithAlphaFraction(0.75f));
+            g.FillRoundedRect(new UiRect(track.X, track.Y, trackW * 0.72f, track.Height), 1.1f * s, t.Accent);
+            g.FillEllipse(track.X + trackW * 0.72f, track.CenterY, 2.2f * s, 2.2f * s, t.Accent);
+        }
+
+        // Card 2: Lower control card silhouette (mini segmented tab + toggle rows)
+        if (card2H >= 14f)
+        {
+            var card2 = new UiRect(cx, card1.Bottom + cardGap, cw, card2H);
+            g.FillRoundedRect(card2, cardRadius, cardWash);
+            g.DrawRoundedRect(card2, cardRadius, cardEdge, edgeStroke);
+            var c2 = card2.Deflate(4.5f * s, 3.8f * s);
+            if (c2.Height >= 8f && c2.Width >= 20f)
+            {
+                // Mini segmented tab on top-left
+                float segW = MathF.Min(32f * s, c2.Width * 0.38f);
+                float segH = MathF.Min(6.5f * s, c2.Height * 0.36f);
+                var seg = new UiRect(c2.X, c2.Y, segW, segH);
+                g.FillRoundedRect(seg, 1.8f * s, t.SurfaceAlt.WithAlphaFraction(0.7f));
+                g.FillRoundedRect(new UiRect(seg.X + 1f * s, seg.Y + 1f * s, segW * 0.48f, MathF.Max(2f, segH - 2f * s)), 1.3f * s, t.NavSelected);
+
+                // Bottom mini switch row
+                float rowY = c2.Bottom - 4f * s;
+                if (rowY > seg.Bottom + 2f * s)
+                {
+                    g.FillRoundedRect(new UiRect(c2.X, rowY + 0.8f * s, MathF.Min(38f * s, c2.Width * 0.45f), 2.2f * s), 1.1f * s, t.TextSecondary.WithAlphaFraction(0.42f));
+                    float miniSwW = 8.5f * s, miniSwH = 4.4f * s;
+                    var miniSw = new UiRect(c2.Right - miniSwW, rowY, miniSwW, miniSwH);
+                    g.FillRoundedRect(miniSw, miniSwH * 0.5f, t.Accent);
+                    g.FillEllipse(miniSw.Right - miniSwH * 0.5f, miniSw.CenterY, miniSwH * 0.34f, miniSwH * 0.34f, t.OnAccent);
+                }
+            }
+        }
+
+        g.PopClip();
+    }
+
+    private const float BehaviorCtrlHeight = 28f;
+    private const float BehaviorSchematicGap = 16f;
+    private const float BehaviorSchematicBelowHeight = 134f;
+
+    private readonly record struct BehaviorSizing(
+        float TabsWidth, float AdjustWidth, float ResetWidth, bool HeaderWrapped,
+        float BannerHeight, bool SideBySide, float SchematicWidth, bool TwoColSliders,
+        bool OsdVolStacked, bool OsdMicStacked, bool PanelLayoutStacked,
+        float LeftHeight, float Height);
+
+    private static float MeasureThemeText(string text, float size, int weight = 400) =>
+        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, weight, 800f, 40f, false).Width);
+
+    private static float MeasureCompactButton(string label, float maxWidth) =>
+        MathF.Min(maxWidth, UiPrimitives.MeasureSecondaryButtonWidth(label, 12f, hasIcon: true, bold: true, minWidth: 68f));
+
+    private BehaviorSizing MeasureBehaviorCard(float width)
+    {
+        bool isPanel = _behaviorPanelTab;
+        bool adjusting = isPanel ? _actions.Host.IsPanelAdjusting : _actions.Host.IsOsdAdjusting;
+        ReadOnlySpan<UiTextSegment> tabs =
+        [
+            new("th.beh.tab.osd", L10n.T("Th.OsdTab")),
+            new("th.beh.tab.panel", L10n.T("Th.QuickPanelTab")),
+        ];
+        Span<float> tabW = stackalloc float[2];
+        float tabsWidth = MathF.Min(width, UiSegmentedSwitch.MeasureTextSegments(tabs, tabW, 11.5f, 18f, 64f));
+
+        string adjustLabel = L10n.T(adjusting ? (isPanel ? "Exp.PanelPosAdjustCancel" : "Exp.OsdAdjustCancel") : "Exp.PanelPosAdjust");
+        string resetLabel = L10n.T("Th.ResetShort");
+        float adjustWidth = MeasureCompactButton(adjustLabel, width * 0.6f);
+        float resetWidth = MeasureCompactButton(resetLabel, width * 0.35f);
+        float buttonsWidth = adjustWidth + 8f + resetWidth;
+        bool headerWrapped = tabsWidth + 12f + buttonsWidth > width;
+        float headerH = headerWrapped ? BehaviorCtrlHeight * 2f + 8f : BehaviorCtrlHeight;
+
+        float bannerHeight = 0f;
+        if (adjusting)
+        {
+            string hint = L10n.T(isPanel ? "Exp.PanelPosHint2" : "Exp.OsdAdjustHint");
+            float h = D2dSharedContext.Instance.MeasureText(hint, UiMetrics.FontFamily, 11.5f, 400, MathF.Max(60f, width - 20f), 80f, wrap: true).Height;
+            bannerHeight = MathF.Max(28f, MathF.Ceiling(h) + 12f);
+        }
+
+        bool sideBySide = width >= 580f;
+        float schematicWidth = sideBySide ? Math.Clamp(width * 0.34f, 198f, 238f) : width;
+        float leftWidth = sideBySide ? MathF.Max(1f, width - schematicWidth - BehaviorSchematicGap) : width;
+
+        bool twoColSliders = leftWidth >= 400f;
+        bool osdVolStacked = false, osdMicStacked = false, panelLayoutStacked = false;
+        float leftHeight;
+
+        if (!isPanel)
+        {
+            ReadOnlySpan<UiTextSegment> visSegs = [new("a", L10n.T("Th.OsdVolumeBar")), new("b", L10n.T("Th.OsdVolumeText"))];
+            Span<float> visW = stackalloc float[2];
+            float visBarW = UiSegmentedSwitch.MeasureTextSegments(visSegs, visW, 11.5f, 16f, 46f);
+            osdVolStacked = MeasureThemeText(L10n.T("Th.OsdVolumeStyle"), 12.5f, 500) + 12f + visBarW > leftWidth;
+
+            ReadOnlySpan<UiTextSegment> micSegs = [new("a", L10n.T("Th.MicMuteOff")), new("b", L10n.T("Th.MicMuteAll")), new("c", L10n.T("Th.MicMuteDefault"))];
+            Span<float> micW = stackalloc float[3];
+            float micBarW = UiSegmentedSwitch.MeasureTextSegments(micSegs, micW, 11.5f, 14f, 40f);
+            osdMicStacked = MeasureThemeText(L10n.T("Th.MicMutePersist"), 12.5f, 500) + 12f + micBarW > leftWidth;
+
+            float row1H = osdVolStacked ? 20f + 4f + BehaviorCtrlHeight : BehaviorCtrlHeight;
+            float row2H = osdMicStacked ? 20f + 4f + BehaviorCtrlHeight : BehaviorCtrlHeight;
+            float slidersH = twoColSliders ? 28f * 2f + 6f : 28f * 4f + 6f * 3f;
+            leftHeight = row1H + 10f + row2H + 19f + slidersH;
+        }
+        else
+        {
+            ReadOnlySpan<UiTextSegment> laySegs = [new("a", L10n.T("Th.LayoutTwoRow")), new("b", L10n.T("Th.LayoutCompact"))];
+            Span<float> layW = stackalloc float[2];
+            float layBarW = UiSegmentedSwitch.MeasureTextSegments(laySegs, layW, 11.5f, 16f, 56f);
+            panelLayoutStacked = MeasureThemeText(L10n.T("Th.AppRowLayout"), 12.5f, 500) + 12f + layBarW > leftWidth;
+
+            float layoutRowH = panelLayoutStacked ? 20f + 4f + BehaviorCtrlHeight : BehaviorCtrlHeight;
+            leftHeight = 30f + 10f + layoutRowH + 18f + 28f + 6f + 28f;
+        }
+
+        float bodyHeight = sideBySide ? MathF.Max(leftHeight, 146f) : leftHeight + 14f + BehaviorSchematicBelowHeight;
+        float total = headerH + 20f + (bannerHeight > 0f ? bannerHeight + 10f : 0f) + bodyHeight;
+        return new(tabsWidth, adjustWidth, resetWidth, headerWrapped, bannerHeight, sideBySide, schematicWidth,
+            twoColSliders, osdVolStacked, osdMicStacked, panelLayoutStacked, leftHeight, total);
+    }
+
+    private void RenderBehaviorCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, BehaviorSizing sizing, AppConfig cfg)
+    {
+        bool isPanel = _behaviorPanelTab;
+        bool adjusting = isPanel ? _actions.Host.IsPanelAdjusting : _actions.Host.IsOsdAdjusting;
+        float y = inner.Y;
+
+        // --- Unified Header: [ Screen OSD | Quick Panel ] + Contextual [ Adjust ] [ Reset ] ---
+        ReadOnlySpan<UiTextSegment> tabs =
+        [
+            new("th.beh.tab.osd", L10n.T("Th.OsdTab")),
+            new("th.beh.tab.panel", L10n.T("Th.QuickPanelTab")),
+        ];
+        Span<float> tabW = stackalloc float[2];
+        UiSegmentedSwitch.MeasureTextSegments(tabs, tabW, 11.5f, 18f, 64f);
+        var tabRect = new UiRect(inner.X, y, sizing.TabsWidth, BehaviorCtrlHeight);
+        UiSegmentedSwitch.DrawTextSegments(g, t, hit, tabRect, tabs, tabW, isPanel ? 1 : 0, true, 11.5f, _switches);
+        _clicks["th.beh.tab.osd"] = () => SwitchBehaviorTab(panel: false);
+        _clicks["th.beh.tab.panel"] = () => SwitchBehaviorTab(panel: true);
+
+        float btnY = sizing.HeaderWrapped ? y + BehaviorCtrlHeight + 8f : y;
+        var rstRect = new UiRect(inner.Right - sizing.ResetWidth, btnY, sizing.ResetWidth, BehaviorCtrlHeight);
+        var adjRect = new UiRect(rstRect.X - 8f - sizing.AdjustWidth, btnY, sizing.AdjustWidth, BehaviorCtrlHeight);
+        string adjustLabel = L10n.T(adjusting ? (isPanel ? "Exp.PanelPosAdjustCancel" : "Exp.OsdAdjustCancel") : "Exp.PanelPosAdjust");
+        string adjustId = isPanel ? "th.panel.adjust" : "th.osd.adjust";
+        string resetId = isPanel ? "th.panel.reset" : "th.osd.reset";
+
+        UiPrimitives.DrawSecondaryButton(g, t, hit, adjustId, adjRect, adjustLabel, fontSize: 12f, icon: UiIcon.Position,
+            active: adjusting, tooltip: L10n.T(isPanel ? "Exp.PanelPosHint2" : "Exp.OsdAdjustHint"));
+        UiPrimitives.DrawSecondaryButton(g, t, hit, resetId, rstRect, L10n.T("Th.ResetShort"), fontSize: 12f, icon: UiIcon.Reset,
+            tooltip: L10n.T(isPanel ? "Exp.PanelPosReset" : "Exp.OsdResetHint"));
+
+        if (isPanel)
+        {
+            _clicks[adjustId] = () =>
+            {
+                if (_actions.Host.IsPanelAdjusting) _actions.Host.CancelPanelAdjust();
+                else _actions.Host.BeginQuickPanelAdjust();
+            };
+            _clicks[resetId] = () =>
+            {
+                _actions.Host.CancelPanelAdjust();
+                cfg.QuickPanelPosMode = "default";
+                cfg.QuickPanelCustomX = -1;
+                cfg.QuickPanelCustomY = -1;
+                if (!_actions.CommitSettings(notify: true)) return;
+                _actions.ShowNotice(L10n.T("Exp.PanelPosResetDone"));
+            };
+        }
+        else
+        {
+            _clicks[adjustId] = () =>
+            {
+                if (_actions.Host.IsOsdAdjusting) _actions.Host.CancelOsdAdjust();
+                else _actions.Host.BeginOsdAdjust();
+            };
+            _clicks[resetId] = ResetOsdSettings;
+        }
+
+        y = btnY + BehaviorCtrlHeight + 10f;
+        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
+        y += 10f;
+
+        // --- Conditional Drag Guide Banner (only while actively adjusting position) ---
+        if (sizing.BannerHeight > 0f)
+        {
+            var banner = new UiRect(inner.X, y, inner.Width, sizing.BannerHeight);
+            g.FillRoundedRect(banner, 7f, t.Accent.WithAlphaFraction(t.IsDark ? 0.14f : 0.10f));
+            g.DrawRoundedRect(banner, 7f, t.Accent.WithAlphaFraction(0.42f), 1f);
+            g.DrawText(L10n.T(isPanel ? "Exp.PanelPosHint2" : "Exp.OsdAdjustHint"), banner.Deflate(10f, 5f),
+                t.TextPrimary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: true);
+            y += sizing.BannerHeight + 10f;
+        }
+
+        float bodyHeight = MathF.Max(1f, inner.Bottom - y);
+        float leftWidth = sizing.SideBySide ? MathF.Max(1f, inner.Width - sizing.SchematicWidth - BehaviorSchematicGap) : inner.Width;
+        var leftArea = new UiRect(inner.X, y, leftWidth, sizing.SideBySide ? bodyHeight : sizing.LeftHeight);
+        var schematicArea = sizing.SideBySide
+            ? new UiRect(inner.Right - sizing.SchematicWidth, y, sizing.SchematicWidth, bodyHeight)
+            : new UiRect(inner.X, leftArea.Bottom + 14f, inner.Width, BehaviorSchematicBelowHeight);
+
+        if (!isPanel)
+        {
+            _panelHeightSliderRect = default;
+            RenderOsdTabControls(g, t, hit, leftArea, sizing, cfg);
+            DrawOsdSchematic(g, t, schematicArea, cfg, _actions.Host.IsOsdAdjusting);
+        }
+        else
+        {
+            _osdWidthSliderRect = _osdFontSliderRect = _osdFadeInSliderRect = _osdFadeOutSliderRect = default;
+            RenderPanelTabControls(g, t, hit, leftArea, sizing, cfg);
+            DrawPanelSchematic(g, t, schematicArea, cfg);
         }
     }
 
-    private static void DrawSectionBadgeHeader(D2dTarget g, UiThemePalette t, UiRect rect, UiIcon icon, string title, string hint)
+    private void SwitchBehaviorTab(bool panel)
     {
-        var iconBg = new UiRect(rect.X, rect.Y + 2f, 32f, 32f);
-        g.FillRoundedRect(iconBg, 16f, t.NavSelected);
-        g.DrawIcon(icon, iconBg.Deflate(8f), t.Accent, 1.8f);
-        g.DrawText(title, new UiRect(rect.X + 42f, rect.Y, rect.Width - 42f, 20f), t.TextPrimary, 14.5f, 600);
-        g.DrawText(hint, new UiRect(rect.X + 42f, rect.Y + 21f, rect.Width - 42f, 18f), t.TextSecondary, 11.5f, 400);
+        if (_behaviorPanelTab == panel) return;
+        FinishSliderDrag(preview: false);
+        _behaviorPanelTab = panel;
+        _actions.Invalidate();
     }
 
-    private static void DrawThemeCardHeader(D2dTarget g, UiThemePalette t, UiRect rect, UiIcon icon, string title, string hint)
+    private void RenderOsdTabControls(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect area, BehaviorSizing sizing, AppConfig cfg)
     {
-        var iconBg = new UiRect(rect.X, rect.Y + 1f, 40f, 40f);
-        g.FillRoundedRect(iconBg, 14f, t.NavSelected);
-        g.DrawIcon(icon, new UiRect(iconBg.CenterX - 10.5f, iconBg.CenterY - 10.5f, 21f, 21f), t.Accent, 1.8f);
-        g.DrawText(title, new UiRect(rect.X + 52f, rect.Y, rect.Width - 52f, 22f), t.TextPrimary, 16f, 600);
-        g.DrawText(hint, new UiRect(rect.X + 52f, rect.Y + 24f, rect.Width - 52f, 18f), t.TextSecondary, 11.5f, 400);
+        float y = area.Y;
+
+        // Row 1: Volume Display [ Volume bar | Text ]
+        ReadOnlySpan<UiTextSegment> visSegs =
+        [
+            new("th.osd.vis.bar", L10n.T("Th.OsdVolumeBar")),
+            new("th.osd.vis.text", L10n.T("Th.OsdVolumeText")),
+        ];
+        Span<float> visW = stackalloc float[2];
+        float visBarW = MathF.Min(area.Width, UiSegmentedSwitch.MeasureTextSegments(visSegs, visW, 11.5f, 16f, 46f));
+        y += DrawSegmentedSettingRow(g, t, hit, area.X, y, area.Width, L10n.T("Th.OsdVolumeStyle"), L10n.T("Theme.OsdVolumeVisualHint"),
+            visSegs, visW, visBarW, cfg.OsdVolumeVisualEnabled ? 0 : 1, sizing.OsdVolStacked);
+        _clicks["th.osd.vis.bar"] = () => SetOsdVolumeVisual(true);
+        _clicks["th.osd.vis.text"] = () => SetOsdVolumeVisual(false);
+        y += 10f;
+
+        // Row 2: Mic Mute Persistence [ Off | All muted | Default mic ]
+        ReadOnlySpan<UiTextSegment> micSegs =
+        [
+            new("th.osd.mic.off", L10n.T("Th.MicMuteOff")),
+            new("th.osd.mic.all", L10n.T("Th.MicMuteAll"), Tooltip: L10n.T("Theme.MicMuteOsdPersist")),
+            new("th.osd.mic.default", L10n.T("Th.MicMuteDefault"), Tooltip: L10n.T("Theme.MicMuteTrackInput")),
+        ];
+        Span<float> micW = stackalloc float[3];
+        float micBarW = MathF.Min(area.Width, UiSegmentedSwitch.MeasureTextSegments(micSegs, micW, 11.5f, 14f, 40f));
+        int micSelected = cfg.MicMuteOsdDefaultInputPersistent ? 2 : cfg.MicMuteOsdPersistent ? 1 : 0;
+        y += DrawSegmentedSettingRow(g, t, hit, area.X, y, area.Width, L10n.T("Th.MicMutePersist"), null,
+            micSegs, micW, micBarW, micSelected, sizing.OsdMicStacked);
+        _clicks["th.osd.mic.off"] = () => SetMicMuteMode(0);
+        _clicks["th.osd.mic.all"] = () => SetMicMuteMode(1);
+        _clicks["th.osd.mic.default"] = () => SetMicMuteMode(2);
+
+        // Divider + 2x2 Compact Size & Animation Sliders
+        y += 10f;
+        g.DrawLine(area.X, y, area.Right, y, t.Border, 1f, roundCaps: false);
+        y += 9f;
+
+        double fontScale = Math.Clamp(cfg.OsdFontScale, 0.7, 2.0);
+        if (sizing.TwoColSliders)
+        {
+            const float colGap = 14f;
+            float colW = (area.Width - colGap) * 0.5f;
+            float rx = area.X + colW + colGap;
+
+            _osdWidthSliderRect = DrawCompactSlider(g, t, hit, "th.osd.w", new UiRect(area.X, y, colW, 28f),
+                L10n.T("Th.OsdWidthShort"), $"{cfg.OsdWidth}px", (cfg.OsdWidth - 180f) / (600f - 180f), L10n.T("Exp.OsdWidthLabel"));
+            _osdFontSliderRect = DrawCompactSlider(g, t, hit, "th.osd.font", new UiRect(rx, y, colW, 28f),
+                L10n.T("Th.OsdFontShort"), $"{(int)Math.Round(fontScale * 100)}%", (float)((fontScale - 0.7) / (2.0 - 0.7)), L10n.T("Exp.OsdFontLabel"));
+            y += 34f;
+            _osdFadeInSliderRect = DrawCompactSlider(g, t, hit, "th.osd.fin", new UiRect(area.X, y, colW, 28f),
+                L10n.T("Th.OsdFadeInShort"), $"{cfg.OsdFadeInMs}ms", cfg.OsdFadeInMs / 500f, L10n.T("Exp.OsdFadeInLabel"));
+            _osdFadeOutSliderRect = DrawCompactSlider(g, t, hit, "th.osd.fout", new UiRect(rx, y, colW, 28f),
+                L10n.T("Th.OsdFadeOutShort"), $"{cfg.OsdFadeOutMs}ms", cfg.OsdFadeOutMs / 1000f, L10n.T("Exp.OsdFadeOutLabel"));
+        }
+        else
+        {
+            _osdWidthSliderRect = DrawCompactSlider(g, t, hit, "th.osd.w", new UiRect(area.X, y, area.Width, 28f),
+                L10n.T("Th.OsdWidthShort"), $"{cfg.OsdWidth}px", (cfg.OsdWidth - 180f) / (600f - 180f), L10n.T("Exp.OsdWidthLabel"));
+            y += 34f;
+            _osdFontSliderRect = DrawCompactSlider(g, t, hit, "th.osd.font", new UiRect(area.X, y, area.Width, 28f),
+                L10n.T("Th.OsdFontShort"), $"{(int)Math.Round(fontScale * 100)}%", (float)((fontScale - 0.7) / (2.0 - 0.7)), L10n.T("Exp.OsdFontLabel"));
+            y += 34f;
+            _osdFadeInSliderRect = DrawCompactSlider(g, t, hit, "th.osd.fin", new UiRect(area.X, y, area.Width, 28f),
+                L10n.T("Th.OsdFadeInShort"), $"{cfg.OsdFadeInMs}ms", cfg.OsdFadeInMs / 500f, L10n.T("Exp.OsdFadeInLabel"));
+            y += 34f;
+            _osdFadeOutSliderRect = DrawCompactSlider(g, t, hit, "th.osd.fout", new UiRect(area.X, y, area.Width, 28f),
+                L10n.T("Th.OsdFadeOutShort"), $"{cfg.OsdFadeOutMs}ms", cfg.OsdFadeOutMs / 1000f, L10n.T("Exp.OsdFadeOutLabel"));
+        }
+    }
+
+    private void RenderPanelTabControls(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect area, BehaviorSizing sizing, AppConfig cfg)
+    {
+        float y = area.Y;
+
+        // Row 1: Panel Height Slider
+        int pHeight = Math.Clamp(cfg.QuickPanelHeight, 350, 850);
+        string hLabel = L10n.T("Th.PanelHeightShort");
+        float hLabelW = MathF.Min(area.Width * 0.36f, MeasureThemeText(hLabel, 12.5f, 500));
+        var hLabelRect = new UiRect(area.X, y, hLabelW, 30f);
+        hit.Add("th.panel.h.label", hLabelRect, UiCursorKind.Arrow, L10n.T("Exp.PanelHeightHint"));
+        g.DrawText(hLabel, hLabelRect, t.TextPrimary, 12.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+
+        var hBadge = new UiRect(area.Right - 54f, y + 3f, 54f, 24f);
+        g.FillRoundedRect(hBadge, 6f, t.SurfaceAlt);
+        g.DrawRoundedRect(hBadge, 6f, t.Border, 1f);
+        g.DrawText($"{pHeight} px", hBadge, t.TextPrimary, 11.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
+
+        float sliderX = hLabelRect.Right + 10f;
+        _panelHeightSliderRect = new UiRect(sliderX, y, MathF.Max(60f, hBadge.X - sliderX - 10f), 30f);
+        UiPrimitives.DrawValueSlider(g, t, hit, "th.panel.h", _panelHeightSliderRect, (pHeight - 350f) / (850f - 350f));
+        y += 40f;
+
+        // Row 2: App Row Layout [ Standard | Compact ]
+        ReadOnlySpan<UiTextSegment> laySegs =
+        [
+            new("th.panel.layout.std", L10n.T("Th.LayoutTwoRow")),
+            new("th.panel.layout.compact", L10n.T("Th.LayoutCompact")),
+        ];
+        Span<float> layW = stackalloc float[2];
+        float layBarW = MathF.Min(area.Width, UiSegmentedSwitch.MeasureTextSegments(laySegs, layW, 11.5f, 16f, 56f));
+        y += DrawSegmentedSettingRow(g, t, hit, area.X, y, area.Width, L10n.T("Th.AppRowLayout"), L10n.T("Theme.PanelLegacyRowsHint"),
+            laySegs, layW, layBarW, cfg.QuickPanelUseLegacyAppRows ? 1 : 0, sizing.PanelLayoutStacked);
+        _clicks["th.panel.layout.std"] = () => SetPanelLegacyRows(false);
+        _clicks["th.panel.layout.compact"] = () => SetPanelLegacyRows(true);
+
+        // Divider + 2 Concise Toggles
+        y += 10f;
+        g.DrawLine(area.X, y, area.Right, y, t.Border, 1f, roundCaps: false);
+        y += 8f;
+
+        DrawToggleRow(g, t, hit, "th.panel.peak", new UiRect(area.X, y, area.Width, 28f),
+            L10n.T("Th.AppPeakShort"), null, cfg.ShowAppPeakMeter,
+            () => { cfg.ShowAppPeakMeter = !cfg.ShowAppPeakMeter; _actions.CommitSettings(notify: true); },
+            tooltip: L10n.T("Theme.AppPeakMeter"));
+        y += 34f;
+
+        if (cfg.QuickPanelUseLegacyAppRows)
+        {
+            DrawToggleRow(g, t, hit, "th.panel.compactOut", new UiRect(area.X, y, area.Width, 28f),
+                L10n.T("Theme.PanelCompactOutputName"), null, cfg.QuickPanelCompactShowOutputName,
+                () => { cfg.QuickPanelCompactShowOutputName = !cfg.QuickPanelCompactShowOutputName; _actions.CommitSettings(notify: true); },
+                tooltip: L10n.T("Theme.PanelCompactOutputNameHint"));
+        }
+        else
+        {
+            DrawToggleRow(g, t, hit, "th.panel.fullOut", new UiRect(area.X, y, area.Width, 28f),
+                L10n.T("Theme.PanelCompactOutputName"), null, cfg.QuickPanelShowOutputName,
+                () => { cfg.QuickPanelShowOutputName = !cfg.QuickPanelShowOutputName; _actions.CommitSettings(notify: true); },
+                tooltip: L10n.T("Theme.PanelOutputNameHint"));
+        }
+    }
+
+    private float DrawSegmentedSettingRow(
+        D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float width,
+        string label, string? tooltip, ReadOnlySpan<UiTextSegment> segments, ReadOnlySpan<float> weights,
+        float barWidth, int selected, bool stacked)
+    {
+        if (!stacked)
+        {
+            var labelRect = new UiRect(x, y, MathF.Max(1f, width - barWidth - 10f), BehaviorCtrlHeight);
+            if (!string.IsNullOrEmpty(tooltip)) hit.Add($"th.lbl.{segments[0].Id}", labelRect, UiCursorKind.Arrow, tooltip);
+            g.DrawText(label, labelRect, t.TextPrimary, 12.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, new UiRect(x + width - barWidth, y, barWidth, BehaviorCtrlHeight),
+                segments, weights, selected, true, 11.5f, _switches);
+            return BehaviorCtrlHeight;
+        }
+
+        var topLabel = new UiRect(x, y, width, 20f);
+        if (!string.IsNullOrEmpty(tooltip)) hit.Add($"th.lbl.{segments[0].Id}", topLabel, UiCursorKind.Arrow, tooltip);
+        g.DrawText(label, topLabel, t.TextPrimary, 12.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+        UiSegmentedSwitch.DrawTextSegments(g, t, hit, new UiRect(x, y + 24f, MathF.Min(width, MathF.Max(barWidth, width)), BehaviorCtrlHeight),
+            segments, weights, selected, true, 11.5f, _switches);
+        return 24f + BehaviorCtrlHeight;
+    }
+
+    private static UiRect DrawCompactSlider(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect,
+        string label, string valText, float norm01, string? tooltip = null)
+    {
+        float labelW = MathF.Min(rect.Width * 0.34f, MathF.Max(34f, MeasureThemeText(label, 11.5f, 400) + 2f));
+        var labelRect = new UiRect(rect.X, rect.Y, labelW, rect.Height);
+        if (!string.IsNullOrEmpty(tooltip)) hit.Add($"{id}.lbl", labelRect, UiCursorKind.Arrow, tooltip);
+        g.DrawText(label, labelRect, t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+
+        const float valW = 44f;
+        var valRect = new UiRect(rect.Right - valW, rect.Y, valW, rect.Height);
+        g.DrawText(valText, valRect, t.TextPrimary, 11.5f, 500, UiTextAlign.Trailing, UiVertAlign.Center,
+            fontFamily: UiMetrics.MonoFontFamily);
+
+        float sliderX = labelRect.Right + 6f;
+        var sliderRect = new UiRect(sliderX, rect.Y, MathF.Max(42f, valRect.X - sliderX - 6f), rect.Height);
+        UiPrimitives.DrawValueSlider(g, t, hit, id, sliderRect, Math.Clamp(norm01, 0f, 1f));
+        return sliderRect;
+    }
+
+    private static void DrawOsdSchematic(D2dTarget g, UiThemePalette t, UiRect rect, AppConfig cfg, bool adjusting)
+    {
+        g.FillRoundedRect(rect, 10f, t.SurfaceAlt);
+        g.DrawRoundedRect(rect, 10f, t.Border, 1f);
+        var inner = rect.Deflate(10f);
+
+        g.DrawText(L10n.T("Th.OsdSchematicTitle"), new UiRect(inner.X, inner.Y, inner.Width - 46f, 18f),
+            t.TextSecondary, 11.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+        g.DrawText($"{cfg.OsdWidth}px", new UiRect(inner.Right - 46f, inner.Y, 46f, 18f),
+            t.TextSecondary.WithAlphaFraction(0.75f), 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center,
+            fontFamily: UiMetrics.MonoFontFamily);
+
+        // Mirrors OsdWindow.OnRender verbatim in miniature:
+        // Title (OsdTitleText) -> [Speaker icon + big Accent % + full-width OsdAccent track] or [big Accent % text]
+        float contentTop = inner.Y + 22f;
+        float badgeSpace = 24f;
+        float availableH = MathF.Max(40f, inner.Bottom - contentTop - badgeSpace);
+
+        float widthRatio = Math.Clamp((cfg.OsdWidth - 180f) / (600f - 180f), 0f, 1f);
+        float cardW = inner.Width * (0.60f + widthRatio * 0.38f);
+        float rawFontScale = (float)Math.Clamp(cfg.OsdFontScale, 0.7, 2.0);
+        float s = Math.Clamp(0.62f * rawFontScale, 0.46f, 0.96f);
+        bool hasVol = cfg.OsdVolumeVisualEnabled;
+
+        void ComputeOsdMetrics(float scale, out float padX, out float padY, out float titleH, out float rowGap, out float valueRowH, out float trackGap, out float trackH, out float totalH)
+        {
+            padX = MathF.Max(8f, 14f * scale);
+            padY = MathF.Max(5f, 8f * scale);
+            titleH = MathF.Max(12f, 16f * scale);
+            rowGap = MathF.Max(1.5f, 2.5f * scale);
+            valueRowH = MathF.Max(15f, 24f * scale);
+            trackGap = MathF.Max(3.5f, 6f * scale);
+            trackH = MathF.Max(2.5f, 4f * scale);
+            totalH = padY * 2f + titleH + rowGap + valueRowH + (hasVol ? trackGap + trackH : 0f);
+        }
+
+        ComputeOsdMetrics(s, out float padX, out float padY, out float titleH, out float rowGap, out float valueRowH, out float trackGap, out float trackH, out float desiredH);
+        if (desiredH > availableH)
+        {
+            s = MathF.Max(0.36f, s * (availableH / desiredH));
+            ComputeOsdMetrics(s, out padX, out padY, out titleH, out rowGap, out valueRowH, out trackGap, out trackH, out desiredH);
+        }
+        float cardH = MathF.Min(availableH, desiredH);
+        float cardY = contentTop + MathF.Max(0f, (availableH - cardH) * 0.5f);
+        var card = new UiRect(inner.CenterX - cardW * 0.5f, cardY, cardW, cardH);
+
+        float radius = MathF.Min(10f * s, cardH * 0.35f);
+        g.FillRoundedRect(card, radius, t.SurfaceBgAlpha);
+        g.DrawRoundedRect(card, radius, adjusting ? t.Accent : t.Border, adjusting ? 1.5f : 1f);
+
+        g.PushClip(card.Deflate(1f));
+        float contentW = MathF.Max(10f, card.Width - padX * 2f);
+        var titleRect = new UiRect(card.X + padX, card.Y + padY, contentW, titleH);
+        g.DrawText(L10n.T("Th.SchematicSpeaker"), titleRect, t.OsdTitleText,
+            MathF.Max(8.5f, 12f * s), 400, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float volTop = titleRect.Bottom + rowGap;
+        if (!hasVol)
+        {
+            g.DrawText("74%", new UiRect(card.X + padX, volTop, contentW, valueRowH), t.Accent,
+                MathF.Max(11f, 18f * s), 600, UiTextAlign.Leading, UiVertAlign.Center);
+        }
+        else
+        {
+            float iconColW = MathF.Min(26f * s, contentW * 0.26f);
+            float iconSize = MathF.Min(17f * s, iconColW / 1.25f);
+            var iconBox = new UiRect(card.X + padX, volTop + (valueRowH - iconSize) * 0.5f, iconSize, iconSize);
+            g.DrawIcon(UiIcon.Speaker, iconBox, t.Accent, 1.6f);
+
+            float numSize = MathF.Min(18f * s, MathF.Max(10f, (contentW - iconColW) / 3.4f));
+            var pctRect = new UiRect(card.X + padX + iconColW, volTop, MathF.Max(10f, contentW - iconColW), valueRowH);
+            g.DrawText("74%", pctRect, t.Accent, numSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+            float trackY = MathF.Min(card.Bottom - padY - trackH, volTop + valueRowH + trackGap);
+            float trackR = trackH * 0.5f;
+            var trackRect = new UiRect(card.X + padX, trackY, contentW, trackH);
+            g.FillRoundedRect(trackRect, trackR, t.SliderBg);
+            g.FillRoundedRect(trackRect with { Width = contentW * 0.74f }, trackR, t.OsdAccent);
+        }
+        g.PopClip();
+
+        // Mic-mute persistence indicator below the OSD preview
+        int micMode = cfg.MicMuteOsdDefaultInputPersistent ? 2 : cfg.MicMuteOsdPersistent ? 1 : 0;
+        string modeShort = micMode switch
+        {
+            1 => L10n.T("Th.MicMuteAll"),
+            2 => L10n.T("Th.MicMuteDefault"),
+            _ => L10n.T("Th.MicMuteOff")
+        };
+        string fullMicLabel = $"{L10n.T("Th.MicMutePersist")}: {modeShort}";
+        bool micActive = micMode != 0;
+        float iconPad = micActive ? 14f : 0f;
+        string micLabel = MeasureThemeText(fullMicLabel, 10.5f, 500) + 16f + iconPad <= inner.Width ? fullMicLabel : modeShort;
+        float badgeW = MathF.Min(inner.Width, MeasureThemeText(micLabel, 10.5f, 500) + 16f + iconPad);
+        var micBadge = new UiRect(inner.CenterX - badgeW * 0.5f, inner.Bottom - 20f, badgeW, 20f);
+        g.FillRoundedRect(micBadge, 10f, micActive ? t.Accent.WithAlphaFraction(t.IsDark ? 0.16f : 0.11f) : t.SurfaceBg.WithAlphaFraction(0.55f));
+        g.DrawRoundedRect(micBadge, 10f, micActive ? t.Accent.WithAlphaFraction(0.42f) : t.Border, 1f);
+        if (micActive)
+        {
+            g.DrawIcon(UiIcon.MicMuted, new UiRect(micBadge.X + 7f, micBadge.CenterY - 5.5f, 11f, 11f), t.Accent, 1.6f);
+            g.DrawText(micLabel, micBadge.Deflate(20f, 0f, 7f, 0f), t.TextPrimary, 10.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+        }
+        else
+        {
+            g.DrawText(micLabel, micBadge.Deflate(8f, 0f), t.TextSecondary, 10.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+        }
+    }
+
+    private static void DrawPanelSchematic(D2dTarget g, UiThemePalette t, UiRect rect, AppConfig cfg)
+    {
+        g.FillRoundedRect(rect, 10f, t.SurfaceAlt);
+        g.DrawRoundedRect(rect, 10f, t.Border, 1f);
+        var inner = rect.Deflate(10f);
+
+        int pHeight = Math.Clamp(cfg.QuickPanelHeight, 350, 850);
+        g.DrawText(L10n.T("Th.PanelSchematicTitle"), new UiRect(inner.X, inner.Y, inner.Width - 46f, 18f),
+            t.TextSecondary, 11.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+        g.DrawText($"{pHeight}px", new UiRect(inner.Right - 46f, inner.Y, 46f, 18f),
+            t.TextSecondary.WithAlphaFraction(0.75f), 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center,
+            fontFamily: UiMetrics.MonoFontFamily);
+
+        // Mirrors QuickPanelWindow.RenderAppRow + UiPrimitives.DrawVolumeSlider(compact: true) verbatim:
+        // Left: 30x30 icon button | Middle: compact single slider OR (AppName [· OutputName] + slider) | Right: expand chevron [or OutputName + chevron]
+        // Peak meter renders INSIDE the slider track using t.AccentPeak, with solid circular Accent thumb.
+        bool legacyLayout = cfg.QuickPanelUseLegacyAppRows;
+        float contentTop = inner.Y + 22f;
+        float contentH = MathF.Max(40f, inner.Bottom - contentTop);
+
+        var panelBox = new UiRect(inner.X, contentTop + MathF.Max(0f, (contentH - (legacyLayout ? 46f : 62f)) * 0.5f),
+            inner.Width, legacyLayout ? 46f : 62f);
+        g.FillRoundedRect(panelBox, 9f, t.SurfaceBgAlpha);
+        g.DrawRoundedRect(panelBox, 9f, t.Border, 1f);
+
+        var headerRect = panelBox.Deflate(5f, 5f);
+        g.FillRoundedRect(headerRect, 7f, t.Overlay);
+        g.FillRoundedRect(new UiRect(headerRect.X + 1f, headerRect.Y + 5f, 2.5f, MathF.Max(8f, headerRect.Height - 10f)), 1.25f, t.Accent);
+
+        // Left app icon button
+        var iconBtn = new UiRect(headerRect.X + 4f, headerRect.CenterY - 13f, 26f, 26f);
+        var iconBox = new UiRect(iconBtn.CenterX - 8f, iconBtn.CenterY - 8f, 16f, 16f);
+        g.DrawText("♪", iconBox, t.TextPrimary, 13f, 600, UiTextAlign.Center, UiVertAlign.Center);
+
+        // Right expand button (matching QuickPanelWindow lines 1292-1319)
+        bool showCompactOutName = legacyLayout && cfg.QuickPanelCompactShowOutputName;
+        string outName = L10n.T("Th.SchematicHeadphones");
+        float expandW = showCompactOutName
+            ? MathF.Min(headerRect.Width * 0.34f, MathF.Max(44f, MeasureThemeText(outName, 10.5f, 400) + 18f))
+            : 26f;
+        float expandH = legacyLayout ? (showCompactOutName ? 22f : 20f) : 28f;
+        var expandRect = new UiRect(headerRect.Right - expandW - 2f, headerRect.CenterY - expandH * 0.5f, expandW, expandH);
+
+        if (showCompactOutName)
+        {
+            var outRect = new UiRect(expandRect.X + 3f, expandRect.Y, MathF.Max(8f, expandRect.Width - 15f), expandRect.Height);
+            float outFont = MeasureThemeText(outName, 10.5f, 400) > outRect.Width ? 9.5f : 10.5f;
+            g.DrawText(outName, outRect, t.TextSecondary, outFont, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            g.DrawIcon(UiIcon.ChevronDown, new UiRect(expandRect.Right - 12f, expandRect.CenterY - 4.5f, 9f, 9f),
+                t.TextSecondary, 1.8f);
+        }
+        else
+        {
+            g.DrawIcon(UiIcon.ChevronDown, new UiRect(expandRect.CenterX - 5f, expandRect.CenterY - 5f, 10f, 10f),
+                t.TextSecondary, 1.8f);
+        }
+
+        float midX = iconBtn.Right + 2f;
+        float midW = MathF.Max(36f, expandRect.X - 4f - midX);
+        if (legacyLayout)
+        {
+            DrawPreviewVolumeSlider(g, t, new UiRect(midX, headerRect.CenterY - 12f, midW, 24f), 0.78f, 0.68f, cfg.ShowAppPeakMeter);
+        }
+        else
+        {
+            string title = L10n.T("Th.SchematicMusicApp");
+            if (cfg.QuickPanelShowOutputName) title += $" · {outName}";
+            var nameRect = new UiRect(midX + 6f, headerRect.Y + 3f, MathF.Max(16f, midW - 10f), 16f);
+            float titleFont = MeasureThemeText(title, 11.5f, 600) > nameRect.Width ? 10f : 11.5f;
+            g.DrawText(title, nameRect, t.TextPrimary, titleFont, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+            DrawPreviewVolumeSlider(g, t, new UiRect(midX, headerRect.Y + 21f, midW, 26f), 0.78f, 0.68f, cfg.ShowAppPeakMeter);
+        }
+    }
+
+    private static void DrawPreviewVolumeSlider(D2dTarget g, UiThemePalette t, UiRect rect, float value01, float peak01, bool showPeak)
+    {
+        const float inset = 7f;
+        var track = new UiRect(rect.X + inset, rect.CenterY - 2f, MathF.Max(1f, rect.Width - inset * 2f), 4f);
+        g.FillRoundedRect(track, 2f, t.SliderBg);
+
+        float fillW = track.Width * Math.Clamp(value01, 0f, 1f);
+        if (fillW > 0.5f)
+            g.FillRoundedRect(track with { Width = fillW }, 2f, t.Accent);
+
+        if (showPeak && fillW > 0.5f)
+            g.FillRoundedRect(track with { Width = fillW * Math.Clamp(peak01, 0f, 1f) }, 2f, t.AccentPeak);
+
+        g.FillEllipse(track.X + fillW, rect.CenterY, 6.5f, 6.5f, t.Accent);
+    }
+
+    private void SetOsdVolumeVisual(bool visual)
+    {
+        var cfg = _actions.Config;
+        if (cfg.OsdVolumeVisualEnabled == visual) return;
+        cfg.OsdVolumeVisualEnabled = visual;
+        _actions.CommitSettings(notify: true);
+    }
+
+    private void SetMicMuteMode(int mode)
+    {
+        var cfg = _actions.Config;
+        bool all = mode == 1;
+        bool def = mode == 2;
+        if (cfg.MicMuteOsdPersistent == all && cfg.MicMuteOsdDefaultInputPersistent == def) return;
+        cfg.MicMuteOsdPersistent = all;
+        cfg.MicMuteOsdDefaultInputPersistent = def;
+        _actions.CommitSettings(notify: true);
+    }
+
+    private void SetPanelLegacyRows(bool legacy)
+    {
+        var cfg = _actions.Config;
+        if (cfg.QuickPanelUseLegacyAppRows == legacy) return;
+        cfg.QuickPanelUseLegacyAppRows = legacy;
+        _actions.CommitSettings(notify: true);
     }
 
     private void DrawToggleRow(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect,
-        string label, string? hint, bool isChecked, Action onToggle)
+        string label, string? hint, bool isChecked, Action onToggle, string? tooltip = null)
     {
-        hit.Add(id, rect, UiCursorKind.Hand);
+        hit.Add(id, rect, UiCursorKind.Hand, tooltip);
         _clicks[id] = onToggle;
-        float textW = MathF.Max(60f, rect.Width - 50f);
+        float textW = MathF.Max(60f, rect.Width - 46f);
         if (string.IsNullOrEmpty(hint))
         {
-            g.DrawText(label, new UiRect(rect.X, rect.Y, textW, rect.Height), t.TextPrimary, 13.5f, 400);
+            g.DrawText(label, new UiRect(rect.X, rect.Y, textW, rect.Height), t.TextPrimary, 12.5f, 400,
+                UiTextAlign.Leading, UiVertAlign.Center);
         }
         else
         {
-            g.DrawText(label, new UiRect(rect.X, rect.Y, textW, 20f), t.TextPrimary, 13.5f, 400);
+            g.DrawText(label, new UiRect(rect.X, rect.Y, textW, 20f), t.TextPrimary, 12.5f, 400);
             g.DrawText(hint, new UiRect(rect.X, rect.Y + 20f, textW, 18f), t.TextSecondary, 11.5f, 400);
         }
         UiPrimitives.DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked);
-    }
-
-    private static UiRect DrawLabeledSlider(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string label, string valText, float norm01)
-    {
-        g.DrawText(label, new UiRect(rect.X, rect.Y, 110f, rect.Height), t.TextPrimary, 12.5f, 400);
-        var valRect = new UiRect(rect.Right - 62f, rect.Y, 62f, rect.Height);
-        g.DrawText(valText, valRect, t.TextSecondary, 12.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
-        var sliderRect = new UiRect(rect.X + 118f, rect.Y, MathF.Max(60f, valRect.X - rect.X - 134f), rect.Height);
-        UiPrimitives.DrawValueSlider(g, t, hit, id, sliderRect, Math.Clamp(norm01, 0f, 1f));
-        return sliderRect;
     }
 
     public bool OnPointerMove(float x, float y, bool leftDown)

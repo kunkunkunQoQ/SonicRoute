@@ -26,6 +26,7 @@ namespace SonicRoute.Core.Models
                 AutoRuleAction.SetCurrentAppInputMute, AutoRuleAction.ToggleCurrentAppInputMute,
                 AutoRuleAction.SetAllAppsVolume, AutoRuleAction.AdjustAllAppsVolume,
                 AutoRuleAction.SetAllAppsMute, AutoRuleAction.ToggleAllAppsMute, AutoRuleAction.ResetAllAppRouting),
+            new AutoActionDisplayGroup("Group.Title", AutoRuleAction.CycleGroupOutput, AutoRuleAction.CycleGroupInput),
             new AutoActionDisplayGroup("Auto.GroupMic", AutoRuleAction.SetMicrophoneMute, AutoRuleAction.ToggleMicrophoneMute,
                 AutoRuleAction.SetGlobalMicMute, AutoRuleAction.ToggleGlobalMicMute,
                 AutoRuleAction.SetDefaultInputVolume, AutoRuleAction.AdjustDefaultInputVolume,

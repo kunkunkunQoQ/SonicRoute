@@ -14,5 +14,9 @@
   "Bluetooth.WindowsPlayback": "Wiedergabe über Windows",
   "Bluetooth.Failed": "Verbindung fehlgeschlagen",
   "Bluetooth.Disconnecting": "Verbindung wird getrennt…",
-  "Bluetooth.SettingsFailed": "Die Windows-Bluetooth-Einstellungen konnten nicht geöffnet werden."
+  "Bluetooth.SettingsFailed": "Die Windows-Bluetooth-Einstellungen konnten nicht geöffnet werden.",
+  "Bluetooth.Off": "Aus",
+  "Bluetooth.On": "Ein",
+  "Bluetooth.ConnectedCount": "{0} verbunden",
+  "Bluetooth.PairedSources": "Gekoppelte Bluetooth-Quellen"
 }

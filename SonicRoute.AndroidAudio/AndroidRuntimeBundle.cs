@@ -20,7 +20,8 @@ public sealed class AndroidRuntimeBundle
         return files;
     });
     private readonly object _gate = new();
-    private int _prepared;
+    private sealed record Prepared(string Path, long Bytes, DateTime LastWrite);
+    private Prepared? _prepared;
     private readonly Lazy<string> _directory;
     public string DirectoryPath => _directory.Value;
 
@@ -35,17 +36,25 @@ public sealed class AndroidRuntimeBundle
             return Path.Combine(root, identity);
         });
     }
-    private static int ComponentBit(string group) => group switch { "audio" => 2,
-        _ => throw new ArgumentException("Unknown phone runtime component.", nameof(group)) };
-    internal Task PrepareAsync(string group, CancellationToken token) => (Volatile.Read(ref _prepared) & ComponentBit(group)) != 0
+    // Only the unified audio JAR is cached. A missing, replaced or modified
+    // file must pass the original hash check again even in a long-lived client.
+    private bool PreparedAudio(string group)
+    {
+        if (group != "audio" || Volatile.Read(ref _prepared) is not { } stamp) return false;
+        var info = new FileInfo(stamp.Path);
+        return info.Exists && (info.Attributes & FileAttributes.ReparsePoint) == 0
+            && info.Length == stamp.Bytes && info.LastWriteTimeUtc == stamp.LastWrite;
+    }
+
+    internal Task PrepareAsync(string group, CancellationToken token) => token.IsCancellationRequested
+        ? Task.FromCanceled(token) : PreparedAudio(group)
         ? Task.CompletedTask : Task.Run(() => Prepare(group, token), token);
-    internal void Prepare(string group, CancellationToken token = default)
+    internal void Prepare(string group, CancellationToken token = default, bool verify = false)
     {
         lock (_gate)
         {
             token.ThrowIfCancellationRequested();
-            int bit = ComponentBit(group);
-            if ((_prepared & bit) != 0) return;
+            if (!verify && PreparedAudio(group)) return;
             var files = Files.Value.Where(f => f.Group == group).ToArray();
             if (files.Length == 0) throw new ArgumentException("Unknown phone runtime component.", nameof(group));
             RejectLinks(DirectoryPath);
@@ -55,7 +64,8 @@ public sealed class AndroidRuntimeBundle
                 token.ThrowIfCancellationRequested();
                 string path = Path.Combine(DirectoryPath, file.Path.Replace('/', Path.DirectorySeparatorChar));
                 RejectLinks(path);
-                if (Matches(path, file)) continue;
+                bool replace = File.Exists(path);
+                if (replace && Matches(path, file)) continue;
                 Directory.CreateDirectory(Path.GetDirectoryName(path)!);
                 string temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
                 try
@@ -78,12 +88,23 @@ public sealed class AndroidRuntimeBundle
                         target.Flush(true);
                     }
                     token.ThrowIfCancellationRequested();
-                    try { File.Move(temporary, path, true); }
-                    catch (IOException) when (Matches(path, file)) { } // Another process prepared the identical component.
+                    // A concurrent process may have finished while we staged the
+                    // archive. Never overwrite its valid file or mask a real ACL
+                    // error: Windows can report either sharing or access denied.
+                    try
+                    {
+                        if (!replace || !Matches(path, file)) File.Move(temporary, path, replace);
+                    }
+                    catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException) && Matches(path, file)) { }
                 }
                 finally { if (File.Exists(temporary)) File.Delete(temporary); }
             }
-            Interlocked.Or(ref _prepared, bit);
+            if (files is [{ Group: "audio" } item])
+            {
+                var info = new FileInfo(Path.Combine(DirectoryPath, item.Path));
+                if (!info.Exists || info.Length != item.Bytes) throw new IOException("Phone runtime cache changed during preparation.");
+                Volatile.Write(ref _prepared, new Prepared(info.FullName, item.Bytes, info.LastWriteTimeUtc));
+            }
         }
     }
     private static bool Matches(string path, RuntimeFile file)

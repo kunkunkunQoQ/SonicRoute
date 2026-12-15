@@ -4,8 +4,11 @@ using SonicRoute.Core.Models;
 namespace SonicRoute.Native.Ui;
 
 internal readonly record struct ComboAppIcon(UiIcon Fallback, AppConfig? Config = null, int ProcessId = 0,
-    string? IconPath = null, string? ProcessName = null, byte[]? Png = null)
+    string? IconPath = null, string? ProcessName = null, byte[]? Png = null, string? CustomFile = null)
 {
+    internal static ComboAppIcon? ForGroup(string? file) =>
+        file == null ? null : new(UiIcon.Templates, CustomFile: file);
+
     internal static ComboAppIcon ForApp(AudioAppInfo app, AppConfig config)
     {
         UiIcon fallback = app.ProcessName == "android:sonicroute:device-audio" ? UiIcon.Phone : UiIcon.Application;
@@ -21,7 +24,8 @@ internal readonly record struct ComboAppIcon(UiIcon Fallback, AppConfig? Config 
     {
         bool hasCustom = Config != null && !string.IsNullOrWhiteSpace(ProcessName)
             && AppIconFiles.GetFileName(Config, ProcessName!) != null;
-        var bitmap = hasCustom
+        var bitmap = CustomFile != null ? NativeAppIconService.GetCustomIcon(CustomFile, onLoaded)
+            : hasCustom
             ? NativeAppIconService.GetAppIcon(Config, ProcessId, IconPath, ProcessName, onLoaded)
                 ?? (Png is { Length: > 0 } fallbackPng ? NativeAppIconService.GetPngIcon(fallbackPng, onLoaded) : null)
             : Png is { Length: > 0 } png

@@ -56,7 +56,7 @@ internal static class BackgroundCropCanvas
 
     internal static BackgroundCropGeometry Draw(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect bounds,
         SharedPanelBackgroundLayout layout, bool shared, WicBackgroundImage? image, BackgroundCrops crops,
-        BackgroundPanel? editPanel = null)
+        BackgroundPanel? editPanel = null, bool sidebarCollapsed = true)
     {
         if (bounds.IsEmpty) return default;
         g.FillRoundedRect(bounds, 8f, t.WindowBg);
@@ -118,12 +118,12 @@ internal static class BackgroundCropCanvas
                 var destination = image == null ? default : BackgroundPainter.ImageDestination(source, crop, frame);
                 BackgroundPainter.Paint(g, t, image, frame, destination, radius);
             }
-            if (panel == BackgroundPanel.Main) ThemePageView.DrawMainPreviewControls(g, t, frame);
+            if (panel == BackgroundPanel.Main) ThemePageView.DrawMainPreviewControls(g, t, frame, sidebarCollapsed);
 
             string id = FrameIds[(int)panel];
             if (editing)
             {
-                hit.Add(id, frame, UiCursorKind.Hand, L10n.T(LabelKeys[(int)panel]));
+                hit.Add(id, frame, UiCursorKind.Hand, L10n.T(LabelKeys[(int)panel]) + "\n" + L10n.T("Th.BgDragFrame"));
                 g.DrawRoundedRect(frame.Deflate(1.2f), radius, t.TextPrimary.WithAlphaFraction(.75f), 2.5f);
             }
             g.DrawRoundedRect(frame.Deflate(1.2f), radius, editing ? t.Accent : t.Border,

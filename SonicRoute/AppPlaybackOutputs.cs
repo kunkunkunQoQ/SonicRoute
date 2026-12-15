@@ -123,14 +123,21 @@ internal static partial class AppPlaybackOutputs
 #endif
             return SaveSelection(result);
 
-            (bool Success, int HResult, string Message) SaveSelection((bool Success, int HResult, string Message) applied) =>
-                applied.Success && !AppPlaybackRestore.Save(pid, identity, outputs, preferred)
-                    ? (false, unchecked((int)0x80004005), L10n.T("St.SaveFailed"))
-                    : applied;
+            (bool Success, int HResult, string Message) SaveSelection((bool Success, int HResult, string Message) applied)
+            {
+                if (!applied.Success || AppPlaybackRestore.Save(pid, identity, outputs, preferred)) return applied;
+#if SONICROUTE_NATIVE_PC
+                // S_FALSE: the endpoint change succeeded; persistence did not. The caller still
+                // verifies the selected endpoint(s) and must surface this as a separate warning.
+                return (true, 1, L10n.T("St.SaveFailed"));
+#else
+                return (false, unchecked((int)0x80004005), L10n.T("St.SaveFailed"));
+#endif
+            }
         }).ConfigureAwait(false);
     }
 
-    internal static Task<bool> RestoreAsync(int pid, PlaybackAppIdentity app, string[] outputs, string preferred, Func<bool> stillWanted) =>
+    internal static Task<bool> RestoreAsync(int pid, PlaybackAppIdentity app, string[] outputs, string preferred, Func<bool> stillWanted, bool remember = true) =>
         SerializeAsync(pid, async () =>
         {
             if (!stillWanted() || PlaybackAppIdentity.Read(pid) != app) return false;
@@ -140,7 +147,7 @@ internal static partial class AppPlaybackOutputs
                 return true;
             var result = await ApplyAsync(pid, outputs, preferred, allowSpeakerMute: true).ConfigureAwait(false);
 #if SONICROUTE_PHONE
-            if (result.Success) Remember(pid, before.ToArray(), outputs, preferred);
+            if (result.Success && remember) Remember(pid, before.ToArray(), outputs, preferred);
 #endif
             if (!result.Success) System.Diagnostics.Trace.WriteLine("Playback restore: " + result.Message);
             return result.Success;

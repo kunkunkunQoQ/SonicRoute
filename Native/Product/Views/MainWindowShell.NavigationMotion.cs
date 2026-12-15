@@ -216,7 +216,8 @@ internal sealed partial class MainWindowShell
             string label = L10n.T(item.LabelKey);
             if (registerTargets)
             {
-                _hit.Add(item.Id, rect, UiCursorKind.Hand, _config.MainSidebarCollapsed || _sidebarMotion.Running ? label : null);
+                bool labelClipped = rect.Width > 60f && UiPrimitives.MeasureTextWidth(label, UiMetrics.NavFontSize, selected ? 600 : 400) > rect.Width - 52f;
+                _hit.Add(item.Id, rect, UiCursorKind.Hand, _config.MainSidebarCollapsed || _sidebarMotion.Running || labelClipped ? label : null);
                 _hit.Describe(item.Id, label, UiAccessibleRole.PageTab, selected);
             }
             var idle = UiColor.Blend(_theme.TextSecondary, _theme.TextPrimary, .45f * motion.Hover.Value);
@@ -319,11 +320,28 @@ internal sealed partial class MainWindowShell
 
     protected override void OnAnimationSettingsChanged()
     {
+#if SONICROUTE_HOLIDAYS
+        _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+        if (!IsVisible) return;
+        if (_clientAnimationsEnabled)
+        {
+            if (SyncHoliday(!IsMinimized)?.NeedsAnimation == true) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+        ResetNavigationMotion();
+        UpdateNavigationPointer();
+        _modeSlide.Set(SelectedMode);
+        if (_activePage is IViewAnimationPatch page) page.FinishAnimationPatches();
+        SyncHoliday(!IsMinimized);
+        Invalidate();
+#else
         if (!IsVisible || ClientAreaAnimationsEnabled()) return;
         ResetNavigationMotion();
         UpdateNavigationPointer();
         _modeSlide.Set(SelectedMode);
         if (_activePage is IViewAnimationPatch page) page.FinishAnimationPatches();
         Invalidate();
+#endif
     }
 }

@@ -55,6 +55,8 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
     private float _from;
     private long _animationStarted;
 
+    internal UiRect Viewport => _listRect;
+    internal UiScrollState Scroller => _scroll;
     internal bool NeedsAnimationTick => _animationStarted != 0;
     internal UiRect OverlayBounds { get; private set; }
     internal string? OverlayFocusId { get; private set; }
@@ -76,7 +78,7 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
     internal void ResetScroll() => _scroll.Offset = 0f;
 
     internal void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect area, int count,
-        Func<int, Item> getItem, bool allowExpansion = true)
+        Func<int, Item> getItem, bool allowExpansion = true, Action<Item, UiRect>? decorate = null)
     {
         _hit = hit;
         _allowExpansion = allowExpansion;
@@ -110,6 +112,7 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
             var center = new UiPoint(_listRect.X + PivotInset, y + rowHeight * 0.5f);
             var compact = GetShape(center, size, 0f, size);
             hit.AddRotated(item.Id, compact);
+            decorate?.Invoke(item, new UiRect(_listRect.X, y, Width, rowHeight));
             hit.Describe(item.Id, item.Status == null ? item.Label : item.Label + " · " + item.Status, UiAccessibleRole.ListItem, item.Selected);
             if (item.Id == raisedId)
             {

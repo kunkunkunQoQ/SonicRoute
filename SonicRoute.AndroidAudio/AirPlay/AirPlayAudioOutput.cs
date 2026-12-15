@@ -25,7 +25,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
     private readonly Func<string?[], string?[]>? _resolveOutputs;
     private ExternalAudioPreference? _initial;
     private readonly bool _rememberOnlyWhenActive;
-    private readonly AndroidPcmSource _pcm = new();
+    private readonly AndroidPcmSource _pcm;
     private readonly PcmOutputMirrors _mirrors;
     private AndroidAudioState _state = new(CaptureState.Starting);
     private string[] _extraIds = [];
@@ -41,7 +41,8 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         Func<AndroidPcmSource, string?, CancellationToken, IPcmPlayer> createPlayer,
         Func<Action, IDisposable> watchDefault, CancellationToken lifetime,
         AndroidAudioSettingsStore? preferences = null, string? preferenceKey = null, Func<string?[], string?[]>? resolveOutputs = null,
-        Func<string?, string, (int VolumePercent, bool Muted)?>? resolveMirrorGain = null)
+        Func<string?, string, (int VolumePercent, bool Muted)?>? resolveMirrorGain = null,
+        Func<string?, PcmGroupLevel>? resolveGroupLevel = null)
     {
         Name = name;
         _changed = changed; _failed = failed; _createPlayer = createPlayer; _watchDefault = watchDefault;
@@ -50,6 +51,8 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         _preferences = preferences;
         _resolveOutputs = resolveOutputs;
         PreferenceKey = preferences == null ? null : preferenceKey;
+        if (resolveGroupLevel != null) _mirrors.GroupLevel = resolveGroupLevel(preferenceKey);
+        _pcm = new() { GroupLevel = _mirrors.GroupLevel };
         if (resolveMirrorGain != null) _mirrors.InitialGain = id => resolveMirrorGain(PreferenceKey, id);
         // A display name is enough for a card, but two senders may share it.
         _rememberOnlyWhenActive = ExternalAudioPreference.IsWindowsKey(preferenceKey);
@@ -242,7 +245,8 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
     internal Task SetConfirmedOutputsAsync(string?[] outputs, string? preferred) =>
         Task.Run(() => ChangeOutputsAsync(outputs, preferred: preferred));
     internal Task SetActiveOutputsAsync(string?[] outputs, Func<bool> stillActive) => Task.Run(() => ChangeOutputsAsync(outputs, stillActive));
-    internal Task RestoreOutputsAsync(string?[] outputs, Func<bool> stillActive) => ChangeOutputsAsync(outputs, stillActive, remember: false);
+    internal Task RestoreOutputsAsync(string?[] outputs, Func<bool> stillActive, string? preferred = null) =>
+        ChangeOutputsAsync(outputs, stillActive, remember: false, preferred: preferred);
 
     private async Task ChangeOutputsAsync(string?[] desired, Func<bool>? stillActive = null, bool remember = true,
         string? preferred = null)

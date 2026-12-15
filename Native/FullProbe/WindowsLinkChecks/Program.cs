@@ -1,6 +1,12 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
+using System.Net;
+using System.Net.Security;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
+using System.Text;
 using System.Text.Json;
 using SonicRoute;
 using SonicRoute.AirPlay;
@@ -21,6 +27,30 @@ if (args is ["--presentation", var presentationRoot])
 {
     Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", Path.GetFullPath(presentationRoot));
     CheckPresentation();
+    return;
+}
+
+if (args is ["--relay", var relayRoot])
+{
+    await CheckRelayAsync(relayRoot);
+    return;
+}
+
+if (args is ["--probe-uri", var relayUri])
+{
+    Check(WindowsLinkRelayTransport.TryParseConnectionUri(relayUri, out var cfg), "parse sr-relay:// URI from relay.py");
+    var probe = await WindowsLinkRelayTransport.ProbeAsync(cfg.Endpoint, cfg.Token, cfg.CertificateFingerprint, CancellationToken.None);
+    Check(probe.Status == WindowsLinkRelayProbeStatus.Ok, $"C# probe against Python relay.py failed: {probe.Status}");
+    string idA = new('1', 64), idB = new('2', 64);
+    var tListen = WindowsLinkRelayTransport.ConnectAsync(cfg.Endpoint, cfg.Token, idB, idA, outgoing: false, CancellationToken.None, cfg.CertificateFingerprint);
+    var tDial = WindowsLinkRelayTransport.ConnectAsync(cfg.Endpoint, cfg.Token, idA, idB, outgoing: true, CancellationToken.None, cfg.CertificateFingerprint);
+    using var connListen = await tListen;
+    using var connDial = await tDial;
+    byte[] ping = "ping-from-csharp"u8.ToArray(), recv = new byte[ping.Length];
+    await connDial.Stream.WriteAsync(ping);
+    await connListen.Stream.ReadExactlyAsync(recv);
+    Check(recv.SequenceEqual(ping), "cross-language C# <-> Python relay.py payload round-trip");
+    Console.WriteLine($"PASS cross-language C# <-> Python relay.py (--init pinned self-signed cert + passphrase + probe {probe.LatencyMs}ms + full DIAL/LISTEN tunnel)");
     return;
 }
 
@@ -717,7 +747,16 @@ static void CheckPresentation()
 {
     string[] locales = ["de-DE", "en-US", "es-ES", "fr-FR", "ja-JP", "ko-KR", "ru-RU", "zh-CN", "zh-TW"];
     string[] keys = ["ConnectedLan", "ConnectedRelay", "PairOnLan", "NonePaired", "RelayOff", "RelayConfigured",
-        "RelayHelp", "RelayEndpoint", "RelayToken", "RelaySave", "RelayClear", "RelayRestart", "RelayInvalidAddress", "RelayInvalidKey"];
+        "RelayReady", "RelayStatusCertError", "RelayStatusAuthFailed", "RelayStatusUnreachable",
+        "RelayHelp", "RelayEndpoint", "RelayToken", "RelayTokenPlaceholder",
+        "RelayShowKey", "RelayHideKey", "RelayPasteLink", "RelayCopyLink",
+        "RelayLinkApplied", "RelayLinkCopied", "RelayPasteInvalid",
+        "RelayPinnedCert", "RelayClearPin", "RelayTest", "RelayTesting",
+        "RelayTestOk", "RelayTestUnreachable", "RelayTestCertUntrusted", "RelayTestCertMismatch", "RelayTestKeyRejected",
+        "RelaySync", "RelaySyncing", "RelaySyncAccepted", "RelaySyncAcceptedMany", "RelaySyncDeclined",
+        "RelaySyncUnsupported", "RelaySyncNoPeers", "RelayOfferTitle", "RelayOfferDesc",
+        "RelayOfferAccept", "RelayOfferDecline",
+        "RelaySave", "RelayClear", "RelayRestart", "RelayInvalidAddress", "RelayInvalidKey"];
     var pc = new WindowsLinkDevice("fixture", "Fixture PC", WindowsLinkRoute.None, Paused: false);
     var lan = pc with { Route = WindowsLinkRoute.Lan };
     var relay = pc with { Route = WindowsLinkRoute.Relay };
@@ -764,6 +803,17 @@ static void CheckFrames()
     Invalid(1);
     Guid.NewGuid().TryWriteBytes(frame.AsSpan(1, 16));
     Invalid(0);
+    frame[0] = (byte)WindowsLinkMessage.RelayOffer;
+    BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(17), 128);
+    Check(WindowsLinkProtocol.Header(frame).Kind == WindowsLinkMessage.RelayOffer, "valid relay offer frame");
+    Invalid(1025);
+    frame[0] = (byte)WindowsLinkMessage.RelayOfferReply;
+    BinaryPrimitives.WriteInt32LittleEndian(frame.AsSpan(17), 1);
+    Check(WindowsLinkProtocol.Header(frame).Kind == WindowsLinkMessage.RelayOfferReply, "valid relay offer reply frame");
+    Invalid(0);
+    Invalid(2);
+    frame.AsSpan(1, 16).Clear();
+    Invalid(1);
     Check(WindowsLinkProtocol.ReadAdvertisement("not a Windows Link packet"u8) == null, "unrecognized UDP ignored");
     Console.WriteLine("PASS protocol frame size, PCM alignment, stream binding and discovery filtering");
 
@@ -773,6 +823,170 @@ static void CheckFrames()
         try { _ = WindowsLinkProtocol.Header(frame); }
         catch (InvalidDataException) { return; }
         throw new InvalidOperationException("Invalid frame accepted.");
+    }
+}
+
+static async Task CheckRelayAsync(string relayRoot)
+{
+    // 1. Shorthand endpoint normalization, passphrase derivation, and sr-relay:// URI round-trip
+    Check(WindowsLinkRelayTransport.TryNormalizeEndpoint("relay.example.com", out string ep1) && ep1 == "relay.example.com:41443", "default port");
+    Check(WindowsLinkRelayTransport.TryNormalizeEndpoint("https://relay.example.com:443/", out string ep2) && ep2 == "relay.example.com:443", "strip scheme and slash");
+    Check(WindowsLinkRelayTransport.TryNormalizeEndpoint("[2001:db8::1]", out string ep3) && ep3 == "[2001:db8::1]:41443", "default IPv6 port");
+    Check(!WindowsLinkRelayTransport.TryNormalizeEndpoint("user@relay.example.com:443", out _), "reject userinfo");
+    Check(!WindowsLinkRelayTransport.TryNormalizeEndpoint("relay.example.com/path", out _), "reject path");
+
+    string legacyHex = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+    byte[] derivedHex = new byte[32];
+    WindowsLinkRelayTransport.DeriveWireSecret(legacyHex, derivedHex);
+    Check(derivedHex.SequenceEqual(Convert.FromHexString(legacyHex)), "legacy 64-hex exact decode");
+
+    string passphrase = "my-home-relay-2026";
+    byte[] derivedPhrase = new byte[32];
+    WindowsLinkRelayTransport.DeriveWireSecret(passphrase, derivedPhrase);
+    byte[] expectedPhrase = SHA256.HashData([.. "SonicRoute-WLR1-Secret\0"u8, .. Encoding.UTF8.GetBytes(passphrase)]);
+    Check(derivedPhrase.SequenceEqual(expectedPhrase), "passphrase SHA-256 derivation matches Python relay.py");
+    Check(!WindowsLinkRelayTransport.IsValidToken("short"), "reject <8 char passphrase");
+    Check(!WindowsLinkRelayTransport.IsValidToken("bad\npassphrase"), "reject control char in passphrase");
+
+    string sampleFp = new('A', 64);
+    string uri = WindowsLinkRelayTransport.FormatConnectionUri("203.0.113.10:41443", "my relay #1", sampleFp);
+    Check(WindowsLinkRelayTransport.TryParseConnectionUri(uri, out var parsed)
+        && parsed.Endpoint == "203.0.113.10:41443"
+        && parsed.Token == "my relay #1"
+        && parsed.CertificateFingerprint == sampleFp, "sr-relay:// round-trip with spaces and #");
+    Console.WriteLine("PASS relay endpoint normalization, passphrase KDF parity, and sr-relay:// URI round-trip");
+
+    // 2. Real local Windows Schannel TLS loopback probe with pinned self-signed cert
+    using var ecdsa = ECDsa.Create(ECCurve.NamedCurves.nistP256);
+    var req = new CertificateRequest("CN=127.0.0.1", ecdsa, HashAlgorithmName.SHA256);
+    var san = new SubjectAlternativeNameBuilder();
+    san.AddIpAddress(IPAddress.Loopback);
+    req.CertificateExtensions.Add(san.Build());
+    using var rawCert = req.CreateSelfSigned(DateTimeOffset.UtcNow.AddMinutes(-5), DateTimeOffset.UtcNow.AddHours(2));
+    // Re-import into UserKeySet so Windows Schannel can use the server private key handle.
+    using var cert = X509CertificateLoader.LoadPkcs12(rawCert.Export(X509ContentType.Pfx), null,
+        X509KeyStorageFlags.Exportable | X509KeyStorageFlags.UserKeySet);
+    string certFp = Convert.ToHexString(SHA256.HashData(cert.GetRawCertData()));
+    string wrongFp = (certFp[0] == '0' ? "1" : "0") + certFp[1..];
+
+    using var listener = new TcpListener(IPAddress.Loopback, 0);
+    listener.Start();
+    int port = ((IPEndPoint)listener.LocalEndpoint).Port;
+    using var serverStop = new CancellationTokenSource(TimeSpan.FromSeconds(25));
+
+    var serverTask = Task.Run(async () =>
+    {
+        while (!serverStop.IsCancellationRequested)
+        {
+            TcpClient accepted;
+            try { accepted = await listener.AcceptTcpClientAsync(serverStop.Token); }
+            catch { break; }
+            _ = Task.Run(async () =>
+            {
+                using (accepted)
+                using (var ssl = new SslStream(accepted.GetStream(), leaveInnerStreamOpen: false))
+                {
+                    try
+                    {
+                        await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, serverStop.Token);
+                        byte[] header = new byte[101];
+                        await ssl.ReadExactlyAsync(header, serverStop.Token);
+                        if (header.AsSpan(0, 4).SequenceEqual("WLR1"u8) && header[4] == 3
+                            && CryptographicOperations.FixedTimeEquals(header.AsSpan(69, 32), derivedPhrase))
+                        {
+                            await ssl.WriteAsync(new byte[] { 1 }, serverStop.Token);
+                        }
+                    }
+                    catch { }
+                }
+            });
+        }
+    });
+
+    try
+    {
+        string loopbackEp = $"127.0.0.1:{port}";
+        var ok = await WindowsLinkRelayTransport.ProbeAsync(loopbackEp, passphrase, certFp, serverStop.Token);
+        Check(ok.Status == WindowsLinkRelayProbeStatus.Ok && ok.LatencyMs >= 1, $"pinned self-signed probe ok ({ok.Status})");
+
+        var wrongKey = await WindowsLinkRelayTransport.ProbeAsync(loopbackEp, "wrong-passphrase", certFp, serverStop.Token);
+        Check(wrongKey.Status == WindowsLinkRelayProbeStatus.KeyRejected, $"wrong key rejected ({wrongKey.Status})");
+
+        var badPin = await WindowsLinkRelayTransport.ProbeAsync(loopbackEp, passphrase, wrongFp, serverStop.Token);
+        Check(badPin.Status == WindowsLinkRelayProbeStatus.CertificateMismatch, $"wrong pin rejected ({badPin.Status})");
+
+        var noPin = await WindowsLinkRelayTransport.ProbeAsync(loopbackEp, passphrase, null, serverStop.Token);
+        Check(noPin.Status == WindowsLinkRelayProbeStatus.CertificateUntrusted, $"unpinned self-signed rejected ({noPin.Status})");
+        Console.WriteLine("PASS pinned self-signed TLS probe (Ok, KeyRejected, CertificateMismatch, CertificateUntrusted)");
+
+        // 3. End-to-end WindowsLink hot-reload (LAN stays connected!) + encrypted peer relay sync
+        string root = Path.GetFullPath(relayRoot);
+        if (Directory.Exists(root)) Directory.Delete(root, recursive: true);
+        Directory.CreateDirectory(root);
+        Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", Path.Combine(root, "config"));
+        using var leftAudio = new ProductAudio();
+        using var rightAudio = new ProductAudio();
+        string leftDir = Path.Combine(root, "left");
+        string rightDir = Path.Combine(root, "right");
+        await using var left = new WindowsLink(leftDir, leftAudio, new AppConfig());
+        await using var right = new WindowsLink(rightDir, rightAudio, new AppConfig());
+        left.Rename("Relay Host A");
+        right.Rename("Relay Peer B");
+        await left.SetEnabledAsync(true);
+        await right.SetEnabledAsync(true);
+        await Task.WhenAll(left.FindAsync(), right.FindAsync());
+        await Until(() => left.Nearby.Any(d => d.Name == right.Name) && right.Nearby.Any(d => d.Name == left.Name), "LAN discovery");
+
+        var b = left.Nearby.Single(d => d.Name == right.Name);
+        var pairTask = left.PairAsync(b.Id);
+        await Until(() => left.Pairing != null && right.Pairing != null, "pairing cards");
+        left.Pairing!.Decision.TrySetResult(true);
+        right.Pairing!.Decision.TrySetResult(true);
+        await pairTask.WaitAsync(TimeSpan.FromSeconds(8));
+
+        var lanPeerBefore = left.Connected(b.Id);
+        Check(lanPeerBefore != null && !lanPeerBefore.Relayed && lanPeerBefore.RemoteSupportsRelaySync, "paired over LAN with RelaySyncCapability");
+
+        // Hot-reload relay on Left: LAN peer MUST stay the exact same uninterrupted instance!
+        await left.SetRelayAsync(loopbackEp, passphrase, certFp);
+        Check(ReferenceEquals(left.Connected(b.Id), lanPeerBefore), "SetRelayAsync hot-reloaded without dropping LAN session");
+        Check(left.RelayEndpoint == loopbackEp && left.RelayCertFingerprint == certFp, "Left saved relay with cert pin");
+        Check(left.FormatRelayConnectionUri() == WindowsLinkRelayTransport.FormatConnectionUri(loopbackEp, passphrase, certFp), "Left formats sr-relay:// URI");
+
+        // Sync relay config from Left to Right: Right accepts
+        var syncTask = left.SyncRelayToPeersAsync();
+        await Until(() => right.RelayOffer != null, "Right received relay sync offer");
+        Check(right.RelayOffer!.Offer.Endpoint == loopbackEp && right.RelayOffer.Offer.CertificateFingerprint == certFp, "Right sees exact offered endpoint and cert pin");
+        right.RelayOffer.Decision.TrySetResult(true);
+        var summary = await syncTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(summary.Accepted == 1 && summary.Declined == 0 && summary.SinglePeerName == right.Name, "Left confirmed Right accepted sync");
+        Check(right.RelayConfigured && right.RelayEndpoint == loopbackEp && right.RelayCertFingerprint == certFp, "Right saved synced relay settings");
+        Check(ReferenceEquals(left.Connected(b.Id), lanPeerBefore), "LAN session stayed uninterrupted after Right accepted relay");
+
+        // Verify windows-link.json persistence round-trip with RelayCertFingerprint
+        var reloadedRight = WindowsLinkProtocol.Load(Path.Combine(rightDir, "windows-link.json"), requireValid: true);
+        Check(reloadedRight.RelayEndpoint == loopbackEp && reloadedRight.RelayToken == passphrase && reloadedRight.RelayCertFingerprint == certFp,
+            "windows-link.json persisted endpoint, passphrase, and cert pin");
+
+        // Sync again with a new endpoint and verify Right declining leaves Right untouched
+        await left.SetRelayAsync("relay.example.com", "another-passphrase", null);
+        var declineTask = left.SyncRelayToPeersAsync();
+        await Until(() => right.RelayOffer != null, "Right received second offer");
+        right.RelayOffer!.Decision.TrySetResult(false);
+        var declinedSummary = await declineTask.WaitAsync(TimeSpan.FromSeconds(10));
+        Check(declinedSummary.Declined == 1 && declinedSummary.Accepted == 0, "Left saw Right decline");
+        Check(right.RelayEndpoint == loopbackEp && right.RelayCertFingerprint == certFp, "Decline preserved Right's previous relay settings");
+
+        // Hot-clear relay on Left and verify LAN is still alive
+        await left.SetRelayAsync(null, null, null);
+        Check(!left.RelayConfigured && ReferenceEquals(left.Connected(b.Id), lanPeerBefore), "Removing relay preserved active LAN session");
+        Console.WriteLine("PASS WindowsLink hot-reload, encrypted LAN relay sync (accept & decline), and persistence round-trip");
+    }
+    finally
+    {
+        serverStop.Cancel();
+        listener.Stop();
+        try { await serverTask; } catch { }
     }
 }
 

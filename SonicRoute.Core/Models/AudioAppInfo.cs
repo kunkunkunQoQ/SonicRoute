@@ -11,13 +11,18 @@ namespace SonicRoute.Core.Models
         public string? SourceLabel { get; set; }
         public byte[]? ExternalIconPng { get; init; }
         public bool IsExternal => ExternalSourceId != null;
-        public string Identity => ExternalPreferenceKey ?? ExternalSourceId ?? "windows:" + ProcessId;
+        // UI projection only: group nodes never enter the Windows/external session catalog.
+        public string? AudioGroupId { get; init; }
+        public string Identity => AudioGroupId != null ? "group:" + AudioGroupId : ExternalPreferenceKey ?? ExternalSourceId ?? "windows:" + ProcessId;
 
         /// <summary>会话显示名（可能为空）</summary>
         public string? DisplayName { get; set; }
 
         /// <summary>进程名（不含扩展名）</summary>
         public string? ProcessName { get; init; }
+
+        // Group icons share the managed icon store without posing as running processes.
+        public string? IconKey => AudioGroupId != null ? Identity : ProcessName;
 
         /// <summary>音频会话提供的图标文件路径；不要求调用方能够打开目标进程。</summary>
         public string? IconPath { get; set; }

@@ -10,6 +10,7 @@ namespace SonicRoute
         internal string Id { get; }
         internal string NameKey { get; }
         internal string DescriptionKey { get; }
+        internal AutoRuleTrigger Trigger => _trigger;
         private readonly AutoRuleTrigger _trigger;
         private readonly Func<AutoRuleStep[]> _steps;
         private readonly string? _dailyTime;

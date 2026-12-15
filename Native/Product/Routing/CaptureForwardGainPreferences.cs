@@ -25,9 +25,11 @@ internal static class CaptureForwardGainPreferences
         ? ConfigService.Load().GetCaptureForwardGain(appKey, stableOutputId)
         : MirrorGainState.Default;
 
-    internal static void Save(string appKey, string stableOutputId, MirrorGainState gain)
+    internal static void Save(string appKey, string stableOutputId, MirrorGainState gain, VolumeDrag? drag = null)
     {
         var config = ConfigService.Load();
-        if (config.SetCaptureForwardGain(appKey, stableOutputId, gain)) ConfigService.QueueSave(config);
+        if (!config.SetCaptureForwardGain(appKey, stableOutputId, gain)) return;
+        if (drag != null) drag.Save = true;
+        else ConfigService.QueueSave(config);
     }
 }

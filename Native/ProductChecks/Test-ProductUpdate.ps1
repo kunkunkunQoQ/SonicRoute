@@ -1,12 +1,16 @@
 [CmdletBinding()]
 param([Parameter(Mandatory)][string]$ProductExe,
       [Parameter(Mandatory)][ValidateSet('Full','Lite')][string]$Edition,
-      [Parameter(Mandatory)][string]$EvidenceDirectory)
+      [string]$EvidenceDirectory,
+      [switch]$Reuse,
+      [switch]$KeepHistory)
 
 $ErrorActionPreference='Stop'
 $ProgressPreference='SilentlyContinue'
-$evidence=[IO.Path]::GetFullPath($EvidenceDirectory)
-if(Test-Path -LiteralPath $evidence){throw 'Choose a new evidence directory.'}
+$repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repoRoot 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $repoRoot
+$evidence=Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("product-update-$Edition") -ExplicitDirectory $EvidenceDirectory -Reuse:$Reuse -KeepHistory:$KeepHistory -AlreadyExistsMessage 'Choose a new evidence directory.'
 [IO.Directory]::CreateDirectory($evidence) | Out-Null
 $binary=(Get-Item -LiteralPath $ProductExe).FullName
 $profile='handoff'

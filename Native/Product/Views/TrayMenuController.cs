@@ -251,7 +251,7 @@ internal sealed class TrayMenuController
                         var devices = ProductAudio.Devices(Flow.Render);
                         return (Devices: devices, Selected: devices.Length == 0 ? null : ProductAudio.DefaultId(Flow.Render));
                     }
-                    var outputs = host.Audio.RenderDevicesWithPhone(target.App, includePhoneCurrent: true).ToList();
+                    var outputs = host.Audio.AppOutputChoices(target.App, host.Audio.RenderDevicesWithPhone(target.App, includePhoneCurrent: true)).ToList();
                     outputs.Insert(0, new(AudioService.SystemDefaultDeviceId, L10n.T("Dev.SystemDefaultOut")));
                     return (Devices: outputs.ToArray(), Selected: host.Audio.ReadRoute(target.App, Flow.Render) ?? AudioService.SystemDefaultDeviceId);
                 }, state =>
@@ -272,6 +272,7 @@ internal sealed class TrayMenuController
                         rows.Add(new()
                         {
                             Text = target == null ? SystemOutputLabel(name, config.DeviceNames.ContainsKey(id)) : name,
+                            AppIcon = ComboAppIcon.ForGroup(host.Audio.Groups.CustomIcon(id)),
                             Tooltip = name, MaxTextWidth = target == null ? 196 : 300, Checked = chosen,
                             Click = () => RunAudio(host, target?.Name ?? title, target, () => SetOutput(host, target, id, name))
                         });

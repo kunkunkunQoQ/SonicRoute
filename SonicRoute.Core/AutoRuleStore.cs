@@ -324,12 +324,25 @@ namespace SonicRoute.Core
             }
         }
 
+        // Don't let a retired step fall through to the default enum member (a
+        // system-device switch). Keep unrelated steps and never touch the old file.
+        private static bool KeepSupportedSteps(AutoRule rule)
+        {
+            static bool Removed(AutoRuleAction action) => (int)action is 39 or 40;
+            if (rule.Actions is not { Count: > 0 }) return !Removed(rule.Action);
+            if (!Removed(rule.Action) && !rule.Actions.Any(s => s != null && Removed(s.Action))) return true;
+            var steps = rule.CloneSteps().Where(s => !Removed(s.Action)).ToArray();
+            if (steps.Length == 0) return false;
+            rule.SetSteps(steps);
+            return true;
+        }
+
         private static void RebuildCache()
         {
             _byId.Clear();
             // 改名后旧文件删除失败时，按最新文件去重；较新时间相同则按路径稳定选择。
             foreach (var pair in _files.OrderBy(p => p.Value.Written).ThenBy(p => p.Key, StringComparer.OrdinalIgnoreCase))
-                if (pair.Value.Rule is AutoRule rule && !string.IsNullOrWhiteSpace(rule.Id)) _byId[rule.Id] = pair.Key;
+                if (pair.Value.Rule is AutoRule rule && !string.IsNullOrWhiteSpace(rule.Id) && KeepSupportedSteps(rule)) _byId[rule.Id] = pair.Key;
             _cache = _byId.Values.OrderBy(path => path, StringComparer.OrdinalIgnoreCase)
                 .Select(path => _files[path].Rule!).ToList();
             _directoryWritten = Directory.Exists(RulesDir) ? Directory.GetLastWriteTimeUtc(RulesDir).Ticks : 0;
@@ -370,6 +383,7 @@ namespace SonicRoute.Core
                 rule.LastRunKey = "";
                 rule.SetSteps(rule.CloneSteps());
             }
+            rules.RemoveAll(rule => !KeepSupportedSteps(rule));
             return rules;
         }
 
@@ -602,7 +616,7 @@ namespace SonicRoute.Core
                     }
                     foreach (var r in legacy)
                     {
-                        if (r == null || string.IsNullOrWhiteSpace(r.Id) || !imported.Add(r.Id)) continue;
+                        if (r == null || string.IsNullOrWhiteSpace(r.Id) || !imported.Add(r.Id) || !KeepSupportedSteps(r)) continue;
                         var baseName = SanitizeFileName(r.Name);
                         var fileName = baseName + ".json";
                         int n = 1;

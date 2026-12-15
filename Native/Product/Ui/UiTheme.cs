@@ -51,6 +51,7 @@ internal readonly record struct UiColor(byte R, byte G, byte B, byte A = 255)
 }
 
 internal readonly record struct UiPoint(float X, float Y);
+internal readonly record struct UiCubicSegment(float X0, float Y0, float Cx1, float Cy1, float Cx2, float Cy2, float X1, float Y1);
 
 internal readonly record struct UiRect(float X, float Y, float Width, float Height)
 {
@@ -135,6 +136,17 @@ internal sealed class UiThemePalette
         bool useContrast = SystemParametersInfoW(0x0042 /* SPI_GETHIGHCONTRAST */, contrast.Size, ref contrast, 0)
             && (contrast.Flags & 1) != 0;
         UiColor accentColor = ResolveAccent(cfg.Accent);
+#if SONICROUTE_HOLIDAYS
+        if (!useContrast && cfg.HolidayEasterEggsEnabled && cfg.HolidayAutoAccent)
+        {
+            var holiday = Holidays.HolidayCalendar.Resolve(cfg);
+            if (holiday != Holidays.HolidayId.None)
+            {
+                var spec = Holidays.HolidayCatalog.Get(holiday);
+                accentColor = dark ? spec.DarkAccent : spec.LightAccent;
+            }
+        }
+#endif
         int opacity = Math.Clamp(cfg.BackgroundOpacity, 0, 100);
         byte alpha = (byte)(255 * opacity / 100);
 

@@ -583,9 +583,9 @@ internal static partial class Program
             first.Session.SetVolume(10); DrainUi();
             var fullScale = new float[960]; Array.Fill(fullScale, 0.9f);
             pcm.Write(fullScale);
-            float smartGainAt10 = pcm.EffectiveGain;
             var readBuf = new byte[960 * sizeof(float)];
             pcm.Read(readBuf, 0, readBuf.Length);
+            float smartGainAt10 = pcm.EffectiveGain;
             float smartSample = Math.Abs(BitConverter.ToSingle(readBuf, 0));
             store.SetSmartVolume(music.Package, false);
             Check(!first.Session.State.SmartVolume && !pcm.SmartVolume

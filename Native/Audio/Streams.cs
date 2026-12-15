@@ -459,20 +459,32 @@ internal sealed unsafe class ProcessCapture : AudioStream
                 _waits = [token.WaitHandle, extraWake, BufferEvent];
             }
             else _waits = [token.WaitHandle, BufferEvent];
+            // Prefer 32-bit IEEE float so Windows process loopback emits exact zeros
+            // for silent processes instead of injecting 16-bit +/-1 LSB TPDF dither.
+            var floatFormat = PcmFormat.Stereo48Float();
             var pcm = PcmFormat.Stereo48();
-            int hr = TryInitialize(pcm, preferEvents ? 0 : 200_000, preferEvents, reopen: false);
-            if (hr < 0 && preferEvents) hr = TryInitialize(pcm, 200_000, events: true, reopen: true);
+            int hr = TryInitialize(floatFormat, preferEvents ? 0 : 200_000, preferEvents, reopen: false);
+            if (hr >= 0) _floatSamples = true;
+            if (hr < 0 && preferEvents)
+            {
+                hr = TryInitialize(floatFormat, 200_000, events: true, reopen: true);
+                if (hr >= 0) _floatSamples = true;
+            }
             if (hr < 0 && preferEvents && ProcessLoopbackSupport.IsFormatRejection(hr))
             {
-                int floatResult = TryInitialize(PcmFormat.Stereo48Float(), 200_000, events: true, reopen: true);
-                if (floatResult >= 0) { hr = floatResult; _floatSamples = true; }
+                hr = TryInitialize(pcm, 0, events: true, reopen: true);
+                if (hr < 0) hr = TryInitialize(pcm, 200_000, events: true, reopen: true);
             }
-            if (hr < 0 && preferEvents) hr = TryInitialize(pcm, 200_000, events: false, reopen: true);
-            if (hr < 0 && ProcessLoopbackSupport.IsFormatRejection(hr))
+            if (hr < 0 && preferEvents)
             {
-                hr = TryInitialize(PcmFormat.Stereo48Float(), 200_000, events: false, reopen: true);
-                _floatSamples = hr >= 0;
+                int floatPoll = TryInitialize(floatFormat, 200_000, events: false, reopen: true);
+                if (floatPoll >= 0) { hr = floatPoll; _floatSamples = true; }
+                else if (ProcessLoopbackSupport.IsFormatRejection(floatPoll))
+                    hr = TryInitialize(pcm, 200_000, events: false, reopen: true);
+                else hr = floatPoll;
             }
+            if (hr < 0 && !preferEvents && ProcessLoopbackSupport.IsFormatRejection(hr))
+                hr = TryInitialize(pcm, 200_000, events: false, reopen: true);
             Com.Check(hr, "IAudioClient.Initialize process loopback");
             if (!EventDriven)
                 _pollMilliseconds = Math.Clamp((int)Math.Round(SharedAudioBuffers.DefaultPeriod(Client) / 10_000d), 3, 10);
@@ -534,13 +546,33 @@ internal sealed unsafe class ProcessCapture : AudioStream
                     if (length == 0) return;
                     bool silent = (flags & 2) != 0;
                     if (!silent && data == 0) throw new InvalidDataException("A process capture packet has no PCM buffer.");
+                    int sampleCount = length / sizeof(short);
+                    ReadOnlySpan<float> floatInput = default;
+                    ReadOnlySpan<short> pcmInput = default;
+                    if (!silent)
+                    {
+                        if (_floatSamples)
+                        {
+                            floatInput = new ReadOnlySpan<float>((void*)data, sampleCount);
+                            if (!floatInput.ContainsAnyExcept(0f)) silent = true;
+                        }
+                        else
+                        {
+                            // Fallback 16-bit loopback injects +/-1 LSB TPDF dither into silent streams.
+                            pcmInput = new ReadOnlySpan<short>((void*)data, sampleCount);
+                            if (!pcmInput.ContainsAnyExceptInRange((short)-1, (short)1)) silent = true;
+                        }
+                    }
                     packet = _packets.Rent(length, TrackTiming(flags, position, qpc), silent);
                     var samples = packet.Buffer.AsSpan(0, length);
                     if (silent) samples.Clear();
                     else if (_floatSamples)
-                        ProcessLoopbackSupport.FloatToPcm16(new ReadOnlySpan<float>((void*)data, length / sizeof(short)),
-                            MemoryMarshal.Cast<byte, short>(samples));
-                    else new ReadOnlySpan<byte>((void*)data,length).CopyTo(samples);
+                    {
+                        var pcmOut = MemoryMarshal.Cast<byte, short>(samples);
+                        ProcessLoopbackSupport.FloatToPcm16(floatInput, pcmOut);
+                        if (!pcmOut.ContainsAnyExcept((short)0)) packet.MarkSilent();
+                    }
+                    else MemoryMarshal.AsBytes(pcmInput).CopyTo(samples);
                 }
                 finally { Com.Check(((delegate* unmanaged[Stdcall]<nint,uint,int>)reader.Slot(4))(reader.Handle,frames),"IAudioCaptureClient.ReleaseBuffer"); }
                 if (!_verified)

@@ -1,4 +1,5 @@
 #if SONICROUTE_PHONE
+using SonicRoute.AirPlay;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Native.Ui;
 
@@ -31,6 +32,7 @@ internal sealed partial class PhoneDevicePageView
     private UiRect _deviceTabsBounds, _platformTabsBounds;
     private UiTransition _deviceTabSlide, _platformTabSlide;
     private DeviceConnectionButtons _deviceConnectionButtons;
+    private readonly UiSegmentedSwitchMotion _textSwitches = new();
     private int SelectedDeviceTab => IsConnectionPage ? 1 : 0;
     private int SelectedPlatformTab => _bluetoothConnectionChoice ? 3 : _windowsConnectionChoice ? 2 : _airPlayConnectionChoice ? 1 : 0;
     private UiRect _deviceDockArea;
@@ -38,14 +40,19 @@ internal sealed partial class PhoneDevicePageView
 
     private UiRect RenderDeviceTabs(D2dTarget g, UiThemePalette theme, UiRect area)
     {
-        const float gap = 6f, height = 32f;
+        const float gap = 8f, height = 32f;
         string refresh = L10n.T("Apps.Refresh");
-        float refreshWidth = PhoneTextWidth(refresh, 12.5f) + 24f;
+        bool showRefresh = !IsWindowsPage && (!IsConnectionPage || !_airPlayConnectionChoice);
+        float refreshWidth = showRefresh ? PhoneTextWidth(refresh, 12.5f) + 24f : 0f;
+        float rightReserved = showRefresh ? refreshWidth + gap : 0f;
         _platformTabsBounds = default;
-        _deviceTabsBounds = MeasureNavigationTabs(new UiRect(area.X, area.Y, area.Width - refreshWidth - gap, height),
+
+        float deviceRowAvail = MathF.Max(1f, area.Width - rightReserved);
+        _deviceTabsBounds = MeasureNavigationTabs(new UiRect(area.X, area.Y, deviceRowAvail, height),
             DeviceSegments, _deviceTabWidths);
         DrawNavigationTabs(g, theme, platform: false, registerTargets: true);
-        if (!IsWindowsPage && (!IsConnectionPage || !_airPlayConnectionChoice))
+
+        if (showRefresh)
         {
             bool canRefresh = IsBluetoothPage ? _actions.Host.Bluetooth?.Enabled == true
                 : IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
@@ -53,25 +60,64 @@ internal sealed partial class PhoneDevicePageView
                 new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy);
         }
 
-        return area.Deflate(0f, height + 10f, 0f, 0f);
+        float usedHeight = height;
+        if (IsConnectionPage)
+        {
+            float platformNeeded = MeasureNavigationWidth(PlatformSegments, _platformTabWidths, extraPerSegment: 36f);
+            float inlineLeft = _deviceTabsBounds.Right + gap;
+            float inlineAvail = area.Right - rightReserved - inlineLeft;
+            if (inlineAvail >= platformNeeded)
+            {
+                _platformTabsBounds = new UiRect(inlineLeft, area.Y, platformNeeded, height);
+            }
+            else
+            {
+                float row2Y = area.Y + height + 6f;
+                _platformTabsBounds = new UiRect(area.X, row2Y, MathF.Min(platformNeeded, area.Width), height);
+                usedHeight = height + 6f + height;
+            }
+            DrawNavigationTabs(g, theme, platform: true, registerTargets: true);
+        }
+
+        return area.Deflate(0f, usedHeight + 10f, 0f, 0f);
     }
 
-    private void RenderPlatformTabs(D2dTarget g, UiThemePalette theme, UiRect area)
-    {
-        _platformTabsBounds = MeasureNavigationTabs(area, PlatformSegments, _platformTabWidths);
-        DrawNavigationTabs(g, theme, platform: true, registerTargets: true);
-    }
-
-    private static UiRect MeasureNavigationTabs(UiRect area, ReadOnlySpan<UiSwitchSegment> segments, Span<float> widths)
+    private static float MeasureNavigationWidth(ReadOnlySpan<UiSwitchSegment> segments, Span<float> widths, float extraPerSegment = 32f)
     {
         float total = 0f;
         for (int i = 0; i < segments.Length; i++)
         {
-            widths[i] = PhoneTextWidth(L10n.T(segments[i].LabelKey), 11f, 600) + 32f;
+            widths[i] = PhoneTextWidth(L10n.T(segments[i].LabelKey), 11f, 600) + extraPerSegment;
             total += widths[i];
         }
         for (int i = 0; i < widths.Length; i++) widths[i] /= total;
-        return area with { Width = MathF.Min(total + UiSegmentedSwitch.Padding * 2f, area.Width) };
+        return total + UiSegmentedSwitch.Padding * 2f;
+    }
+
+    private static UiRect MeasureNavigationTabs(UiRect area, ReadOnlySpan<UiSwitchSegment> segments, Span<float> widths, float extraPerSegment = 32f)
+    {
+        float needed = MeasureNavigationWidth(segments, widths, extraPerSegment);
+        return area with { Width = MathF.Min(needed, area.Width) };
+    }
+
+    private UiColor? PlatformIndicatorColor(int index, UiThemePalette theme)
+    {
+        return index switch
+        {
+            0 => _nearbyPairing != null || _appCandidates.Length > 0 ? theme.Accent : null,
+            1 => _actions.Host.AirPlay.Status.Stage == AirPlayStage.Connected
+                ? theme.Success
+                : _actions.Host.AirPlay.Enabled || _actions.Host.AirPlay.Status.Stage is AirPlayStage.Waiting or AirPlayStage.Starting
+                    ? theme.Accent
+                    : null,
+            2 => _actions.Host.Windows is { Listening: true } link
+                ? (link.Devices.Any(peer => peer.Connected) ? theme.Success : theme.Accent)
+                : null,
+            3 => _actions.Host.Bluetooth is { Enabled: true } bt
+                ? (bt.Devices.Any(dev => dev.CanDisconnect) ? theme.Success : theme.Accent)
+                : null,
+            _ => null,
+        };
     }
 
     private void DrawNavigationTabs(D2dTarget g, UiThemePalette theme, bool platform, bool registerTargets)
@@ -83,6 +129,17 @@ internal sealed partial class PhoneDevicePageView
         UiSegmentedSwitch.Draw(g, theme, _hit, bounds, platform ? PlatformSegments : DeviceSegments,
             platform ? _platformTabWidths : _deviceTabWidths, selected, slide.Running ? slide.Value : selected,
             registerTargets: registerTargets);
+
+        if (!platform) return;
+        var inner = bounds.Deflate(UiSegmentedSwitch.Padding);
+        float cellX = inner.X;
+        for (int i = 0; i < PlatformSegments.Length; i++)
+        {
+            float cellW = inner.Width * _platformTabWidths[i];
+            if (PlatformIndicatorColor(i, theme) is UiColor dotColor)
+                g.FillEllipse(cellX + cellW - 5.5f, inner.Y + 5.5f, 2.5f, 2.5f, dotColor);
+            cellX += cellW;
+        }
     }
 
     private void UpdateNavigationSelection(bool wasConnection, int previousPlatform)
@@ -105,13 +162,14 @@ internal sealed partial class PhoneDevicePageView
     }
 
     public bool NeedsAnimationPatch => _deviceTabSlide.Running || _platformTabSlide.Running ||
-        _deviceConnectionButtons.Running;
+        _deviceConnectionButtons.Running || _textSwitches.Running;
 
     public void FinishAnimationPatches()
     {
         ResetNavigationSelection();
         _deviceConnectionButtons.BeginRender(animate: false);
         _bluetoothSwitch.Set(_actions.Host.Bluetooth?.Enabled == true ? 1f : 0f);
+        _textSwitches.Finish();
     }
 
     public int AdvanceAnimationPatches(long now, Span<UiRect> patches)
@@ -120,15 +178,10 @@ internal sealed partial class PhoneDevicePageView
         if (_deviceTabSlide.Advance(now) && !_deviceTabsBounds.IsEmpty)
             patches[count++] = _deviceTabsBounds.Deflate(-1.5f);
         if (_platformTabSlide.Advance(now) && !_platformTabsBounds.IsEmpty)
-        {
-            var visible = UiHitMap.Intersect(_platformTabsBounds, _visibleDeviceRect);
-            if (!visible.IsEmpty)
-            {
-                if (visible != _platformTabsBounds) return -1;
-                patches[count++] = _platformTabsBounds.Deflate(-1.5f);
-            }
-        }
-        return _deviceConnectionButtons.Advance(now) ? -1 : count;
+            patches[count++] = _platformTabsBounds.Deflate(-1.5f);
+        bool buttonMoved = _deviceConnectionButtons.Advance(now);
+        bool switchMoved = _textSwitches.Advance(now);
+        return buttonMoved || switchMoved ? -1 : count;
     }
 
     public void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch) =>

@@ -90,8 +90,18 @@ internal sealed partial class ProductAutomation(ApplicationHost host, NativeAppl
             map[action] = config.Hotkeys.TryGetValue(action, out var value) ? value : HotkeyActions.Defaults[action];
         }
         foreach (var rule in rules)
-            if (rule.Enabled && rule.Trigger == AutoRuleTrigger.Hotkey && !string.IsNullOrWhiteSpace(rule.Hotkey))
-                map[AutoRuleService.HotkeyPrefix + rule.Id] = rule.Hotkey;
+        {
+            if (!rule.Enabled || rule.Trigger != AutoRuleTrigger.Hotkey || string.IsNullOrWhiteSpace(rule.Hotkey)) continue;
+            // The legacy single-action schema has no Actions array. Validate the
+            // same effective steps that execution will see, not just modern rows.
+            var steps = rule.CloneSteps();
+            if (steps.Count == 0 || steps.Any(s =>
+                AutoRuleActions.NeedsDevice(s.Action) && !audio.Groups.ValidOutputTarget(s) ||
+                AutoRuleActions.GroupOnly(s.Action) && !AudioGroup.IsTarget(s.TargetApp) ||
+                AutoRuleActions.NeedsApp(s.Action) && AudioGroup.IsTarget(s.TargetApp) &&
+                (!AutoRuleActions.CanTargetGroup(s.Action) || audio.Groups.Target(s.TargetApp) == null))) continue;
+            map[AutoRuleService.HotkeyPrefix + rule.Id] = rule.Hotkey;
+        }
         hotkeys?.Reload(map);
     }
 

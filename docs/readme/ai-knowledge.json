@@ -1604,7 +1604,9 @@
     "35": { "name": "ShowQuickPanel", "target": "UI_WINDOW", "param": "IDEMPOTENT_SHOW" },
     "36": { "name": "HideQuickPanel", "target": "UI_WINDOW", "param": "IDEMPOTENT_HIDE" },
     "37": { "name": "SetCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "Muted (boolean)" },
-    "38": { "name": "ToggleCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "TOGGLE" }
+    "38": { "name": "ToggleCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "TOGGLE" },
+    "41": { "name": "CycleGroupOutput", "target": "GROUP_PLAYBACK_ROUTING", "param": "TargetApp=group:<stable-id>" },
+    "42": { "name": "CycleGroupInput", "target": "GROUP_CAPTURE_ROUTING", "param": "TargetApp=group:<stable-id>" }
   },
   "dataPaths": {
     "root_dir": "%LocalAppData%\\SonicRoute\\",

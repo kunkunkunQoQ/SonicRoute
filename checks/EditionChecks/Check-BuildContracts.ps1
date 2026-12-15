@@ -1,15 +1,18 @@
-param([Parameter(Mandatory)][string]$DotnetPath, [Parameter(Mandatory)][string]$OutputDirectory)
+param([Parameter(Mandatory)][string]$DotnetPath, [string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$lab = Split-Path -Parent $repo
-$output = [IO.Path]::GetFullPath($OutputDirectory)
-if (!$output.StartsWith($lab + '\',[StringComparison]::OrdinalIgnoreCase) -or (Test-Path -LiteralPath $output)) {
-    throw 'Choose a new fixture directory inside the Lab.'
+. (Join-Path $repo 'packaging\WorkspaceOutputs.ps1')
+$lab = Resolve-WorkspaceContainerRoot -StartPath $repo
+$outputsRoot = Resolve-WorkspaceOutputsRoot -StartPath $repo
+if ($OutputDirectory) {
+    $candidate = [IO.Path]::GetFullPath($OutputDirectory)
+    if (!$candidate.StartsWith($lab + '\',[StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Choose a new fixture directory inside the Lab.'
+    }
 }
+$output = Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName 'build-contracts' -ExplicitDirectory $OutputDirectory -AlreadyExistsMessage 'Choose a new fixture directory inside the Lab.'
 New-Item -ItemType Directory -Path $output | Out-Null
-$env:DOTNET_CLI_HOME = Join-Path $lab 'outputs/dotnet-home'
-$env:NUGET_PACKAGES = Join-Path $lab 'outputs/nuget-packages'
-$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+Initialize-SharedDotnetCache -OutputsRoot $outputsRoot
 $project = Join-Path $repo 'SonicRoute/SonicRoute.csproj'
 $results = [Collections.Generic.List[string]]::new()
 function Check([bool]$Success,[string]$Message) {

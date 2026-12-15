@@ -19,6 +19,7 @@ internal sealed class UiMenuItem
     public bool Checked { get => _checked == true; init => _checked = value; }
     public bool Enabled { get; init; } = true;
     public UiIcon? Icon { get; init; }
+    public ComboAppIcon? AppIcon { get; init; }
     public string? Tooltip { get; set; }
     public List<UiMenuItem>? SubItems { get; init; }
     public Func<List<UiMenuItem>>? BuildSubItems { get; init; }
@@ -175,7 +176,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         bool anyLeftCol = false;
         foreach (var item in _items)
         {
-            if (item.Icon is not null)
+            if (item.Icon is not null || item.AppIcon != null)
                 anyLeftCol = true;
         }
 
@@ -199,7 +200,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 // WPF ItemBorder has 8 DIP horizontal padding and 10 DIP before its mark.
                 float mark = item.Checked || item.HasSubmenu
                     ? 10f + ctx.MeasureText(item.Checked ? "✓" : "›", UiMetrics.FontFamily, 12.5f, 400, 40f, 32f, false).Width : 0f;
-                rowW = PadX * 2f + 16f + textW + mark;
+                rowW = PadX * 2f + 16f + textW + mark + (item.AppIcon != null ? 20f : 0f);
             }
             if (rowW > maxW) maxW = rowW;
             _itemRects.Add(new UiRect(PadX, y, 0f, h));
@@ -234,7 +235,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         bool anyLeftCol = false;
         foreach (var it in _items)
         {
-            if (it.Icon is not null) { anyLeftCol = true; break; }
+            if (it.Icon is not null || it.AppIcon != null) { anyLeftCol = true; break; }
         }
 
         var view = new UiRect(PadX, PadY, widthDip - PadX * 2f, heightDip - PadY * 2f);
@@ -278,6 +279,11 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 UiColor color = item.Enabled ? _theme.TextPrimary : _theme.TextPrimary.WithAlphaFraction(0.5f);
                 string? mark = item.HasSubmenu ? "›" : item.Checked ? "✓" : null;
                 var label = r.Deflate(8f, 0f);
+                if (item.AppIcon is { } trayIcon)
+                {
+                    trayIcon.Draw(g, new(label.X, r.CenterY - 7f, 14f, 14f), color, Invalidate);
+                    label = new(label.X + 20f, label.Y, MathF.Max(1f, label.Width - 20f), label.Height);
+                }
                 if (mark != null)
                 {
                     g.DrawText(mark, label, color, 12.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
@@ -289,7 +295,9 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 continue;
             }
             float textLeft = r.X + (anyLeftCol ? 28f : 10f);
-            if (item.Icon is UiIcon ic)
+            if (item.AppIcon is { } appIcon)
+                appIcon.Draw(g, new(r.X + 6f, r.CenterY - 8f, 16f, 16f), _theme.TextSecondary, Invalidate);
+            else if (item.Icon is UiIcon ic)
             {
                 UiColor icCol = !item.Enabled ? _theme.TextSecondary.WithAlphaFraction(0.55f)
                     : highlighted ? _theme.Accent : _theme.TextSecondary;

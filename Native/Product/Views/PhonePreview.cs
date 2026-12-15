@@ -136,6 +136,8 @@ internal sealed partial class PhonePreview : IDisposable
                             host.NotifyAndroidCaptureNotice("Phone.Err.AudioCaptureSilenced");
                     });
             };
+            session.ResolveGroupLevel = static (device, app) =>
+                AudioGroups.ExternalLevel(ExternalAudioPreference.AndroidKey(device, app.Package));
             session.SetMirrorGainResolver((device, app, id) =>
                 ExternalAudioBridge.ResolveSavedMirrorGain(ExternalAudioPreference.AndroidKey(device, app.Package), id));
             return session;
@@ -1354,11 +1356,13 @@ internal sealed partial class ApplicationHost
 
     private void OnExternalSourcesChanged()
     {
+        _audio.Groups?.ExternalChanged();
         NotifyAudioVisualChanged();
     }
 
     private void NotifyExternalAudioChanged()
     {
+        _audio.Groups?.ExternalChanged();
         NotifyAudioVisualChanged();
         AutoRuleService.ExternalSessionsChanged();
     }

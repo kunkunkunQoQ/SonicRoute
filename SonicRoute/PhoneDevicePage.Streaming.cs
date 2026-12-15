@@ -24,7 +24,7 @@ public partial class PhoneDevicePage
     private AndroidDevice? _streamDevice;
     private string? _streamKey;
     private string? _streamLanguage;
-    private AndroidStreamSettings _streamSettings = new();
+    private AndroidStreamSettings _streamSettings = AndroidStreamSettings.Default;
     private AndroidEncoderCatalog? _streamEncoders;
     private CancellationTokenSource? _streamOperation;
     private CancellationTokenSource? _encoderOperation;
@@ -51,7 +51,7 @@ public partial class PhoneDevicePage
         _streamKey = key;
         _streamEncoders = null;
         _encoderFailed = false;
-        _streamSettings = device == null ? new() : _streamStore?.GetStreaming(device) ?? new();
+        _streamSettings = device == null ? AndroidStreamSettings.Default : _streamStore?.GetStreaming(device) ?? AndroidStreamSettings.Default;
         ApplyStreamingSettings();
         StreamingCard.IsEnabled = device != null && _streamStore != null;
         if (device == null) return;

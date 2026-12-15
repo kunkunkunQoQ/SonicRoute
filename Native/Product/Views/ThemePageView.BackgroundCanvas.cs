@@ -31,7 +31,8 @@ internal sealed partial class ThemePageView
         _cropWindow = BackgroundCropWindow.Open(_actions.OwnerWindow, _actions.Theme, layout.ForEditing(), shared,
             BackgroundCrops.From(_actions.Config),
             (width, height) => BackgroundImageId(shared) == imageId ? _actions.Host.Backgrounds.Get(shared, width, height) : null,
-            positions => SaveBackgroundCrops(shared, imageId, positions));
+            positions => SaveBackgroundCrops(shared, imageId, positions),
+            _actions.Config.MainSidebarCollapsed);
     }
 
     private void SaveBackgroundCrops(bool shared, string imageId, BackgroundCrops crops)

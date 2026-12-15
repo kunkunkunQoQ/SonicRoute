@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.02](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02) (2026-12-06) · [Manual v2.02](docs/release-v2.02.md) · [Source version 2.02](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.02](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.02) (2026-12-06) · [Manual v2.02](docs/release-v2.02.md) · [Source version 2.03](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.2 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.2) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.2/README.md#install).
 
@@ -851,7 +851,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 
 ### AUTOMATION
 
-[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 6 triggers · 39 actions. IDs below are enum values, not execution order.
+[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 6 triggers · 41 source actions (published v2.02: 39; IDs 39 and 40 retired). IDs below are enum values, not execution order.
 
 | ID | Trigger | Scope | Meaning |
 | --- | --- | --- | --- |
@@ -903,6 +903,8 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 | 36 | HideQuickPanel | UI_WINDOW | IDEMPOTENT_HIDE |
 | 37 | SetCurrentAppInputMute | RUNTIME_CURRENT_APP_CAPTURE_SESSION | Muted (boolean) |
 | 38 | ToggleCurrentAppInputMute | RUNTIME_CURRENT_APP_CAPTURE_SESSION | TOGGLE |
+| 41 | CycleGroupOutput | GROUP_PLAYBACK_ROUTING | TargetApp=group:<stable-id> |
+| 42 | CycleGroupInput | GROUP_CAPTURE_ROUTING | TargetApp=group:<stable-id> |
 
 ### CONFIG
 

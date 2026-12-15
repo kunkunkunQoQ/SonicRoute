@@ -1,11 +1,13 @@
 [CmdletBinding()]
-param([Parameter(Mandatory=$true)][string]$OutputDirectory,[string]$DotnetPath,[string]$VsRoot,[string]$ToolCache,
-      [ValidateSet('Stable','Beta')][string]$Channel='Stable')
+param([string]$OutputDirectory,[string]$DotnetPath,[string]$VsRoot,[string]$ToolCache,
+      [ValidateSet('Stable','Beta')][string]$Channel='Stable',[switch]$Reuse,[switch]$KeepHistory)
 $ErrorActionPreference='Stop'
 . "$PSScriptRoot/ReleaseLayout.ps1"
 $root=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
-$output=[IO.Path]::GetFullPath($OutputDirectory)
-if(Test-Path -LiteralPath $output){throw 'Use a fresh output directory; existing builds are never deleted or overwritten.'}
+. (Join-Path $root 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $root
+Initialize-SharedDotnetCache -OutputsRoot $outputsRoot
+$output=Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("release-candidate-$($Channel.ToLowerInvariant())") -ExplicitDirectory $OutputDirectory -Reuse:$Reuse -KeepHistory:$KeepHistory -AlreadyExistsMessage 'Use a fresh output directory; existing builds are never deleted or overwritten.'
 $version=([xml](Get-Content -LiteralPath "$root/build/Version.props" -Raw)).Project.PropertyGroup.SonicRouteVersion
 $matrix=@(Get-ReleaseMatrix $version $Channel)
 $dotnet=Resolve-ReleaseDotnet $DotnetPath

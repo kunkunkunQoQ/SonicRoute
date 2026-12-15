@@ -110,13 +110,20 @@ namespace SonicRoute.Core.Models
         ShowQuickPanel = 35,
         HideQuickPanel = 36,
         SetCurrentAppInputMute = 37,
-        ToggleCurrentAppInputMute = 38
+        ToggleCurrentAppInputMute = 38,
+        // 39 and 40 are retired wire values; never assign them to new actions.
+        CycleGroupOutput = 41,
+        CycleGroupInput = 42
     }
 
     /// <summary>编辑器、校验和摘要共用参数语义，不复制多份动作名单。</summary>
     public static class AutoRuleActions
     {
-        public static bool NeedsApp(AutoRuleAction a) => a is AutoRuleAction.SetAppVolume or AutoRuleAction.AdjustAppVolume
+        public static bool GroupOnly(AutoRuleAction a) => a is AutoRuleAction.CycleGroupOutput or AutoRuleAction.CycleGroupInput;
+        public static bool CanTargetGroup(AutoRuleAction a) => GroupOnly(a) || a is AutoRuleAction.SetAppVolume
+            or AutoRuleAction.AdjustAppVolume or AutoRuleAction.SetAppMute or AutoRuleAction.ToggleAppMute
+            or AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput;
+        public static bool NeedsApp(AutoRuleAction a) => GroupOnly(a) || a is AutoRuleAction.SetAppVolume or AutoRuleAction.AdjustAppVolume
             or AutoRuleAction.SetAppMute or AutoRuleAction.ToggleAppMute or AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput
             or AutoRuleAction.SetAppInputMute or AutoRuleAction.ToggleAppInputMute;
         public static bool NeedsDevice(AutoRuleAction a) => a is AutoRuleAction.SetSystemOutput or AutoRuleAction.SetSystemInput

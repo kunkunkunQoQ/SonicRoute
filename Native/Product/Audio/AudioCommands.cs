@@ -51,8 +51,8 @@ internal sealed partial class ProductAudio
             case "route" when args is [var pid, var routeFlow]:
                 return ReadRoute(Pid(pid), ParseFlow(routeFlow)) ?? "default";
             case "route" when args is [var idText, "capture", var destination]:
-                SetRoute(Pid(idText), Flow.Capture, destination == "default" ? null : destination);
-                return "ok";
+                return SetRoute(Pid(idText), Flow.Capture, destination == "default" ? null : destination)
+                    ? "ok" : "error: route_not_applied";
             case "volume" when args.Length is 2 or 4:
                 var direction = ParseFlow(args[0]);
                 string target = args[1];

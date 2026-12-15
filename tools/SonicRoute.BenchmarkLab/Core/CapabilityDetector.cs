@@ -72,7 +72,7 @@ public static class CapabilityDetector
 
     private static readonly HashSet<string> IgnoredScanDirectories = new(StringComparer.OrdinalIgnoreCase)
     {
-        ".git", ".vs", "obj", "node_modules", "state", "benchmarks", "baselines", "check-scratch", "check-runs"
+        ".git", ".vs", "obj", "build", "cache", "worktrees", "node_modules", "state", "benchmarks", "baselines", "check-scratch", "check-runs", "nuget-packages", "dotnet-home", "toolchain"
     };
 
     private static readonly char[] TokenSeparators = ['-', '_', '.', ' '];
@@ -394,6 +394,8 @@ public static class CapabilityDetector
         var priorityCandidates = new (string RelPath, string Label)[]
         {
             (@"运行版\SonicRoute.exe", "当前运行版"),
+            (@"outputs\native-product-stable\candidate\Full-x64\SonicRoute.exe", "Stable Candidate Full x64"),
+            (@"outputs\native-product-stable\candidate\Lite-x64\SonicRoute.exe", "Stable Candidate Lite x64"),
             (@"outputs\native-product\candidate\Full-x64\SonicRoute.exe", "Native AOT Candidate Full x64"),
             (@"outputs\native-product\candidate\Lite-x64\SonicRoute.exe", "Native AOT Candidate Lite x64"),
             (@"outputs\native-product\candidate-v3\Full-x64\SonicRoute.exe", "Native AOT Candidate-v3 Full x64"),

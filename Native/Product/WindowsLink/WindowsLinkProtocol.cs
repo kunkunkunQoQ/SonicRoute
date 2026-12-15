@@ -16,8 +16,17 @@ internal enum WindowsLinkMessage : byte
     Hello = 1, Reveal, Approve, Ready, Disconnect, Revoke, Watch, Catalog, GetIcon, Icon,
     Start, Result, Stop, Pcm,
     FileRequest, FileInfo, FilePage, FilePlan, FileItem, FileChunk, FileDigest, FileSaved, FileAck, FileDone, FileError,
-    FileCancel, FileSettings, Heartbeat
+    FileCancel, FileSettings, Heartbeat,
+    RelayOffer, RelayOfferReply
 }
+
+internal enum WindowsLinkRelayOfferResult : byte { Declined, Accepted, Busy }
+internal sealed record WindowsLinkRelayOffer(string Endpoint, string Token, string? CertificateFingerprint = null)
+{
+    public override string ToString() => $"WindowsLinkRelayOffer(Endpoint={Endpoint}, Pinned={CertificateFingerprint != null})";
+}
+internal sealed record WindowsLinkPendingRelayOffer(string PeerId, string PeerName, WindowsLinkRelayOffer Offer,
+    TaskCompletionSource<bool> Decision, Action Cancel);
 
 internal enum WindowsLinkResult : byte { Ok, Unavailable, ExclusiveUnavailable, Busy, Failed }
 internal sealed record WindowsLinkHello(int Version, int Capabilities, string Name, bool Trusted, bool Pair, byte[] Commitment,
@@ -25,10 +34,10 @@ internal sealed record WindowsLinkHello(int Version, int Capabilities, string Na
 internal sealed record WindowsLinkTrust(string Id, string Name, bool Paused = false,
     string? ReceiveFolder = null);
 internal sealed record WindowsLinkSettings(bool Enabled, string Name, WindowsLinkTrust[] Trusted,
-    string? RelayEndpoint = null, string? RelayToken = null)
+    string? RelayEndpoint = null, string? RelayToken = null, string? RelayCertFingerprint = null)
 {
     // Records otherwise include every positional property when formatted for diagnostics.
-    public override string ToString() => $"WindowsLinkSettings(Enabled={Enabled}, Paired={Trusted?.Length ?? 0}, RelayConfigured={RelayToken != null})";
+    public override string ToString() => $"WindowsLinkSettings(Enabled={Enabled}, Paired={Trusted?.Length ?? 0}, RelayConfigured={RelayToken != null}, RelayPinned={RelayCertFingerprint != null})";
 }
 internal sealed record WindowsLinkApp(Guid Instance, string Application, string Name, bool CanCapture, Guid Icon, bool DeviceAudio = false);
 internal enum WindowsLinkRoute { None, Lan, Relay }
@@ -41,13 +50,14 @@ internal sealed record WindowsLinkPairing(string Name, string Code, TaskCompleti
 
 [JsonSerializable(typeof(WindowsLinkHello))]
 [JsonSerializable(typeof(WindowsLinkSettings))]
+[JsonSerializable(typeof(WindowsLinkRelayOffer))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(WindowsLinkApp[]))]
 internal sealed partial class WindowsLinkJson : JsonSerializerContext;
 
 internal static class WindowsLinkProtocol
 {
-    internal const int Version = 1, PcmCapability = 1, CaptureCapability = 2;
+    internal const int Version = 1, PcmCapability = 1, CaptureCapability = 2, RelaySyncCapability = 4;
     internal const int HeaderSize = 21, MaxApps = 64, MaxPeers = 16, MaxStreams = 4;
     internal const int MaxPcm = 4096, MaxIcon = 64 * 64 * 4 + 2, MaxCatalog = 96 * 1024;
     internal const int DiscoveryPort = 41075;
@@ -115,13 +125,15 @@ internal static class WindowsLinkProtocol
             WindowsLinkMessage.FileDigest => 32,
             WindowsLinkMessage.FileError => 1,
             WindowsLinkMessage.FileAck or WindowsLinkMessage.FileDone or WindowsLinkMessage.FileCancel or WindowsLinkMessage.FileSettings => 0,
+            WindowsLinkMessage.RelayOffer => 1024,
+            WindowsLinkMessage.RelayOfferReply => 1,
             _ => WindowsFileLane.ChunkSize
         };
         if (header[0] == 0 || length < 0 || length > limit)
             throw new InvalidDataException("Invalid Windows Link frame.");
-        if (kind > WindowsLinkMessage.Heartbeat) return (kind, id, length);
+        if (kind > WindowsLinkMessage.RelayOfferReply) return (kind, id, length);
         bool global = kind is >= WindowsLinkMessage.Hello and <= WindowsLinkMessage.Revoke or WindowsLinkMessage.Heartbeat;
-        bool variable = kind is WindowsLinkMessage.Hello or WindowsLinkMessage.Catalog or WindowsLinkMessage.Icon or WindowsLinkMessage.Pcm;
+        bool variable = kind is WindowsLinkMessage.Hello or WindowsLinkMessage.Catalog or WindowsLinkMessage.Icon or WindowsLinkMessage.Pcm or WindowsLinkMessage.RelayOffer;
         variable |= kind is WindowsLinkMessage.FileRequest or WindowsLinkMessage.FileInfo or WindowsLinkMessage.FilePage or
             WindowsLinkMessage.FilePlan or WindowsLinkMessage.FileItem or WindowsLinkMessage.FileChunk or WindowsLinkMessage.FileSaved;
         if ((global != (id == Guid.Empty)) || (!variable && length != limit) ||
@@ -179,11 +191,17 @@ internal static class WindowsLinkProtocol
                 if (saved is { Trusted.Length: <= MaxPeers } && saved.Trusted.All(IsTrust) &&
                     saved.Trusted.Select(peer => peer.Id).Distinct(StringComparer.Ordinal).Count() == saved.Trusted.Length)
                 {
-                    if ((saved.RelayEndpoint == null && saved.RelayToken == null) ||
-                        (WindowsLinkRelayTransport.IsValidEndpoint(saved.RelayEndpoint) && WindowsLinkRelayTransport.IsValidToken(saved.RelayToken)))
-                        return saved with { Name = Name(saved.Name) };
+                    if ((saved.RelayEndpoint == null && saved.RelayToken == null && saved.RelayCertFingerprint == null) ||
+                        (WindowsLinkRelayTransport.IsValidEndpoint(saved.RelayEndpoint) &&
+                         WindowsLinkRelayTransport.IsValidToken(saved.RelayToken) &&
+                         (saved.RelayCertFingerprint == null || WindowsLinkRelayTransport.IsValidFingerprint(saved.RelayCertFingerprint))))
+                        return saved with
+                        {
+                            Name = Name(saved.Name),
+                            RelayCertFingerprint = saved.RelayCertFingerprint?.ToUpperInvariant()
+                        };
                     // A broken optional relay setting must not discard existing LAN pairings.
-                    if (!requireValid) return saved with { Name = Name(saved.Name), RelayEndpoint = null, RelayToken = null };
+                    if (!requireValid) return saved with { Name = Name(saved.Name), RelayEndpoint = null, RelayToken = null, RelayCertFingerprint = null };
                 }
             }
         }

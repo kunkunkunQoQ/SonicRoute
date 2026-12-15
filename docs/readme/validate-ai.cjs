@@ -94,22 +94,27 @@ function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
     }
   }
 
-  const catalog = JSON.parse(fs.readFileSync(path.join(root, 'SonicRoute.AndroidAudio/AndroidRuntime.files.json'), 'utf8'))
-    .find(item => item.Path === 'sonicroute-catalog.jar');
+  const catalogs = JSON.parse(fs.readFileSync(path.join(root, 'SonicRoute.AndroidAudio/AndroidRuntime.files.json'), 'utf8'))
+    .filter(item => item.Path === 'sonicroute-catalog.jar');
+  const [catalog] = catalogs;
   const jar = fs.readFileSync(path.join(root, 'AndroidRuntime/sonicroute-catalog.jar'));
-  expect(catalog?.Bytes === jar.length && catalog.SHA256?.toLowerCase() === createHash('sha256').update(jar).digest('hex'),
+  expect(catalogs.length === 1 && catalog?.Group === 'audio' && catalog.Bytes === jar.length &&
+    catalog.SHA256?.toLowerCase() === createHash('sha256').update(jar).digest('hex'),
     'Android helper differs from AndroidRuntime.files.json');
 
   // Counts alone cannot catch a swapped action ID or incorrect CLI exit code.
   const rules = fs.readFileSync(path.join(root, 'SonicRoute.Core/Models/AutoRule.cs'), 'utf8').replace(/\/\/[^\n]*/g, '');
-  for (const [name, entries, count] of [['AutoRuleTrigger', kb.automationTriggerDocs, shared.triggerCount],
-                                        ['AutoRuleAction', kb.automationActionDocs, shared.actionCount]]) {
+  for (const [name, entries, minCount, retired] of [['AutoRuleTrigger', kb.automationTriggerDocs, shared.triggerCount, []],
+                                                    ['AutoRuleAction', kb.automationActionDocs, shared.actionCount, [39, 40]]]) {
     const body = rules.match(new RegExp('enum\\s+' + name + '\\s*\\{([^}]*)\\}'))?.[1] || '';
     const members = body.split(',').map(item => item.trim()).filter(Boolean);
-    expect(members.length === count && Object.keys(entries).length === count, name + ' count mismatch');
+    const seen = new Set();
+    expect(members.length >= minCount && Object.keys(entries).length === members.length, name + ' count mismatch');
     for (const member of members) {
       const match = member.match(/^(\w+)\s*=\s*(\d+)$/);
-      expect(match && entries[match[2]]?.name === match[1], name + ' mismatch: ' + member);
+      const id = match ? Number(match[2]) : NaN;
+      expect(match && !seen.has(id) && !retired.includes(id) && entries[match[2]]?.name === match[1], name + ' mismatch: ' + member);
+      seen.add(id);
     }
   }
   const protocol = fs.readFileSync(path.join(root, 'docs/automation-command-line.md'), 'utf8');

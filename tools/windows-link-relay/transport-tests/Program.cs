@@ -17,8 +17,20 @@ Require(new[] { "localhost:443", "relay.example:1234", "127.0.0.1:65535", "[::1]
 Require(new[] { "https://relay.example:443", "x:0", "x:65536", "u@x:42", "x/a:42",
     "::1:9000", "[::1]", "x :33", "x:443?q", "x:12#p", "bad-.org:44" }
     .All(endpoint => !WindowsLinkRelayTransport.IsValidEndpoint(endpoint)), "reject malformed endpoints");
-Require(WindowsLinkRelayTransport.IsValidToken(token) && !WindowsLinkRelayTransport.IsValidToken(token[..63])
-    && !WindowsLinkRelayTransport.IsValidToken(new string('G', 64)), "validate the full relay token");
+Require(WindowsLinkRelayTransport.IsValidToken(token)
+    && WindowsLinkRelayTransport.IsValidToken("my-home-relay-2026")
+    && !WindowsLinkRelayTransport.IsValidToken("short")
+    && !WindowsLinkRelayTransport.IsValidToken("bad\nsecret")
+    && WindowsLinkRelayTransport.IsLegacyHexToken(token)
+    && !WindowsLinkRelayTransport.IsLegacyHexToken(new string('G', 64)), "validate passphrase and legacy hex relay keys");
+Require(WindowsLinkRelayTransport.TryNormalizeEndpoint("relay.example.com", out string norm1) && norm1 == "relay.example.com:41443"
+    && WindowsLinkRelayTransport.TryNormalizeEndpoint("https://relay.example.com:443/", out string norm2) && norm2 == "relay.example.com:443"
+    && WindowsLinkRelayTransport.TryNormalizeEndpoint("[::1]", out string norm3) && norm3 == "[::1]:41443", "normalize shorthand endpoints");
+string fpSample = new('D', 64);
+string builtUri = WindowsLinkRelayTransport.FormatConnectionUri("203.0.113.10:41443", "my-relay-pass", fpSample);
+Require(WindowsLinkRelayTransport.TryParseConnectionUri(builtUri, out var parsedUri)
+    && parsedUri.Endpoint == "203.0.113.10:41443" && parsedUri.Token == "my-relay-pass"
+    && parsedUri.CertificateFingerprint == fpSample, "round-trip sr-relay:// connection URI");
 
 using var key = ECDsa.Create();
 var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256);

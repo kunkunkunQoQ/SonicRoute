@@ -9,19 +9,25 @@ internal static partial class Program
         Directory.CreateDirectory(output);
         var phone = new AndroidDevice("decoder-usb", "Fixture", "device", false, "decoder-phone");
         var wifi = phone with { Serial = "127.0.0.1:5555", IsWifi = true };
-        var defaults = new AndroidStreamSettings();
-        Check(JsonSerializer.Deserialize<AndroidStreamSettings>("{\"AudioBitRate\":128000}")!.Normalize() == defaults,
-            "older phone settings keep automatic decoding and unchanged defaults");
-        Check((defaults with { AudioDecoder = "invalid", VideoDecoder = "bad;command" }).Normalize() == defaults,
+        var legacyDefaults = new AndroidStreamSettings();
+        var defaults = AndroidStreamSettings.Default;
+        Check(JsonSerializer.Deserialize<AndroidStreamSettings>("{\"AudioBitRate\":128000}")!.Normalize() == legacyDefaults,
+            "older phone settings keep automatic decoding without rewriting saved Opus preferences");
+        Check((legacyDefaults with { AudioDecoder = "invalid", VideoDecoder = "bad;command" }).Normalize() == legacyDefaults,
             "unsupported persisted decoders fall back to automatic without shell arguments");
-        var selected = defaults with { AudioDecoder = AndroidStreamSettings.ConcentusDecoder, VideoDecoder = AndroidStreamSettings.SoftwareVideoDecoder };
+        var selected = legacyDefaults with { AudioDecoder = AndroidStreamSettings.ConcentusDecoder, VideoDecoder = AndroidStreamSettings.SoftwareVideoDecoder };
         string path = Path.Combine(output, "decoder-settings.json");
         var settings = new AndroidAudioSettingsStore(path);
-        settings.RememberStreaming(phone, selected); await settings.FlushAsync();
+        settings.RememberStreaming(phone, selected);
+        var autoPhone = phone with { HardwareId = "saved-auto" };
+        settings.RememberStreaming(autoPhone, legacyDefaults);
+        await settings.FlushAsync();
         var restored = new AndroidAudioSettingsStore(path);
-        Check(restored.GetStreaming(wifi) == selected && restored.GetStreaming(phone with { HardwareId = "other" }) == defaults,
-            "audio and video decoders persist per physical phone across USB and Wi-Fi");
-        Check(selected.AudioOptions() == defaults.AudioOptions(), "PC decoder choices never alter the Android capture command");
+        Check(restored.GetStreaming(wifi) == selected
+            && restored.GetStreaming(autoPhone) == legacyDefaults
+            && restored.GetStreaming(phone with { HardwareId = "other" }) == defaults,
+            "saved Opus/automatic decoders stay unchanged while unconfigured phones default to Raw PCM");
+        Check(selected.AudioOptions() == legacyDefaults.AudioOptions(), "PC decoder choices never alter the Android capture command");
 
         var outputs = new List<byte[]>();
         foreach (string? mode in new[] { null, AndroidStreamSettings.ConcentusDecoder })

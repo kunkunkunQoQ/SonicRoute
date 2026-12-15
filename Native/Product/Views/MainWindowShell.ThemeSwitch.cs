@@ -52,7 +52,7 @@ internal sealed partial class MainWindowShell
                 string label = L10n.T(segment.ShortLabelKey ?? segment.LabelKey);
                 float textWidth = D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily,
                     11f, 600, available, height, false).Width;
-                fractions[i] = MathF.Ceiling(textWidth) + 24f;
+                fractions[i] = MathF.Ceiling(textWidth) + 20f;
                 total += fractions[i];
             }
             float spare = MathF.Max(0f, available - total) / ThemeSegments.Length;

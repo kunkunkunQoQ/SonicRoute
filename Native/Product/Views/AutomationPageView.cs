@@ -13,10 +13,11 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
-internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
+internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, IViewAnimationPatch
 {
     private readonly UiScrollState _listScroll = new();
     private readonly UiScrollState _editorScroll = new();
+    private readonly UiSegmentedSwitchMotion _switches = new();
     private readonly Dictionary<string, Action> _clicks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (AutoRuleStep Step, AutoRuleAction Action)> _fileDropTargets = new(StringComparer.Ordinal);
 
@@ -33,9 +34,12 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     private int _triggerFilter = -1;
     private AutoRule? _editingRule;
     private List<AutoRuleStep> _editingSteps = new();
+    private readonly HashSet<AutoRuleStep> _expandedStepOptions = new(ReferenceEqualityComparer.Instance);
     private bool _isNewDraft;
     private string? _templateHint;
     private bool _capturingHotkey;
+    private string? _recordingListRuleId;
+    private Dictionary<string, string>? _listRegsBeforeCapture;
     private int _openWithRequest;
 
 
@@ -93,6 +97,11 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         RefreshData();
     }
 
+    internal void OpenNewHotkeyRuleIfIdle()
+    {
+        if (_editingRule == null) NewRule();
+    }
+
     public void OnDeactivated()
     {
         if (_observed)
@@ -101,14 +110,22 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             AutoRuleService.ExecutionStateChanged -= OnExecutionStateChanged;
         }
         CancelHotkeyCapture();
+        CancelListRuleHotkeyCapture();
         OnCaptureLost();
+        _switches.Clear();
         actions.CloseInlineEdit(commit: true);
     }
+
+    public bool NeedsAnimationPatch => _switches.Running;
+    public void FinishAnimationPatches() => _switches.Finish();
+    public int AdvanceAnimationPatches(long now, Span<UiRect> patches) => _switches.Advance(now) ? -1 : 0;
+    public void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch) { }
 
     public void OnFocusLost()
     {
         _openWithRequest++;
         CancelHotkeyCapture();
+        CancelListRuleHotkeyCapture();
     }
 
     public void OnCaptureLost()
@@ -192,6 +209,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
         _clicks.Clear();
+        _switches.BeginRender();
         _fileDropTargets.Clear();
         _visibleRuleRows.Clear();
         _stepOrder.ClearRows();
@@ -216,28 +234,74 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
     private void RenderLeftPane(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect card)
     {
-        const float pad = 0f;
         float innerW = card.Width;
         float y = card.Y;
-        const float newW = 136f, iconBtnW = 40f, btnGap = 8f;
-        float toolbarW = newW + iconBtnW + btnGap;
+
+        // Compact unified header: Title + Hint on left, [Templates] [ + New Rule ] on right
+        string newLabel = L10n.T("Auto.New");
+        string tplLabel = L10n.T("Template.Open");
+        string pageTitle = L10n.T("Nav.Automation");
+        float newW = MathF.Min(innerW * 0.42f, MathF.Max(104f, MeasureAutoTextWidth(newLabel, 12.5f, 600) + 26f));
+        float fullTplW = UiPrimitives.MeasureSecondaryButtonWidth(tplLabel, 12f, hasIcon: true, minWidth: 92f);
+        float minTitleW = MathF.Max(140f, MeasureAutoTextWidth(pageTitle, 22f, 600) + 8f);
+        bool tplTextMode = innerW - newW - fullTplW - 20f >= minTitleW;
+        float tplW = tplTextMode ? fullTplW : 34f;
+        const float btnH = 34f, btnGap = 8f;
+        float toolbarW = newW + tplW + btnGap;
         float titleW = MathF.Max(40f, innerW - toolbarW - 12f);
-        g.DrawText(L10n.T("Nav.Automation"), new UiRect(card.X, y, titleW, 28f), t.TextPrimary, 22f, 600);
+
+        g.DrawText(pageTitle, new UiRect(card.X, y, titleW, 32f), t.TextPrimary, 22f, 600);
         string hint = L10n.T("Auto.Hint");
-        float hintH = MathF.Max(18f, D2dSharedContext.Instance.MeasureText(hint, UiMetrics.FontFamily, 12f, 400, titleW, 100f, true).Height);
-        g.DrawText(hint, new UiRect(card.X, y + 32f, titleW, hintH), t.TextSecondary, 12f, 400, wrap: true);
-        var newRect = new UiRect(card.Right - toolbarW, y, newW, 40f);
-        UiPrimitives.DrawAccentButton(g, t, hit, "auto.new", newRect, L10n.T("Auto.New"));
+        float hintH = MeasureAutoTextHeight(hint, titleW, 12f);
+        g.DrawText(hint, new UiRect(card.X, y + 34f, titleW, hintH), t.TextSecondary, 12f, 400, wrap: true);
+
+        var newRect = new UiRect(card.Right - newW, y + 2f, newW, btnH);
+        UiPrimitives.DrawAccentButton(g, t, hit, "auto.new", newRect, newLabel, fontSize: 12.5f);
         RegisterBtn("auto.new", newRect, card, hit, NewRule);
 
-        float bx = newRect.Right + btnGap;
-        var tplRect = new UiRect(bx, y, iconBtnW, 40f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "auto.templates", tplRect, "", icon: UiIcon.Templates, tooltip: L10n.T("Template.Open"));
-        RegisterBtn("auto.templates", tplRect, card, hit, () => OpenTemplatesMenu(tplRect), UiCursorKind.Hand, L10n.T("Template.Open"));
-        y = card.Y + 32f + hintH + 18f;
-        float stateW = MathF.Min(130f, innerW * 0.23f);
-        float triggerW = MathF.Min(180f, innerW * 0.32f);
-        var searchRect = new UiRect(card.X, y, innerW - stateW - triggerW - 60f, 36f);
+        var tplRect = new UiRect(newRect.X - btnGap - tplW, y + 2f, tplW, btnH);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "auto.templates", tplRect, tplTextMode ? tplLabel : "",
+            fontSize: 12f, icon: UiIcon.Templates, tooltip: tplLabel);
+        RegisterBtn("auto.templates", tplRect, card, hit, () => OpenTemplatesMenu(tplRect), UiCursorKind.Hand, tplLabel);
+
+        y = card.Y + MathF.Max(btnH + 4f, 34f + hintH) + 14f;
+
+        // Empty State: hide useless filter bar and show interactive Quick-Start Templates card!
+        if (_rules.Count == 0)
+        {
+            _listViewport = new UiRect(card.X, y, innerW, MathF.Max(60f, card.Bottom - y));
+            _listScroll.ViewportHeight = _listViewport.Height;
+            float cw = MathF.Max(160f, _listViewport.Width - (_listScroll.MaxOffset > 0.5f ? UiMetrics.ScrollBarWidth + 6f : 0f));
+
+            g.PushClip(_listViewport);
+            hit.PushClip(_listViewport);
+            float endY = RenderEmptyTemplatesCard(g, t, hit, _listViewport.X, _listViewport.Y - _listScroll.Offset, cw);
+            hit.PopClip();
+            g.PopClip();
+
+            _listScroll.ContentHeight = MathF.Max(0f, endY - (_listViewport.Y - _listScroll.Offset));
+            _listScroll.Clamp();
+            _listScroll.Draw(g, t, hit, "auto.list.scroll", _listViewport);
+            return;
+        }
+
+        // Populated Filter Bar (Search + Status UiSegmentedSwitch + Trigger Combo + properly padded Options button)
+        const float ctrlH = 32f, gap = 8f, optW = 32f;
+        ReadOnlySpan<UiTextSegment> stateSegs =
+        [
+            new("auto.state.0", L10n.T("Auto.FilterAllShort")),
+            new("auto.state.1", L10n.T("Auto.Enable")),
+            new("auto.state.2", L10n.T("Auto.Disable")),
+        ];
+        Span<float> stateWeights = stackalloc float[3];
+        float stateSegW = UiSegmentedSwitch.MeasureTextSegments(stateSegs, stateWeights, fontSize: 11.5f, horizontalPadding: 14f, minSegmentWidth: 42f);
+        string TriggerLabel(int n) => n < 0 ? L10n.T("Auto.FilterAllTriggers") : AutomationTriggerTitle((AutoRuleTrigger)n);
+        float triggerW = MathF.Min(210f, MathF.Max(118f, MathF.Min(innerW * 0.34f, MeasureAutoTextWidth(TriggerLabel(_triggerFilter), 12f) + 38f)));
+        float rightFiltersW = stateSegW + gap + triggerW + gap + optW;
+        bool singleFilterRow = innerW - rightFiltersW - gap >= 170f;
+
+        float searchW = singleFilterRow ? innerW - rightFiltersW - gap : innerW - optW - gap;
+        var searchRect = new UiRect(card.X, y, MathF.Max(80f, searchW), ctrlH);
         UiPrimitives.DrawTextBox(g, t, hit, "auto.search", searchRect, _searchText, L10n.T("Auto.Search"),
             focused: actions.ActiveInlineEditTag == "auto.search", fontSize: 12f, search: true);
         RegisterBtn("auto.search", searchRect, card, hit, () =>
@@ -247,19 +311,22 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 (txt, _) => { _searchText = txt; actions.Invalidate(); });
         }, UiCursorKind.IBeam, L10n.T("Auto.Search"));
 
-        var stateRect = new UiRect(searchRect.Right + 8f, y, stateW, 36f);
-        string StateLabel(int state) => L10n.T(state switch { 1 => "Auto.Enabled", 2 => "Auto.Disabled", _ => "Auto.FilterAllStates" });
-        UiPrimitives.DrawComboBox(g, t, hit, "auto.stateFilter", stateRect, StateLabel(_stateFilter));
-        RegisterBtn("auto.stateFilter", stateRect, card, hit, () =>
-            actions.ShowCombo(stateRect, Enumerable.Range(0, 3).Select(n => new ComboChoice(n.ToString(), StateLabel(n))).ToList(), _stateFilter.ToString(), p =>
-            {
-                _stateFilter = int.Parse(p.Key, CultureInfo.InvariantCulture);
-                _listScroll.Offset = 0f;
-                actions.Invalidate();
-            }));
-        var triggerRect = new UiRect(stateRect.Right + 8f, y, triggerW, 36f);
-        string TriggerLabel(int n) => n < 0 ? L10n.T("Auto.FilterAllTriggers") : AutomationTriggerTitle((AutoRuleTrigger)n);
-        UiPrimitives.DrawComboBox(g, t, hit, "auto.triggerFilter", triggerRect, TriggerLabel(_triggerFilter));
+        float filterRowY = singleFilterRow ? y : y + ctrlH + 8f;
+        var optRect = new UiRect(card.Right - optW, y, optW, ctrlH);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "auto.listopt", optRect, "", icon: UiIcon.Options, tooltip: L10n.T("Auto.ListOptions"));
+        RegisterBtn("auto.listopt", optRect, card, hit, () => OpenListOptionsMenu(optRect), UiCursorKind.Hand, L10n.T("Auto.ListOptions"));
+
+        float stateX = singleFilterRow ? searchRect.Right + gap : card.X;
+        var stateSegRect = new UiRect(stateX, filterRowY + 2f, MathF.Min(stateSegW, singleFilterRow ? stateSegW : innerW * 0.55f), 28f);
+        UiSegmentedSwitch.DrawTextSegments(g, t, hit, stateSegRect, stateSegs, stateWeights, Math.Clamp(_stateFilter, 0, 2), enabled: true, fontSize: 11.5f, motion: _switches);
+        _clicks["auto.state.0"] = () => { _stateFilter = 0; _listScroll.Offset = 0f; actions.Invalidate(); };
+        _clicks["auto.state.1"] = () => { _stateFilter = 1; _listScroll.Offset = 0f; actions.Invalidate(); };
+        _clicks["auto.state.2"] = () => { _stateFilter = 2; _listScroll.Offset = 0f; actions.Invalidate(); };
+
+        float trigX = stateSegRect.Right + gap;
+        float trigActualW = singleFilterRow ? triggerW : MathF.Max(80f, card.Right - trigX);
+        var triggerRect = new UiRect(trigX, filterRowY, trigActualW, ctrlH);
+        UiPrimitives.DrawComboBox(g, t, hit, "auto.triggerFilter", triggerRect, TriggerLabel(_triggerFilter), fontSize: 12f);
         RegisterBtn("auto.triggerFilter", triggerRect, card, hit, () =>
             actions.ShowCombo(triggerRect, Enumerable.Range(-1, 7).Select(n => new ComboChoice(n.ToString(), TriggerLabel(n))).ToList(), _triggerFilter.ToString(), p =>
             {
@@ -267,38 +334,43 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 _listScroll.Offset = 0f;
                 actions.Invalidate();
             }));
-        var optRect = new UiRect(triggerRect.Right + 8f, y, 36f, 36f);
-        UiPrimitives.DrawGhostIconButton(g, t, hit, "auto.listopt", optRect, UiIcon.Options, 15f, tooltip: L10n.T("Auto.ListOptions"));
-        RegisterBtn("auto.listopt", optRect, card, hit, () => OpenListOptionsMenu(optRect), UiCursorKind.Hand, L10n.T("Auto.ListOptions"));
-        y += 38f;
+
+        y = filterRowY + ctrlH + 10f;
 
         // Rule list viewport
-        _listViewport = new UiRect(card.X + pad, y, innerW, MathF.Max(40f, card.Bottom - pad - y));
+        _listViewport = new UiRect(card.X, y, innerW, MathF.Max(40f, card.Bottom - y));
         _listScroll.ViewportHeight = _listViewport.Height;
 
         string query = _searchText.Trim();
         var filtered = query.Length == 0 && _stateFilter == 0 && _triggerFilter < 0 ? _rules :
-            _rules.Where(r => (query.Length == 0 || (r.Name ?? "").Contains(query, StringComparison.OrdinalIgnoreCase))
+            _rules.Where(r => (query.Length == 0 || (r.Name ?? "").Contains(query, StringComparison.OrdinalIgnoreCase)
+                    || (_ruleSummaries.TryGetValue(r.Id, out var sum) && sum.Contains(query, StringComparison.OrdinalIgnoreCase)))
                 && (_stateFilter == 0 || r.Enabled == (_stateFilter == 1))
                 && (_triggerFilter < 0 || (int)r.Trigger == _triggerFilter)).ToList();
 
-        float listPadR = _listScroll.MaxOffset > 0.5f ? UiMetrics.ScrollBarWidth + 4f : 0f;
-        float rowW = MathF.Max(120f, _listViewport.Width - listPadR);
-        const float rowH = 66f;
-        const float rowGap = 6f;
+        float listPadR = _listScroll.MaxOffset > 0.5f ? UiMetrics.ScrollBarWidth + 6f : 0f;
+        float rowW = MathF.Max(160f, _listViewport.Width - listPadR);
+        const float rowH = 58f;
+        const float listCardPadV = 4f;
 
         g.PushClip(_listViewport);
         hit.PushClip(_listViewport);
         if (filtered.Count == 0)
         {
-            g.DrawText(L10n.T(_rules.Count == 0 ? "Auto.Empty" : "Auto.NoMatches"),
-                new UiRect(_listViewport.X + 4f, _listViewport.Y + 12f, rowW - 8f, 44f),
-                t.TextSecondary, 12f, 400, UiTextAlign.Center, UiVertAlign.Center, wrap: true);
+            var emptyCard = new UiRect(_listViewport.X, _listViewport.Y, rowW, 68f);
+            UiPrimitives.DrawCard(g, t, emptyCard, UiMetrics.CardCornerRadius);
+            g.DrawText(L10n.T("Auto.NoMatches"), emptyCard.Deflate(16f, 12f),
+                t.TextSecondary, 12.5f, 400, UiTextAlign.Center, UiVertAlign.Center, wrap: true);
         }
         else
         {
             _ruleRowsOffset = _listScroll.Offset;
-            float ry = _listViewport.Y - _ruleRowsOffset;
+            float topY = _listViewport.Y - _ruleRowsOffset;
+            float totalListCardH = filtered.Count * rowH + listCardPadV * 2f;
+            var listCard = new UiRect(_listViewport.X, topY, rowW, totalListCardH);
+            UiPrimitives.DrawCard(g, t, listCard, UiMetrics.CardCornerRadius);
+
+            float ry = topY + listCardPadV;
             for (int i = 0; i < filtered.Count; i++)
             {
                 var rule = filtered[i];
@@ -307,29 +379,70 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
                 if (rowRect.Bottom >= _listViewport.Y - 2f && rowRect.Y <= _listViewport.Bottom + 2f)
                 {
+                    if (i > 0)
+                        g.DrawLine(rowRect.X + 12f, rowRect.Y, rowRect.Right - 12f, rowRect.Y, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+
                     bool selected = _selectedRuleId == rule.Id;
                     bool running = AutoRuleService.IsRunning(rule.Id);
                     bool isDragged = _ruleDragging && _dragRuleId == rule.Id;
+                    string rowId = "auto.row." + rule.Id;
 
-                    string rowId = "auto.rule." + rule.Id;
-                    bool hot = hit.IsHover(rowId) || selected;
-                    UiColor bg = selected ? t.NavSelected : hot ? t.SurfaceAlt : t.SurfaceCard;
-                    UiColor border = selected || running ? t.Accent : t.Border;
-                    if (isDragged) { bg = bg.WithAlphaFraction(0.45f); border = t.Accent; }
+                    // Right controls: [Switch] [Run] [More] (clean 3 controls instead of 5 cramped buttons!)
+                    var moreRect = new UiRect(rowRect.Right - 10f - 28f, rowRect.CenterY - 14f, 28f, 28f);
+                    var runRect = new UiRect(moreRect.X - 4f - 28f, rowRect.CenterY - 14f, 28f, 28f);
+                    var swRect = new UiRect(runRect.X - 10f - 34f, rowRect.CenterY - 12f, 34f, 24f);
 
-                    g.FillRoundedRect(rowRect, 8f, bg);
-                    g.DrawRoundedRect(rowRect, 8f, border, selected ? 1.3f : 1f);
+                    // Left Grip handle bounds + action icon bounds (computed early so hotkey pill & row click area never overlap)
+                    var gripRect = new UiRect(rowRect.X + 6f, rowRect.CenterY - 14f, 18f, 28f);
+                    var icon = new UiRect(gripRect.Right + 4f, rowRect.CenterY - 15f, 30f, 30f);
+                    float infoX = icon.Right + 10f;
+                    float infoRight = swRect.X - 10f;
+                    float availInfoW = MathF.Max(40f, infoRight - infoX);
 
-                    // Left Grip handle
-                    var gripRect = new UiRect(rowRect.X + 4f, rowRect.Y + 8f, 18f, rowH - 16f);
+                    bool isHotkeyRule = rule.Trigger == AutoRuleTrigger.Hotkey;
+                    bool isRecordingThisRule = isHotkeyRule && _recordingListRuleId == rule.Id;
+                    string hkPillId = "auto.hk." + rule.Id;
+                    string hkDisplay = "";
+                    string? hkTip = null;
+                    UiRect hkPillRect = default;
+                    bool showHotkeyPill = isHotkeyRule && availInfoW >= 150f;
+                    bool showTriggerPill = !isHotkeyRule && availInfoW >= 260f;
+                    string trigText = "";
+                    float trigPillW = 0f;
+
+                    if (showHotkeyPill)
+                    {
+                        var registered = _listRegsBeforeCapture ?? actions.Host.HotkeyStatuses;
+                        HotkeyBinding.ResolveStatus(AutoRuleService.HotkeyPrefix + rule.Id, rule.Hotkey ?? "",
+                            registered, out hkDisplay, out hkTip, checkRegistration: rule.Enabled);
+                        float maxHkW = MathF.Min(182f, availInfoW * 0.48f);
+                        float hkW = HotkeyBinding.MeasurePillWidth(hkDisplay, isRecordingThisRule, maxHkW);
+                        hkPillRect = new UiRect(infoRight - hkW, rowRect.CenterY - 14f, hkW, 28f);
+                    }
+                    else if (showTriggerPill)
+                    {
+                        trigText = AutomationTriggerTitle(rule.Trigger);
+                        string trigDetail = AutomationTriggerDetail(rule);
+                        if (!string.IsNullOrEmpty(trigDetail) && rule.Trigger != AutoRuleTrigger.Startup)
+                            trigText += " · " + trigDetail;
+                        trigPillW = MathF.Min(availInfoW * 0.42f, MathF.Max(82f, MeasureAutoTextWidth(trigText, 11f, 500) + 18f));
+                    }
+
+                    float clickRight = showHotkeyPill ? hkPillRect.X - 8f : swRect.X - 8f;
+                    var clickArea = new UiRect(rowRect.X + 24f, rowRect.Y + 2f, MathF.Max(40f, clickRight - (rowRect.X + 24f)), rowH - 4f);
+                    bool hot = hit.IsHover(rowId) || (showHotkeyPill && hit.IsHover(hkPillId));
+                    if (isDragged)
+                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.NavSelected.WithAlphaFraction(0.55f));
+                    else if (selected || running || isRecordingThisRule)
+                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.NavSelected.WithAlphaFraction(0.70f));
+                    else if (hot)
+                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.NavHover);
+
+                    RegisterBtn(rowId, clickArea, _listViewport, hit, () => OpenRuleInEditor(rule, false, null), UiCursorKind.Hand, L10n.T("Auto.Edit"));
+
                     UiPrimitives.DrawGhostIconButton(g, t, hit, "auto.grip." + rule.Id, gripRect, UiIcon.Grip, 13f, tooltip: L10n.T("Auto.DragRules"));
 
-                    float buttonsX = rowRect.Right - 6f - 150f;
-                    var swRect = new UiRect(buttonsX - 40f, rowRect.CenterY - 12f, 34f, 24f);
-                    float triggerWidth = Math.Clamp(rowRect.Width * .23f, 94f, 180f);
-                    var trigger = new UiRect(swRect.X - triggerWidth - 8f, rowRect.CenterY - 24f, triggerWidth, 48f);
-                    var icon = new UiRect(gripRect.Right + 5f, rowRect.CenterY - 14f, 28f, 28f);
-                    g.FillRoundedRect(icon, 8f, t.NavSelected);
+                    // Action category icon badge
                     var firstStep = rule.Actions.Count > 0 ? rule.Actions[0].Action : rule.Action;
                     UiIcon actionIcon = firstStep switch
                     {
@@ -344,63 +457,177 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                             or AutoRuleAction.ToggleDefaultInputMute or AutoRuleAction.SetAppInputMute or AutoRuleAction.ToggleAppInputMute => UiIcon.Microphone,
                         _ => UiIcon.Speaker
                     };
-                    g.DrawIcon(actionIcon, icon.Deflate(5f, 5f), t.Accent);
-                    float infoX = icon.Right + 8f;
-                    float infoW = MathF.Max(1f, trigger.X - infoX - 8f);
+                    float iconAlpha = rule.Enabled ? 1f : 0.45f;
+                    g.FillRoundedRect(icon, 8f, (rule.Enabled ? t.NavSelected : t.Overlay).WithAlphaFraction(iconAlpha));
+                    g.DrawIcon(actionIcon, icon.Deflate(6f), (rule.Enabled ? t.Accent : t.TextSecondary).WithAlphaFraction(iconAlpha));
+
+                    float textW = showHotkeyPill
+                        ? MathF.Max(40f, hkPillRect.X - infoX - 10f)
+                        : showTriggerPill
+                            ? MathF.Max(40f, availInfoW - trigPillW - 10f)
+                            : availInfoW;
+
                     string title = string.IsNullOrWhiteSpace(rule.Name) ? L10n.T("Auto.DefaultNamePrefix") : rule.Name;
                     bool onceRan = rule.Trigger == AutoRuleTrigger.Schedule && rule.ScheduleMode == 0 && !string.IsNullOrWhiteSpace(rule.LastRunKey);
                     bool conflict = HasHotkeyConflict(rule);
-                    float labelY = rowRect.CenterY - (conflict ? 26f : 18f);
-                    g.DrawText(title, new UiRect(infoX, labelY, infoW - (onceRan ? 10f : 0f), 20f), t.TextPrimary, 12.5f, 600);
-                    if (onceRan) g.FillEllipse(infoX + infoW - 4f, labelY + 7f, 3f, 3f, t.Accent);
+                    float labelY = rowRect.CenterY - (conflict ? 24f : 18f);
+
+                    g.DrawText(title, new UiRect(infoX, labelY, textW - (onceRan ? 10f : 0f), 19f),
+                        rule.Enabled ? t.TextPrimary : t.TextPrimary.WithAlphaFraction(0.60f), 13f, 600);
+                    if (onceRan) g.FillEllipse(infoX + textW - 4f, labelY + 7f, 3f, 3f, t.Accent);
+
                     string summary = _ruleSummaries[rule.Id];
-                    g.DrawText(summary, new UiRect(infoX, labelY + 21f, infoW, 16f), t.TextSecondary, 11.5f);
-                    if (conflict) g.DrawText(L10n.T("Auto.HotkeyConflict"), new UiRect(infoX, labelY + 38f, infoW, 15f), t.Fail, 10.5f);
-                    g.FillRoundedRect(trigger, 10f, t.SurfaceCard);
-                    g.DrawRoundedRect(trigger, 10f, t.Border);
-                    string detail = AutomationTriggerDetail(rule);
-                    g.DrawText(AutomationTriggerTitle(rule.Trigger), new UiRect(trigger.X + 8f, trigger.Y + (detail.Length == 0 ? 15f : 6f), trigger.Width - 16f, 18f),
-                        t.TextPrimary, 11.5f);
-                    if (detail.Length != 0) g.DrawText(detail, new UiRect(trigger.X + 8f, trigger.Y + 25f, trigger.Width - 16f, 17f), t.TextSecondary, 10.5f);
+                    g.DrawText(summary, new UiRect(infoX, labelY + 20f, textW, 16f), t.TextSecondary, 11.5f);
+                    if (conflict)
+                    {
+                        string conflictText = L10n.T("Auto.HotkeyConflict");
+                        var conflictRect = new UiRect(infoX, labelY + 36f, textW, 14f);
+                        g.DrawText(conflictText, conflictRect, t.Fail, 10.5f);
+                        if (MeasureAutoTextWidth(conflictText, 10.5f) > textW)
+                            hit.Add("auto.conflict.tip." + rule.Id, UiHitMap.Intersect(conflictRect, _listViewport), UiCursorKind.Arrow, conflictText);
+                    }
+
+                    if (showHotkeyPill)
+                    {
+                        HotkeyBinding.DrawPill(g, t, hit, hkPillId, hkPillRect, hkDisplay, isRecordingThisRule, hkTip ?? L10n.T("Auto.HotkeyHint"));
+                        string capturedId = rule.Id;
+                        _clicks[hkPillId] = () => StartListRuleHotkeyCapture(capturedId);
+                    }
+                    else if (showTriggerPill)
+                    {
+                        var pillRect = new UiRect(infoRight - trigPillW, rowRect.CenterY - 12f, trigPillW, 24f);
+                        g.FillRoundedRect(pillRect, 12f, t.SurfaceAlt);
+                        g.DrawRoundedRect(pillRect, 12f, t.Border.WithAlphaFraction(0.75f), 1f);
+                        g.DrawText(trigText, pillRect.Deflate(8f, 0f), t.TextSecondary, 11f, 500, UiTextAlign.Center, UiVertAlign.Center);
+                    }
+
                     UiPrimitives.DrawSwitch(g, t, hit, "auto.sw." + rule.Id, swRect, rule.Enabled);
                     RegisterBtn("auto.sw." + rule.Id, swRect, _listViewport, hit, () => ToggleRuleEnabled(rule.Id), tooltip: L10n.T(rule.Enabled ? "Auto.Disable" : "Auto.Enable"));
-                    void Button(string suffix, UiIcon glyph, string key, Action<UiRect> click, bool enabled = true)
-                    {
-                        string id = suffix + rule.Id;
-                        var button = new UiRect(buttonsX, rowRect.CenterY - 14f, 28f, 28f);
-                        string tip = L10n.T(key);
-                        UiPrimitives.DrawGhostIconButton(g, t, hit, id, button, glyph, 16f, enabled: enabled, tooltip: tip);
-                        if (enabled) RegisterBtn(id, button, _listViewport, hit, () => click(button), tooltip: tip);
-                        buttonsX += 30f;
-                    }
-                    Button("auto.run.", running ? UiIcon.Waiting : UiIcon.Play, running ? "Auto.Running" : "Auto.Run", _ => RunRuleById(rule.Id), !running);
-                    Button("auto.edit.", UiIcon.Edit, "Auto.Edit", _ => OpenRuleInEditor(rule, false, null));
-                    Button("auto.copy.", UiIcon.Copy, "Auto.Copy", _ => DuplicateRule(rule.Id));
-                    Button("auto.delete.", UiIcon.Delete, "Auto.Delete", _ => DeleteRule(rule.Id));
-                    Button("auto.more.", UiIcon.More, "Auto.More", anchor => ShowRuleExtras(rule.Id, anchor));
 
-                    // Drop indicator line
+                    string runTip = L10n.T(running ? "Auto.Running" : "Auto.Run");
+                    UiPrimitives.DrawGhostIconButton(g, t, hit, "auto.run." + rule.Id, runRect, running ? UiIcon.Waiting : UiIcon.Play, 15f, enabled: !running, tooltip: runTip);
+                    if (!running) RegisterBtn("auto.run." + rule.Id, runRect, _listViewport, hit, () => RunRuleById(rule.Id), tooltip: runTip);
+
+                    string moreTip = L10n.T("Auto.More");
+                    UiPrimitives.DrawGhostIconButton(g, t, hit, "auto.more." + rule.Id, moreRect, UiIcon.More, 15f, tooltip: moreTip);
+                    RegisterBtn("auto.more." + rule.Id, moreRect, _listViewport, hit, () => ShowRuleExtras(rule.Id, moreRect), tooltip: moreTip);
+
                     if (_ruleDragging && _dropRuleId == rule.Id && _dragRuleId != rule.Id)
                     {
-                        float lineY = _dropRuleAfter ? rowRect.Bottom + 2f : rowRect.Y - 2f;
-                        g.DrawLine(rowRect.X, lineY, rowRect.Right, lineY, t.Accent, 2.5f);
+                        float lineY = _dropRuleAfter ? rowRect.Bottom - 1f : rowRect.Y + 1f;
+                        g.DrawLine(rowRect.X + 8f, lineY, rowRect.Right - 8f, lineY, t.Accent, 2.5f);
                     }
                 }
-                ry += rowH + rowGap;
+                ry += rowH;
             }
         }
         hit.PopClip();
         g.PopClip();
 
-        _listScroll.ContentHeight = filtered.Count == 0 ? 60f : filtered.Count * (rowH + rowGap);
+        _listScroll.ContentHeight = filtered.Count == 0 ? 72f : filtered.Count * rowH + listCardPadV * 2f + 4f;
         _listScroll.Clamp();
         _listScroll.Draw(g, t, hit, "auto.list.scroll", _listViewport);
     }
 
+    private float RenderEmptyTemplatesCard(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w)
+    {
+        const float pad = 16f, gap = 10f;
+        float innerW = MathF.Max(120f, w - pad * 2f);
+        var templates = AutoRuleTemplates.All;
+        int cols = innerW >= 720f ? 3 : innerW >= 440f ? 2 : 1;
+        int rows = (templates.Count + cols - 1) / cols;
+        float tileW = (innerW - (cols - 1) * gap) / cols;
+        float tileInnerW = MathF.Max(60f, tileW - 20f);
+
+        Span<float> rowHeights = stackalloc float[Math.Max(1, rows)];
+        for (int i = 0; i < templates.Count; i++)
+        {
+            var tpl = templates[i];
+            float nameH = MathF.Min(38f, UiPrimitives.MeasureWrappedTextHeight(L10n.T(tpl.NameKey), 12.5f, tileInnerW, 600));
+            float descH = UiPrimitives.MeasureWrappedTextHeight(L10n.T(tpl.DescriptionKey), 11.5f, tileInnerW, 400);
+            float h = MathF.Max(78f, 10f + nameH + 5f + 19f + 6f + descH + 10f);
+            int r = i / cols;
+            if (h > rowHeights[r]) rowHeights[r] = h;
+        }
+
+        float gridH = Math.Max(0, rows - 1) * gap;
+        for (int r = 0; r < rows; r++) gridH += rowHeights[r];
+
+        string title = L10n.T("Auto.EmptyStartTitle");
+        string sub = L10n.T("Template.Hint");
+        float titleH = UiPrimitives.MeasureWrappedTextHeight(title, 13.5f, innerW, 600);
+        float subH = MeasureAutoTextHeight(sub, innerW, 12f);
+        float cardH = pad * 2f + titleH + 4f + subH + 14f + gridH;
+
+        var cardRect = new UiRect(x, y, w, cardH);
+        UiPrimitives.DrawCard(g, t, cardRect, UiMetrics.CardCornerRadius);
+
+        float cx = x + pad;
+        float cy = y + pad;
+        g.DrawText(title, new UiRect(cx, cy, innerW, titleH), t.TextPrimary, 13.5f, 600, wrap: true);
+        cy += titleH + 4f;
+        g.DrawText(sub, new UiRect(cx, cy, innerW, subH), t.TextSecondary, 12f, 400, wrap: true);
+        cy += subH + 14f;
+
+        float rowTop = cy;
+        for (int r = 0; r < rows; r++)
+        {
+            float rh = rowHeights[r];
+            for (int c = 0; c < cols; c++)
+            {
+                int i = r * cols + c;
+                if (i >= templates.Count) break;
+                var tpl = templates[i];
+                var tile = new UiRect(cx + c * (tileW + gap), rowTop, tileW, rh);
+                string tileId = "auto.tpl." + tpl.Id;
+                bool hot = hit.IsHover(tileId) || hit.IsActive(tileId);
+                g.FillRoundedRect(tile, 10f, hot ? t.NavSelected : t.SurfaceAlt);
+                g.DrawRoundedRect(tile, 10f, hot ? t.Accent : t.Border.WithAlphaFraction(0.8f), 1f);
+
+                string name = L10n.T(tpl.NameKey);
+                string desc = L10n.T(tpl.DescriptionKey);
+                string trig = AutomationTriggerTitle(tpl.Trigger);
+                float nameH = MathF.Min(38f, UiPrimitives.MeasureWrappedTextHeight(name, 12.5f, tileInnerW, 600));
+                g.DrawText(name, new UiRect(tile.X + 10f, tile.Y + 10f, tileInnerW, nameH),
+                    t.TextPrimary, 12.5f, 600, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: true);
+
+                float badgeY = tile.Y + 10f + nameH + 5f;
+                float badgeW = MathF.Min(tileInnerW, MathF.Max(46f, MeasureAutoTextWidth(trig, 10.5f, 600) + 14f));
+                var badgeRect = new UiRect(tile.X + 10f, badgeY, badgeW, 19f);
+                UiPrimitives.DrawBadge(g, t, badgeRect, trig,
+                    UiColor.Blend(t.SurfaceBg, t.Accent, t.IsDark ? 0.16 : 0.11), t.Accent, null, 10.5f);
+
+                float descY = badgeRect.Bottom + 6f;
+                g.DrawText(desc, new UiRect(tile.X + 10f, descY, tileInnerW, MathF.Max(14f, tile.Bottom - descY - 8f)),
+                    t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
+
+                RegisterBtn(tileId, tile, _listViewport, hit, () => OpenTemplateDraft(tpl), UiCursorKind.Hand, name + "\n" + desc);
+            }
+            rowTop += rh + gap;
+        }
+
+        return cardRect.Bottom + 6f;
+    }
+
+    private void OpenTemplateDraft(AutoRuleTemplate tpl)
+    {
+        string baseName = L10n.T(tpl.NameKey), name = baseName;
+        for (int suffix = 2; _rules.Any(rule => string.Equals(rule.Name, name, StringComparison.OrdinalIgnoreCase)); suffix++)
+            name = $"{baseName} ({suffix})";
+        var draft = tpl.CreateDraft(name);
+        OpenRuleInEditor(draft, isNewDraft: true, templateHint: L10n.T("Template.DraftHint") + "\n" + L10n.T(tpl.DescriptionKey));
+    }
+
+    private static float MeasureAutoTextWidth(string text, float size = 12f, int weight = 400) =>
+        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, weight, 1200f, 40f, false).Width);
+
+    private static float MeasureAutoTextHeight(string text, float width, float size = 12f) =>
+        MathF.Max(size * 1.35f, MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, 400, MathF.Max(1f, width), 400f, true).Height));
+
     private void RenderEditorPane(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect card)
     {
         UiPrimitives.DrawCard(g, t, card);
-        float pad = 18f;
+        float pad = 16f;
         float innerW = card.Width - pad * 2f;
 
         if (_editingRule == null)
@@ -409,9 +636,9 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             return;
         }
 
-        // Fixed bottom Save bar (54px)
-        float footerH = 54f;
-        _editorViewport = new UiRect(card.X + pad, card.Y + pad, innerW, MathF.Max(60f, card.Height - pad - footerH - 8f));
+        // Fixed bottom Save bar (50px)
+        float footerH = 50f;
+        _editorViewport = new UiRect(card.X + pad, card.Y + pad, innerW, MathF.Max(60f, card.Height - pad - footerH - 6f));
         _editorScroll.ViewportHeight = _editorViewport.Height;
 
         float bodyW = MathF.Max(200f, _editorViewport.Width - (_editorScroll.MaxOffset > 0.5f ? UiMetrics.ScrollBarWidth + 8f : 0f));
@@ -422,150 +649,77 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         g.PushClip(_editorViewport);
         hit.PushClip(_editorViewport);
 
-        // Editor title
-        g.DrawIcon(UiIcon.Edit, new UiRect(ex, y + 3f, 22f, 22f), t.Accent, 1.8f);
-        g.DrawText(L10n.T(_isNewDraft ? "Auto.EditorNew" : "Auto.EditorEdit"),
-            new UiRect(ex + 30f, y, bodyW - 30f, 28f), t.TextPrimary, 17f, 600, UiTextAlign.Leading, UiVertAlign.Center);
-        y += 30f;
-        g.DrawText(L10n.T("Auto.EditorHint"), new UiRect(ex + 30f, y, bodyW - 30f, 18f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        y += 24f;
+        // Compact single-row Editor Title + live trigger summary on right
+        string editorTitle = L10n.T(_isNewDraft ? "Auto.EditorNew" : "Auto.EditorEdit");
+        g.DrawIcon(UiIcon.Edit, new UiRect(ex, y + 4f, 20f, 20f), t.Accent, 1.8f);
+        float titleTextW = MeasureAutoTextWidth(editorTitle, 16.5f, 600) + 8f;
+        g.DrawText(editorTitle, new UiRect(ex + 28f, y, MathF.Min(titleTextW, bodyW - 28f), 28f),
+            t.TextPrimary, 16.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        string triggerSummary = AutomationTriggerTitle(_editingRule.Trigger);
+        string triggerDetail = AutomationTriggerDetail(_editingRule);
+        if (!string.IsNullOrEmpty(triggerDetail) && _editingRule.Trigger != AutoRuleTrigger.Startup)
+            triggerSummary += " · " + triggerDetail;
+        float summaryAvail = bodyW - 28f - titleTextW - 12f;
+        if (summaryAvail >= 110f)
+        {
+            g.DrawText(triggerSummary, new UiRect(ex + 28f + titleTextW + 12f, y, summaryAvail, 28f),
+                t.TextSecondary, 12f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
+        }
+        y += 34f;
 
         if (!string.IsNullOrEmpty(_templateHint))
         {
-            g.DrawText(_templateHint, new UiRect(ex, y, bodyW, 34f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
-            y += 38f;
+            float th = MeasureAutoTextHeight(_templateHint, bodyW - 20f, 11.5f);
+            var hintBox = new UiRect(ex, y, bodyW, th + 12f);
+            g.FillRoundedRect(hintBox, 8f, t.SurfaceAlt);
+            g.DrawText(_templateHint, hintBox.Deflate(10f, 6f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: true);
+            y = hintBox.Bottom + 10f;
         }
 
-        g.DrawLine(ex, y, ex + bodyW, y, t.Border, 1f, roundCaps: false);
+        // Unified Compact Basic Info + Trigger Card
+        y = RenderBasicAndTriggerCard(g, t, hit, ex, y, bodyW);
         y += 14f;
 
-        // Basic Info Header
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(ex, y, bodyW, 24f), UiIcon.Info, L10n.T("Auto.BasicInfo"));
-        y += 32f;
+        // Steps Section Header with right-aligned "+ Add action" button
+        string addActionLabel = L10n.T("Auto.AddAction");
+        float addBtnW = MathF.Min(bodyW * 0.42f, MathF.Max(92f, MeasureAutoTextWidth(addActionLabel, 12f, 500) + 24f));
+        var addTopRect = new UiRect(ex + bodyW - addBtnW, y, addBtnW, 28f);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.step.add.top", addTopRect, addActionLabel, fontSize: 12f);
+        RegisterBtn("edit.step.add.top", addTopRect, _editorViewport, hit, AddNewStep);
 
-        const float labelW = 84f;
-        float inputX = ex + labelW;
-        float inputW = MathF.Max(120f, bodyW - labelW);
+        string stepsTitle = L10n.T("Auto.Action") + $" ({_editingSteps.Count})";
+        g.DrawIcon(UiIcon.Play, new UiRect(ex, y + 6f, 16f, 16f), t.Accent, 1.8f);
+        float stepsTitleW = MeasureAutoTextWidth(stepsTitle, 14f, 600) + 8f;
+        g.DrawText(stepsTitle, new UiRect(ex + 22f, y, MathF.Min(stepsTitleW, MathF.Max(1f, addTopRect.X - ex - 28f)), 28f),
+            t.TextPrimary, 14f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
-        // Name row
-        g.DrawText(L10n.T("Auto.Name"), new UiRect(ex, y, labelW - 8f, 34f), t.TextSecondary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        var nameRect = new UiRect(inputX, y, inputW, 34f);
-        UiPrimitives.DrawTextBox(g, t, hit, "edit.name", nameRect, _editingRule.Name, L10n.T("Auto.DefaultNameHint"),
-            focused: actions.ActiveInlineEditTag == "edit.name");
-        RegisterBtn("edit.name", nameRect, _editorViewport, hit, () =>
+        float hintX = ex + 22f + stepsTitleW + 6f;
+        float hintW = addTopRect.X - hintX - 10f;
+        if (hintW >= 120f)
         {
-            actions.StartInlineEdit("edit.name", nameRect, _editingRule.Name,
-                null,
-                (txt, _) => { _editingRule.Name = txt.Trim(); actions.Invalidate(); });
-        }, UiCursorKind.IBeam);
-        y += 42f;
-
-        // Trigger row
-        g.DrawText(L10n.T("Auto.Trigger"), new UiRect(ex, y, labelW - 8f, 34f), t.TextSecondary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        var trigRect = new UiRect(inputX, y, inputW, 34f);
-        UiPrimitives.DrawComboBox(g, t, hit, "edit.trigger", trigRect, AutomationTriggerTitle(_editingRule.Trigger));
-        RegisterBtn("edit.trigger", trigRect, _editorViewport, hit, () => OpenTriggerCombo(trigRect));
-        y += 42f;
-
-        // Dynamic Trigger fields
-        if (_editingRule.Trigger == AutoRuleTrigger.Hotkey)
-        {
-            g.DrawText(L10n.T("Auto.Hotkey"), new UiRect(ex, y, labelW - 8f, 34f), t.TextSecondary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var hkRect = new UiRect(inputX, y, inputW, 34f);
-            string hkLabel = _capturingHotkey
-                ? L10n.T("Auto.HotkeyCapturing")
-                : string.IsNullOrWhiteSpace(_editingRule.Hotkey) ? L10n.T("Auto.HotkeyUnbound") : _editingRule.Hotkey;
-            HotkeyBinding.Draw(g, t, hit, "edit.hk.rec", hkRect, hkLabel);
-            RegisterBtn("edit.hk.rec", hkRect, _editorViewport, hit, ToggleHotkeyCapture);
-
-            y += 38f;
-            g.DrawText(L10n.T(_capturingHotkey ? "Auto.HotkeyCapturing" : "Auto.HotkeyHint"), new UiRect(inputX, y, inputW, 18f), t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            y += 22f;
-            if (HasHotkeyConflict(_editingRule))
-            {
-                g.DrawText(L10n.T("Auto.HotkeyConflict"), new UiRect(inputX, y, inputW, 18f), t.Fail, 11f, 600, UiTextAlign.Leading, UiVertAlign.Center);
-                y += 20f;
-            }
-            else
-            {
-                y += 2f;
-            }
+            string actionsHint = L10n.T("Auto.ActionsHint");
+            var hintRect = new UiRect(hintX, y, hintW, 28f);
+            g.DrawText(actionsHint, hintRect, t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            if (MeasureAutoTextWidth(actionsHint, 11.5f) > hintW)
+                hit.Add("edit.actions.hint", UiHitMap.Intersect(hintRect, _editorViewport), UiCursorKind.Arrow, actionsHint);
         }
-        else if (_editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit)
-        {
-            g.DrawText(L10n.T("Auto.TriggerApp"), new UiRect(ex, y, labelW - 8f, 34f), t.TextSecondary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var pickRect = new UiRect(inputX, y, inputW, 34f);
-            DrawAppPicker(g, t, hit, "edit.trigapp.pick", pickRect, _editingRule.TriggerApp);
-            RegisterBtn("edit.trigapp.pick", pickRect, _editorViewport, hit, () =>
-                OpenAppPickerCombo(pickRect, _editingRule.TriggerApp, proc => { _editingRule.TriggerApp = proc; actions.Invalidate(); },
-                    includeWindowApps: _editingRule.Trigger == AutoRuleTrigger.AppSwitch));
-            y += 42f;
-        }
-        else if (_editingRule.Trigger == AutoRuleTrigger.Schedule)
-        {
-            g.DrawText(L10n.T("Auto.ScheduleMode"), new UiRect(ex, y, labelW - 8f, 34f), t.TextSecondary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var modeRect = new UiRect(inputX, y, 130f, 34f);
-            string modeLabel = L10n.T(_editingRule.ScheduleMode switch { 1 => "Auto.ScheduleDaily", 2 => "Auto.ScheduleWeekly", _ => "Auto.ScheduleOnce" });
-            UiPrimitives.DrawComboBox(g, t, hit, "edit.sched.mode", modeRect, modeLabel);
-            RegisterBtn("edit.sched.mode", modeRect, _editorViewport, hit, () => OpenScheduleModeCombo(modeRect));
-
-            ParseScheduleTime(_editingRule.ScheduleTime, out int hh, out int mm);
-            var hourRect = new UiRect(modeRect.Right + 10f, y, 64f, 34f);
-            UiPrimitives.DrawComboBox(g, t, hit, "edit.sched.hr", hourRect, hh.ToString("00", CultureInfo.InvariantCulture));
-            RegisterBtn("edit.sched.hr", hourRect, _editorViewport, hit, () => OpenHourCombo(hourRect, hh, mm));
-
-            g.DrawText(":", new UiRect(hourRect.Right + 2f, y, 10f, 34f), t.TextPrimary, 13f, 600, UiTextAlign.Center, UiVertAlign.Center);
-
-            var minRect = new UiRect(hourRect.Right + 14f, y, 64f, 34f);
-            UiPrimitives.DrawComboBox(g, t, hit, "edit.sched.min", minRect, mm.ToString("00", CultureInfo.InvariantCulture));
-            RegisterBtn("edit.sched.min", minRect, _editorViewport, hit, () => OpenMinuteCombo(minRect, hh, mm));
-            y += 42f;
-
-            if (_editingRule.ScheduleMode == 2)
-            {
-                g.DrawText(L10n.T("Auto.ScheduleWeekday"), new UiRect(ex, y, labelW - 8f, 28f), t.TextSecondary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-                float pillW = MathF.Min(48f, (inputW - 6f * 6f) / 7f);
-                for (int wd = 0; wd < 7; wd++)
-                {
-                    int day = wd;
-                    bool active = _editingRule.ScheduleWeekdays.Contains(day);
-                    var pillRect = new UiRect(inputX + wd * (pillW + 5f), y, pillW, 28f);
-                    UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.sched.wd." + day, pillRect, L10n.T("Auto.Wd" + day), active: active, fontSize: 11f);
-                    RegisterBtn("edit.sched.wd." + day, pillRect, _editorViewport, hit, () =>
-                    {
-                        if (_editingRule.ScheduleWeekdays.Contains(day)) _editingRule.ScheduleWeekdays.Remove(day);
-                        else _editingRule.ScheduleWeekdays.Add(day);
-                        actions.Invalidate();
-                    });
-                }
-                y += 36f;
-            }
-        }
-
-        y += 8f;
-        g.DrawLine(ex, y, ex + bodyW, y, t.Border, 1f, roundCaps: false);
-        y += 14f;
-
-        // Steps Section Header
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(ex, y, 160f, 24f), UiIcon.Play, L10n.T("Auto.Action"));
-        g.DrawText(L10n.T("Auto.ActionsHint"), new UiRect(ex + 130f, y, bodyW - 130f, 24f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        y += 32f;
+        y += 36f;
 
         for (int i = 0; i < _editingSteps.Count; i++)
         {
             y = RenderStepCard(g, t, hit, ex, y, bodyW, i, _editingSteps[i]);
-            y += 10f;
+            y += 8f;
         }
 
-        // Add step button
-        var addStepRect = new UiRect(ex, y, 150f, 34f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.step.add", addStepRect, L10n.T("Auto.AddAction"), fontSize: 12f);
-        RegisterBtn("edit.step.add", addStepRect, _editorViewport, hit, () =>
+        // Bottom Add step button (shown when 2+ steps so long rules don't require scrolling back up)
+        if (_editingSteps.Count >= 2)
         {
-            _editingSteps.Add(new AutoRuleStep());
-            actions.Invalidate();
-        });
-        y += 46f;
+            var addStepRect = new UiRect(ex, y + 2f, MathF.Max(130f, addBtnW), 32f);
+            UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.step.add", addStepRect, addActionLabel, fontSize: 12f);
+            RegisterBtn("edit.step.add", addStepRect, _editorViewport, hit, AddNewStep);
+            y = addStepRect.Bottom + 10f;
+        }
 
         hit.PopClip();
         g.PopClip();
@@ -578,93 +732,412 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         // Footer Save bar
         float fy = card.Bottom - footerH;
         g.DrawLine(card.X + pad, fy, card.Right - pad, fy, t.Border, 1f, roundCaps: false);
-        float btnY = fy + 10f;
+        float btnY = fy + 9f;
         float rightX = card.Right - pad;
 
-        var saveRect = new UiRect(rightX - 108f, btnY, 108f, 34f);
-        UiPrimitives.DrawAccentButton(g, t, hit, "edit.save", saveRect, L10n.T("Auto.Save"));
+        string saveLbl = L10n.T("Auto.Save");
+        string cancelLbl = L10n.T("Auto.Cancel");
+        float saveW = MathF.Max(92f, MeasureAutoTextWidth(saveLbl, 12.5f, 600) + 28f);
+        float cancelW = MathF.Max(82f, MeasureAutoTextWidth(cancelLbl, 12.5f, 400) + 26f);
+
+        var saveRect = new UiRect(rightX - saveW, btnY, saveW, 32f);
+        UiPrimitives.DrawAccentButton(g, t, hit, "edit.save", saveRect, saveLbl);
         RegisterBtn("edit.save", saveRect, card, hit, SaveEditorRule);
 
-        var cancelRect = new UiRect(saveRect.X - 90f, btnY, 80f, 34f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.cancel", cancelRect, L10n.T("Auto.Cancel"));
+        var cancelRect = new UiRect(saveRect.X - 10f - cancelW, btnY, cancelW, 32f);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.cancel", cancelRect, cancelLbl);
         RegisterBtn("edit.cancel", cancelRect, card, hit, CancelEditor);
+
+        int totalDelay = _editingSteps.Sum(s => Math.Max(0, s.DelayMs));
+        string footerInfo = string.Format(L10n.T("Auto.StepCountSummary"), _editingSteps.Count);
+        if (totalDelay > 0) footerInfo += $" · {L10n.T("Auto.Delay")} {totalDelay} {L10n.T("Auto.DelayUnit")}";
+        float footerInfoW = MathF.Max(0f, cancelRect.X - (card.X + pad) - 12f);
+        if (footerInfoW >= 80f)
+        {
+            g.DrawText(footerInfo, new UiRect(card.X + pad, btnY, footerInfoW, 32f),
+                t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+        }
+    }
+
+    private void AddNewStep()
+    {
+        _editingSteps.Add(new AutoRuleStep());
+        actions.Invalidate();
+    }
+
+    private float RenderBasicAndTriggerCard(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w)
+    {
+        var rule = _editingRule!;
+        const float pad = 12f, ctrlH = 32f, colGap = 12f;
+        float innerW = MathF.Max(120f, w - pad * 2f);
+        bool twoCols = innerW >= 500f;
+        float row1H = twoCols ? ctrlH : ctrlH + 8f + ctrlH;
+
+        string nameLabel = L10n.T("Auto.Name");
+        string trigLabel = L10n.T("Auto.Trigger");
+        float leftLabelW = MathF.Min(innerW * 0.28f, MathF.Max(66f, MeasureAutoTextWidth(nameLabel, 12f) + 10f));
+        float hkLabelW = MathF.Min(innerW * 0.30f, MathF.Max(leftLabelW, MeasureAutoTextWidth(L10n.T("Auto.Hotkey"), 12f) + 10f));
+        string appLbl = L10n.T("Auto.TriggerApp");
+        float appLabelW = MathF.Min(innerW * 0.36f, MathF.Max(leftLabelW, MeasureAutoTextWidth(appLbl, 12f) + 10f));
+        string modeLbl = L10n.T("Auto.ScheduleMode");
+        float schedLabelW = MathF.Min(innerW * 0.30f, MathF.Max(leftLabelW, MeasureAutoTextWidth(modeLbl, 12f) + 10f));
+
+        bool hasDynamic = rule.Trigger != AutoRuleTrigger.Startup;
+        bool hasConflict = rule.Trigger == AutoRuleTrigger.Hotkey && HasHotkeyConflict(rule);
+        bool schedTimeInline = false;
+        float schedSegW = 0f;
+        ReadOnlySpan<UiTextSegment> schedSegments =
+        [
+            new("edit.sched.mode.0", L10n.T("Auto.ScheduleOnce")),
+            new("edit.sched.mode.1", L10n.T("Auto.ScheduleDaily")),
+            new("edit.sched.mode.2", L10n.T("Auto.ScheduleWeekly")),
+        ];
+        Span<float> schedWeights = stackalloc float[3];
+        if (rule.Trigger == AutoRuleTrigger.Schedule)
+        {
+            schedSegW = UiSegmentedSwitch.MeasureTextSegments(schedSegments, schedWeights, fontSize: 11.5f, horizontalPadding: 14f, minSegmentWidth: 46f);
+            schedTimeInline = innerW - schedLabelW - schedSegW - 10f >= 134f;
+        }
+
+        string hkHintText = L10n.T(_capturingHotkey ? "Auto.HotkeyCapturing" : "Auto.HotkeyHint");
+        float hkHintW = MathF.Max(80f, innerW - hkLabelW);
+        float hkHintH = rule.Trigger == AutoRuleTrigger.Hotkey ? MathF.Max(16f, MeasureAutoTextHeight(hkHintText, hkHintW, 11f)) : 0f;
+        float hkConflictH = hasConflict ? MathF.Max(16f, UiPrimitives.MeasureWrappedTextHeight(L10n.T("Auto.HotkeyConflict"), 11f, hkHintW, 600)) : 0f;
+
+        float dynamicH = 0f;
+        if (rule.Trigger == AutoRuleTrigger.Hotkey)
+        {
+            dynamicH = ctrlH + 4f + hkHintH + (hasConflict ? 4f + hkConflictH : 0f);
+        }
+        else if (rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit)
+        {
+            dynamicH = ctrlH;
+        }
+        else if (rule.Trigger == AutoRuleTrigger.Schedule)
+        {
+            dynamicH = (schedTimeInline ? ctrlH : ctrlH + 8f + ctrlH) + (rule.ScheduleMode == 2 ? 8f + 26f : 0f);
+        }
+
+        float cardH = pad * 2f + row1H + (hasDynamic ? 14f + dynamicH : 0f);
+        var cardRect = new UiRect(x, y, w, cardH);
+        UiPrimitives.DrawCard(g, t, cardRect, 12f);
+
+        float cx = x + pad;
+        float cy = y + pad;
+
+        if (twoCols)
+        {
+            float halfW = (innerW - colGap) * 0.5f;
+            float trigLabelW = MathF.Min(halfW * 0.42f, MathF.Max(62f, MeasureAutoTextWidth(trigLabel, 12f) + 10f));
+            float nameRowLabelW = MathF.Min(halfW * 0.42f, leftLabelW);
+
+            g.DrawText(nameLabel, new UiRect(cx, cy, nameRowLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var nameRect = new UiRect(cx + nameRowLabelW, cy, MathF.Max(60f, halfW - nameRowLabelW), ctrlH);
+            UiPrimitives.DrawTextBox(g, t, hit, "edit.name", nameRect, rule.Name, L10n.T("Auto.DefaultNameHint"),
+                focused: actions.ActiveInlineEditTag == "edit.name", fontSize: 12.5f);
+            RegisterBtn("edit.name", nameRect, _editorViewport, hit, () =>
+            {
+                actions.StartInlineEdit("edit.name", nameRect, rule.Name, null, (txt, _) => { rule.Name = txt.Trim(); actions.Invalidate(); });
+            }, UiCursorKind.IBeam);
+
+            float rx = cx + halfW + colGap;
+            g.DrawText(trigLabel, new UiRect(rx, cy, trigLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var trigRect = new UiRect(rx + trigLabelW, cy, MathF.Max(60f, innerW - (rx - cx) - trigLabelW), ctrlH);
+            UiPrimitives.DrawComboBox(g, t, hit, "edit.trigger", trigRect, AutomationTriggerTitle(rule.Trigger), fontSize: 12f);
+            RegisterBtn("edit.trigger", trigRect, _editorViewport, hit, () => OpenTriggerCombo(trigRect));
+            cy += ctrlH;
+        }
+        else
+        {
+            float stackLabelW = MathF.Max(leftLabelW, MathF.Min(innerW * 0.30f, MeasureAutoTextWidth(trigLabel, 12f) + 10f));
+            g.DrawText(nameLabel, new UiRect(cx, cy, stackLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var nameRect = new UiRect(cx + stackLabelW, cy, MathF.Max(60f, innerW - stackLabelW), ctrlH);
+            UiPrimitives.DrawTextBox(g, t, hit, "edit.name", nameRect, rule.Name, L10n.T("Auto.DefaultNameHint"),
+                focused: actions.ActiveInlineEditTag == "edit.name", fontSize: 12.5f);
+            RegisterBtn("edit.name", nameRect, _editorViewport, hit, () =>
+            {
+                actions.StartInlineEdit("edit.name", nameRect, rule.Name, null, (txt, _) => { rule.Name = txt.Trim(); actions.Invalidate(); });
+            }, UiCursorKind.IBeam);
+            cy += ctrlH + 8f;
+
+            g.DrawText(trigLabel, new UiRect(cx, cy, stackLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var trigRect = new UiRect(cx + stackLabelW, cy, MathF.Max(60f, innerW - stackLabelW), ctrlH);
+            UiPrimitives.DrawComboBox(g, t, hit, "edit.trigger", trigRect, AutomationTriggerTitle(rule.Trigger), fontSize: 12f);
+            RegisterBtn("edit.trigger", trigRect, _editorViewport, hit, () => OpenTriggerCombo(trigRect));
+            cy += ctrlH;
+        }
+
+        if (!hasDynamic) return cardRect.Bottom;
+
+        cy += 7f;
+        g.DrawLine(cx, cy, cardRect.Right - pad, cy, t.Border.WithAlphaFraction(0.60f), 1f, roundCaps: false);
+        cy += 7f;
+
+        if (rule.Trigger == AutoRuleTrigger.Hotkey)
+        {
+            g.DrawText(L10n.T("Auto.Hotkey"), new UiRect(cx, cy, hkLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var hkRect = new UiRect(cx + hkLabelW, cy, MathF.Max(80f, innerW - hkLabelW), ctrlH);
+            string hkLabel = _capturingHotkey
+                ? L10n.T("Auto.HotkeyCapturing")
+                : string.IsNullOrWhiteSpace(rule.Hotkey) ? L10n.T("Auto.HotkeyUnbound") : rule.Hotkey;
+            HotkeyBinding.Draw(g, t, hit, "edit.hk.rec", hkRect, hkLabel);
+            RegisterBtn("edit.hk.rec", hkRect, _editorViewport, hit, ToggleHotkeyCapture);
+
+            cy += ctrlH + 4f;
+            g.DrawText(hkHintText, new UiRect(hkRect.X, cy, hkRect.Width, hkHintH),
+                t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
+            if (hasConflict)
+            {
+                cy += hkHintH + 4f;
+                g.DrawText(L10n.T("Auto.HotkeyConflict"), new UiRect(hkRect.X, cy, hkRect.Width, hkConflictH),
+                    t.Fail, 11f, 600, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
+            }
+        }
+        else if (rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit)
+        {
+            g.DrawText(appLbl, new UiRect(cx, cy, appLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var pickRect = new UiRect(cx + appLabelW, cy, MathF.Max(80f, innerW - appLabelW), ctrlH);
+            DrawAppPicker(g, t, hit, "edit.trigapp.pick", pickRect, rule.TriggerApp, fontSize: 12f);
+            RegisterBtn("edit.trigapp.pick", pickRect, _editorViewport, hit, () =>
+                OpenAppPickerCombo(pickRect, rule.TriggerApp, proc => { rule.TriggerApp = proc; actions.Invalidate(); },
+                    includeWindowApps: rule.Trigger == AutoRuleTrigger.AppSwitch));
+        }
+        else if (rule.Trigger == AutoRuleTrigger.Schedule)
+        {
+            g.DrawText(modeLbl, new UiRect(cx, cy, schedLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+
+            float ix = cx + schedLabelW;
+            var segRect = new UiRect(ix, cy + 2f, MathF.Min(schedSegW, MathF.Max(60f, innerW - schedLabelW)), 28f);
+            int curMode = Math.Clamp(rule.ScheduleMode, 0, 2);
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, segRect, schedSegments, schedWeights, curMode, enabled: true, fontSize: 11.5f, motion: _switches);
+            _clicks["edit.sched.mode.0"] = () => { rule.ScheduleMode = 0; actions.Invalidate(); };
+            _clicks["edit.sched.mode.1"] = () => { rule.ScheduleMode = 1; actions.Invalidate(); };
+            _clicks["edit.sched.mode.2"] = () => { rule.ScheduleMode = 2; actions.Invalidate(); };
+
+            ParseScheduleTime(rule.ScheduleTime, out int hh, out int mm);
+            float timeX = schedTimeInline ? segRect.Right + 10f : ix;
+            float timeY = schedTimeInline ? cy : cy + ctrlH + 8f;
+            var hourRect = new UiRect(timeX, timeY, 60f, ctrlH);
+            UiPrimitives.DrawComboBox(g, t, hit, "edit.sched.hr", hourRect, hh.ToString("00", CultureInfo.InvariantCulture), fontSize: 12f);
+            RegisterBtn("edit.sched.hr", hourRect, _editorViewport, hit, () => OpenHourCombo(hourRect, hh, mm));
+
+            g.DrawText(":", new UiRect(hourRect.Right + 2f, timeY, 10f, ctrlH), t.TextPrimary, 13f, 600, UiTextAlign.Center, UiVertAlign.Center);
+
+            var minRect = new UiRect(hourRect.Right + 14f, timeY, 60f, ctrlH);
+            UiPrimitives.DrawComboBox(g, t, hit, "edit.sched.min", minRect, mm.ToString("00", CultureInfo.InvariantCulture), fontSize: 12f);
+            RegisterBtn("edit.sched.min", minRect, _editorViewport, hit, () => OpenMinuteCombo(minRect, hh, mm));
+
+            if (curMode == 2)
+            {
+                float wdY = timeY + ctrlH + 8f;
+                g.DrawText(L10n.T("Auto.ScheduleWeekday"), new UiRect(cx, wdY, schedLabelW - 4f, 26f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                float availW = MathF.Max(80f, innerW - schedLabelW);
+                float pillW = MathF.Min(46f, (availW - 6f * 5f) / 7f);
+                for (int wd = 0; wd < 7; wd++)
+                {
+                    int day = wd;
+                    bool active = rule.ScheduleWeekdays.Contains(day);
+                    var pillRect = new UiRect(ix + wd * (pillW + 5f), wdY, pillW, 26f);
+                    UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.sched.wd." + day, pillRect, L10n.T("Auto.Wd" + day), active: active, fontSize: 11f);
+                    RegisterBtn("edit.sched.wd." + day, pillRect, _editorViewport, hit, () =>
+                    {
+                        if (rule.ScheduleWeekdays.Contains(day)) rule.ScheduleWeekdays.Remove(day);
+                        else rule.ScheduleWeekdays.Add(day);
+                        actions.Invalidate();
+                    });
+                }
+            }
+        }
+
+        return cardRect.Bottom;
     }
 
     private float RenderStepCard(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w, int index, AutoRuleStep step)
     {
-        float pad = 12f;
-        float innerW = w - pad * 2f;
-        float paramsH = MeasureStepParamsHeight(step);
-        float cardH = pad + 34f + 10f + paramsH + pad;
+        const float padL = 14f, padR = 12f, padV = 10f, headerH = 30f;
+        float contentW = MathF.Max(120f, w - padL - padR);
+        bool optOpen = _expandedStepOptions.Contains(step);
+        float paramsH = MeasureStepParamsHeight(step, contentW);
+        float optionsH = optOpen ? MeasureStepOptionsHeight(contentW) : 0f;
+        float bodyGap = paramsH > 0f ? 10f : 0f;
+        float cardH = padV + headerH + bodyGap + paramsH + optionsH + padV;
         var cardRect = new UiRect(x, y, w, cardH);
         _stepOrder.AddRow(index, cardRect, _editorScroll.Offset);
 
         bool isDragged = _stepOrder.IsSource(index);
-        (UiColor bg, UiColor border, UiColor fg) = StepPalette(t.IsDark, step.Action);
-        if (isDragged) bg = bg.WithAlphaFraction(0.55f);
+        UiColor catColor = StepAccentColor(t.IsDark, step.Action);
 
-        g.FillRoundedRect(cardRect, 10f, bg);
-        g.DrawRoundedRect(cardRect, 10f, isDragged ? t.Accent : border, isDragged ? 1.8f : 1f);
-
+        // Single-surface frosted glass card (no heavy opaque double-nested boxes!)
+        UiPrimitives.DrawCard(g, t, cardRect, 10f, highlightBorder: isDragged);
+        // Crisp 3px left semantic category strip
+        g.FillRoundedRect(new UiRect(x + 1.5f, y + 6f, 3f, MathF.Max(8f, cardH - 12f)), 1.5f, catColor);
         _stepOrder.DrawInsertionLine(g, t, index, cardRect, gap: 4f);
 
-        // Top bar: Grip + Step index badge + Action Combo + Copy + Delete
-        float ty = y + pad;
-        var gripRect = new UiRect(x + pad, ty + 2f, 22f, 30f);
-        UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.grip.{index}", gripRect, UiIcon.Grip, 14f, tooltip: L10n.T("Auto.DragOrder"));
+        // Top bar: Grip + tinted #index badge + adaptive Action Combo + Options pill + Copy + optional Delete (flush right!)
+        float ty = y + padV;
+        float lx = x + padL;
+        var gripRect = new UiRect(lx - 2f, ty + 1f, 20f, 28f);
+        UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.grip.{index}", gripRect, UiIcon.Grip, 13f, tooltip: L10n.T("Auto.DragOrder"));
 
-        var idxBadgeRect = new UiRect(gripRect.Right + 4f, ty + 6f, 44f, 22f);
-        UiPrimitives.DrawBadge(g, t, idxBadgeRect, $"#{index + 1}", t.SurfaceBg, fg, border, 11f);
+        string idxStr = $"#{index + 1}";
+        float idxW = MathF.Max(34f, MeasureAutoTextWidth(idxStr, 11f, 600) + 16f);
+        var idxBadgeRect = new UiRect(gripRect.Right + 2f, ty + 4f, idxW, 22f);
+        UiPrimitives.DrawBadge(g, t, idxBadgeRect, idxStr,
+            catColor.WithAlphaFraction(t.IsDark ? 0.16f : 0.12f), catColor, catColor.WithAlphaFraction(0.38f), 11f);
 
-        float rightBtnsW = 108f;
-        float comboW = Math.Clamp(innerW - 76f - rightBtnsW, 130f, 300f);
-        var actionComboRect = new UiRect(idxBadgeRect.Right + 8f, ty, comboW, 34f);
+        float rx = cardRect.Right - padR;
+        if (_editingSteps.Count > 1)
+        {
+            var delRect = new UiRect(rx - 28f, ty + 1f, 28f, 28f);
+            UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.del.{index}", delRect, UiIcon.Delete, 14f, iconColor: t.Fail, tooltip: L10n.T("Auto.Delete"));
+            RegisterBtn($"step.del.{index}", delRect, _editorViewport, hit, () =>
+            {
+                if (_editingSteps.Count > 1)
+                {
+                    _expandedStepOptions.Remove(step);
+                    _editingSteps.RemoveAt(index);
+                    _switches.Clear();
+                    actions.Invalidate();
+                }
+            }, tooltip: L10n.T("Auto.Delete"));
+            rx = delRect.X - 2f;
+        }
+
+        var copyRect = new UiRect(rx - 28f, ty + 1f, 28f, 28f);
+        UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.cp.{index}", copyRect, UiIcon.Copy, 14f, tooltip: L10n.T("Auto.Copy"));
+        RegisterBtn($"step.cp.{index}", copyRect, _editorViewport, hit,
+            () => { _editingSteps.Insert(index + 1, step.Clone()); _switches.Clear(); actions.Invalidate(); }, tooltip: L10n.T("Auto.Copy"));
+        rx = copyRect.X - 6f;
+
+        // Progressive Step Options chip (shows configured delay / stop-on-failure summary, or subtle "Options" when default)
+        bool hasNonDefaultOpt = step.DelayMs > 0 || step.StopOnFailure;
+        string optSummary = BuildStepOptionsSummary(step);
+        bool iconOnlyOpt = contentW < 360f && !hasNonDefaultOpt;
+        float optW = iconOnlyOpt
+            ? 28f
+            : MathF.Min(contentW * 0.34f, MathF.Max(68f, MeasureAutoTextWidth(optSummary, 11.5f, 500) + 46f));
+        var optRect = new UiRect(rx - optW, ty + 2f, optW, 26f);
+        if (iconOnlyOpt)
+        {
+            UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.opt.{index}", optRect, UiIcon.Options, 13.5f,
+                active: optOpen || hasNonDefaultOpt, tooltip: L10n.T("Auto.StepOptionsTooltip"));
+        }
+        else
+        {
+            UiPrimitives.DrawSecondaryButton(g, t, hit, $"step.opt.{index}", optRect, optSummary,
+                fontSize: 11.5f, icon: UiIcon.Options, active: optOpen || hasNonDefaultOpt, tooltip: L10n.T("Auto.StepOptionsTooltip"));
+        }
+        RegisterBtn($"step.opt.{index}", optRect, _editorViewport, hit, () =>
+        {
+            if (!_expandedStepOptions.Add(step)) _expandedStepOptions.Remove(step);
+            actions.Invalidate();
+        }, tooltip: L10n.T("Auto.StepOptionsTooltip"));
+        rx = optRect.X - 8f;
+
+        float comboX = idxBadgeRect.Right + 8f;
+        float comboW = MathF.Max(110f, rx - comboX);
+        var actionComboRect = new UiRect(comboX, ty, comboW, headerH);
         UiPrimitives.DrawComboBox(g, t, hit, $"step.act.{index}", actionComboRect, L10n.T(AutoActionKey(step.Action)), fontSize: 12f);
         RegisterBtn($"step.act.{index}", actionComboRect, _editorViewport, hit, () => OpenActionCombo(actionComboRect, step));
 
-        // Right step buttons: Delete | Copy
-        float rx = x + w - pad;
-        var delRect = new UiRect(rx - 68f, ty, 68f, 34f);
-        if (_editingSteps.Count > 1)
+        float curY = ty + headerH;
+        if (paramsH > 0f)
         {
-            UiPrimitives.DrawSecondaryButton(g, t, hit, $"step.del.{index}", delRect, L10n.T("Auto.Delete"),
-                icon: UiIcon.Delete, danger: true, fontSize: 12f);
-            RegisterBtn($"step.del.{index}", delRect, _editorViewport, hit, () => { if (_editingSteps.Count > 1) { _editingSteps.RemoveAt(index); actions.Invalidate(); } });
+            curY += bodyGap;
+            RenderStepParams(g, t, hit, new UiRect(lx, curY, contentW, paramsH), index, step);
+            curY += paramsH;
         }
-
-        rx = delRect.X - 2f;
-        var copyRect = new UiRect(rx - 28f, ty + 2f, 28f, 30f);
-        UiPrimitives.DrawGhostIconButton(g, t, hit, $"step.cp.{index}", copyRect, UiIcon.Copy, 14f, tooltip: L10n.T("Auto.Copy"));
-        RegisterBtn($"step.cp.{index}", copyRect, _editorViewport, hit,
-            () => { _editingSteps.Insert(index + 1, step.Clone()); actions.Invalidate(); }, tooltip: L10n.T("Auto.Copy"));
-
-        // Inner params box
-        var paramBox = new UiRect(x + pad, ty + 42f, innerW, paramsH);
-        g.FillRoundedRect(paramBox, 8f, t.SurfaceBgAlpha);
-        RenderStepParams(g, t, hit, paramBox.Deflate(10f, 8f), index, step);
+        if (optOpen)
+        {
+            RenderStepOptionsRow(g, t, hit, lx, curY, contentW, index, step);
+        }
 
         return y + cardH;
     }
 
-    private float MeasureStepParamsHeight(AutoRuleStep step)
+    private static string BuildStepOptionsSummary(AutoRuleStep step)
     {
-        float h = 16f;
-        if (AutoRuleActions.NeedsApp(step.Action)) h += 40f;
-        if (AutoRuleActions.NeedsDevice(step.Action)) h += 40f;
-        if (AutoRuleActions.SetsVolume(step.Action) || AutoRuleActions.AdjustsVolume(step.Action)) h += 36f;
-        if (AutoRuleActions.SetsMute(step.Action)) h += 40f;
-        if (step.Action == AutoRuleAction.ShowOsd) h += 40f;
-        if (step.Action == AutoRuleAction.ExecuteRule) h += 40f;
+        bool hasDelay = step.DelayMs > 0;
+        bool hasStop = step.StopOnFailure;
+        if (hasDelay && hasStop) return $"{step.DelayMs}{L10n.T("Auto.DelayUnit")} · {L10n.T("Auto.StopOnFailureShort")}";
+        if (hasDelay) return $"{step.DelayMs}{L10n.T("Auto.DelayUnit")}";
+        if (hasStop) return L10n.T("Auto.StopOnFailureShort");
+        return L10n.T("Auto.StepAdvanced");
+    }
+
+    private static bool IsStepOptionsInline(float contentW, out float delayLblW, out float unitW, out float stopNeed)
+    {
+        delayLblW = MeasureAutoTextWidth(L10n.T("Auto.Delay"), 12f) + 8f;
+        string unitText = L10n.T("Auto.DelayUnit") + " (" + L10n.T("Auto.DelayRange") + ")";
+        unitW = MeasureAutoTextWidth(unitText, 11f) + 8f;
+        stopNeed = MeasureAutoTextWidth(L10n.T("Auto.StopOnFailure"), 11.5f) + 46f;
+        return delayLblW + 74f + 6f + unitW + 8f + stopNeed <= contentW;
+    }
+
+    private static float MeasureStepOptionsHeight(float contentW) =>
+        16f + (IsStepOptionsInline(contentW, out _, out _, out _) ? 30f : 30f + 6f + 22f);
+
+    private float ComputeStepLabelColumnWidth(AutoRuleStep step, float w)
+    {
+        float maxW = 70f;
+        void Check(string key) => maxW = MathF.Max(maxW, MeasureAutoTextWidth(L10n.T(key), 12f) + 8f);
+        if (AutoRuleActions.NeedsApp(step.Action))
+            Check(actions.Config.AudioGroups.Length == 0 || !AutoRuleActions.CanTargetGroup(step.Action) ? "Auto.TargetApp" : "Group.Target");
+        if (AutoRuleActions.NeedsDevice(step.Action)) Check("Auto.TargetDevice");
+        if (AutoRuleActions.SetsVolume(step.Action) || AutoRuleActions.AdjustsVolume(step.Action)) Check("Auto.Volume");
+        if (AutoRuleActions.SetsMute(step.Action)) Check("Auto.MuteState");
+        if (step.Action == AutoRuleAction.ShowOsd) { Check("Auto.OsdTitle"); Check("Auto.OsdText"); }
+        if (step.Action == AutoRuleAction.ExecuteRule) Check("Auto.TargetRule");
+        if (step.Action == AutoRuleAction.LaunchProgram) Check("Auto.LaunchMode");
+        return MathF.Min(w * 0.34f, MathF.Max(76f, maxW));
+    }
+
+    private static bool IsShowOsdInline(float w, out float titleLblW, out float textLblW)
+    {
+        titleLblW = MathF.Min(w * 0.22f, MeasureAutoTextWidth(L10n.T("Auto.OsdTitle"), 12f) + 8f);
+        textLblW = MathF.Min(w * 0.22f, MeasureAutoTextWidth(L10n.T("Auto.OsdText"), 12f) + 8f);
+        return w >= titleLblW + textLblW + 190f;
+    }
+
+    private bool IsLaunchTopInline(AutoRuleStep step, float w, float lw, out float lmTotalW, out float addFileW)
+    {
+        ReadOnlySpan<UiTextSegment> lmSegs = [new("a", L10n.T("Auto.LaunchModeAll")), new("b", L10n.T("Auto.LaunchModeRandom"))];
+        Span<float> lmW = stackalloc float[2];
+        lmTotalW = UiSegmentedSwitch.MeasureTextSegments(lmSegs, lmW, 11.5f, 14f, 64f);
+        addFileW = MathF.Min(w * 0.44f, MathF.Max(104f, MeasureAutoTextWidth(L10n.T("Auto.AddFile"), 11.5f) + 22f));
+        return lw + lmTotalW + 8f + addFileW <= w;
+    }
+
+    private float MeasureStepParamsHeight(AutoRuleStep step, float contentW)
+    {
+        float h = 0f;
+        void AddBlock(float blockH) => h = h > 0f ? h + 8f + blockH : blockH;
+        float lw = ComputeStepLabelColumnWidth(step, contentW);
+
+        bool needsApp = AutoRuleActions.NeedsApp(step.Action);
+        bool needsDev = AutoRuleActions.NeedsDevice(step.Action);
+        if (needsApp && needsDev)
+            AddBlock(contentW >= 480f ? 54f : 72f);
+        else if (needsApp || needsDev)
+            AddBlock(32f);
+
+        if (AutoRuleActions.SetsVolume(step.Action) || AutoRuleActions.AdjustsVolume(step.Action))
+            AddBlock(28f);
+        if (AutoRuleActions.SetsMute(step.Action))
+            AddBlock(28f);
+        if (step.Action == AutoRuleAction.ShowOsd)
+            AddBlock(IsShowOsdInline(contentW, out _, out _) ? 32f : 72f);
+        if (step.Action == AutoRuleAction.ExecuteRule)
+            AddBlock(32f);
         if (step.Action == AutoRuleAction.LaunchProgram)
         {
-            h += 40f + step.LaunchItems.Count * 36f + 36f;
+            float topH = IsLaunchTopInline(step, contentW, lw, out _, out _) ? 30f : 64f;
+            AddBlock(topH + step.LaunchItems.Count * 36f);
         }
         else if (step.Action == AutoRuleAction.RunPowerShell)
         {
-            h += step.ProgramPaths.Count * 36f + 36f;
+            AddBlock(28f + step.ProgramPaths.Count * 36f);
         }
-        h += 38f; // Delay row
-        h += 24f; // StopOnFailure checkbox
         return h;
     }
 
@@ -673,28 +1146,67 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         float x = area.X;
         float y = area.Y;
         float w = area.Width;
-        const float lw = 84f;
+        float lw = ComputeStepLabelColumnWidth(step, w);
         float ix = x + lw;
         float iw = MathF.Max(100f, w - lw);
 
-        if (AutoRuleActions.NeedsApp(step.Action))
+        bool needsApp = AutoRuleActions.NeedsApp(step.Action);
+        bool needsDev = AutoRuleActions.NeedsDevice(step.Action);
+        string appLabel = L10n.T(actions.Config.AudioGroups.Length == 0 || !AutoRuleActions.CanTargetGroup(step.Action) ? "Auto.TargetApp" : "Group.Target");
+
+        if (needsApp && needsDev && w >= 480f)
         {
-            g.DrawText(L10n.T("Auto.TargetApp"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var pickRect = new UiRect(ix, y, iw, 32f);
+            float colW = (w - 10f) * 0.5f;
+            g.DrawText(appLabel, new UiRect(x, y, colW, 18f), t.TextSecondary, 11.5f);
+            g.DrawText(L10n.T("Auto.TargetDevice"), new UiRect(x + colW + 10f, y, colW, 18f), t.TextSecondary, 11.5f);
+            float py = y + 22f;
+
+            var pickRect = new UiRect(x, py, colW, 32f);
             DrawAppPicker(g, t, hit, $"step.{index}.apppick", pickRect, step.TargetApp, fontSize: 12f);
             RegisterBtn($"step.{index}.apppick", pickRect, _editorViewport, hit, () =>
-                OpenAppPickerCombo(pickRect, step.TargetApp, proc => { step.TargetApp = proc; actions.Invalidate(); }));
-            y += 40f;
-        }
+                OpenAppPickerCombo(pickRect, step.TargetApp, proc =>
+                {
+                    step.TargetApp = proc;
+                    if (!actions.Host.Audio.Groups.ValidOutputTarget(step)) step.TargetDeviceId = "";
+                    actions.Invalidate();
+                }, targetAction: step.Action));
 
-        if (AutoRuleActions.NeedsDevice(step.Action))
-        {
-            g.DrawText(L10n.T("Auto.TargetDevice"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var devRect = new UiRect(ix, y, iw, 32f);
+            var devRect = new UiRect(x + colW + 10f, py, colW, 32f);
             string devLabel = ResolveDeviceLabel(step);
-            UiPrimitives.DrawComboBox(g, t, hit, $"step.{index}.dev", devRect, devLabel, fontSize: 12f);
+            UiPrimitives.DrawComboBox(g, t, hit, $"step.{index}.dev", devRect, devLabel, fontSize: 12f,
+                appIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(step.TargetDeviceId)),
+                onAppIconLoaded: OnAppPickerIconLoaded);
             RegisterBtn($"step.{index}.dev", devRect, _editorViewport, hit, () => OpenStepDeviceCombo(devRect, step));
-            y += 40f;
+            y += 62f;
+        }
+        else
+        {
+            if (needsApp)
+            {
+                g.DrawText(appLabel, new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var pickRect = new UiRect(ix, y, iw, 32f);
+                DrawAppPicker(g, t, hit, $"step.{index}.apppick", pickRect, step.TargetApp, fontSize: 12f);
+                RegisterBtn($"step.{index}.apppick", pickRect, _editorViewport, hit, () =>
+                    OpenAppPickerCombo(pickRect, step.TargetApp, proc =>
+                    {
+                        step.TargetApp = proc;
+                        if (!actions.Host.Audio.Groups.ValidOutputTarget(step)) step.TargetDeviceId = "";
+                        actions.Invalidate();
+                    }, targetAction: step.Action));
+                y += 40f;
+            }
+
+            if (needsDev)
+            {
+                g.DrawText(L10n.T("Auto.TargetDevice"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var devRect = new UiRect(ix, y, iw, 32f);
+                string devLabel = ResolveDeviceLabel(step);
+                UiPrimitives.DrawComboBox(g, t, hit, $"step.{index}.dev", devRect, devLabel, fontSize: 12f,
+                    appIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(step.TargetDeviceId)),
+                    onAppIconLoaded: OnAppPickerIconLoaded);
+                RegisterBtn($"step.{index}.dev", devRect, _editorViewport, hit, () => OpenStepDeviceCombo(devRect, step));
+                y += 40f;
+            }
         }
 
         bool isRel = AutoRuleActions.AdjustsVolume(step.Action);
@@ -703,7 +1215,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             g.DrawText(L10n.T("Auto.Volume"), new UiRect(x, y, lw - 6f, 28f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             int val = isRel ? Math.Clamp(step.VolumeDelta, -100, 100) : Math.Clamp(step.Volume, 0, 100);
             float val01 = isRel ? (val + 100) / 200f : val / 100f;
-            var slRect = new UiRect(ix, y + 2f, MathF.Max(80f, iw - 60f), 24f);
+            var slRect = new UiRect(ix, y + 2f, MathF.Max(80f, iw - 56f), 24f);
             _stepVolSliders[index] = slRect;
             UiPrimitives.DrawVolumeSlider(g, t, hit, $"step.{index}.vol", slRect, val01, 0f, false, false);
             if (slRect.Bottom > _editorViewport.Y && slRect.Y < _editorViewport.Bottom)
@@ -713,40 +1225,62 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             }
 
             string valStr = isRel ? $"{(val > 0 ? "+" : "")}{val}%" : $"{val}%";
-            g.DrawText(valStr, new UiRect(slRect.Right + 8f, y, 52f, 28f), t.TextPrimary, 12.5f, 600, UiTextAlign.Trailing, UiVertAlign.Center);
+            g.DrawText(valStr, new UiRect(slRect.Right + 6f, y, 50f, 28f), t.TextPrimary, 12.5f, 600, UiTextAlign.Trailing, UiVertAlign.Center);
             y += 36f;
         }
 
         if (AutoRuleActions.SetsMute(step.Action))
         {
-            g.DrawText(L10n.T("Auto.MuteState"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var muteRect = new UiRect(ix, y, MathF.Min(180f, iw), 32f);
-            UiPrimitives.DrawComboBox(g, t, hit, $"step.{index}.mute", muteRect, L10n.T(step.Muted ? "Auto.MuteOn" : "Auto.MuteOff"), fontSize: 12f);
-            RegisterBtn($"step.{index}.mute", muteRect, _editorViewport, hit, () =>
-            {
-                var choices = new[] { new ComboChoice("1", L10n.T("Auto.MuteOn")), new ComboChoice("0", L10n.T("Auto.MuteOff")) };
-                actions.ShowCombo(muteRect, choices, step.Muted ? "1" : "0", p => { step.Muted = p.Key == "1"; actions.Invalidate(); });
-            });
-            y += 40f;
+            g.DrawText(L10n.T("Auto.MuteState"), new UiRect(x, y, lw - 6f, 28f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            string idOn = $"step.{index}.mute.1", idOff = $"step.{index}.mute.0";
+            ReadOnlySpan<UiTextSegment> muteSegs = [new(idOn, L10n.T("Auto.MuteOn")), new(idOff, L10n.T("Auto.MuteOff"))];
+            Span<float> muteW = stackalloc float[2];
+            float totalW = MathF.Min(iw, UiSegmentedSwitch.MeasureTextSegments(muteSegs, muteW, 11.5f, 18f, 56f));
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, new UiRect(ix, y, totalW, 28f), muteSegs, muteW, step.Muted ? 0 : 1, enabled: true, fontSize: 11.5f, motion: _switches);
+            _clicks[idOn] = () => { step.Muted = true; actions.Invalidate(); };
+            _clicks[idOff] = () => { step.Muted = false; actions.Invalidate(); };
+            y += 36f;
         }
 
         if (step.Action == AutoRuleAction.ShowOsd)
         {
-            float halfW = (w - 140f) * 0.5f;
-            g.DrawText(L10n.T("Auto.OsdTitle"), new UiRect(x, y, 58f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var tRect = new UiRect(x + 62f, y, MathF.Max(60f, halfW), 32f);
-            string tTag = $"step.{index}.osdt";
-            UiPrimitives.DrawTextBox(g, t, hit, tTag, tRect, step.OsdTitle, L10n.T("Auto.OsdDefaultTitle"), focused: actions.ActiveInlineEditTag == tTag, fontSize: 12f);
-            RegisterBtn(tTag, tRect, _editorViewport, hit, () =>
-                actions.StartInlineEdit(tTag, tRect, step.OsdTitle, null, (s, _) => { step.OsdTitle = s; actions.Invalidate(); }), UiCursorKind.IBeam);
+            if (IsShowOsdInline(w, out float titleLblW, out float textLblW))
+            {
+                float halfW = (w - titleLblW - textLblW - 14f) * 0.5f;
+                g.DrawText(L10n.T("Auto.OsdTitle"), new UiRect(x, y, titleLblW - 4f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var tRect = new UiRect(x + titleLblW, y, MathF.Max(60f, halfW), 32f);
+                string tTag = $"step.{index}.osdt";
+                UiPrimitives.DrawTextBox(g, t, hit, tTag, tRect, step.OsdTitle, L10n.T("Auto.OsdDefaultTitle"), focused: actions.ActiveInlineEditTag == tTag, fontSize: 12f);
+                RegisterBtn(tTag, tRect, _editorViewport, hit, () =>
+                    actions.StartInlineEdit(tTag, tRect, step.OsdTitle, null, (s, _) => { step.OsdTitle = s; actions.Invalidate(); }), UiCursorKind.IBeam);
 
-            g.DrawText(L10n.T("Auto.OsdText"), new UiRect(tRect.Right + 10f, y, 58f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var xRect = new UiRect(tRect.Right + 72f, y, MathF.Max(60f, w - (tRect.Right - x + 72f)), 32f);
-            string xTag = $"step.{index}.osdx";
-            UiPrimitives.DrawTextBox(g, t, hit, xTag, xRect, step.OsdText, "", focused: actions.ActiveInlineEditTag == xTag, fontSize: 12f);
-            RegisterBtn(xTag, xRect, _editorViewport, hit, () =>
-                actions.StartInlineEdit(xTag, xRect, step.OsdText, null, (s, _) => { step.OsdText = s; actions.Invalidate(); }), UiCursorKind.IBeam);
-            y += 40f;
+                float rx = tRect.Right + 10f;
+                g.DrawText(L10n.T("Auto.OsdText"), new UiRect(rx, y, textLblW - 4f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var xRect = new UiRect(rx + textLblW, y, MathF.Max(60f, x + w - (rx + textLblW)), 32f);
+                string xTag = $"step.{index}.osdx";
+                UiPrimitives.DrawTextBox(g, t, hit, xTag, xRect, step.OsdText, "", focused: actions.ActiveInlineEditTag == xTag, fontSize: 12f);
+                RegisterBtn(xTag, xRect, _editorViewport, hit, () =>
+                    actions.StartInlineEdit(xTag, xRect, step.OsdText, null, (s, _) => { step.OsdText = s; actions.Invalidate(); }), UiCursorKind.IBeam);
+                y += 40f;
+            }
+            else
+            {
+                g.DrawText(L10n.T("Auto.OsdTitle"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var tRect = new UiRect(ix, y, iw, 32f);
+                string tTag = $"step.{index}.osdt";
+                UiPrimitives.DrawTextBox(g, t, hit, tTag, tRect, step.OsdTitle, L10n.T("Auto.OsdDefaultTitle"), focused: actions.ActiveInlineEditTag == tTag, fontSize: 12f);
+                RegisterBtn(tTag, tRect, _editorViewport, hit, () =>
+                    actions.StartInlineEdit(tTag, tRect, step.OsdTitle, null, (s, _) => { step.OsdTitle = s; actions.Invalidate(); }), UiCursorKind.IBeam);
+                y += 40f;
+
+                g.DrawText(L10n.T("Auto.OsdText"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var xRect = new UiRect(ix, y, iw, 32f);
+                string xTag = $"step.{index}.osdx";
+                UiPrimitives.DrawTextBox(g, t, hit, xTag, xRect, step.OsdText, "", focused: actions.ActiveInlineEditTag == xTag, fontSize: 12f);
+                RegisterBtn(xTag, xRect, _editorViewport, hit, () =>
+                    actions.StartInlineEdit(xTag, xRect, step.OsdText, null, (s, _) => { step.OsdText = s; actions.Invalidate(); }), UiCursorKind.IBeam);
+                y += 40f;
+            }
         }
 
         if (step.Action == AutoRuleAction.ExecuteRule)
@@ -765,23 +1299,40 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
         if (step.Action == AutoRuleAction.LaunchProgram)
         {
+            string idAll = $"step.{index}.lm.0", idRand = $"step.{index}.lm.1";
+            ReadOnlySpan<UiTextSegment> lmSegs = [new(idAll, L10n.T("Auto.LaunchModeAll")), new(idRand, L10n.T("Auto.LaunchModeRandom"))];
+            Span<float> lmW = stackalloc float[2];
+            UiSegmentedSwitch.MeasureTextSegments(lmSegs, lmW, 11.5f, 14f, 64f);
+            string addFileLabel = L10n.T("Auto.AddFile");
+            bool topInline = IsLaunchTopInline(step, w, lw, out float lmTotalW, out float addFileW);
 
-            g.DrawText(L10n.T("Auto.LaunchMode"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var lmRect = new UiRect(ix, y, MathF.Min(200f, iw), 32f);
-            UiPrimitives.DrawComboBox(g, t, hit, $"step.{index}.lmode", lmRect, L10n.T(step.LaunchMode == 1 ? "Auto.LaunchModeRandom" : "Auto.LaunchModeAll"), fontSize: 12f);
-            RegisterBtn($"step.{index}.lmode", lmRect, _editorViewport, hit, () =>
+            g.DrawText(L10n.T("Auto.LaunchMode"), new UiRect(x, y, lw - 6f, 28f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            float lmDrawW = MathF.Min(lmTotalW, topInline ? MathF.Max(80f, w - lw - addFileW - 8f) : iw);
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, new UiRect(ix, y, lmDrawW, 28f), lmSegs, lmW, step.LaunchMode == 1 ? 1 : 0, enabled: true, fontSize: 11.5f, motion: _switches);
+            _clicks[idAll] = () => { step.LaunchMode = 0; actions.Invalidate(); };
+            _clicks[idRand] = () => { step.LaunchMode = 1; actions.Invalidate(); };
+
+            var addFileRect = topInline
+                ? new UiRect(x + w - addFileW, y, addFileW, 28f)
+                : new UiRect(x, y + 34f, MathF.Min(w, MathF.Max(104f, MeasureAutoTextWidth(addFileLabel, 11.5f) + 22f)), 28f);
+            string addTag = $"step.{index}.liadd";
+            _fileDropTargets[addTag] = (step, step.Action);
+            UiPrimitives.DrawSecondaryButton(g, t, hit, addTag, addFileRect, addFileLabel, fontSize: 11.5f);
+            RegisterBtn(addTag, addFileRect, _editorViewport, hit, () =>
             {
-                var choices = new[] { new ComboChoice("0", L10n.T("Auto.LaunchModeAll")), new ComboChoice("1", L10n.T("Auto.LaunchModeRandom")) };
-                actions.ShowCombo(lmRect, choices, step.LaunchMode == 1 ? "1" : "0", p => { step.LaunchMode = p.Key == "1" ? 1 : 0; actions.Invalidate(); });
+                var files = NativeDialogs.OpenMultiple(actions.OwnerWindow.Handle,
+                    L10n.T("Auto.FileFilterAll") + " (*.*)|*.*|" + L10n.T("Auto.FileFilterExe") + " (*.exe)|*.exe", L10n.T("Auto.AddFileTitle"));
+                AppendStepFiles(step, files);
+                actions.Invalidate();
             });
-            y += 40f;
+            y += topInline ? 36f : 70f;
 
             for (int li = 0; li < step.LaunchItems.Count; li++)
             {
                 int itemIdx = li;
                 var item = step.LaunchItems[li];
-                float choiceW = MathF.Min(132f, iw * 0.35f);
-                var pathRect = new UiRect(ix, y, MathF.Max(36f, iw - choiceW - 70f), 30f);
+                float choiceW = MathF.Min(185f, w * 0.36f);
+                var pathRect = new UiRect(x, y, MathF.Max(60f, w - choiceW - 70f), 30f);
                 string pTag = $"step.{index}.li.{li}";
                 _fileDropTargets[pTag] = (step, step.Action);
                 UiPrimitives.DrawTextBox(g, t, hit, pTag, pathRect, item.Path, "C:\\...", focused: actions.ActiveInlineEditTag == pTag, fontSize: 11.5f);
@@ -816,27 +1367,23 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                     () => { step.LaunchItems.RemoveAt(itemIdx); step.ProgramPaths.Clear(); actions.Invalidate(); }, tooltip: deleteTip);
                 y += 36f;
             }
-
-            var addFileRect = new UiRect(ix, y, 148f, 28f);
-            string addTag = $"step.{index}.liadd";
-            _fileDropTargets[addTag] = (step, step.Action);
-            UiPrimitives.DrawSecondaryButton(g, t, hit, addTag, addFileRect, L10n.T("Auto.AddFile"), fontSize: 11.5f);
-            RegisterBtn(addTag, addFileRect, _editorViewport, hit, () =>
-            {
-                var files = NativeDialogs.OpenMultiple(actions.OwnerWindow.Handle,
-                    L10n.T("Auto.FileFilterAll") + " (*.*)|*.*|" + L10n.T("Auto.FileFilterExe") + " (*.exe)|*.exe", L10n.T("Auto.AddFileTitle"));
-                AppendStepFiles(step, files);
-                actions.Invalidate();
-            });
-            y += 36f;
         }
         else if (step.Action == AutoRuleAction.RunPowerShell)
         {
-            g.DrawText(L10n.T("Auto.Script"), new UiRect(x, y, lw - 6f, 30f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            string addPathLabel = L10n.T("Auto.AddPath");
+            float addPathW = MathF.Min(w * 0.42f, MathF.Max(92f, MeasureAutoTextWidth(addPathLabel, 11.5f) + 22f));
+            g.DrawText(L10n.T("Auto.Script"), new UiRect(x, y, MathF.Max(40f, w - addPathW - 8f), 28f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var addPathRect = new UiRect(x + w - addPathW, y, addPathW, 28f);
+            string addTag = $"step.{index}.psadd";
+            _fileDropTargets[addTag] = (step, step.Action);
+            UiPrimitives.DrawSecondaryButton(g, t, hit, addTag, addPathRect, addPathLabel, fontSize: 11.5f);
+            RegisterBtn(addTag, addPathRect, _editorViewport, hit, () => { step.ProgramPaths.Add(""); actions.Invalidate(); });
+            y += 34f;
+
             for (int pi = 0; pi < step.ProgramPaths.Count; pi++)
             {
                 int pathIdx = pi;
-                var pRect = new UiRect(ix, y, MathF.Max(80f, iw - 34f), 30f);
+                var pRect = new UiRect(x, y, MathF.Max(80f, w - 34f), 30f);
                 string psTag = $"step.{index}.ps.{pi}";
                 _fileDropTargets[psTag] = (step, step.Action);
                 UiPrimitives.DrawTextBox(g, t, hit, psTag, pRect, step.ProgramPaths[pi], "script.ps1 / command", focused: actions.ActiveInlineEditTag == psTag, mono: true, fontSize: 11.5f);
@@ -850,17 +1397,19 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                     () => { step.ProgramPaths.RemoveAt(pathIdx); actions.Invalidate(); }, tooltip: deleteTip);
                 y += 36f;
             }
-            var addPathRect = new UiRect(ix, y, 130f, 28f);
-            string addTag = $"step.{index}.psadd";
-            _fileDropTargets[addTag] = (step, step.Action);
-            UiPrimitives.DrawSecondaryButton(g, t, hit, addTag, addPathRect, L10n.T("Auto.AddPath"), fontSize: 11.5f);
-            RegisterBtn(addTag, addPathRect, _editorViewport, hit, () => { step.ProgramPaths.Add(""); actions.Invalidate(); });
-            y += 36f;
         }
+    }
 
-        // Delay row
-        g.DrawText(L10n.T("Auto.Delay"), new UiRect(x, y, lw - 6f, 30f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        var delayRect = new UiRect(ix, y, 80f, 30f);
+    private void RenderStepOptionsRow(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w, int index, AutoRuleStep step)
+    {
+        float divY = y + 8f;
+        g.DrawLine(x, divY, x + w, divY, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+        float ry = divY + 8f;
+
+        bool inlineStop = IsStepOptionsInline(w, out float delayLblW, out float unitW, out float stopNeed);
+        string delayLabel = L10n.T("Auto.Delay");
+        g.DrawText(delayLabel, new UiRect(x, ry, delayLblW, 30f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+        var delayRect = new UiRect(x + delayLblW, ry, 74f, 30f);
         string delayTag = $"step.{index}.delay";
         UiPrimitives.DrawTextBox(g, t, hit, delayTag, delayRect, step.DelayMs.ToString(CultureInfo.InvariantCulture), "0", focused: actions.ActiveInlineEditTag == delayTag, fontSize: 12f);
         RegisterBtn(delayTag, delayRect, _editorViewport, hit, () =>
@@ -877,14 +1426,25 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             actions.StartInlineEdit(delayTag, delayRect, step.DelayMs.ToString(CultureInfo.InvariantCulture),
                 UpdateDelay, (text, _) => UpdateDelay(text));
         }, UiCursorKind.IBeam);
-        g.DrawText(L10n.T("Auto.DelayUnit") + " (" + L10n.T("Auto.DelayRange") + ")",
-            new UiRect(delayRect.Right + 8f, y, MathF.Max(40f, iw - 88f), 30f), t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        y += 38f;
 
-        // Stop on failure checkbox
-        var stopRect = new UiRect(x, y, w, 22f);
-        UiPrimitives.DrawCheckBox(g, t, hit, $"step.{index}.stop", stopRect, step.StopOnFailure, L10n.T("Auto.StopOnFailure"), 11.5f);
-        RegisterBtn($"step.{index}.stop", stopRect, _editorViewport, hit, () => { step.StopOnFailure = !step.StopOnFailure; actions.Invalidate(); });
+        string unitText = L10n.T("Auto.DelayUnit") + " (" + L10n.T("Auto.DelayRange") + ")";
+        g.DrawText(unitText, new UiRect(delayRect.Right + 6f, ry, unitW, 30f), t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+
+        string stopLabel = L10n.T("Auto.StopOnFailure");
+        if (inlineStop)
+        {
+            float availStopW = MathF.Max(120f, (x + w) - (delayRect.Right + 6f + unitW + 8f));
+            float stopW = MathF.Min(availStopW, stopNeed);
+            var stopRect = new UiRect(x + w - stopW, ry + 3f, stopW, 24f);
+            UiPrimitives.DrawCheckBox(g, t, hit, $"step.{index}.stop", stopRect, step.StopOnFailure, stopLabel, 11.5f);
+            RegisterBtn($"step.{index}.stop", stopRect, _editorViewport, hit, () => { step.StopOnFailure = !step.StopOnFailure; actions.Invalidate(); });
+        }
+        else
+        {
+            var stopRect = new UiRect(x, ry + 36f, w, 22f);
+            UiPrimitives.DrawCheckBox(g, t, hit, $"step.{index}.stop", stopRect, step.StopOnFailure, stopLabel, 11.5f);
+            RegisterBtn($"step.{index}.stop", stopRect, _editorViewport, hit, () => { step.StopOnFailure = !step.StopOnFailure; actions.Invalidate(); });
+        }
     }
 
     public void OnFilesDropped(string[] paths, string? targetId)
@@ -948,6 +1508,16 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     public bool OnPointerDown(UiPointerEventArgs e, string? targetId)
     {
         _openWithRequest++;
+        if (_recordingListRuleId != null)
+        {
+            if (HotkeyBinding.MouseButton(e.Button) is string listMouseBtn)
+            {
+                CommitListRuleHotkey(HotkeyBinding.Format(listMouseBtn, e.Ctrl, e.Alt, e.Shift));
+                return true;
+            }
+            if (e.Button == UiMouseButton.Left && (targetId == null || !targetId.StartsWith("auto.hk.", StringComparison.Ordinal)))
+                CancelListRuleHotkeyCapture();
+        }
         if (_capturingHotkey && _editingRule != null)
         {
             if (HotkeyBinding.MouseButton(e.Button) is string button)
@@ -1037,6 +1607,11 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     {
         _openWithRequest++;
         if (horizontal) return false;
+        if (_recordingListRuleId != null && delta != 0)
+        {
+            CommitListRuleHotkey(HotkeyBinding.Wheel(delta));
+            return true;
+        }
         if (_capturingHotkey && _editingRule != null && delta != 0)
         {
             _editingRule.Hotkey = HotkeyBinding.Wheel(delta);
@@ -1081,6 +1656,11 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 CommitOrCancelStepDrag(commit: false);
                 return true;
             }
+            if (_recordingListRuleId != null)
+            {
+                CommitListRuleHotkey("");
+                return true;
+            }
             if (_capturingHotkey && _editingRule != null)
             {
                 _editingRule.Hotkey = "";
@@ -1088,6 +1668,13 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 actions.Invalidate();
                 return true;
             }
+        }
+
+        if (_recordingListRuleId != null)
+        {
+            if (HotkeyBinding.Keyboard(vk, ctrl, alt, shift) is string listCombo)
+                CommitListRuleHotkey(listCombo);
+            return true;
         }
 
         if (_capturingHotkey && _editingRule != null)
@@ -1151,6 +1738,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             _editingSteps.RemoveAt(drop.Source);
             int target = drop.Anchor + (drop.After ? 1 : 0) - (drop.Source < drop.Anchor ? 1 : 0);
             _editingSteps.Insert(target, step);
+            _switches.Clear();
         }
         actions.Invalidate();
     }
@@ -1174,9 +1762,44 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         actions.Invalidate();
     }
 
+    private void StartListRuleHotkeyCapture(string ruleId)
+    {
+        if (_recordingListRuleId == ruleId)
+        {
+            CancelListRuleHotkeyCapture();
+            return;
+        }
+        actions.CloseInlineEdit(commit: true);
+        _recordingListRuleId = ruleId;
+        _listRegsBeforeCapture ??= new(actions.Host.HotkeyStatuses, StringComparer.Ordinal);
+        actions.Host.HoldHotkeys(true);
+        actions.Invalidate();
+    }
+
+    private void CancelListRuleHotkeyCapture()
+    {
+        if (_recordingListRuleId == null) return;
+        _recordingListRuleId = null;
+        _listRegsBeforeCapture = null;
+        actions.Host.HoldHotkeys(false);
+        actions.Invalidate();
+    }
+
+    private void CommitListRuleHotkey(string combo)
+    {
+        if (_recordingListRuleId is not string ruleId) return;
+        _recordingListRuleId = null;
+        _listRegsBeforeCapture = null;
+        actions.Host.HoldHotkeys(false);
+        if (HotkeyBinding.CommitRuleHotkey(actions, ruleId, combo))
+            LoadRules();
+        actions.Invalidate();
+    }
+
     private void OpenRuleInEditor(AutoRule rule, bool isNewDraft, string? templateHint)
     {
         CancelHotkeyCapture();
+        CancelListRuleHotkeyCapture();
         _selectedRuleId = rule.Id;
         _editingRule = rule.Clone();
         _editingRule.Name ??= string.Empty;
@@ -1184,6 +1807,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         _editingRule.TriggerApp ??= string.Empty;
         _editingSteps = _editingRule.CloneSteps();
         if (_editingSteps.Count == 0) _editingSteps.Add(new AutoRuleStep());
+        _expandedStepOptions.Clear();
         _isNewDraft = isNewDraft;
         _templateHint = templateHint;
         _editorScroll.Offset = 0f;
@@ -1203,27 +1827,27 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         {
             Text = L10n.T(tpl.NameKey),
             Icon = UiIcon.Templates,
-            Click = () =>
-            {
-                string baseName = L10n.T(tpl.NameKey), name = baseName;
-                for (int suffix = 2; _rules.Any(rule => string.Equals(rule.Name, name, StringComparison.OrdinalIgnoreCase)); suffix++)
-                    name = $"{baseName} ({suffix})";
-                var draft = tpl.CreateDraft(name);
-                OpenRuleInEditor(draft, isNewDraft: true, templateHint: L10n.T("Template.DraftHint") + "\n" + L10n.T(tpl.DescriptionKey));
-            }
+            Click = () => OpenTemplateDraft(tpl)
         }).ToList();
         actions.ShowMenu(anchor, items);
     }
 
     private void ShowRuleExtras(string id, UiRect anchor)
     {
-        actions.ShowMenu(anchor,
-        [
-            new() { Text = L10n.T("Auto.CopyCommand"), Click = () =>
-                actions.ShowNotice(L10n.T(NativeTextClipboard.TryWrite(actions.OwnerWindow.Handle, RuleCommandLine.BuildShortCommand(id))
-                    ? "Auto.CommandCopied" : "Auto.CommandCopyFailed")) },
-            new() { Text = L10n.T("Auto.Favorite"), Checked = actions.Config.FavoriteRuleIds.Contains(id), Click = () => ToggleFavorite(id) }
-        ]);
+        var rule = _rules.FirstOrDefault(r => r.Id == id);
+        var items = new List<UiMenuItem>();
+        if (rule != null)
+            items.Add(new() { Text = L10n.T("Auto.Edit"), Icon = UiIcon.Edit, Click = () => OpenRuleInEditor(rule, false, null) });
+        items.Add(new() { Text = L10n.T("Auto.Copy"), Icon = UiIcon.Copy, Click = () => DuplicateRule(id) });
+        items.Add(new() { Text = L10n.T("Auto.Favorite"), Checked = actions.Config.FavoriteRuleIds.Contains(id), Click = () => ToggleFavorite(id) });
+        items.Add(new()
+        {
+            Text = L10n.T("Auto.CopyCommand"),
+            Click = () => actions.ShowNotice(L10n.T(NativeTextClipboard.TryWrite(actions.OwnerWindow.Handle, RuleCommandLine.BuildShortCommand(id))
+                ? "Auto.CommandCopied" : "Auto.CommandCopyFailed"))
+        });
+        items.Add(new() { Text = L10n.T("Auto.Delete"), Icon = UiIcon.Delete, Click = () => DeleteRule(id) });
+        actions.ShowMenu(anchor, items);
     }
 
     private void DuplicateRule(string id)
@@ -1244,6 +1868,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
     private void DeleteRule(string id)
     {
+        if (_recordingListRuleId == id) CancelListRuleHotkeyCapture();
         if (!actions.WriteRule(() => AutoRuleStore.Delete(id))) return;
         actions.Config.FavoriteRuleIds.Remove(id);
         actions.Config.AutomationRuleOrder.Remove(id);
@@ -1336,6 +1961,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         _selectedRuleId = _editingRule.Id;
         _editingRule = null;
         _editingSteps.Clear();
+        _expandedStepOptions.Clear();
         actions.Host.ViewSettingsChanged();
         LoadRules();
         actions.ShowNotice(L10n.T("Auto.Saved"));
@@ -1349,6 +1975,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         _templateHint = null;
         _editingRule = null;
         _editingSteps.Clear();
+        _expandedStepOptions.Clear();
         _isNewDraft = false;
         actions.Invalidate();
     }
@@ -1358,8 +1985,6 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         message = "";
         if (_editingRule == null) return false;
         if (_editingSteps.Count == 0) { message = L10n.T("Auto.AddAction"); return false; }
-        if (_editingRule.Trigger == AutoRuleTrigger.Hotkey && string.IsNullOrWhiteSpace(_editingRule.Hotkey))
-        { message = L10n.T("Auto.HotkeyRequired"); return false; }
         if (_editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit
             && !HasTriggerApp(_editingRule))
         { message = L10n.T("Auto.TriggerAppRequired"); return false; }
@@ -1372,11 +1997,18 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             string? key = null;
             if (s.Action == AutoRuleAction.ExecuteRule && (string.IsNullOrWhiteSpace(s.TargetRuleId) || s.TargetRuleId == _editingRule.Id || AutoRuleStore.Find(s.TargetRuleId) == null))
                 key = "Auto.RuleRequired";
+            else if (AutoRuleActions.NeedsApp(s.Action) && (AutoRuleActions.GroupOnly(s.Action) ||
+                s.TargetApp?.StartsWith("group:", StringComparison.Ordinal) == true) &&
+                (!AutoRuleActions.CanTargetGroup(s.Action) || !actions.Config.AudioGroups.Any(g => g.Target == s.TargetApp)))
+                key = "Group.Missing";
             else if (AutoRuleActions.NeedsApp(s.Action) && (string.IsNullOrWhiteSpace(s.TargetApp) || (_templateHint != null
+                && !s.TargetApp.StartsWith("group:", StringComparison.Ordinal)
                 && !_apps.Any(app => string.Equals(app.ProcessName, s.TargetApp, StringComparison.OrdinalIgnoreCase)))))
                 key = "Auto.ActionAppRequired";
+            else if (AutoRuleActions.NeedsDevice(s.Action) && !actions.Host.Audio.Groups.ValidOutputTarget(s))
+                key = "Group.Missing";
             else if (AutoRuleActions.NeedsDevice(s.Action) && (string.IsNullOrWhiteSpace(s.TargetDeviceId)
-                || (_templateHint != null && !AudioService.IsSystemDefault(s.TargetDeviceId) && !(AutoRuleActions.UsesCaptureDevice(s.Action) ? _inputs : _outputs)
+                || (_templateHint != null && !AudioGroup.IsTarget(s.TargetDeviceId) && !AudioService.IsSystemDefault(s.TargetDeviceId) && !(AutoRuleActions.UsesCaptureDevice(s.Action) ? _inputs : _outputs)
                     .Any(endpoint => string.Equals(endpoint.Id, s.TargetDeviceId, StringComparison.OrdinalIgnoreCase)))
                 || (s.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput)
                     && (AudioService.IsSystemDefault(s.TargetDeviceId) || PcRoutingApi.IsPhoneOutputDevice(s.TargetDeviceId)))))
@@ -1438,22 +2070,6 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         });
     }
 
-    private void OpenScheduleModeCombo(UiRect anchor)
-    {
-        if (_editingRule == null) return;
-        var choices = new[]
-        {
-            new ComboChoice("0", L10n.T("Auto.ScheduleOnce")),
-            new ComboChoice("1", L10n.T("Auto.ScheduleDaily")),
-            new ComboChoice("2", L10n.T("Auto.ScheduleWeekly")),
-        };
-        actions.ShowCombo(anchor, choices, Math.Clamp(_editingRule.ScheduleMode, 0, 2).ToString(CultureInfo.InvariantCulture), p =>
-        {
-            _editingRule.ScheduleMode = int.Parse(p.Key, CultureInfo.InvariantCulture);
-            actions.Invalidate();
-        });
-    }
-
     private void OpenHourCombo(UiRect anchor, int curH, int curM)
     {
         if (_editingRule == null) return;
@@ -1478,6 +2094,15 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
 
     private void DrawAppPicker(D2dTarget g, UiThemePalette theme, UiHitMap hit, string id, UiRect rect, string process, float fontSize = 12.5f)
     {
+        if (process.StartsWith("group:", StringComparison.Ordinal))
+        {
+            var groups = actions.Host.Audio.Groups;
+            var group = groups.Find(process[6..]);
+            UiPrimitives.DrawComboBox(g, theme, hit, id, rect, group == null ? L10n.T("Group.Missing") :
+                groups.Label(group), fontSize: fontSize,
+                appIcon: group == null ? null : ComboAppIcon.ForGroup(groups.CustomIcon(group)), onAppIconLoaded: OnAppPickerIconLoaded);
+            return;
+        }
         var app = Array.Find(_apps, a => string.Equals(a.ProcessName, process, StringComparison.OrdinalIgnoreCase));
         string label = app != null ? AppDisplayName.Get(app, actions.Config) : AppDisplayName.Get(process, process, actions.Config);
         ComboAppIcon? icon = app != null ? ComboAppIcon.ForApp(app, actions.Config) :
@@ -1508,10 +2133,15 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             && string.Equals(saved.TriggerApp?.Trim(), app, StringComparison.OrdinalIgnoreCase);
     }
 
-    private void OpenAppPickerCombo(UiRect anchor, string current, Action<string> onPick, bool includeWindowApps = false)
+    private void OpenAppPickerCombo(UiRect anchor, string current, Action<string> onPick, bool includeWindowApps = false, AutoRuleAction? targetAction = null)
     {
         var choices = new List<ComboChoice>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (targetAction.HasValue && AutoRuleActions.CanTargetGroup(targetAction.Value))
+            foreach (var group in actions.Config.AudioGroups)
+                choices.Add(new(group.Target, actions.Host.Audio.Groups.Label(group) + " · " + L10n.T("Group.Title"),
+                    AppIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(group))));
+        if (!targetAction.HasValue || !AutoRuleActions.GroupOnly(targetAction.Value))
         foreach (var app in AppPickerSources(includeWindowApps))
         {
             string proc = app.ProcessName ?? "";
@@ -1528,6 +2158,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         var choices = new List<ComboChoice>();
         foreach (var group in AutoActionDisplay.Groups)
         {
+            if (group.Key == "Group.Title" && actions.Config.AudioGroups.Length == 0) continue;
             string groupLabel = L10n.T(group.Key);
             foreach (var act in group.Actions)
             {
@@ -1539,6 +2170,10 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
             if (int.TryParse(p.Key, out int val))
             {
                 step.Action = (AutoRuleAction)val;
+                if (AutoRuleActions.GroupOnly(step.Action) && !AudioGroup.IsTarget(step.TargetApp) ||
+                    !AutoRuleActions.CanTargetGroup(step.Action) && AudioGroup.IsTarget(step.TargetApp))
+                    step.TargetApp = "";
+                if (!actions.Host.Audio.Groups.ValidOutputTarget(step)) step.TargetDeviceId = "";
                 if (step.Action == AutoRuleAction.LaunchProgram && step.LaunchItems.Count == 0 && step.ProgramPaths.Count > 0)
                     step.LaunchItems = step.EffectiveLaunchItems();
                 actions.Invalidate();
@@ -1597,12 +2232,14 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
                 list.Add(new ComboChoice(sysId, L10n.T(capture ? "Dev.SystemDefaultIn" : "Dev.SystemDefaultOut")));
         }
         var endpoints = capture ? _inputs : _outputs;
+        if (step.Action == AutoRuleAction.SetAppOutput && !AudioGroup.IsTarget(step.TargetApp))
+            endpoints = actions.Host.Audio.AppOutputChoices(null, endpoints);
         foreach (var ep in endpoints)
         {
             if (!actions.Config.IsDeviceShown((EDataFlow)flow, ep.PreferenceId)) continue;
             if (step.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput) && PcRoutingApi.IsPhoneOutputDevice(ep.Id)) continue;
             string name = actions.Config.DeviceNames.TryGetValue(ep.Id, out var alias) && !string.IsNullOrWhiteSpace(alias) ? alias : ep.Name;
-            list.Add(new ComboChoice(ep.Id, name));
+            list.Add(new ComboChoice(ep.Id, name, AppIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(ep.Id))));
         }
         actions.ShowCombo(anchor, list, step.TargetDeviceId, p =>
         {
@@ -1613,6 +2250,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
     private string ResolveDeviceLabel(AutoRuleStep step)
     {
         if (string.IsNullOrWhiteSpace(step.TargetDeviceId)) return L10n.T("Auto.DeviceRequired");
+        if (AudioGroup.IsTarget(step.TargetDeviceId))
+            return actions.Host.Audio.Groups.Target(step.TargetDeviceId)?.Name ?? L10n.T("Group.Missing");
         if (AudioService.IsSystemDefault(step.TargetDeviceId))
             return L10n.T(AutoRuleActions.UsesCaptureDevice(step.Action) ? "Dev.SystemDefaultIn" : "Dev.SystemDefaultOut");
         if (actions.Config.DeviceNames.TryGetValue(step.TargetDeviceId, out var alias) && !string.IsNullOrWhiteSpace(alias))
@@ -1673,12 +2312,16 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         return false;
     }
 
-    private static string RuleActionSummary(AutoRule rule)
+    private string RuleActionSummary(AutoRule rule)
     {
         var steps = rule.Actions.Count > 0 ? rule.Actions : rule.CloneSteps();
         return string.Join(L10n.T("Auto.ActionListSeparator"), steps.Select(step =>
         {
             string label = L10n.T(AutoActionKey(step.Action));
+            if (AutoRuleActions.NeedsApp(step.Action) && step.TargetApp.StartsWith("group:", StringComparison.Ordinal))
+                label += " · " + (actions.Host.Audio.Groups.Find(step.TargetApp[6..])?.Name ?? L10n.T("Group.Missing"));
+            if (step.Action == AutoRuleAction.SetAppOutput && AudioGroup.IsTarget(step.TargetDeviceId))
+                label += " · " + ResolveDeviceLabel(step);
             if (AutoRuleActions.SetsMute(step.Action)) label += "·" + L10n.T(step.Muted ? "Auto.MuteOn" : "Auto.MuteOff");
             if (AutoRuleActions.AdjustsVolume(step.Action))
                 label += " " + string.Format(L10n.T("Auto.VolumeDeltaValue"), (step.VolumeDelta > 0 ? "+" : "") + step.VolumeDelta);
@@ -1715,6 +2358,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         AutoRuleAction.SetSystemInput => "Auto.ActionSystemInput",
         AutoRuleAction.SetSystemVolume => "Auto.ActionSystemVolume",
         AutoRuleAction.ToggleSystemMute => "Auto.ActionSystemMute",
+        AutoRuleAction.CycleGroupOutput => "Group.CycleOutput",
+        AutoRuleAction.CycleGroupInput => "Group.CycleInput",
         AutoRuleAction.SetAppVolume => "Auto.ActionAppVolume",
         AutoRuleAction.ToggleAppMute => "Auto.ActionAppMute",
         AutoRuleAction.SetAppOutput => "Auto.ActionAppOutput",
@@ -1753,7 +2398,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         _ => "Auto.Action"
     };
 
-    private static (UiColor Bg, UiColor Border, UiColor Fg) StepPalette(bool dark, AutoRuleAction a)
+    private static UiColor StepAccentColor(bool dark, AutoRuleAction a)
     {
         int group = a switch
         {
@@ -1776,18 +2421,10 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage
         };
         return group switch
         {
-            0 => dark
-                ? (UiColor.FromRgb(0x2A, 0x3A, 0x5C), UiColor.FromRgb(0x4A, 0x6F, 0xA8), UiColor.FromRgb(0xBF, 0xD4, 0xFF))
-                : (UiColor.FromRgb(0xE9, 0xF1, 0xFE), UiColor.FromRgb(0xC7, 0xD9, 0xF8), UiColor.FromRgb(0x1E, 0x41, 0x91)),
-            1 => dark
-                ? (UiColor.FromRgb(0x4A, 0x37, 0x22), UiColor.FromRgb(0x7A, 0x5A, 0x2E), UiColor.FromRgb(0xFF, 0xD9, 0xA8))
-                : (UiColor.FromRgb(0xFD, 0xF1, 0xE4), UiColor.FromRgb(0xF6, 0xDC, 0xBB), UiColor.FromRgb(0x8C, 0x4E, 0x11)),
-            2 => dark
-                ? (UiColor.FromRgb(0x3A, 0x33, 0x54), UiColor.FromRgb(0x5E, 0x4F, 0x8F), UiColor.FromRgb(0xD3, 0xC4, 0xFF))
-                : (UiColor.FromRgb(0xF1, 0xED, 0xFE), UiColor.FromRgb(0xDE, 0xD4, 0xF9), UiColor.FromRgb(0x5C, 0x3F, 0xAA)),
-            _ => dark
-                ? (UiColor.FromRgb(0x25, 0x46, 0x4A), UiColor.FromRgb(0x3E, 0x6E, 0x70), UiColor.FromRgb(0xB8, 0xEC, 0xE9))
-                : (UiColor.FromRgb(0xE8, 0xF6, 0xF5), UiColor.FromRgb(0xC3, 0xE7, 0xE5), UiColor.FromRgb(0x17, 0x66, 0x64)),
+            0 => dark ? UiColor.FromRgb(0x60, 0xA5, 0xFA) : UiColor.FromRgb(0x25, 0x63, 0xEB),
+            1 => dark ? UiColor.FromRgb(0xFB, 0xBF, 0x24) : UiColor.FromRgb(0xD9, 0x77, 0x06),
+            2 => dark ? UiColor.FromRgb(0xC0, 0x84, 0xFC) : UiColor.FromRgb(0x7C, 0x3A, 0xED),
+            _ => dark ? UiColor.FromRgb(0x2D, 0xD4, 0xBF) : UiColor.FromRgb(0x0D, 0x94, 0x88),
         };
     }
 

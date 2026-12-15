@@ -1,5 +1,20 @@
 namespace SonicRoute.AndroidAudio;
 
+// One level per logical source, not per decoder. A host with a live group index
+// supplies a lock-free read; standalone sessions can update the shared scalar.
+internal sealed class PcmGroupLevel(Func<string?, (float Group, float? Mirror)>? read = null,
+    Func<string, string?>? stableSink = null)
+{
+    private volatile float _value = 1;
+    internal (float Group, float? Mirror) Read(string? sink) => read?.Invoke(sink) ?? (_value, null);
+    internal string? Bind(string id) => stableSink == null ? id : stableSink(id);
+    internal float Value
+    {
+        get => Read(null).Group;
+        set => _value = Math.Clamp(value, 0, 1);
+    }
+}
+
 // Output changes are serialized by the owning session. PCM readers consume an immutable snapshot.
 internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeFailed)
 {
@@ -9,6 +24,7 @@ internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeF
     private Output[] _outputs = [], _audible = [];
     private readonly Dictionary<string, (int VolumePercent, bool Muted)> _gains = new(Ids);
     private float _volume = 1;
+    internal PcmGroupLevel GroupLevel { get; set; } = new();
     private float _headerGain = 1;
     private bool _smart;
     private AudioLatencyMode _latencyMode = AudioLatencyMode.Balanced;
@@ -123,6 +139,8 @@ internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeF
                     var pcm = new AndroidPcmSource(latencyMode)
                     {
                         Volume = volume,
+                        GroupLevel = GroupLevel,
+                        GroupSink = GroupLevel.Bind(id),
                         MirrorGain = mirrorGain,
                         SmartVolume = smart,
                         HeaderGain = headerGain

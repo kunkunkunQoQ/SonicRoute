@@ -8,11 +8,14 @@ param(
     [string]$ManifestPath,
     [string]$IdentityName,
     [string]$Publisher,
-    [string]$DisplayName
+    [string]$DisplayName,
+    [switch]$Reuse
 )
 $ErrorActionPreference='Stop'
-$workspace=Split-Path -Parent ([IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..')))
-$nativeOutput=Join-Path $workspace 'outputs/native-product-stable'
+$repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repoRoot 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $repoRoot
+$nativeOutput=Join-Path $outputsRoot 'native-product-stable'
 if(-not $PublishDirectory){
     $PublishDirectory=Join-Path $nativeOutput "candidate/$Edition-x64"
 }
@@ -35,17 +38,15 @@ if(-not $PackageVersion){
 }
 if($PackageVersion -notmatch '^\d+\.\d+\.\d+\.0$'){throw 'Use a four-part Store version ending in .0.'}
 $version=[Version]::Parse($PackageVersion)
-if(-not $OutputDirectory){
-    $directoryVersion=$version.ToString($(if($version.Build -gt 0){3}else{2}))
-    $editionDirSuffix=if($Edition -eq 'Lite'){'-Lite'}else{''}
-    $OutputDirectory=Join-Path $nativeOutput ('store/v'+$directoryVersion+$editionDirSuffix)
-}
+$directoryVersion=$version.ToString($(if($version.Build -gt 0){3}else{2}))
+$editionDirSuffix=if($Edition -eq 'Lite'){'-Lite'}else{''}
+$storeFolder='v'+$directoryVersion+$editionDirSuffix
+if(-not $OutputDirectory){$OutputDirectory=Join-Path $nativeOutput ('store/'+$storeFolder)}
 if($version.Major -gt 65535 -or $version.Minor -gt 65535 -or $version.Build -gt 65535){throw 'Package version component exceeds 65535.'}
 $publish=[IO.Path]::GetFullPath($PublishDirectory)
 $output=[IO.Path]::GetFullPath($OutputDirectory)
 $exe=Join-Path $publish 'SonicRoute.exe'
 if(-not (Test-Path -LiteralPath $exe)){throw "Publish the $Edition x64 single-file application first."}
-if(Test-Path -LiteralPath $output){throw 'Use a new output directory; existing packages are retained.'}
 # Validate the matching NET10 x64 edition (Full or Lite) against the Version.props PE identity
 # before creating any package files; Store manifest Version is mapped separately above.
 . "$PSScriptRoot/../Updates/ReleaseLayout.ps1"
@@ -60,6 +61,17 @@ if(-not $SdkDirectory){
 }
 $makepri=Join-Path $SdkDirectory 'makepri.exe'; $makeappx=Join-Path $SdkDirectory 'makeappx.exe'
 if(-not (Test-Path -LiteralPath $makepri) -or -not (Test-Path -LiteralPath $makeappx)){throw 'SDK packaging tools are missing.'}
+if(Test-Path -LiteralPath $output){
+    if(-not $Reuse){throw 'Use a new output directory; existing packages are retained.'}
+    Assert-ManagedOutputReuse -OutputsRoot $outputsRoot -TargetPath $output -StoreFolder $storeFolder
+    $outputPrefix=$output.TrimEnd('\','/')+'\'
+    foreach($source in @($exe,$ManifestPath,$makepri,$makeappx)){
+        if([IO.Path]::GetFullPath($source).StartsWith($outputPrefix,[StringComparison]::OrdinalIgnoreCase)){
+            throw 'The package input must be outside the output being reused.'
+        }
+    }
+    Remove-OutputsDirectorySafe -TargetPath $output
+}
 $package=Join-Path $output 'package'
 New-Item -ItemType Directory -Path $package -Force|Out-Null
 Copy-Item -LiteralPath $exe -Destination (Join-Path $package 'SonicRoute.exe')

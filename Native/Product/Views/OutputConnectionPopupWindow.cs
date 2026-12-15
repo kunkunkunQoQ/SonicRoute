@@ -14,7 +14,8 @@ internal readonly record struct OutputConnectionItem(
     bool Connected,
     bool IsNative,
     bool CanDisconnect,
-    bool IsPending);
+    bool IsPending,
+    ComboAppIcon? AppIcon = null);
 
 /// <summary>
 /// Vertical scrollable output connection menu anchored to the App Node '+' button.
@@ -280,7 +281,10 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
             var iconTile = new UiRect(rowBgRect.X + 7f, rowBgRect.CenterY - 14f, 28f, 28f);
             g.FillRoundedRect(iconTile, 7f, item.Connected ? item.AccentColor.WithAlphaFraction(_theme.IsDark ? 0.20f : 0.14f) : _theme.SurfaceAlt);
             UiColor iconColor = item.Connected ? item.AccentColor : _theme.TextSecondary;
-            g.DrawIcon(item.Icon, iconTile.Deflate(6f), iconColor, 1.7f);
+            if (item.AppIcon is { } appIcon)
+                appIcon.Draw(g, iconTile.Deflate(4f), iconColor, Invalidate);
+            else
+                g.DrawIcon(item.Icon, iconTile.Deflate(6f), iconColor, 1.7f);
 
             // Right-side badge / action icon
             float rightReserve = 30f;

@@ -28,6 +28,7 @@ internal sealed class PcRoutingPolicy : IDisposable
 
 internal static partial class PcRoutingApi
 {
+    internal static AudioGroups? Groups { get; set; }
     internal const string SystemDefaultDeviceId = Core.AudioService.SystemDefaultDeviceId;
     internal static bool IsSystemDefault(string? id) => Core.AudioService.IsSystemDefault(id);
     internal static string? GetPersistedEndpoint(int pid, EDataFlow flow)

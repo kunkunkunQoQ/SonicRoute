@@ -20,11 +20,12 @@ using SonicRoute.AndroidAudio;
 
 namespace SonicRoute.Native.Product.Views;
 
-internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
+internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IViewAnimationPatch
 {
     private readonly UiScrollState _scroll = new();
     private readonly ReleaseNotesView _releaseNotes = new();
     private readonly AliasEditor _aliasEditor = new(actions);
+    private readonly UiSegmentedSwitchMotion _switches = new();
     private readonly Dictionary<string, Action> _clicks = new(StringComparer.Ordinal);
 
     private Endpoint[] _outputs = [];
@@ -36,13 +37,12 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
     private AudioAppInfo[] _apps = [];
     private bool _loadingDevices;
     private bool _devicesLoaded;
-    private bool _keepDevicesExpanded;
-    private bool _deviceNamesExpanded;
+    private bool _devicesExpanded;
+    private bool _devicesShowInput;
     private bool _langMoreExpanded;
     private (string Code, string NativeName)[]? _languageChoices;
     private (string Code, string NativeName)[] _customLanguages = [];
     private readonly Dictionary<string, string> _languageEdits = new(StringComparer.OrdinalIgnoreCase);
-    private bool _autoStartMoreExpanded;
     private bool _autoStartBusy;
     private bool _languageFilesBusy;
     private int _autoStartSyncVersion;
@@ -61,8 +61,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
 
     public void OnActivated()
     {
-        _keepDevicesExpanded = !actions.Config.CollapseDeviceSections;
-        _deviceNamesExpanded = !actions.Config.CollapseDeviceSections;
+        _devicesExpanded = !actions.Config.CollapseDeviceSections;
         if (!_subscribedUpdates)
         {
             actions.Host.Updates.Changed += OnUpdatesChanged;
@@ -79,6 +78,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
     {
         OnCaptureLost();
         OnFocusLost();
+        _switches.Clear();
         if (_subscribedUpdates)
         {
             actions.Host.Updates.Changed -= OnUpdatesChanged;
@@ -86,6 +86,11 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         }
         actions.CloseInlineEdit(commit: true);
     }
+
+    public bool NeedsAnimationPatch => _switches.Running;
+    public void FinishAnimationPatches() => _switches.Finish();
+    public int AdvanceAnimationPatches(long now, Span<UiRect> patches) => _switches.Advance(now) ? -1 : 0;
+    public void RenderAnimationPatch(D2dTarget g, UiThemePalette theme, UiRect patch) { }
 
     public void OnCaptureLost()
     {
@@ -145,6 +150,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
     {
         _contentRect = contentRect;
         _clicks.Clear();
+        _switches.BeginRender();
 
         var cfg = actions.Config;
         var viewport = contentRect;
@@ -157,13 +163,13 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         float y = viewport.Y - renderedOffset;
         float startY = y;
 
-        void RegisterClick(string id, UiRect r, Action onClick, UiCursorKind cursor = UiCursorKind.Hand)
+        void RegisterClick(string id, UiRect r, Action onClick, UiCursorKind cursor = UiCursorKind.Hand, string? tooltip = null)
         {
             _clicks[id] = onClick;
             if (r.Bottom > viewport.Y && r.Y < viewport.Bottom)
             {
                 var clipped = UiHitMap.Intersect(r, viewport);
-                if (!clipped.IsEmpty) hit.Add(id, clipped, cursor);
+                if (!clipped.IsEmpty) hit.Add(id, clipped, cursor, tooltip);
             }
         }
 
@@ -176,16 +182,13 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         string pageHint = L10n.T("Settings.PageHint");
         float pageHintH = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(pageHint, UiMetrics.FontFamily, 11.5f, 400, w, 2048f, true).Height);
         g.DrawText(pageHint, new UiRect(x, y, w, pageHintH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
-        y += pageHintH + 19f;
+        y += pageHintH + 14f;
 
-        y = RenderDeviceVisibilityCard(g, t, hit, viewport, x, y, w, cfg, RegisterClick) + 14f;
-        y = RenderDeviceNamesCard(g, t, hit, viewport, x, y, w, cfg, RegisterClick) + 14f;
-        y = RenderDefaultAppCard(g, t, hit, viewport, x, y, w, cfg, RegisterClick) + 14f;
-        y = RenderAudioBehaviorCard(g, t, hit, viewport, x, y, w, cfg, RegisterClick) + 14f;
-        y = RenderLanguageCard(g, t, hit, viewport, x, y, w, RegisterClick) + 14f;
+        y = RenderUnifiedDevicesCard(g, t, hit, x, y, w, cfg, RegisterClick) + 12f;
+        y = RenderControlsCard(g, t, hit, x, y, w, cfg, RegisterClick) + 12f;
+        y = RenderStartupAndLanguageCard(g, t, hit, x, y, w, cfg, RegisterClick) + 12f;
         float updatesOffset = y - startY;
-        y = RenderUpdatesCard(g, t, hit, viewport, x, y, w, cfg, RegisterClick) + 14f;
-        y = RenderAboutCard(g, t, hit, x, y, w, RegisterClick);
+        y = RenderUpdatesAndAboutCard(g, t, hit, viewport, x, y, w, cfg, RegisterClick) + 14f;
 
         hit.PopClip();
         g.PopClip();
@@ -202,13 +205,530 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         _scroll.Draw(g, t, hit, "st.scroll", viewport);
     }
 
-    private float RenderLanguageCard(
-        D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect viewport,
-        float x, float y, float w,
-        Action<string, UiRect, Action, UiCursorKind> register)
+    private const float CardPadX = 16f;
+    private const float CardPadY = 14f;
+    private const float CtrlH = 28f;
+
+    private static float MeasureTextW(string text, float size, int weight = 400) =>
+        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, weight, 1200f, 40f, false).Width);
+
+    private static float MeasureWrappedH(string text, float width, float size = 11.5f, int weight = 400) =>
+        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, weight, MathF.Max(1f, width), 2048f, wrap: true).Height);
+
+    private static string StripLeadingFlask(string text)
     {
-        float pad = 19f;
-        float innerW = w - pad * 2f;
+        if (text.StartsWith("🧪", StringComparison.Ordinal))
+            return text[2..].TrimStart();
+        return text;
+    }
+
+    private void DrawCompactSwitchTile(
+        D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect,
+        UiIcon icon, string label, string? tooltip, bool isChecked, Action onClick,
+        Action<string, UiRect, Action, UiCursorKind, string?> register, bool accentBorder = false)
+    {
+        float textX = rect.X + 31f;
+        float textW = MathF.Max(16f, rect.Right - 46f - textX);
+        string? tip = !string.IsNullOrWhiteSpace(tooltip) ? tooltip
+            : MeasureTextW(label, 12f) > textW ? label : null;
+        register(id, rect, onClick, UiCursorKind.Hand, tip);
+        bool hot = hit.IsHover(id) || hit.IsActive(id);
+        var bg = hot ? t.NavHover : t.SurfaceAlt.WithAlphaFraction(0.55f);
+        var border = hot ? t.Accent : accentBorder ? t.Accent.WithAlphaFraction(0.45f) : t.Border;
+        g.FillRoundedRect(rect, 8f, bg);
+        g.DrawRoundedRect(rect, 8f, border, 1f);
+        g.DrawIcon(icon, new UiRect(rect.X + 10f, rect.CenterY - 7.5f, 15f, 15f),
+            isChecked ? t.Accent : t.TextSecondary, 1.7f);
+        g.DrawText(label, new UiRect(textX, rect.Y, textW, rect.Height), t.TextPrimary, 12f, 400,
+            UiTextAlign.Leading, UiVertAlign.Center);
+        UiPrimitives.DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 42f, rect.CenterY - 12f, 34f, 24f), isChecked, tooltip: tip);
+    }
+
+    // =========================================================================
+    // Card 1: Unified Audio Devices (Visibility + Aliases in one table)
+    // =========================================================================
+    private float RenderUnifiedDevicesCard(
+        D2dTarget g, UiThemePalette t, UiHitMap hit,
+        float x, float y, float w, AppConfig cfg,
+        Action<string, UiRect, Action, UiCursorKind, string?> register)
+    {
+        float innerW = w - 2f * CardPadX;
+        var outDevices = BuildDeviceList(_outputs, Flow.Render, includeSystemDefault: true);
+        int localOutCount = outDevices.Count;
+#if SONICROUTE_PHONE
+        outDevices.AddRange(_phoneOutputs);
+#endif
+        var inDevices = cfg.ExperimentalMic ? BuildDeviceList(_inputs, Flow.Capture, includeSystemDefault: true) : [];
+        if (!cfg.ExperimentalMic) _devicesShowInput = false;
+
+        int shownOut = outDevices.Count(d => cfg.IsDeviceShown(d.Flow, d.Id));
+        int renamed = 0;
+        for (int i = 0; i < localOutCount; i++)
+            if (cfg.DeviceNames.TryGetValue(outDevices[i].Id, out var a) && !string.IsNullOrWhiteSpace(a)) renamed++;
+        foreach (var d in inDevices)
+            if (cfg.DeviceNames.TryGetValue(d.Id, out var a) && !string.IsNullOrWhiteSpace(a)) renamed++;
+
+        string summary = string.Format(L10n.T("Settings.DevicesShownCount"), shownOut, outDevices.Count);
+        if (renamed > 0)
+            summary += " · " + string.Format(L10n.T("Settings.DevicesRenamedCount"), renamed);
+
+        const float headerH = 30f, rowH = 42f, rowGap = 6f;
+        bool showInputs = cfg.ExperimentalMic && _devicesShowInput;
+        var activeList = showInputs ? inDevices : outDevices;
+        int activeLocalCount = showInputs ? inDevices.Count : localOutCount;
+        string keepHint = L10n.T("Settings.KeepHint");
+
+        float bodyH = 0f;
+        float hintH = 0f;
+        if (_devicesExpanded)
+        {
+            bodyH += 14f; // divider + spacing
+            bodyH += 28f + 8f; // toolbar row
+            bodyH += Math.Max(1, activeList.Count) * (rowH + rowGap);
+#if SONICROUTE_PHONE
+            if (!showInputs && _airPlaySenders.Count != 0)
+                bodyH += 8f + 22f + _airPlaySenders.Count * (36f + rowGap);
+#endif
+            hintH = MeasureWrappedH(keepHint, innerW, 11f);
+            bodyH += 4f + hintH;
+        }
+
+        float vertPad = _devicesExpanded ? CardPadY : 11f;
+        float cardH = vertPad * 2f + headerH + bodyH;
+        var card = new UiRect(x, y, w, cardH);
+        UiPrimitives.DrawCard(g, t, card, UiMetrics.CardCornerRadius);
+
+        float cx = x + CardPadX;
+        float cy = y + vertPad;
+
+        // Clickable Header Row
+        var headerRect = new UiRect(cx, cy, innerW, headerH);
+        register("st.devices.toggle", headerRect, () => { _devicesExpanded = !_devicesExpanded; actions.Invalidate(); },
+            UiCursorKind.Hand, L10n.T("Settings.KeepHint"));
+        if (hit.IsHover("st.devices.toggle"))
+            g.FillRoundedRect(headerRect.Deflate(-4f, -2f), 7f, t.NavHover);
+
+        string title = L10n.T("Settings.DevicesTitle");
+        string toggleLabel = L10n.T(_devicesExpanded ? "Phone.StreamCollapse" : "Settings.DevicesManage");
+        float toggleW = MeasureTextW(toggleLabel, 12f, 500) + 18f;
+        float titleW = MeasureTextW(title, 14f, 600);
+
+        g.DrawIcon(UiIcon.Monitor, new UiRect(cx, cy + 7.5f, 15f, 15f), t.Accent, 1.7f);
+        g.DrawText(title, new UiRect(cx + 22f, cy, MathF.Min(titleW, MathF.Max(1f, innerW - toggleW - 28f)), headerH),
+            t.TextPrimary, 14f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float pillX = cx + 22f + titleW + 10f;
+        float maxPillW = cx + innerW - toggleW - 8f - pillX;
+        if (maxPillW >= 72f)
+        {
+            float pillW = MathF.Min(maxPillW, MeasureTextW(summary, 11.5f, 400) + 18f);
+            var pill = new UiRect(pillX, cy + 4f, pillW, 22f);
+            g.FillRoundedRect(pill, 11f, t.SurfaceAlt);
+            g.DrawRoundedRect(pill, 11f, t.Border, 1f);
+            g.DrawText(summary, pill.Deflate(9f, 0f), t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+        }
+
+        g.DrawText(toggleLabel, new UiRect(cx + innerW - toggleW, cy, toggleW - 14f, headerH),
+            t.Accent, 12f, 500, UiTextAlign.Trailing, UiVertAlign.Center);
+        g.DrawIcon(UiIcon.ChevronDown, new UiRect(cx + innerW - 11f, cy + 9.5f, 11f, 11f),
+            t.Accent, 1.8f, _devicesExpanded ? 180f : 0f);
+
+        if (!_devicesExpanded) return card.Bottom;
+
+        cy += headerH + 7f;
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        cy += 7f;
+
+        // Toolbar: Output/Input Segmented Filter + Select All / Clear
+        bool allVisible = activeList.Count > 0 && activeList.All(d => cfg.IsDeviceShown(d.Flow, d.Id));
+        string selAllLabel = L10n.T(allVisible ? "St.ClearAll" : "St.SelectAll");
+        float selAllW = MathF.Max(74f, MeasureTextW(selAllLabel, 11.5f, 500) + 22f);
+        var selAllRect = new UiRect(cx + innerW - selAllW, cy + 1f, selAllW, 26f);
+
+        if (cfg.ExperimentalMic)
+        {
+            ReadOnlySpan<UiTextSegment> flowTabs =
+            [
+                new("st.devices.tab.out", L10n.T("St.Output")),
+                new("st.devices.tab.in", L10n.T("St.Input")),
+            ];
+            Span<float> fw = stackalloc float[2];
+            float tabW = MathF.Min(MathF.Max(120f, innerW - selAllW - 10f), UiSegmentedSwitch.MeasureTextSegments(flowTabs, fw, 11.5f, 16f, 68f));
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, new UiRect(cx, cy, tabW, CtrlH), flowTabs, fw, showInputs ? 1 : 0, true, 11.5f, _switches);
+            _clicks["st.devices.tab.out"] = () => { _devicesShowInput = false; actions.Invalidate(); };
+            _clicks["st.devices.tab.in"] = () => { _devicesShowInput = true; actions.Invalidate(); };
+        }
+        else
+        {
+            g.DrawText(L10n.T("St.Output"), new UiRect(cx, cy, MathF.Max(1f, innerW - selAllW - 10f), CtrlH),
+                t.TextSecondary, 12f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+        }
+
+        string selId = showInputs ? "st.keep.in.all" : "st.keep.out.all";
+        UiPrimitives.DrawSecondaryButton(g, t, hit, selId, selAllRect, selAllLabel, fontSize: 11.5f, enabled: activeList.Count > 0);
+        if (activeList.Count > 0)
+        {
+            register(selId, selAllRect, () =>
+            {
+                foreach (var d in activeList) cfg.SetDeviceShown(d.Flow, d.Id, !allVisible);
+                actions.CommitSettings(notify: true);
+            }, UiCursorKind.Hand, null);
+        }
+        cy += 36f;
+
+        // Unified Device Rows (Checkbox + Name + Inline Alias TextBox)
+        string prefix = showInputs ? "in" : "out";
+        string aliasPlaceholder = L10n.T("Settings.AliasPlaceholder");
+        if (activeList.Count == 0)
+        {
+            g.DrawText(_devicesLoaded ? L10n.T("Ov.NoDevice") : L10n.T("Tray.Loading"),
+                new UiRect(cx, cy, innerW, rowH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            cy += rowH + rowGap;
+        }
+        else
+        {
+            float aliasW = Math.Clamp(innerW * 0.36f, 120f, 210f);
+            for (int i = 0; i < activeList.Count; i++)
+            {
+                var dev = activeList[i];
+                var rowRect = new UiRect(cx, cy, innerW, rowH);
+                bool canAlias = i < activeLocalCount;
+                bool isChecked = cfg.IsDeviceShown(dev.Flow, dev.Id);
+                string chkId = $"st.devchk.{prefix}.{dev.Id}";
+
+                g.FillRoundedRect(rowRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
+                bool chkHot = hit.IsHover(chkId);
+                g.DrawRoundedRect(rowRect, 8f, chkHot ? t.Accent : t.Border, 1f);
+
+                float leftAreaW = canAlias ? MathF.Max(80f, innerW - aliasW - 14f) : innerW;
+                var chkHitRect = new UiRect(rowRect.X, rowRect.Y, leftAreaW, rowH);
+                register(chkId, chkHitRect, () =>
+                {
+                    cfg.SetDeviceShown(dev.Flow, dev.Id, !cfg.IsDeviceShown(dev.Flow, dev.Id));
+                    actions.CommitSettings(notify: true);
+                }, UiCursorKind.Hand, null);
+
+                // Checkbox
+                var box = new UiRect(rowRect.X + 10f, rowRect.CenterY - 7.5f, 15f, 15f);
+                if (isChecked)
+                {
+                    g.FillRoundedRect(box, 3.5f, t.Accent);
+                    g.DrawLine(box.X + 3.2f, box.Y + 7.5f, box.X + 6.2f, box.Y + 10.6f, t.OnAccent, 1.6f);
+                    g.DrawLine(box.X + 6.2f, box.Y + 10.6f, box.X + 11.6f, box.Y + 4.2f, t.OnAccent, 1.6f);
+                }
+                else
+                {
+                    g.FillRoundedRect(box, 3.5f, t.SurfaceBg);
+                    g.DrawRoundedRect(box, 3.5f, chkHot ? t.Accent : t.Border, 1f);
+                }
+
+                // Icon + Name / Detail
+                g.DrawIcon(DeviceIcon(dev), new UiRect(rowRect.X + 32f, rowRect.CenterY - 8f, 16f, 16f),
+                    isChecked ? t.TextSecondary : t.TextSecondary.WithAlphaFraction(0.5f), 1.7f);
+                (string devTitle, string detail) = SplitDeviceName(dev);
+                string shownTitle = GetDeviceTitle(dev, devTitle);
+                float txtX = rowRect.X + 54f;
+                float txtW = MathF.Max(20f, leftAreaW - 58f);
+                var titleColor = isChecked ? t.TextPrimary : t.TextSecondary;
+                if (detail.Length > 0)
+                {
+                    g.DrawText(shownTitle, new UiRect(txtX, rowRect.Y + 5f, txtW, 17f), titleColor, 12f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+                    g.DrawText(detail, new UiRect(txtX, rowRect.Y + 22f, txtW, 14f), t.TextSecondary.WithAlphaFraction(0.8f), 10.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                }
+                else
+                {
+                    g.DrawText(shownTitle, new UiRect(txtX, rowRect.Y, txtW, rowH), titleColor, 12f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+                }
+
+                // Inline Alias TextBox (Windows endpoints only)
+                if (canAlias)
+                {
+                    string boxId = $"st.devname.{prefix}.{dev.Id}";
+                    var aliasRect = new UiRect(rowRect.Right - 8f - aliasW, rowRect.CenterY - 14f, aliasW, 28f);
+                    string alias = cfg.DeviceNames.TryGetValue(dev.Id, out var saved) ? saved : "";
+                    UiPrimitives.DrawTextBox(g, t, hit, boxId, aliasRect, alias, aliasPlaceholder,
+                        focused: actions.ActiveInlineEditTag == boxId, fontSize: 12f);
+                    register(boxId, aliasRect, () => _aliasEditor.Open(boxId, aliasRect, dev.Id, device: true), UiCursorKind.IBeam, null);
+                }
+
+                cy += rowH + rowGap;
+            }
+        }
+
+#if SONICROUTE_PHONE
+        if (!showInputs && _airPlaySenders.Count != 0)
+        {
+            cy += 8f;
+            g.DrawText(L10n.T("Phone.AirPlayReceive"), new UiRect(cx, cy, innerW, 20f), t.TextSecondary, 11.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+            cy += 22f;
+            foreach (var sender in _airPlaySenders)
+            {
+                var rowRect = new UiRect(cx, cy, innerW, 36f);
+                bool isChecked = cfg.IsDeviceShown(sender.Flow, sender.Id);
+                string chkId = $"st.devchk.airplay.{sender.Id}";
+                bool chkHot = hit.IsHover(chkId);
+                g.FillRoundedRect(rowRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
+                g.DrawRoundedRect(rowRect, 8f, chkHot ? t.Accent : t.Border, 1f);
+                register(chkId, rowRect, () =>
+                {
+                    cfg.SetDeviceShown(sender.Flow, sender.Id, !cfg.IsDeviceShown(sender.Flow, sender.Id));
+                    actions.CommitSettings(notify: true);
+                }, UiCursorKind.Hand, null);
+
+                var box = new UiRect(rowRect.X + 10f, rowRect.CenterY - 7.5f, 15f, 15f);
+                if (isChecked)
+                {
+                    g.FillRoundedRect(box, 3.5f, t.Accent);
+                    g.DrawLine(box.X + 3.2f, box.Y + 7.5f, box.X + 6.2f, box.Y + 10.6f, t.OnAccent, 1.6f);
+                    g.DrawLine(box.X + 6.2f, box.Y + 10.6f, box.X + 11.6f, box.Y + 4.2f, t.OnAccent, 1.6f);
+                }
+                else
+                {
+                    g.FillRoundedRect(box, 3.5f, t.SurfaceBg);
+                    g.DrawRoundedRect(box, 3.5f, chkHot ? t.Accent : t.Border, 1f);
+                }
+                g.DrawIcon(UiIcon.AirPlay, new UiRect(rowRect.X + 32f, rowRect.CenterY - 8f, 16f, 16f), t.TextSecondary, 1.7f);
+                g.DrawText(sender.DisplayName ?? L10n.T("Dev.Unknown"), new UiRect(rowRect.X + 54f, rowRect.Y, MathF.Max(20f, innerW - 62f), 36f),
+                    isChecked ? t.TextPrimary : t.TextSecondary, 12f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+                cy += 36f + rowGap;
+            }
+        }
+#endif
+
+        cy += 4f;
+        g.DrawText(keepHint, new UiRect(cx, cy, innerW, hintH), t.TextSecondary.WithAlphaFraction(0.82f), 11f, 400,
+            UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
+        return card.Bottom;
+    }
+
+    // =========================================================================
+    // Card 2: App & Audio Controls (Default App + Volume Step + Switch Grid)
+    // =========================================================================
+    private float RenderControlsCard(
+        D2dTarget g, UiThemePalette t, UiHitMap hit,
+        float x, float y, float w, AppConfig cfg,
+        Action<string, UiRect, Action, UiCursorKind, string?> register)
+    {
+        float innerW = w - 2f * CardPadX;
+        string mode = cfg.DefaultAppMode ?? "recent";
+        bool isFixed = string.Equals(mode, "fixed", StringComparison.OrdinalIgnoreCase);
+        int selectedMode = isFixed ? 2 : string.Equals(mode, "last", StringComparison.OrdinalIgnoreCase) ? 1 : 0;
+
+        ReadOnlySpan<UiTextSegment> appModes =
+        [
+            new("st.appmode.recent", L10n.T("Settings.AppRecentShort"), Tooltip: L10n.T("Settings.RecentHint")),
+            new("st.appmode.last", L10n.T("Settings.AppLastShort"), Tooltip: L10n.T("Settings.LastHint")),
+            new("st.appmode.fixed", L10n.T("Settings.AppFixedShort"), Tooltip: L10n.T("Settings.FixedHint")),
+        ];
+        Span<float> modeW = stackalloc float[3];
+        float modeBarW = MathF.Min(innerW, UiSegmentedSwitch.MeasureTextSegments(appModes, modeW, 11.5f, 16f, 54f));
+        string appTitle = L10n.T("St.DefaultApp");
+        float appTitleW = 22f + MeasureTextW(appTitle, 13.5f, 600);
+        bool modeStacked = appTitleW + 12f + modeBarW > innerW;
+        float appHeaderH = modeStacked ? 20f + 6f + CtrlH : CtrlH;
+
+        string modeHint = L10n.T(selectedMode switch { 2 => "Settings.FixedHint", 1 => "Settings.LastHint", _ => "Settings.RecentHint" });
+        float modeHintH = MeasureWrappedH(modeHint, innerW, 11.5f);
+        float fixedComboH = isFixed ? 8f + 34f : 0f;
+
+        // Volume Step row measurement
+        string volTitle = L10n.T("St.VolumeStep");
+        float volTitleW = 22f + MeasureTextW(volTitle, 12.5f, 500);
+        ReadOnlySpan<UiTextSegment> stepPresets =
+        [
+            new("st.volstep.1", "1%"),
+            new("st.volstep.2", "2%"),
+            new("st.volstep.5", "5%"),
+            new("st.volstep.10", "10%"),
+        ];
+        Span<float> stepW = stackalloc float[4];
+        float stepPresetsW = UiSegmentedSwitch.MeasureTextSegments(stepPresets, stepW, 11f, 12f, 34f);
+        const float stepperW = 98f;
+        float volControlsW = stepPresetsW + 8f + stepperW;
+        bool volStacked = volTitleW + 12f + volControlsW > innerW;
+        float volRowH = volStacked ? 20f + 6f + CtrlH : CtrlH;
+
+        // Switch grid measurement (adaptive 2-col vs 1-col based on actual localized label widths)
+        const float tileH = 36f, tileGap = 8f;
+        string expModeLabel = StripLeadingFlask(L10n.T("St.ExperimentalMode"));
+        float maxSwitchLabelW = MathF.Max(
+            MathF.Max(MeasureTextW(L10n.T("St.TrayWheelEverywhere"), 12f), MeasureTextW(L10n.T("St.PanelOutputVolumesRetainedOnly"), 12f)),
+            MeasureTextW(L10n.T("St.ExperimentalMic"), 12f));
+        if (cfg.ExperimentalMic) maxSwitchLabelW = MathF.Max(maxSwitchLabelW, MeasureTextW(L10n.T("Exp.MicPanel"), 12f));
+        if (cfg.ExperimentalUnlocked) maxSwitchLabelW = MathF.Max(maxSwitchLabelW, MeasureTextW(expModeLabel, 12f));
+        int tileCount = 3 + (cfg.ExperimentalMic ? 1 : 0) + (cfg.ExperimentalUnlocked ? 1 : 0);
+        bool twoCols = innerW >= 480f && maxSwitchLabelW + 79f <= (innerW - tileGap) * 0.5f;
+        int tileRows = twoCols ? (tileCount + 1) / 2 : tileCount;
+        float gridH = tileRows * tileH + Math.Max(0, tileRows - 1) * tileGap;
+
+        float cardH = CardPadY * 2f + appHeaderH + 5f + modeHintH + fixedComboH + 18f + volRowH + 18f + gridH;
+        var card = new UiRect(x, y, w, cardH);
+        UiPrimitives.DrawCard(g, t, card, UiMetrics.CardCornerRadius);
+
+        float cx = x + CardPadX;
+        float cy = y + CardPadY;
+
+        // Section A: Default App Mode
+        g.DrawIcon(UiIcon.Apps, new UiRect(cx, cy + (modeStacked ? 2.5f : 6.5f), 15f, 15f), t.Accent, 1.7f);
+        var appTitleRect = new UiRect(cx + 22f, cy, modeStacked ? innerW - 22f : innerW - modeBarW - 30f, modeStacked ? 20f : CtrlH);
+        hit.Add("st.appmode.lbl", appTitleRect, UiCursorKind.Arrow, L10n.T("St.DefaultAppHint"));
+        g.DrawText(appTitle, appTitleRect, t.TextPrimary, 13.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        var modeBarRect = modeStacked
+            ? new UiRect(cx, cy + 26f, innerW, CtrlH)
+            : new UiRect(cx + innerW - modeBarW, cy, modeBarW, CtrlH);
+        UiSegmentedSwitch.DrawTextSegments(g, t, hit, modeBarRect, appModes, modeW, selectedMode, true, 11.5f, _switches);
+        _clicks["st.appmode.recent"] = () => { cfg.DefaultAppMode = "recent"; actions.CommitSettings(notify: true); };
+        _clicks["st.appmode.last"] = () => { cfg.DefaultAppMode = "last"; actions.CommitSettings(notify: true); };
+        _clicks["st.appmode.fixed"] = () => { cfg.DefaultAppMode = "fixed"; actions.CommitSettings(notify: true); };
+        cy += appHeaderH + 5f;
+
+        g.DrawText(modeHint, new UiRect(cx, cy, innerW, modeHintH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
+        cy += modeHintH;
+
+        if (isFixed)
+        {
+            cy += 8f;
+            var fixedComboRect = new UiRect(cx, cy, innerW, 34f);
+            var selectedApp = _apps.FirstOrDefault(app => !string.IsNullOrWhiteSpace(cfg.FixedAppName) &&
+                string.Equals(app.ProcessName, cfg.FixedAppName, StringComparison.OrdinalIgnoreCase));
+            string fixedDisplay = selectedApp == null ? cfg.FixedAppName : FixedAppLabel(selectedApp);
+            ComboAppIcon? fixedIcon = selectedApp != null ? ComboAppIcon.ForApp(selectedApp, cfg)
+                : string.IsNullOrWhiteSpace(fixedDisplay) ? null : new ComboAppIcon(UiIcon.Application);
+            UiPrimitives.DrawComboBox(g, t, hit, "st.fixedapp.combo", fixedComboRect, fixedDisplay,
+                fontSize: 12.5f, enabled: true, tooltip: L10n.T("St.FixedAppHint"),
+                appIcon: fixedIcon, onAppIconLoaded: OnAppPickerIconLoaded);
+            register("st.fixedapp.combo", fixedComboRect, () => OpenFixedAppCombo(fixedComboRect), UiCursorKind.Hand, L10n.T("St.FixedAppHint"));
+            cy += 34f;
+        }
+
+        // Divider -> Section B: Volume Stepper
+        cy += 9f;
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        cy += 9f;
+
+        g.DrawIcon(UiIcon.Speaker, new UiRect(cx, cy + (volStacked ? 2.5f : 6.5f), 15f, 15f), t.Accent, 1.7f);
+        var volTitleRect = new UiRect(cx + 22f, cy, volStacked ? innerW - 22f : MathF.Max(1f, innerW - volControlsW - 30f), volStacked ? 20f : CtrlH);
+        hit.Add("st.volstep.lbl", volTitleRect, UiCursorKind.Arrow, L10n.T("St.VolumeStepHint"));
+        g.DrawText(volTitle, volTitleRect, t.TextPrimary, 12.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float ctrlY = volStacked ? cy + 26f : cy;
+        float rightEnd = cx + innerW;
+        int clampedStep = Math.Clamp(cfg.VolumeStep, 1, 20);
+        int presetIdx = clampedStep switch { 1 => 0, 2 => 1, 5 => 2, 10 => 3, _ => -1 };
+
+        // Stepper [- | value | +] on far right
+        float stepperX = rightEnd - stepperW;
+        var decRect = new UiRect(stepperX, ctrlY, 26f, CtrlH);
+        var boxRect = new UiRect(decRect.Right + 2f, ctrlY, 42f, CtrlH);
+        var incRect = new UiRect(boxRect.Right + 2f, ctrlY, 26f, CtrlH);
+
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.volstep.dec", decRect, "−", fontSize: 13f, enabled: clampedStep > 1);
+        if (clampedStep > 1) register("st.volstep.dec", decRect, () => SetVolumeStep(clampedStep - 1), UiCursorKind.Hand, null);
+
+        UiPrimitives.DrawTextBox(g, t, hit, "st.volstep.box", boxRect, clampedStep.ToString(CultureInfo.InvariantCulture),
+            focused: actions.ActiveInlineEditTag == "st.volstep.box", fontSize: 12f, centered: true);
+        register("st.volstep.box", boxRect, () =>
+        {
+            actions.StartInlineEdit("st.volstep.box", boxRect, clampedStep.ToString(CultureInfo.InvariantCulture), null, (text, _) =>
+            {
+                if (int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+                    SetVolumeStep(value);
+            }, centered: true);
+        }, UiCursorKind.IBeam, L10n.T("St.VolumeStepHint"));
+
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.volstep.inc", incRect, "+", fontSize: 13f, enabled: clampedStep < 20);
+        if (clampedStep < 20) register("st.volstep.inc", incRect, () => SetVolumeStep(clampedStep + 1), UiCursorKind.Hand, null);
+
+        // Quick preset pills left of stepper
+        float availPresetsW = MathF.Min(stepPresetsW, MathF.Max(0f, stepperX - 8f - cx));
+        if (availPresetsW >= 112f)
+        {
+            var presetsRect = new UiRect(stepperX - 8f - availPresetsW, ctrlY, availPresetsW, CtrlH);
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, presetsRect, stepPresets, stepW, presetIdx, true, 11f, _switches);
+            _clicks["st.volstep.1"] = () => SetVolumeStep(1);
+            _clicks["st.volstep.2"] = () => SetVolumeStep(2);
+            _clicks["st.volstep.5"] = () => SetVolumeStep(5);
+            _clicks["st.volstep.10"] = () => SetVolumeStep(10);
+        }
+        cy += volRowH;
+
+        // Divider -> Section C: Compact Switch Grid
+        cy += 9f;
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        cy += 9f;
+
+        float tileW = twoCols ? (innerW - tileGap) * 0.5f : innerW;
+        int tileIdx = 0;
+        void AddTile(string id, UiIcon icon, string label, string? tip, bool isOn, Action click, bool accent = false)
+        {
+            int col = twoCols ? tileIdx % 2 : 0;
+            int row = twoCols ? tileIdx / 2 : tileIdx;
+            var r = new UiRect(cx + col * (tileW + tileGap), cy + row * (tileH + tileGap), tileW, tileH);
+            DrawCompactSwitchTile(g, t, hit, id, r, icon, label, tip, isOn, click, register, accent);
+            tileIdx++;
+        }
+
+        AddTile("st.traywheel.everywhere", UiIcon.Speaker, L10n.T("St.TrayWheelEverywhere"), L10n.T("St.TrayWheelEverywhereHint"),
+            cfg.TrayWheelEverywhere, () => { cfg.TrayWheelEverywhere = !cfg.TrayWheelEverywhere; actions.CommitSettings(notify: true); });
+        AddTile("st.panelretainedonly", UiIcon.Speaker, L10n.T("St.PanelOutputVolumesRetainedOnly"), L10n.T("St.PanelOutputVolumesRetainedOnlyHint"),
+            cfg.PanelOutputVolumesRetainedOnly, () => { cfg.PanelOutputVolumesRetainedOnly = !cfg.PanelOutputVolumesRetainedOnly; actions.CommitSettings(notify: true); });
+        AddTile("st.expmic", UiIcon.Microphone, L10n.T("St.ExperimentalMic"), L10n.T("St.ExperimentalMicHint"),
+            cfg.ExperimentalMic, () =>
+            {
+                cfg.ExperimentalMic = !cfg.ExperimentalMic;
+                if (!actions.CommitSettings(notify: true)) return;
+                actions.ShowNotice(L10n.T("St.ExpMicNeedRestart"));
+            });
+        if (cfg.ExperimentalMic)
+        {
+            AddTile("st.micinpanel", UiIcon.Microphone, L10n.T("Exp.MicPanel"), null, cfg.MicInPanel, () =>
+            {
+                cfg.MicInPanel = !cfg.MicInPanel;
+                if (!actions.CommitSettings(notify: true)) return;
+                actions.ShowNotice(L10n.T("St.ExpMicPanelNeedRestart"));
+            }, accent: true);
+        }
+        if (cfg.ExperimentalUnlocked)
+        {
+            AddTile("st.expmode", UiIcon.Experiment, expModeLabel, L10n.T("St.ExperimentalModeHint"),
+                cfg.ExperimentalMode, () =>
+                {
+                    cfg.ExperimentalMode = !cfg.ExperimentalMode;
+                    if (!actions.CommitSettings(notify: true)) return;
+                    if (!cfg.ExperimentalMode) AutoRuleService.StopExecutionHistory();
+                    actions.ShowNotice(L10n.T("St.ExpModeNeedRestart"));
+                });
+        }
+
+        return card.Bottom;
+    }
+
+    private void SetVolumeStep(int value)
+    {
+        int step = Math.Clamp(value, 1, 20);
+        if (actions.Config.VolumeStep == step) return;
+        actions.Config.VolumeStep = step;
+        actions.CommitSettings(notify: true);
+    }
+
+    // =========================================================================
+    // Card 3: Startup & Language Combined
+    // =========================================================================
+    private float RenderStartupAndLanguageCard(
+        D2dTarget g, UiThemePalette t, UiHitMap hit,
+        float x, float y, float w, AppConfig cfg,
+        Action<string, UiRect, Action, UiCursorKind, string?> register)
+    {
+        float innerW = w - 2f * CardPadX;
+        bool packaged = actions.Host.EnvironmentInfo.IsPackaged;
+        const float tileH = 36f, tileGap = 8f;
+        float maxStartupW = MathF.Max(
+            MathF.Max(MeasureTextW(L10n.T("St.AutoStart"), 12f), MeasureTextW(L10n.T("St.StartMinimized"), 12f)),
+            MeasureTextW(L10n.T("St.StartPanel"), 12f));
+        bool threeCols = maxStartupW + 79f <= (innerW - 2f * tileGap) / 3f;
+        float startupGridH = threeCols ? tileH : 3f * tileH + 2f * tileGap;
+
         var langs = L10n.SupportedLanguages;
         if (!ReferenceEquals(_languageChoices, langs))
         {
@@ -221,77 +741,147 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         int curLangIdx = Array.FindIndex(langs, l => string.Equals(l.Code, L10n.CurrentLanguage, StringComparison.OrdinalIgnoreCase));
         string curLangLabel = langs.Length > 0 ? langs[Math.Max(0, curLangIdx)].NativeName : L10n.CurrentLanguage;
 
+        string langTitle = L10n.T("St.Language");
+        string toolsLabel = L10n.T("Settings.LangTools");
+        float toolsBtnW = MathF.Max(78f, MeasureTextW(toolsLabel, 12f, 500) + 28f);
+        float comboW = MathF.Min(184f, MathF.Max(120f, innerW * 0.34f));
+        bool langStacked = 22f + MeasureTextW(langTitle, 13.5f, 600) + 12f + comboW + 8f + toolsBtnW > innerW;
+        float langRowH = langStacked ? 20f + 6f + 32f : 32f;
 
-        float langMoreH = _langMoreExpanded ? 46f : 0f;
+        float maxLangToolW = MathF.Max(
+            MathF.Max(MeasureTextW(L10n.T("Exp.ExportLang"), 11.5f), MeasureTextW(L10n.T("Exp.ImportLang"), 11.5f)),
+            MathF.Max(MeasureTextW(L10n.T("Exp.OpenLangDir"), 11.5f), MeasureTextW(L10n.T("Exp.RestoreLang"), 11.5f)));
+        bool toolsTwoRows = maxLangToolW + 24f > (innerW - 24f) / 4f;
+        float langToolsH = _langMoreExpanded ? (toolsTwoRows ? 8f + 30f * 2f + 6f : 8f + 30f) : 0f;
+        float customH = _customLanguages.Length == 0 ? 0f : 10f + 22f + 34f * _customLanguages.Length;
 
-        float customH = _customLanguages.Length == 0 ? 0f : 30f + 36f * _customLanguages.Length;
-        float cardH = pad + 24f + 36f + langMoreH + customH + pad;
+        float cardH = CardPadY * 2f + 22f + 8f + startupGridH + 18f + langRowH + langToolsH + customH;
         var card = new UiRect(x, y, w, cardH);
-        UiPrimitives.DrawCard(g, t, card);
+        UiPrimitives.DrawCard(g, t, card, UiMetrics.CardCornerRadius);
 
-        float cy = y + pad;
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW, 20f), UiIcon.Message, L10n.T("St.Language"));
-        cy += 24f;
+        float cx = x + CardPadX;
+        float cy = y + CardPadY;
 
-        // Language ComboBox + MoreOptions button
-        float comboW = MathF.Min(200f, innerW - 100f);
-        var comboRect = new UiRect(x + pad, cy, comboW, 36f);
-        UiPrimitives.DrawComboBox(g, t, hit, "st.lang.combo", comboRect, curLangLabel, showTooltip: false);
-        register("st.lang.combo", comboRect, () => OpenLanguageCombo(comboRect), UiCursorKind.Hand);
+        // Section A: Startup Header + Clean AutoStart subtle link
+        g.DrawIcon(UiIcon.Power, new UiRect(cx, cy + 3.5f, 15f, 15f), t.Accent, 1.7f);
+        string startTitle = L10n.T("Settings.StartupTitle");
+        float startTitleW = MeasureTextW(startTitle, 13.5f, 600);
+        float cleanW = 0f;
+        if (!packaged)
+        {
+            string cleanText = L10n.T("St.CleanAutoStart");
+            float cleanMaxW = MathF.Max(60f, innerW - 22f - startTitleW - 12f);
+            cleanW = MathF.Min(cleanMaxW, MeasureTextW(cleanText, 11.5f, 400) + 6f);
+            var cleanRect = new UiRect(cx + innerW - cleanW, cy, cleanW, 22f);
+            string? cleanTip = MeasureTextW(cleanText, 11.5f) > cleanW ? cleanText : null;
+            if (!_autoStartBusy) register("st.autostart.clean", cleanRect, CleanAutoStart, UiCursorKind.Hand, cleanTip);
+            bool cleanHot = !_autoStartBusy && hit.IsHover("st.autostart.clean");
+            g.DrawText(cleanText, cleanRect, cleanHot ? t.Accent : t.TextSecondary, 11.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
+        }
+        g.DrawText(startTitle, new UiRect(cx + 22f, cy, MathF.Max(1f, innerW - 26f - cleanW), 22f),
+            t.TextPrimary, 13.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        cy += 30f;
 
-        string moreLabel = L10n.T("Exp.MoreOptions");
-        float moreTextW = D2dSharedContext.Instance.MeasureText(moreLabel, UiMetrics.FontFamily, 12.5f, 600, innerW, 36f, false).Width;
-        float maxMoreW = MathF.Max(1f, innerW - comboW - 12f);
-        float moreBtnW = Math.Clamp(MathF.Ceiling(moreTextW) + 36f, MathF.Min(116f, maxMoreW), maxMoreW);
-        var langMoreRect = new UiRect(comboRect.Right + 12f, cy, moreBtnW, 36f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.lang.more", langMoreRect, moreLabel,
-            fontSize: 12.5f, radius: UiMetrics.ComboCornerRadius, active: _langMoreExpanded);
+        bool autoStart = packaged ? cfg.AutoStartStore : actions.Host.AutoStartEnabled;
+        float sTileW = threeCols ? (innerW - 2f * tileGap) / 3f : innerW;
+        UiRect TileRect(int idx) => threeCols
+            ? new UiRect(cx + idx * (sTileW + tileGap), cy, sTileW, tileH)
+            : new UiRect(cx, cy + idx * (tileH + tileGap), sTileW, tileH);
+
+        DrawCompactSwitchTile(g, t, hit, "st.autostart", TileRect(0), UiIcon.Power,
+            L10n.T("St.AutoStart"), L10n.T("Settings.AutoStartHint"), autoStart,
+            () => { if (!_autoStartBusy) ToggleAutoStart(!autoStart); }, register);
+        DrawCompactSwitchTile(g, t, hit, "st.startmin", TileRect(1), UiIcon.Monitor,
+            L10n.T("St.StartMinimized"), L10n.T("Settings.StartMinimizedHint"), cfg.StartMinimized,
+            () => { cfg.StartMinimized = !cfg.StartMinimized; actions.CommitSettings(notify: true); }, register);
+        DrawCompactSwitchTile(g, t, hit, "st.startpanel", TileRect(2), UiIcon.Application,
+            L10n.T("St.StartPanel"), L10n.T("Settings.StartPanelHint"), cfg.StartPanelOnStart,
+            () => { cfg.StartPanelOnStart = !cfg.StartPanelOnStart; actions.CommitSettings(notify: true); }, register);
+        cy += startupGridH;
+
+        // Divider -> Section B: Language
+        cy += 9f;
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        cy += 9f;
+
+        g.DrawIcon(UiIcon.Message, new UiRect(cx, cy + (langStacked ? 2.5f : 8.5f), 15f, 15f), t.Accent, 1.7f);
+        g.DrawText(langTitle, new UiRect(cx + 22f, cy, langStacked ? innerW - 22f : MathF.Max(1f, innerW - comboW - toolsBtnW - 36f), langStacked ? 20f : 32f),
+            t.TextPrimary, 13.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float lCtrlY = langStacked ? cy + 26f : cy;
+        var toolsRect = new UiRect(cx + innerW - toolsBtnW, lCtrlY, toolsBtnW, 32f);
+        float actualComboW = langStacked ? MathF.Max(100f, innerW - toolsBtnW - 8f) : comboW;
+        var comboRect = new UiRect(toolsRect.X - 8f - actualComboW, lCtrlY, actualComboW, 32f);
+
+        UiPrimitives.DrawComboBox(g, t, hit, "st.lang.combo", comboRect, curLangLabel, fontSize: 12.5f, showTooltip: false);
+        register("st.lang.combo", comboRect, () => OpenLanguageCombo(comboRect), UiCursorKind.Hand, null);
+
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.lang.more", toolsRect, toolsLabel,
+            fontSize: 12f, radius: UiMetrics.ComboCornerRadius, active: _langMoreExpanded);
         _clicks["st.lang.more"] = () => { _langMoreExpanded = !_langMoreExpanded; actions.Invalidate(); };
-        cy += 42f;
+        cy += langRowH;
 
         if (_langMoreExpanded)
         {
-            float btnX = x + pad;
-            float btnW = MathF.Min(138f, (innerW - 24f) / 4f);
-            DrawToolbarAction(g, t, hit, "st.lang.export", new UiRect(btnX, cy, btnW, 32f), L10n.T("Exp.ExportLang"), ExportLanguages, register, !_languageFilesBusy);
-            btnX += btnW + 8f;
-            DrawToolbarAction(g, t, hit, "st.lang.import", new UiRect(btnX, cy, btnW, 32f), L10n.T("Exp.ImportLang"), ImportLanguage, register, !_languageFilesBusy);
-            btnX += btnW + 8f;
-            DrawToolbarAction(g, t, hit, "st.lang.dir", new UiRect(btnX, cy, btnW, 32f), L10n.T("Exp.OpenLangDir"), () =>
+            cy += 8f;
+            if (toolsTwoRows)
             {
-                if (!L10n.OpenExternalLangDir()) actions.ShowNotice(L10n.T("Exp.LangOpenFail"));
-            }, register, !_languageFilesBusy);
-            btnX += btnW + 8f;
-            DrawToolbarAction(g, t, hit, "st.lang.restore", new UiRect(btnX, cy, btnW, 32f), L10n.T("Exp.RestoreLang"), RestoreLanguages, register, !_languageFilesBusy);
-            cy += 46f;
+                float bw = (innerW - 8f) * 0.5f;
+                DrawToolbarAction(g, t, hit, "st.lang.export", new UiRect(cx, cy, bw, 30f), L10n.T("Exp.ExportLang"), ExportLanguages, register, !_languageFilesBusy);
+                DrawToolbarAction(g, t, hit, "st.lang.import", new UiRect(cx + bw + 8f, cy, bw, 30f), L10n.T("Exp.ImportLang"), ImportLanguage, register, !_languageFilesBusy);
+                cy += 36f;
+                DrawToolbarAction(g, t, hit, "st.lang.dir", new UiRect(cx, cy, bw, 30f), L10n.T("Exp.OpenLangDir"), () =>
+                {
+                    if (!L10n.OpenExternalLangDir()) actions.ShowNotice(L10n.T("Exp.LangOpenFail"));
+                }, register, !_languageFilesBusy);
+                DrawToolbarAction(g, t, hit, "st.lang.restore", new UiRect(cx + bw + 8f, cy, bw, 30f), L10n.T("Exp.RestoreLang"), RestoreLanguages, register, !_languageFilesBusy);
+                cy += 30f;
+            }
+            else
+            {
+                float bw = (innerW - 24f) / 4f;
+                DrawToolbarAction(g, t, hit, "st.lang.export", new UiRect(cx, cy, bw, 30f), L10n.T("Exp.ExportLang"), ExportLanguages, register, !_languageFilesBusy);
+                DrawToolbarAction(g, t, hit, "st.lang.import", new UiRect(cx + (bw + 8f), cy, bw, 30f), L10n.T("Exp.ImportLang"), ImportLanguage, register, !_languageFilesBusy);
+                DrawToolbarAction(g, t, hit, "st.lang.dir", new UiRect(cx + 2f * (bw + 8f), cy, bw, 30f), L10n.T("Exp.OpenLangDir"), () =>
+                {
+                    if (!L10n.OpenExternalLangDir()) actions.ShowNotice(L10n.T("Exp.LangOpenFail"));
+                }, register, !_languageFilesBusy);
+                DrawToolbarAction(g, t, hit, "st.lang.restore", new UiRect(cx + 3f * (bw + 8f), cy, bw, 30f), L10n.T("Exp.RestoreLang"), RestoreLanguages, register, !_languageFilesBusy);
+                cy += 30f;
+            }
         }
 
         if (_customLanguages.Length > 0)
         {
-            g.DrawText(L10n.T("Exp.CustomLang"), new UiRect(x + pad, cy, innerW, 26f), t.TextSecondary, 12.5f, 600);
-            cy += 30f;
+            cy += 10f;
+            g.DrawText(L10n.T("Exp.CustomLang"), new UiRect(cx, cy, innerW, 20f), t.TextSecondary, 12f, 600);
+            cy += 22f;
             foreach (var (code, nativeName) in _customLanguages)
             {
-                var box = new UiRect(x + pad, cy, MathF.Min(140f, innerW * .31f), 28f);
+                var box = new UiRect(cx, cy, MathF.Min(140f, innerW * 0.31f), 28f);
                 string tag = "st.lang.name." + code;
                 string draft = _languageEdits.GetValueOrDefault(code, nativeName);
-                UiPrimitives.DrawTextBox(g, t, hit, tag, box, draft, focused: actions.ActiveInlineEditTag == tag);
+                UiPrimitives.DrawTextBox(g, t, hit, tag, box, draft, focused: actions.ActiveInlineEditTag == tag, fontSize: 12f);
                 register(tag, box, () => actions.StartInlineEdit(tag, box, draft, null, (text, _) =>
                 {
                     _languageEdits[code] = text;
                     actions.Invalidate();
-                }), UiCursorKind.IBeam);
-                var remove = new UiRect(x + w - pad - 72f, cy, 72f, 28f);
-                var save = new UiRect(remove.X - 78f, cy, 72f, 28f);
+                }), UiCursorKind.IBeam, null);
+                string saveText = L10n.T("Exp.LangSave");
+                string delText = L10n.T("Exp.LangDelete");
+                float saveW = MathF.Min(innerW * 0.28f, MathF.Max(70f, MeasureTextW(saveText, 11.5f) + 22f));
+                float delW = MathF.Min(innerW * 0.24f, MathF.Max(70f, MeasureTextW(delText, 11.5f) + 22f));
+                var remove = new UiRect(cx + innerW - delW, cy, delW, 28f);
+                var save = new UiRect(remove.X - 6f - saveW, cy, saveW, 28f);
                 g.DrawText(code, new UiRect(box.Right + 8f, cy, MathF.Max(1f, save.X - box.Right - 14f), 28f),
-                    code == L10n.CurrentLanguage ? t.Accent : t.TextSecondary, 11f);
-                DrawToolbarAction(g, t, hit, "st.lang.save." + code, save, L10n.T("Exp.LangSave"), () =>
+                    code == L10n.CurrentLanguage ? t.Accent : t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                DrawToolbarAction(g, t, hit, "st.lang.save." + code, save, saveText, () =>
                 {
                     if (!L10n.RenameCustomLanguage(code, _languageEdits.GetValueOrDefault(code, nativeName)))
                         actions.ShowNotice(L10n.T("Exp.LangEditFail"));
                     actions.Invalidate();
                 }, register);
-                DrawToolbarAction(g, t, hit, "st.lang.delete." + code, remove, L10n.T("Exp.LangDelete"), () =>
+                DrawToolbarAction(g, t, hit, "st.lang.delete." + code, remove, delText, () =>
                 {
                     if (!L10n.DeleteCustomLanguage(code))
                     {
@@ -302,536 +892,25 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
                     actions.CommitSettings(notify: true);
                     actions.RefreshAll();
                 }, register);
-                cy += 36f;
+                cy += 34f;
             }
         }
-        return y + cardH;
+
+        return card.Bottom;
     }
 
-    private float RenderDefaultAppCard(
+    // =========================================================================
+    // Card 4: Updates & About Combined (Zero Duplicate Version Display)
+    // =========================================================================
+    private float RenderUpdatesAndAboutCard(
         D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect viewport,
         float x, float y, float w, AppConfig cfg,
-        Action<string, UiRect, Action, UiCursorKind> register)
+        Action<string, UiRect, Action, UiCursorKind, string?> register)
     {
-        const float pad = 19f; // Card border (1) + padding (18)
-        const float gap = 8f;
-        float innerW = w - 2f * pad;
-        float choiceW = (innerW - 2f * gap) / 3f;
-        float textW = MathF.Max(1f, choiceW - 68f);
-        var ctx = D2dSharedContext.Instance;
-        float Height(string text, float width, float size, int weight) =>
-            MathF.Ceiling(ctx.MeasureText(text, UiMetrics.FontFamily, size, weight, width, 2048f, wrap: true).Height);
-        var recent = MeasureChoice("St.DefaultAppRecent", "Settings.RecentHint");
-        var last = MeasureChoice("St.DefaultAppLast", "Settings.LastHint");
-        var fixedChoice = MeasureChoice("St.DefaultAppFixed", "Settings.FixedHint");
-        (string Title, string Hint, float TitleH, float HintH) MeasureChoice(string titleKey, string hintKey)
-        {
-            string title = L10n.T(titleKey), hint = L10n.T(hintKey);
-            return (title, hint, Height(title, textW, 12.5f, 600), Height(hint, textW, 10f, 400));
-        }
-        float choiceH = 26f + 5f + MathF.Max(recent.TitleH + recent.HintH,
-            MathF.Max(last.TitleH + last.HintH, fixedChoice.TitleH + fixedChoice.HintH));
-        string help = L10n.T("St.DefaultAppHint"), fixedHint = L10n.T("St.FixedAppHint");
-        float headingH = MathF.Max(20f, Height(L10n.T("St.DefaultApp"), innerW - 32f, 14.5f, 600));
-        float helpH = Height(help, innerW - 32f, 11.5f, 400);
-        float fixedHintH = Height(fixedHint, innerW, 11.5f, 400);
-        float cy = y + pad;
-        float choicesY = cy + headingH + 4f + helpH + 10f;
-        var fixedComboRect = new UiRect(x + pad, choicesY + choiceH + gap, innerW, 36f);
-        float hintY = fixedComboRect.Bottom + 2f + 5f;
-        float bottom = hintY + fixedHintH + pad;
-        UiPrimitives.DrawCard(g, t, new UiRect(x, y, w, bottom - y));
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW, headingH), UiIcon.Apps, L10n.T("St.DefaultApp"));
-        g.DrawText(help, new UiRect(x + pad + 32f, cy + headingH + 4f, innerW - 32f, helpH), t.TextSecondary,
-            11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-
-        void Choice(int column, string mode, UiIcon icon, (string Title, string Hint, float TitleH, float HintH) labels)
-        {
-            var rect = new UiRect(x + pad + column * (choiceW + gap), choicesY, choiceW, choiceH);
-            bool selected = string.Equals(cfg.DefaultAppMode, mode, StringComparison.OrdinalIgnoreCase);
-            DrawAppChoiceCard(g, t, hit, "st.appmode." + mode, rect, icon, labels.Title, labels.Hint, labels.TitleH, labels.HintH,
-                selected, () => { cfg.DefaultAppMode = mode; actions.CommitSettings(notify: true); }, register);
-        }
-        Choice(0, "recent", UiIcon.Clock, recent);
-        Choice(1, "last", UiIcon.History, last);
-        Choice(2, "fixed", UiIcon.Apps, fixedChoice);
-
-        bool isFixed = string.Equals(cfg.DefaultAppMode, "fixed", StringComparison.OrdinalIgnoreCase);
-        var selectedApp = _apps.FirstOrDefault(app => !string.IsNullOrWhiteSpace(cfg.FixedAppName) &&
-            string.Equals(app.ProcessName, cfg.FixedAppName, StringComparison.OrdinalIgnoreCase));
-        string fixedDisplay = selectedApp == null ? cfg.FixedAppName : FixedAppLabel(selectedApp);
-        ComboAppIcon? fixedIcon = selectedApp != null ? ComboAppIcon.ForApp(selectedApp, cfg) :
-            string.IsNullOrWhiteSpace(fixedDisplay) ? null : new ComboAppIcon(UiIcon.Application);
-        UiPrimitives.DrawComboBox(g, t, hit, "st.fixedapp.combo", fixedComboRect, fixedDisplay,
-            fontSize: 13f, enabled: isFixed, showTooltip: false,
-            appIcon: fixedIcon, onAppIconLoaded: OnAppPickerIconLoaded);
-        if (isFixed)
-            register("st.fixedapp.combo", fixedComboRect, () => OpenFixedAppCombo(fixedComboRect), UiCursorKind.Hand);
-        g.DrawText(fixedHint, new UiRect(x + pad, hintY, innerW, fixedHintH), t.TextSecondary, 11.5f, 400,
-            UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-        return bottom;
-    }
-    private float RenderAudioBehaviorCard(
-        D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect viewport,
-        float x, float y, float w, AppConfig cfg,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        void RegisterSwitch(string id, UiRect rect, Action onClick, UiCursorKind cursor, string? _) =>
-            register(id, rect, onClick, cursor);
-
-        const float pad = 19f;
-        float innerW = w - pad * 2f;
-        float Row(string title, string hint) => UiPrimitives.MeasureSettingsSwitchHeight(L10n.T(title), L10n.T(hint), innerW);
-        float startMinH = Row("St.StartMinimized", "Settings.StartMinimizedHint");
-        float autoStartH = Row("St.AutoStart", "Settings.AutoStartHint");
-        float startPanelH = Row("St.StartPanel", "Settings.StartPanelHint");
-        float trayH = Row("St.TrayWheelEverywhere", "St.TrayWheelEverywhereHint");
-        float micH = Row("St.ExperimentalMic", "St.ExperimentalMicHint");
-        float micPanelH = cfg.ExperimentalMic ? UiPrimitives.MeasureSettingsSwitchHeight(L10n.T("Exp.MicPanel"), "", innerW - 32f) + 6f : 0f;
-        float retainedH = Row("St.PanelOutputVolumesRetainedOnly", "St.PanelOutputVolumesRetainedOnlyHint");
-        float experimentalH = cfg.ExperimentalUnlocked ? Row("St.ExperimentalMode", "St.ExperimentalModeHint") : 0f;
-        float volRowH = MathF.Max(30f, UiPrimitives.MeasureWrappedTextHeight(L10n.T("St.VolumeStep"), 12.5f, innerW - 112f)
-            + UiPrimitives.MeasureWrappedTextHeight(L10n.T("St.VolumeStepHint"), 11.5f, innerW - 112f)) + 20f;
-        bool packaged = actions.Host.EnvironmentInfo.IsPackaged;
-        float startupH = startMinH + autoStartH + startPanelH + (packaged ? 0f : 26f + (_autoStartMoreExpanded ? 40f : 0f));
-        float cardH = pad * 2f + 24f + startupH + volRowH + trayH + micH + micPanelH + retainedH + experimentalH;
-        var card = new UiRect(x, y, w, cardH);
-        UiPrimitives.DrawCard(g, t, card);
-
-        float cy = y + pad;
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW, 28f), UiIcon.Settings, L10n.T("St.Misc"));
-        cy += 24f;
-
-        // Start minimized
-        cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.startmin", new UiRect(x + pad, cy, innerW, startMinH),
-            UiIcon.Monitor, L10n.T("St.StartMinimized"), L10n.T("Settings.StartMinimizedHint"), cfg.StartMinimized, true, () =>
-            {
-                cfg.StartMinimized = !cfg.StartMinimized;
-                actions.CommitSettings(notify: true);
-            }, RegisterSwitch);
-
-        // Auto-start switch (MSIX Store StartupTask vs portable HKCU Run)
-        bool autoStart = packaged ? cfg.AutoStartStore : actions.Host.AutoStartEnabled;
-        cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.autostart", new UiRect(x + pad, cy, innerW, autoStartH),
-            UiIcon.Power, L10n.T("St.AutoStart"), L10n.T("Settings.AutoStartHint"), autoStart, true, () =>
-            {
-                if (_autoStartBusy) return;
-                ToggleAutoStart(!autoStart);
-            }, RegisterSwitch);
-
-        if (!packaged)
-        {
-            float moreTextW = D2dSharedContext.Instance.MeasureText(L10n.T("Exp.MoreOptions"), UiMetrics.FontFamily, 11.5f, 400, innerW, 24f, false).Width + 1f;
-            var autoMoreRect = new UiRect(x + pad + 32f, cy + 2f, moreTextW + 18f, 22f);
-            register("st.autostart.more", autoMoreRect, () => { _autoStartMoreExpanded = !_autoStartMoreExpanded; actions.Invalidate(); }, UiCursorKind.Hand);
-            g.DrawText(L10n.T("Exp.MoreOptions"), new UiRect(autoMoreRect.X, autoMoreRect.Y, moreTextW, autoMoreRect.Height),
-                hit.IsHover("st.autostart.more") ? t.AccentHover : t.Accent, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            g.DrawIcon(UiIcon.ChevronDown, new UiRect(autoMoreRect.X + moreTextW + 5f, autoMoreRect.CenterY - 4.5f, 9f, 9f),
-                t.Accent, 1.8f, _autoStartMoreExpanded ? 180f : 0f);
-            cy += 26f;
-
-            if (_autoStartMoreExpanded)
-            {
-                var cleanRect = new UiRect(x + pad + 32f, cy + 2f, 200f, 30f);
-                UiPrimitives.DrawSecondaryButton(g, t, hit, "st.autostart.clean", cleanRect, L10n.T("St.CleanAutoStart"),
-                    enabled: !_autoStartBusy, fontSize: 12f);
-                if (!_autoStartBusy)
-                    register("st.autostart.clean", cleanRect, CleanAutoStart, UiCursorKind.Hand);
-                cy += 40f;
-            }
-        }
-
-        // Start panel on start
-        cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.startpanel", new UiRect(x + pad, cy, innerW, startPanelH),
-            UiIcon.Application, L10n.T("St.StartPanel"), L10n.T("Settings.StartPanelHint"), cfg.StartPanelOnStart, true, () =>
-            {
-                cfg.StartPanelOnStart = !cfg.StartPanelOnStart;
-                actions.CommitSettings(notify: true);
-            }, RegisterSwitch);
-
-        // WPF VolumeStepBox commits on Enter or normal focus loss.
-        var volRect = new UiRect(x + pad, cy, innerW, volRowH);
-        g.DrawIcon(UiIcon.Speaker, new UiRect(volRect.X + 2f, volRect.CenterY - 8.5f, 17f, 17f), t.TextSecondary, 1.8f);
-        float textW = MathF.Max(1f, innerW - 112f);
-        g.DrawText(L10n.T("St.VolumeStep"), new UiRect(volRect.X + 32f, volRect.Y + 10f, textW, 20f), t.TextPrimary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        g.DrawText(L10n.T("St.VolumeStepHint"), new UiRect(volRect.X + 32f, volRect.Y + 29f, textW, volRowH - 35f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-
-        int clampedStep = Math.Clamp(cfg.VolumeStep, 1, 20);
-        var stepBoxRect = new UiRect(volRect.Right - 64f, volRect.CenterY - 15f, 64f, 30f);
-        UiPrimitives.DrawTextBox(g, t, hit, "st.volstep.box", stepBoxRect, clampedStep.ToString(CultureInfo.InvariantCulture),
-            focused: actions.ActiveInlineEditTag == "st.volstep.box", fontSize: 12.5f, centered: true);
-        register("st.volstep.box", stepBoxRect, () =>
-        {
-            actions.StartInlineEdit("st.volstep.box", stepBoxRect, clampedStep.ToString(CultureInfo.InvariantCulture), null, (text, _) =>
-            {
-                if (!int.TryParse(text.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int value)) return;
-                int step = Math.Clamp(value, 1, 20);
-                if (cfg.VolumeStep == step) return;
-                cfg.VolumeStep = step;
-                actions.CommitSettings(notify: true);
-            }, centered: true);
-        }, UiCursorKind.IBeam);
-        cy += volRowH;
-
-        cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.traywheel.everywhere", new UiRect(x + pad, cy, innerW, trayH),
-            UiIcon.Speaker, L10n.T("St.TrayWheelEverywhere"), L10n.T("St.TrayWheelEverywhereHint"), cfg.TrayWheelEverywhere, true, () =>
-            {
-                cfg.TrayWheelEverywhere = !cfg.TrayWheelEverywhere;
-                actions.CommitSettings(notify: true);
-            }, RegisterSwitch);
-
-        cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.expmic", new UiRect(x + pad, cy, innerW, micH),
-            UiIcon.Microphone, L10n.T("St.ExperimentalMic"), L10n.T("St.ExperimentalMicHint"), cfg.ExperimentalMic, true, () =>
-            {
-                cfg.ExperimentalMic = !cfg.ExperimentalMic;
-                if (!actions.CommitSettings(notify: true)) return;
-                actions.ShowNotice(L10n.T("St.ExpMicNeedRestart"));
-            }, RegisterSwitch);
-
-        if (cfg.ExperimentalMic)
-        {
-            cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.micinpanel", new UiRect(x + pad + 32f, cy + 6f, innerW - 32f, micPanelH - 6f),
-                UiIcon.Microphone, L10n.T("Exp.MicPanel"), "", cfg.MicInPanel, true, () =>
-                {
-                    cfg.MicInPanel = !cfg.MicInPanel;
-                    if (!actions.CommitSettings(notify: true)) return;
-                    actions.ShowNotice(L10n.T("St.ExpMicPanelNeedRestart"));
-                }, RegisterSwitch);
-        }
-
-        cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.panelretainedonly", new UiRect(x + pad, cy, innerW, retainedH),
-            UiIcon.Speaker, L10n.T("St.PanelOutputVolumesRetainedOnly"), L10n.T("St.PanelOutputVolumesRetainedOnlyHint"), cfg.PanelOutputVolumesRetainedOnly, true, () =>
-            {
-                cfg.PanelOutputVolumesRetainedOnly = !cfg.PanelOutputVolumesRetainedOnly;
-                actions.CommitSettings(notify: true);
-            }, RegisterSwitch);
-
-        if (cfg.ExperimentalUnlocked)
-        {
-            UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.expmode", new UiRect(x + pad, cy, innerW, experimentalH),
-                UiIcon.Experiment, L10n.T("St.ExperimentalMode"), L10n.T("St.ExperimentalModeHint"), cfg.ExperimentalMode, true, () =>
-                {
-                    cfg.ExperimentalMode = !cfg.ExperimentalMode;
-                    if (!actions.CommitSettings(notify: true)) return;
-                    if (!cfg.ExperimentalMode) AutoRuleService.StopExecutionHistory();
-                    actions.ShowNotice(L10n.T("St.ExpModeNeedRestart"));
-                }, RegisterSwitch);
-        }
-
-        return y + cardH;
-    }
-
-    private static float MeasureDeviceHint(string hint, float width) =>
-        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(hint, UiMetrics.FontFamily, 11.5f, 400,
-            MathF.Max(1f, width), 2048f, true).Height);
-
-    private static float MeasureDeviceMoreOptions(string label, float width) =>
-        Math.Clamp(MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily,
-            11.5f, 400, width, 26f, false).Width) + 24f, 102f, MathF.Max(102f, width * 0.45f));
-
-    private static void DrawDeviceMoreOptions(D2dTarget g, UiThemePalette t, UiHitMap hit, string id,
-        UiRect rect, string label, string sectionTitle, bool expanded)
-    {
-        if (hit.AccessibilityEnabled) hit.Describe(id, label + " · " + sectionTitle);
-        g.DrawText(label, new UiRect(rect.X, rect.Y, rect.Width - 22f, rect.Height),
-            hit.IsHover(id) ? t.AccentHover : t.Accent, 11.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
-        g.DrawIcon(UiIcon.ChevronDown, new UiRect(rect.Right - 14f, rect.CenterY - 4.5f, 9f, 9f),
-            t.Accent, 1.8f, expanded ? 180f : 0f);
-    }
-
-    private float RenderDeviceVisibilityCard(
-        D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect viewport,
-        float x, float y, float w, AppConfig cfg,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        const float pad = 19f;
-        float innerW = w - pad * 2f;
-        const float itemW = 184f;
-        const float itemH = 46f;
-        const float gap = 8f;
-        int cols = Math.Max(1, (int)MathF.Floor((innerW + gap) / (itemW + gap)));
-
-        var outDevices = BuildDeviceList(_outputs, Flow.Render, includeSystemDefault: true);
-#if SONICROUTE_PHONE
-        outDevices.AddRange(_phoneOutputs);
-#endif
-        var inDevices = cfg.ExperimentalMic ? BuildDeviceList(_inputs, Flow.Capture, includeSystemDefault: true) : [];
-
-        int outRows = outDevices.Count == 0 ? 1 : (int)MathF.Ceiling(outDevices.Count / (float)cols);
-        int inRows = inDevices.Count == 0 ? 0 : (int)MathF.Ceiling(inDevices.Count / (float)cols);
-
-        float bodyH = 0f;
-        if (_keepDevicesExpanded)
-        {
-            bodyH += 30f + outRows * (itemH + gap);
-            if (cfg.ExperimentalMic)
-                bodyH += 10f + 30f + Math.Max(1, inRows) * (itemH + gap);
-#if SONICROUTE_PHONE
-            if (_airPlaySenders.Count != 0) bodyH += 8f + 30f + ((_airPlaySenders.Count + cols - 1) / cols) * (itemH + gap);
-#endif
-        }
-
-        string hint = L10n.T("Settings.KeepHint");
-        string title = L10n.T("Settings.KeepTitle");
-        string moreLabel = L10n.T("Exp.MoreOptions");
-        float moreWidth = cfg.CollapseDeviceSections ? MeasureDeviceMoreOptions(moreLabel, innerW) : 0f;
-        float hintWidth = MathF.Max(1f, innerW - 32f - moreWidth);
-        float hintHeight = MeasureDeviceHint(hint, hintWidth);
-        const float headingHeight = 20f;
-        float headerH = headingHeight + 4f + hintHeight + 10f;
-        float cardH = pad + headerH + bodyH + pad;
-        var card = new UiRect(x, y, w, cardH);
-        UiPrimitives.DrawCard(g, t, card);
-
-        float cy = y + pad;
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW - moreWidth, headingHeight), UiIcon.Monitor, title);
-        g.DrawText(hint, new UiRect(x + pad + 32f, cy + headingHeight + 4f, hintWidth, hintHeight), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
-
-        if (cfg.CollapseDeviceSections)
-        {
-            var toggleRect = new UiRect(x + w - pad - moreWidth, cy + 2f, moreWidth, 26f);
-            register("st.keep.toggle", toggleRect, () => { _keepDevicesExpanded = !_keepDevicesExpanded; actions.Invalidate(); }, UiCursorKind.Hand);
-            DrawDeviceMoreOptions(g, t, hit, "st.keep.toggle", toggleRect, moreLabel, title, _keepDevicesExpanded);
-        }
-
-        cy += headerH + 6f;
-        if (_keepDevicesExpanded)
-        {
-            // Output header + Select All
-            g.DrawText(L10n.T("St.Output"), new UiRect(x + pad, cy, innerW - 90f, 24f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            bool allOutVisible = outDevices.All(d => cfg.IsDeviceShown(d.Flow, d.Id));
-            var selOutRect = new UiRect(x + w - pad - 84f, cy - 1f, 84f, 26f);
-            UiPrimitives.DrawSecondaryButton(g, t, hit, "st.keep.out.all", selOutRect,
-                L10n.T(allOutVisible ? "St.ClearAll" : "St.SelectAll"), fontSize: 11.5f);
-            register("st.keep.out.all", selOutRect, () =>
-            {
-                foreach (var d in outDevices)
-                    cfg.SetDeviceShown(d.Flow, d.Id, !allOutVisible);
-                actions.CommitSettings(notify: true);
-            }, UiCursorKind.Hand);
-            cy += 30f;
-
-            cy = DrawDeviceCheckGrid(g, t, hit, x + pad, cy, cols, itemW, itemH, gap, outDevices, "out", register);
-
-            if (cfg.ExperimentalMic)
-            {
-                cy += 8f;
-                g.DrawText(L10n.T("St.Input"), new UiRect(x + pad, cy, innerW - 90f, 24f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-                bool allInVisible = inDevices.All(d => cfg.IsDeviceShown(d.Flow, d.Id));
-                var selInRect = new UiRect(x + w - pad - 84f, cy - 1f, 84f, 26f);
-                UiPrimitives.DrawSecondaryButton(g, t, hit, "st.keep.in.all", selInRect,
-                    L10n.T(allInVisible ? "St.ClearAll" : "St.SelectAll"), fontSize: 11.5f);
-                register("st.keep.in.all", selInRect, () =>
-                {
-                    foreach (var d in inDevices)
-                        cfg.SetDeviceShown(d.Flow, d.Id, !allInVisible);
-                    actions.CommitSettings(notify: true);
-                }, UiCursorKind.Hand);
-                cy += 30f;
-
-                cy = DrawDeviceCheckGrid(g, t, hit, x + pad, cy, cols, itemW, itemH, gap, inDevices, "in", register);
-            }
-#if SONICROUTE_PHONE
-            if (_airPlaySenders.Count != 0)
-            {
-                cy += 8f;
-                g.DrawText(L10n.T("Phone.AirPlayReceive"), new UiRect(x + pad, cy, innerW, 24f), t.TextSecondary, 12f);
-                DrawDeviceCheckGrid(g, t, hit, x + pad, cy + 30f, cols, itemW, itemH, gap,
-                    _airPlaySenders, "airplay", register);
-            }
-#endif
-        }
-
-        return y + cardH;
-    }
-
-    private float DrawDeviceCheckGrid(
-        D2dTarget g, UiThemePalette t, UiHitMap hit,
-        float x, float y, int cols, float itemW, float itemH, float gap,
-        List<AudioDeviceInfo> devices, string prefix,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        if (devices.Count == 0)
-        {
-            g.DrawText(_devicesLoaded ? L10n.T("Ov.NoDevice") : L10n.T("Tray.Loading"),
-                new UiRect(x, y, 220f, itemH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            return y + itemH + gap;
-        }
-
-        var config = actions.Config;
-        for (int i = 0; i < devices.Count; i++)
-        {
-            var dev = devices[i];
-            int col = i % cols;
-            int row = i / cols;
-            var cardRect = new UiRect(x + col * (itemW + gap), y + row * (itemH + gap), itemW, itemH);
-            bool isChecked = config.IsDeviceShown(dev.Flow, dev.Id);
-
-            string cardId = $"st.devchk.{prefix}.{dev.Id}";
-
-            bool hot = hit.IsHover(cardId);
-            g.FillRoundedRect(cardRect, 8f, t.SurfaceBg);
-            g.DrawRoundedRect(cardRect, 8f, hot ? t.Accent : t.Border, 1f);
-
-            // Checkbox (14x14)
-            var box = new UiRect(cardRect.X + 9f, cardRect.CenterY - 7f, 14f, 14f);
-            if (isChecked)
-            {
-                g.FillRoundedRect(box, 3f, t.Accent);
-                g.DrawLine(box.X + 3f, box.Y + 7.2f, box.X + 5.8f, box.Y + 10.2f, t.OnAccent, 1.6f);
-                g.DrawLine(box.X + 5.8f, box.Y + 10.2f, box.X + 11f, box.Y + 4f, t.OnAccent, 1.6f);
-            }
-            else
-            {
-                g.FillRoundedRect(box, 3f, t.SurfaceBg);
-                g.DrawRoundedRect(box, 3f, t.Border, 1f);
-            }
-
-            // Icon
-            var icon = DeviceIcon(dev);
-            g.DrawIcon(icon, new UiRect(cardRect.X + 29f, cardRect.CenterY - 8.5f, 17f, 17f), t.TextSecondary, 1.8f);
-
-            // Title + Detail
-            (string title, string detail) = SplitDeviceName(dev);
-            string shownTitle = GetDeviceTitle(dev, title);
-            float txtX = cardRect.X + 52f;
-            float txtW = MathF.Max(20f, cardRect.Width - 60f);
-            if (detail.Length > 0)
-            {
-                g.DrawText(shownTitle, new UiRect(txtX, cardRect.Y + 6f, txtW, 18f), t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-                g.DrawText(detail, new UiRect(txtX, cardRect.Y + 24f, txtW, 15f), t.TextSecondary, 10f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            }
-            else
-            {
-                g.DrawText(shownTitle, new UiRect(txtX, cardRect.Y, txtW, cardRect.Height), t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            }
-
-            // Card click toggles visibility
-            register(cardId, cardRect, () =>
-            {
-                config.SetDeviceShown(dev.Flow, dev.Id, !config.IsDeviceShown(dev.Flow, dev.Id));
-                actions.CommitSettings(notify: true);
-            }, UiCursorKind.Hand);
-
-        }
-
-        int totalRows = (int)MathF.Ceiling(devices.Count / (float)cols);
-        return y + totalRows * (itemH + gap);
-    }
-
-    private float RenderDeviceNamesCard(
-        D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect viewport,
-        float x, float y, float w, AppConfig cfg,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        const float pad = 19f;
-        float innerW = w - pad * 2f;
-        var outDevices = BuildDeviceList(_outputs, Flow.Render, includeSystemDefault: true);
-        var inDevices = cfg.ExperimentalMic ? BuildDeviceList(_inputs, Flow.Capture, includeSystemDefault: true) : [];
-
-        const float nameRowH = 44f;
-        const float rowGap = 6f;
-        float bodyH = 0f;
-        if (_deviceNamesExpanded)
-        {
-            bodyH += 26f + Math.Max(1, outDevices.Count) * (nameRowH + rowGap);
-            if (cfg.ExperimentalMic)
-                bodyH += 8f + 26f + Math.Max(1, inDevices.Count) * (nameRowH + rowGap);
-        }
-
-        string hint = L10n.T("St.DeviceNamesHint");
-        string title = L10n.T("St.DeviceNames");
-        string moreLabel = L10n.T("Exp.MoreOptions");
-        float moreWidth = cfg.CollapseDeviceSections ? MeasureDeviceMoreOptions(moreLabel, innerW) : 0f;
-        float hintWidth = MathF.Max(1f, innerW - 32f - moreWidth);
-        float hintHeight = MeasureDeviceHint(hint, hintWidth);
-        const float headingHeight = 20f;
-        float headerH = headingHeight + 4f + hintHeight + 10f;
-        float cardH = pad + headerH + bodyH + pad;
-        var card = new UiRect(x, y, w, cardH);
-        UiPrimitives.DrawCard(g, t, card);
-
-        float cy = y + pad;
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW - moreWidth, headingHeight), UiIcon.Label, title);
-        g.DrawText(hint, new UiRect(x + pad + 32f, cy + headingHeight + 4f, hintWidth, hintHeight), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
-
-        if (cfg.CollapseDeviceSections)
-        {
-            var toggleRect = new UiRect(x + w - pad - moreWidth, cy + 2f, moreWidth, 26f);
-            register("st.names.toggle", toggleRect, () => { _deviceNamesExpanded = !_deviceNamesExpanded; actions.Invalidate(); }, UiCursorKind.Hand);
-            DrawDeviceMoreOptions(g, t, hit, "st.names.toggle", toggleRect, moreLabel, title, _deviceNamesExpanded);
-        }
-
-        cy += headerH + 6f;
-        if (_deviceNamesExpanded)
-        {
-            g.DrawText(L10n.T("St.Output"), new UiRect(x + pad, cy, innerW, 22f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            cy += 26f;
-            cy = DrawDeviceNameRows(g, t, hit, x + pad, cy, innerW, nameRowH, rowGap, outDevices, cfg, "out", register);
-
-            if (cfg.ExperimentalMic)
-            {
-                cy += 8f;
-                g.DrawText(L10n.T("St.Input"), new UiRect(x + pad, cy, innerW, 22f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-                cy += 26f;
-                DrawDeviceNameRows(g, t, hit, x + pad, cy, innerW, nameRowH, rowGap, inDevices, cfg, "in", register);
-            }
-        }
-
-        return y + cardH;
-    }
-
-    private float DrawDeviceNameRows(
-        D2dTarget g, UiThemePalette t, UiHitMap hit,
-        float x, float y, float w, float rowH, float rowGap,
-        List<AudioDeviceInfo> devices, AppConfig cfg, string prefix,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        for (int i = 0; i < devices.Count; i++)
-        {
-            var dev = devices[i];
-            var rowRect = new UiRect(x, y, w, rowH);
-            g.FillRoundedRect(rowRect, 8f, t.SurfaceBgAlpha);
-            g.DrawRoundedRect(rowRect, 8f, t.Border, 1f);
-
-            g.DrawIcon(DeviceIcon(dev), new UiRect(rowRect.X + 10f, rowRect.CenterY - 9f, 18f, 18f), t.TextSecondary, 1.8f);
-            (string title, string detail) = SplitDeviceName(dev);
-            float labelW = MathF.Max(120f, w * 0.48f - 38f);
-            if (detail.Length > 0)
-            {
-                g.DrawText(GetDeviceTitle(dev, title), new UiRect(rowRect.X + 36f, rowRect.Y + 5f, labelW, 18f), t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-                g.DrawText(detail, new UiRect(rowRect.X + 36f, rowRect.Y + 23f, labelW, 15f), t.TextSecondary, 10f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            }
-            else
-            {
-                g.DrawText(GetDeviceTitle(dev, title), new UiRect(rowRect.X + 36f, rowRect.Y, labelW, rowH), t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            }
-
-            string boxId = $"st.devname.{prefix}.{dev.Id}";
-            float boxW = MathF.Max(120f, w * 0.48f);
-            var boxRect = new UiRect(rowRect.Right - 10f - boxW, rowRect.CenterY - 15f, boxW, 30f);
-            string alias = cfg.DeviceNames.TryGetValue(dev.Id, out var saved) ? saved : "";
-            UiPrimitives.DrawTextBox(g, t, hit, boxId, boxRect, alias, focused: actions.ActiveInlineEditTag == boxId);
-            register(boxId, boxRect, () => _aliasEditor.Open(boxId, boxRect, dev.Id, device: true), UiCursorKind.IBeam);
-
-            y += rowH + rowGap;
-        }
-        return y;
-    }
-
-    private float RenderUpdatesCard(
-        D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect viewport,
-        float x, float y, float w, AppConfig cfg,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        void RegisterSwitch(string id, UiRect rect, Action onClick, UiCursorKind cursor, string? _) =>
-            register(id, rect, onClick, cursor);
-
         var updates = actions.Host.Updates;
         bool store = updates.IsPackaged;
         string displayVersion = BuildIdentity.ProductVersion;
-        string versionLine = string.Format(L10n.T("Upd.Current"), "v" + displayVersion, AppRuntimeIdentity.Current.CommandEdition, UpdateBootstrap.Architecture)
-            + " · " + UpdateProtocol.RuntimeName;
+        string runtimeBadge = $"{AppRuntimeIdentity.Current.CommandEdition} · {UpdateBootstrap.Architecture} · {UpdateProtocol.RuntimeName}";
         string? newestLine = updates.Release != null ? string.Format(L10n.T("Upd.Newest"), updates.Release.Tag) : null;
 
         string statusLine = store ? L10n.T("Upd.Store") : L10n.T("Upd." + updates.State);
@@ -852,194 +931,202 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage
         bool showDismiss = !store && updates.ShouldNotify;
         bool showActionRow = showDownload || showInstall || showCancel || showDismiss;
 
-        const float pad = 19f;
-        float innerW = w - pad * 2f;
-        float verH = newestLine != null ? 42f : 23f;
-        float autoH = store ? 0f : UiPrimitives.MeasureSettingsSwitchHeight(L10n.T("Upd.Automatic"), L10n.T("Upd.AutomaticHint"), innerW);
+        float innerW = w - 2f * CardPadX;
         string combinedStatus = statusLine;
         if (dlLine != null) combinedStatus += "  " + dlLine;
         if (outcomeLine != null) combinedStatus += "\n" + outcomeLine;
         if (errLine != null) combinedStatus += "\n" + errLine;
-        var statusSize = D2dSharedContext.Instance.MeasureText(combinedStatus, UiMetrics.FontFamily, 12f, 400, innerW, 2048f, true);
-        float statusH = MathF.Max(18f * statusSize.LineCount, MathF.Ceiling(statusSize.Height)) + 16f;
-        float progH = showProgress ? 16f : 0f;
+        float statusH = MeasureWrappedH(combinedStatus, innerW, 12f);
+        float newestH = newestLine != null ? 20f : 0f;
+        float progH = showProgress ? 14f : 0f;
         float notesHeight = _releaseNotes.Measure(notes, innerW, viewport.Height);
-        float notesH = notesHeight > 0f ? notesHeight + 13f : 0f;
-        float actionsH = showActionRow ? 42f : 0f;
+        float notesH = notesHeight > 0f ? notesHeight + 12f : 0f;
+        string checkText = L10n.T("St.CheckUpdate");
+        float checkW = MathF.Max(82f, MeasureTextW(checkText, 12f, 500) + 26f);
+        string versionTitle = L10n.T("App.About") + " v" + displayVersion;
+        float versionW = MeasureTextW(versionTitle, 14f, 600);
+        float neededBadgeW = MeasureTextW(runtimeBadge, 11f, 400) + 18f;
+        float availBadgeInline = innerW - 30f - 6f - checkW - 8f - versionW - 10f;
+        bool badgeBelow = availBadgeInline < neededBadgeW;
 
-        float cardH = pad + 40f + verH + autoH + statusH + progH + notesH + actionsH + pad;
+        var updButtons = new List<(string Id, string Text, bool Accent, float Width, Action Click)>(5);
+        if (showDownload)
+        {
+            string lbl = L10n.T("Upd.Download");
+            updButtons.Add(("st.about.dl", lbl, true, MathF.Min(innerW, MathF.Max(92f, MeasureTextW(lbl, 12f, 600) + 26f)), () => _ = updates.DownloadAsync()));
+        }
+        if (showInstall)
+        {
+            string lbl = L10n.T("Upd.Restart");
+            updButtons.Add(("st.about.install", lbl, true, MathF.Min(innerW, MathF.Max(96f, MeasureTextW(lbl, 12f, 600) + 26f)), InstallReadyUpdate));
+        }
+        if (showCancel)
+        {
+            string lbl = L10n.T("Upd.Cancel");
+            updButtons.Add(("st.about.cancel", lbl, false, MathF.Min(innerW, MathF.Max(84f, MeasureTextW(lbl, 12f, 400) + 24f)), () => updates.CancelDownload()));
+        }
+        if (showDismiss)
+        {
+            string laterLbl = L10n.T("Upd.Later");
+            string ignLbl = L10n.T("Upd.Ignore");
+            updButtons.Add(("st.about.later", laterLbl, false, MathF.Min(innerW, MathF.Max(84f, MeasureTextW(laterLbl, 12f, 400) + 24f)), () => updates.Dismiss(false)));
+            updButtons.Add(("st.about.ignore", ignLbl, false, MathF.Min(innerW, MathF.Max(84f, MeasureTextW(ignLbl, 12f, 400) + 24f)), () => updates.Dismiss(true)));
+        }
+
+        float actionsH = 0f;
+        if (updButtons.Count > 0)
+        {
+            int rows = 1;
+            float rx = 0f;
+            for (int i = 0; i < updButtons.Count; i++)
+            {
+                float bw = updButtons[i].Width;
+                if (rx > 0f && rx + bw > innerW) { rows++; rx = 0f; }
+                rx += bw + 8f;
+            }
+            actionsH = rows * 30f + (rows - 1) * 8f + 8f;
+        }
+        float autoRowH = store ? 0f : 34f;
+        float headerH = badgeBelow ? 56f : 30f;
+        const float aboutFooterH = 24f;
+
+        float cardH = CardPadY * 2f + headerH + 8f + newestH + statusH + 6f + progH + notesH + actionsH + autoRowH + 16f + aboutFooterH;
         var card = new UiRect(x, y, w, cardH);
-        UiPrimitives.DrawCard(g, t, card);
+        UiPrimitives.DrawCard(g, t, card, UiMetrics.CardCornerRadius);
 
-        float cy = y + pad;
-        UiPrimitives.DrawSettingsSectionHeader(g, t, new UiRect(x + pad, cy, innerW - 180f, 34f), UiIcon.Clock, L10n.T("Upd.Title"));
+        float cx = x + CardPadX;
+        float cy = y + CardPadY;
 
-        var logRect = new UiRect(x + w - pad - 28f, cy, 28f, 36f);
-        register("st.about.changelog", logRect, () => OpenUrl(updates.Release?.Url ?? UpdateProtocol.Repository + "/releases"), UiCursorKind.Hand);
-        UiPrimitives.DrawGhostIconButton(g, t, hit, "st.about.changelog", logRect, UiIcon.History, 16f, tooltip: L10n.T("Upd.Changelog"));
+        // Top Row: Version (5-click Easter Egg) + Runtime Pill (wraps below if tight) + Check Updates / Changelog
+        var logRect = new UiRect(cx + innerW - 30f, cy, 30f, 30f);
+        register("st.about.changelog", logRect, () => OpenUrl(updates.Release?.Url ?? UpdateProtocol.Repository + "/releases"), UiCursorKind.Hand, L10n.T("Upd.Changelog"));
+        UiPrimitives.DrawGhostIconButton(g, t, hit, "st.about.changelog", logRect, UiIcon.History, 15f, tooltip: L10n.T("Upd.Changelog"));
 
-        float checkWidth = D2dSharedContext.Instance.MeasureText(L10n.T("St.CheckUpdate"), UiMetrics.FontFamily, 13f, 400, innerW, 36f, false).Width + 29f;
-        var chkRect = new UiRect(logRect.X - 4f - checkWidth, cy, checkWidth, 36f);
-        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.about.checkupd", chkRect, L10n.T("St.CheckUpdate"), enabled: !updates.Busy, fontSize: 13f);
-        if (!updates.Busy)
-            register("st.about.checkupd", chkRect, CheckForUpdates, UiCursorKind.Hand);
-        cy += 40f;
+        var chkRect = new UiRect(logRect.X - 6f - checkW, cy, checkW, 30f);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.about.checkupd", chkRect, checkText, enabled: !updates.Busy, fontSize: 12f);
+        if (!updates.Busy) register("st.about.checkupd", chkRect, CheckForUpdates, UiCursorKind.Hand, null);
 
-        // Current & newest version
-        g.DrawText(versionLine, new UiRect(x + pad, cy, innerW, 18f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-        cy += 19f;
+        float leftLimit = chkRect.X - 8f;
+        var authorRect = new UiRect(cx, cy, MathF.Min(versionW, MathF.Max(1f, leftLimit - cx)), 30f);
+        register("st.about.author", authorRect, OnAuthorLabelClicked, UiCursorKind.Hand, null);
+        g.DrawText(versionTitle, authorRect, t.TextPrimary, 14f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        var badge = badgeBelow
+            ? new UiRect(cx, cy + 32f, MathF.Min(innerW, neededBadgeW), 22f)
+            : new UiRect(authorRect.Right + 10f, cy + 4f, neededBadgeW, 22f);
+        g.FillRoundedRect(badge, 11f, t.SurfaceAlt);
+        g.DrawRoundedRect(badge, 11f, t.Border, 1f);
+        g.DrawText(runtimeBadge, badge.Deflate(8f, 0f), t.TextSecondary, 11f, 400, UiTextAlign.Center, UiVertAlign.Center);
+        cy += headerH + 8f;
+
         if (newestLine != null)
         {
-            g.DrawText(newestLine, new UiRect(x + pad, cy, innerW, 18f), t.Accent, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
-            cy += 19f;
-        }
-        cy += 4f;
-
-        // Auto-check updates switch row (unpackaged only)
-        if (!store)
-        {
-            cy = UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "st.about.autochk", new UiRect(x + pad, cy, innerW, autoH),
-                UiIcon.Clock, L10n.T("Upd.Automatic"), L10n.T("Upd.AutomaticHint"), cfg.AutoCheckUpdates, true, () =>
-                {
-                    cfg.AutoCheckUpdates = !cfg.AutoCheckUpdates;
-                    if (!actions.CommitSettings(notify: true)) return;
-                    updates.AutomaticSettingChanged(cfg.AutoCheckUpdates);
-                }, RegisterSwitch);
+            g.DrawText(newestLine, new UiRect(cx, cy, innerW, 18f), t.Accent, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+            cy += newestH;
         }
 
-        // Status text
-        cy += 6f;
-        g.DrawText(combinedStatus, new UiRect(x + pad, cy, innerW, statusH - 6f),
-            updates.State == UpdateState.Failed ? t.Fail : t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
-        cy += statusH;
+        g.DrawText(combinedStatus, new UiRect(cx, cy, innerW, statusH),
+            updates.State == UpdateState.Failed ? t.Fail : t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
+        cy += statusH + 6f;
 
         if (showProgress)
         {
             float frac = updates.Release?.Package is { Size: > 0 } pkg
-                ? Math.Clamp((float)(updates.Bytes / (double)pkg.Size), 0f, 1f)
-                : 0f;
-            var track = new UiRect(x + pad, cy + 2f, innerW, 6f);
+                ? Math.Clamp((float)(updates.Bytes / (double)pkg.Size), 0f, 1f) : 0f;
+            var track = new UiRect(cx, cy + 2f, innerW, 6f);
             g.FillRoundedRect(track, 3f, t.SliderBg);
             if (frac > 0.005f)
-                g.FillRoundedRect(new UiRect(track.X, track.Y, track.Width * frac, track.Height), 3f, t.Accent);
-            cy += 16f;
+                g.FillRoundedRect(track with { Width = track.Width * frac }, 3f, t.Accent);
+            cy += progH;
         }
 
         if (notesHeight > 0f)
         {
-            var notesRect = new UiRect(x + pad, cy + 5f, innerW, notesHeight);
+            var notesRect = new UiRect(cx, cy + 4f, innerW, notesHeight);
             _releaseNotes.Draw(g, t, hit, notesRect, OpenUrl, (id, click) => _clicks[id] = click);
             cy += notesH;
         }
 
-        if (showActionRow)
+        if (updButtons.Count > 0)
         {
-            float bx = x + pad;
-            if (showDownload)
+            float bx = cx;
+            float by = cy;
+            for (int i = 0; i < updButtons.Count; i++)
             {
-                var r = new UiRect(bx, cy, 118f, 32f);
-                UiPrimitives.DrawAccentButton(g, t, hit, "st.about.dl", r, L10n.T("Upd.Download"), fontSize: 12f);
-                register("st.about.dl", r, () => _ = updates.DownloadAsync(), UiCursorKind.Hand);
+                var btn = updButtons[i];
+                if (bx > cx && bx + btn.Width > cx + innerW)
+                {
+                    bx = cx;
+                    by += 38f;
+                }
+                var r = new UiRect(bx, by, btn.Width, 30f);
+                if (btn.Accent)
+                    UiPrimitives.DrawAccentButton(g, t, hit, btn.Id, r, btn.Text, fontSize: 12f, tooltip: btn.Text);
+                else
+                    UiPrimitives.DrawSecondaryButton(g, t, hit, btn.Id, r, btn.Text, fontSize: 12f, tooltip: btn.Text);
+                register(btn.Id, r, btn.Click, UiCursorKind.Hand, null);
                 bx = r.Right + 8f;
             }
-            if (showInstall)
-            {
-                var r = new UiRect(bx, cy, 134f, 32f);
-                UiPrimitives.DrawAccentButton(g, t, hit, "st.about.install", r, L10n.T("Upd.Restart"), fontSize: 12f);
-                register("st.about.install", r, InstallReadyUpdate, UiCursorKind.Hand);
-                bx = r.Right + 8f;
-            }
-            if (showCancel)
-            {
-                var r = new UiRect(bx, cy, 108f, 32f);
-                UiPrimitives.DrawSecondaryButton(g, t, hit, "st.about.cancel", r, L10n.T("Upd.Cancel"), fontSize: 12f);
-                register("st.about.cancel", r, () => updates.CancelDownload(), UiCursorKind.Hand);
-                bx = r.Right + 8f;
-            }
-            if (showDismiss)
-            {
-                var laterR = new UiRect(bx, cy, 104f, 32f);
-                UiPrimitives.DrawSecondaryButton(g, t, hit, "st.about.later", laterR, L10n.T("Upd.Later"), fontSize: 12f);
-                register("st.about.later", laterR, () => updates.Dismiss(false), UiCursorKind.Hand);
-
-                var ignR = new UiRect(laterR.Right + 8f, cy, 108f, 32f);
-                UiPrimitives.DrawSecondaryButton(g, t, hit, "st.about.ignore", ignR, L10n.T("Upd.Ignore"), fontSize: 12f);
-                register("st.about.ignore", ignR, () => updates.Dismiss(true), UiCursorKind.Hand);
-            }
-            cy += 42f;
+            cy += actionsH;
         }
 
-        return y + cardH;
-    }
-
-    private float RenderAboutCard(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w,
-        Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        const float pad = 18f;
-        const float cardHeight = pad + 16f + 18f + 12f + 22f + pad;
-        UiPrimitives.DrawCard(g, t, new UiRect(x, y, w, cardHeight));
-        var author = new UiRect(x + pad, y + pad + 16f, w - pad * 2, 18f);
-        register("st.about.author", author, OnAuthorLabelClicked, UiCursorKind.Hand);
-        g.DrawText(L10n.T("App.About") + " v" + BuildIdentity.ProductVersion, author, t.TextSecondary, 11.5f);
-
-        float cursor = author.X;
-        float linkY = author.Bottom + 12f;
-        void Append(string text, string? id = null, Action? open = null)
+        if (!store)
         {
-            float width = D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, 13f, 400, w, 22f, false).Width;
-            var rect = new UiRect(cursor, linkY, width, 22f);
+            var autoRect = new UiRect(cx, cy + 2f, innerW, 30f);
+            register("st.about.autochk", autoRect, () =>
+            {
+                cfg.AutoCheckUpdates = !cfg.AutoCheckUpdates;
+                if (!actions.CommitSettings(notify: true)) return;
+                updates.AutomaticSettingChanged(cfg.AutoCheckUpdates);
+            }, UiCursorKind.Hand, L10n.T("Upd.AutomaticHint"));
+            g.DrawIcon(UiIcon.Clock, new UiRect(autoRect.X, autoRect.CenterY - 7.5f, 15f, 15f),
+                cfg.AutoCheckUpdates ? t.Accent : t.TextSecondary, 1.7f);
+            g.DrawText(L10n.T("Upd.Automatic"), new UiRect(autoRect.X + 22f, autoRect.Y, MathF.Max(20f, autoRect.Width - 66f), autoRect.Height),
+                t.TextPrimary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            UiPrimitives.DrawSwitch(g, t, hit, "st.about.autochk", new UiRect(autoRect.Right - 36f, autoRect.CenterY - 12f, 34f, 24f),
+                cfg.AutoCheckUpdates, tooltip: L10n.T("Upd.AutomaticHint"));
+            cy += autoRowH;
+        }
+
+        // Divider + Author & License Footer
+        cy += 8f;
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        cy += 8f;
+
+        float cursor = cx;
+        void AppendLink(string text, string? id = null, Action? open = null)
+        {
+            float lw = MeasureTextW(text, 12.5f, 400);
+            var rect = new UiRect(cursor, cy, lw, aboutFooterH);
             if (id != null && open != null)
             {
-                register(id, rect, open, UiCursorKind.Hand);
+                register(id, rect, open, UiCursorKind.Hand, null);
                 hit.Describe(id, text);
             }
-            g.DrawText(text, rect, id == null ? t.TextSecondary : hit.IsHover(id) ? t.AccentHover : t.Accent, 13f);
-            if (id != null) g.DrawLine(rect.X, rect.Bottom - 4f, rect.Right, rect.Bottom - 4f, t.Accent, .8f, roundCaps: false);
-            cursor += width + 3f;
+            g.DrawText(text, rect, id == null ? t.TextSecondary : hit.IsHover(id) ? t.AccentHover : t.Accent,
+                12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            if (id != null) g.DrawLine(rect.X, rect.Bottom - 4f, rect.Right, rect.Bottom - 4f, t.Accent, 0.8f, roundCaps: false);
+            cursor += lw + 3f;
         }
-        Append(L10n.T("St.AuthorHome"));
-        Append(L10n.T("St.Bilibili"), "st.about.bili", () => OpenUrl("https://b23.tv/TDqSAKM"));
-        Append(" ‖ ");
-        Append(L10n.T("St.Afdian"), "st.about.ifdian", () => OpenUrl("https://www.ifdian.net/a/koukou021"));
-        Append(" ‖ ");
-        Append("GitHub", "st.about.github", () => OpenUrl(UpdateProtocol.Repository));
-        Append(" ‖ ");
-        Append("GPL-3.0", "st.about.license", ShowLicense);
-        return y + cardHeight;
+        AppendLink(L10n.T("St.AuthorHome"));
+        AppendLink(L10n.T("St.Bilibili"), "st.about.bili", () => OpenUrl("https://b23.tv/TDqSAKM"));
+        AppendLink(" ‖ ");
+        AppendLink(L10n.T("St.Afdian"), "st.about.ifdian", () => OpenUrl("https://www.ifdian.net/a/koukou021"));
+        AppendLink(" ‖ ");
+        AppendLink("GitHub", "st.about.github", () => OpenUrl(UpdateProtocol.Repository));
+        AppendLink(" ‖ ");
+        AppendLink("GPL-3.0", "st.about.license", ShowLicense);
+
+        return card.Bottom;
     }
 
-    private static void DrawAppChoiceCard(
-        D2dTarget g, UiThemePalette t, UiHitMap hit,
-        string id, UiRect rect, UiIcon icon, string title, string hint, float titleH, float hintH, bool selected,
-        Action onClick, Action<string, UiRect, Action, UiCursorKind> register)
-    {
-        register(id, rect, onClick, UiCursorKind.Hand);
-        bool hot = hit.IsHover(id);
-        g.FillRoundedRect(rect, 8f, selected ? t.NavSelected : t.SurfaceBg);
-        g.DrawRoundedRect(rect, 8f, selected || hot ? t.Accent : t.Border, 1f);
-
-        // SettingsAppChoice has 18/28/* columns inside its 1-DIP border and 10×12 padding.
-        float left = rect.X + 11f;
-        float cx = left + 6.5f;
-        float cy = rect.Y + 13f + 2f + 6.5f;
-        g.DrawEllipse(cx, cy, 6f, 6f, selected ? t.Accent : t.Border, 1f);
-        if (selected) g.FillEllipse(cx, cy, 3.5f, 3.5f, t.Accent);
-        g.DrawIcon(icon, new UiRect(left + 18f, rect.CenterY - 9f, 18f, 18f), selected ? t.Accent : t.TextSecondary, 1.8f);
-        float textX = left + 46f;
-        float textW = MathF.Max(1f, rect.Right - 11f - textX);
-        float textY = rect.CenterY - (titleH + 5f + hintH) / 2f;
-        g.DrawText(title, new UiRect(textX, textY, textW, titleH), t.TextPrimary, 12.5f, 600,
-            UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-        g.DrawText(hint, new UiRect(textX, textY + titleH + 5f, textW, hintH), t.TextSecondary, 10f, 400,
-            UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-    }
     private static void DrawToolbarAction(
         D2dTarget g, UiThemePalette t, UiHitMap hit,
         string id, UiRect rect, string text, Action onClick,
-        Action<string, UiRect, Action, UiCursorKind> register, bool enabled = true)
+        Action<string, UiRect, Action, UiCursorKind, string?> register, bool enabled = true)
     {
         UiPrimitives.DrawSecondaryButton(g, t, hit, id, rect, text, fontSize: 11.5f, enabled: enabled);
-        if (enabled) register(id, rect, onClick, UiCursorKind.Hand);
+        if (enabled) register(id, rect, onClick, UiCursorKind.Hand, null);
     }
 
     public bool OnPointerMove(float x, float y, bool leftDown)

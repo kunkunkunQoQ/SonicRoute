@@ -9,6 +9,8 @@
     <Product>SonicRoute</Product>
     <Description>SonicRoute .NET 10 Native AOT</Description>
     <DefineConstants Condition="'$(SonicRouteReleaseChannel)' == 'Beta'">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
+    <SonicRouteIncludeHolidays Condition="'$(SonicRouteIncludeHolidays)' == ''">true</SonicRouteIncludeHolidays>
+    <DefineConstants Condition="'$(SonicRouteIncludeHolidays)' == 'true'">$(DefineConstants);SONICROUTE_HOLIDAYS</DefineConstants>
     <PublishAot>true</PublishAot>
     <TrimmerSingleWarn>false</TrimmerSingleWarn>
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
@@ -40,6 +42,9 @@
   <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">
     <Compile Remove="WindowsLink/**/*.cs" />
   </ItemGroup>
+  <ItemGroup Condition="'$(SonicRouteIncludeHolidays)'!='true'">
+    <Compile Remove="Ui/Holidays/**/*.cs" />
+  </ItemGroup>
   <Target Name="PackBuiltinLanguages" Inputs="@(BuiltinLanguage);../../SonicRoute/Resources/Lang;$(MSBuildProjectFullPath)" Outputs="$(IntermediateOutputPath)languages.zip">
     <MakeDir Directories="$(IntermediateOutputPath)" />
     <ZipDirectory SourceDirectory="../../SonicRoute/Resources/Lang" DestinationFile="$(IntermediateOutputPath)languages.zip" Overwrite="true" />
@@ -50,6 +55,7 @@
     </ItemGroup>
   </Target>
   <Import Project="../../build/Version.targets" />
+  <Import Project="../../build/AndroidRuntime.targets" Condition="'$(SonicRouteEdition)' == 'Full'" />
   <Import Project="Protocol/Protocol.targets" />
   <Import Project="Routing/Routing.targets" />
   <Import Project="Automation/Automation.targets" />

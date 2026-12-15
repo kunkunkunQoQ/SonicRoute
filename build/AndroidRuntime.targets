@@ -1,0 +1,90 @@
+<Project>
+  <!-- Compute both payloads from one read of the final JAR. Do not modify the
+       checkout on a normal build. A hand-edited or stale docs copy cannot
+       select an old phone runtime cache or weaken the runtime checks. -->
+  <PropertyGroup>
+    <_PhoneCatalog>$(MSBuildThisFileDirectory)../AndroidRuntime/sonicroute-catalog.jar</_PhoneCatalog>
+    <_CatalogReference>$(MSBuildThisFileDirectory)../SonicRoute.AndroidAudio/AndroidRuntime.files.json</_CatalogReference>
+  </PropertyGroup>
+  <UsingTask TaskName="SonicRouteCatalogResources" TaskFactory="RoslynCodeTaskFactory"
+             AssemblyFile="$(MSBuildToolsPath)/Microsoft.Build.Tasks.Core.dll">
+    <ParameterGroup>
+      <Jar ParameterType="System.String" Required="true" />
+      <Manifest ParameterType="System.String" />
+      <StagedJar ParameterType="System.String" />
+      <Image ParameterType="System.String" />
+    </ParameterGroup>
+    <Task>
+      <Using Namespace="System.IO" />
+      <Using Namespace="System.Security.Cryptography" />
+      <Using Namespace="System.Text" />
+      <Code Type="Fragment" Language="cs"><![CDATA[
+        var payload = File.ReadAllBytes(Jar);
+        if (payload.Length < 4 || payload.Length > 32 * 1024 * 1024 ||
+            payload[0] != 0x50 || payload[1] != 0x4b || payload[2] != 3 || payload[3] != 4)
+            throw new InvalidDataException("Invalid phone catalog archive: " + Jar);
+        string hash;
+        using (var sha = SHA256.Create()) hash = BitConverter.ToString(sha.ComputeHash(payload)).Replace("-", "");
+        var metadata = Encoding.UTF8.GetBytes("[\n  {\n    \"Path\": \"sonicroute-catalog.jar\",\n" +
+            "    \"Group\": \"audio\",\n    \"Bytes\": " + payload.Length.ToString(System.Globalization.CultureInfo.InvariantCulture) +
+            ",\n    \"SHA256\": \"" + hash + "\"\n  }\n]\n");
+        if (string.IsNullOrEmpty(Image))
+        {
+            Action<string,byte[]> write = (file, data) =>
+            {
+                if (File.Exists(file) && System.Linq.Enumerable.SequenceEqual(File.ReadAllBytes(file), data)) return;
+                Directory.CreateDirectory(Path.GetDirectoryName(Path.GetFullPath(file)));
+                File.WriteAllBytes(file, data);
+            };
+            if (!string.IsNullOrEmpty(StagedJar)) write(StagedJar, payload);
+            write(Manifest, metadata);
+        }
+        else
+        {
+            // Native AOT embeds both uncompressed. Fail publication on a stale,
+            // missing or duplicate payload, including an incremental rebuild.
+            var image = File.ReadAllBytes(Image);
+            foreach (var needle in new[] { payload, metadata })
+            {
+                int hits = 0;
+                for (int i = 0; (i = Array.IndexOf(image, needle[0], i)) >= 0 && i <= image.Length - needle.Length; i++)
+                {
+                    int n = 1;
+                    while (n < needle.Length && image[i+n] == needle[n]) n++;
+                    if (n == needle.Length) hits++;
+                }
+                if (hits != 1)
+                    throw new InvalidDataException("Expected one exact embedded " +
+                        (needle == payload ? "phone JAR" : "phone manifest") + " in " + Image + "; found " + hits);
+            }
+            Log.LogMessage(Microsoft.Build.Framework.MessageImportance.High,
+                "Verified embedded phone catalog and manifest: " + payload.Length + " bytes, SHA-256 " + hash);
+        }
+      ]]></Code>
+    </Task>
+  </UsingTask>
+
+  <!-- Explicit helper rebuild only: refresh the human-readable reference used by the README generator. -->
+  <Target Name="RefreshAndroidRuntimeReference">
+    <SonicRouteCatalogResources Jar="$(_PhoneCatalog)" Manifest="$(_CatalogReference)" />
+  </Target>
+
+  <Target Name="EmbedAndroidRuntimeCatalog" BeforeTargets="AssignTargetPaths"
+          Condition="'$(MSBuildProjectName)' == 'SonicRoute.AndroidAudio' AND '$(TargetFramework)' != ''">
+    <PropertyGroup>
+      <_CatalogJar>$(IntermediateOutputPath)phone/sonicroute-catalog.jar</_CatalogJar>
+      <_CatalogManifest>$(IntermediateOutputPath)phone/AndroidRuntime.files.json</_CatalogManifest>
+    </PropertyGroup>
+    <SonicRouteCatalogResources Jar="$(_PhoneCatalog)" StagedJar="$(_CatalogJar)" Manifest="$(_CatalogManifest)" />
+    <ItemGroup>
+      <FileWrites Include="$(_CatalogJar);$(_CatalogManifest)" />
+      <EmbeddedResource Include="$(_CatalogJar)" LogicalName="SonicRoute.AndroidRuntime.sonicroute-catalog.jar" />
+      <EmbeddedResource Include="$(_CatalogManifest)" LogicalName="SonicRoute.AndroidAudio.AndroidRuntime.files.json" />
+    </ItemGroup>
+  </Target>
+
+  <Target Name="VerifyPublishedAndroidRuntime" AfterTargets="Publish"
+          Condition="'$(MSBuildProjectName)' == 'Product' AND '$(SonicRouteEdition)' == 'Full' AND '$(PublishAot)' == 'true'">
+    <SonicRouteCatalogResources Jar="$(_PhoneCatalog)" Image="$(PublishDir)/$(AssemblyName).exe" />
+  </Target>
+</Project>

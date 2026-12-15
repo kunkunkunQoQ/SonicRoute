@@ -92,7 +92,8 @@ internal sealed partial class PhonePreview
             var live = Sources.Sources.FirstOrDefault(s => s.App.Package == choice.App.Package && AndroidDeviceIdentity.Matches(s.Device, online));
             if (live == null)
                 await ResumeCaptureAsync(choice.Key, online, choice.App, choice.Outputs).ConfigureAwait(false);
-            else if (refreshRoutes && live.Session.State.State == CaptureState.Receiving && live.Session.CanChangeActiveOutputs)
+            else if (refreshRoutes && PcRoutingApi.Groups?.OwnsPlayback("ext:" + choice.Key) != true &&
+                live.Session.State.State == CaptureState.Receiving && live.Session.CanChangeActiveOutputs)
             {
                 var available = ExternalAudioBridge.ResolveAvailableOutputs(choice.Outputs);
                 if (!live.Session.CurrentSelection().ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(available))
@@ -100,6 +101,7 @@ internal sealed partial class PhonePreview
                     try
                     {
                         await live.Session.RestoreOutputsAsync(available, () =>
+                            PcRoutingApi.Groups?.OwnsPlayback("ext:" + choice.Key) != true &&
                             ReferenceEquals(live, Sources.FindSource(live.Id)) &&
                             Settings.FindExternalAudio(choice.Key) is { Resume: true } current &&
                             ReferenceEquals(current.Outputs, choice.Outputs)).ConfigureAwait(false);

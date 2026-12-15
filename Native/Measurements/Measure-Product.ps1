@@ -3,17 +3,21 @@ param(
     [Parameter(Mandatory)][ValidateSet('Wpf','Native')][string]$Mode,
     [Parameter(Mandatory)][ValidateSet('Full','Lite')][string]$Edition,
     [Parameter(Mandatory)][string]$Executable,
-    [Parameter(Mandatory)][string]$OutputDirectory,
+    [string]$OutputDirectory,
     [string]$WpfHook,
     [string]$ProfilePath = (Join-Path $PSScriptRoot 'IdleProfile.json'),
     [ValidateSet('Interactive','Private')][string]$Desktop = 'Interactive',
-    [ValidateRange(2,60)][int]$Seconds=8
+    [ValidateRange(2,60)][int]$Seconds=8,
+    [switch]$Reuse,
+    [switch]$KeepHistory
 )
 $ErrorActionPreference='Stop'
 if([IntPtr]::Size -ne 8){throw 'Run this measurement from a 64-bit PowerShell.'}
 $source=(Get-Item -LiteralPath $Executable).FullName
-$root=[IO.Path]::GetFullPath($OutputDirectory)
-if(Test-Path -LiteralPath $root){throw 'Select a new output directory for each run.'}
+$repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repoRoot 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $repoRoot
+$root=Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("measure-$Mode-$Edition") -ExplicitDirectory $OutputDirectory -Reuse:$Reuse -KeepHistory:$KeepHistory -AlreadyExistsMessage 'Select a new output directory for each run.'
 if($Mode -eq 'Wpf'){
     $approvedHash=if($Edition -eq 'Full'){'C4289848808DB9B8D15367690181FC2CBE9A87A482F310394F0C4C034B750F1B'}else{'8F53515A3F48E683ECC1C66EE3918ABB03DD1D1291E5F4F56B3324E397F7CE6D'}
     if((Get-FileHash -LiteralPath $source).Hash -ne $approvedHash){throw 'This test only supports the frozen 1.36 x64 WPF release.'}

@@ -481,6 +481,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (!_visible || Handle == 0 || _panelClosing || _paintPending) return;
         _paintPending = true;
         if (NextFrame == 0) PostMessageW(Handle, WmUserInvalidate, 0, 0);
+        else WakeFrameIfDelayed();
     }
 
     public void SetCursorKind(UiCursorKind cursor)

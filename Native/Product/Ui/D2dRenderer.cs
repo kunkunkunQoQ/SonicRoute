@@ -32,6 +32,8 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     private nint _flatStroke;
     private nint _dashedStroke;
     private readonly Dictionary<UiIcon, nint> _iconGeometries = new();
+    private Dictionary<string, nint>? _customGeometries;
+    internal static int CustomResourceGeneration { get; private set; }
     private readonly Dictionary<TextFormatKey, nint> _formats = new();
     private readonly Dictionary<nint, nint> _trimSigns = new();
     private readonly Queue<TextFormatKey> _formatOrder = new();
@@ -230,7 +232,71 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         return path;
     }
 
-    public nint CreateCubicBezierGeometry(float x0, float y0, float cx1, float cy1, float cx2, float cy2, float x1, float y1)
+    public nint GetCustomPathGeometry(string key, string pathData)
+    {
+        if (string.IsNullOrEmpty(key) || string.IsNullOrEmpty(pathData)) return 0;
+        EnsureInit();
+        _customGeometries ??= new Dictionary<string, nint>(StringComparer.Ordinal);
+        if (_customGeometries.TryGetValue(key, out nint geom)) return geom;
+
+        nint path = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_d2d, 10))(_d2d, &path), "CreatePathGeometry");
+        nint sink = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(path, 17))(path, &sink), "PathGeometry.Open");
+        try
+        {
+            BuildPathGeometry(sink, pathData);
+            Check(((delegate* unmanaged[Stdcall]<nint, int>)Slot(sink, 9))(sink), "GeometrySink.Close");
+        }
+        finally
+        {
+            Release(ref sink);
+        }
+
+        _customGeometries[key] = path;
+        return path;
+    }
+
+    internal static void ReleaseCustomPathGeometriesIfLoaded(string? keyPrefix = null)
+    {
+        if (_instance?._customGeometries is not { Count: > 0 } map) return;
+
+        if (string.IsNullOrEmpty(keyPrefix))
+        {
+            foreach (nint g in map.Values)
+            {
+                nint tmp = g;
+                Release(ref tmp);
+            }
+            map.Clear();
+            _instance._customGeometries = null;
+            return;
+        }
+
+        List<string>? removeKeys = null;
+        foreach (var pair in map)
+        {
+            if (pair.Key.StartsWith(keyPrefix, StringComparison.Ordinal))
+            {
+                nint tmp = pair.Value;
+                Release(ref tmp);
+                (removeKeys ??= new List<string>()).Add(pair.Key);
+            }
+        }
+        if (removeKeys != null)
+        {
+            for (int i = 0; i < removeKeys.Count; i++)
+                map.Remove(removeKeys[i]);
+        }
+        if (map.Count == 0) _instance._customGeometries = null;
+        CustomResourceGeneration++;
+    }
+
+    public nint CreateCubicBezierGeometry(
+        float x0, float y0, float cx1, float cy1, float cx2, float cy2, float x1, float y1,
+        ReadOnlySpan<UiPoint> route = default,
+        ReadOnlySpan<UiCubicSegment> curves = default,
+        float cornerRadius = 16f)
     {
         EnsureInit();
         nint path = 0;
@@ -239,14 +305,69 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         try
         {
             Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(path, 17))(path, &sink), "PathGeometry.Open");
-            ((delegate* unmanaged[Stdcall]<nint, D2dPoint, uint, void>)Slot(sink, 5))(sink, new D2dPoint(x0, y0), 1 /*HOLLOW*/);
-            var seg = new D2dCubicBezier
+            if (!curves.IsEmpty)
             {
-                Point1 = new D2dPoint(cx1, cy1),
-                Point2 = new D2dPoint(cx2, cy2),
-                Point3 = new D2dPoint(x1, y1),
-            };
-            ((delegate* unmanaged[Stdcall]<nint, D2dCubicBezier*, void>)Slot(sink, 11))(sink, &seg);
+                ((delegate* unmanaged[Stdcall]<nint, D2dPoint, uint, void>)Slot(sink, 5))(sink, new D2dPoint(curves[0].X0, curves[0].Y0), 1 /*HOLLOW*/);
+                for (int i = 0; i < curves.Length; i++)
+                {
+                    var c = curves[i];
+                    var seg = new D2dCubicBezier
+                    {
+                        Point1 = new D2dPoint(c.Cx1, c.Cy1),
+                        Point2 = new D2dPoint(c.Cx2, c.Cy2),
+                        Point3 = new D2dPoint(c.X1, c.Y1),
+                    };
+                    ((delegate* unmanaged[Stdcall]<nint, D2dCubicBezier*, void>)Slot(sink, 11))(sink, &seg);
+                }
+            }
+            else if (route.IsEmpty)
+            {
+                ((delegate* unmanaged[Stdcall]<nint, D2dPoint, uint, void>)Slot(sink, 5))(sink, new D2dPoint(x0, y0), 1 /*HOLLOW*/);
+                var seg = new D2dCubicBezier
+                {
+                    Point1 = new D2dPoint(cx1, cy1),
+                    Point2 = new D2dPoint(cx2, cy2),
+                    Point3 = new D2dPoint(x1, y1),
+                };
+                ((delegate* unmanaged[Stdcall]<nint, D2dCubicBezier*, void>)Slot(sink, 11))(sink, &seg);
+            }
+            else
+            {
+                // Round orthogonal bends with adaptive circular-arc cubics in one continuous path so dash phase stays unbroken.
+                const float kappa = 0.56f;
+                float maxR = MathF.Max(2f, cornerRadius);
+                ((delegate* unmanaged[Stdcall]<nint, D2dPoint, uint, void>)Slot(sink, 5))(sink, new D2dPoint(route[0].X, route[0].Y), 1 /*HOLLOW*/);
+                for (int i = 1; i < route.Length - 1; i++)
+                {
+                    var prev = route[i - 1];
+                    var corner = route[i];
+                    var next = route[i + 1];
+                    float dpx = prev.X - corner.X, dpy = prev.Y - corner.Y;
+                    float dnx = next.X - corner.X, dny = next.Y - corner.Y;
+                    float lenPrev = MathF.Sqrt(dpx * dpx + dpy * dpy);
+                    float lenNext = MathF.Sqrt(dnx * dnx + dny * dny);
+                    float r = MathF.Min(maxR, MathF.Min(lenPrev, lenNext) * 0.46f);
+                    if (r < 0.75f || lenPrev < 0.001f || lenNext < 0.001f)
+                    {
+                        ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)Slot(sink, 10))(sink, new D2dPoint(corner.X, corner.Y));
+                        continue;
+                    }
+                    float inX = corner.X + dpx * (r / lenPrev);
+                    float inY = corner.Y + dpy * (r / lenPrev);
+                    float outX = corner.X + dnx * (r / lenNext);
+                    float outY = corner.Y + dny * (r / lenNext);
+                    ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)Slot(sink, 10))(sink, new D2dPoint(inX, inY));
+                    var seg = new D2dCubicBezier
+                    {
+                        Point1 = new D2dPoint(inX + (corner.X - inX) * kappa, inY + (corner.Y - inY) * kappa),
+                        Point2 = new D2dPoint(outX + (corner.X - outX) * kappa, outY + (corner.Y - outY) * kappa),
+                        Point3 = new D2dPoint(outX, outY),
+                    };
+                    ((delegate* unmanaged[Stdcall]<nint, D2dCubicBezier*, void>)Slot(sink, 11))(sink, &seg);
+                }
+                var last = route[^1];
+                ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)Slot(sink, 10))(sink, new D2dPoint(last.X, last.Y));
+            }
             ((delegate* unmanaged[Stdcall]<nint, uint, void>)Slot(sink, 8))(sink, 0 /*OPEN*/);
             Check(((delegate* unmanaged[Stdcall]<nint, int>)Slot(sink, 9))(sink), "GeometrySink.Close");
             return path;
@@ -400,6 +521,12 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         _measureOrder.Clear();
         foreach (nint g in _iconGeometries.Values) { nint tmp = g; Release(ref tmp); }
         _iconGeometries.Clear();
+        if (_customGeometries != null)
+        {
+            foreach (nint g in _customGeometries.Values) { nint tmp = g; Release(ref tmp); }
+            _customGeometries.Clear();
+            _customGeometries = null;
+        }
         foreach (nint s in _trimSigns.Values) { nint tmp = s; Release(ref tmp); }
         _trimSigns.Clear();
         foreach (nint f in _formats.Values) { nint tmp = f; Release(ref tmp); }
@@ -510,6 +637,9 @@ internal sealed unsafe class D2dTarget : IDisposable
     private nint _target;
     private nint _brush;
     private nint _textEffectBrush;
+    private Dictionary<uint, nint>? _radialGlowBrushes;
+    private Dictionary<(uint StartRgba, uint EndRgba), nint>? _linearGradBrushes;
+    private int _gradBrushGen;
     private nint _layer;
     private nint _roundMask;
     private (UiRect Bounds, float Radius) _roundMaskShape;
@@ -700,45 +830,167 @@ internal sealed unsafe class D2dTarget : IDisposable
         PopTransform();
     }
 
+    public void DrawPath(string key, string pathData, UiRect box, UiColor color, float strokeWidth = 1.8f, float rotationDeg = 0f, bool filled = false, float viewBox = 24f)
+    {
+        if (color.A == 0 || box.IsEmpty || viewBox <= 0f) return;
+        nint geom = _shared.GetCustomPathGeometry(key, pathData);
+        if (geom == 0) return;
+
+        float scale = MathF.Min(box.Width, box.Height) / viewBox;
+        float ox = box.X + (box.Width - viewBox * scale) * 0.5f;
+        float oy = box.Y + (box.Height - viewBox * scale) * 0.5f;
+
+        D2dMatrix3x2 mat = rotationDeg == 0f
+            ? new D2dMatrix3x2(scale, 0f, 0f, scale, ox, oy)
+            : ComposeRotationScaleTranslate(scale, rotationDeg, box.CenterX, box.CenterY, viewBox * 0.5f);
+
+        PushTransform(mat);
+        if (filled)
+            ((delegate* unmanaged[Stdcall]<nint, nint, nint, nint, void>)D2dSharedContext.Slot(_target, 23))(_target, geom, SetBrushColor(color), 0);
+        else
+            ((delegate* unmanaged[Stdcall]<nint, nint, nint, float, nint, void>)D2dSharedContext.Slot(_target, 22))
+                (_target, geom, SetBrushColor(color), strokeWidth, _shared.RoundStrokeStyle);
+        PopTransform();
+    }
+
     public void FillLinearGradientRect(UiRect rect, float radius, UiColor startColor, UiColor endColor, bool horizontal)
     {
         if (rect.IsEmpty) return;
-        D2dGradientStop* stops = stackalloc D2dGradientStop[2];
-        stops[0] = new D2dGradientStop { Position = 0f, Color = new D2dColorF(startColor) };
-        stops[1] = new D2dGradientStop { Position = 1f, Color = new D2dColorF(endColor) };
+        SyncGradientCacheGeneration();
+        uint startKey = PackRgba(startColor);
+        uint endKey = PackRgba(endColor);
+        var key = (startKey, endKey);
 
-        nint stopColl = 0;
-        if (((delegate* unmanaged[Stdcall]<nint, D2dGradientStop*, uint, uint, uint, nint*, int>)D2dSharedContext.Slot(_target, 9))(_target, stops, 2, 0 /*GAMMA_2_2*/, 0 /*CLAMP*/, &stopColl) != 0 || stopColl == 0)
-            return;
+        _linearGradBrushes ??= new Dictionary<(uint, uint), nint>();
+        if (!_linearGradBrushes.TryGetValue(key, out nint gradBrush) || gradBrush == 0)
+        {
+            if (_linearGradBrushes.Count >= 16) ReleaseLinearGradientBrushes();
+            _linearGradBrushes ??= new Dictionary<(uint, uint), nint>();
 
-        nint gradBrush = 0;
-        var lgProps = new D2dLinearGradProps
-        {
-            Start = new D2dPoint(rect.X, rect.Y),
-            End = horizontal ? new D2dPoint(rect.Right, rect.Y) : new D2dPoint(rect.X, rect.Bottom),
-        };
-        try
-        {
-            if (((delegate* unmanaged[Stdcall]<nint, D2dLinearGradProps*, nint, nint, nint*, int>)D2dSharedContext.Slot(_target, 10))(_target, &lgProps, 0, stopColl, &gradBrush) == 0 && gradBrush != 0)
+            D2dGradientStop* stops = stackalloc D2dGradientStop[2];
+            stops[0] = new D2dGradientStop { Position = 0f, Color = new D2dColorF(startColor) };
+            stops[1] = new D2dGradientStop { Position = 1f, Color = new D2dColorF(endColor) };
+
+            nint stopColl = 0;
+            if (((delegate* unmanaged[Stdcall]<nint, D2dGradientStop*, uint, uint, uint, nint*, int>)D2dSharedContext.Slot(_target, 9))(_target, stops, 2, 0 /*GAMMA_2_2*/, 0 /*CLAMP*/, &stopColl) != 0 || stopColl == 0)
+                return;
+
+            var lgProps = new D2dLinearGradProps
             {
-                if (radius > 0.1f)
-                {
-                    float rClamp = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
-                    var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), rClamp, rClamp);
-                    ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint, void>)D2dSharedContext.Slot(_target, 19))(_target, &rr, gradBrush);
-                }
-                else
-                {
-                    var r = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
-                    ((delegate* unmanaged[Stdcall]<nint, D2dRectF*, nint, void>)D2dSharedContext.Slot(_target, 17))(_target, &r, gradBrush);
-                }
+                Start = new D2dPoint(rect.X, rect.Y),
+                End = horizontal ? new D2dPoint(rect.Right, rect.Y) : new D2dPoint(rect.X, rect.Bottom),
+            };
+            try
+            {
+                if (((delegate* unmanaged[Stdcall]<nint, D2dLinearGradProps*, nint, nint, nint*, int>)D2dSharedContext.Slot(_target, 10))(_target, &lgProps, 0, stopColl, &gradBrush) != 0 || gradBrush == 0)
+                    return;
             }
+            finally
+            {
+                D2dSharedContext.Release(ref stopColl);
+            }
+            _linearGradBrushes[key] = gradBrush;
         }
-        finally
+        else
         {
-            D2dSharedContext.Release(ref gradBrush);
-            D2dSharedContext.Release(ref stopColl);
+            var start = new D2dPoint(rect.X, rect.Y);
+            var end = horizontal ? new D2dPoint(rect.Right, rect.Y) : new D2dPoint(rect.X, rect.Bottom);
+            ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)D2dSharedContext.Slot(gradBrush, 8))(gradBrush, start);
+            ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)D2dSharedContext.Slot(gradBrush, 9))(gradBrush, end);
         }
+
+        if (radius > 0.1f)
+        {
+            float rClamp = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
+            var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), rClamp, rClamp);
+            ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint, void>)D2dSharedContext.Slot(_target, 19))(_target, &rr, gradBrush);
+        }
+        else
+        {
+            var r = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
+            ((delegate* unmanaged[Stdcall]<nint, D2dRectF*, nint, void>)D2dSharedContext.Slot(_target, 17))(_target, &r, gradBrush);
+        }
+    }
+
+    public void FillRadialGlow(float cx, float cy, float radius, UiColor centerColor)
+    {
+        if (centerColor.A == 0 || radius <= 0.5f) return;
+        SyncGradientCacheGeneration();
+        uint rgb = ((uint)centerColor.R << 16) | ((uint)centerColor.G << 8) | centerColor.B;
+
+        _radialGlowBrushes ??= new Dictionary<uint, nint>();
+        if (!_radialGlowBrushes.TryGetValue(rgb, out nint radBrush) || radBrush == 0)
+        {
+            if (_radialGlowBrushes.Count >= 16) ReleaseRadialGlowBrushes();
+            _radialGlowBrushes ??= new Dictionary<uint, nint>();
+
+            var opaque = new UiColor(centerColor.R, centerColor.G, centerColor.B, 255);
+            D2dGradientStop* stops = stackalloc D2dGradientStop[3];
+            stops[0] = new D2dGradientStop { Position = 0f, Color = new D2dColorF(opaque) };
+            stops[1] = new D2dGradientStop { Position = 0.45f, Color = new D2dColorF(opaque.WithAlpha(87)) };
+            stops[2] = new D2dGradientStop { Position = 1f, Color = new D2dColorF(opaque.WithAlpha(0)) };
+
+            nint stopColl = 0;
+            if (((delegate* unmanaged[Stdcall]<nint, D2dGradientStop*, uint, uint, uint, nint*, int>)D2dSharedContext.Slot(_target, 9))(_target, stops, 3, 0 /*GAMMA_2_2*/, 0 /*CLAMP*/, &stopColl) != 0 || stopColl == 0)
+                return;
+
+            var rgProps = new D2dRadialGradProps
+            {
+                Center = new D2dPoint(cx, cy),
+                GradientOriginOffset = default,
+                RadiusX = radius,
+                RadiusY = radius,
+            };
+            try
+            {
+                if (((delegate* unmanaged[Stdcall]<nint, D2dRadialGradProps*, nint, nint, nint*, int>)D2dSharedContext.Slot(_target, 11))(_target, &rgProps, 0, stopColl, &radBrush) != 0 || radBrush == 0)
+                    return;
+            }
+            finally
+            {
+                D2dSharedContext.Release(ref stopColl);
+            }
+            _radialGlowBrushes[rgb] = radBrush;
+        }
+        else
+        {
+            ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)D2dSharedContext.Slot(radBrush, 8))(radBrush, new D2dPoint(cx, cy));
+            ((delegate* unmanaged[Stdcall]<nint, float, void>)D2dSharedContext.Slot(radBrush, 10))(radBrush, radius);
+            ((delegate* unmanaged[Stdcall]<nint, float, void>)D2dSharedContext.Slot(radBrush, 11))(radBrush, radius);
+        }
+
+        // Apply per-call alpha via ID2D1Brush::SetOpacity so one brush serves every alpha level for this RGB color.
+        ((delegate* unmanaged[Stdcall]<nint, float, void>)D2dSharedContext.Slot(radBrush, 4))(radBrush, centerColor.A / 255f);
+        var e = new D2dEllipse(new D2dPoint(cx, cy), radius, radius);
+        ((delegate* unmanaged[Stdcall]<nint, D2dEllipse*, nint, void>)D2dSharedContext.Slot(_target, 21))(_target, &e, radBrush);
+    }
+
+    private static uint PackRgba(UiColor c) =>
+        ((uint)c.A << 24) | ((uint)c.R << 16) | ((uint)c.G << 8) | c.B;
+
+    private void SyncGradientCacheGeneration()
+    {
+        int gen = D2dSharedContext.CustomResourceGeneration;
+        if (_gradBrushGen == gen) return;
+        _gradBrushGen = gen;
+        ReleaseRadialGlowBrushes();
+        ReleaseLinearGradientBrushes();
+    }
+
+    private void ReleaseRadialGlowBrushes()
+    {
+        if (_radialGlowBrushes == null) return;
+        foreach (nint b in _radialGlowBrushes.Values) { nint tmp = b; D2dSharedContext.Release(ref tmp); }
+        _radialGlowBrushes.Clear();
+        _radialGlowBrushes = null;
+    }
+
+    private void ReleaseLinearGradientBrushes()
+    {
+        if (_linearGradBrushes == null) return;
+        foreach (nint b in _linearGradBrushes.Values) { nint tmp = b; D2dSharedContext.Release(ref tmp); }
+        _linearGradBrushes.Clear();
+        _linearGradBrushes = null;
     }
 
     public void DrawText(
@@ -1042,16 +1294,15 @@ internal sealed unsafe class D2dTarget : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, D2dMatrix3x2*, void>)D2dSharedContext.Slot(_target, 30))(_target, &m);
     }
 
-    private static D2dMatrix3x2 ComposeRotationScaleTranslate(float scale, float deg, float cx, float cy)
+    private static D2dMatrix3x2 ComposeRotationScaleTranslate(float scale, float deg, float cx, float cy, float pivot = 12f)
     {
         float rad = deg * MathF.PI / 180f;
         float cos = MathF.Cos(rad);
         float sin = MathF.Sin(rad);
         float sCos = scale * cos;
         float sSin = scale * sin;
-        // Map (12, 12) in 24x24 icon space to (cx, cy) with rotation
-        float tx = cx - (12f * sCos - 12f * sSin);
-        float ty = cy - (12f * sSin + 12f * sCos);
+        float tx = cx - (pivot * sCos - pivot * sSin);
+        float ty = cy - (pivot * sSin + pivot * sCos);
         return new D2dMatrix3x2(sCos, sSin, -sSin, sCos, tx, ty);
     }
 
@@ -1071,6 +1322,8 @@ internal sealed unsafe class D2dTarget : IDisposable
     {
         ReleaseBackgroundBindings();
         ReleaseSnapshot();
+        ReleaseRadialGlowBrushes();
+        ReleaseLinearGradientBrushes();
         foreach (var e in _bitmaps.Values) { nint tmp = e.Bitmap; D2dSharedContext.Release(ref tmp); }
         _bitmaps.Clear();
         _bitmapOrder.Clear();
@@ -1095,6 +1348,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct D2dRenderTargetProps { public uint Type, Format, Alpha; public float DpiX, DpiY; public uint Usage, MinLevel; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dGradientStop { public float Position; public D2dColorF Color; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dLinearGradProps { public D2dPoint Start, End; }
+    [StructLayout(LayoutKind.Sequential)] private struct D2dRadialGradProps { public D2dPoint Center, GradientOriginOffset; public float RadiusX, RadiusY; }
     [StructLayout(LayoutKind.Sequential)]
     private struct D2dLayerParams
     {

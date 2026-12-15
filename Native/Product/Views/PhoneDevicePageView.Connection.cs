@@ -6,6 +6,10 @@ namespace SonicRoute.Native.Product.Views;
 
 internal sealed partial class PhoneDevicePageView
 {
+    private const string AdbTabQr = "phone.adbtab.qr";
+    private const string AdbTabCode = "phone.adbtab.code";
+    private const string AdbTabDirect = "phone.adbtab.direct";
+
     private static float PhoneTextHeight(string value, float width, float size = 12f) =>
         MathF.Max(size * 1.35f, D2dSharedContext.Instance.MeasureText(value, UiMetrics.FontFamily, size, 400,
             MathF.Max(1f, width), 1024f, wrap: true).Height);
@@ -13,119 +17,296 @@ internal sealed partial class PhoneDevicePageView
     private static float PhoneTextWidth(string value, float size = 12f, int weight = 400) =>
         MathF.Ceiling(D2dSharedContext.Instance.MeasureText(value, UiMetrics.FontFamily, size, weight, 1600f, 100f, false).Width);
 
-    private void DrawOverlayAction(D2dTarget g, UiThemePalette theme, string id, UiRect rect, string label, bool enabled)
+    internal static void DrawConnectionIconBadge(D2dTarget g, UiThemePalette theme, UiRect box, UiIcon icon, bool active)
     {
-        if (enabled) _hit.Add(id, rect, UiCursorKind.Hand);
-        _hit.DescribeControl(id, rect, label, UiAccessibleRole.Button, null, enabled);
-        bool focused = enabled && _hit.ShowFocus && _hit.FocusId == id;
-        float opacity = enabled ? 1f : 0.5f;
-        var fill = enabled && _hit.IsHover(id) ? theme.NavHover : theme.Overlay;
-        g.FillRoundedRect(rect, 8f, fill.WithAlphaFraction(opacity));
-        g.DrawRoundedRect(rect, 8f, (focused ? theme.Accent : theme.Border).WithAlphaFraction(opacity), 1f);
-        g.DrawText(label, rect.Deflate(10f, 0f), theme.TextSecondary.WithAlphaFraction(opacity),
-            12f, 400, UiTextAlign.Center, UiVertAlign.Center);
+        var fill = active ? UiColor.Blend(theme.SurfaceBg, theme.Accent, theme.IsDark ? 0.16 : 0.11) : theme.Overlay;
+        var ink = active ? theme.Accent : theme.TextSecondary;
+        g.FillRoundedRect(box, 9f, fill);
+        g.DrawIcon(icon, box.Deflate(8f), ink, 1.75f);
+    }
+
+    private void SelectAdbTab(AdbConnectionTab tab)
+    {
+        if (_adbTab == tab) return;
+        _actions.CloseInlineEdit(commit: false);
+        _adbTab = tab;
+        UpdateQrPairing();
+        if (tab == AdbConnectionTab.Direct && !_searchedSaved) SearchSaved(manual: false);
+        _actions.Invalidate();
     }
 
     private float RenderConnectionView(D2dTarget g, UiThemePalette t, float x, float y, float w)
     {
-        RenderPlatformTabs(g, t, new UiRect(x, y, w, 32f));
-        y += 38f;
-
         if (_bluetoothConnectionChoice) return RenderBluetoothConnection(g, t, x, y, w);
         if (_windowsConnectionChoice) return RenderWindowsConnection(g, t, x, y, w);
         if (_airPlayConnectionChoice)
         {
             var bounds = new UiRect(x, y, w, _airPlay.MeasureHeight(w - 26f) + 26f);
-            UiPrimitives.DrawCard(g, t, bounds, 12f);
+            UiPrimitives.DrawCard(g, t, bounds, DeviceCardRadius);
             _airPlay.Render(g, t, _hit, bounds.Deflate(13f));
-            return bounds.Bottom + 10f;
+            return bounds.Bottom + DeviceCardGap;
         }
 
         y = RenderAppConnection(g, t, x, y, w);
-        const float pad = 13f, qrSide = 166f;
-        float inner = MathF.Max(1f, w - 2 * pad);
-        bool stacked = inner < 350f;
-        float left = stacked ? inner : MathF.Max(182f, inner * 0.9f / 1.9f) - 16f;
-        float right = stacked ? inner : inner - left - 16f;
-        string qrGuide = L10n.T("Phone.QrPairSteps"), codeGuide = L10n.T("Phone.CodePairSteps");
-        string qrHint = L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint");
-        float qGuideH = PhoneTextHeight(qrGuide, left), codeGuideH = PhoneTextHeight(codeGuide, right);
-        float qHintH = PhoneTextHeight(qrHint, left);
-        float qrH = 20f + 4f + qGuideH + 8f + qrSide + 8f + qHintH;
-        string addrLabel = L10n.T("Phone.PairingAddressLabel"), codeLabel = L10n.T("Phone.PairingCodeLabel");
-        float addrH = PhoneTextHeight(addrLabel, right), codeH = PhoneTextHeight(codeLabel, right);
-        float codeColumnH = 20f + 4f + codeGuideH + 8f + addrH + 6f + 32f + 8f + codeH + 6f + 38f + 8f + 28f;
-        float cardH = (stacked ? qrH + 14f + codeColumnH : MathF.Max(qrH, codeColumnH)) + 2 * pad + 26f;
-        var card = new UiRect(x, y, w, cardH);
-        UiPrimitives.DrawCard(g, t, card, 12f);
-        float qx = x + pad, qy = y + pad + 26f;
+        return RenderAdbConnectionCard(g, t, x, y, w);
+    }
+
+    private float RenderAdbConnectionCard(D2dTarget g, UiThemePalette t, float x, float y, float w)
+    {
+        const float pad = DeviceCardPadding;
+        float inner = MathF.Max(1f, w - 2f * pad);
+        float qx = x + pad;
+
         string wireless = L10n.T("Phone.AdbMethod");
-        var wirelessHeading = new UiRect(qx, y + pad, inner, 20f);
-        g.DrawText(wireless, wirelessHeading, t.TextPrimary, DeviceHeadingSize, 600);
-        _hit.DescribeText("phone.adb.heading", wirelessHeading, wireless);
-        g.DrawText(L10n.T("Phone.QrPairTitle"), new UiRect(qx, qy, left, 20f), t.TextPrimary, 12.5f, 600);
-        g.DrawText(qrGuide, new UiRect(qx, qy + 24f, left, qGuideH), t.TextSecondary, 12f, wrap: true);
-        var qr = new UiRect(qx + (left - qrSide) / 2f, qy + 32f + qGuideH, qrSide, qrSide);
-        if (CanShowQr) _hit.Add("phone.qrrefresh", qr, UiCursorKind.Hand, L10n.T("Phone.QrRefreshHint"));
-        g.FillRoundedRect(qr, 7f, UiColor.White);
-        g.DrawRoundedRect(qr, 7f, _hit.IsHover("phone.qrrefresh") ? t.Accent : t.Border, 1f);
-        if (_qrBgra != null && _qrSizePx > 0)
-            g.DrawBgraBitmap("phone.qr", _qrBgra, _qrSizePx, _qrSizePx, qr.Deflate(1f), version: _qrVersion, nearestNeighbor: true);
+        float headingW = PhoneTextWidth(wireless, DeviceHeadingSize, 600);
+
+        ReadOnlySpan<UiTextSegment> segments =
+        [
+            new(AdbTabQr, L10n.T("Phone.QrPairTitle")),
+            new(AdbTabCode, L10n.T("Phone.AdbTabCode")),
+            new(AdbTabDirect, L10n.T("Phone.AdbTabDirect")),
+        ];
+        Span<float> segWidths = stackalloc float[3];
+        float segTotalW = MathF.Min(inner, UiSegmentedSwitch.MeasureTextSegments(segments, segWidths, fontSize: 11.5f, horizontalPadding: 16f, minSegmentWidth: 52f));
+        bool tabsBeside = headingW + 12f + segTotalW <= inner;
+        float headerH = tabsBeside ? 28f : 22f + 8f + 28f;
+        const float divGap = 11f;
+
+        float bodyH = MeasureAdbTabBody(inner);
+        float usbExtraH = _adbTab != AdbConnectionTab.Direct && _restorableUsb.Length > 0
+            ? 14f + 40f * _restorableUsb.Length - 8f : 0f;
+
+        var card = new UiRect(x, y, w, pad * 2f + headerH + divGap + bodyH + usbExtraH);
+        UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
+
+        var headingRect = new UiRect(qx, y + pad, tabsBeside ? inner - segTotalW - 10f : inner, tabsBeside ? 28f : 22f);
+        g.DrawText(wireless, headingRect, t.TextPrimary, DeviceHeadingSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        _hit.DescribeText("phone.adb.heading", headingRect, wireless);
+
+        var segRect = tabsBeside
+            ? new UiRect(card.Right - pad - segTotalW, y + pad, segTotalW, 28f)
+            : new UiRect(qx, headingRect.Bottom + 8f, segTotalW, 28f);
+        UiSegmentedSwitch.DrawTextSegments(g, t, _hit, segRect, segments, segWidths, (int)_adbTab, enabled: !_busy, motion: _textSwitches);
+
+        float divY = y + pad + headerH + 6f;
+        g.DrawLine(qx, divY, card.Right - pad, divY, t.Border.WithAlphaFraction(0.65f), 1f, roundCaps: false);
+        float bodyY = divY + 6f;
+
+        float bodyEnd = _adbTab switch
+        {
+            AdbConnectionTab.Qr => RenderAdbQrTab(g, t, qx, bodyY, inner),
+            AdbConnectionTab.Code => RenderAdbCodeTab(g, t, qx, bodyY, inner),
+            _ => RenderAdbDirectTab(g, t, qx, bodyY, inner),
+        };
+
+        if (usbExtraH > 0f)
+        {
+            float usbDivY = bodyEnd + 6f;
+            g.DrawLine(qx, usbDivY, card.Right - pad, usbDivY, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+            float uy = usbDivY + 8f;
+            foreach (var device in _restorableUsb)
+            {
+                UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.restoreusb:" + AndroidDeviceIdentity.Key(device),
+                    new UiRect(qx, uy, inner, 32f), string.Format(L10n.T("Phone.RestoreUsbDevice"), device.Name), enabled: !_busy, fontSize: 11.5f);
+                uy += 40f;
+            }
+        }
+
+        return card.Bottom + DeviceCardGap;
+    }
+
+    private float MeasureAdbTabBody(float inner)
+    {
+        if (_adbTab == AdbConnectionTab.Qr)
+        {
+            const float qrSide = 132f;
+            bool stacked = inner < 360f;
+            float textW = stacked ? inner : MathF.Max(1f, inner - qrSide - 16f);
+            float guideH = PhoneTextHeight(L10n.T("Phone.QrPairSteps"), textW);
+            float hintH = PhoneTextHeight(L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint"), textW, 11.5f);
+            float infoH = guideH + 6f + hintH + 10f + 28f;
+            return stacked ? qrSide + 12f + infoH : MathF.Max(qrSide, infoH);
+        }
+        if (_adbTab == AdbConnectionTab.Code)
+        {
+            float guideH = PhoneTextHeight(L10n.T("Phone.CodePairSteps"), inner);
+            if (IsAdbCodeHorizontal(inner, out _, out _, out _)) return guideH + 10f + 18f + 4f + 32f;
+            float addrH = PhoneTextHeight(L10n.T("Phone.PairingAddressLabel"), inner);
+            float codeH = PhoneTextHeight(L10n.T("Phone.PairingCodeLabel"), inner);
+            return guideH + 10f + addrH + 4f + 32f + 8f + codeH + 4f + 34f + 10f + 32f;
+        }
         else
-            g.DrawText(L10n.T("Phone.ProcessingStatus"), qr, UiColor.FromRgb(0x68, 0x70, 0x80), 12f, 400, UiTextAlign.Center, UiVertAlign.Center);
-        g.DrawText(qrHint, new UiRect(qx, qr.Bottom + 8f, left, qHintH), t.TextSecondary, 12f, 400, UiTextAlign.Center, wrap: true);
+        {
+            float guideH = PhoneTextHeight(L10n.T("Phone.DirectConnectDesc"), inner);
+            string? searchStatus = _savedSearchStatus == null ? null : L10n.T(_savedSearchStatus);
+            float searchH = searchStatus == null ? 0f : 6f + PhoneTextHeight(searchStatus, inner);
+            float usbH = 40f * _restorableUsb.Length;
+            return guideH + 10f + 32f + searchH + usbH;
+        }
+    }
 
-        float cx = stacked ? qx : qx + left + 16f;
-        float cy = stacked ? qy + qrH + 14f : qy;
-        g.DrawText(L10n.T("Phone.CodePairTitle"), new UiRect(cx, cy, right, 20f), t.TextPrimary, 12.5f, 600);
-        g.DrawText(codeGuide, new UiRect(cx, cy + 24f, right, codeGuideH), t.TextSecondary, 12f, wrap: true);
-        cy += 32f + codeGuideH;
-        g.DrawText(addrLabel, new UiRect(cx, cy, right, addrH), t.TextPrimary, 12f, wrap: true);
-        var address = new UiRect(cx, cy + addrH + 6f, right, 32f);
-        UiPrimitives.DrawTextBox(g, t, _hit, "phone.pairaddr", address, _pairAddress, focused: _actions.ActiveInlineEditTag == "phone.pairaddr", enabled: !_busy);
-        _hit.DescribeControl("phone.pairaddr", address, addrLabel, UiAccessibleRole.TextBox, null, !_busy);
-        cy = address.Bottom + 8f;
-        g.DrawText(codeLabel, new UiRect(cx, cy, right, codeH), t.TextPrimary, 12f, wrap: true);
-        var code = new UiRect(cx, cy + codeH + 6f, right, 38f);
-        UiPrimitives.DrawTextBox(g, t, _hit, "phone.paircode", code, _pairCode, focused: _actions.ActiveInlineEditTag == "phone.paircode", mono: true, fontSize: 18f, enabled: !_busy);
-        _hit.DescribeControl("phone.paircode", code, codeLabel, UiAccessibleRole.TextBox, null, !_busy, isPassword: true);
-        DrawOverlayAction(g, t, "phone.pairbtn", new UiRect(cx, code.Bottom + 8f, right, 28f),
-            L10n.T("Phone.PairAndConnect"), enabled: !_busy && HasPairingInput);
+    private float RenderAdbQrTab(D2dTarget g, UiThemePalette t, float x, float y, float w)
+    {
+        const float qrSide = 132f;
+        bool stacked = w < 360f;
+        string qrGuide = L10n.T("Phone.QrPairSteps");
+        string qrHint = L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint");
+        string refreshLabel = L10n.T("Apps.Refresh");
 
-        string directGuide = L10n.T("Phone.DirectConnectDesc"), searchText = L10n.T("Phone.SearchSavedDevices"), connectText = L10n.T("Phone.ConnectShort");
-        float directHintH = PhoneTextHeight(directGuide, inner);
-        string? searchStatus = _savedSearchStatus == null ? null : L10n.T(_savedSearchStatus);
-        float searchH = searchStatus == null ? 0f : 6f + PhoneTextHeight(searchStatus, inner);
-        float searchW = MathF.Min(inner * 0.42f, PhoneTextWidth(searchText, 11f) + 18f);
-        float connectW = MathF.Min(inner * 0.28f, PhoneTextWidth(connectText, 11f) + 18f);
-        var direct = new UiRect(x, card.Bottom + 10f, w, 2 * pad + 18f + 4f + directHintH + 8f + 32f + searchH + 40f * _restorableUsb.Length);
-        UiPrimitives.DrawCard(g, t, direct, 12f);
-        float dy = direct.Y + pad;
-        g.DrawText(L10n.T("Phone.DirectConnectTitle"), new UiRect(qx, dy, inner, 18f), t.TextPrimary, 13f, 600);
-        g.DrawText(directGuide, new UiRect(qx, dy + 22f, inner, directHintH), t.TextSecondary, 12f, wrap: true);
-        var manual = new UiRect(qx, dy + 30f + directHintH, MathF.Max(1f, inner - searchW - connectW - 16f), 32f);
+        float textW = stacked ? w : MathF.Max(1f, w - qrSide - 16f);
+        float guideH = PhoneTextHeight(qrGuide, textW);
+        float hintH = PhoneTextHeight(qrHint, textW, 11.5f);
+        float infoH = guideH + 6f + hintH + 10f + 28f;
+        float rowH = stacked ? qrSide + 12f + infoH : MathF.Max(qrSide, infoH);
+
+        var qr = stacked
+            ? new UiRect(x + (w - qrSide) * 0.5f, y, qrSide, qrSide)
+            : new UiRect(x, y + (rowH - qrSide) * 0.5f, qrSide, qrSide);
+        if (CanShowQr) _hit.Add("phone.qrrefresh", qr, UiCursorKind.Hand, L10n.T("Phone.QrRefreshHint"));
+        g.FillRoundedRect(qr, 8f, UiColor.White);
+        g.DrawRoundedRect(qr, 8f, _hit.IsHover("phone.qrrefresh") ? t.Accent : t.Border, 1f);
+        if (_qrBgra != null && _qrSizePx > 0)
+            g.DrawBgraBitmap("phone.qr", _qrBgra, _qrSizePx, _qrSizePx, qr.Deflate(4f), version: _qrVersion, nearestNeighbor: true);
+        else
+            g.DrawText(L10n.T("Phone.ProcessingStatus"), qr, UiColor.FromRgb(0x68, 0x70, 0x80), 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+
+        float tx = stacked ? x : qr.Right + 16f;
+        float ty = stacked ? qr.Bottom + 12f : y + (rowH - infoH) * 0.5f;
+        var align = stacked ? UiTextAlign.Center : UiTextAlign.Leading;
+        g.DrawText(qrGuide, new UiRect(tx, ty, textW, guideH), t.TextPrimary, 12f, 400, align, UiVertAlign.Top, wrap: true);
+        g.DrawText(qrHint, new UiRect(tx, ty + guideH + 6f, textW, hintH), t.TextSecondary, 11.5f, 400, align, UiVertAlign.Top, wrap: true);
+
+        float btnW = MathF.Min(textW, MathF.Max(78f, PhoneTextWidth(refreshLabel, 11.5f) + 22f));
+        float btnX = stacked ? tx + (textW - btnW) * 0.5f : tx;
+        UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.qrrefresh.btn",
+            new UiRect(btnX, ty + guideH + 6f + hintH + 10f, btnW, 28f), refreshLabel,
+            enabled: CanShowQr && !_busy, fontSize: 11.5f);
+
+        return y + rowH;
+    }
+
+    private static bool IsAdbCodeHorizontal(float w, out float addrW, out float codeW, out float btnW)
+    {
+        const float gap = 8f;
+        string addrLabel = L10n.T("Phone.PairingAddressLabel");
+        string codeLabel = L10n.T("Phone.PairingCodeLabel");
+        string pairLabel = L10n.T("Phone.PairAndConnect");
+        btnW = MathF.Max(94f, PhoneTextWidth(pairLabel, 12f, 600) + 26f);
+        float minAddrW = MathF.Max(150f, PhoneTextWidth(addrLabel, 11.5f) + 6f);
+        float minCodeW = MathF.Max(110f, PhoneTextWidth(codeLabel, 11.5f) + 6f);
+        if (w < 500f || minAddrW + minCodeW + btnW + gap * 2f > w)
+        {
+            addrW = codeW = 0f;
+            return false;
+        }
+        float rem = w - btnW - gap * 2f;
+        float extra = MathF.Max(0f, rem - minAddrW - minCodeW);
+        addrW = minAddrW + extra * 0.62f;
+        codeW = MathF.Max(minCodeW, rem - addrW);
+        return true;
+    }
+
+    private float RenderAdbCodeTab(D2dTarget g, UiThemePalette t, float x, float y, float w)
+    {
+        string codeGuide = L10n.T("Phone.CodePairSteps");
+        string addrLabel = L10n.T("Phone.PairingAddressLabel");
+        string codeLabel = L10n.T("Phone.PairingCodeLabel");
+        string pairLabel = L10n.T("Phone.PairAndConnect");
+
+        float guideH = PhoneTextHeight(codeGuide, w);
+        g.DrawText(codeGuide, new UiRect(x, y, w, guideH), t.TextSecondary, 12f, wrap: true);
+        float rowY = y + guideH + 10f;
+
+        if (IsAdbCodeHorizontal(w, out float addrW, out float codeW, out float btnW))
+        {
+            const float gap = 8f;
+
+            g.DrawText(addrLabel, new UiRect(x, rowY, addrW, 18f), t.TextSecondary, 11.5f);
+            g.DrawText(codeLabel, new UiRect(x + addrW + gap, rowY, codeW, 18f), t.TextSecondary, 11.5f);
+            float inputY = rowY + 22f;
+
+            var address = new UiRect(x, inputY, addrW, 32f);
+            UiPrimitives.DrawTextBox(g, t, _hit, "phone.pairaddr", address, _pairAddress, "192.168.x.x:port",
+                focused: _actions.ActiveInlineEditTag == "phone.pairaddr", fontSize: 12.5f, enabled: !_busy);
+            _hit.DescribeControl("phone.pairaddr", address, addrLabel, UiAccessibleRole.TextBox, null, !_busy);
+
+            var code = new UiRect(address.Right + gap, inputY, codeW, 32f);
+            UiPrimitives.DrawTextBox(g, t, _hit, "phone.paircode", code, _pairCode, "000000",
+                focused: _actions.ActiveInlineEditTag == "phone.paircode", mono: true, fontSize: 15f, enabled: !_busy);
+            _hit.DescribeControl("phone.paircode", code, codeLabel, UiAccessibleRole.TextBox, null, !_busy, isPassword: true);
+
+            UiPrimitives.DrawAccentButton(g, t, _hit, "phone.pairbtn",
+                new UiRect(x + w - btnW, inputY, btnW, 32f), pairLabel,
+                enabled: !_busy && HasPairingInput, fontSize: 12f, tooltip: pairLabel);
+            return inputY + 32f;
+        }
+
+        float addrH = PhoneTextHeight(addrLabel, w);
+        g.DrawText(addrLabel, new UiRect(x, rowY, w, addrH), t.TextSecondary, 11.5f, wrap: true);
+        var addrBox = new UiRect(x, rowY + addrH + 4f, w, 32f);
+        UiPrimitives.DrawTextBox(g, t, _hit, "phone.pairaddr", addrBox, _pairAddress, "192.168.x.x:port",
+            focused: _actions.ActiveInlineEditTag == "phone.pairaddr", fontSize: 12.5f, enabled: !_busy);
+        _hit.DescribeControl("phone.pairaddr", addrBox, addrLabel, UiAccessibleRole.TextBox, null, !_busy);
+
+        float cy = addrBox.Bottom + 8f;
+        float codeH = PhoneTextHeight(codeLabel, w);
+        g.DrawText(codeLabel, new UiRect(x, cy, w, codeH), t.TextSecondary, 11.5f, wrap: true);
+        var codeBox = new UiRect(x, cy + codeH + 4f, w, 34f);
+        UiPrimitives.DrawTextBox(g, t, _hit, "phone.paircode", codeBox, _pairCode, "000000",
+            focused: _actions.ActiveInlineEditTag == "phone.paircode", mono: true, fontSize: 16f, enabled: !_busy);
+        _hit.DescribeControl("phone.paircode", codeBox, codeLabel, UiAccessibleRole.TextBox, null, !_busy, isPassword: true);
+
+        var btnRect = new UiRect(x, codeBox.Bottom + 10f, w, 32f);
+        UiPrimitives.DrawAccentButton(g, t, _hit, "phone.pairbtn", btnRect, pairLabel,
+            enabled: !_busy && HasPairingInput, fontSize: 12f);
+        return btnRect.Bottom;
+    }
+
+    private float RenderAdbDirectTab(D2dTarget g, UiThemePalette t, float x, float y, float w)
+    {
+        string directGuide = L10n.T("Phone.DirectConnectDesc");
+        string searchText = L10n.T("Phone.SearchSavedDevices");
+        string connectText = L10n.T("Phone.ConnectShort");
+
+        float directHintH = PhoneTextHeight(directGuide, w);
+        g.DrawText(directGuide, new UiRect(x, y, w, directHintH), t.TextSecondary, 12f, wrap: true);
+
+        float searchW = MathF.Min(w * 0.36f, MathF.Max(58f, PhoneTextWidth(searchText, 11.5f) + 20f));
+        float connectW = MathF.Min(w * 0.28f, MathF.Max(64f, PhoneTextWidth(connectText, 12f, 600) + 22f));
+        var manual = new UiRect(x, y + directHintH + 10f, MathF.Max(1f, w - searchW - connectW - 16f), 32f);
         if (_savedChoice == null)
         {
-            UiPrimitives.DrawTextBox(g, t, _hit, "phone.connaddr", manual, _connectAddress, focused: _actions.ActiveInlineEditTag == "phone.connaddr", enabled: !_busy);
+            UiPrimitives.DrawTextBox(g, t, _hit, "phone.connaddr", manual, _connectAddress, "192.168.x.x:port",
+                focused: _actions.ActiveInlineEditTag == "phone.connaddr", fontSize: 12.5f, enabled: !_busy);
             _hit.DescribeControl("phone.connaddr", manual, L10n.T("Phone.DirectConnectTitle"), UiAccessibleRole.TextBox, null, !_busy);
         }
         else
+        {
             UiPrimitives.DrawComboBox(g, t, _hit, "phone.saved", manual, SavedLabel(_savedChoice), enabled: !_busy);
+        }
+
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.searchsaved", new UiRect(manual.Right + 8f, manual.Y, searchW, 32f),
-            searchText, fontSize: 11f, enabled: !_busy && !_manualSearch);
-        UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.connbtn", new UiRect(direct.Right - pad - connectW, manual.Y, connectW, 32f),
-            connectText, fontSize: 11f, enabled: !_busy && (_savedChoice != null ? !_manualSearch : !string.IsNullOrWhiteSpace(_connectAddress)));
-        dy = manual.Bottom;
-        if (searchStatus != null)
-            g.DrawText(searchStatus, new UiRect(qx, dy + 6f, inner, searchH - 6f), t.TextSecondary, 12f, wrap: true);
-        dy += searchH;
+            searchText, fontSize: 11.5f, enabled: !_busy && !_manualSearch);
+
+        bool canConnect = !_busy && (_savedChoice != null ? !_manualSearch : !string.IsNullOrWhiteSpace(_connectAddress));
+        UiPrimitives.DrawAccentButton(g, t, _hit, "phone.connbtn", new UiRect(x + w - connectW, manual.Y, connectW, 32f),
+            connectText, fontSize: 12f, enabled: canConnect);
+
+        float dy = manual.Bottom;
+        if (_savedSearchStatus != null)
+        {
+            string searchStatus = L10n.T(_savedSearchStatus);
+            float sh = PhoneTextHeight(searchStatus, w);
+            g.DrawText(searchStatus, new UiRect(x, dy + 6f, w, sh), t.TextSecondary, 12f, wrap: true);
+            dy += 6f + sh;
+        }
         foreach (var device in _restorableUsb)
         {
             UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.restoreusb:" + AndroidDeviceIdentity.Key(device),
-                new UiRect(qx, dy + 8f, inner, 32f), string.Format(L10n.T("Phone.RestoreUsbDevice"), device.Name), enabled: !_busy, fontSize: 11f);
+                new UiRect(x, dy + 8f, w, 32f), string.Format(L10n.T("Phone.RestoreUsbDevice"), device.Name), enabled: !_busy, fontSize: 11.5f);
             dy += 40f;
         }
-        return direct.Bottom + 10f;
+        return dy;
     }
 }
 #endif

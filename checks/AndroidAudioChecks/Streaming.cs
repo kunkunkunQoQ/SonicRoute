@@ -25,15 +25,22 @@ internal static partial class Program
         var phone = new AndroidDevice("usb", "Fixture", "device", false, "streaming-fixture");
         var wifi = phone with { Serial = "127.0.0.1:12345", IsWifi = true };
         var other = phone with { HardwareId = "another-phone", Serial = "usb2" };
-        var defaults = new AndroidStreamSettings();
-        Check(defaults.AudioOptions() == "audio_bit_rate=128000"
-            && defaults.AudioCodec == "opus"
+        var legacyDefaults = new AndroidStreamSettings();
+        var defaults = AndroidStreamSettings.Default;
+        Check(defaults.AudioDecoder == AndroidStreamSettings.RawPcmDecoder
+            && defaults.AudioCodec == "raw"
+            && defaults.AudioOptions().Length == 0
             && defaults.AudioLatencyMode == AndroidStreamSettings.LatencyModeBalanced
             && defaults.EffectiveAudioLatencyMode == AudioLatencyMode.Balanced,
-            "default audio preserves Opus bitrate, automatic encoder, and balanced latency mode");
+            "default audio selects raw PCM with balanced latency mode and omits Opus CLI args");
+        Check(legacyDefaults.AudioOptions() == "audio_bit_rate=128000"
+            && legacyDefaults.AudioCodec == "opus"
+            && legacyDefaults.AudioLatencyMode == AndroidStreamSettings.LatencyModeBalanced
+            && legacyDefaults.EffectiveAudioLatencyMode == AudioLatencyMode.Balanced,
+            "automatic Opus settings preserve bitrate, automatic encoder, and balanced latency mode");
         var invalid = new AndroidStreamSettings("bad;touch", -1, "codec\nvalue", int.MaxValue, 0,
             AudioLatencyMode: "unknown-mode").Normalize();
-        Check(invalid == defaults, "corrupt values and shell metacharacters fall back to safe defaults");
+        Check(invalid == legacyDefaults, "corrupt values and shell metacharacters fall back to safe defaults");
         var highBounds = new AndroidStreamSettings("c2.android.opus.encoder", 320000, "c2.qti.avc.encoder", 50000000, 120).Normalize();
         Check(highBounds is { VideoBitRate: 50000000, MaxFps: 120 }, "upper-bound 50 Mbps and 120 fps pass normalization");
         var parsedDetails = AdbClient.ParseEncoders(

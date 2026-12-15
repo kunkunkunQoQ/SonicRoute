@@ -1,11 +1,13 @@
 param([ValidateSet('Full','Lite')][string]$Edition = 'Full',
       [ValidateSet('x64','arm64')][string]$Architecture = 'x64', [string]$DotnetPath,
       [string]$OutputRoot, [switch]$NoReadyToRun, [string]$LocalBindingDirectory,
-      [string]$VsRoot, [string]$ToolCache, [ValidateSet('Stable','Beta')][string]$Channel = 'Stable')
+      [string]$VsRoot, [string]$ToolCache, [ValidateSet('Stable','Beta')][string]$Channel = 'Stable', [switch]$ExcludeHolidays)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-$lab = Split-Path -Parent $repo
-if (!$OutputRoot) { $OutputRoot = Join-Path $lab "outputs/native-product-$($Channel.ToLowerInvariant())/editions" }
+. (Join-Path $PSScriptRoot 'WorkspaceOutputs.ps1')
+$lab = Resolve-WorkspaceContainerRoot -StartPath $repo
+$outputsRoot = Resolve-WorkspaceOutputsRoot -StartPath $repo
+if (!$OutputRoot) { $OutputRoot = Join-Path $outputsRoot "native-product-$($Channel.ToLowerInvariant())/editions" }
 $OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 if (!$OutputRoot.StartsWith($lab + '\',[StringComparison]::OrdinalIgnoreCase)) { throw 'Edition artifacts must stay inside the Lab.' }
 function Assert-EditionPath([string]$Path) {
@@ -18,9 +20,7 @@ function Assert-EditionPath([string]$Path) {
 Assert-EditionPath $OutputRoot
 . (Join-Path $PSScriptRoot 'Updates\ReleaseLayout.ps1')
 $dotnet = Resolve-ReleaseDotnet $DotnetPath
-$env:DOTNET_CLI_HOME = Join-Path $lab 'outputs\dotnet-home'
-$env:NUGET_PACKAGES = Join-Path $lab 'outputs\nuget-packages'
-$env:DOTNET_CLI_TELEMETRY_OPTOUT = '1'
+Initialize-SharedDotnetCache -OutputsRoot $outputsRoot
 $destination = Join-Path $OutputRoot ($Edition + '-' + $Architecture)
 Assert-EditionPath $destination
 $version = [string]([xml](Get-Content -LiteralPath (Join-Path $repo 'build\Version.props') -Raw)).Project.PropertyGroup.SonicRouteVersion
@@ -48,11 +48,12 @@ $active = @(Get-Process -Name 'SonicRoute*' -ErrorAction SilentlyContinue | Wher
 })
 if ($active.Count) { throw 'This edition output or named package is running; keep it unchanged until it exits.' }
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
-$log = Join-Path $OutputRoot "build/$Edition-$Architecture/publish.log"
+$logVariant = if ($ExcludeHolidays) { "$Edition-$Architecture-noholidays" } else { "$Edition-$Architecture" }
+$log = Join-Path $OutputRoot "build/$logVariant/publish.log"
 # -NoReadyToRun remains accepted for callers of the former managed build.
 # NuGet uses the common temp directory for locks on the shared package cache.
 & (Join-Path $repo 'Native/Build-Product.ps1') -Edition $Edition -Architecture $Architecture -Dotnet $dotnet `
-    -OutputRoot $OutputRoot -PublishDirectory $publishDirectory -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel | Out-Null
+    -OutputRoot $OutputRoot -PublishDirectory $publishDirectory -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel -ExcludeHolidays:$ExcludeHolidays | Out-Null
 $temporaryAsset = Join-Path $OutputRoot ($variant.Asset + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 if ($Edition -eq 'Lite' -and (Test-Path -LiteralPath (Join-Path $publishDirectory 'AndroidRuntime'))) { throw 'Lite output contains phone runtime files.' }
 # Only the single executable is distributed; legacy loose files in a reused Full build

@@ -14,5 +14,9 @@
   "Bluetooth.WindowsPlayback": "Windows で再生",
   "Bluetooth.Failed": "接続できませんでした",
   "Bluetooth.Disconnecting": "切断中…",
-  "Bluetooth.SettingsFailed": "Windows の Bluetooth 設定を開けませんでした。"
+  "Bluetooth.SettingsFailed": "Windows の Bluetooth 設定を開けませんでした。",
+  "Bluetooth.Off": "オフ",
+  "Bluetooth.On": "オン",
+  "Bluetooth.ConnectedCount": "{0} 台接続中",
+  "Bluetooth.PairedSources": "ペアリング済み Bluetooth 音源"
 }

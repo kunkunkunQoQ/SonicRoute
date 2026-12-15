@@ -42,6 +42,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
     private readonly HashSet<Guid> _requestedIcons = [];
     private readonly Dictionary<Guid, int> _iconRetries = [];
     private readonly HashSet<Guid> _pendingIcons = [];
+    private readonly Dictionary<Guid, TaskCompletionSource<WindowsLinkRelayOfferResult>> _outgoingRelayOffers = [];
     private IDisposable? _watch;
     private Channel<WindowsLinkApp[]>? _publishing;
     private WindowsLinkApp[] _sentApps = [], _apps = [];
@@ -49,6 +50,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
     private bool _disposing, _loadingIcons, _advertisedCapture, _catalogSelected;
     private volatile bool _ready;
     internal bool Ready { get => _ready; set => _ready = value; }
+    internal bool RemoteSupportsRelaySync { get; private set; }
     internal Task Established => _established.Task;
     internal string Id { get; private set; } = "";
     internal string Name { get; private set; } = "";
@@ -114,7 +116,9 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
             _advertisedCapture = WindowsLinkCatalog.CanAttemptCapture || WindowsLinkCatalog.CanAttemptSystemCapture;
             // PCM support belongs to the wire protocol. A receive request checks the actual local renderer.
             var hello = new WindowsLinkHello(WindowsLinkProtocol.Version,
-                WindowsLinkProtocol.PcmCapability | (_advertisedCapture ? WindowsLinkProtocol.CaptureCapability : 0),
+                WindowsLinkProtocol.PcmCapability
+                    | (_advertisedCapture ? WindowsLinkProtocol.CaptureCapability : 0)
+                    | WindowsLinkProtocol.RelaySyncCapability,
                 _owner.Name, known != null, requestPairing, SrapClient.NearbyCommitment(_network.Identity.Fingerprint, nonce),
                 WindowsFileLane.Version, _network.Port, FileSession, ExtendedFiles: true);
             await SendAsync(WindowsLinkMessage.Hello, Guid.Empty,
@@ -124,6 +128,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
             if (remote == null || Outgoing && remote.Pair)
                 throw new InvalidDataException("Invalid Windows Link hello.");
             Name = WindowsLinkProtocol.Name(remote.Name);
+            RemoteSupportsRelaySync = (remote.Capabilities & WindowsLinkProtocol.RelaySyncCapability) != 0;
             if (remote.FilePort is > 0 and <= ushort.MaxValue &&
                 remote.FileSession != Guid.Empty)
             {
@@ -333,10 +338,110 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
             case WindowsLinkMessage.FileSettings:
             case WindowsLinkMessage.Heartbeat:
                 break;
+            case WindowsLinkMessage.RelayOffer:
+                ReceiveRelayOffer(id, payload.ToArray());
+                break;
+            case WindowsLinkMessage.RelayOfferReply:
+                ReceiveRelayOfferReply(id, payload.Span);
+                break;
             default:
                 if (type > WindowsLinkMessage.FileSettings) break;
                 throw new InvalidDataException("Unexpected Windows Link message.");
         }
+    }
+
+    internal async Task<WindowsLinkRelayOfferResult> SendRelayOfferAsync(WindowsLinkRelayOffer offer, CancellationToken cancellationToken)
+    {
+        if (!Ready || !RemoteSupportsRelaySync) throw new NotSupportedException("The remote computer does not support relay sync.");
+        Guid offerId = Guid.NewGuid();
+        var pending = new TaskCompletionSource<WindowsLinkRelayOfferResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        lock (_gate)
+        {
+            if (_disposing || !Ready) throw new IOException("Windows Link peer disconnected.");
+            _outgoingRelayOffers.Add(offerId, pending);
+        }
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(Token, cancellationToken);
+        deadline.CancelAfter(TimeSpan.FromSeconds(65));
+        byte[] payload = JsonSerializer.SerializeToUtf8Bytes(offer, WindowsLinkJson.Default.WindowsLinkRelayOffer);
+        try
+        {
+            await SendAsync(WindowsLinkMessage.RelayOffer, offerId, payload, deadline.Token).ConfigureAwait(false);
+            return await pending.Task.WaitAsync(deadline.Token).ConfigureAwait(false);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(payload);
+            lock (_gate) _outgoingRelayOffers.Remove(offerId);
+        }
+    }
+
+    private void ReceiveRelayOffer(Guid id, byte[] payload)
+    {
+        WindowsLinkRelayOffer? offer = null;
+        try
+        {
+            offer = JsonSerializer.Deserialize(payload, WindowsLinkJson.Default.WindowsLinkRelayOffer);
+        }
+        catch (JsonException) { }
+        finally { CryptographicOperations.ZeroMemory(payload); }
+
+        if (offer == null || _owner.FindTrust(Id) is not { Paused: false }
+            || !WindowsLinkRelayTransport.TryNormalizeEndpoint(offer.Endpoint, out string endpoint)
+            || !WindowsLinkRelayTransport.IsValidToken(offer.Token?.Trim())
+            || !WindowsLinkRelayTransport.TryNormalizeFingerprint(offer.CertificateFingerprint, out string? fp))
+        {
+            Queue(() => SendRelayOfferReplyAsync(id, WindowsLinkRelayOfferResult.Declined));
+            return;
+        }
+        var normalized = new WindowsLinkRelayOffer(endpoint, offer.Token!.Trim(), fp);
+        Queue(async () =>
+        {
+            var decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(60));
+            var pending = new WindowsLinkPendingRelayOffer(Id, Name, normalized, decision, () => decision.TrySetResult(false));
+            if (!_network.PresentRelayOffer(this, pending))
+            {
+                await SendRelayOfferReplyAsync(id, WindowsLinkRelayOfferResult.Busy).ConfigureAwait(false);
+                return;
+            }
+            var reply = WindowsLinkRelayOfferResult.Declined;
+            try
+            {
+                bool approved = await decision.Task.WaitAsync(timeout.Token).ConfigureAwait(false);
+                if (approved)
+                {
+                    await _owner.SetRelayAsync(normalized.Endpoint, normalized.Token, normalized.CertificateFingerprint).ConfigureAwait(false);
+                    reply = WindowsLinkRelayOfferResult.Accepted;
+                }
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("WindowsLink.RelayOffer", error);
+            }
+            finally
+            {
+                _network.ClearRelayOffer(this, pending);
+            }
+            if (!Token.IsCancellationRequested)
+                await SendRelayOfferReplyAsync(id, reply).ConfigureAwait(false);
+        });
+    }
+
+    private void ReceiveRelayOfferReply(Guid id, ReadOnlySpan<byte> payload)
+    {
+        var result = payload[0] <= (byte)WindowsLinkRelayOfferResult.Busy
+            ? (WindowsLinkRelayOfferResult)payload[0] : WindowsLinkRelayOfferResult.Declined;
+        TaskCompletionSource<WindowsLinkRelayOfferResult>? pending;
+        lock (_gate) _outgoingRelayOffers.TryGetValue(id, out pending);
+        pending?.TrySetResult(result);
+    }
+
+    private async Task SendRelayOfferReplyAsync(Guid id, WindowsLinkRelayOfferResult result)
+    {
+        try { await SendAsync(WindowsLinkMessage.RelayOfferReply, id, new byte[] { (byte)result }, Token).ConfigureAwait(false); }
+        catch (Exception error) when (error is IOException or OperationCanceledException or ObjectDisposedException or TimeoutException) { }
     }
 
     internal void SelectCatalog(bool visible)
@@ -805,6 +910,7 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
         {
             Task[] pending;
             WindowsLinkReceive[] sources;
+            TaskCompletionSource<WindowsLinkRelayOfferResult>[] offers;
             bool reconnect;
             lock (_gate)
             {
@@ -814,9 +920,12 @@ internal sealed partial class WindowsLinkPeer : IAsyncDisposable
                 pending = _jobs.ToArray();
                 sources = _receiving.Values.ToArray();
                 _receiving.Clear();
+                offers = _outgoingRelayOffers.Values.ToArray();
+                _outgoingRelayOffers.Clear();
             }
             Abort();
             _established.TrySetCanceled(Token);
+            foreach (var offer in offers) offer.TrySetCanceled(Token);
             _watch?.Dispose();
             _publishing?.Writer.TryComplete();
             _network.Released(this, reconnect);

@@ -7,7 +7,24 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class ProductAutomation
 {
+    // The scheduler awaits each step in order, including intentional repeated
+    // adjustments. Deduplication is scoped to one command, never across steps.
     internal async Task<bool> ExecuteStepAsync(AutoRuleStep step, ExecutionHistoryStep? detail, CancellationToken token)
+    {
+        try { return await ExecuteAudioStepAsync(step, detail, token).ConfigureAwait(false); }
+        catch (LinkFailure error)
+        {
+            if (detail != null)
+            {
+                detail.SucceededTargets = error.Succeeded;
+                detail.TotalTargets = error.Total;
+                detail.Reason = "partial_failure";
+            }
+            return false;
+        }
+    }
+
+    private async Task<bool> ExecuteAudioStepAsync(AutoRuleStep step, ExecutionHistoryStep? detail, CancellationToken token)
     {
         if (step.Action is AutoRuleAction.ShowQuickPanel or AutoRuleAction.HideQuickPanel)
             return await FeedbackAsync(step.Action == AutoRuleAction.ShowQuickPanel ? FeedbackKind.ShowPanel : FeedbackKind.HidePanel, "", "", token);
@@ -23,12 +40,26 @@ internal sealed partial class ProductAutomation
             if (step.Action == AutoRuleAction.ResetAllAppRouting) return audio.ResetRoutes();
 
             bool targetApp = AutoRuleActions.NeedsApp(step.Action);
+            if (AutoRuleActions.NeedsDevice(step.Action) && !audio.Groups.ValidOutputTarget(step))
+            {
+                if (detail != null) detail.Reason = "group_missing";
+                return false;
+            }
+            if (targetApp && (AutoRuleActions.GroupOnly(step.Action) || AudioGroup.IsTarget(step.TargetApp)))
+            {
+                if (!AutoRuleActions.CanTargetGroup(step.Action))
+                {
+                    if (detail != null) detail.Reason = "unsupported";
+                    return false;
+                }
+                return await ExecuteGroupAsync(step, detail, token).ConfigureAwait(false);
+            }
             bool current = step.Action is AutoRuleAction.SetCurrentAppInputMute or AutoRuleAction.ToggleCurrentAppInputMute;
             int pid = 0;
             AudioAppInfo? app = null;
             if (current || targetApp)
             {
-                app = current ? host.CurrentApp.Resolve() : FindApp(step.TargetApp);
+                app = current ? host.CurrentApp.Resolve() : FindApp(step.TargetApp ?? "");
                 if (app == null) { if (detail != null) detail.Reason = "app_unavailable"; return false; }
                 pid = checked((int)app.ProcessId);
                 if (detail != null) { detail.TargetPid = app.IsExternal ? null : pid; detail.TargetSourceId = app.ExternalSourceId; detail.TargetApp = AppDisplayName.Get(app); }
@@ -61,6 +92,11 @@ internal sealed partial class ProductAutomation
                 string target = string.IsNullOrWhiteSpace(step.TargetDeviceId)
                     ? (input ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId)
                     : step.TargetDeviceId;
+                if (detail != null && audio.Groups.Target(target) is { } group)
+                {
+                    detail.TargetDeviceId = group.Target;
+                    detail.TargetDeviceName = group.Name;
+                }
 #if SONICROUTE_PHONE
                 if (app is { IsExternal: true })
                     return flow == Flow.Render && audio.ExternalAudio is { } bridge && Success(await bridge.SetExternalOutputAsync(app, target));
@@ -190,7 +226,7 @@ internal sealed partial class ProductAutomation
             bool output = action is HotkeyActions.ActSetDefaultOutput or HotkeyActions.ActSwitchAllOutput;
             bool system = action is HotkeyActions.ActSetDefaultOutput or HotkeyActions.ActSetDefaultInput;
             var flow = output ? Flow.Render : Flow.Capture;
-            var devices = (output && !system ? audio.RenderDevicesWithPhone(includePhoneCurrent: true) : ProductAudio.Devices(flow))
+            var devices = (output && !system ? audio.AppOutputChoices(null, audio.RenderDevicesWithPhone(includePhoneCurrent: true)) : ProductAudio.Devices(flow))
                 .Where(d => config.IsDeviceShown((EDataFlow)flow, d.PreferenceId)).ToList();
             string defaultId = output ? AudioService.SystemDefaultDeviceId : AudioService.SystemDefaultInputDeviceId;
             if (!system && config.IsDeviceShown((EDataFlow)flow, defaultId))
@@ -209,7 +245,8 @@ internal sealed partial class ProductAutomation
             if (!output && singleApp == null) apps.RemoveAll(a => a.IsExternal);
             if (!system && apps.Count == 0) throw new InvalidOperationException(L10n.T("Ov.NoSession"));
             if (singleApp != null) host.CurrentApp.RecordUsedApp(singleApp);
-            string? old = system ? ProductAudio.DefaultId(flow) : audio.ReadRoute(apps[0], flow);
+            string? old = system ? ProductAudio.DefaultId(flow) : output ? audio.ReadRoute(apps[0], flow)
+                : audio.ReadDeviceRoute(checked((int)apps[0].ProcessId), flow);
 #if SONICROUTE_PHONE
             if (!system && output && apps[0].IsExternal && audio.ExternalAudio is { } source)
                 old = source.AddressedOutput(apps[0], old);
@@ -217,6 +254,7 @@ internal sealed partial class ProductAutomation
             old ??= action == HotkeyActions.ActSwitchInput ? defaultId : ProductAudio.DefaultId(flow);
             int index = devices.FindIndex(d => Same(d.Id, old));
             var target = devices[DeviceCycle.Index(index, devices.Count, steps < 0, Math.Abs(steps))];
+            bool notSaved = false;
             if (system)
             {
                 if (!audio.SetDefault(flow, target.Id) || !Same(ProductAudio.DefaultId(flow, Role.Console), target.Id) ||
@@ -241,8 +279,12 @@ internal sealed partial class ProductAutomation
                             }
 #endif
                             int appPid = checked((int)a.ProcessId);
-                            if (Success(await audio.SelectOutputAsync(appPid, target.Id)) &&
-                                Same(audio.ReadRoute(appPid, flow) ?? defaultId, target.Id)) writes++;
+                            var reply = await audio.SelectOutputAsync(appPid, target.Id);
+                            if (Success(reply) && Same(audio.ReadRoute(appPid, flow) ?? defaultId, target.Id))
+                            {
+                                notSaved |= RouteFeedback.AppliedNotSaved(reply.Text);
+                                writes++;
+                            }
                         }
                         else if (audio.SetRoute((int)a.ProcessId, flow, target.Id)
                             && Same(audio.ReadRoute((int)a.ProcessId, flow) ?? defaultId, target.Id))
@@ -257,7 +299,7 @@ internal sealed partial class ProductAutomation
             string devLabel = config.DeviceNames.TryGetValue(target.Id, out string? name) && !string.IsNullOrWhiteSpace(name) ? name : target.Name;
             string prefix = output ? "🔊 " : "🎙️ ";
             string title = singleApp != null ? AppDisplayName.Get(singleApp) : HotkeyActions.DisplayName(action);
-            return new(title, prefix + devLabel);
+            return new(title, notSaved ? L10n.T("St.SaveFailed") : prefix + devLabel);
         }
 
         int step = Math.Clamp(config.VolumeStep, 1, 20);

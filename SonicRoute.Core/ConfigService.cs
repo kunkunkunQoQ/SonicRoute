@@ -165,7 +165,97 @@ namespace SonicRoute.Core
         /// <summary>应用路由画布布局：稳定应用标识 → 缩放、偏移及节点坐标（仅保存用户调整过的应用）。</summary>
         public Dictionary<string, AppCanvasLayout> AppCanvasLayouts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+        // Immutable by convention, like the existing group/member records. A single reference
+        // is the version token: membership, groups and pending handoffs cannot drift apart.
+        public sealed class PlaybackRoutes(AudioGroup[] groups, PendingPlaybackRoute[]? pending)
+        {
+            public AudioGroup[] Groups { get; } = groups;
+            public PendingPlaybackRoute[]? Pending { get; } = pending;
+            private Dictionary<string, (AudioGroup Group, GroupMember Member)>? _index;
+
+            public IReadOnlyDictionary<string, (AudioGroup Group, GroupMember Member)> Members
+            {
+                get
+                {
+                    if (Volatile.Read(ref _index) is { } current) return current;
+                    var map = new Dictionary<string, (AudioGroup, GroupMember)>(StringComparer.Ordinal);
+                    foreach (var group in Groups)
+                        foreach (var member in group.Members) map.Add(member.Key, (group, member));
+                    return Interlocked.CompareExchange(ref _index, map, null) ?? map;
+                }
+            }
+        }
+
+        private PlaybackRoutes _playback = new([], null);
+        public PlaybackRoutes ReadPlaybackRoutes() => Volatile.Read(ref _playback);
+
+        public bool TryPublishPlaybackRoutes(PlaybackRoutes expected, AudioGroup[] groups, PendingPlaybackRoute[]? pending)
+        {
+            var updated = new PlaybackRoutes(groups, pending);
+            // Reject duplicate ownership before publishing; never hide it by picking the first row.
+            var members = updated.Members;
+            if (pending != null)
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                if (pending.Any(p => members.ContainsKey(p.Key) || !seen.Add(p.Key)))
+                    throw new InvalidOperationException("Grouped and direct routes overlap.");
+            }
+            return ReferenceEquals(Interlocked.CompareExchange(ref _playback, updated, expected), expected);
+        }
+
+        // Preserve the two serialized fields for existing profiles. Deserialization is followed
+        // by normalization before the profile is exposed to routing workers.
+        public AudioGroup[] AudioGroups
+        {
+            get => ReadPlaybackRoutes().Groups;
+            set => Volatile.Write(ref _playback, new(value ?? [], PendingPlaybackRoutes));
+        }
+
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public PendingPlaybackRoute[]? PendingPlaybackRoutes
+        {
+            get => ReadPlaybackRoutes().Pending;
+            set => Volatile.Write(ref _playback, new(AudioGroups, value));
+        }
+
+        private void NormalizePlaybackRoutes() =>
+            Volatile.Write(ref _playback, NormalizePlaybackRoutes(ReadPlaybackRoutes()));
+
+        internal static PlaybackRoutes NormalizePlaybackRoutes(PlaybackRoutes current)
+        {
+            var pending = new List<PendingPlaybackRoute>();
+            var groups = AudioGroup.Normalize(current.Groups, pending);
+            var seen = new HashSet<string>(groups.SelectMany(g => g.Members).Select(m => m.Key), StringComparer.Ordinal);
+            foreach (var route in current.Pending ?? [])
+                if (AudioGroup.StableKey(route?.Key) is { } key && AudioGroup.Device(route?.Output) is { } output)
+                    pending.Add(new(key, output, AudioGroup.Device(route!.Input), AudioGroup.Unique(route.Forwards)));
+            var next = pending.Where(r => seen.Add(r.Key)).ToArray();
+            return new(groups, next.Length == 0 ? null : next);
+        }
+
         private Dictionary<string, Dictionary<string, MirrorGainState>>? _captureForwardGains;
+
+        /// <summary>播放音量联动。每个控制对象独立保存选中的稳定输出标识。</summary>
+        // Immutable after publication. Readers and save snapshots share the same generation.
+        private Dictionary<string, string[]>? _playbackVolumeLinks;
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string[]>? PlaybackVolumeLinks
+        {
+            get => Volatile.Read(ref _playbackVolumeLinks);
+            set => Volatile.Write(ref _playbackVolumeLinks, value);
+        }
+
+        public void SetPlaybackVolumeLink(string scope, string? output)
+        {
+            var next = new Dictionary<string, string[]>(PlaybackVolumeLinks ?? new(), StringComparer.Ordinal);
+            var list = next.TryGetValue(scope, out var previous) ? previous.ToList() : new List<string>();
+            if (output == null) list.Clear();
+            else if (list.RemoveAll(id => StringComparer.OrdinalIgnoreCase.Equals(id, output)) == 0)
+                list.Add(output);
+            if (list.Count == 0) next.Remove(scope);
+            else next[scope] = list.ToArray();
+            PlaybackVolumeLinks = next.Count == 0 ? null : next;
+        }
 
         /// <summary>捕获转发设置：稳定应用标识 → 输出端点 → 增益、静音及上限。</summary>
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
@@ -195,6 +285,16 @@ namespace SonicRoute.Core
 
         /// <summary>强调色：blue / green / purple。</summary>
         public string Accent { get; set; } = "blue";
+
+        /// <summary>启用中外大型节日彩蛋（按需加载、不用自动卸载：启动零开销，平日与隐藏时零内存与 CPU 占用）。</summary>
+        public bool HolidayEasterEggsEnabled { get; set; } = true;
+
+        /// <summary>节日期间自动套用节日限定配色（默认开启，不改写原 Accent，节后或关闭即自动复原）。</summary>
+        public bool HolidayAutoAccent { get; set; } = true;
+
+        /// <summary>节日彩蛋预览覆盖（空或 auto = 跟随真实日期；可指定节日 ID 随时预览）。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public string? HolidayPreviewId { get; set; }
 
 
         /// <summary>默认打开的应用：recent(最近使用) / last(上次操作) / fixed(指定)。</summary>
@@ -372,6 +472,22 @@ namespace SonicRoute.Core
             AppNames = NormalizeMap(AppNames);
             AppIcons = AppIconFiles.NormalizeMappings(AppIcons);
             AppCanvasLayouts = NormalizeCanvasLayouts(AppCanvasLayouts);
+            NormalizePlaybackRoutes();
+            if (PlaybackVolumeLinks is { } links)
+            {
+                var clean = new Dictionary<string, string[]>(StringComparer.Ordinal);
+                foreach (var pair in links)
+                {
+                    if (pair.Value == null || pair.Key != "system" && AudioGroup.StableKey(pair.Key) != pair.Key &&
+                        !AudioGroups.Any(g => g.Target == pair.Key)) continue;
+                    var ids = pair.Value.Where(id => !string.IsNullOrWhiteSpace(id) &&
+                            !id.StartsWith("{0.0.1.", StringComparison.OrdinalIgnoreCase) &&
+                            !string.Equals(id, AudioService.SystemDefaultInputDeviceId, StringComparison.OrdinalIgnoreCase))
+                        .Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                    if (ids.Length != 0) clean[pair.Key] = ids;
+                }
+                PlaybackVolumeLinks = clean.Count == 0 ? null : clean;
+            }
             CaptureForwardGains = NormalizeCaptureForwardGains(CaptureForwardGains);
         }
 
@@ -470,17 +586,28 @@ namespace SonicRoute.Core
 #if NET10_0_OR_GREATER
         internal void RestoreFrom(AppConfig snapshot)
         {
-            // Reuse the generated AOT field contract. Never share mutable collections with the checkpoint.
+            // Playback is restored by compare/exchange, not by two independent JSON setters.
             var copy = snapshot.Snapshot();
             foreach (var property in PersistenceJsonContext.Default.AppConfig.Properties)
-                if (property.Get is { } get && property.Set is { } set) set(this, get(copy));
+                if (property.Name is not (nameof(AudioGroups) or nameof(PendingPlaybackRoutes)) &&
+                    property.Get is { } get && property.Set is { } set) set(this, get(copy));
             _micMuteOsdDefaultInputPersistent = copy._micMuteOsdDefaultInputPersistent;
+        }
+
+        internal AppConfig WithPlayback(PlaybackRoutes routes)
+        {
+            var copy = (AppConfig)MemberwiseClone();
+            copy._playback = routes;
+            return copy;
         }
 #endif
 
-        public AppConfig Snapshot()
+        public AppConfig Snapshot() => Snapshot(out _);
+
+        internal AppConfig Snapshot(out PlaybackRoutes captured)
         {
             var copy = (AppConfig)MemberwiseClone();
+            captured = copy._playback;
             if (AdditionalFields != null) copy.AdditionalFields = new(AdditionalFields, StringComparer.Ordinal);
             copy.HiddenOutputDevices = new(HiddenOutputDevices ?? new());
             copy.HiddenInputDevices = new(HiddenInputDevices ?? new());
@@ -493,6 +620,7 @@ namespace SonicRoute.Core
             copy.AppNames = new(AppNames ?? new(), AppNames?.Comparer ?? StringComparer.Ordinal);
             copy.AppIcons = new(AppIcons ?? new(), AppIcons?.Comparer ?? StringComparer.OrdinalIgnoreCase);
             copy.AppCanvasLayouts = NormalizeCanvasLayouts(AppCanvasLayouts);
+            copy.NormalizePlaybackRoutes();
             copy.CaptureForwardGains = NormalizeCaptureForwardGains(CaptureForwardGains);
             return copy;
         }
@@ -526,19 +654,59 @@ namespace SonicRoute.Core
         private static readonly object _lock = new();
         private static readonly object _writeLock = new();
         private static long _saveVersion;
-        private static (AppConfig Config, long Version)? _pendingSave;
+        private static (AppConfig Config, AppConfig.PlaybackRoutes Routes, long Version)? _pendingSave;
         private static Task _saveTask = Task.CompletedTask;
         public static event Action<bool>? SaveCompleted;
+        public static event Action<AppConfig>? PlaybackRestored;
+
+        // Only call under _writeLock and _lock, after committing or loading a coherent baseline.
+        private static void CommitBaseline(AppConfig snapshot)
+        {
+            _committedSnapshot = snapshot;
+#if NET10_0_OR_GREATER
+            Volatile.Write(ref _exportBaseline, new(snapshot, _diskConfig, _diskIncludesSharedChanges));
+#endif
+        }
+
+        private static void NotifyPlaybackRestored(AppConfig? live)
+        {
+            if (live == null) return;
+            try { PlaybackRestored?.Invoke(live); }
+            catch (Exception error) { ExceptionDiagnostics.Record("Config.PlaybackRestored", error); }
+        }
+
+        // Never publish an older save over a group edit queued while waiting for another process.
+        private static AppConfig? CommitWrite(AppConfig snapshot, AppConfig.PlaybackRoutes captured,
+            AppConfig.PlaybackRoutes? refresh, long version)
+        {
+            lock (_lock)
+            {
+                AppConfig? changed = null;
+#if NET10_0_OR_GREATER
+                if (refresh != null && version == _saveVersion && _cache is { } live)
+                {
+                    var detached = AppConfig.NormalizePlaybackRoutes(refresh);
+                    if (live.TryPublishPlaybackRoutes(captured, detached.Groups, detached.Pending))
+                    {
+                        changed = live;
+                        _publishedSnapshot = snapshot = snapshot.WithPlayback(refresh);
+                    }
+                }
+#endif
+                CommitBaseline(snapshot);
+                return changed;
+            }
+        }
 
         /// <summary>Called by the settings owner: capture now, coalesce only not-yet-committed saves.</summary>
         public static void QueueSave(AppConfig config)
         {
-            var snapshot = config.Snapshot();
             lock (_lock)
             {
+                var snapshot = config.Snapshot(out var routes);
                 _cache = config;
                 _publishedSnapshot = snapshot;
-                _pendingSave = (snapshot, ++_saveVersion);
+                _pendingSave = (snapshot, routes, ++_saveVersion);
                 if (_saveTask.IsCompleted) _saveTask = Task.Run(DrainSaves);
             }
         }
@@ -547,13 +715,14 @@ namespace SonicRoute.Core
         {
             while (true)
             {
-                (AppConfig Config, long Version) pending;
+                (AppConfig Config, AppConfig.PlaybackRoutes Routes, long Version) pending;
                 lock (_lock)
                 {
                     if (!_pendingSave.HasValue) { _saveTask = Task.CompletedTask; return; }
                     pending = _pendingSave.Value; _pendingSave = null;
                 }
                 bool saved = false, current = false;
+                AppConfig? changed = null;
                 try
                 {
                     string json = JsonSerializer.Serialize(pending.Config, WriteContract);
@@ -563,13 +732,21 @@ namespace SonicRoute.Core
                         if (current)
                         {
                             Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath)!);
-                            WriteConfig(json);
-                            lock (_lock) _committedSnapshot = pending.Config;
+                            var refresh = WriteConfig(json);
+                            changed = CommitWrite(pending.Config, pending.Routes, refresh, pending.Version);
                             saved = true;
                         }
                     }
                 }
-                catch (Exception ex) { ExceptionDiagnostics.Record("Config.QueueSave", ex); }
+                catch (Exception ex)
+                {
+                    ExceptionDiagnostics.Record("Config.QueueSave", ex);
+#if NET10_0_OR_GREATER
+                    lock (_writeLock)
+                        changed = RestoreChanges(pending.Config, pending.Routes, pending.Version, ex, commit: false);
+#endif
+                }
+                NotifyPlaybackRestored(changed);
                 lock (_lock) current = pending.Version == _saveVersion;
                 if (current) try { SaveCompleted?.Invoke(saved); } catch { }
             }
@@ -647,7 +824,7 @@ namespace SonicRoute.Core
                 {
                     // A settings owner can publish a queued save while this cold read is in progress.
                     if (_cache != null) return _cache;
-                    _committedSnapshot = _publishedSnapshot = cfg.Snapshot();
+                    CommitBaseline(_publishedSnapshot = cfg.Snapshot());
                     return _cache = cfg;
                 }
             }
@@ -671,17 +848,19 @@ namespace SonicRoute.Core
             AtomicFile.BackupBeforeWrite(ConfigPath, BackupPath);
         }
 
-        private static void WriteConfig(string json)
+        private static AppConfig.PlaybackRoutes? WriteConfig(string json)
         {
+            AppConfig.PlaybackRoutes? refresh = null;
 #if NET10_0_OR_GREATER
             using var profile = ProfileWriteLease.Acquire();
-            bool merged = MergeOtherEditionChanges(ref json, _committedSnapshot, _diskConfig, _diskIncludesSharedChanges);
+            bool merged = MergeOtherEditionChanges(ref json, _committedSnapshot, _diskConfig, _diskIncludesSharedChanges, out refresh);
 #endif
             BackupBeforeWrite();
             AtomicFile.WriteAllText(ConfigPath, json);
 #if NET10_0_OR_GREATER
             RememberDiskConfig(json, merged);
 #endif
+            return refresh;
         }
 
         public static void Save(AppConfig config)
@@ -700,32 +879,100 @@ namespace SonicRoute.Core
             WriteSnapshot(config, restoreOnFailure: true, out sharedConflict);
 #endif
 
+#if NET10_0_OR_GREATER
+        // A failed queued slider edit can still be retried by the owner. A membership
+        // transfer cannot: restoring an old owner must also withdraw its replacement
+        // and any pending direct handoff before signalling the routing workers.
+        private static bool SameOwnership(AppConfig.PlaybackRoutes attempted, AppConfig.PlaybackRoutes target)
+        {
+            // Ignore a completed one-shot handoff: rearming it on a busy backup
+            // would make the recovery worker repeat the same device write forever.
+            if (attempted.Groups.Length != target.Groups.Length || attempted.Members.Count != target.Members.Count)
+                return false;
+            foreach (var (proposed, saved) in attempted.Groups.Zip(target.Groups))
+            {
+                if (proposed.Id != saved.Id || proposed.Output != saved.Output || proposed.Input != saved.Input ||
+                    !Same(proposed.Forwards, saved.Forwards)) return false;
+                foreach (var member in proposed.Members)
+                    if (!target.Members.TryGetValue(member.Key, out var owner) || owner.Group.Id != proposed.Id ||
+                        member.Input != owner.Member.Input || !Same(member.Forwards, owner.Member.Forwards)) return false;
+            }
+            foreach (var route in attempted.Pending ?? [])
+                if (target.Pending?.FirstOrDefault(p => p.Key == route.Key) is not { } saved ||
+                    route.Output != saved.Output || route.Input != saved.Input || !Same(route.Forwards, saved.Forwards))
+                    return false;
+            return true;
+
+            static bool Same(GroupForward[]? a, GroupForward[]? b) =>
+                a == null ? b == null : b != null && a.AsSpan().SequenceEqual(b);
+        }
+
+        private static AppConfig? RestoreChanges(AppConfig attempted, AppConfig.PlaybackRoutes captured,
+            long version, Exception error, bool commit)
+        {
+            lock (_lock)
+            {
+                if (version != _saveVersion || _committedSnapshot is not { } last || _cache is not { } live) return null;
+                var fresh = (error as SharedSettingsConflictException)?.CurrentRoutes;
+                var target = fresh ?? last.ReadPlaybackRoutes();
+                var proposed = attempted.ReadPlaybackRoutes();
+                if (commit)
+                {
+                    live.RestoreFrom(last);
+                    _publishedSnapshot = last;
+                }
+                // A coalesced slider edit is retryable only on a storage failure.
+                // If another writer committed a new version of this same group,
+                // keeping our stale comparison base would reject every later edit.
+                else if (fresh == null && SameOwnership(proposed, target)) return null;
+                if (fresh == null && SamePlayback(proposed, target)) return null;
+
+                var detached = AppConfig.NormalizePlaybackRoutes(target);
+                if (!live.TryPublishPlaybackRoutes(captured, detached.Groups, detached.Pending)) return null;
+                if (fresh != null)
+                {
+                    // Keep the other writer's committed routes. Unrelated fields
+                    // still merge against our original comparison baseline.
+                    _diskIncludesSharedChanges = true;
+                    CommitBaseline(last = last.WithPlayback(fresh));
+                }
+                _publishedSnapshot = commit ? last : attempted.WithPlayback(target);
+                return live;
+            }
+        }
+#endif
+
         private static bool WriteSnapshot(AppConfig config, bool restoreOnFailure, out bool sharedConflict)
         {
             sharedConflict = false;
             // Capture on the settings owner before entering the I/O serialization lock.
             AppConfig snapshot;
-            try { snapshot = config.Snapshot(); }
-            catch (Exception ex) { ExceptionDiagnostics.Record("Config.Snapshot", ex); return false; }
+            AppConfig.PlaybackRoutes captured;
             long version;
-            lock (_lock)
+            try
             {
-                if (restoreOnFailure && !ReferenceEquals(config, _cache)) return false;
-                version = ++_saveVersion;
-                _pendingSave = null;
-                _cache = config;
-                _publishedSnapshot = snapshot;
+                lock (_lock)
+                {
+                    if (restoreOnFailure && !ReferenceEquals(config, _cache)) return false;
+                    snapshot = config.Snapshot(out captured);
+                    version = ++_saveVersion;
+                    _pendingSave = null;
+                    _cache = config;
+                    _publishedSnapshot = snapshot;
+                }
             }
+            catch (Exception ex) { ExceptionDiagnostics.Record("Config.Snapshot", ex); return false; }
+            AppConfig? changed = null;
+            bool saved = false;
             lock (_writeLock)
             {
                 lock (_lock) if (version != _saveVersion) return false;
-                bool saved = false;
                 try
                 {
                     var dir = Path.GetDirectoryName(ConfigPath);
                     if (dir != null) Directory.CreateDirectory(dir);
-                    WriteConfig(JsonSerializer.Serialize(snapshot, WriteContract));
-                    lock (_lock) _committedSnapshot = snapshot;
+                    var refresh = WriteConfig(JsonSerializer.Serialize(snapshot, WriteContract));
+                    changed = CommitWrite(snapshot, captured, refresh, version);
                     saved = true;
                 }
                 catch (Exception ex)
@@ -733,18 +980,12 @@ namespace SonicRoute.Core
                     ExceptionDiagnostics.Record("Config.Save", ex);
 #if NET10_0_OR_GREATER
                     sharedConflict = ex is SharedSettingsConflictException;
-                    lock (_lock)
-                    {
-                        if (restoreOnFailure && version == _saveVersion && _committedSnapshot is { } last)
-                        {
-                            config.RestoreFrom(last);
-                            _publishedSnapshot = last;
-                        }
-                    }
+                    changed = RestoreChanges(snapshot, captured, version, ex, restoreOnFailure);
 #endif
                 }
-                return saved;
             }
+            NotifyPlaybackRestored(changed);
+            return saved;
         }
 
 #if NET10_0_OR_GREATER
@@ -828,7 +1069,7 @@ namespace SonicRoute.Core
         {
             lock (_lock)
             {
-                _committedSnapshot = snapshot;
+                CommitBaseline(snapshot);
                 if (_saveVersion != precedingVersion) return;
                 ++_saveVersion;
                 _pendingSave = null;

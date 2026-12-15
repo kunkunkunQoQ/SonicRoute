@@ -10,6 +10,9 @@ using SonicRoute.Core;
 using SonicRoute.Core.Models;
 using SonicRoute.Native.Graphics;
 using SonicRoute.Native.Ui;
+#if SONICROUTE_HOLIDAYS
+using SonicRoute.Native.Ui.Holidays;
+#endif
 
 namespace SonicRoute.Native.Product.Views;
 
@@ -28,6 +31,11 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private sealed record DropZoneTarget(string DeviceId, UiRect Bounds, string Title, string Description, AndroidOutputSinkKind Kind);
 
     private readonly ApplicationHost _host;
+#if SONICROUTE_HOLIDAYS
+    private HolidayEffectHost? _holiday;
+    private bool _clientAnimationsEnabled = true;
+    private bool _windowActive = true;
+#endif
     private readonly AppConfig _config;
     private readonly Action? _onDeactivatedCheck;
     private readonly Action _closePanel;
@@ -141,11 +149,29 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         };
     }
 
+#if SONICROUTE_HOLIDAYS
+    private HolidayEffectHost? SyncHoliday(bool visible) =>
+        HolidayEffectHost.Sync(ref _holiday, _config, visible, _clientAnimationsEnabled, _theme.HighContrastScrollInk != null);
+#endif
+
     internal override void ApplyTheme(UiThemePalette theme)
     {
         _theme = theme;
         if (_inlineEdit.IsOpen) _inlineEdit.SetTheme(theme.SurfaceBg, theme.TextPrimary);
-        if (IsVisible) Invalidate();
+        if (IsVisible)
+        {
+#if SONICROUTE_HOLIDAYS
+            _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+            if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
+            Invalidate();
+        }
+#if SONICROUTE_HOLIDAYS
+        else
+        {
+            HolidayEffectHost.Unload(ref _holiday);
+        }
+#endif
     }
 
     internal void ShowForOwner(QuickPanelWindow owner)
@@ -320,13 +346,19 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (IsVisible) Invalidate();
     }
 
-    private Task RouteExternalAppAsync(AudioAppInfo app, string targetDeviceId) => RunCompanionCommand(async () =>
+    private Task RouteExternalAppAsync(AudioAppInfo app, string targetDeviceId)
     {
-        ControlReply reply = app.IsExternal
-            ? await _host.Audio.SetExternalOutputsAsync(app, [targetDeviceId]).ConfigureAwait(false)
-            : await _host.CurrentApp.SelectOutputAsync((int)app.ProcessId, targetDeviceId, FeedbackKind.PanelWarning).ConfigureAwait(false);
-        if (reply.Text.StartsWith("error:", StringComparison.OrdinalIgnoreCase)) throw new InvalidOperationException(reply.Text);
-    });
+        string? notice = null;
+        return RunCompanionCommand(async () =>
+        {
+            ControlReply reply = app.IsExternal
+                ? await _host.Audio.SetExternalOutputsAsync(app, [targetDeviceId]).ConfigureAwait(false)
+                : await _host.CurrentApp.SelectOutputAsync((int)app.ProcessId, targetDeviceId, FeedbackKind.PanelWarning).ConfigureAwait(false);
+            notice = RouteFeedback.Notice(reply.Text);
+            if (reply.Text.StartsWith("error:", StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException(notice ?? reply.Text);
+        }, () => _dropStatusMessage = notice);
+    }
 
     private async Task RunCompanionCommand(Func<Task> operation, Action? completed = null)
     {
@@ -358,7 +390,21 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (_windowsSelected == null && !_linkSelected && _activeDevice != null && _mediaCts == null)
             RestartMediaWatch(_activeDevice);
         UpdateSeekTimer();
+#if SONICROUTE_HOLIDAYS
+        _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+        _windowActive = true;
+        if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
     }
+
+#if SONICROUTE_HOLIDAYS
+    protected override void OnAnimationSettingsChanged()
+    {
+        base.OnAnimationSettingsChanged();
+        _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+        if (IsVisible && SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+    }
+#endif
 
     protected override void OnPanelClosing()
     {
@@ -370,6 +416,9 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override void OnHidden()
     {
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.Unload(ref _holiday);
+#endif
         CancelConnectionRefresh();
         ++_commandVersion;
         CancelAppDrag();
@@ -394,6 +443,9 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override void OnClosed()
     {
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.Unload(ref _holiday);
+#endif
         CancelConnectionRefresh();
         ++_commandVersion;
         CancelAppDrag();
@@ -726,6 +778,15 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         var outer = new UiRect(0f, 0f, widthDip, heightDip);
         g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
         if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+#if SONICROUTE_HOLIDAYS
+        var holiday = SyncHoliday(IsVisible);
+        if (holiday != null)
+        {
+            nint holBg = g.PushRoundedLayer(outer, UiMetrics.QuickPanelCornerRadius);
+            holiday.RenderBackdrop(g, _theme, outer, HolidaySurfaceKind.Companion);
+            if (holBg != 0) g.PopRoundedLayer(holBg);
+        }
+#endif
         g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
 
         const float padX = PanelPaddingX;
@@ -742,6 +803,9 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         {
             RenderWindowsApps(g, widthDip, heightDip);
             RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
+#if SONICROUTE_HOLIDAYS
+            FinishHolidayForeground(g, outer, holiday);
+#endif
             return;
         }
 
@@ -749,6 +813,9 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         {
             RenderLinkPanel(g, LinkPanelBounds(widthDip, heightDip));
             RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
+#if SONICROUTE_HOLIDAYS
+            FinishHolidayForeground(g, outer, holiday);
+#endif
             return;
         }
 
@@ -954,7 +1021,21 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         }
 
         RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
+#if SONICROUTE_HOLIDAYS
+        FinishHolidayForeground(g, outer, holiday);
+#endif
     }
+
+#if SONICROUTE_HOLIDAYS
+    private void FinishHolidayForeground(D2dTarget g, UiRect outer, HolidayEffectHost? holiday)
+    {
+        if (holiday == null) return;
+        nint holFg = g.PushRoundedLayer(outer, UiMetrics.QuickPanelCornerRadius);
+        holiday.RenderForeground(g, _theme, outer, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.Companion);
+        if (holFg != 0) g.PopRoundedLayer(holFg);
+        if (holiday.NeedsAnimation) RequestAnimationFrame();
+    }
+#endif
 
     private void RenderDropZoneOverlay(D2dTarget g, UiRect area, bool isOnline)
     {
@@ -1338,6 +1419,10 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
+#if SONICROUTE_HOLIDAYS
+        _windowActive = active;
+        RefreshFrameCadence();
+#endif
         if (!active) CancelKeyboardSeek();
         if (!active && !HasOpenModal) _onDeactivatedCheck?.Invoke();
     }

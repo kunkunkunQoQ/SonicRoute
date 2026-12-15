@@ -29,7 +29,6 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
     private readonly object _transportGate = new();
     private IAdbTransport? _resolvedTransport;
     private Task? _transportDisposal;
-    private bool _catalogVerified;
     private readonly object _encoderGate = new();
     private readonly Dictionary<string, AndroidEncoderCatalog> _encoderCatalogs = new(StringComparer.Ordinal);
     private int _encoderRevision;
@@ -49,14 +48,11 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
 
     public void ValidateCatalog()
     {
-        lock (_identityGate)
-        {
-            if (_catalogVerified) return;
-            PrepareRuntime("audio");
-            if (!File.Exists(CatalogFile) || new FileInfo(CatalogFile).Length == 0)
-                throw AndroidError.WithCode(new InvalidDataException("手机目录服务组件缺失或损坏，请重新下载完整版本。"), AndroidErrorCode.ServerVerifyFailed);
-            _catalogVerified = true;
-        }
+        // The bundle owns cache validation; a second one-shot flag here would
+        // outlive a deleted or damaged JAR. No file I/O under the identity lock.
+        if (_bundle != null) { _bundle.Prepare("audio"); return; }
+        if (!File.Exists(CatalogFile) || new FileInfo(CatalogFile).Length == 0)
+            throw AndroidError.WithCode(new InvalidDataException("手机目录服务组件缺失或损坏，请重新下载完整版本。"), AndroidErrorCode.ServerVerifyFailed);
     }
 
     internal async Task<string> EnsureCatalogJarAsync(string commandTarget, CancellationToken token)
@@ -275,7 +271,8 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
             ? await identity.GetPairingFingerprintAsync(token).ConfigureAwait(false) : null;
         if (string.IsNullOrWhiteSpace(fingerprint))
             throw AndroidError.WithCode(new IOException("无法确认此电脑的配对身份，请在手机无线调试中移除此电脑。"), AndroidErrorCode.UnpairIdentityUnavailable);
-        return (new AdbClient(RuntimeDirectory, transport), fingerprint);
+        var bound = _bundle == null ? new AdbClient(RuntimeDirectory, transport) : new AdbClient(_bundle, transport);
+        return (bound, fingerprint);
     }
 
     internal static bool SupportsAliasForward(AndroidDevice device) => !device.IsApp && device.State == "device" && device.HardwareId != null
@@ -334,6 +331,10 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
             }
             if (verb == "push" && arguments.Length == 5)
             {
+                // A warm metadata hit is not proof of content. Recheck bytes at
+                // the transfer boundary, not on every control or audio request.
+                if (_bundle != null && string.Equals(arguments[3], CatalogFile, StringComparison.OrdinalIgnoreCase))
+                    _bundle.Prepare("audio", token, verify: true);
                 await transport.PushAsync(serial, arguments[3], arguments[4], token).ConfigureAwait(false);
                 return "";
             }

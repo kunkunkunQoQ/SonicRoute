@@ -11,6 +11,7 @@ internal sealed class BackgroundCropWindow : OwnedEditorWindow
     private readonly UiHitMap _hit = new();
     private readonly SharedPanelBackgroundLayout _layout;
     private readonly bool _shared;
+    private readonly bool _sidebarCollapsed;
     private readonly Func<float, float, WicBackgroundImage?> _getImage;
     private readonly Action<BackgroundCrops> _onAccepted;
     private UiThemePalette _theme;
@@ -22,12 +23,13 @@ internal sealed class BackgroundCropWindow : OwnedEditorWindow
     private bool _moved, _imageAvailable, _finished;
 
     private BackgroundCropWindow(LayeredWindow owner, UiThemePalette theme, SharedPanelBackgroundLayout layout, bool shared,
-        BackgroundCrops crops, Func<float, float, WicBackgroundImage?> getImage, Action<BackgroundCrops> onAccepted)
+        BackgroundCrops crops, Func<float, float, WicBackgroundImage?> getImage, Action<BackgroundCrops> onAccepted, bool sidebarCollapsed)
         : base(owner, 720f, 494f, 360f, 260f)
     {
         _theme = theme;
         _layout = layout;
         _shared = shared;
+        _sidebarCollapsed = sidebarCollapsed;
         _draft = crops;
         _getImage = getImage;
         _onAccepted = onAccepted;
@@ -35,9 +37,9 @@ internal sealed class BackgroundCropWindow : OwnedEditorWindow
     }
 
     internal static BackgroundCropWindow Open(LayeredWindow owner, UiThemePalette theme, SharedPanelBackgroundLayout layout,
-        bool shared, BackgroundCrops crops, Func<float, float, WicBackgroundImage?> getImage, Action<BackgroundCrops> onAccepted)
+        bool shared, BackgroundCrops crops, Func<float, float, WicBackgroundImage?> getImage, Action<BackgroundCrops> onAccepted, bool sidebarCollapsed = true)
     {
-        var window = new BackgroundCropWindow(owner, theme, layout, shared, crops, getImage, onAccepted);
+        var window = new BackgroundCropWindow(owner, theme, layout, shared, crops, getImage, onAccepted, sidebarCollapsed);
         window.ShowEditor();
         return window;
     }
@@ -56,13 +58,13 @@ internal sealed class BackgroundCropWindow : OwnedEditorWindow
     {
         _hit.Clear();
         DrawEditorChrome(g, _theme, _hit, Close, width, height);
-        const float inset = 20f;
+        const float inset = 27f;
         _canvas = new UiRect(inset, 42f, width - 2f * inset, height - 108f);
         var image = _getImage(_canvas.Width * DpiScale, _canvas.Height * DpiScale);
         _imageAvailable = image != null;
         UiPrimitives.DrawGhostIconButton(g, _theme, _hit, Reset, new UiRect(width - 86f, 1f, 38f, 32f),
             UiIcon.Reset, enabled: _imageAvailable, tooltip: L10n.T("Th.BgResetCrop"));
-        _geometry = BackgroundCropCanvas.Draw(g, _theme, _hit, _canvas, _layout, _shared, image, _draft, _selected);
+        _geometry = BackgroundCropCanvas.Draw(g, _theme, _hit, _canvas, _layout, _shared, image, _draft, _selected, _sidebarCollapsed);
         DrawEditorButtons(g, _theme, _hit, Ok, Cancel, width, height, enabled: _imageAvailable);
     }
 

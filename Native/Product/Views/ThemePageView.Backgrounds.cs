@@ -16,6 +16,8 @@ internal sealed partial class ThemePageView
     private const string QuickBackgroundLabel = "Th.BgQuick";
     private const string MainImageButton = "th.bg.main";
     private const string SharedImageButton = "th.bg.shared";
+    private const string ClearMainImageButton = "th.bg.clear.main";
+    private const string ClearSharedImageButton = "th.bg.clear.shared";
     private static readonly TimeSpan RemoveHoldDuration = TimeSpan.FromMilliseconds(750);
     private const int HoldProgressSteps = 20;
     private bool _previewShared;
@@ -34,24 +36,81 @@ internal sealed partial class ThemePageView
 
     private static bool IsBackgroundButton(string? id) => id is MainImageButton or SharedImageButton;
 
-    private void RenderBackgroundButton(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect button, string title, bool shared)
+    private void RenderBackgroundButton(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect slot, string title, bool shared)
     {
         string id = shared ? SharedImageButton : MainImageButton;
-        if (shared) _sharedImageButtonBounds = button;
-        else _mainImageButtonBounds = button;
-
+        string clearId = shared ? ClearSharedImageButton : ClearMainImageButton;
         bool hasImage = HasBackgroundImage(shared);
+        float clearWidth = hasImage ? 28f : 0f;
+        var mainRect = new UiRect(slot.X, slot.Y, MathF.Max(1f, slot.Width - clearWidth), slot.Height);
+        var clearRect = hasImage ? new UiRect(slot.Right - clearWidth, slot.Y, clearWidth, slot.Height) : default;
+
+        if (shared) _sharedImageButtonBounds = mainRect;
+        else _mainImageButtonBounds = mainRect;
+
         bool holding = _backgroundPressId == id && _backgroundHoldStarted != 0;
+        string fullTitle = L10n.T(shared ? QuickBackgroundLabel : MainBackgroundLabel);
         string instruction = L10n.T(hasImage ? "Th.BgDropOrHold" : "Th.BgDropOrClick");
-        UiPrimitives.DrawSecondaryButton(g, t, hit, id, button, title, fontSize: AccentButtonFont, icon: UiIcon.File,
-            danger: holding, tooltip: title + "\n" + instruction);
+        string statusText = L10n.T(hasImage ? "Th.BgStatusSet" : "Th.BgStatusEmpty");
+
+        hit.Add(id, mainRect, UiCursorKind.Hand, fullTitle + "\n" + instruction);
+        hit.DescribeControl(id, mainRect, $"{fullTitle} · {statusText}", UiAccessibleRole.Button, _previewShared == shared ? true : null, true);
+
+        bool mainHot = hit.IsHover(id) || hit.IsActive(id);
+        bool mainFocused = hit.ShowFocus && hit.FocusId == id;
+        bool clearHot = hasImage && (hit.IsHover(clearId) || hit.IsActive(clearId));
+        bool clearFocused = hasImage && hit.ShowFocus && hit.FocusId == clearId;
+        bool previewActive = _previewShared == shared;
+
+        var fill = holding ? t.Fail.WithAlphaFraction(0.16f) : mainHot ? t.NavHover : t.SurfaceBg;
+        var border = holding ? t.Fail
+            : mainHot || clearHot || mainFocused || clearFocused ? t.Accent
+            : previewActive ? t.Accent.WithAlphaFraction(0.45f)
+            : t.Border;
+
+        g.FillRoundedRect(slot, 8f, fill);
+        g.DrawRoundedRect(slot, 8f, border, 1f);
+
+        float dotX = mainRect.X + 12f;
+        g.FillEllipse(dotX, mainRect.CenterY, 3.5f, 3.5f, hasImage ? t.Accent : t.TextSecondary.WithAlphaFraction(0.38f));
+
+        float titleX = mainRect.X + 22f;
+        float titleMaxW = MathF.Max(0f, mainRect.Right - titleX - 8f);
+        float titleW = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(title, UiMetrics.FontFamily,
+            AccentButtonFont, 500, MathF.Max(1f, titleMaxW), mainRect.Height, false).Width);
+        g.DrawText(title, new UiRect(titleX, mainRect.Y, MathF.Min(titleW, titleMaxW), mainRect.Height),
+            holding ? t.Fail : t.TextPrimary, AccentButtonFont, 500, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float statusX = titleX + titleW + 6f;
+        float statusW = mainRect.Right - statusX - 8f;
+        if (statusW >= 24f)
+        {
+            g.DrawText(statusText, new UiRect(statusX, mainRect.Y, statusW, mainRect.Height),
+                t.TextSecondary, 11.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
+        }
+
         if (holding && _backgroundHoldProgress > 0)
         {
-            float width = (button.Width - 16f) * _backgroundHoldProgress / HoldProgressSteps;
-            g.FillRoundedRect(new UiRect(button.X + 8f, button.Bottom - 4f, width, 2f), 1f, t.Fail);
+            float width = MathF.Max(0f, mainRect.Width - 16f) * _backgroundHoldProgress / HoldProgressSteps;
+            g.FillRoundedRect(new UiRect(mainRect.X + 8f, mainRect.Bottom - 4f, width, 2f), 1f, t.Fail);
         }
 
         _clicks[id] = () => ChooseBackground(shared);
+
+        if (hasImage)
+        {
+            string removeLabel = L10n.T("Th.BgRemove");
+            hit.Add(clearId, clearRect, UiCursorKind.Hand, removeLabel);
+            hit.DescribeControl(clearId, clearRect, $"{fullTitle} · {removeLabel}", UiAccessibleRole.Button, null, true);
+            g.DrawLine(clearRect.X, slot.Y + 6f, clearRect.X, slot.Bottom - 6f, t.Border, 1f, roundCaps: false);
+            if (clearHot)
+                g.FillRoundedRect(clearRect.Deflate(2f), 6f, t.Fail.WithAlphaFraction(0.16f));
+            if (clearFocused)
+                g.DrawRoundedRect(clearRect.Deflate(2f), 6f, t.Accent, 1f);
+            g.DrawIcon(UiIcon.Close, new UiRect(clearRect.CenterX - 5.5f, clearRect.CenterY - 5.5f, 11f, 11f),
+                clearHot ? t.Fail : t.TextSecondary, 1.8f);
+            _clicks[clearId] = () => RemoveBackground(shared);
+        }
     }
 
     private bool BeginBackgroundHold(string? id, bool keyboard)
@@ -115,9 +174,16 @@ internal sealed partial class ThemePageView
 
     public void OnFilesDropped(string[] paths, string? targetId)
     {
-        if (!IsBackgroundButton(targetId) || paths.Length == 0) return;
+        if (paths.Length == 0) return;
+        bool? shared = targetId switch
+        {
+            MainImageButton or ClearMainImageButton => false,
+            SharedImageButton or ClearSharedImageButton => true,
+            _ => null
+        };
+        if (shared is not bool targetShared) return;
         CancelBackgroundHold();
-        if (paths.Length == 1) ImportBackground(targetId == SharedImageButton, paths[0]);
+        if (paths.Length == 1) ImportBackground(targetShared, paths[0]);
         else _actions.ShowNotice(L10n.T("Th.BgSingleImage"));
     }
 
@@ -152,13 +218,20 @@ internal sealed partial class ThemePageView
             selected, _previewTabSlide.Running ? _previewTabSlide.Value : selected, tooltips: true, registerTargets: registerTargets);
     }
 
-    public bool NeedsAnimationPatch => _previewTabSlide.Running;
+    public bool NeedsAnimationPatch => _previewTabSlide.Running || _switches.Running;
 
-    public void FinishAnimationPatches() => _previewTabSlide.Set(SelectedPreviewTab);
+    public void FinishAnimationPatches()
+    {
+        _previewTabSlide.Set(SelectedPreviewTab);
+        _switches.Finish();
+    }
 
     public int AdvanceAnimationPatches(long now, Span<UiRect> patches)
     {
-        if (!_previewTabSlide.Advance(now) || _previewTabsBounds.IsEmpty) return 0;
+        bool switchMoved = _switches.Advance(now);
+        bool previewMoved = _previewTabSlide.Advance(now);
+        if (switchMoved) return -1;
+        if (!previewMoved || _previewTabsBounds.IsEmpty) return 0;
         var patch = _previewTabsBounds.Deflate(-1.5f);
         var visible = UiHitMap.Intersect(patch, _viewportRect);
         if (visible.IsEmpty) return 0;

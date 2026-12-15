@@ -14,5 +14,9 @@
   "Bluetooth.WindowsPlayback": "Воспроизведение через Windows",
   "Bluetooth.Failed": "Не удалось подключиться",
   "Bluetooth.Disconnecting": "Отключение…",
-  "Bluetooth.SettingsFailed": "Не удалось открыть параметры Bluetooth в Windows."
+  "Bluetooth.SettingsFailed": "Не удалось открыть параметры Bluetooth в Windows.",
+  "Bluetooth.Off": "Выкл.",
+  "Bluetooth.On": "Вкл.",
+  "Bluetooth.ConnectedCount": "Подключено: {0}",
+  "Bluetooth.PairedSources": "Сопряжённые Bluetooth-источники"
 }

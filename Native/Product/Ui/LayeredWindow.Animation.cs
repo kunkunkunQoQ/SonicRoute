@@ -16,6 +16,7 @@ internal abstract unsafe partial class LayeredWindow
     internal long NextFrame { get; private set; }
     internal bool IsPanelOpen => IsVisible && !_panelClosing;
     protected bool PanelAnimationsEnabled { get; private set; }
+    protected long MonitorFrameInterval => _frameInterval;
 
     protected void ShowAnimatedPanel(LayeredWindow? owner = null, bool activate = true, bool animate = true)
     {
@@ -87,7 +88,11 @@ internal abstract unsafe partial class LayeredWindow
         _panelX.Retarget(x, now, duration, accelerate: !open);
         _panelY.Retarget(y, now, duration, accelerate: !open);
         _panelAlpha.Retarget(alpha, now, duration, accelerate: !open);
-        if (duration != 0) RequestAnimationFrame(now);
+        if (duration != 0)
+        {
+            RequestAnimationFrame(now);
+            WakeFrameIfDelayed();
+        }
     }
 
     private void HoldPanelPosition()
@@ -140,7 +145,35 @@ internal abstract unsafe partial class LayeredWindow
         NativeApplicationWindow.FrameClock?.UpdateDeadline();
     }
 
-    private long NextFrameAfter(long now) => now - now % _frameInterval + _frameInterval;
+    private long NextFrameAfter(long now)
+    {
+        long interval = _frameInterval;
+        if (!_panelX.Running && !_panelY.Running && !_panelAlpha.Running)
+        {
+            long slow = SlowFrameInterval;
+            if (slow > interval) interval = slow;
+        }
+        return now - now % interval + interval;
+    }
+
+    private void WakeFrameIfDelayed()
+    {
+        if (NextFrame == 0 || _frameInterval <= 0) return;
+        long now = Stopwatch.GetTimestamp();
+        long fast = now - now % _frameInterval + _frameInterval;
+        if (NextFrame > fast)
+        {
+            NextFrame = fast;
+            NativeApplicationWindow.FrameClock?.UpdateDeadline();
+        }
+    }
+
+    protected void RefreshFrameCadence()
+    {
+        if (NextFrame == 0 || _frameInterval <= 0) return;
+        NextFrame = NextFrameAfter(Stopwatch.GetTimestamp());
+        NativeApplicationWindow.FrameClock?.UpdateDeadline();
+    }
 
     private void CancelAnimationFrame()
     {
@@ -246,5 +279,6 @@ internal abstract unsafe partial class LayeredWindow
     protected virtual void OnPanelClosing() { }
     protected virtual bool CanFinishPanelClose => true;
     protected virtual bool HasAnimatedPanelContent => false;
+    protected virtual long SlowFrameInterval => 0;
     protected virtual bool AdvancePanelContent(long now) => false;
 }

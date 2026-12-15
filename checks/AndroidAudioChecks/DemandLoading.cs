@@ -9,7 +9,7 @@ internal static partial class Program
     {
         output = Path.GetFullPath(output); Directory.CreateDirectory(output);
         var bundle = new AndroidRuntimeBundle(Path.Combine(output, "runtime"));
-        var adb = new AdbClient(bundle);
+        await using var adb = new AdbClient(bundle);
         Check(!Directory.Exists(bundle.DirectoryPath), "unused phone services create no tool cache");
         Check((await adb.RunAsync(default, "version")).Contains("Android Debug Bridge")
             && !Directory.Exists(bundle.DirectoryPath),
@@ -25,8 +25,11 @@ internal static partial class Program
         adb.ValidateCatalog();
         Check(Directory.GetFiles(bundle.DirectoryPath, "*", SearchOption.AllDirectories).Length == 1,
             "audio/catalogue validation keeps only the unified helper jar");
+        await CheckRuntimeCacheAsync(output);
 
-        var device = new AndroidDevice("fixture-one", "Fixture", "device", true);
+        // Wi-Fi endpoints alone are not persistent device identities.
+        static AndroidDevice Wifi(string serial) => new(serial, "Fixture", "device", true, HardwareId: "test-" + serial);
+        var device = Wifi("fixture-one");
         var app = new AndroidApp("cn.test.one", "One", 1001, "media", [1, 2, 3]);
         string cachePath = Path.Combine(output, "catalogue.json");
         int fetches = 0;
@@ -53,6 +56,17 @@ internal static partial class Program
         Check(stable && fetches == 2 && File.GetLastWriteTimeUtc(file) == writeTime,
             "warm opens cause no fetch or persistence rewrite");
 
+        var endpointOnly = device with { HardwareId = null };
+        var temporary = await cache.GetAsync(endpointOnly, false, default);
+        Check(fetches == 3 && temporary[0].Name == "Version 3" && cache.TryGet(device, out var known)
+            && ReferenceEquals(known, results[0]), "an unverified Wi-Fi endpoint cannot reuse a known device's catalogue");
+        cache.TrimForIdle();
+        var reopened = await cache.GetAsync(device with { Serial = "fixture-reconnected" }, false, default);
+        var refetched = await cache.GetAsync(endpointOnly, false, default);
+        Check(fetches == 4 && reopened[0].Name == "Version 2" && refetched[0].Name == "Version 4"
+            && Directory.GetFiles(output, "catalogue.json*").Length == 1 && File.GetLastWriteTimeUtc(file) == writeTime,
+            "only the stable device reopens from disk; endpoint-only data is not persisted");
+
         var blocked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var independent = new AndroidAppCatalogCache(Path.Combine(output, "independent.json"), async (target, token) =>
@@ -64,7 +78,7 @@ internal static partial class Program
         {
             var slow = independent.GetAsync(device, false, cancellation.Token);
             await started.Task;
-            var other = await independent.GetAsync(device with { Serial = "fixture-two" }, false, default).WaitAsync(TimeSpan.FromSeconds(2));
+            var other = await independent.GetAsync(Wifi("fixture-two"), false, default).WaitAsync(TimeSpan.FromSeconds(2));
             Check(other.Count == 1 && !slow.IsCompleted, "one slow phone cannot block another phone's catalogue");
             cancellation.Cancel();
             bool cancelled = false; try { await slow; } catch (OperationCanceledException) { cancelled = true; }
@@ -75,12 +89,12 @@ internal static partial class Program
         var largeApps = Enumerable.Range(0, 40).Select(i => app with { Package = "cn.test.memory" + i, IconPng = new byte[65536] }).ToArray();
         var bounded = new AndroidAppCatalogCache(Path.Combine(output, "bounded.json"), (_, _) =>
         { memoryFetches++; return Task.FromResult<IReadOnlyList<AndroidApp>>(largeApps); });
-        for (int i = 0; i < 8; i++) await bounded.GetAsync(device with { Serial = "fixture-memory-" + i }, false, default);
+        for (int i = 0; i < 8; i++) await bounded.GetAsync(Wifi("fixture-memory-" + i), false, default);
         const BindingFlags hidden = BindingFlags.Instance | BindingFlags.NonPublic;
         var snapshots = (System.Collections.IDictionary)typeof(AndroidAppCatalogCache).GetField("_snapshots", hidden)!.GetValue(bounded)!;
         long retained = (long)typeof(AndroidAppCatalogCache).GetField("_cachedBytes", hidden)!.GetValue(bounded)!;
         Check(snapshots.Count <= 4 && retained <= 8 * 1024 * 1024, "catalogue metadata and PNGs have a bounded LRU memory budget");
-        Check((await bounded.GetAsync(device with { Serial = "fixture-memory-0" }, false, default)).Count == 40 && memoryFetches == 8,
+        Check((await bounded.GetAsync(Wifi("fixture-memory-0"), false, default)).Count == 40 && memoryFetches == 8,
             "evicted phone catalogues reopen from disk without another device query");
 
         string phonePath = Path.Combine(output, "phone.json");

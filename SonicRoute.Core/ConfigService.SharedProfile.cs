@@ -60,34 +60,55 @@ public static partial class ConfigService
         lock (_lock)
         {
             if (_cache != null) return _cache;
-            _committedSnapshot = _publishedSnapshot = config.Snapshot();
+            CommitBaseline(_publishedSnapshot = config.Snapshot());
             return _cache = config;
         }
     }
 
-    // Snapshot editable state on its owner thread. Read and reconcile the latest
-    // on-disk profile on the export worker; do not publish it back to the live UI.
+    // The writer publishes all three values together only after its disk transaction.
+    // Owner capture must never wait for the profile lease held by a pending save.
+    private sealed record ExportBaseline(AppConfig? Checkpoint, string? Disk, bool Shared);
+    private static ExportBaseline _exportBaseline = new(null, null, false);
+
     public static Func<AppConfig> CapturePortableSettings(AppConfig live)
     {
+        var baseline = Volatile.Read(ref _exportBaseline);
         var snapshot = live.Snapshot();
-        lock (_writeLock)
+        return () =>
         {
-            var checkpoint = _committedSnapshot;
-            string? baseline = _diskConfig;
-            bool shared = _diskIncludesSharedChanges;
-            return () =>
-            {
-                string json = JsonSerializer.Serialize(snapshot, WriteContract);
-                if (!MergeOtherEditionChanges(ref json, checkpoint, baseline, shared)) return snapshot;
-                var merged = JsonSerializer.Deserialize(json, ReadContract) ?? throw new JsonException("Expected settings.");
-                merged.NormalizeCollections();
-                return merged;
-            };
+            string json = JsonSerializer.Serialize(snapshot, WriteContract);
+            if (!MergeOtherEditionChanges(ref json, baseline.Checkpoint, baseline.Disk, baseline.Shared, out _))
+                return snapshot;
+            var merged = JsonSerializer.Deserialize(json, ReadContract) ?? throw new JsonException("Expected settings.");
+            merged.NormalizeCollections();
+            return merged;
+        };
+    }
+
+    // Never serialize unrelated (possibly invalid) settings on an I/O failure.
+    private static bool SamePlayback(AppConfig.PlaybackRoutes x, AppConfig.PlaybackRoutes y)
+    {
+        var context = PersistenceJsonContext.Default;
+        return JsonElement.DeepEquals(JsonSerializer.SerializeToElement(x.Groups, context.AudioGroupArray),
+                   JsonSerializer.SerializeToElement(y.Groups, context.AudioGroupArray)) &&
+               JsonElement.DeepEquals(JsonSerializer.SerializeToElement(x.Pending ?? [], context.PendingPlaybackRouteArray),
+                   JsonSerializer.SerializeToElement(y.Pending ?? [], context.PendingPlaybackRouteArray));
+    }
+
+    private static bool SamePlayback(JsonElement x, JsonElement y)
+    {
+        return Same(nameof(AppConfig.AudioGroups)) && Same(nameof(AppConfig.PendingPlaybackRoutes));
+        bool Same(string name)
+        {
+            bool before = x.TryGetProperty(name, out var left), after = y.TryGetProperty(name, out var right);
+            return before == after && (!before || JsonElement.DeepEquals(left, right));
         }
     }
 
-    private static bool MergeOtherEditionChanges(ref string json, AppConfig? checkpoint, string? baseline, bool shared)
+    private static bool MergeOtherEditionChanges(ref string json, AppConfig? checkpoint, string? baseline, bool shared,
+        out AppConfig.PlaybackRoutes? refresh)
     {
+        refresh = null;
         string? latest = ReadPublishedConfig(ConfigPath);
         if (!shared && string.Equals(baseline, latest, StringComparison.Ordinal)) return false;
         if (checkpoint == null || latest == null)
@@ -101,6 +122,14 @@ public static partial class ConfigService
         var disk = JsonSerializer.SerializeToElement(current, WriteContract);
         using var desired = JsonDocument.Parse(json);
         var desiredRoot = desired.RootElement;
+        // Membership and a pending direct output are exclusive. Treat both JSON fields as
+        // one edit: a concurrent handoff must not be merged under a different membership.
+        if (!SamePlayback(previous, disk) && !SamePlayback(desiredRoot, disk))
+        {
+            refresh = current.ReadPlaybackRoutes();
+            if (!SamePlayback(previous, desiredRoot))
+                throw new SharedSettingsConflictException(refresh);
+        }
         var fields = disk.EnumerateObject().ToDictionary(p => p.Name, p => p.Value, StringComparer.Ordinal);
         var editedNames = previous.EnumerateObject().Select(p => p.Name)
             .Concat(desiredRoot.EnumerateObject().Select(p => p.Name)).Distinct(StringComparer.Ordinal);
@@ -111,7 +140,7 @@ public static partial class ConfigService
             if (Same(before, oldValue, after, newValue)) continue;
             var exists = fields.TryGetValue(name, out var diskValue);
             if (!Same(exists, diskValue, before, oldValue) && !Same(exists, diskValue, after, newValue))
-                throw new SharedSettingsConflictException();
+                throw new SharedSettingsConflictException(refresh);
             if (after) fields[name] = newValue; else fields.Remove(name);
         }
 
@@ -139,7 +168,9 @@ public static partial class ConfigService
 
     private sealed class SharedSettingsConflictException : IOException
     {
-        internal SharedSettingsConflictException() : base("Another SonicRoute instance changed these settings. Restart and retry.") { }
+        internal AppConfig.PlaybackRoutes? CurrentRoutes { get; }
+        internal SharedSettingsConflictException(AppConfig.PlaybackRoutes? routes = null)
+            : base("Another SonicRoute instance changed these settings. Restart and retry.") => CurrentRoutes = routes;
     }
 
     private sealed class ProfileWriteLease(Mutex mutex) : IDisposable

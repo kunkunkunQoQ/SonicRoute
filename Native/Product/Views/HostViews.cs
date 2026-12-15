@@ -101,6 +101,7 @@ internal sealed partial class ApplicationHost
     internal long AppVolumeRevision { get; private set; }
     internal bool HasPendingVolume(AudioAppInfo app)
     {
+        if (app.AudioGroupId is { } group) return _groupVolumeWriter.HasPending(group);
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source) return _externalVolumeWriter.HasPending(source);
 #endif
@@ -111,6 +112,14 @@ internal sealed partial class ApplicationHost
     {
         ++AppVolumeRevision;
         string identity = app.Identity;
+        var drag = _volumeDrag;
+        Func<int, (bool, int)>? apply = null;
+        if (drag != null || app.IsExternal && _config.PlaybackVolumeLinks != null)
+            apply = value =>
+            {
+                var actual = _audio.Volume(app, level: value, drag: drag);
+                return (actual.Count > 0, actual.Percent);
+            };
         void Confirm(bool applied, int actual)
         {
             ++AppVolumeRevision;
@@ -124,14 +133,21 @@ internal sealed partial class ApplicationHost
             panelView?.ConfirmAppVolume(identity, actual);
         }
 
+        if (app.AudioGroupId is { } id)
+        {
+            if (_audio.Groups.Find(id) == null) return;
+            if (_groupVolumeWriter.Enqueue(id, level, (_, _, applied, actual) => Confirm(applied, actual), apply) < 0)
+                Confirm(false, -1);
+            return;
+        }
         int request = -1;
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source)
-            request = _externalVolumeWriter.Enqueue(source, level, (_, _, applied, actual) => Confirm(applied, actual));
+            request = _externalVolumeWriter.Enqueue(source, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
         else
 #endif
         if (!app.IsExternal && app.ProcessId > 0)
-            request = _volumeWriter.Enqueue((int)app.ProcessId, level, (_, _, applied, actual) => Confirm(applied, actual));
+            request = _volumeWriter.Enqueue((int)app.ProcessId, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
         if (request < 0) Confirm(false, -1);
     }
 
@@ -160,12 +176,17 @@ internal sealed partial class ApplicationHost
     {
         if (id == null) { ReportAudioWriteFailure(); return; }
         ++EndpointWriteRevision;
+        var drag = _volumeDrag;
         if (_endpointVolumeWriter.Enqueue(new(flow, id), level, (key, _, applied, actual) =>
         {
             ++EndpointWriteRevision;
             if (!applied) { ReportAudioWriteFailure(); return; }
             if (key.Flow == Flow.Render) panelView?.ConfirmEndpointVolume(key.Id, actual);
             mainView?.ConfirmEndpointVolume(key.Flow, key.Id, actual);
+        }, drag == null ? null : value =>
+        {
+            var actual = _audio.Volume(flow, id, level: value, drag: drag);
+            return (actual.Count > 0, actual.Percent);
         }) < 0) ReportAudioWriteFailure();
     }
 
@@ -178,14 +199,88 @@ internal sealed partial class ApplicationHost
         NotifyAudioVisualChanged();
     }
 
+    private VolumeDrag? _volumeDrag;
+    private HashSet<VolumeDrag>? _settlingDrags;
+    internal void BeginVolumeDrag()
+    {
+        if (_config.PlaybackVolumeLinks != null) _volumeDrag = new VolumeDrag();
+    }
+
+    private readonly record struct ForwardKey(AudioAppInfo App, string Sink, VolumeDrag? Drag)
+    {
+        public bool Equals(ForwardKey other) => App.Identity == other.App.Identity &&
+            App.ExternalSourceId == other.App.ExternalSourceId && Drag == other.Drag &&
+            StringComparer.OrdinalIgnoreCase.Equals(Sink, other.Sink);
+        public override int GetHashCode() => HashCode.Combine(App.Identity, App.ExternalSourceId,
+            StringComparer.OrdinalIgnoreCase.GetHashCode(Sink), Drag);
+    }
+    private CoalescedVolumeWriter<ForwardKey>? _forwardWriter;
+
+    internal void QueueForwardVolume(AudioAppInfo app, string sink, int value)
+    {
+        _forwardWriter ??= new(PostContinuation, ScheduleOnce, (key, level) =>
+        {
+            var result = _audio.SetMirrorGain(key.App, key.Sink, level, drag: key.Drag);
+            return (result.VolumePercent == level, result.VolumePercent);
+        });
+        if (_forwardWriter.Enqueue(new(app, sink, _volumeDrag), value, (_, _, ok, _) =>
+            { if (!ok) ReportAudioWriteFailure(); }) < 0) ReportAudioWriteFailure();
+    }
+
+    private void PostVolumeUpdate(List<VolumeUpdate> updates)
+    {
+        if (_disposed) return;
+        TryPost(() =>
+        {
+            if (_disposed) return;
+            if (updates[0].Identity == null) ++EndpointWriteRevision;
+            else ++AppVolumeRevision;
+            foreach (var update in updates)
+            {
+                if (panelView is { IsPanelOpen: true }) panelView.ConfirmVolume(update);
+                mainView?.ConfirmVolume(update);
+            }
+        });
+    }
+
     internal void FlushVolumeWrites()
     {
+        _groupVolumeWriter.Flush();
         _volumeWriter.Flush();
         _endpointVolumeWriter.Flush();
 #if SONICROUTE_PHONE
         _externalVolumeWriter.Flush();
 #endif
+        _forwardWriter?.Flush();
+        if (_volumeDrag is not { } drag) return;
+        _volumeDrag = null;
+        (_settlingDrags ??= []).Add(drag);
+        _ = SaveDragAsync(drag);
     }
+
+    private async Task SaveDragAsync(VolumeDrag drag)
+    {
+        await Task.WhenAll(_volumeWriter.Completion, _endpointVolumeWriter.Completion, _groupVolumeWriter.Completion,
+#if SONICROUTE_PHONE
+            _externalVolumeWriter.Completion,
+#endif
+            _forwardWriter?.Completion ?? Task.CompletedTask).ConfigureAwait(false);
+        PostContinuation(() =>
+        {
+            if (_settlingDrags?.Remove(drag) == true && drag.Save) ConfigService.QueueSave(_config);
+        });
+    }
+    private void NotifyGroupScalars()
+    {
+        if (_disposed) return;
+        _window.TryPost(() =>
+        {
+            if (_disposed) return;
+            if (mainView is { IsVisible: true }) mainView.UpdateGroupScalars();
+            if (panelView is { IsPanelOpen: true }) panelView.UpdateGroupScalars();
+        });
+    }
+
     internal void NotifyAudioVisualChanged()
     {
         if (_disposed) return;

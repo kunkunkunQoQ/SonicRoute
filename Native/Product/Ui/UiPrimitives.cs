@@ -386,8 +386,15 @@ internal sealed class UiScrollState
 /// </summary>
 internal static class UiPrimitives
 {
-    internal static float MeasureWrappedTextHeight(string text, float size, float width) =>
-        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, 400, MathF.Max(1f, width), 2048f, true).Height);
+    internal static float MeasureTextWidth(string text, float size, int fontWeight = 400, string? fontFamily = null) =>
+        string.IsNullOrEmpty(text) ? 0f
+        : MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, fontFamily ?? UiMetrics.FontFamily, size, fontWeight, 2000f, 64f, false).Width);
+
+    internal static float MeasureSecondaryButtonWidth(string text, float fontSize = 12.5f, bool hasIcon = false, bool bold = false, float minWidth = 0f) =>
+        MathF.Max(minWidth, MeasureTextWidth(text, fontSize, bold ? 600 : 400) + (hasIcon ? 44f : 22f));
+
+    internal static float MeasureWrappedTextHeight(string text, float size, float width, int fontWeight = 400) =>
+        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, size, fontWeight, MathF.Max(1f, width), 2048f, true).Height);
 
     internal static float MeasureSettingsSwitchHeight(string title, string hint, float width)
     {
@@ -411,7 +418,8 @@ internal static class UiPrimitives
         g.DrawText(title, new UiRect(rect.X + 32f, textY, textW, titleH), t.TextPrimary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
         if (hintH > 0)
             g.DrawText(hint, new UiRect(rect.X + 32f, textY + titleH + 3f, textW, hintH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
-        DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked);
+        DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked,
+            tooltip: string.IsNullOrEmpty(hint) ? null : hint);
         hit.DescribeControl(id, rect, title, UiAccessibleRole.CheckBox, isChecked, true);
         if (drawBottomBorder)
             g.DrawLine(rect.X, rect.Bottom - .5f, rect.Right, rect.Bottom - .5f, t.Border, 1f, roundCaps: false);
@@ -476,9 +484,15 @@ internal static class UiPrimitives
                 return;
             }
             float pad = 10f;
-            g.DrawIcon(ic, new UiRect(rect.X + pad, rect.CenterY - iconSize * 0.5f, iconSize, iconSize), fg, 1.8f);
-            g.DrawText(text, new UiRect(rect.X + pad + iconSize + 6f, rect.Y, rect.Width - pad - iconSize - 14f, rect.Height),
-                fg, fontSize, active ? 600 : 400, UiTextAlign.Leading, UiVertAlign.Center);
+            int weight = active ? 600 : 400;
+            float availTextW = MathF.Max(0f, rect.Width - pad - iconSize - 14f);
+            float measuredTextW = MeasureTextWidth(text, fontSize, weight);
+            float contentW = iconSize + 6f + MathF.Min(measuredTextW, availTextW);
+            float startX = contentW + 20f <= rect.Width ? rect.CenterX - contentW * 0.5f : rect.X + pad;
+            g.DrawIcon(ic, new UiRect(startX, rect.CenterY - iconSize * 0.5f, iconSize, iconSize), fg, 1.8f);
+            float textX = startX + iconSize + 6f;
+            g.DrawText(text, new UiRect(textX, rect.Y, MathF.Max(0f, rect.Right - 8f - textX), rect.Height),
+                fg, fontSize, weight, UiTextAlign.Leading, UiVertAlign.Center);
         }
         else
         {
@@ -687,7 +701,7 @@ internal static class UiPrimitives
     public static void DrawTextBox(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string value, string placeholder = "",
         bool focused = false, bool mono = false, float fontSize = 13f, bool search = false,
-        bool enabled = true, bool centered = false, UiColor? swatch = null)
+        bool enabled = true, bool centered = false, UiColor? swatch = null, float rightPadding = 11f)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.IBeam);
         hit.DescribeControl(id, rect, placeholder, UiAccessibleRole.TextBox, null, enabled);
@@ -709,7 +723,7 @@ internal static class UiPrimitives
             g.DrawRoundedRect(swatchRect.Deflate(0.5f), 5f, t.IsDark ? UiColor.White.WithAlpha(36) : UiColor.Black.WithAlpha(28), 1f);
             textLeft = pad + size + 8f;
         }
-        var textBox = rect.Deflate(textLeft, 2f, 11f, 2f);
+        var textBox = rect.Deflate(textLeft, 2f, MathF.Max(6f, rightPadding), 2f);
         if (focused && g.Editor is { } editor)
         {
             editor.SetLayout(

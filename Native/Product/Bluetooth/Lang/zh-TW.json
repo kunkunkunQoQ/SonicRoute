@@ -14,5 +14,9 @@
   "Bluetooth.WindowsPlayback": "由 Windows 播放",
   "Bluetooth.Failed": "連線失敗",
   "Bluetooth.Disconnecting": "正在中斷連線…",
-  "Bluetooth.SettingsFailed": "無法開啟 Windows 藍牙設定。"
+  "Bluetooth.SettingsFailed": "無法開啟 Windows 藍牙設定。",
+  "Bluetooth.Off": "已關閉",
+  "Bluetooth.On": "已開啟",
+  "Bluetooth.ConnectedCount": "已接入 {0} 台",
+  "Bluetooth.PairedSources": "已配對藍牙音源"
 }

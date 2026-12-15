@@ -2,10 +2,14 @@
 param([Parameter(Mandatory)][string]$ProductExe,
       [Parameter(Mandatory)][string]$PcmSourceExe,
       [Parameter(Mandatory)][ValidateSet('Full','Lite')][string]$Edition,
-      [Parameter(Mandatory)][string]$EvidenceDirectory)
+      [string]$EvidenceDirectory,
+      [switch]$Reuse,
+      [switch]$KeepHistory)
 $ErrorActionPreference='Stop'
-$root=[IO.Path]::GetFullPath($EvidenceDirectory)
-if(Test-Path -LiteralPath $root){throw 'Use a new evidence directory.'}
+$repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repoRoot 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $repoRoot
+$root=Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("product-mirrors-$Edition") -ExplicitDirectory $EvidenceDirectory -Reuse:$Reuse -KeepHistory:$KeepHistory -AlreadyExistsMessage 'Use a new evidence directory.'
 [IO.Directory]::CreateDirectory($root)|Out-Null
 $hostExe=(Get-Item -LiteralPath $ProductExe).FullName
 $sourceExe=Join-Path $root 'DisposablePcmEmitter.exe'

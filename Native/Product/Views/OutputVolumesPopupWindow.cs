@@ -4,8 +4,13 @@ using System.Linq;
 using System.Threading.Tasks;
 using SonicRoute.Core;
 using SonicRoute.Core.Interop;
+using SonicRoute.Core.Models;
+using PlaybackRole = SonicRoute.Native.Product.Views.QuickPanelWindow.PlaybackRole;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Ui;
+#if SONICROUTE_HOLIDAYS
+using SonicRoute.Native.Ui.Holidays;
+#endif
 
 namespace SonicRoute.Native.Product.Views;
 
@@ -33,11 +38,20 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         public required string Id;
         public required string Name;
         public bool IsDefault;
+        public PlaybackRole Role;
+        public string? Stable;
+        public int Maximum = 100;
         public int Volume;
         public bool Muted;
         public bool Available = true;
     }
 
+    internal sealed record Output(string Id, string Name, PlaybackRole Role, bool Online);
+    private AudioAppInfo? _app;
+    private string? _scope = ProductAudio.SystemScope;
+    private string? _title;
+    private int _generation;
+    private string? _linkPress;
     private readonly ApplicationHost _host;
     private readonly AppConfig _config;
     private readonly Action<string> _selectDefault;
@@ -97,7 +111,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         EnsureCreated(L10n.T("Qp.Output"));
         RepositionForOwner(owner, companionOccupiedDip);
         ShowAnimatedPanel(owner, activate: false);
-        RefreshData();
+        if (_app == null) RefreshData();
     }
 
     internal void RepositionForOwner(LayeredWindow owner, UiRect? companionOccupiedDip = null, bool deferPresentation = false)
@@ -121,9 +135,101 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         SetPanelBoundsPx((int)MathF.Round(rect.X * s), (int)MathF.Round(rect.Y * s), rect.Width, rect.Height, deferPresentation);
     }
 
+    private void ResetRows()
+    {
+        ++_generation;
+        ClosePresetMenu();
+        CancelActiveDrags();
+        _hit.Clear();
+        _rows.Clear();
+        _scroll.Offset = 0;
+        Invalidate();
+    }
+
+    internal void ShowSystem()
+    {
+        if (_app == null) return;
+        ResetRows();
+        _app = null;
+        _title = null;
+        _scope = ProductAudio.SystemScope;
+        RefreshData();
+    }
+
+    internal void ShowApp(AudioAppInfo app, string label, int volume, bool muted, bool available,
+        string? currentDefault, Output[] outputs)
+    {
+        if (_app?.Identity != app.Identity || _app.ExternalSourceId != app.ExternalSourceId)
+        {
+            ResetRows();
+            _scope = null;
+        }
+        _app = app;
+        _title = label;
+        int generation = ++_generation;
+        long revision = _host.AppVolumeRevision;
+        _ = Task.Run(() =>
+        {
+            var audio = _host.Audio;
+            string? scope = audio.LinkScope(app);
+            var rows = new List<OutputDeviceRow>(outputs.Length);
+            foreach (var output in outputs)
+            {
+                var row = new OutputDeviceRow
+                {
+                    Id = output.Id, Name = output.Name, Role = output.Role,
+                    Stable = AudioGroup.IsTarget(output.Id) ? output.Id : AudioGroups.StableOutput(output.Id),
+                    Available = available && !app.IsExternalOffline && output.Online,
+                    Volume = volume, Muted = muted
+                };
+                if (output.Role == PlaybackRole.Mirror)
+                {
+                    try
+                    {
+                        row.Available &= audio.CanAdjustForward(app, output.Id, currentDefault);
+                        var gain = audio.GetMirrorGain(app, output.Id);
+                        row.Volume = gain.VolumePercent;
+                        row.Muted = gain.Muted;
+                        row.Maximum = gain.MaximumVolumePercent;
+                    }
+                    catch { row.Available = false; }
+                }
+                rows.Add(row);
+            }
+            _host.TryPost(() =>
+            {
+                if (IsDisposed || generation != _generation || !IsVisible) return;
+                _scope = scope;
+                if (_draggingId != null && !rows.Any(r => r.Available && r.Id == _draggingId)) CancelActiveDrags();
+                foreach (var row in rows)
+                    if ((_draggingId == row.Id || revision != _host.AppVolumeRevision) &&
+                        _rows.Find(r => r.Id == row.Id && r.Role == row.Role) is { } previous)
+                    {
+                        row.Volume = previous.Volume;
+                        row.Muted = previous.Muted;
+                    }
+                int count = _rows.Count;
+                _rows = rows;
+                if (count != rows.Count) _panel?.RefreshCompanionBounds();
+                Invalidate();
+            });
+        });
+    }
+
+    internal void SyncAppState(string identity, string? output, VolumeState state)
+    {
+        if (_app?.Identity != identity) return;
+        var row = _rows.Find(r => output == null ? r.Role == PlaybackRole.Native :
+            string.Equals(output, r.Id, StringComparison.OrdinalIgnoreCase));
+        if (row == null) return;
+        if (_draggingId != row.Id) row.Volume = state.Percent;
+        row.Muted = state.Muted;
+        if (IsVisible) Invalidate();
+    }
+
     internal void SyncEndpointState(string? deviceId, int? volume = null, bool? muted = null)
     {
-        if (_rows.Count == 0) return;
+        if (_app != null || _rows.Count == 0) return;
         bool changed = false;
         foreach (var row in _rows)
         {
@@ -145,6 +251,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     internal void RefreshData()
     {
+        if (_app != null) return;
         if (_loading || IsDisposed)
         {
             _refreshQueued = true;
@@ -153,6 +260,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         _loading = true;
         _refreshQueued = false;
         long readRevision = _host.EndpointWriteRevision;
+        int generation = _generation;
 
         _ = Task.Run(() =>
         {
@@ -178,7 +286,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
                     nextRows.Add(new OutputDeviceRow
                     {
-                        Id = dev.Id,
+                        Id = dev.Id, Stable = dev.Id,
+                        Role = QuickPanelWindow.OutputRole(defId, null, dev.Id),
                         Name = name,
                         IsDefault = defId != null && string.Equals(dev.Id, defId, StringComparison.OrdinalIgnoreCase),
                         Volume = vol,
@@ -192,7 +301,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             _host.TryPost(() =>
             {
                 _loading = false;
-                if (IsDisposed) return;
+                if (IsDisposed || _app != null) return;
+                if (generation != _generation) { if (IsVisible) RefreshData(); return; }
                 if (_draggingId != null)
                 {
                     var dragged = _rows.FirstOrDefault(r => string.Equals(r.Id, _draggingId, StringComparison.OrdinalIgnoreCase));
@@ -241,6 +351,9 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         ClosePresetMenu();
         CancelActiveDrags();
         base.OnHidden();
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.ReleaseGeometriesIfIdle();
+#endif
         _host.ReleaseSharedBackgroundIfUnused();
     }
 
@@ -250,6 +363,9 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         ClosePresetMenu();
         CancelActiveDrags();
         base.OnClosed();
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.ReleaseGeometriesIfIdle();
+#endif
     }
 
     protected override void OnCaptureLost()
@@ -268,6 +384,9 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         var outer = new UiRect(0f, 0f, widthDip, heightDip);
         g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
         if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.RenderCompanionBackdrop(g, _config, _theme, outer, UiMetrics.QuickPanelCornerRadius);
+#endif
         g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
 
         const float padX = 14f;
@@ -276,7 +395,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         var headerRect = new UiRect(padX, padY, widthDip - padX * 2f, 24f);
         if (g.HasCustomBackdrop)
             g.FillRoundedRect(headerRect.Deflate(-5f, -3f), 8f, _theme.WindowBgAlpha.WithAlphaFraction(.52f));
-        g.DrawText(L10n.T("Qp.Output"), headerRect, _theme.TextSecondary, 12.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        g.DrawText(_title ?? L10n.T("Qp.Output"), headerRect, _theme.TextSecondary, 12.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         var listRect = new UiRect(padX, headerRect.Bottom + 8f, widthDip - padX * 2f, MathF.Max(20f, heightDip - headerRect.Bottom - 8f - padY));
         if (g.HasCustomBackdrop)
@@ -288,6 +407,9 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         if (_rows.Count == 0)
         {
             g.DrawText(L10n.T("Ov.NoDevice"), listRect, _theme.TextSecondary, 12.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+#if SONICROUTE_HOLIDAYS
+            HolidayEffectHost.RenderCompanionForeground(g, _config, _theme, outer, UiMetrics.QuickPanelCornerRadius);
+#endif
             return;
         }
 
@@ -295,6 +417,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         string defaultBadge = L10n.T("Qp.DefaultOutputBadge");
         float badgeWidth = Math.Clamp(MathF.Ceiling(D2dSharedContext.Instance.MeasureText(defaultBadge, UiMetrics.FontFamily,
             10f, 600, rowW, 17f, false).Width) + 12f, 42f, MathF.Max(42f, rowW * .45f));
+        var selected = _scope == null ? null : _config.PlaybackVolumeLinks?.GetValueOrDefault(_scope);
+        string hint = L10n.T("Qp.LinkOutputs");
         g.PushClip(listRect);
         _hit.PushClip(listRect);
         for (int i = 0; i < _rows.Count; i++)
@@ -303,14 +427,25 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             if (ry + UiMetrics.OutputPopupRowHeight < listRect.Y || ry > listRect.Bottom) continue;
 
             var row = _rows[i];
+            var bounds = new UiRect(listRect.X, ry, rowW, UiMetrics.OutputPopupRowHeight - 3f);
+            bool linked = row.Stable != null && selected?.Contains(row.Stable, StringComparer.OrdinalIgnoreCase) == true;
+            _hit.Add("ov.row:" + row.Id, bounds, UiCursorKind.Arrow);
             var nameRect = new UiRect(listRect.X, ry, rowW, 22f);
             string setDefId = $"ov.def:{row.Id}";
-            _hit.Add(setDefId, nameRect, UiCursorKind.Hand, row.Name, animateColor: true);
+            _hit.Add(setDefId, nameRect, _app == null ? UiCursorKind.Hand : UiCursorKind.Arrow,
+                row.Name + "\n" + hint, animateColor: _app == null);
+            if (_hit.AccessibilityEnabled) _hit.Describe(setDefId, row.Name + " · " + hint, selected: linked);
+            if (!linked || row.IsDefault)
+            {
+                float radius = linked ? 3f : 3.5f;
+                g.FillEllipse(nameRect.X + 6f, nameRect.CenterY, radius, radius, QuickPanelWindow.OutputColor(row.Role, _theme));
+            }
+            if (linked) g.DrawEllipse(nameRect.X + 6f, nameRect.CenterY, 5f, 5f, _theme.Accent, 1.25f);
 
-            var nameInk = _hit.InteractionColor(setDefId, _theme.TextPrimary, _theme.Accent, _theme.AccentPressed);
+            var nameInk = _app != null ? _theme.TextPrimary :
+                _hit.InteractionColor(setDefId, _theme.TextPrimary, _theme.Accent, _theme.AccentPressed);
             if (row.IsDefault)
             {
-                g.FillEllipse(nameRect.X + 4f, nameRect.CenterY, 3.5f, 3.5f, _theme.Accent);
                 g.DrawText(row.Name, new UiRect(nameRect.X + 12f, nameRect.Y, MathF.Max(10f, rowW - badgeWidth - 18f), nameRect.Height),
                     nameInk, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
                 var badgeRect = new UiRect(nameRect.Right - badgeWidth, nameRect.CenterY - 8.5f, badgeWidth, 17f);
@@ -318,7 +453,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             }
             else
             {
-                g.DrawText(row.Name, nameRect, nameInk, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                g.DrawText(row.Name, new UiRect(nameRect.X + 14f, ry, rowW - 14f, 22f), nameInk, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             }
 
             float ctrlY = ry + 26f;
@@ -337,15 +472,18 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             var sliderRect = new UiRect(muteRect.Right + 6f, ctrlY, MathF.Max(40f, pctRect.X - 6f - (muteRect.Right + 6f)), 32f);
             string sliderId = $"ov.vol:{row.Id}";
             UiPrimitives.DrawVolumeSlider(g, _theme, _hit, sliderId, sliderRect,
-                row.Volume / 100f, 0f, row.Muted, showPeak: false, enabled: row.Available, compact: true);
+                row.Volume / (float)row.Maximum, 0f, row.Muted, showPeak: false, enabled: row.Available, compact: true);
             if (_hit.AccessibilityEnabled)
                 _hit.DescribeVolume(sliderId, sliderRect, row.Name, row.Available, row.Available ? row.Volume : null,
-                    row.Id, SetAccessibleVolume);
+                    row.Id, SetAccessibleVolume, maximum: row.Maximum);
         }
         _hit.PopClip();
         g.PopClip();
 
         _scroll.Draw(g, _theme, _hit, "ov.scroll", listRect);
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.RenderCompanionForeground(g, _config, _theme, outer, UiMetrics.QuickPanelCornerRadius);
+#endif
     }
 
     protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
@@ -356,12 +494,12 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             int idx = _rows.FindIndex(r => r.Id == _draggingId);
             if (idx >= 0)
             {
-                int val = UiPrimitives.VolumeSliderValueFromX(_draggingRect, xDip, compact: true);
+                int val = UiPrimitives.VolumeSliderValueFromX(_draggingRect, xDip, compact: true, maximum: _rows[idx].Maximum);
                 if (_rows[idx].Volume != val)
                 {
                     _rows[idx].Volume = val;
                     QueueDeviceVolume(_rows[idx].Id, val);
-                    _onEndpointStateChanged?.Invoke(_rows[idx].Id, val, null);
+                    if (_app == null) _onEndpointStateChanged?.Invoke(_rows[idx].Id, val, null);
                     Invalidate();
                 }
             }
@@ -408,18 +546,24 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         }
 
         if (hit is null) return;
+        if (e.Ctrl && RowId(hit.Value.Id) is { } id)
+        {
+            _linkPress = id;
+            return;
+        }
         _hit.ActiveId = hit.Value.Id;
 
         if (hit.Value.Id.StartsWith("ov.vol:", StringComparison.Ordinal) && TryGetDeviceIndex(hit.Value.Id.AsSpan(7), out int vIdx))
         {
             if (vIdx >= 0 && vIdx < _rows.Count && _rows[vIdx].Available)
             {
+                _host.BeginVolumeDrag();
                 _draggingId = _rows[vIdx].Id;
                 _draggingRect = hit.Value.Bounds;
-                int val = UiPrimitives.VolumeSliderValueFromX(_draggingRect, e.X, compact: true);
+                int val = UiPrimitives.VolumeSliderValueFromX(_draggingRect, e.X, compact: true, maximum: _rows[vIdx].Maximum);
                 _rows[vIdx].Volume = val;
                 QueueDeviceVolume(_rows[vIdx].Id, val);
-                _onEndpointStateChanged?.Invoke(_rows[vIdx].Id, val, null);
+                if (_app == null) _onEndpointStateChanged?.Invoke(_rows[vIdx].Id, val, null);
                 Invalidate();
             }
             return;
@@ -443,6 +587,12 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         }
 
         if (e.Button != UiMouseButton.Left) return;
+        if (_linkPress is { } pressedId)
+        {
+            _linkPress = null;
+            if (_hit.HitTest(e.X, e.Y) is { } up && RowId(up.Id) == pressedId) ToggleLink(pressedId);
+            return;
+        }
         if (_scroll.Dragging)
         {
             _scroll.EndDrag();
@@ -467,15 +617,32 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         ActivateFocused(hit.Value, e);
     }
 
+    private static string? RowId(string id)
+    {
+        int separator = id.IndexOf(':');
+        return separator > 0 && id.StartsWith("ov.", StringComparison.Ordinal) ? id[(separator + 1)..] : null;
+    }
+
+    private void ToggleLink(string id)
+    {
+        if (_scope == null || _rows.Find(r => r.Id == id) is not { Stable: { } stable } row) return;
+        if (!row.Available && _config.PlaybackVolumeLinks?.GetValueOrDefault(_scope)?.Contains(stable,
+            StringComparer.OrdinalIgnoreCase) != true) return;
+        _config.SetPlaybackVolumeLink(_scope, stable);
+        ConfigService.QueueSave(_config);
+        Invalidate();
+    }
+
     protected override UiHitMap InputMap => _hit;
 
     protected override bool ActivateFocused(UiHitItem item, UiPointerEventArgs e)
     {
+        if (e.Ctrl && RowId(item.Id) is { } linkId) { ToggleLink(linkId); return true; }
         if (item.Id.StartsWith("ov.def:", StringComparison.Ordinal) && TryGetDeviceIndex(item.Id.AsSpan(7), out int dIdx))
         {
             if (dIdx >= 0 && dIdx < _rows.Count)
             {
-                _selectDefault(_rows[dIdx].Id);
+                if (_app == null) _selectDefault(_rows[dIdx].Id);
             }
         }
         else if (item.Id.StartsWith("ov.mute:", StringComparison.Ordinal) && TryGetDeviceIndex(item.Id.AsSpan(8), out int mIdx))
@@ -484,8 +651,26 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             {
                 var row = _rows[mIdx];
                 row.Muted = !row.Muted;
-                _onEndpointStateChanged?.Invoke(row.Id, null, row.Muted);
+                if (_app == null) _onEndpointStateChanged?.Invoke(row.Id, null, row.Muted);
                 Invalidate();
+                if (_app is { } app)
+                {
+                    _host.SubmitPanelAudio(() =>
+                    {
+                        if (row.Role == PlaybackRole.Native)
+                        {
+                            var actual = _host.Audio.Volume(app, toggle: true);
+                            _host.TryPost(() => _panel?.ConfirmVolume(new(app.Identity, null, actual)));
+                        }
+                        else
+                        {
+                            var gain = _host.Audio.SetMirrorGain(app, row.Id, toggleMute: true);
+                            _host.TryPost(() => SyncAppState(app.Identity, row.Id,
+                                new(gain.VolumePercent, gain.Muted, 1)));
+                        }
+                    });
+                    return true;
+                }
                 string id = row.Id;
                 _host.SubmitPanelAudio(() =>
                 {
@@ -496,7 +681,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                         {
                             if (IsDisposed) return;
                             SyncEndpointState(id, st.Percent, st.Muted);
-                            _onEndpointStateChanged?.Invoke(id, st.Percent, st.Muted);
+                            if (_app == null) _onEndpointStateChanged?.Invoke(id, st.Percent, st.Muted);
                             if (IsVisible) Invalidate();
                         });
                     }
@@ -523,9 +708,9 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         if (!id.StartsWith("ov.vol:", StringComparison.Ordinal) || !TryGetDeviceIndex(id.AsSpan(7), out int index)) return false;
         var row = _rows[index];
         if (!row.Available) return false;
-        row.Volume = Math.Clamp(absolute ? value : row.Volume + value, 0, 100);
+        row.Volume = Math.Clamp(absolute ? value : row.Volume + value, 0, row.Maximum);
         QueueDeviceVolume(row.Id, row.Volume);
-        _onEndpointStateChanged?.Invoke(row.Id, row.Volume, null);
+        if (_app == null) _onEndpointStateChanged?.Invoke(row.Id, row.Volume, null);
         Invalidate();
         return true;
     }
@@ -555,6 +740,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         var items = new List<UiMenuItem>(PresetPercentages.Length);
         foreach (int pct in PresetPercentages)
         {
+            if (pct > row.Maximum) continue;
             int captured = pct;
             items.Add(new UiMenuItem
             {
@@ -565,7 +751,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                     _presetMenu = null;
                     row.Volume = captured;
                     QueueDeviceVolume(row.Id, captured);
-                    _onEndpointStateChanged?.Invoke(row.Id, captured, null);
+                    if (_app == null) _onEndpointStateChanged?.Invoke(row.Id, captured, null);
                     Invalidate();
                 },
             });
@@ -585,13 +771,20 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     private void CancelActiveDrags()
     {
+        if (_draggingId != null) _host.FlushVolumeWrites();
         _draggingId = null;
+        _linkPress = null;
         _rightPressId = null;
         _scroll.EndDrag();
         _hit.ActiveId = null;
     }
 
-    private void QueueDeviceVolume(string deviceId, int level) => _host.QueueEndpointVolume(deviceId, level);
+    private void QueueDeviceVolume(string deviceId, int level)
+    {
+        if (_app == null) _host.QueueEndpointVolume(deviceId, level);
+        else if (_rows.Find(r => r.Id == deviceId)?.Role == PlaybackRole.Native) _host.QueueAppVolume(_app, level);
+        else _host.QueueForwardVolume(_app, deviceId, level);
+    }
 
     private void SubscribeAudio(bool enable)
     {

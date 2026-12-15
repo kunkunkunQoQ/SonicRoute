@@ -6,14 +6,17 @@ internal sealed partial class ApplicationHost
 {
     internal async Task ExportConfigurationAsync(string path)
     {
+        FlushVolumeWrites();
+        var groupWrites = Task.WhenAll(_groupVolumeWriter.Completion, _volumeWriter.Completion,
+            _forwardWriter?.Completion ?? Task.CompletedTask);
 #if SONICROUTE_PHONE
-        _externalVolumeWriter.Flush();
         Task externalVolumeWrites = _externalVolumeWriter.Completion;
         var audio = externalAudioSettings;
         var phones = phone?.Store;
 #endif
         var edition = CaptureEditionConfiguration();
         await _panelAudioClicks.ConfigureAwait(false);
+        await groupWrites.ConfigureAwait(false);
 #if SONICROUTE_PHONE
         await externalVolumeWrites.ConfigureAwait(false);
 #endif

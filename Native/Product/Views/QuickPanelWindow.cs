@@ -10,6 +10,9 @@ using SonicRoute.Core.Models;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Graphics;
 using SonicRoute.Native.Ui;
+#if SONICROUTE_HOLIDAYS
+using SonicRoute.Native.Ui.Holidays;
+#endif
 #if SONICROUTE_PHONE
 using SonicRoute.AndroidAudio;
 #endif
@@ -29,6 +32,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private sealed class AppRowState
     {
         public required AudioAppInfo App;
+        public AppRowState[]? Children;
+        public AudioGroup? MemberOf;
         public required string Identity;
         public required string HitKey;
         public int Pid;
@@ -43,6 +48,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         public bool PeakVisible;
 #if SONICROUTE_PHONE
         public bool ExternalPeakTarget;
+        public long PeakFrame;
+        public float FramePeak;
 #endif
         public bool Expanded;
         public string NativeOutputId = AudioService.SystemDefaultDeviceId;
@@ -67,7 +74,20 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     internal override void ApplyTheme(UiThemePalette theme)
     {
         _theme = theme;
-        Invalidate();
+        if (IsVisible)
+        {
+#if SONICROUTE_HOLIDAYS
+            _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+            if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
+            Invalidate();
+        }
+#if SONICROUTE_HOLIDAYS
+        else
+        {
+            HolidayEffectHost.Unload(ref _holiday);
+        }
+#endif
     }
 
     protected override UiHitMap InputMap => _hit;
@@ -122,6 +142,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
     private bool _externalPeakSubscribed;
     private bool _externalPeakSampling;
+    private long _peakFrame;
     private int _externalPeakWakePending;
 #endif
     private uint _peakTimerInterval;
@@ -158,6 +179,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private int _adjustDragWinStartY;
     private int _adjustOrigLeftPx;
     private int _adjustOrigTopPx;
+
+#if SONICROUTE_HOLIDAYS
+    // Lazy holiday Easter egg host (null on non-holiday days)
+    private HolidayEffectHost? _holiday;
+    private bool _clientAnimationsEnabled = true;
+    private bool _windowActive = true;
+#endif
 
 
     internal event Action? OnDismissRequested;
@@ -207,9 +235,18 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 StopPeakSampling();
                 UpdatePeakTimer();
             }
+#if SONICROUTE_HOLIDAYS
+            if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
             RefreshData();
             Invalidate();
         }
+#if SONICROUTE_HOLIDAYS
+        else
+        {
+            HolidayEffectHost.Unload(ref _holiday);
+        }
+#endif
     }
 
     internal void ShowQuickPanel(bool animate = true)
@@ -368,7 +405,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     {
                         try
                         {
-                            string? persistedIn = _host.Audio.ReadRoute(pid, Flow.Capture);
+                            string? persistedIn = _host.Audio.ReadRoute(app, Flow.Capture);
                             nativeIn = string.IsNullOrWhiteSpace(persistedIn) || AudioService.IsSystemDefault(persistedIn)
                                 ? AudioService.SystemDefaultInputDeviceId
                                 : AudioPolicyConfig.UnpackDeviceId(persistedIn);
@@ -400,6 +437,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                         CachedOutputLabel = outLabel,
                     });
                 }
+                ProjectGroups(newRows, allRenderWithPhone);
             }
             catch { }
 
@@ -443,7 +481,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     if (previous.Peak > 0f) _smoothedPeaks[previous.Identity] = previous.Peak;
                 foreach (var next in newRows)
                 {
-                    next.Expanded = string.Equals(next.Identity, _expandedAppId, StringComparison.Ordinal);
+                    next.Expanded = next.Identity == _expandedAppId;
                     var previous = _rows.Find(r => r.Identity == next.Identity);
                     if (previous == null) continue;
                     if (routesAtRead != _routeRevision || _pendingRoutes.ContainsKey((next.Identity, Flow.Render)))
@@ -459,6 +497,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                         next.Volume = previous.Volume;
                 }
                 _rows = newRows;
+                if (expandedId == _expandedAppId) SyncOutputContext();
                 foreach (var id in _deviceReveals.Keys)
                     if (!_rows.Exists(row => row.Identity == id)) _deviceReveals.Remove(id);
                 if (_revealScrollId != null && !_deviceReveals.ContainsKey(_revealScrollId)) _revealScrollId = null;
@@ -495,6 +534,21 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         foreach (var row in _rows)
         {
             if (!row.PeakVisible || !row.CanMeasurePeak) row.Peak = 0f;
+            if (row.Children is { } children)
+            {
+                if (row.PeakVisible && row.CanMeasurePeak)
+                {
+                    foreach (var child in children)
+                    {
+                        if (!child.IsExternal && child.Pid > 0) _peakTargets.Add(child.Pid);
+#if SONICROUTE_PHONE
+                        else if (child.IsExternal && child.Available) hasExternal = true;
+#endif
+                    }
+                    _localPeakDecay |= row.Peak > 0;
+                }
+                continue;
+            }
 #if SONICROUTE_PHONE
             if (row.IsExternal)
             {
@@ -575,6 +629,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private bool ReadExternalPeaks()
     {
+        ++_peakFrame;
         if (!_externalPeakSampling || _host.Audio.ExternalAudio is not { } bridge) return false;
         bool keepSampling = false;
         bool changed = false;
@@ -582,6 +637,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             if (!row.IsExternal || !row.PeakVisible || !row.CanMeasurePeak) continue;
             var (active, peak) = bridge.ReadPeak(row.App.ExternalSourceId);
+            row.PeakFrame = _peakFrame;
+            row.FramePeak = peak;
             changed |= UpdateRowPeak(row, peak);
             keepSampling |= active || row.Peak > 0f;
         }
@@ -607,14 +664,38 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (interval != 0) StartUpdateTimer(interval);
     }
 
+#if SONICROUTE_HOLIDAYS
+    private HolidayEffectHost? SyncHoliday(bool visible) =>
+        HolidayEffectHost.Sync(ref _holiday, _config, visible, _clientAnimationsEnabled, _theme.HighContrastScrollInk != null);
+#endif
+
     protected override void OnShown()
     {
         base.OnShown();
+#if SONICROUTE_HOLIDAYS
+        _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+        _windowActive = true;
+#endif
         SubscribeEvents(true);
+#if SONICROUTE_HOLIDAYS
+        if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
     }
+
+#if SONICROUTE_HOLIDAYS
+    protected override void OnAnimationSettingsChanged()
+    {
+        base.OnAnimationSettingsChanged();
+        _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+        if (IsVisible && SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+    }
+#endif
 
     protected override void OnHidden()
     {
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.Unload(ref _holiday);
+#endif
 #if SONICROUTE_PHONE
         _phoneIcons.Clear();
 #endif
@@ -641,6 +722,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override void OnClosed()
     {
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.Unload(ref _holiday);
+#endif
         _deviceReveals.Clear();
 #if SONICROUTE_PHONE
         _phoneIcons.Clear();
@@ -665,7 +749,12 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override void OnCaptureLost()
     {
+#if SONICROUTE_HOLIDAYS
+        bool hadGhost = _holiday?.EndMascotDrag(cancelled: true) == true;
+        bool hadDrag = hadGhost || _resizingHeight || _adjustDragging || _scroll.Dragging || _draggingMaster || _draggingRowIdx >= 0;
+#else
         bool hadDrag = _resizingHeight || _adjustDragging || _scroll.Dragging || _draggingMaster || _draggingRowIdx >= 0;
+#endif
         CancelActiveInteractions();
         _host.FlushVolumeWrites();
         if (hadDrag && IsVisible) Invalidate();
@@ -684,6 +773,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #if SONICROUTE_PHONE
         changed |= ReadExternalPeaks();
 #endif
+        if (_host.Audio.Groups.Any) changed |= GroupPeaks();
         if (changed) Invalidate();
         UpdatePeakTimer();
     }
@@ -695,7 +785,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         _localPeakDecay = false;
         foreach (var row in _rows)
         {
-            if (row.IsExternal || !row.PeakVisible || !row.CanMeasurePeak) continue;
+            if (row.IsExternal || row.Children != null || !row.PeakVisible || !row.CanMeasurePeak) continue;
             changed |= UpdateRowPeak(row, meter.Read(row.Pid));
             _localPeakDecay |= row.Peak > 0f;
         }
@@ -725,6 +815,15 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         float surfaceW = MathF.Min(UiMetrics.QuickPanelSurfaceWidth, widthDip);
         var surface = new UiRect(0f, 0f, surfaceW, heightDip);
         g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, theme), theme);
+#if SONICROUTE_HOLIDAYS
+        var holiday = SyncHoliday(IsVisible);
+        if (holiday != null)
+        {
+            nint holBg = g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius);
+            holiday.RenderBackdrop(g, theme, surface, HolidaySurfaceKind.QuickPanel);
+            if (holBg != 0) g.PopRoundedLayer(holBg);
+        }
+#endif
         g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? theme.Accent : theme.Border, _adjustMode ? 2f : 1f);
 
         // Top & bottom resize grips (invisible hit zones)
@@ -749,6 +848,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (titleFill.A != 0) g.FillRoundedRect(titleRect, 4f, titleFill);
         g.DrawText(BuildIdentity.DisplayName, titleRect, _pinned ? theme.Accent : theme.TextPrimary,
             14f, 700, UiTextAlign.Leading, UiVertAlign.Top);
+#if SONICROUTE_HOLIDAYS
+        holiday?.DrawLogoOrnament(g, theme, titleRect);
+#endif
 
 #if SONICROUTE_PHONE
         const float phoneBtnW = 30f;
@@ -760,6 +862,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #endif
 
         var statusRect = new UiRect(titleRect.Right + 4f, y, MathF.Max(0f, rx - titleRect.Right - 4f), 28f);
+        if (_deviceError != null) _hit.Add("qp.deviceError", statusRect, UiCursorKind.Arrow, _deviceError);
         g.DrawText(_deviceError ?? VersionLabel, statusRect, _deviceError == null ? theme.TextSecondary : theme.TextPrimary,
             10.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
 
@@ -793,17 +896,21 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         g.DrawIcon(UiIcon.ChevronDown, new UiRect(masterComboRect.Right - 20f, masterComboRect.CenterY - 5.5f, 11f, 11f),
             theme.TextSecondary, 1.8f, comboOpen ? 180f : 0f);
 
-        // 3. Master Volume Row (Fixed Mute Label + Slider + Percentage)
+        // 3. Master Volume Row (Dynamic Speaker Icon Mute + Slider + Percentage)
         y = masterComboRect.Bottom + 10f;
-        string muteText = L10n.T("Qp.Mute");
-        float muteW = MathF.Max(54f, D2dSharedContext.Instance.MeasureText(muteText, UiMetrics.FontFamily, 12f, 400, innerW, 28f, false).Width + 22f);
-        var masterMuteRect = new UiRect(padX, y + 2f, muteW, 28f);
-        DrawToolButton(g, theme, "qp.mastermute", masterMuteRect, muteText, active: _masterMuted, toggle: true);
+        var masterMuteRect = new UiRect(padX + 4f, y + 1f, 30f, 30f);
+        string masterMuteLabel = L10n.T(_masterMuted ? "Qp.Unmute" : "Qp.Mute");
+        UiColor masterMuteInk = _masterMuted ? theme.Accent
+            : _hit.IsHover("qp.mastermute") ? theme.TextPrimary : theme.TextSecondary;
+        UiPrimitives.DrawGhostIconButton(g, theme, _hit, "qp.mastermute", masterMuteRect,
+            _masterMuted ? UiIcon.SpeakerMuted : UiIcon.Speaker,
+            iconSize: 16f, iconColor: masterMuteInk, active: _masterMuted, tooltip: masterMuteLabel, radius: 8f);
 
         var pctRect = new UiRect(padX + innerW - 42f, y, 42f, 32f);
-        g.DrawText($"{_masterVolume}%", pctRect, theme.TextPrimary, 12.5f, 600, UiTextAlign.Trailing, UiVertAlign.Center, wrap: false, ellipsis: false);
+        g.DrawText($"{_masterVolume}%", pctRect, theme.TextPrimary,
+            12.5f, 600, UiTextAlign.Trailing, UiVertAlign.Center, wrap: false, ellipsis: false);
 
-        var masterSliderRect = new UiRect(masterMuteRect.Right + 10f, y, MathF.Max(40f, pctRect.X - 6f - (masterMuteRect.Right + 10f)), 32f);
+        var masterSliderRect = new UiRect(masterMuteRect.Right + 2f, y, MathF.Max(40f, pctRect.X - 6f - (masterMuteRect.Right + 2f)), 32f);
         UiPrimitives.DrawVolumeSlider(g, theme, _hit, "qp.masterslider", masterSliderRect,
             _masterVolume / 100f, 0f, _masterMuted, showPeak: false);
         if (_hit.AccessibilityEnabled)
@@ -901,6 +1008,16 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         // 7. Footer Toolbar (Global Mute, Mic Mute, Full UI)
         RenderFooterBar(g, theme, new UiRect(padX, footerTop, innerW, footerH));
+
+#if SONICROUTE_HOLIDAYS
+        if (holiday != null)
+        {
+            nint holFg = g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius);
+            holiday.RenderForeground(g, theme, surface, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.QuickPanel, _hit);
+            if (holFg != 0) g.PopRoundedLayer(holFg);
+            if (holiday.NeedsAnimation) RequestAnimationFrame();
+        }
+#endif
     }
 
 #if SONICROUTE_PHONE
@@ -996,15 +1113,36 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     {
         get
         {
+#if SONICROUTE_HOLIDAYS
+            if (_holiday?.NeedsAnimation == true) return true;
+#endif
             foreach (var reveal in _deviceReveals.Values)
                 if (reveal.Amount.Running) return true;
             return false;
         }
     }
 
+#if SONICROUTE_HOLIDAYS
+    protected override long SlowFrameInterval
+    {
+        get
+        {
+            if (_holiday == null || _windowActive || _holiday.NeedsFastAnimation) return 0;
+            if (InputMap?.HasInteractionAnimation == true) return 0;
+            foreach (var reveal in _deviceReveals.Values)
+                if (reveal.Amount.Running) return 0;
+            return MonitorFrameInterval * 2;
+        }
+    }
+#endif
+
     protected override bool AdvancePanelContent(long now)
     {
+#if SONICROUTE_HOLIDAYS
+        bool changed = _holiday?.Advance(now) == true;
+#else
         bool changed = false;
+#endif
         foreach (var (id, reveal) in _deviceReveals)
         {
             if (reveal.Amount.Running && !PanelAnimationsEnabled)
@@ -1041,6 +1179,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             y += 8f;
             y += 20f;
             var inChoices = BuildInputChoices();
+            if (row.MemberOf is { Input: not null } shared)
+                inChoices.Add((shared.Target, _host.Audio.Groups.Label(shared)));
             float inH = LayoutWrappedPills(inChoices, devX, y, deviceWidth, inPills);
             y += inH;
         }
@@ -1049,7 +1189,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         return new RowLayout(y, outPills, inPills);
     }
 
-    private static float LayoutWrappedPills(
+    private float LayoutWrappedPills(
         List<(string Id, string Name)> choices,
         bool hasTrailingExit,
         float startX,
@@ -1068,6 +1208,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             string shortLbl = UiPrimitives.ShortDeviceName(name);
             float textW = ctx.MeasureText(shortLbl, UiMetrics.FontFamily, 11.5f, 600, maxW - 18f, btnH, false).Width;
+            if (_host.Audio.Groups.CustomIcon(id) != null) textW += 18f;
             float bw = Math.Clamp(MathF.Ceiling(textW + 18f), 48f, maxW);
             if (curX > startX && curX + bw > startX + maxW)
             {
@@ -1094,7 +1235,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         return result.Count == 0 ? 0f : (curY + btnH - startY);
     }
 
-    private static float LayoutWrappedPills(
+    private float LayoutWrappedPills(
         List<(string Id, string Name)> choices,
         float startX,
         float startY,
@@ -1119,6 +1260,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             if (!_config.IsDeviceShown(EDataFlow.eRender, d.PreferenceId)) continue;
             choices.Add((d.Id, Label(d.Id, d.Name)));
         }
+        if (row.MemberOf is { } group)
+            choices.Add((group.Target, _host.Audio.Groups.Label(group)));
         return choices;
 
         string Label(string id, string fallback) =>
@@ -1171,6 +1314,17 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     {
         float headerH = (legacyLayout ? UiMetrics.QuickPanelCompactRowHeight : UiMetrics.QuickPanelFullRowHeight) - 2f;
         var headerRect = new UiRect(rowBounds.X, rowBounds.Y, rowBounds.Width, headerH);
+        var logical = _host.Audio.Groups.Find(row.App.AudioGroupId);
+        _hit.Add("qp.row:" + row.HitKey, headerRect, UiCursorKind.Arrow,
+            logical == null ? null : row.DisplayName + "\n" + _host.Audio.Groups.Status(logical.Id).Text);
+        if (logical != null || row.MemberOf != null)
+        {
+            if (UiColor.TryParseHex((logical ?? row.MemberOf)?.Color, out var tint))
+            {
+                if (logical != null) g.FillRoundedRect(headerRect, 8, tint.WithAlpha(24));
+                g.FillRoundedRect(new UiRect(headerRect.X + 1, headerRect.Y + 5, 2.5f, headerH - 10), 1, tint);
+            }
+        }
 
         if (isCurrent)
         {
@@ -1197,7 +1351,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var iconBox = new UiRect(iconBtnRect.CenterX - 9f, iconBtnRect.CenterY - 9f, 18f, 18f);
         bool hasCustomIcon = !string.IsNullOrWhiteSpace(row.App.ProcessName)
             && AppIconFiles.GetFileName(_config, row.App.ProcessName!) != null;
-        if (hasCustomIcon && NativeAppIconService.GetAppIcon(_config, row.Pid, row.App.IconPath, row.App.ProcessName, () =>
+        if (logical != null)
+        {
+            if (ComboAppIcon.ForGroup(_host.Audio.Groups.CustomIcon(logical)) is { } icon)
+                icon.Draw(g, iconBox, theme.TextPrimary, Invalidate);
+            else
+                g.DrawText(logical.Icon, iconBox, theme.TextPrimary, 16, 600, UiTextAlign.Center, UiVertAlign.Center);
+        }
+        else if (hasCustomIcon && NativeAppIconService.GetAppIcon(_config, row.Pid, row.App.IconPath, row.App.ProcessName, () =>
         {
             if (IsVisible && !IsDisposed) Invalidate();
         }) is { } customBmp)
@@ -1272,7 +1433,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         float midW = MathF.Max(40f, expandRect.X - 6f - midX);
         string sliderId = $"qp.appslider:{row.HitKey}";
 
-        if (legacyLayout)
+        if (legacyLayout || logical != null)
         {
             var sliderRect = new UiRect(midX, headerRect.CenterY - 16f, midW, 32f);
             DrawAppSlider(g, theme, row, sliderId, sliderRect);
@@ -1330,12 +1491,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             if (row.Available) _hit.Add(hitId, btnRect, UiCursorKind.Hand, label, animateColor: true);
             else _hit.DescribeDisabled(hitId, btnRect, label);
 
-            bool isNative = IdCmp.Equals(row.NativeOutputId, devId);
-            bool isMirror = !isNative && row.SelectedOutputs.Contains(devId);
+            var role = OutputRole(row.NativeOutputId, row.SelectedOutputs, devId);
+            bool isNative = role == PlaybackRole.Native;
+            bool isMirror = role == PlaybackRole.Mirror;
             UiColor bg = isNative ? theme.DeviceNativeBg : isMirror ? theme.Overlay : theme.SurfaceBg;
             UiColor fg = isNative ? theme.DeviceNativeFg : theme.TextPrimary;
-            UiColor brd = isNative ? theme.Accent : _hit.InteractionColor(hitId,
-                isMirror ? theme.DeviceMirrorBorder : theme.Border, theme.Accent, theme.AccentPressed);
+            UiColor border = OutputColor(role, theme);
+            UiColor brd = isNative ? border : _hit.InteractionColor(hitId, border, theme.Accent, theme.AccentPressed);
             if (!row.Available)
             {
                 bg = theme.SurfaceBg;
@@ -1346,7 +1508,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             if (row.Available && !isNative) bg = _hit.InteractionColor(hitId, bg, theme.SurfaceAlt, theme.NavHover);
             g.FillRoundedRect(btnRect, 7f, bg);
             g.DrawRoundedRect(btnRect, 7f, brd, 1f);
-            g.DrawText(label, btnRect.Deflate(6f, 0f), fg, 11.5f, isNative ? 600 : 400, UiTextAlign.Center, UiVertAlign.Center);
+            DrawDeviceLabel(g, devId, label, btnRect, fg, isNative);
         }
 
         if (inPills.Count > 0)
@@ -1362,7 +1524,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 string hitId = $"qp.appin:{row.HitKey}:{devId}";
                 _hit.Add(hitId, btnRect, UiCursorKind.Hand);
 
-                bool isNativeIn = IdCmp.Equals(row.NativeInputId, devId);
+                bool isNativeIn = IdCmp.Equals(row.NativeInputId, devId) &&
+                    _host.Audio.Groups.Find(row.App.AudioGroupId) is not { Input: null };
                 _hit.Describe(hitId, label, UiAccessibleRole.RadioButton, isNativeIn);
                 bool hot = _hit.IsHover(hitId);
 
@@ -1372,9 +1535,19 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
                 g.FillRoundedRect(btnRect, 7f, bg);
                 g.DrawRoundedRect(btnRect, 7f, brd, 1f);
-                g.DrawText(label, btnRect.Deflate(6f, 0f), fg, 11.5f, isNativeIn ? 600 : 400, UiTextAlign.Center, UiVertAlign.Center);
+                DrawDeviceLabel(g, devId, label, btnRect, fg, isNativeIn);
             }
         }
+    }
+
+    private void DrawDeviceLabel(D2dTarget g, string id, string label, UiRect rect, UiColor ink, bool selected)
+    {
+        if (ComboAppIcon.ForGroup(_host.Audio.Groups.CustomIcon(id)) is { } icon)
+        {
+            icon.Draw(g, new(rect.X + 8f, rect.CenterY - 7f, 14f, 14f), ink, Invalidate);
+            rect = rect.Deflate(18f, 0, 0, 0);
+        }
+        g.DrawText(label, rect.Deflate(6f, 0f), ink, 11.5f, selected ? 600 : 400, UiTextAlign.Center, UiVertAlign.Center);
     }
 
     private void RenderFooterBar(D2dTarget g, UiThemePalette theme, UiRect rect)
@@ -1512,6 +1685,16 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
 #endif
 
+#if SONICROUTE_HOLIDAYS
+        if (leftDown && _holiday?.DragMascotTo(xDip, yDip, new UiRect(0f, 0f, MathF.Min(UiMetrics.QuickPanelSurfaceWidth, WidthDip), HeightDip), HolidaySurfaceKind.QuickPanel) == true)
+        {
+            SetCursorKind(UiCursorKind.Hand);
+            if (_holiday.NeedsAnimation) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+#endif
+
         if (leftDown && _scroll.DragMove(yDip)) { Invalidate(); return; }
 
         if (leftDown && _draggingMaster)
@@ -1522,6 +1705,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 _masterVolume = val;
                 QueueMasterVolume(val);
                 SyncMasterToOutputPopup(val, null);
+#if SONICROUTE_HOLIDAYS
+                if (_holiday != null)
+                {
+                    _holiday.EmitSliderSpark(Math.Clamp(xDip, _draggingSliderRect.X + 8f, _draggingSliderRect.Right - 8f), _draggingSliderRect.CenterY);
+                    if (_holiday.NeedsAnimation) RequestAnimationFrame();
+                }
+#endif
                 Invalidate();
             }
             return;
@@ -1535,6 +1725,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             {
                 row.Volume = val;
                 QueueAppVolume(row, val);
+#if SONICROUTE_HOLIDAYS
+                if (_holiday != null)
+                {
+                    _holiday.EmitSliderSpark(Math.Clamp(xDip, _draggingSliderRect.X + 6f, _draggingSliderRect.Right - 6f), _draggingSliderRect.CenterY);
+                    if (_holiday.NeedsAnimation) RequestAnimationFrame();
+                }
+#endif
                 Invalidate();
             }
             return;
@@ -1590,6 +1787,15 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
 
         var hit = _hit.HitTest(e.X, e.Y);
+#if SONICROUTE_HOLIDAYS
+        if (hit is { } gh && HolidayEffectHost.IsMascotHit(gh.Id) && _holiday?.TryBeginMascotDrag(gh.Id, e.X, e.Y) == true)
+        {
+            SetCursorKind(UiCursorKind.Hand);
+            if (_holiday.NeedsAnimation) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+#endif
         if (hit is { } rh && (rh.Id == "qp.resize.top" || rh.Id == "qp.resize.bottom"))
         {
             _resizingHeight = true;
@@ -1613,6 +1819,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         if (hit.Value.Id == "qp.masterslider")
         {
+            _host.BeginVolumeDrag();
             _draggingMaster = true;
             _draggingSliderRect = hit.Value.Bounds;
             int val = UiPrimitives.VolumeSliderValueFromX(_draggingSliderRect, e.X);
@@ -1627,6 +1834,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             if (rIdx >= 0 && rIdx < _rows.Count && _rows[rIdx].Available)
             {
+                _host.BeginVolumeDrag();
                 _draggingRowIdx = rIdx;
                 _draggingSliderRect = hit.Value.Bounds;
                 int val = UiPrimitives.VolumeSliderValueFromX(_draggingSliderRect, e.X, compact: true);
@@ -1669,6 +1877,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 {
                     if (pIdx >= 0 && pIdx < _rows.Count && _rows[pIdx].Available)
                         ShowAppPresetsMenu(_rows[pIdx], e.X, e.Y);
+                }
+                else if ((rh.Id.StartsWith("qp.row:", StringComparison.Ordinal) ||
+                          rh.Id.StartsWith("qp.appmute:", StringComparison.Ordinal) ||
+                          rh.Id.StartsWith("qp.expand:", StringComparison.Ordinal)) &&
+                         TryGetAppIndex(rh.Id.AsSpan(rh.Id.IndexOf(':') + 1), out int rowIdx))
+                {
+                    ShowRowOptionsMenu(_rows[rowIdx], e.X, e.Y);
                 }
             }
             return;
@@ -1730,6 +1945,15 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
 #endif
 
+#if SONICROUTE_HOLIDAYS
+        if (_holiday?.EndMascotDrag() == true)
+        {
+            _hit.ActiveId = null;
+            if (_holiday.NeedsAnimation) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+#endif
         if (_scroll.Dragging) { _scroll.EndDrag(); Invalidate(); return; }
         if (_draggingMaster) { _draggingMaster = false; _hit.ActiveId = null; _host.FlushVolumeWrites(); Invalidate(); return; }
         if (_draggingRowIdx >= 0) { _draggingRowIdx = -1; _hit.ActiveId = null; _host.FlushVolumeWrites(); Invalidate(); return; }
@@ -1883,6 +2107,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
+#if SONICROUTE_HOLIDAYS
+        _windowActive = active;
+        RefreshFrameCadence();
+#endif
         if (!active) CheckAutoDismiss();
     }
 
@@ -1929,6 +2157,39 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
     }
 
+    private void ShowRowOptionsMenu(AppRowState row, float xDip, float yDip)
+    {
+        ClosePresetMenu();
+        UiMenuItem option;
+        if (_host.Audio.Groups.Find(row.App.AudioGroupId) is { } group)
+        {
+            option = new UiMenuItem
+            {
+                Text = L10n.T("Group.ShowMembers"), Checked = !group.HideMembers,
+                Click = () =>
+                {
+                    _presetMenu = null;
+                    if (!group.HideMembers && row.Children?.Any(child => child.Identity == _expandedAppId) == true)
+                        _expandedAppId = null;
+                    _host.Audio.Groups.Change(group.Id, current => current with { HideMembers = !group.HideMembers });
+                }
+            };
+        }
+        else if (row.Available && _host.Audio.Groups.TargetsFor(row.App).Length > 0)
+        {
+            option = PlaybackSelection.GroupMenu(_host.Audio.Groups, row.MemberOf, target =>
+            {
+                _presetMenu = null;
+                int index = _rows.FindIndex(current => SameAppSession(current, row));
+                if (index >= 0 && _rows[index].MemberOf?.Id == row.MemberOf?.Id)
+                    SelectAppOutput(index, target, ctrl: false, shift: false);
+            });
+        }
+        else return;
+        var pt = DipToScreenPx(xDip, yDip);
+        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, [option], Handle, pt.X, pt.Y, schedule: _host.ScheduleOnce);
+    }
+
     private void ShowAppPresetsMenu(AppRowState row, float xDip, float yDip)
     {
         ClosePresetMenu();
@@ -1964,11 +2225,31 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private void QueueAppVolume(AppRowState row, int value) => _host.QueueAppVolume(row.App, value);
 
+    internal void ConfirmVolume(VolumeUpdate update)
+    {
+        var (identity, output, state) = update;
+        if (identity == null)
+        {
+            OnOutputPopupEndpointChanged(output, state.Percent, state.Muted);
+            _outputVolumesPopup?.SyncEndpointState(output, state.Percent, state.Muted);
+            return;
+        }
+        _outputVolumesPopup?.SyncAppState(identity, output, state);
+        if (output != null) return;
+        int index = _rows.FindIndex(r => r.Identity == identity);
+        if (index < 0) return;
+        if (index != _draggingRowIdx) _rows[index].Volume = state.Percent;
+        _rows[index].Muted = state.Muted;
+        Invalidate();
+    }
+
     internal void ConfirmAppVolume(string identity, int actual)
     {
         if (IsDisposed || !IsVisible) return;
         var row = _rows.Find(item => item.Identity == identity);
-        if (row == null || row.Volume == actual) return;
+        if (row == null) return;
+        _outputVolumesPopup?.SyncAppState(identity, null, new(actual, row.Muted, 1));
+        if (row.Volume == actual) return;
         row.Volume = actual;
         Invalidate();
     }
@@ -2095,6 +2376,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     var current = _rows.Find(r => r.Identity == row.Identity);
                     if (current == null) return;
                     current.Muted = st.Muted;
+                    _outputVolumesPopup?.SyncAppState(current.Identity, null, st);
                     if (st.Percent >= 0) current.Volume = st.Percent;
                     if (IsVisible) Invalidate();
                 });
@@ -2130,7 +2412,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         else _deviceReveals.Clear();
         Invalidate();
 
-        if (!next) return;
+        if (!next) { SyncOutputContext(); return; }
         var app = target.App;
         bool includeInputs = _config.ExperimentalMic && _config.MicInPanel && !target.IsExternal;
         long generation = _routeRevision;
@@ -2148,7 +2430,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 string inputRoute = AudioService.SystemDefaultInputDeviceId;
                 if (includeInputs)
                 {
-                    string? pin = _host.Audio.ReadRoute(checked((int)app.ProcessId), Flow.Capture);
+                    string? pin = _host.Audio.ReadRoute(app, Flow.Capture);
                     inputRoute = string.IsNullOrWhiteSpace(pin) || AudioService.IsSystemDefault(pin)
                         ? AudioService.SystemDefaultInputDeviceId
                         : AudioPolicyConfig.UnpackDeviceId(pin);
@@ -2164,6 +2446,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                         current.SelectedOutputs = selected;
                     }
                     if (!_pendingRoutes.ContainsKey((current.Identity, Flow.Capture))) current.NativeInputId = inputRoute;
+                    SyncOutputContext();
                     if (IsVisible) Invalidate();
                 });
             }
@@ -2185,10 +2468,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             ctrl = false;
             shift = false;
         }
-        if (!row.IsExternal && ctrl && shift && PcRoutingApi.IsPhoneOutputDevice(devId))
-            return;
-
-        string[] nextOutputs = PlaybackSelection.SelectRange(order, row.SelectedOutputs, devId, row.OutputAnchor, ctrl, shift);
+        bool primarySwitch = AudioGroup.IsTarget(devId) || !ctrl && !shift &&
+            (row.App.AudioGroupId != null || row.MemberOf != null || AudioGroup.IsTarget(row.NativeOutputId));
+        devId = PlaybackSelection.ToggleGroupTarget(row.MemberOf?.Target, devId);
+        if (primarySwitch) ctrl = shift = false;
+        string[] nextOutputs = primarySwitch
+            ? PlaybackSelection.ReplacePrimary(row.SelectedOutputs, row.NativeOutputId, devId)
+            : PlaybackSelection.SelectRange(order, row.SelectedOutputs, devId, row.OutputAnchor, ctrl, shift);
         if (nextOutputs.Length == 0) nextOutputs = [AudioService.SystemDefaultDeviceId];
 
 #if SONICROUTE_PHONE
@@ -2196,21 +2482,33 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             bool OwnForcedOutput(string id) => AndroidOutputIdentity.TryParseDeviceId(id, out var key, out _)
                 && IdCmp.Equals(key, AndroidDeviceIdentity.Key(sourceDevice));
-            if (nextOutputs.Contains(AndroidAudioSession.SourcePhoneOutputId, IdCmp) && nextOutputs.Any(OwnForcedOutput))
+            if (nextOutputs.Contains(AndroidAudioSession.SourcePhoneOutputId, IdCmp) &&
+                (nextOutputs.Any(OwnForcedOutput) || ctrl == shift && nextOutputs.Length > 1 &&
+                    IdCmp.Equals(devId, AndroidAudioSession.SourcePhoneOutputId)))
             {
-                nextOutputs = IdCmp.Equals(devId, AndroidAudioSession.SourcePhoneOutputId)
-                    ? nextOutputs.Where(id => !OwnForcedOutput(id)).ToArray()
-                    : nextOutputs.Where(id => !IdCmp.Equals(id, AndroidAudioSession.SourcePhoneOutputId)).ToArray();
-                if (nextOutputs.Length == 0) nextOutputs = [AudioService.SystemDefaultDeviceId];
+                ShowDeviceError(L10n.T("Group.OriginalPrimary"));
+                return;
             }
         }
 #endif
 
-        row.OutputAnchor = shift && !ctrl ? (row.OutputAnchor ?? devId) : devId;
-        string? explicitPrimary = ctrl && shift ? devId
-            : !ctrl && !shift ? (!PcRoutingApi.IsPhoneOutputDevice(devId) ? devId : null)
+        // A plain click or Ctrl+Shift explicitly chooses the primary; range/toggle keeps it.
+        string? explicitPrimary = ctrl == shift ? devId
             : row.SelectedOutputs.Contains(row.NativeOutputId) && nextOutputs.Contains(row.NativeOutputId, IdCmp) ? row.NativeOutputId : null;
+#if SONICROUTE_PHONE
+        if (row.IsExternal && ExternalAudioBridge.DefaultPrimaryConflict(row.App.ExternalSourceId, explicitPrimary, nextOutputs))
+        {
+            ShowDeviceError(L10n.T("Group.DefaultPrimaryOnly"));
+            return;
+        }
+#endif
+        if (!row.IsExternal && AudioGroups.PhonePrimaryConflict(explicitPrimary, nextOutputs))
+        {
+            ShowDeviceError(L10n.T("Group.PhonePrimaryConflict"));
+            return;
+        }
 
+        row.OutputAnchor = shift && !ctrl ? (row.OutputAnchor ?? devId) : devId;
         string preferred = PlaybackSelection.SelectPrimary(
             nextOutputs,
             explicitPrimary ?? row.NativeOutputId,
@@ -2223,6 +2521,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         Invalidate();
 
         Task<ControlReply> write;
+        if (row.App.AudioGroupId is { } group)
+            write = _host.Audio.Groups.Select(group, preferred, ctrl || shift ? nextOutputs : null);
+        else
 #if SONICROUTE_PHONE
         if (row.IsExternal)
         {
@@ -2230,6 +2531,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             write = Task.Run(async () =>
             {
                 try { await previous.ConfigureAwait(false); } catch { /* A failed selection does not cancel the next. */ }
+                if (primarySwitch && _host.Audio.ExternalAudio is { } bridge)
+                    return await bridge.SetExternalOutputAsync(row.App, devId).ConfigureAwait(false);
                 return await _host.Audio.SetExternalOutputsAsync(row.App, nextOutputs, preferred).ConfigureAwait(false);
             });
             _externalOutputWrites = write;
@@ -2249,6 +2552,11 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if ((uint)rowIdx >= (uint)_rows.Count) return;
         var row = _rows[rowIdx];
         if (row.IsExternal) return;
+        if (row.App.AudioGroupId is { } group)
+        {
+            ObserveRoute(row.Identity, Flow.Capture, _host.Audio.Groups.SelectGroupInput(group, devId));
+            return;
+        }
         row.NativeInputId = devId;
         Invalidate();
 
@@ -2269,15 +2577,20 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var key = (identity, flow);
         long version = ++_routeRevision;
         _pendingRoutes[key] = version;
-        bool applied;
-        try { applied = !(await write.ConfigureAwait(false)).Text.StartsWith("error", StringComparison.OrdinalIgnoreCase); }
-        catch (Exception ex) { ExceptionDiagnostics.Record("Panel.Route", ex); applied = false; }
+        string? notice;
+        try
+        {
+            var result = await write.ConfigureAwait(false);
+            notice = RouteFeedback.Notice(result.Text) ?? (result.Text.StartsWith("error", StringComparison.OrdinalIgnoreCase)
+                ? L10n.T("Tray.AudioActionFailed") : null);
+        }
+        catch (Exception ex) { ExceptionDiagnostics.Record("Panel.Route", ex); notice = L10n.T("Tray.AudioActionFailed"); }
         _host.PostContinuation(() =>
         {
             if (IsDisposed || _pendingRoutes.GetValueOrDefault(key) != version) return;
             _pendingRoutes.Remove(key);
             ++_routeRevision;
-            if (!applied) ShowDeviceError(L10n.T("Tray.AudioActionFailed"));
+            if (notice != null) ShowDeviceError(notice);
             if (IsVisible) RefreshData();
         });
     }
@@ -2416,6 +2729,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             _outputVolumesPopup ??= new OutputVolumesPopupWindow(_host, _config, SelectSystemDefault, ToggleOutputVolumesPopup,
                 CheckAutoDismiss, OnOutputPopupEndpointChanged);
             _outputVolumesPopup.ShowForOwner(this, phoneOccupied);
+            SyncOutputContext();
         }
         else if (_outputVolumesPopup is { IsPanelOpen: true })
         {
@@ -2583,6 +2897,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             MovePx(_adjustOrigLeftPx, _adjustOrigTopPx);
         }
         _scroll.EndDrag();
+        if (_draggingMaster || _draggingRowIdx >= 0) _host.FlushVolumeWrites();
         _draggingMaster = false;
         _draggingRowIdx = -1;
         _rightPressId = null;
@@ -2652,10 +2967,38 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     }
 #endif
 
+    internal enum PlaybackRole { None, Native, Mirror }
+
+    internal static PlaybackRole OutputRole(string? primary, HashSet<string>? outputs, string id) =>
+        IdCmp.Equals(primary, id) ? PlaybackRole.Native :
+        outputs?.Contains(id) == true ? PlaybackRole.Mirror : PlaybackRole.None;
+
+    internal static UiColor OutputColor(PlaybackRole role, UiThemePalette theme) => role switch
+    {
+        PlaybackRole.Native => theme.Accent,
+        PlaybackRole.Mirror => theme.DeviceMirrorBorder,
+        _ => theme.Border
+    };
+
+    private void SyncOutputContext()
+    {
+        if (_outputVolumesPopup is not { IsPanelOpen: true } popup) return;
+        var row = _rows.Find(item => item.Expanded);
+        if (row == null) { popup.ShowSystem(); return; }
+        if (_pendingRoutes.ContainsKey((row.Identity, Flow.Render))) return;
+        var outputs = row.SelectedOutputs.Prepend(row.NativeOutputId).Distinct(IdCmp)
+            .Select(id => new OutputVolumesPopupWindow.Output(id, ResolveDeviceDisplayName(row.OutputDevices, id),
+                OutputRole(row.NativeOutputId, row.SelectedOutputs, id),
+                AudioService.IsSystemDefault(id) || AudioGroup.IsTarget(id) ||
+                    row.OutputDevices.Any(d => IdCmp.Equals(d.Id, id)))).ToArray();
+        popup.ShowApp(row.App, row.DisplayName, row.Volume, row.Muted, row.Available, _defaultOutputId, outputs);
+    }
+
     private string ResolveDeviceDisplayName(Endpoint[] devices, string? deviceId)
     {
         if (string.IsNullOrEmpty(deviceId) || AudioService.IsSystemDefault(deviceId))
             return L10n.T("Dev.SystemDefaultOut");
+        if (_host.Audio.Groups.Target(deviceId) is { } group) return _host.Audio.Groups.Label(group);
         if (_config.DeviceNames.TryGetValue(deviceId, out string? custom) && !string.IsNullOrWhiteSpace(custom))
             return custom;
         var found = devices.FirstOrDefault(d => IdCmp.Equals(d.Id, deviceId));

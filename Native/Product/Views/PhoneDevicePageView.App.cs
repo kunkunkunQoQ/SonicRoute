@@ -64,33 +64,51 @@ internal sealed partial class PhoneDevicePageView
     {
         if (_nearbyPairing is { } pairing) return RenderNearbyPairing(g, t, x, y, w, pairing);
         const float pad = DeviceCardPadding;
+        const float iconSide = 34f, iconGap = 11f;
         float inner = MathF.Max(1f, w - 2 * pad);
+        string title = L10n.T("Phone.SrapPairTitle");
         string guide = L10n.T(_appSearchComplete && _appCandidates.Length == 0 ? "Phone.SrapNoneNearby" : "Phone.SrapPairGuide");
         string findLabel = L10n.T(_appDiscovery == null ? "Phone.SrapFindNearby" : "Phone.SrapFinding");
-        float findW = Math.Min(inner, Math.Max(90f, PhoneTextWidth(findLabel, 12f, 600) + 24f));
-        bool beside = inner - findW - 16f >= 240f;
-        float textWidth = beside ? inner - findW - 16f : inner;
-        float hint = PhoneTextHeight(guide, textWidth);
-        float bodyHeight = 24f + hint + (beside ? 0f : 40f);
-        var card = new UiRect(x, y, w, pad * 2 + bodyHeight + 40f * _appCandidates.Length);
+        float findW = MathF.Min(inner, MathF.Max(92f, PhoneTextWidth(findLabel, 12f, 600) + 24f));
+        bool beside = inner - iconSide - iconGap - findW - 14f >= 210f;
+        float textX = x + pad + iconSide + iconGap;
+        float textW = MathF.Max(40f, beside ? inner - iconSide - iconGap - findW - 14f : inner - iconSide - iconGap);
+        float hintH = PhoneTextHeight(guide, textW);
+        float headerTextH = 21f + 3f + hintH;
+        float topBlockH = MathF.Max(iconSide, headerTextH);
+        float bodyHeight = topBlockH + (beside ? 0f : 40f);
+        float candidatesH = _appCandidates.Length == 0 ? 0f : 11f + 40f * _appCandidates.Length - 8f;
+        var card = new UiRect(x, y, w, pad * 2 + bodyHeight + candidatesH);
         UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
-        var heading = new UiRect(x + pad, y + pad, textWidth, 20f);
-        string title = L10n.T("Phone.SrapPairTitle");
+
+        var iconBox = new UiRect(x + pad, y + pad + (topBlockH - iconSide) * 0.5f, iconSide, iconSide);
+        DrawConnectionIconBadge(g, t, iconBox, UiIcon.Phone, active: true);
+
+        var heading = new UiRect(textX, y + pad, textW, 21f);
         g.DrawText(title, heading, t.TextPrimary, DeviceHeadingSize, 600);
         _hit.DescribeText("phone.app.pair.heading", heading, title);
-        var description = new UiRect(heading.X, heading.Bottom + 4f, textWidth, hint);
+
+        var description = new UiRect(textX, heading.Bottom + 3f, textW, hintH);
         g.DrawText(guide, description, t.TextSecondary, 12f, wrap: true);
         _hit.DescribeText("phone.app.pair.guide", description, guide);
-        var find = new UiRect(beside ? card.Right - pad - findW : heading.X,
-            beside ? heading.Y + (bodyHeight - 32f) / 2 : description.Bottom + 8f, findW, 32f);
+
+        var find = new UiRect(beside ? card.Right - pad - findW : x + pad,
+            beside ? y + pad + (topBlockH - 32f) * 0.5f : y + pad + topBlockH + 8f,
+            findW, 32f);
         UiPrimitives.DrawAccentButton(g, t, _hit, "phone.app.find", find, findLabel,
             enabled: !_busy && _appDiscovery == null, fontSize: 12f);
-        float row = heading.Y + bodyHeight + 8f;
-        foreach (var service in _appCandidates)
+
+        if (_appCandidates.Length > 0)
         {
-            UiPrimitives.DrawSecondaryButton(g, t, _hit, CandidateAction(service), new UiRect(heading.X, row, inner, 32f),
-                CandidateLabel(service), enabled: !_busy, fontSize: 12f, icon: UiIcon.Phone);
-            row += 40f;
+            float divY = y + pad + bodyHeight + 5f;
+            g.DrawLine(x + pad, divY, card.Right - pad, divY, t.Border.WithAlphaFraction(0.65f), 1f, roundCaps: false);
+            float row = divY + 8f;
+            foreach (var service in _appCandidates)
+            {
+                UiPrimitives.DrawSecondaryButton(g, t, _hit, CandidateAction(service), new UiRect(x + pad, row, inner, 32f),
+                    CandidateLabel(service), enabled: !_busy, fontSize: 12f, icon: UiIcon.Phone);
+                row += 40f;
+            }
         }
         return card.Bottom + DeviceCardGap;
     }
@@ -108,7 +126,7 @@ internal sealed partial class PhoneDevicePageView
     {
         const float pad = DeviceCardPadding;
         float inner = MathF.Max(1f, w - 2 * pad);
-        float headingHeight = PhoneTextHeight(title, inner, DeviceHeadingSize);
+        float headingHeight = UiPrimitives.MeasureWrappedTextHeight(title, DeviceHeadingSize, inner, 600);
         bool hasCode = code != null;
         float guideHeight = PhoneTextHeight(guide, inner);
         string agree = L10n.T("Phone.SrapCodesMatch"), cancel = L10n.T("Auto.Cancel");
@@ -133,9 +151,9 @@ internal sealed partial class PhoneDevicePageView
         _hit.DescribeText(accessibilityId + ".instruction", description, guide);
         float actionsY = description.Bottom + 10f;
         if (needsDecision)
-            UiPrimitives.DrawAccentButton(g, t, _hit, matchAction, new UiRect(heading.X, actionsY, agreeW, 32f), agree);
+            UiPrimitives.DrawAccentButton(g, t, _hit, matchAction, new UiRect(heading.X, actionsY, agreeW, 32f), agree, fontSize: 12f);
         var dismiss = new UiRect(heading.X + (needsDecision && !stacked ? agreeW + 8f : 0f), actionsY + (stacked ? 40f : 0f), cancelW, 32f);
-        UiPrimitives.DrawSecondaryButton(g, t, _hit, cancelAction, dismiss, cancel);
+        UiPrimitives.DrawSecondaryButton(g, t, _hit, cancelAction, dismiss, cancel, fontSize: 12f);
         return card.Bottom + DeviceCardGap;
     }
 
@@ -156,7 +174,7 @@ internal sealed partial class PhoneDevicePageView
         string screenLabel = L10n.T("Phone.MirrorPhone");
         float soundW = sound ? PhoneTextWidth(soundLabel, 12f) + 24f : 0f;
         float screenW = screen ? PhoneTextWidth(screenLabel, 12f) + 24f : 0f;
-        bool icons = more.X - nameX - screenW - soundW < 140f;
+        bool icons = more.X - nameX - screenW - soundW < 220f;
         float right = more.X - 6f;
         if (sound) Draw("phone.app.sound", soundLabel, playing ? UiIcon.Pause : UiIcon.Headphones, soundW);
         if (screen) Draw("phone.app.screen", screenLabel, UiIcon.Phone, screenW);

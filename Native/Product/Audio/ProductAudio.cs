@@ -7,19 +7,24 @@ using SonicRoute.Native.Audio;
 
 namespace SonicRoute.Native.Product;
 
-internal sealed record VolumeState(int Percent, bool Muted, int Count);
+internal sealed record VolumeState(int Percent, bool Muted, int Count)
+{
+    internal int Maximum { get; init; } = 100;
+}
 internal sealed record AppSession(uint Pid, string? Process, string Label, bool Active);
 
 internal sealed partial class ProductAudio : IDisposable
 {
     private readonly ProductRouting _routing = new();
     private readonly object _catalogGate = new(), _volumeGate = new();
-    private List<AudioAppInfo>? _apps;
-    private long _appsAt;
+    private IReadOnlyCollection<AudioAppInfo>? _apps;
+    private bool _appsSorted;
+    private long _appsAt, _appsStartedUtc;
     private bool _disposed;
     private readonly Dictionary<(int Pid, Flow Flow), VolumeGroup> _groups = new();
     private static readonly Guid Context = new("2CF052AA-46C6-4158-AEF3-C279D17FBC22");
-    internal event Action? AudioChanged;
+    internal event Action? AudioChanged, GroupScalarsChanged;
+    internal void NotifyGroupScalars() => GroupScalarsChanged?.Invoke();
 #if SONICROUTE_PHONE
     internal ExternalAudioBridge? ExternalAudio
     {
@@ -27,7 +32,14 @@ internal sealed partial class ProductAudio : IDisposable
         set => _routing.ExternalAudio = value;
     }
 #endif
-    internal void Start(bool resident) { if (resident) _routing.Start(); }
+    internal AudioGroups Groups { get; private set; } = null!;
+    internal void Start(bool resident, AppConfig config, IMainThread owner)
+    {
+        _config = config;
+        Groups = PcRoutingApi.Groups = new AudioGroups(this, config, owner);
+        Groups.Start();
+        if (resident) _routing.Start();
+    }
     internal void NotifyAudioChanged() => AudioChanged?.Invoke();
     internal void InvalidateAppsCache() { lock (_catalogGate) { _apps = null; _appsAt = 0; } }
     internal void InvalidateVolumeCache()
@@ -95,13 +107,34 @@ internal sealed partial class ProductAudio : IDisposable
 
     internal List<AudioAppInfo> Apps(bool refresh, bool includeOfflineExternal = false, bool includeExternal = true)
     {
-        List<AudioAppInfo> list;
+        List<AudioAppInfo> list = new(LocalApps(refresh, sorted: true));
+#if SONICROUTE_PHONE
+        if (includeExternal) ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
+#endif
+        return list;
+    }
+
+    // Explicit Windows routes do not depend on menu order or external cards. Keep the
+    // complete local snapshot for the panel, including all flows, labels and icons.
+    internal AudioAppInfo? FindLocalApp(int pid)
+    {
+        if (pid <= 0) return null;
+        var identity = PlaybackAppIdentity.Read(pid);
+        var entries = LocalApps(refresh: identity == null, sorted: false, created: identity?.Created ?? 0);
+        var app = entries.FirstOrDefault(a => !a.IsExternal && a.ProcessId == (uint)pid);
+        if (identity != null && PlaybackAppIdentity.Read(pid) != identity)
+            throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
+        return app;
+    }
+
+    private IReadOnlyCollection<AudioAppInfo> LocalApps(bool refresh, bool sorted, long created = 0)
+    {
         lock (_catalogGate)
         {
-            if (!refresh && _apps != null && Environment.TickCount64 - _appsAt < 1000)
-                list = new(_apps);
-            else
+            // Do not serve an entry from a previous owner of a recently recycled PID.
+            if (refresh || _apps == null || Environment.TickCount64 - _appsAt >= 1000 || created > _appsStartedUtc)
             {
+                long started = DateTime.UtcNow.ToFileTimeUtc();
                 var catalog = new AudioAppCatalog();
                 using var apartment = new MtaScope();
                 using var devices = new Endpoints();
@@ -120,15 +153,18 @@ internal sealed partial class ProductAudio : IDisposable
                             if (!string.IsNullOrWhiteSpace(iconPath)) app.IconPath = iconPath;
                         }
                     });
-                _apps = catalog.Sorted(NativeAppNames.ExecutableLabel);
+                _apps = sorted ? catalog.Sorted(NativeAppNames.ExecutableLabel) : catalog.Entries(NativeAppNames.ExecutableLabel);
+                _appsSorted = sorted;
+                _appsStartedUtc = started;
                 _appsAt = Environment.TickCount64;
-                list = new(_apps);
             }
+            else if (sorted && !_appsSorted)
+            {
+                _apps = AudioAppCatalog.InDisplayOrder(_apps);
+                _appsSorted = true;
+            }
+            return _apps;
         }
-#if SONICROUTE_PHONE
-        if (includeExternal) ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
-#endif
-        return list;
     }
 
     internal static bool IsLocalQuickPanelApp(AudioAppInfo app, AppConfig config) =>
@@ -147,6 +183,14 @@ internal sealed partial class ProductAudio : IDisposable
         return win;
     }
 
+    // Only app playback pickers use this list. Device enumeration, system defaults,
+    // input routing and group output pickers stay physical.
+    internal Endpoint[] AppOutputChoices(AudioAppInfo? app, Endpoint[] devices)
+    {
+        var targets = Groups.TargetsFor(app);
+        return targets.Length == 0 ? devices : [.. devices, .. targets.Select(g => new Endpoint(g.Target, Groups.Label(g)))];
+    }
+
     internal static void VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
     {
         foreach (var item in devices.Active(flow))
@@ -160,19 +204,32 @@ internal sealed partial class ProductAudio : IDisposable
         }
     }
 
-    internal string? ReadRoute(int pid, Flow flow) => flow == Flow.Render
+    internal string? ReadRoute(int pid, Flow flow) =>
+        flow == Flow.Render && Groups is { Any: true } && Groups.For(new AudioAppInfo { ProcessId = (uint)pid }) is { } g
+            ? g.Target : ReadDeviceRoute(pid, flow);
+
+    internal string? ReadDeviceRoute(int pid, Flow flow) => flow == Flow.Render
         ? _routing.ReadPlaybackRoute(pid, includeSelection: false, out _)
         : PcRoutingApi.GetPersistedEndpoint(pid, (EDataFlow)flow);
 
     internal HashSet<string> ReadPlaybackSelection(int pid, out string? primary)
     {
+        if (Groups is { Any: true } && Groups.TryAppOutputs(new AudioAppInfo { ProcessId = (uint)pid }, out var logical))
+        {
+            primary = logical[0];
+            return logical.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
         primary = _routing.ReadPlaybackRoute(pid, includeSelection: true, out var selected);
         return selected!;
     }
 
     internal string? ReadRoute(AudioAppInfo app, Flow flow)
     {
-        if (!app.IsExternal) return ReadRoute(checked((int)app.ProcessId), flow);
+        if (app.AudioGroupId is { } id && Groups.Find(id) is { } group)
+            return flow == Flow.Render ? AudioGroups.Runtime(group.Output) ?? group.Output : group.Input;
+        if (flow == Flow.Render && Groups?.For(app) is { } target) return target.Target;
+        if (flow == Flow.Capture && Groups?.SharedMic(app) is { } mic) return mic.Target;
+        if (!app.IsExternal) return ReadDeviceRoute(checked((int)app.ProcessId), flow);
 #if SONICROUTE_PHONE
         if (flow == Flow.Render && ExternalAudio != null)
             return ExternalAudio.GetExternalOutputs(app).FirstOrDefault();
@@ -182,9 +239,12 @@ internal sealed partial class ProductAudio : IDisposable
 
     internal string[] GetSelectedOutputs(AudioAppInfo app)
     {
+        if (app.AudioGroupId is { } id && Groups.Find(id) is { } group) return AudioGroups.OutputSet(group);
+        if (Groups != null && Groups.TryAppOutputs(app, out var logical)) return logical;
         if (!app.IsExternal)
         {
-            return ReadPlaybackSelection(checked((int)app.ProcessId), out _).ToArray();
+            _routing.ReadPlaybackRoute(checked((int)app.ProcessId), true, out var selected);
+            return selected!.ToArray();
         }
 #if SONICROUTE_PHONE
         if (ExternalAudio != null) return ExternalAudio.GetExternalOutputs(app);
@@ -195,6 +255,7 @@ internal sealed partial class ProductAudio : IDisposable
     internal static bool SupportsMirrorVolumeLimit(AudioAppInfo app, string sinkId)
     {
         if (app.IsExternalOffline || string.IsNullOrWhiteSpace(sinkId)) return false;
+        if (app.AudioGroupId != null) return true;
         if (!app.IsExternal)
             return app.ProcessId is > 0 and <= int.MaxValue && LocalAppOutputMirrors.HasSink((int)app.ProcessId, sinkId);
 #if SONICROUTE_PHONE
@@ -207,6 +268,13 @@ internal sealed partial class ProductAudio : IDisposable
 
     internal MirrorGainState GetMirrorGain(AudioAppInfo app, string sinkId)
     {
+        if (AudioGroup.IsTarget(sinkId)) return MirrorGainState.Default;
+        if (app.AudioGroupId != null || Groups?.Member(app) != null)
+        {
+            if (AudioGroups.StableOutput(sinkId) is not { } id) return MirrorGainState.Default;
+            var outputs = app.AudioGroupId != null ? Groups.Find(app.AudioGroupId)?.Forwards : Groups.Member(app)?.Forwards;
+            return outputs?.FirstOrDefault(f => Same(f.Id, id))?.Gain ?? MirrorGainState.Default;
+        }
         if (string.IsNullOrWhiteSpace(sinkId)) return MirrorGainState.Default;
         if (!app.IsExternal && app.ProcessId is > 0 and <= int.MaxValue)
             return LocalAppOutputMirrors.GetSinkGain((int)app.ProcessId, sinkId);
@@ -217,21 +285,47 @@ internal sealed partial class ProductAudio : IDisposable
     }
 
     internal MirrorGainState SetMirrorGain(AudioAppInfo app, string sinkId, int? volumePercent = null, bool? muted = null,
-        bool toggleMute = false, int? maximumVolumePercent = null, bool persist = true)
+        bool toggleMute = false, int? maximumVolumePercent = null, bool persist = true, VolumeDrag? drag = null)
     {
+        if (maximumVolumePercent == null && AppLinks(app) is { } selection &&
+            AudioGroups.StableOutput(sinkId) is { } stable && selection.Contains(stable, StringComparer.OrdinalIgnoreCase))
+        {
+            var result = LinkedApp(app, selection, stable, volumePercent, muted, 0, toggleMute, drag);
+            return new(result.Percent, result.Muted, result.Maximum);
+        }
+        return WriteMirror(app, sinkId, volumePercent, muted, toggleMute, maximumVolumePercent, persist, drag);
+    }
+
+    private MirrorGainState WriteMirror(AudioAppInfo app, string sinkId, int? volumePercent, bool? muted,
+        bool toggleMute, int? maximumVolumePercent, bool persist, VolumeDrag? drag = null)
+    {
+        if (Groups?.For(app) != null)
+            return Groups.ChangeGain(app, sinkId, volumePercent, muted, toggleMute, maximumVolumePercent)
+                ?? throw new InvalidOperationException(L10n.T("Ov.CurrentUnavailable"));
         if (string.IsNullOrWhiteSpace(sinkId)) return MirrorGainState.Default;
         if (!app.IsExternal && app.ProcessId is > 0 and <= int.MaxValue)
             return LocalAppOutputMirrors.SetSinkGain((int)app.ProcessId, sinkId, volumePercent, muted, toggleMute,
-                maximumVolumePercent, persist);
+                maximumVolumePercent, persist, drag);
 #if SONICROUTE_PHONE
         if (app is { IsExternal: true, IsExternalOffline: false } && ExternalAudio is { } bridge)
-            return bridge.SetMirrorGain(app, sinkId, volumePercent, muted, toggleMute, maximumVolumePercent, persist);
+            return bridge.SetMirrorGain(app, sinkId, volumePercent, muted, toggleMute, maximumVolumePercent, persist, drag);
 #endif
         return MirrorGainState.Default;
     }
 
     internal bool SetRoute(int pid, Flow flow, string? endpoint)
     {
+        if (flow == Flow.Capture && Groups is { Any: true } && AudioGroups.Key(pid) is { } key &&
+            Groups.SelectInput(key, endpoint ?? Core.AudioService.SystemDefaultInputDeviceId))
+        {
+            Groups.Completion.GetAwaiter().GetResult();
+            string? requested = AudioGroup.IsTarget(endpoint) ? Groups.Target(endpoint)?.Input : endpoint;
+            if (AudioGroup.IsTarget(endpoint) && requested == null) return false;
+            if (AudioService.IsSystemDefault(requested)) requested = null;
+            return string.IsNullOrEmpty(Groups.Error(key, AudioGroups.Check.Recording)) &&
+                string.Equals(ReadDeviceRoute(pid, flow), requested, StringComparison.OrdinalIgnoreCase);
+        }
+        if (AudioGroup.IsTarget(endpoint)) return false;
         var result = PcRoutingApi.ApplyEndpoint(pid, (EDataFlow)flow, endpoint);
         if (!result.Success) throw new COMException(result.Message, result.HResult);
         NotifyAudioChanged();
@@ -280,25 +374,48 @@ internal sealed partial class ProductAudio : IDisposable
         }
     }
 
-    internal VolumeState Volume(AudioAppInfo app, int? level = null, bool? mute = null, int delta = 0, bool toggle = false)
+    internal VolumeState Volume(AudioAppInfo app, int? level = null, bool? mute = null, int delta = 0,
+        bool toggle = false, VolumeDrag? drag = null)
     {
+        if ((level.HasValue || mute.HasValue || delta != 0 || toggle) && AppLinks(app) is { } selection)
+            return LinkedApp(app, selection, null, level, mute, delta, toggle, drag);
+        return Primary(app, level, mute, delta, toggle);
+    }
+
+    private VolumeState Primary(AudioAppInfo app, int? level = null, bool? mute = null, int delta = 0, bool toggle = false, VolumeState? known = null)
+    {
+        if (app.AudioGroupId is { } id) return Groups.LevelCore(id, level, mute, delta, toggle);
 #if SONICROUTE_PHONE
         if (app.IsExternal)
         {
             if (ExternalAudio == null) throw new InvalidOperationException("No active external audio session.");
             if (level == null && !mute.HasValue && delta == 0 && !toggle)
                 return ExternalAudio.ReadExternalVolume(app);
-            return ExternalAudio.SetExternalVolume(app.ExternalSourceId, level, mute, delta, toggle);
+            return ExternalAudio.SetExternalVolume(app.ExternalSourceId, level, mute, delta, toggle, notify: known == null);
         }
 #endif
-        return Volume(Flow.Render, null, checked((int)app.ProcessId), level, mute, delta, toggle);
+        return VolumeCore(Flow.Render, null, checked((int)app.ProcessId), level, mute, delta, toggle, known);
     }
 
     internal VolumeState Volume(Flow flow, string? endpoint, int pid = 0, int? level = null,
-        bool? mute = null, int delta = 0, bool toggle = false)
+        bool? mute = null, int delta = 0, bool toggle = false, VolumeDrag? drag = null)
+    {
+        if (flow == Flow.Render && _config?.PlaybackVolumeLinks is { } links &&
+            (level.HasValue || mute.HasValue || delta != 0 || toggle))
+        {
+            if (pid > 0 && HasAppLinks) return Volume(new AudioAppInfo { ProcessId = (uint)pid }, level, mute, delta, toggle, drag);
+            if (pid == 0 && links.GetValueOrDefault(SystemScope) is { Length: > 1 } selection)
+                return LinkedEndpoints(selection, endpoint, level, mute, delta, toggle, drag);
+        }
+        return VolumeCore(flow, endpoint, pid, level, mute, delta, toggle);
+    }
+
+    private VolumeState VolumeCore(Flow flow, string? endpoint, int pid, int? level, bool? mute, int delta, bool toggle, VolumeState? known = null)
     {
         if (pid < 0) throw new ArgumentOutOfRangeException(nameof(pid));
         using var apartment = new MtaScope();
+        if (pid > 0 && Groups != null && Groups.TryVolume(pid, flow, level, mute, delta, toggle, out var groupVolume))
+            return groupVolume;
         lock (_volumeGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -311,7 +428,7 @@ internal sealed partial class ProductAudio : IDisposable
                 return Change([volume], true, level, mute, delta, toggle);
             }
             var group = GetGroup(pid, flow);
-            try { return Change(group.Sources, false, level, mute, delta, toggle); }
+            try { return Change(group.Sources, false, level, mute, delta, toggle, known); }
             catch (COMException)
             {
                 // Retry discovery/read without repeating an already applied relative change.
@@ -321,12 +438,12 @@ internal sealed partial class ProductAudio : IDisposable
         }
     }
 
-    private static VolumeState Change(IReadOnlyList<Com> sources, bool endpoint, int? level, bool? mute, int delta, bool toggle)
+    private static VolumeState Change(IReadOnlyList<Com> sources, bool endpoint, int? level, bool? mute, int delta, bool toggle, VolumeState? known = null)
     {
         if (sources.Count == 0) throw new InvalidOperationException("No active session for this process and flow.");
         var first = sources[0];
-        var before = Endpoints.ReadVolume(first, endpoint);
-        int percent = (int)Math.Round(before.Level * 100);
+        var before = known == null ? Endpoints.ReadVolume(first, endpoint) : (Level: known.Percent / 100f, known.Muted);
+        int percent = known?.Percent ?? (int)Math.Round(before.Level * 100);
         if (level == null && !mute.HasValue && delta == 0 && !toggle) return new(percent, before.Muted, sources.Count);
         float requested = Math.Clamp(level ?? percent + delta, 0, 100) / 100f;
         int applied = 0;
@@ -400,7 +517,7 @@ internal sealed partial class ProductAudio : IDisposable
             Exception? failure = null;
             foreach (var d in devices)
             {
-                try { Volume(Flow.Render, d.Id, mute: target); }
+                try { VolumeCore(Flow.Render, d.Id, 0, null, target, 0, false); }
                 catch (Exception error) { failure ??= error; }
             }
             if (failure != null) throw new InvalidOperationException("One or more playback writes failed.", failure);
@@ -436,6 +553,8 @@ internal sealed partial class ProductAudio : IDisposable
 
     public void Dispose()
     {
+        Groups?.Dispose();
+        PcRoutingApi.Groups = null;
         _routing.Dispose();
         using var apt = new MtaScope();
         lock (_volumeGate)

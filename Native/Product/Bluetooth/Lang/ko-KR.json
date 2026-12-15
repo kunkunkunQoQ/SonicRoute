@@ -14,5 +14,9 @@
   "Bluetooth.WindowsPlayback": "Windows로 재생 중",
   "Bluetooth.Failed": "연결 실패",
   "Bluetooth.Disconnecting": "연결 해제 중…",
-  "Bluetooth.SettingsFailed": "Windows Bluetooth 설정을 열 수 없습니다."
+  "Bluetooth.SettingsFailed": "Windows Bluetooth 설정을 열 수 없습니다.",
+  "Bluetooth.Off": "꺼짐",
+  "Bluetooth.On": "켜짐",
+  "Bluetooth.ConnectedCount": "{0}대 연결됨",
+  "Bluetooth.PairedSources": "페어링된 블루투스 오디오 소스"
 }

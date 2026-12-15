@@ -13,8 +13,7 @@
     <ProjectReference Include="../Native/Audio/Audio.csproj" />
     <PackageReference Include="Concentus" Version="2.2.2" GeneratePathProperty="true" />
     <EmbeddedResource Include="$(PkgConcentus)/LICENSE" LogicalName="SonicRoute.Licenses.Concentus" />
-    <EmbeddedResource Include="AndroidRuntime.files.json" />
-    <EmbeddedResource Include="../AndroidRuntime/*" Exclude="../AndroidRuntime/*.txt" LogicalName="SonicRoute.AndroidRuntime.%(Filename)%(Extension)" />
+    <!-- The final catalog and its generated checksum manifest are staged together. -->
     <EmbeddedResource Include="../AndroidRuntime/VirtualDisplay/phone-icon.png" LogicalName="SonicRoute.AndroidRuntime.VirtualDisplay.phone-icon.png" />
     <EmbeddedResource Include="AirPlay/Compatibility/playfair-tables.dat" LogicalName="SonicRoute.AirPlay.PlayFair.Tables" />
     <EmbeddedResource Include="AirPlay/Compatibility/LICENSE-MIT.txt" LogicalName="SonicRoute.AirPlay.PlayFair.LICENSE-MIT.txt" />
@@ -31,4 +30,5 @@
     <InternalsVisibleTo Include="AndroidUiChecks" />
     <InternalsVisibleTo Include="SonicRoute" />
   </ItemGroup>
+  <Import Project="../build/AndroidRuntime.targets" />
 </Project>

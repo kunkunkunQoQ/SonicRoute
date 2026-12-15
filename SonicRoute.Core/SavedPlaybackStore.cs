@@ -71,11 +71,14 @@ public static class SavedPlaybackStore
     }
 
     // One Windows endpoint is already remembered by the system. Store only additional playback choices.
-    public static bool TrySave(string appKey, IReadOnlyList<string> outputs, string? preferred)
+    public static bool TrySave(string appKey, IReadOnlyList<string> outputs, string? preferred) =>
+        TrySave(appKey, outputs, preferred, waitForWriter: true);
+
+    public static bool TrySave(string appKey, IReadOnlyList<string> outputs, string? preferred, bool waitForWriter)
     {
         if (string.IsNullOrWhiteSpace(appKey) || outputs == null || outputs.Any(string.IsNullOrWhiteSpace)) return false;
         var selection = new SavedPlaybackSelection(outputs, preferred);
-        return Update(appKey, selection.Outputs.Count > 1 ? selection : null);
+        return Update(appKey, selection.Outputs.Count > 1 ? selection : null, waitForWriter);
     }
 
     public static bool TryClear() => Update(null, null);
@@ -91,14 +94,16 @@ public static class SavedPlaybackStore
     public static byte[] SerializeTransfer(Dictionary<string, SavedPlaybackSelection> entries) =>
         JsonSerializer.SerializeToUtf8Bytes(entries, Options);
 
-    private static bool Update(string? appKey, SavedPlaybackSelection? selection)
+    private static bool Update(string? appKey, SavedPlaybackSelection? selection, bool waitForWriter = true)
     {
-        lock (Gate)
+        if (waitForWriter) Monitor.Enter(Gate);
+        else if (!Monitor.TryEnter(Gate)) return false;
+        try
         {
             try
             {
                 using var mutex = new Mutex(false, WriterName.Value);
-                try { if (!mutex.WaitOne(TimeSpan.FromSeconds(3))) return false; }
+                try { if (!mutex.WaitOne(waitForWriter ? TimeSpan.FromSeconds(3) : TimeSpan.Zero)) return false; }
                 catch (AbandonedMutexException) { /* Ownership was transferred to this thread. */ }
                 try
                 {
@@ -138,6 +143,7 @@ public static class SavedPlaybackStore
                 return false;
             }
         }
+        finally { Monitor.Exit(Gate); }
     }
 
     private static IReadOnlyDictionary<string, SavedPlaybackSelection> Publish(Dictionary<string, SavedPlaybackSelection> entries)

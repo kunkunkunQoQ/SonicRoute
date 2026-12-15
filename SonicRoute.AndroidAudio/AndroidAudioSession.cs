@@ -76,6 +76,8 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         _resolvePhone = resolvePhone;
     }
 
+    internal Func<AndroidDevice, AndroidApp, PcmGroupLevel>? ResolveGroupLevel { private get; set; }
+
     internal void SetMirrorGainResolver(Func<AndroidDevice, AndroidApp, string, (int VolumePercent, bool Muted)?> resolve) =>
         _mirrors.InitialGain = id => State is { Device: { } device, App: { } app } ? resolve(device, app, id) : null;
 
@@ -123,7 +125,8 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
     }
 
     private async Task StartCoreAsync(AndroidDevice device, AndroidApp app, bool keepPhoneAudio, string? endpointId, CancellationToken token,
-        bool warmPhoneRoute = false, bool preserveMirrors = false, AndroidOutputSwitchTiming? timing = null)
+        bool warmPhoneRoute = false, bool preserveMirrors = false, AndroidOutputSwitchTiming? timing = null,
+        bool stagingMirrors = false)
     {
         if (State.State is CaptureState.Starting or CaptureState.Receiving
             && AndroidDeviceIdentity.SameTransport(State.Device, device) && State.Device?.ConnectionTarget == device.ConnectionTarget
@@ -134,17 +137,26 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         Volatile.Write(ref _pendingRun, nextRun);
         Task<IPcmPlayer>? preparingOutput = null;
         AndroidPcmSource? warmPcm = null;
-        var streaming = (_streaming?.Invoke(device) ?? new()).Normalize();
+        var streaming = (_streaming?.Invoke(device) ?? AndroidStreamSettings.Default).Normalize();
         try
         {
             if (warmPhoneRoute)
             {
                 // Overlap route preparation with releasing the old duplicate capture.
                 // The new PCM queue is empty until the old capture has been retired.
-                warmPcm = new AndroidPcmSource(streaming.EffectiveAudioLatencyMode);
+                var state = State;
+                warmPcm = new AndroidPcmSource(streaming.EffectiveAudioLatencyMode)
+                {
+                    GroupLevel = _mirrors.GroupLevel,
+                    Volume = state.Muted ? 0 : state.Volume / 100f,
+                    SmartVolume = state.SmartVolume
+                };
                 preparingOutput = Task.Run(() => PreparePhoneOutputAsync(device, warmPcm, endpointId!, runToken, timing), runToken);
             }
             using (timing?.Measure("capture_retire")) await StopCoreAsync(preserveMirrors).ConfigureAwait(false);
+            // Bind a fresh source before preparing any player. A recapture,
+            // including rollback, retains the same live control as its mirrors.
+            if (!preserveMirrors) _mirrors.GroupLevel = ResolveGroupLevel?.Invoke(device, app) ?? new();
             _outputRun ??= CancellationTokenSource.CreateLinkedTokenSource(token);
             _run = nextRun;
             Volatile.Write(ref _pendingRun, null);
@@ -172,11 +184,12 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             }
             lock (_stateGate)
             {
-                _pcm = warmPcm ?? new AndroidPcmSource(streaming.EffectiveAudioLatencyMode);
-                _pcm.LatencyMode = streaming.EffectiveAudioLatencyMode;
-                _pcm.Volume = _state.Muted ? 0 : _state.Volume / 100f;
-                _pcm.SmartVolume = _state.SmartVolume;
-                _mirrors.SetLevels(_pcm.Volume, _pcm.SmartVolume);
+                var pcm = warmPcm ?? new AndroidPcmSource(streaming.EffectiveAudioLatencyMode) { GroupLevel = _mirrors.GroupLevel };
+                pcm.LatencyMode = streaming.EffectiveAudioLatencyMode;
+                pcm.Volume = _state.Muted ? 0 : _state.Volume / 100f;
+                pcm.SmartVolume = _state.SmartVolume;
+                _mirrors.SetLevels(pcm.Volume, pcm.SmartVolume);
+                Volatile.Write(ref _pcm, pcm);
             }
             _mirrors.SetLatencyMode(streaming.EffectiveAudioLatencyMode);
             if (string.IsNullOrEmpty(endpointId)) WatchDefaultOutput();
@@ -193,13 +206,12 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             AttachOutputFailure(_player, generation);
             _player.Play();
             _mirrors.SetPrimary(_player);
-            if (!preserveMirrors)
-            {
-                if (_extraIds.Length != 0)
-                    await _mirrors.ApplyAsync(_extraIds, (pcm, id, ct) => CreatePlayer(device, pcm, id, ct),
-                        static () => Task.CompletedTask, _outputRun.Token).ConfigureAwait(false);
-                _pcm.Mirrors = _mirrors;
-            }
+            if (!preserveMirrors && _extraIds.Length != 0)
+                await _mirrors.ApplyAsync(_extraIds, (pcm, id, ct) => CreatePlayer(device, pcm, id, ct),
+                    static () => Task.CompletedTask, _outputRun.Token).ConfigureAwait(false);
+            // Reuse unchanged outputs from the first decoded packet. If the set
+            // is changing, do not send that packet to a soon-to-be removed sink.
+            if (!stagingMirrors) _pcm.Mirrors = _mirrors;
             using (timing?.Measure("capture_first_pcm"))
             {
                 using var startup = CancellationTokenSource.CreateLinkedTokenSource(runToken);
@@ -345,12 +357,16 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
     public Task SetOutputAsync(string? endpointId) => SetOutputsAsync([endpointId]);
 
     private Task SetOutputsAsync(IReadOnlyList<string?> outputs) => ApplyOutputsAsync(outputs.ToArray());
-    internal Task RestoreOutputsAsync(string?[] desired, Func<bool> stillSelected) => ApplyOutputsAsync(desired, true, stillSelected);
+    // A user promotion is not a restore: retain both preference commit callbacks.
+    internal Task SetSelectedOutputsAsync(string?[] desired, string? preferred, Func<bool> stillActive) =>
+        ApplyOutputsAsync(desired, true, activeSelection: stillActive, preferred: preferred);
+    internal Task RestoreOutputsAsync(string?[] desired, Func<bool> stillSelected, string? preferred = null) =>
+        ApplyOutputsAsync(desired, true, stillSelected, preferred: preferred);
     internal Task SetActiveOutputsAsync(string?[] outputs, Func<bool> stillActive, AndroidOutputSwitchTiming? timing) =>
         ApplyOutputsAsync(outputs, true, activeSelection: stillActive, timing: timing);
 
     private async Task ApplyOutputsAsync(string?[] desired, bool explicitSelection = false, Func<bool>? restore = null,
-        Func<bool>? activeSelection = null, AndroidOutputSwitchTiming? timing = null)
+        Func<bool>? activeSelection = null, AndroidOutputSwitchTiming? timing = null, string? preferred = null)
     {
         timing?.Mark("request_start");
         using (timing?.Measure("session_queue")) await _operations.WaitAsync().ConfigureAwait(false);
@@ -363,7 +379,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             var previous = CurrentSelection();
             timing?.SetFrom(previous);
             using (timing?.Measure("outputs_apply"))
-                await ApplyOutputsLockedAsync(desired, explicitSelection, timing).ConfigureAwait(false);
+                await ApplyOutputsLockedAsync(desired, explicitSelection, timing, preferred).ConfigureAwait(false);
             using var commit = timing?.Measure("state_commit");
             if (restore == null && State.State == CaptureState.Receiving)
             {
@@ -384,7 +400,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         }
     }
 
-    private async Task ApplyOutputsLockedAsync(string?[] desired, bool explicitSelection, AndroidOutputSwitchTiming? timing = null)
+    private async Task ApplyOutputsLockedAsync(string?[] desired, bool explicitSelection, AndroidOutputSwitchTiming? timing = null, string? preferred = null)
     {
         var device = State.Device;
         if (device != null)
@@ -394,7 +410,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         if (device?.IsApp == true && explicitSelection && !native) throw new SrapException("unsupported");
         var renderers = desired.Where(id => id != SourcePhoneOutputId).ToArray();
         if (renderers.Length == 0 && native) renderers = [SourcePhoneOutputId];
-        var (primary, extras) = PcmOutputMirrors.Select(renderers, State.OutputId);
+        var (primary, extras) = PcmOutputMirrors.Select(renderers, preferred ?? State.OutputId);
         bool oldNative = _requestedPhoneAudio;
         bool explicitMode = explicitSelection && _pcm != null || native;
         if (device?.IsApp == true) _requestedPhoneAudio = true;
@@ -411,11 +427,11 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             bool extraSourcePhone = device != null && extras.Any(id => IsSourcePhoneOutput(device, id));
             if (device != null)
                 foreach (var id in extras.Where(AndroidOutputIdentity.IsPhoneOutput)) ResolvePhoneOutput(device, id);
+            bool changed = !extras.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(_extraIds);
             if (device != null && _pcm != null && _outputRun != null)
                 await _mirrors.ApplyAsync(extras, (pcm, id, ct) => CreatePlayer(device, pcm, id, ct, timing),
-                    () => ChangePrimaryLockedAsync(primary, extraSourcePhone, timing), _outputRun.Token).ConfigureAwait(false);
+                    () => ChangePrimaryLockedAsync(primary, extraSourcePhone, timing, changed), _outputRun.Token).ConfigureAwait(false);
             else await ChangePrimaryLockedAsync(primary, extraSourcePhone, timing).ConfigureAwait(false);
-            bool changed = !extras.ToHashSet(StringComparer.OrdinalIgnoreCase).SetEquals(_extraIds);
             Volatile.Write(ref _extraIds, extras);
             if (_pcm == null) _pendingNativeOutput = native;
             if (changed) Notify(State);
@@ -523,7 +539,8 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         }
     }
 
-    private async Task ChangePrimaryLockedAsync(string? endpointId, bool extraSourcePhone, AndroidOutputSwitchTiming? timing = null)
+    private async Task ChangePrimaryLockedAsync(string? endpointId, bool extraSourcePhone, AndroidOutputSwitchTiming? timing = null,
+        bool stagingMirrors = false)
     {
         var source = State.Device;
         (AndroidDevice Device, string Sink)? target = source != null && AndroidOutputIdentity.IsPhoneOutput(endpointId)
@@ -536,7 +553,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             var old = State;
             bool previousMode = _capturePhoneAudio;
             try { await StartCoreAsync(old.Device!, old.App!, keepPhoneAudio, endpointId, _sourceLifetime,
-                warmPhoneRoute: target.HasValue, preserveMirrors: true, timing: timing).ConfigureAwait(false); }
+                warmPhoneRoute: target.HasValue, preserveMirrors: true, timing: timing, stagingMirrors: stagingMirrors).ConfigureAwait(false); }
             catch (Exception ex)
             {
                 if (ex is not OperationCanceledException && !_sourceLifetime.IsCancellationRequested)

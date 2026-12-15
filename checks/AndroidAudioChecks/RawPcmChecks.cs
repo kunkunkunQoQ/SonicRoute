@@ -371,9 +371,9 @@ internal static partial class Program
         var smartRx = new ScrcpyRawPcmReceiver();
         try { await smartRx.ReceiveAsync(new MemoryStream(loudWire), smartPcm, () => { }, default); }
         catch (EndOfStreamException) { }
-        float gain = smartPcm.EffectiveGain;
         byte[] smartOut = new byte[Math.Min(smartPcm.BufferedSamples, 1920) * sizeof(float)];
         smartPcm.Read(smartOut, 0, smartOut.Length);
+        float gain = smartPcm.EffectiveGain;
         float[] smartFloats = MemoryMarshal.Cast<byte, float>(smartOut).ToArray();
         Check(gain is > 0f and < 1f && smartFloats.Any(s => MathF.Abs(s) > 0.001f) && smartFloats.All(s => s is >= -1f and <= 1f),
             "AndroidPcmSource SmartVolume compresses loud raw PCM without clipping");

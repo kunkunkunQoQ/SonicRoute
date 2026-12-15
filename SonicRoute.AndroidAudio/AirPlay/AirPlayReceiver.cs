@@ -35,6 +35,7 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
     private readonly AndroidAudioSettingsStore? _preferences;
     private readonly Func<string?[], string?[]>? _resolveOutputs;
     private readonly Func<string?, string, (int VolumePercent, bool Muted)?>? _resolveMirrorGain;
+    private readonly Func<string?, PcmGroupLevel>? _resolveGroupLevel;
     private readonly byte[] _info;
     private readonly object _sessionGate = new();
     private Session? _active;
@@ -59,7 +60,8 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
         Func<AndroidPcmSource, string?, CancellationToken, IPcmPlayer>? player = null, Func<Action, IDisposable>? watchDefault = null,
         bool preferHevc = false, bool requireCode = false, bool useStorePorts = false,
         AndroidAudioSettingsStore? preferences = null, Func<string?[], string?[]>? resolveOutputs = null,
-        Func<string?, string, (int VolumePercent, bool Muted)?>? resolveMirrorGain = null)
+        Func<string?, string, (int VolumePercent, bool Muted)?>? resolveMirrorGain = null,
+        Func<string?, PcmGroupLevel>? resolveGroupLevel = null)
     {
         if (!ChaCha20Poly1305.IsSupported) throw new PlatformNotSupportedException("AirPlay control encryption is unavailable.");
         _player = player ?? ((pcm, endpoint, _) => new WasapiPcmPlayer(pcm, endpoint));
@@ -67,6 +69,7 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
         _preferences = preferences;
         _resolveOutputs = resolveOutputs;
         _resolveMirrorGain = resolveMirrorGain;
+        _resolveGroupLevel = resolveGroupLevel;
         _lan = loopback ? [] : AirPlayDiscovery.ReadInterfaces();
         if (!loopback && _lan.Length == 0) throw new AirPlayNoNetworkException();
         _showWindow = !loopback;
@@ -654,7 +657,7 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
                     {
                         _output = new AirPlayAudioOutput(_sender, OutputChanged, () => StreamEnded(true, "Phone.AirPlayAudioError"),
                             receiver._player, receiver._watchDefault, token, receiver._preferences,
-                            ExternalAudioPreference.AirPlayKey(SenderId, _sender), receiver._resolveOutputs, receiver._resolveMirrorGain);
+                            ExternalAudioPreference.AirPlayKey(SenderId, _sender), receiver._resolveOutputs, receiver._resolveMirrorGain, receiver._resolveGroupLevel);
                         _media = new AirPlayMediaStream(receiver._ports, audioType, format, audioKey!, local, peer, _output,
                             failed => StreamEnded(failed, "Phone.AirPlayAudioError"), token, audioIv);
                         if (_recording) _media.Record();

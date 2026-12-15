@@ -43,6 +43,7 @@ namespace SonicRoute
             internal TKey Target = default!;
             internal int Percent, Version;
             internal volatile bool Settled;
+            internal Func<int, (bool Applied, int Actual)>? Write;
             internal Action<TKey, int, bool, int> Readback = null!;
         }
         private readonly Func<Action, bool> _post;
@@ -70,11 +71,12 @@ namespace SonicRoute
             _post = post; _schedule = schedule; _write = write; _protect = protect;
         }
 
-        internal int Enqueue(TKey target, int percent, Action<TKey, int, bool, int> readback)
+        internal int Enqueue(TKey target, int percent, Action<TKey, int, bool, int> readback,
+            Func<int, (bool Applied, int Actual)>? write = null)
         {
             if (_disposed || (_latest.Count >= 128 && !_latest.ContainsKey(target))) return -1;
             int version = ++_version;
-            var request = new Request { Target = target, Percent = percent, Version = version, Readback = readback };
+            var request = new Request { Target = target, Percent = percent, Version = version, Readback = readback, Write = write };
             _latest[target] = _pending[target] = request;
             if (!_throttled) { Flush(); _throttled = true; }
             _timer ??= _schedule(TimeSpan.FromMilliseconds(90), () => { Flush(); _throttled = false; });
@@ -119,7 +121,7 @@ namespace SonicRoute
                 {
                     if (!_latest.TryGetValue(request.Target, out var current) || current != request) continue;
                     (bool Applied, int Actual) result;
-                    try { result = _write(request.Target, request.Percent); }
+                    try { result = request.Write?.Invoke(request.Percent) ?? _write(request.Target, request.Percent); }
                     catch { result = (false, -1); }
                     request.Settled = true;
                     if (_disposed) { Retire(request); continue; }

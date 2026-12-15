@@ -36,9 +36,12 @@ internal sealed partial class Notice : IDeviceNotifications, IEndpointNotificati
     private readonly Action? _changed;
     private readonly Action<bool, Guid>? _endpointMute;
     private readonly bool _stateOnly, _metadata;
+    private readonly Guid? _ignoreVolumeContext;
     private int _queued;
-    internal Notice(Action? changed = null, bool stateOnly = false, Action<bool, Guid>? endpointMute = null, bool metadata = false)
-        => (_changed, _stateOnly, _endpointMute, _metadata) = (changed, stateOnly, endpointMute, metadata);
+    internal Notice(Action? changed = null, bool stateOnly = false, Action<bool, Guid>? endpointMute = null, bool metadata = false,
+        Guid? ignoreVolumeContext = null)
+        => (_changed, _stateOnly, _endpointMute, _metadata, _ignoreVolumeContext) =
+            (changed, stateOnly, endpointMute, metadata, ignoreVolumeContext);
     private void Deliver()
     {
         Interlocked.Exchange(ref _queued, 0);
@@ -90,7 +93,8 @@ internal sealed partial class Notice : IDeviceNotifications, IEndpointNotificati
     }
     public int OnDisplayNameChanged(nint name,nint context) => _metadata ? Signal() : 0;
     public int OnIconPathChanged(nint path,nint context) => _metadata ? Signal() : 0;
-    public int OnSimpleVolumeChanged(float level,int mute,nint context) => _stateOnly ? 0 : Signal();
+    public int OnSimpleVolumeChanged(float level,int mute,nint context) =>
+        _stateOnly || _ignoreVolumeContext is { } own && context != 0 && Marshal.PtrToStructure<Guid>(context) == own ? 0 : Signal();
     public int OnChannelVolumeChanged(uint count,nint levels,uint channel,nint context) => 0;
     public int OnGroupingParamChanged(nint grouping,nint context) => 0;
     public int OnStateChanged(int state) => Signal();

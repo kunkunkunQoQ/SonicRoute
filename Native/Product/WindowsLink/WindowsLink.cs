@@ -27,6 +27,7 @@ internal sealed class WindowsLink : IAsyncDisposable
     internal event Action? DevicesChanged;
     internal event Action? SourcesChanged;
     internal event Action? PairingRequested;
+    internal event Action? RelayOfferReceived;
 
     internal IDisposable? ReserveCapture(bool systemExclusive)
     {
@@ -71,11 +72,47 @@ internal sealed class WindowsLink : IAsyncDisposable
 
     internal bool Enabled => _settings.Enabled;
     internal string? RelayEndpoint => _settings.RelayEndpoint;
+    internal string? RelayCertFingerprint => _settings.RelayCertFingerprint;
     internal bool RelayConfigured => !string.IsNullOrEmpty(_settings.RelayEndpoint) && !string.IsNullOrEmpty(_settings.RelayToken);
+    internal WindowsLinkRelayHealth RelayHealth => _network?.RelayHealth ?? (RelayConfigured ? WindowsLinkRelayHealth.Idle : WindowsLinkRelayHealth.Unconfigured);
+    internal WindowsLinkPendingRelayOffer? RelayOffer => _network?.RelayOffer;
 
-    // Changing a relay restarts the running transport, including existing LAN sessions.
-    // Never reuse an old server's secret for a different endpoint.
-    internal async Task SetRelayAsync(string? endpoint, string? token)
+    internal string? FormatRelayConnectionUri()
+    {
+        var current = _settings;
+        if (!WindowsLinkRelayTransport.IsValidEndpoint(current.RelayEndpoint) ||
+            !WindowsLinkRelayTransport.IsValidToken(current.RelayToken) ||
+            (current.RelayCertFingerprint != null && !WindowsLinkRelayTransport.IsValidFingerprint(current.RelayCertFingerprint)))
+            return null;
+        return WindowsLinkRelayTransport.FormatConnectionUri(current.RelayEndpoint!, current.RelayToken!, current.RelayCertFingerprint);
+    }
+
+    internal Task<WindowsLinkRelayProbeResult> ProbeRelayAsync(string endpoint, string? token, string? certFingerprint = null,
+        CancellationToken cancellationToken = default)
+    {
+        if (!WindowsLinkRelayTransport.TryNormalizeEndpoint(endpoint, out string canonical))
+            throw new FormatException("Expected a relay hostname:port or [IPv6]:port.");
+        var current = _settings;
+        if (token == null && canonical == current.RelayEndpoint) token = current.RelayToken;
+        if (!WindowsLinkRelayTransport.TryNormalizeFingerprint(certFingerprint, out string? normalizedFp))
+            throw new FormatException("Expected a 64-character SHA-256 certificate fingerprint.");
+        WindowsLinkRelayTransport.Validate(canonical, token ?? "", normalizedFp);
+        return WindowsLinkRelayTransport.ProbeAsync(canonical, token!, normalizedFp, cancellationToken);
+    }
+
+    internal WindowsLinkRelayConfig? CurrentRelayConfig()
+    {
+        var current = _settings;
+        return WindowsLinkRelayTransport.IsValidEndpoint(current.RelayEndpoint)
+            && WindowsLinkRelayTransport.IsValidToken(current.RelayToken)
+            && (current.RelayCertFingerprint == null || WindowsLinkRelayTransport.IsValidFingerprint(current.RelayCertFingerprint))
+            ? new WindowsLinkRelayConfig(current.RelayEndpoint!, current.RelayToken!, current.RelayCertFingerprint)
+            : null;
+    }
+
+    // Hot-reload relay listeners without tearing down active direct LAN sessions.
+    // Never reuse an old server's secret or certificate pin for a different endpoint.
+    internal async Task SetRelayAsync(string? endpoint, string? token, string? certFingerprint = null, bool keepExistingFingerprint = false)
     {
         await _changes.WaitAsync().ConfigureAwait(false);
         try
@@ -83,24 +120,85 @@ internal sealed class WindowsLink : IAsyncDisposable
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _closed) != 0, this);
             endpoint = string.IsNullOrWhiteSpace(endpoint) ? null : endpoint.Trim();
             var current = _settings;
-            if (endpoint == null) token = null;
+            string? canonical = null;
+            string? normalizedFp = null;
+            if (endpoint == null)
+            {
+                token = null;
+                normalizedFp = null;
+            }
             else
             {
-                if (token == null && endpoint == current.RelayEndpoint) token = current.RelayToken;
-                WindowsLinkRelayTransport.Validate(endpoint, token ?? "");
+                if (!WindowsLinkRelayTransport.TryNormalizeEndpoint(endpoint, out canonical))
+                    throw new FormatException("Expected a relay hostname:port or [IPv6]:port.");
+                bool sameEndpoint = canonical == current.RelayEndpoint;
+                if (token == null && sameEndpoint) token = current.RelayToken;
+                else if (token != null) token = token.Trim();
+                if (keepExistingFingerprint && sameEndpoint) normalizedFp = current.RelayCertFingerprint;
+                else if (!WindowsLinkRelayTransport.TryNormalizeFingerprint(certFingerprint, out normalizedFp))
+                    throw new FormatException("Expected a 64-character SHA-256 certificate fingerprint.");
+                WindowsLinkRelayTransport.Validate(canonical, token ?? "", normalizedFp);
             }
-            if (endpoint == current.RelayEndpoint && token == current.RelayToken) return;
-            Change(value => value with { RelayEndpoint = endpoint, RelayToken = token });
-            var old = Interlocked.Exchange(ref _network, null);
-            if (old != null) await old.DisposeAsync().ConfigureAwait(false);
+            bool same = canonical == current.RelayEndpoint
+                && token == current.RelayToken
+                && normalizedFp == current.RelayCertFingerprint;
+            if (same && (!Enabled || Listening)) return;
+            if (!same) Change(value => value with { RelayEndpoint = canonical, RelayToken = token, RelayCertFingerprint = normalizedFp });
             if (Enabled)
             {
-                var next = new Network(this);
-                _network = next;
-                next.Start();
+                if (_network is { } running)
+                {
+                    await running.UpdateRelayAsync(CurrentRelayConfig()).ConfigureAwait(false);
+                }
+                else
+                {
+                    var next = new Network(this);
+                    _network = next;
+                    next.Start();
+                }
             }
         }
         finally { _changes.Release(); DevicesChanged?.Invoke(); }
+    }
+
+    internal sealed record WindowsLinkRelaySyncSummary(int Accepted, int Declined, int Busy, int Unsupported, int Failed, string? SinglePeerName)
+    {
+        internal int Total => Accepted + Declined + Busy + Unsupported + Failed;
+    }
+
+    internal async Task<WindowsLinkRelaySyncSummary> SyncRelayToPeersAsync(CancellationToken cancellationToken = default)
+    {
+        var config = CurrentRelayConfig() ?? throw new InvalidOperationException("Relay is not configured.");
+        var network = _network ?? throw new IOException("Windows Link is off.");
+        var connected = network.ConnectedPeers();
+        if (connected.Length == 0) return new(0, 0, 0, 0, 0, null);
+        var offer = new WindowsLinkRelayOffer(config.Endpoint, config.Token, config.CertificateFingerprint);
+        string? singleName = connected.Length == 1 ? connected[0].Name : null;
+        int accepted = 0, declined = 0, busy = 0, unsupported = 0, failed = 0;
+        var tasks = new List<Task<WindowsLinkRelayOfferResult>>();
+        foreach (var peer in connected)
+        {
+            if (!peer.RemoteSupportsRelaySync) { unsupported++; continue; }
+            tasks.Add(SendOneAsync(peer, offer, cancellationToken));
+        }
+        foreach (var result in await Task.WhenAll(tasks).ConfigureAwait(false))
+        {
+            switch (result)
+            {
+                case WindowsLinkRelayOfferResult.Accepted: accepted++; break;
+                case WindowsLinkRelayOfferResult.Declined: declined++; break;
+                case WindowsLinkRelayOfferResult.Busy: busy++; break;
+                default: failed++; break;
+            }
+        }
+        return new(accepted, declined, busy, unsupported, failed, singleName);
+
+        static async Task<WindowsLinkRelayOfferResult> SendOneAsync(WindowsLinkPeer peer, WindowsLinkRelayOffer offer, CancellationToken ct)
+        {
+            try { return await peer.SendRelayOfferAsync(offer, ct).ConfigureAwait(false); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch { return (WindowsLinkRelayOfferResult)255; }
+        }
     }
 
     internal bool Listening => _network != null;
@@ -226,12 +324,14 @@ internal sealed class WindowsLink : IAsyncDisposable
         Files.PeerClosed(id);
         if (peer != null)
             await peer.CloseAsync(WindowsLinkMessage.Revoke).ConfigureAwait(false);
+        _network?.WakeRelay();
         DevicesChanged?.Invoke();
     }
 
     private void SetPaused(string id, bool paused)
     {
         Change(settings => settings with { Trusted = settings.Trusted.Select(peer => peer.Id == id ? peer with { Paused = paused } : peer).ToArray() });
+        _network?.WakeRelay();
         DevicesChanged?.Invoke();
     }
 
@@ -248,6 +348,7 @@ internal sealed class WindowsLink : IAsyncDisposable
             if (previous?.Name == name) return settings;
             return settings with { Trusted = [.. settings.Trusted.Where(peer => peer.Id != id), (previous ?? new(id, name)) with { Name = name }] };
         });
+        _network?.WakeRelay();
         DevicesChanged?.Invoke();
     }
 
@@ -256,6 +357,7 @@ internal sealed class WindowsLink : IAsyncDisposable
         Change(settings => settings with { Trusted = settings.Trusted.Where(peer => peer.Id != id).ToArray() });
         _network?.Claimed(id)?.StopFiles();
         Files.PeerClosed(id);
+        _network?.WakeRelay();
         DevicesChanged?.Invoke();
     }
 
@@ -311,6 +413,7 @@ internal sealed class WindowsLink : IAsyncDisposable
         private readonly UdpClient _discovery = new(AddressFamily.InterNetwork);
         private readonly SrapIdentity _identity;
         private readonly SemaphoreSlim _wake = new(0, 1);
+        private readonly SemaphoreSlim _relayWake = new(0, 1);
         private readonly SemaphoreSlim _search = new(1, 1);
         private readonly Dictionary<string, (WindowsLinkCandidate Device, long Seen)> _nearby = new(StringComparer.Ordinal);
         private readonly Dictionary<string, WindowsLinkPeer> _peers = new(StringComparer.Ordinal);
@@ -321,11 +424,15 @@ internal sealed class WindowsLink : IAsyncDisposable
         private volatile Subnet[] _subnets = ReadSubnets();
         private WindowsLinkPeer? _pairingPeer;
         private WindowsLinkPairing? _pairing;
+        private WindowsLinkPeer? _relayOfferPeer;
+        private WindowsLinkPendingRelayOffer? _relayOffer;
         private int _port;
         private bool _closing;
         private Task _accept = Task.CompletedTask, _advertise = Task.CompletedTask, _recover = Task.CompletedTask, _relay = Task.CompletedTask;
-        private readonly string? _relayEndpoint, _relayToken;
-        private bool RelayEnabled => _relayEndpoint != null && _relayToken != null;
+        private CancellationTokenSource? _relayStop;
+        private volatile WindowsLinkRelayConfig? _relayConfig;
+        private volatile WindowsLinkRelayHealth _relayHealth;
+        private bool RelayEnabled => _relayConfig != null;
 
         // Access the candidate set and wakeup only under _gate. The dial worker owns all cancellation.
         private sealed class DialAttempt
@@ -342,9 +449,8 @@ internal sealed class WindowsLink : IAsyncDisposable
         internal Network(WindowsLink owner)
         {
             _owner = owner;
-            var settings = owner._settings;
-            if (WindowsLinkRelayTransport.IsValidEndpoint(settings.RelayEndpoint) && WindowsLinkRelayTransport.IsValidToken(settings.RelayToken))
-                (_relayEndpoint, _relayToken) = (settings.RelayEndpoint, settings.RelayToken);
+            _relayConfig = owner.CurrentRelayConfig();
+            _relayHealth = _relayConfig != null ? WindowsLinkRelayHealth.Idle : WindowsLinkRelayHealth.Unconfigured;
             Token = _stop.Token;
             TcpListener? listener = null;
             try
@@ -378,6 +484,8 @@ internal sealed class WindowsLink : IAsyncDisposable
         internal string Id { get; }
         internal CancellationToken Token { get; }
         internal WindowsLinkPairing? Pairing { get { lock (_gate) return _pairing; } }
+        internal WindowsLinkPendingRelayOffer? RelayOffer { get { lock (_gate) return _relayOffer; } }
+        internal WindowsLinkRelayHealth RelayHealth => _relayHealth;
 
         internal void Start()
         {
@@ -385,8 +493,88 @@ internal sealed class WindowsLink : IAsyncDisposable
             _accept = AcceptAsync();
             _advertise = RespondAsync();
             _recover = RecoverAsync();
-            if (RelayEnabled) _relay = MaintainRelayAsync();
+            if (_relayConfig is { } config)
+            {
+                _relayStop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                _relay = MaintainRelayAsync(config, _relayStop.Token);
+            }
             WakeDiscovery();
+        }
+
+        internal WindowsLinkPeer[] ConnectedPeers()
+        {
+            lock (_gate) return _peers.Values.Where(peer => peer.Ready).ToArray();
+        }
+
+        internal async Task UpdateRelayAsync(WindowsLinkRelayConfig? next)
+        {
+            CancellationTokenSource? previousStop = _relayStop;
+            Task previousTask = _relay;
+            _relayStop = null;
+            _relay = Task.CompletedTask;
+            if (previousStop != null)
+            {
+                try { previousStop.Cancel(); } catch (ObjectDisposedException) { }
+            }
+            try { await previousTask.ConfigureAwait(false); } catch { }
+            previousStop?.Dispose();
+
+            WindowsLinkPeer[] relayedPeers;
+            lock (_gate)
+            {
+                relayedPeers = _peers.Values.Where(peer => peer.Relayed).ToArray();
+                _relayConfig = next;
+                foreach (var dial in _dials.Values) dial.RouteChanged?.TrySetResult();
+            }
+            foreach (var peer in relayedPeers) peer.Abort();
+
+            _relayHealth = next == null ? WindowsLinkRelayHealth.Unconfigured : WindowsLinkRelayHealth.Idle;
+            if (next != null && !_closing && !Token.IsCancellationRequested)
+            {
+                _relayStop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+                _relay = MaintainRelayAsync(next, _relayStop.Token);
+                WakeDiscovery();
+            }
+            _owner.NotifyDevices();
+        }
+
+        internal void WakeRelay()
+        {
+            lock (_gate)
+                if (!_closing && _relayWake.CurrentCount == 0)
+                    try { _relayWake.Release(); } catch (ObjectDisposedException) { }
+        }
+
+        private void SetRelayHealth(WindowsLinkRelayConfig config, WindowsLinkRelayHealth health)
+        {
+            if (!ReferenceEquals(_relayConfig, config) || _relayHealth == health) return;
+            _relayHealth = health;
+            _owner.NotifyDevices();
+        }
+
+        internal bool PresentRelayOffer(WindowsLinkPeer peer, WindowsLinkPendingRelayOffer offer)
+        {
+            lock (_gate)
+            {
+                if (_closing || _peers.GetValueOrDefault(peer.Id) != peer || _relayOfferPeer != null)
+                    return false;
+                _relayOfferPeer = peer;
+                _relayOffer = offer;
+            }
+            _owner.RelayOfferReceived?.Invoke();
+            _owner.NotifyDevices();
+            return true;
+        }
+
+        internal void ClearRelayOffer(WindowsLinkPeer peer, WindowsLinkPendingRelayOffer? expected = null)
+        {
+            lock (_gate)
+            {
+                if (_relayOfferPeer != peer || (expected != null && !ReferenceEquals(_relayOffer, expected))) return;
+                _relayOfferPeer = null;
+                _relayOffer = null;
+            }
+            _owner.NotifyDevices();
         }
 
         internal WindowsLinkPeer? Connected(string id) => Claimed(id) is { Ready: true } peer ? peer : null;
@@ -466,6 +654,7 @@ internal sealed class WindowsLink : IAsyncDisposable
                 if (changed) _peers.Remove(peer.Id);
             }
             ClearPairing(peer);
+            ClearRelayOffer(peer);
             if (changed)
             {
                 _owner.NotifyDevices();
@@ -521,10 +710,12 @@ internal sealed class WindowsLink : IAsyncDisposable
         private bool CanRelay(string peerId) =>
             RelayEnabled && !Token.IsCancellationRequested && _owner.FindTrust(peerId) is { Paused: false };
 
-        internal Task<WindowsLinkRelayConnection> OpenRelayAsync(string peerId, bool outgoing, CancellationToken token)
+        internal Task<WindowsLinkRelayConnection> OpenRelayAsync(string peerId, bool outgoing, CancellationToken token,
+            WindowsLinkRelayConfig? explicitConfig = null)
         {
-            if (!CanRelay(peerId)) throw new IOException("Windows Link relay is not available.");
-            return WindowsLinkRelayTransport.ConnectAsync(_relayEndpoint!, _relayToken!, Id, peerId, outgoing, token);
+            var config = explicitConfig ?? _relayConfig;
+            if (config == null || !CanRelay(peerId)) throw new IOException("Windows Link relay is not available.");
+            return WindowsLinkRelayTransport.ConnectAsync(config.Endpoint, config.Token, Id, peerId, outgoing, token, config.CertificateFingerprint);
         }
 
         // Call with _gate held. Recheck before claiming the peer, not after sending Ready to the remote.
@@ -621,7 +812,8 @@ internal sealed class WindowsLink : IAsyncDisposable
         private async Task<WindowsLinkRelayConnection?> WaitForRelayAsync(string id, DialAttempt attempt, TaskCompletionSource routeChanged)
         {
             using var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
-            var opening = OpenRelayAsync(id, outgoing: true, stop.Token);
+            var config = _relayConfig;
+            var opening = OpenRelayAsync(id, outgoing: true, stop.Token, config);
             bool takeRelay = false;
             try
             {
@@ -630,7 +822,8 @@ internal sealed class WindowsLink : IAsyncDisposable
                     await Task.WhenAny(opening, routeChanged.Task).ConfigureAwait(false);
                     lock (_gate)
                     {
-                        if (_peers.GetValueOrDefault(id) is { Ready: true } || attempt.CanTryLan(FindCandidate(id)))
+                        if (_peers.GetValueOrDefault(id) is { Ready: true } || attempt.CanTryLan(FindCandidate(id))
+                            || !ReferenceEquals(_relayConfig, config))
                             return null;
                         if (opening.IsCompleted)
                         {
@@ -667,12 +860,13 @@ internal sealed class WindowsLink : IAsyncDisposable
 
         // Every trusted and locally enabled peer gets one passive outbound rendezvous.
         // Renew it after each match, including while control is active: file lanes are independent.
-        private async Task MaintainRelayAsync()
+        // Event-driven via _relayWake so idle CPU stays near zero.
+        private async Task MaintainRelayAsync(WindowsLinkRelayConfig config, CancellationToken relayToken)
         {
             var listeners = new Dictionary<string, (CancellationTokenSource Stop, Task Work)>(StringComparer.Ordinal);
             try
             {
-                while (!Token.IsCancellationRequested)
+                while (!relayToken.IsCancellationRequested)
                 {
                     var wanted = _owner._settings.Trusted.Where(t => !t.Paused).Select(t => t.Id).ToHashSet(StringComparer.Ordinal);
                     foreach (var id in listeners.Keys.Where(id => !wanted.Contains(id) || listeners[id].Work.IsCompleted).ToArray())
@@ -684,15 +878,21 @@ internal sealed class WindowsLink : IAsyncDisposable
                         listeners.Remove(id);
                     }
                     foreach (var id in wanted)
+                    {
                         if (!listeners.ContainsKey(id))
                         {
-                            var stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
-                            listeners[id] = (stop, ListenRelayAsync(id, stop.Token));
+                            var stop = CancellationTokenSource.CreateLinkedTokenSource(relayToken);
+                            var work = ListenRelayAsync(config, id, stop.Token);
+                            listeners[id] = (stop, work);
+                            _ = work.ContinueWith(_ => WakeRelay(), CancellationToken.None,
+                                TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
                         }
-                    await Task.Delay(TimeSpan.FromSeconds(1), Token).ConfigureAwait(false);
+                    }
+                    if (wanted.Count == 0) SetRelayHealth(config, WindowsLinkRelayHealth.Idle);
+                    await _relayWake.WaitAsync(relayToken).ConfigureAwait(false);
                 }
             }
-            catch (OperationCanceledException) when (Token.IsCancellationRequested) { }
+            catch (OperationCanceledException) when (relayToken.IsCancellationRequested) { }
             finally
             {
                 foreach (var item in listeners.Values) item.Stop.Cancel();
@@ -701,17 +901,18 @@ internal sealed class WindowsLink : IAsyncDisposable
             }
         }
 
-        private async Task ListenRelayAsync(string id, CancellationToken token)
+        private async Task ListenRelayAsync(WindowsLinkRelayConfig config, string id, CancellationToken token)
         {
             int delay = 1;
-            while (!token.IsCancellationRequested && CanRelay(id))
+            while (!token.IsCancellationRequested && CanRelay(id) && ReferenceEquals(_relayConfig, config))
             {
                 WindowsLinkRelayConnection? relay = null;
                 try
                 {
-                    relay = await OpenRelayAsync(id, outgoing: false, token).ConfigureAwait(false);
+                    relay = await OpenRelayAsync(id, outgoing: false, token, config).ConfigureAwait(false);
+                    SetRelayHealth(config, WindowsLinkRelayHealth.Ready);
                     var matched = relay;
-                    if (!token.IsCancellationRequested && CanRelay(id) && Track(async () =>
+                    if (!token.IsCancellationRequested && CanRelay(id) && ReferenceEquals(_relayConfig, config) && Track(async () =>
                     {
                         using (matched)
                             await RunPeerAsync(matched.Client, id, false, null, matched.Stream, relayOutgoing: false).ConfigureAwait(false);
@@ -726,13 +927,24 @@ internal sealed class WindowsLink : IAsyncDisposable
                 {
                     // A valid lease elapsed normally. Renew promptly, but bound the rate
                     // even if a misconfigured relay returns expiry immediately.
+                    SetRelayHealth(config, WindowsLinkRelayHealth.Ready);
                     delay = 1;
                     try { await Task.Delay(TimeSpan.FromMilliseconds(250), token).ConfigureAwait(false); }
                     catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
                     continue;
                 }
-                catch (Exception error) when (error is IOException or SocketException or OperationCanceledException
-                    or System.Security.Authentication.AuthenticationException or ObjectDisposedException) { }
+                catch (System.Security.Authentication.AuthenticationException)
+                {
+                    SetRelayHealth(config, WindowsLinkRelayHealth.CertificateError);
+                }
+                catch (WindowsLinkRelayAuthException)
+                {
+                    SetRelayHealth(config, WindowsLinkRelayHealth.AuthFailed);
+                }
+                catch (Exception error) when (error is IOException or SocketException or OperationCanceledException or ObjectDisposedException)
+                {
+                    if (!token.IsCancellationRequested) SetRelayHealth(config, WindowsLinkRelayHealth.Unreachable);
+                }
                 finally { relay?.Dispose(); }
                 try { await Task.Delay(TimeSpan.FromSeconds(delay), token).ConfigureAwait(false); }
                 catch (OperationCanceledException) when (token.IsCancellationRequested) { return; }
@@ -985,6 +1197,8 @@ internal sealed class WindowsLink : IAsyncDisposable
                 await _search.WaitAsync().ConfigureAwait(false);
                 _search.Release();
                 _identity.Dispose();
+                _relayStop?.Dispose();
+                _relayWake.Dispose();
                 _stop.Dispose();
             }
         }

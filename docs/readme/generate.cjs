@@ -348,7 +348,12 @@ function renderAI(knowledge, symbols) {
   table(['Environment', 'Scope'], cli.envVars.map(row => [code(row.name), prose(row.desc)]));
 
   section('AUTOMATION');
-  add(link('AutoRule.cs', 'SonicRoute.Core/Models/AutoRule.cs') + ' · ' + shared.triggerCount + ' triggers · ' + shared.actionCount + ' actions. IDs below are enum values, not execution order.');
+  const sourceTriggerCount = Object.keys(knowledge.automationTriggerDocs).length;
+  const sourceActionCount = Object.keys(knowledge.automationActionDocs).length;
+  const actionSummary = sourceActionCount === shared.actionCount
+    ? `${sourceActionCount} actions`
+    : `${sourceActionCount} source actions (published ${shared.release}: ${shared.actionCount}; IDs 39 and 40 retired)`;
+  add(link('AutoRule.cs', 'SonicRoute.Core/Models/AutoRule.cs') + ' · ' + sourceTriggerCount + ' triggers · ' + actionSummary + '. IDs below are enum values, not execution order.');
   table(['ID', 'Trigger', 'Scope', 'Meaning'], Object.entries(knowledge.automationTriggerDocs).map(([id, r]) => [id, r.name, r.scope, r.desc]));
   table(['ID', 'Action', 'Target', 'Parameters'], Object.entries(knowledge.automationActionDocs).map(([id, r]) => [id, r.name, r.target, r.param]));
   section('CONFIG');

@@ -79,7 +79,13 @@ internal static partial class Program
             ConfigService.QueueSave(new AppConfig { FixedAppName = "recovered save" }); ConfigService.FlushPendingSaves();
             Check(outcome == true && Disk().FixedAppName == "recovered save", "later edits recover persistence after file contention");
             var actions = AutoActionDisplay.Groups.SelectMany(group => group.Actions).ToArray();
-            Check(actions.Length == 39 && actions.Distinct().Count() == 39 && actions.All(action => Enum.IsDefined(typeof(AutoRuleAction), action)), "display metadata covers all 39 stable action IDs exactly once");
+            // Wire IDs 39 and 40 are retired; validating only the count lets a reused ID slip through.
+            var stableIds = Enumerable.Range(0, 39).Concat(new[] { 41, 42 }).ToArray();
+            Check(Enum.GetValues(typeof(AutoRuleAction)).Cast<AutoRuleAction>().Select(a => (int)a).SequenceEqual(stableIds)
+                && (int)AutoRuleAction.CycleGroupOutput == 41 && (int)AutoRuleAction.CycleGroupInput == 42,
+                "stable action IDs exclude retired values and preserve group routing IDs");
+            Check(actions.Select(a => (int)a).OrderBy(id => id).SequenceEqual(stableIds),
+                "display metadata covers every stable action ID exactly once");
             var oldHistory = JsonSerializer.Deserialize<ExecutionHistoryEntry>("{\"Steps\":[{\"Number\":1,\"Action\":0,\"Status\":\"success\"}]}")!;
             Check(oldHistory.Steps[0].TargetDeviceId == null && oldHistory.Steps[0].TotalTargets == null, "old execution history loads without optional target details");
             var rule = new AutoRule { Id = "metadata-test", Name = "metadata test" };

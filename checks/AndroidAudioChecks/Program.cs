@@ -13,6 +13,25 @@ internal static partial class Program
     private static void Check(bool condition, string name) { if (!condition) throw new Exception("FAIL " + name); _checks++; Console.WriteLine("PASS " + name); }
     public static async Task<int> Main(string[] args)
     {
+        if (args is ["--group-pcm"])
+        {
+            static float Read(float gain, float mirror, bool smart)
+            {
+                var source = new AndroidPcmSource { Volume = .8f, SmartVolume = smart, MirrorGain = mirror, GroupGain = gain };
+                source.Write(Enumerable.Repeat(.125f, 4096).ToArray());
+                var output = new byte[512 * sizeof(float)];
+                source.Read(output, 0, output.Length);
+                return MemoryMarshal.Cast<byte, float>(output)[256];
+            }
+            foreach (bool smart in new[] { false, true })
+            {
+                float baseline = Read(1, 1, smart);
+                Check(baseline > 0 && Math.Abs(Read(.5f, 1, smart) - baseline * .5f) < .00001f, "single group gain on receiver");
+                Check(Math.Abs(Read(.5f, 2, smart) - baseline) < .00001f, "independent mirror boost on receiver");
+                Check(Read(0, 2, smart) == 0, "zero gain silences receiver");
+            }
+            return 0;
+        }
         if (args is ["--live-current-output", var directory, var serial, var serverPort, var report])
         {
             await LiveCurrentOutputAsync(directory, serial, int.Parse(serverPort), report);

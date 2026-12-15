@@ -57,6 +57,8 @@ internal sealed class CapturedPcm
         (_length, Timing, Silent, _references) = (length, timing, silent, 1);
     }
 
+    internal void MarkSilent() => Silent = true;
+
     internal void Retain() => Interlocked.Increment(ref _references);
     internal void Release()
     {

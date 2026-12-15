@@ -155,7 +155,7 @@ public sealed partial class AndroidAudioSettingsStore
 
     public AndroidStreamSettings GetStreaming(AndroidDevice device)
     {
-        lock (_gate) return _streams.GetValueOrDefault(AndroidDeviceIdentity.Key(device)) ?? new();
+        lock (_gate) return _streams.GetValueOrDefault(AndroidDeviceIdentity.Key(device)) ?? AndroidStreamSettings.Default;
     }
 
     public void RememberStreaming(AndroidDevice device, AndroidStreamSettings settings)

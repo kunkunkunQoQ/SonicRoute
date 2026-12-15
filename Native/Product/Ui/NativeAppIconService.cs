@@ -142,38 +142,40 @@ internal static class NativeAppIconService
     public static IconBitmap? GetAppIcon(AppConfig? config, int pid, string? iconPath, string? processName, Action? onLoaded = null)
     {
         if (config != null && !string.IsNullOrWhiteSpace(processName)
-            && AppIconFiles.GetFileName(config, processName!) is { } customFile)
+            && AppIconFiles.GetFileName(config, processName!) is { } customFile
+            && GetCustomIcon(customFile, onLoaded) is { } custom) return custom;
+        return GetAppIcon(pid, iconPath, processName, onLoaded);
+    }
+
+    public static IconBitmap? GetCustomIcon(string customFile, Action? onLoaded)
+    {
+        string cKey = "custom:" + customFile;
+        lock (Gate)
         {
-            string cKey = "custom:" + customFile;
-            lock (Gate)
+            if (Cache.TryGetValue(cKey, out var cachedCustom)) return cachedCustom;
+            if (NegativeCache.TryGetValue(cKey, out long negAt) && Environment.TickCount64 - negAt < NegativeCacheMs)
+                return null;
+            if (BeginLoad(cKey, onLoaded))
             {
-                if (Cache.TryGetValue(cKey, out var cachedCustom)) return cachedCustom;
-                if (NegativeCache.TryGetValue(cKey, out long negAt) && Environment.TickCount64 - negAt < NegativeCacheMs)
-                    goto FallbackNative;
-                if (BeginLoad(cKey, onLoaded))
+                _ = Task.Run(() =>
                 {
-                    _ = Task.Run(() =>
+                    bool loaded = false;
+                    try
                     {
-                        bool loaded = false;
-                        try
+                        byte[] png = AppIconFiles.ReadPng(customFile);
+                        if (UiBitmap.TryDecodePng(png, 64, out byte[] pixels, out int w, out int h))
                         {
-                            byte[] png = AppIconFiles.ReadPng(customFile);
-                            if (UiBitmap.TryDecodePng(png, 64, out byte[] pixels, out int w, out int h))
-                            {
-                                PutCache(cKey, new IconBitmap(pixels, w, h));
-                                loaded = true;
-                            }
-                            else PutNegative(cKey);
+                            PutCache(cKey, new IconBitmap(pixels, w, h));
+                            loaded = true;
                         }
-                        catch { PutNegative(cKey); }
-                        finally { EndLoad(cKey, loaded); }
-                    });
-                }
+                        else PutNegative(cKey);
+                    }
+                    catch { PutNegative(cKey); }
+                    finally { EndLoad(cKey, loaded); }
+                });
             }
         }
-
-    FallbackNative:
-        return GetAppIcon(pid, iconPath, processName, onLoaded);
+        return null;
     }
 
     public static IconBitmap? GetAppIcon(int pid, string? processPath, string? processName, Action? onLoaded = null)

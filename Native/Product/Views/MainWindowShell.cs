@@ -4,6 +4,9 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using SonicRoute.Core;
 using SonicRoute.Native.Ui;
+#if SONICROUTE_HOLIDAYS
+using SonicRoute.Native.Ui.Holidays;
+#endif
 using SonicRoute.Updates;
 
 namespace SonicRoute.Native.Product.Views;
@@ -52,7 +55,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     private float _pressStartY;
 
     // Popups & modals
-    private ReadOnlyWindow? _historyViewer, _licenseViewer;
+    private HistoryWindow? _historyViewer;
+    private ReadOnlyWindow? _licenseViewer;
     private PopupMenuWindow? _activeMenu;
     private ComboPopupWindow? _activeCombo;
     private NumericSliderPopupWindow? _activeNumericCombo;
@@ -64,6 +68,13 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     // Toast notice pill
     private string? _noticeText;
     private IDisposable? _noticeTimer;
+
+#if SONICROUTE_HOLIDAYS
+    // Lazy holiday Easter egg host (null on non-holiday days)
+    private HolidayEffectHost? _holiday;
+    private bool _clientAnimationsEnabled = true;
+    private bool _windowActive = true;
+#endif
 
     internal MainWindowShell(
         ApplicationHost host,
@@ -138,6 +149,16 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     }
 #endif
 
+    internal void UpdateGroupScalars()
+    {
+        if (!IsDisposed && _activePage is AppsPageView apps) apps.UpdateGroupScalars();
+    }
+
+    internal void ConfirmVolume(VolumeUpdate update)
+    {
+        if (!IsDisposed && IsVisible && _activePage is AppsPageView apps) apps.ConfirmVolume(update);
+    }
+
     internal void ConfirmAppVolume(string identity, int actual)
     {
         if (!IsDisposed && IsVisible && _activePage is AppsPageView apps)
@@ -173,12 +194,25 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     internal override void ApplyTheme(UiThemePalette theme)
     {
         _theme = theme;
-        _historyViewer?.UpdateTheme();
+        _historyViewer?.ApplyTheme(theme);
         _licenseViewer?.UpdateTheme();
         _activePage?.OnThemeChanged(theme);
         if (_inlineEdit.IsOpen)
             _inlineEdit.SetTheme(_theme.SurfaceBg, _theme.TextPrimary);
-        if (IsVisible) Invalidate();
+        if (IsVisible)
+        {
+#if SONICROUTE_HOLIDAYS
+            _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+            if (SyncHoliday(!IsMinimized)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
+            Invalidate();
+        }
+#if SONICROUTE_HOLIDAYS
+        else
+        {
+            HolidayEffectHost.Unload(ref _holiday);
+        }
+#endif
     }
 
     public void RefreshAll() => ExternalRefresh();
@@ -201,7 +235,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             _historyViewer.Activate();
             _historyViewer.Refresh();
         }
-        else _historyViewer = new ReadOnlyWindow(this);
+        else _historyViewer = HistoryWindow.Open(this);
     }
 
     public void RefreshHistoryIfOpen() => _historyViewer?.Refresh();
@@ -320,6 +354,12 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_activePage is SettingsPageView settings) settings.ScrollToUpdates();
     }
 
+    public void OpenNewHotkeyRule()
+    {
+        NavigateTo(MainNavTab.Automation);
+        if (_activePage is AutomationPageView automation) automation.OpenNewHotkeyRuleIfIdle();
+    }
+
     public void NavigateTo(MainNavTab tab)
     {
         if (tab == MainNavTab.Experimental && !(_config.ExperimentalUnlocked && _config.ExperimentalMode))
@@ -347,11 +387,21 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     protected override void OnShown()
     {
         _theme = UiThemePalette.Resolve(_config);
+#if SONICROUTE_HOLIDAYS
+        _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
+        _windowActive = true;
+#endif
         _activePage?.OnActivated();
+#if SONICROUTE_HOLIDAYS
+        if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
     }
 
     protected override void OnHidden()
     {
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.Unload(ref _holiday);
+#endif
         _historyViewer?.Close();
         _licenseViewer?.Close();
         CloseInlineEdit(commit: true);
@@ -374,6 +424,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         if (minimized)
         {
+#if SONICROUTE_HOLIDAYS
+            HolidayEffectHost.Unload(ref _holiday);
+#endif
             CloseInlineEdit(commit: true);
             ClosePopups();
             _activePage?.OnDeactivated();
@@ -389,6 +442,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             _activePage?.OnActivated();
             _activePage?.RefreshData();
             SyncPageAnimation();
+#if SONICROUTE_HOLIDAYS
+            if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
             Invalidate();
         }
     }
@@ -402,6 +458,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override void OnCaptureLost()
     {
+#if SONICROUTE_HOLIDAYS
+        _holiday?.EndMascotDrag(cancelled: true);
+#endif
         _titleTextPressed = false;
         _titleBarPressed = false;
         bool navPress = IsNavigationItem(_hit.ActiveId);
@@ -420,6 +479,10 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override void OnActivated(bool active)
     {
+#if SONICROUTE_HOLIDAYS
+        _windowActive = active;
+        RefreshFrameCadence();
+#endif
         if (!active)
         {
             _activePage?.OnFocusLost();
@@ -431,18 +494,45 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     protected override bool HasAnimatedPanelContent =>
         _modeSlide.Running || _sidebarMotion.Running || PageMotionRunning || _navigationAnimating || _navigationDirty ||
         _activePage?.NeedsAnimationTick == true ||
-        _activePage is IViewAnimationPatch { NeedsAnimationPatch: true };
+        _activePage is IViewAnimationPatch { NeedsAnimationPatch: true }
+#if SONICROUTE_HOLIDAYS
+        || _holiday?.NeedsAnimation == true
+#endif
+        ;
+
+#if SONICROUTE_HOLIDAYS
+    protected override long SlowFrameInterval
+    {
+        get
+        {
+            if (_holiday == null || _windowActive) return 0;
+            if (_modeSlide.Running || _sidebarMotion.Running || PageMotionRunning || _navigationAnimating || _navigationDirty ||
+                _activePage?.NeedsAnimationTick == true ||
+                _activePage is IViewAnimationPatch { NeedsAnimationPatch: true } ||
+                InputMap?.HasInteractionAnimation == true ||
+                _holiday.NeedsFastAnimation)
+                return 0;
+            return MonitorFrameInterval * 2;
+        }
+    }
+#endif
 
     protected override bool AdvancePanelContent(long now)
     {
         bool themeFrame = _modeSlide.Advance(now);
-        bool fullFrame = _sidebarMotion.Advance(now);
-        if (fullFrame)
+        bool sidebarFrame = _sidebarMotion.Advance(now);
+        if (sidebarFrame)
         {
             float width = _sidebarMotion.Running ? MathF.Round(_sidebarMotion.Value * DpiScale) / DpiScale : _sidebarMotion.Value;
-            fullFrame = width != _sidebarWidth || !_sidebarMotion.Running;
+            sidebarFrame = width != _sidebarWidth || !_sidebarMotion.Running;
             _sidebarWidth = width;
         }
+#if SONICROUTE_HOLIDAYS
+        bool holidayFrame = _holiday?.Advance(now) == true;
+        bool fullFrame = sidebarFrame || holidayFrame;
+#else
+        bool fullFrame = sidebarFrame;
+#endif
         bool navFrame = AdvanceNavigationItems(now);
         bool pageFrame = _pageOpacity.Advance(now) | _pageOffset.Advance(now);
         bool dockFrame = false;
@@ -482,7 +572,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             if (_themeSwitchBounds.IsEmpty) return true;
             patches[count++] = ThemeSwitchPatch;
         }
-        if (count != 0 && _noticeText != null) return true;
+#if SONICROUTE_HOLIDAYS
+        if ((count != 0 || dockFrame) && (_noticeText != null || _holiday?.IsActive == true)) return true;
+#else
+        if ((count != 0 || dockFrame) && _noticeText != null) return true;
+#endif
         return (count != 0 || dockFrame) && !RefreshRenderOverlay(dockFrame, patches[..count]);
     }
 
@@ -507,9 +601,17 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (radius > 0f) layer = g.PushRoundedLayer(windowRect, radius);
 
         DrawMainBackdrop(g, windowRect, radius, alreadyClipped: layer != 0);
+#if SONICROUTE_HOLIDAYS
+        var holiday = SyncHoliday(IsVisible && !IsMinimized);
+        holiday?.RenderBackdrop(g, _theme, windowRect, HolidaySurfaceKind.MainWindow);
+#endif
 
         var titleRect = new UiRect(0f, 0f, widthDip, UiMetrics.TitleBarHeight);
+#if SONICROUTE_HOLIDAYS
+        RenderTitleBar(g, titleRect, holiday);
+#else
         RenderTitleBar(g, titleRect);
+#endif
 
         float bodyY = UiMetrics.TitleBarHeight;
         float bodyH = MathF.Max(0f, heightDip - bodyY);
@@ -540,8 +642,20 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         if (dockPage != null) DrawNavigation(g, navClip);
 
+#if SONICROUTE_HOLIDAYS
+        holiday?.RenderForeground(g, _theme, windowRect, radius, HolidaySurfaceKind.MainWindow, _hit, avoidTopRightToolbar: isApps);
+        // When a holiday is active, RenderOverlayBounds yields default to avoid per-frame GdiFlush/bitmap churn;
+        // draw the lifted/expanding dock card right here so hovered dock items stay crisp above holiday art and never vanish.
+        if (holiday?.IsActive == true && ActiveDock is { } activeDock && !activeDock.OverlayBounds.IsEmpty)
+            activeDock.RenderOverlay(g, _theme);
+#endif
+
         if (!string.IsNullOrEmpty(_noticeText))
             RenderNoticeToast(g, widthDip, heightDip, _noticeText);
+
+#if SONICROUTE_HOLIDAYS
+        if (holiday?.NeedsAnimation == true) RequestAnimationFrame();
+#endif
 
         if (layer != 0) g.PopRoundedLayer(layer);
 
@@ -585,7 +699,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     private UiDockRail? ActiveDock => (_activePage as IViewDockPage)?.Dock;
 
+#if SONICROUTE_HOLIDAYS
+    protected override UiRect RenderOverlayBounds => _holiday?.IsActive == true ? default : (ActiveDock?.OverlayBounds ?? default);
+#else
     protected override UiRect RenderOverlayBounds => ActiveDock?.OverlayBounds ?? default;
+#endif
 
     protected override string? RenderOverlayFocusId => ActiveDock?.OverlayFocusId;
 
@@ -598,7 +716,14 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
                 RenderNoticeToast(g, WidthDip, HeightDip, notice);
         }
     }
+#if SONICROUTE_HOLIDAYS
+    private HolidayEffectHost? SyncHoliday(bool visible) =>
+        HolidayEffectHost.Sync(ref _holiday, _config, visible && !IsMinimized, _clientAnimationsEnabled, _theme.HighContrastScrollInk != null);
+
+    private void RenderTitleBar(D2dTarget g, UiRect rect, HolidayEffectHost? holiday)
+#else
     private void RenderTitleBar(D2dTarget g, UiRect rect)
+#endif
     {
         float textW = D2dSharedContext.Instance.MeasureText(WindowTitle, UiMetrics.FontFamily, 13.5f, 600, 200f, 32f, false).Width;
         var pillRect = new UiRect(8f, (rect.Height - 28f) * 0.5f, textW + 16f, 28f);
@@ -609,6 +734,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (pillHot) g.FillRoundedRect(pillRect, 7f, _theme.NavHover);
         UiColor titleFg = _titleTextPressed ? _theme.TextPrimary.WithAlphaFraction(0.7f) : _theme.TextPrimary;
         g.DrawText(WindowTitle, pillRect, titleFg, 13.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
+#if SONICROUTE_HOLIDAYS
+        holiday?.DrawLogoOrnament(g, _theme, new UiRect(pillRect.X + 7f, pillRect.Y + 4f, textW, 20f));
+#endif
 
         float btnW = 46f, btnH = 30f;
         float btnY = (rect.Height - btnH) * 0.5f;
@@ -670,15 +798,25 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         var size = D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, 12.5f, 600, maxW - 28f, 44f, wrap: true);
         float pillW = Math.Clamp(size.Width + 28f, 120f, maxW);
         float pillH = MathF.Max(32f, size.Height + 14f);
+        float pillRadius = MathF.Min(16f, pillH * 0.5f);
         var rect = new UiRect((widthDip - pillW) * 0.5f, heightDip - pillH - 18f, pillW, pillH);
 
-        g.FillRoundedRect(rect, pillH * 0.5f, _theme.SurfaceBg);
-        g.DrawRoundedRect(rect, pillH * 0.5f, _theme.Accent, 1.2f);
+        g.FillRoundedRect(rect, pillRadius, _theme.SurfaceBg);
+        g.DrawRoundedRect(rect, pillRadius, _theme.Accent, 1.2f);
         g.DrawText(text, rect.Deflate(14f, 4f), _theme.TextPrimary, 12.5f, 600, UiTextAlign.Center, UiVertAlign.Center, wrap: true, ellipsis: false);
     }
 
     protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
     {
+#if SONICROUTE_HOLIDAYS
+        if (leftDown && _holiday?.DragMascotTo(xDip, yDip, new UiRect(0f, 0f, WidthDip, HeightDip), HolidaySurfaceKind.MainWindow) == true)
+        {
+            SetCursorKind(UiCursorKind.Hand);
+            if (_holiday.NeedsAnimation) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+#endif
         if (_titleTextPressed && leftDown)
         {
             if (MathF.Abs(xDip - _pressStartX) >= 4f || MathF.Abs(yDip - _pressStartY) >= 4f)
@@ -777,6 +915,16 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }
         else if (hit != null) Invalidate();
 
+#if SONICROUTE_HOLIDAYS
+        if (HolidayEffectHost.IsMascotHit(hit?.Id) && _holiday?.TryBeginMascotDrag(hit!.Value.Id, e.X, e.Y) == true)
+        {
+            SetCursorKind(UiCursorKind.Hand);
+            if (_holiday.NeedsAnimation) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+#endif
+
         if (hit?.Id == "shell.titleToggle")
         {
             _titleTextPressed = true;
@@ -809,6 +957,16 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     protected override void OnPointerUp(UiPointerEventArgs e)
     {
         if (e.Button != UiMouseButton.Left) return;
+
+#if SONICROUTE_HOLIDAYS
+        if (_holiday?.EndMascotDrag() == true)
+        {
+            _hit.ActiveId = null;
+            if (_holiday.NeedsAnimation) RequestAnimationFrame();
+            Invalidate();
+            return;
+        }
+#endif
 
         var page = _pressedPage;
         _pressedPage = null;
@@ -996,6 +1154,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     public override void Dispose()
     {
+#if SONICROUTE_HOLIDAYS
+        HolidayEffectHost.Unload(ref _holiday);
+#endif
         _historyViewer?.Close();
         _licenseViewer?.Close();
         _host.Updates.Changed -= OnUpdatesChanged;

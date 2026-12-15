@@ -14,6 +14,7 @@ public sealed record AndroidStreamSettings(string? AudioEncoder = null, int Audi
 
     public const string ConcentusDecoder = "concentus-opus";
     public const string RawPcmDecoder = ScrcpyAudioProtocol.RawPcmDecoderId;
+    public static AndroidStreamSettings Default { get; } = new(AudioDecoder: RawPcmDecoder);
     public const string WindowsVideoDecoder = "windows-h264-d3d11";
     public const string SoftwareVideoDecoder = "windows-h264-software";
     public const string WindowsHevcDecoder = "windows-h265";

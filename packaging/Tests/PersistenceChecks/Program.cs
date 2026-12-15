@@ -70,6 +70,25 @@ internal static partial class Program
                 config.SaveCanvasLayout("canvas.exe", new AppCanvasLayout { Zoom = 1.25f, AppNode = new CanvasPoint { X = 12, Y = 56 } });
             else if (type == typeof(Dictionary<string, Dictionary<string, MirrorGainState>>))
                 config.SetCaptureForwardGain("canvas.exe", "device", new MirrorGainState(72, true, 130));
+            else if (type == typeof(AudioGroup[]))
+                property.SetValue(config, new AudioGroup[]
+                {
+                    new()
+                    {
+                        Id = "11111111111111111111111111111111", Name = "音乐 🎵", Volume = 42, Muted = true,
+                        HideMembers = true, Output = "fixture-a", Input = "fixture-i",
+                        Members = [new GroupMember("APP:ALPHA", "Alpha")
+                        {
+                            Input = "member-in", Forwards = [new GroupForward("member-out", new MirrorGainState(27, true, 110))]
+                        }],
+                        Forwards = [new GroupForward("fixture-b", new MirrorGainState(33, false, 120))]
+                    }
+                });
+            else if (type == typeof(PendingPlaybackRoute[]))
+                property.SetValue(config, new PendingPlaybackRoute[]
+                {
+                    new("APP:BETA", "fixture-main", "fixture-secondary", [new GroupForward("fixture-z", new MirrorGainState(40, true, 130))])
+                });
             else throw new InvalidOperationException("Add fixture for new config property: " + property.Name);
         }
         config.AppIcons.Clear(); // Real API only persists validated managed icon filenames.
@@ -179,7 +198,7 @@ internal static partial class Program
                     : "normal save omits obsolete panel preference: ") + oldStyle);
         }
         Same(new AppConfig { AppIcons = new(StringComparer.OrdinalIgnoreCase) { ["App.EXE"] = new string('a', 64) + ".png" } }, "custom icon mapping");
-        Same(new AutoRule { Id = "default-id" }, "default rule"); Same(Rule(), "all 37 actions/nested launch items");
+        Same(new AutoRule { Id = "default-id" }, "default rule"); Same(Rule(), "all defined actions/nested launch items");
         Same(new List<AutoRule> { Rule(), new() { Id = "legacy", Action = AutoRuleAction.LaunchProgram, ProgramPath = "C:\\old.exe" } }, "legacy rule array");
         Same(new AppConfig { DeviceNames = null!, HiddenOutputDevices = null!, Language = null! }, "explicit null config");
         Same(new AutoRule { Id = "null-id", Actions = null!, ScheduleWeekdays = null! }, "explicit null rule");
@@ -203,7 +222,13 @@ internal static partial class Program
         Check(ConfigService.CaptureExportSnapshot() == JsonSerializer.Serialize(config, ReflectionJson), "export snapshot byte compatible");
         string backup = Path.Combine(AppDataRoot.DirectoryPath, "备份 空格.json");
         Check(ConfigService.ExportTo(backup), "real config export");
-        Check(ConfigService.PrepareImport(backup) != null, "real config import validation");
+        var prepared = ConfigService.PrepareImport(backup);
+        Check(prepared != null, "real config import validation");
+        var imported = prepared == null ? null : ConfigService.ReadPreparedConfig(prepared);
+        Check(imported != null
+            && JsonSerializer.Serialize(imported.AudioGroups, ReflectionJson) == JsonSerializer.Serialize(config.AudioGroups, ReflectionJson)
+            && JsonSerializer.Serialize(imported.PendingPlaybackRoutes, ReflectionJson) == JsonSerializer.Serialize(config.PendingPlaybackRoutes, ReflectionJson),
+            "export/import retains group identity, member overrides, mute, gains and pending routes");
         var rule = Rule(); AutoRuleStore.Save(rule);
         Check(File.ReadAllText(Directory.GetFiles(AutoRuleStore.RulesDir, "*.json").Single()) == JsonSerializer.Serialize(rule, ReflectionJson), "saved rule byte compatible");
         AutoRuleStore.Invalidate();

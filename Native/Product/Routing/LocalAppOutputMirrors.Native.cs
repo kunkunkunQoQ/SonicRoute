@@ -31,7 +31,7 @@ internal static partial class LocalAppOutputMirrors
     }
 
     internal static MirrorGainState SetSinkGain(int pid, string sinkId, int? volumePercent = null, bool? muted = null,
-        bool toggleMute = false, int? maximumVolumePercent = null, bool persist = true)
+        bool toggleMute = false, int? maximumVolumePercent = null, bool persist = true, VolumeDrag? drag = null)
     {
         if (pid <= 0 || string.IsNullOrWhiteSpace(sinkId)) return MirrorGainState.Default;
         lock (CaptureForwardGainPreferences.Gate)
@@ -46,7 +46,7 @@ internal static partial class LocalAppOutputMirrors
             var next = ReadGain(route, current).WithChange(volumePercent, muted, toggleMute, maximumVolumePercent);
             if (persist && route.GainAppKey is { } appKey && current.GainOutputId is { } stableOutputId)
             {
-                CaptureForwardGainPreferences.Save(appKey, stableOutputId, next);
+                CaptureForwardGainPreferences.Save(appKey, stableOutputId, next, drag);
                 foreach (var entry in Routes)
                 {
                     var active = entry.Value;
@@ -73,9 +73,17 @@ internal static partial class LocalAppOutputMirrors
         }
     }
 
+    internal static void RefreshGroupGains(int pid)
+    {
+        lock (CaptureForwardGainPreferences.Gate)
+            if (Routes.TryGetValue(pid, out var route))
+                foreach (var sink in route.Sinks) ApplyGainToSink(sink, ReadGain(route, sink));
+    }
+
     private static MirrorGainState ReadGain(Route route, Sink sink) =>
-        LiveMirrorGains.TryGetValue(route.ProcessId, out var gains) && gains.TryGetValue(sink.Id, out var state)
-            ? state : CaptureForwardGainPreferences.Read(route.GainAppKey, sink.GainOutputId);
+        PcRoutingApi.Groups?.ForwardGain(route.GainAppKey, sink.GainOutputId) ??
+        (LiveMirrorGains.TryGetValue(route.ProcessId, out var gains) && gains.TryGetValue(sink.Id, out var state)
+            ? state : CaptureForwardGainPreferences.Read(route.GainAppKey, sink.GainOutputId));
 
     private static void ApplyGainToSink(Sink sink, MirrorGainState state)
     {

@@ -16,6 +16,7 @@ internal sealed partial class ApplicationHost
     private readonly ProductAudio _audio = new();
     internal ProductCurrentApp CurrentApp { get; private set; } = null!;
     private ProductAutomation _automation = null!;
+    private CoalescedVolumeWriter<string> _groupVolumeWriter = null!;
     private CoalescedVolumeWriter _volumeWriter = null!;
     private CoalescedVolumeWriter<EndpointVolumeKey> _endpointVolumeWriter = null!;
     private readonly object _deviceRefreshGate = new();
@@ -41,6 +42,15 @@ internal sealed partial class ApplicationHost
             var actual = _audio.Volume(key.Flow, key.Id, level: percent);
             return (actual.Count > 0, actual.Percent);
         });
+        _groupVolumeWriter = new(PostContinuation, ScheduleOnce, (id, percent) =>
+        {
+            var group = _audio.Groups;
+            if (group.Find(id) == null) return (false, -1);
+            var state = group.Level(id, percent);
+            return (true, state.Percent);
+        });
+        _audio.VolumeChanged += PostVolumeUpdate;
+        _audio.GroupScalarsChanged += NotifyGroupScalars;
         _audio.AudioChanged += NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged += NotifyAudioVisualChanged;
 #if SONICROUTE_PHONE
@@ -56,7 +66,8 @@ internal sealed partial class ApplicationHost
             () => HasAirPlay ? AirPlay : null,
             NotifyAudioVisualChanged, PrepareSavedPhoneOutputsAsync, resident ? ExternalAudioSettings : null);
 #endif
-        _audio.Start(resident);
+        _audio.Start(resident, _config, this);
+        _audio.Groups.Removed += _automation.ReloadBindings;
 #if SONICROUTE_PHONE
         if (resident)
         {
@@ -123,20 +134,30 @@ internal sealed partial class ApplicationHost
     private void StopServices()
     {
         _resident = false;
+        if (_audio.Groups != null) _audio.Groups.Removed -= _automation.ReloadBindings;
+        _audio.VolumeChanged -= PostVolumeUpdate;
+        _audio.GroupScalarsChanged -= NotifyGroupScalars;
         _audio.AudioChanged -= NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged -= NotifyAudioVisualChanged;
         _automation?.Dispose();
         CurrentApp?.Dispose();
         _deviceRefresh.GetAwaiter().GetResult();
         _panelAudioClicks.GetAwaiter().GetResult();
+        _forwardWriter?.Dispose();
+        _forwardWriter?.Completion.GetAwaiter().GetResult();
         _endpointVolumeWriter?.Dispose();
         _endpointVolumeWriter?.Completion.GetAwaiter().GetResult();
+        _groupVolumeWriter?.Dispose();
+        _groupVolumeWriter?.Completion.GetAwaiter().GetResult();
         _volumeWriter?.Dispose();
         _volumeWriter?.Completion.GetAwaiter().GetResult();
 #if SONICROUTE_PHONE
         _externalVolumeWriter?.Dispose();
         _externalVolumeWriter?.Completion.GetAwaiter().GetResult();
 #endif
+        if (_volumeDrag?.Save == true || _settlingDrags?.Any(drag => drag.Save) == true)
+            ConfigService.QueueSave(_config);
+        _settlingDrags?.Clear();
         Task.Run(_audio.Dispose).GetAwaiter().GetResult();
     }
 
@@ -159,6 +180,8 @@ internal sealed partial class ApplicationHost
     {
         switch (request.Verb)
         {
+            case "group" when _environment.IsIsolated:
+                return await _audio.Groups.ControlAsync(request.Args);
             case "current" when request.Args.Length <= 1:
                 int? foreground = request.Args.Length == 0 ? null : int.Parse(request.Args[0], CultureInfo.InvariantCulture);
                 var app = await Task.Run(() => CurrentApp.Resolve(foreground));

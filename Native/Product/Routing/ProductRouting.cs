@@ -5,6 +5,23 @@ using SonicRoute.Core.Models;
 
 namespace SonicRoute.Native.Product;
 
+internal static class RouteFeedback
+{
+    internal const string NotSaved = "warning: applied_not_saved ";
+    internal static bool AppliedNotSaved(string? text) => text?.StartsWith(NotSaved, StringComparison.Ordinal) == true;
+
+    // Only display known messages in compact UI. Never expose raw endpoint IDs.
+    internal static string? Notice(string text)
+    {
+        if (AppliedNotSaved(text)) return L10n.T("St.SaveFailed");
+        if (!text.StartsWith("error: ", StringComparison.Ordinal)) return null;
+        string reason = text[7..];
+        return reason == L10n.T("Group.PhonePrimaryConflict") || reason == L10n.T("Group.UnstableOutput") ||
+            reason == L10n.T("Group.OriginalPrimary") || reason == L10n.T("Group.OriginalGain") ||
+            reason == L10n.T("Group.Unsupported") || reason == L10n.T("Group.Missing") ? reason : null;
+    }
+}
+
 internal sealed class ProductRouting : IDisposable
 {
     private readonly object _gate = new();
@@ -62,6 +79,8 @@ internal sealed class ProductRouting : IDisposable
                 case "outputs-get" when request.Args.Length == 1:
                     var values = await Task.Run(() =>
                     {
+                        if (PcRoutingApi.Groups is { } groups &&
+                            groups.TryAppOutputs(new AudioAppInfo { ProcessId = (uint)pid }, out var logical)) return logical;
                         ReadPlaybackRoute(pid, includeSelection: true, out var selected);
                         return selected!.ToArray();
                     }).ConfigureAwait(false);
@@ -85,8 +104,15 @@ internal sealed class ProductRouting : IDisposable
         if (PcRoutingApi.IsPhoneOutputDevice(preferred) || outputs.Any(PcRoutingApi.IsPhoneOutputDevice))
             return new("error: phone_output_unsupported_in_lite");
 #endif
+        if (AudioGroups.PhonePrimaryConflict(preferred, outputs))
+            return new("error: " + L10n.T("Group.PhonePrimaryConflict"));
+        if (PcRoutingApi.Groups is { } groups &&
+            await groups.SelectAppAsync(new AudioAppInfo { ProcessId = (uint)pid }, preferred,
+                nativeIfUnmanaged ? null : outputs).ConfigureAwait(false) is { } grouped) return grouped;
+        if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
         var result = await AppPlaybackOutputs.SetAsync(new AudioAppInfo { ProcessId = (uint)pid },
             outputs, preferred, nativeIfUnmanaged).ConfigureAwait(false);
+        if (result.Success && result.HResult == 1) return new(RouteFeedback.NotSaved + result.Message);
         return new(result.Success ? "ok" : $"error: 0x{result.HResult:X8} {result.Message}");
     }
 

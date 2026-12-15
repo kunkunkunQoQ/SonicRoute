@@ -2,11 +2,13 @@
 param([Parameter(Mandatory)][ValidateSet('Wpf','Native')][string]$Mode,
       [Parameter(Mandatory)][ValidateSet('Full','Lite')][string]$Edition,
       [Parameter(Mandatory)][string]$Executable,[Parameter(Mandatory)][string]$Emitter,
-      [Parameter(Mandatory)][string]$AcceptedMirrorReceipt,[Parameter(Mandatory)][string]$OutputDirectory,
-      [string]$WpfHook)
+      [Parameter(Mandatory)][string]$AcceptedMirrorReceipt,[string]$OutputDirectory,
+      [string]$WpfHook,[switch]$Reuse,[switch]$KeepHistory)
 $ErrorActionPreference='Stop'
-$root=[IO.Path]::GetFullPath($OutputDirectory)
-if(Test-Path -LiteralPath $root){throw 'Use a new fixture directory.'}
+$repoRoot=[IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
+. (Join-Path $repoRoot 'packaging\WorkspaceOutputs.ps1')
+$outputsRoot=Resolve-WorkspaceOutputsRoot -StartPath $repoRoot
+$root=Resolve-ManagedRunDirectory -OutputsRoot $outputsRoot -SlotName ("measure-playback-$Mode-$Edition") -ExplicitDirectory $OutputDirectory -Reuse:$Reuse -KeepHistory:$KeepHistory -AlreadyExistsMessage 'Use a new fixture directory.'
 $actualExe=(Get-Item $Executable).FullName
 $hash=(Get-FileHash $actualExe).Hash
 $wpfHashes=@{Full='C4289848808DB9B8D15367690181FC2CBE9A87A482F310394F0C4C034B750F1B';Lite='8F53515A3F48E683ECC1C66EE3918ABB03DD1D1291E5F4F56B3324E397F7CE6D'}

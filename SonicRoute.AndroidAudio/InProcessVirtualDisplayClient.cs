@@ -93,7 +93,7 @@ public sealed class InProcessVirtualDisplayClient : IVirtualDisplayClient
         _settings = _settingsProvider?.Invoke();
 
         var saved = _settings?.Get(device, app.Package);
-        var streaming = (_settings?.GetStreaming(device) ?? new()).Normalize();
+        var streaming = (_settings?.GetStreaming(device) ?? AndroidStreamSettings.Default).Normalize();
         var windowSize = saved?.WindowSize;
         AndroidVirtualDisplaySize? displaySize = null;
         if (!app.IsDeviceAudio)

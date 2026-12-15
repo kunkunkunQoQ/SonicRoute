@@ -324,7 +324,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         return new(session.State.Volume, session.State.Muted, 1);
     }
 
-    internal VolumeState SetExternalVolume(string? sourceId, int? level = null, bool? mute = null, int delta = 0, bool toggle = false)
+    internal VolumeState SetExternalVolume(string? sourceId, int? level = null, bool? mute = null, int delta = 0, bool toggle = false, bool notify = true)
     {
         var session = FindSession(sourceId)
             ?? throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
@@ -349,7 +349,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 if (!ReferenceEquals(session, FindSession(sourceId)))
                     throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
             }
-            else _onChanged();
+            else if (notify) _onChanged();
             return new(after.Volume, after.Muted, 1);
         }
     }
@@ -392,6 +392,9 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal async Task<ControlReply> SetExternalOutputAsync(AudioAppInfo app, string id)
     {
+        if (PcRoutingApi.Groups is { } groups &&
+            await groups.SelectAppAsync(app, id, null).ConfigureAwait(false) is { } grouped) return grouped;
+        if (AudioGroup.IsTarget(id)) return new("error: invalid_group_target");
         var session = FindSession(app.ExternalSourceId);
         if (session == null) return new("error: external_session_unavailable");
         if (session is AndroidAudioSession { State.Device.IsApp: true } || RequiresConfirmedOutput(app.ExternalSourceId))
@@ -412,10 +415,20 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal async Task<ControlReply> SetExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred = null)
     {
+        if (PcRoutingApi.Groups is { } groups &&
+            await groups.SelectAppAsync(app, preferred ?? outputs.FirstOrDefault() ?? AudioService.SystemDefaultDeviceId,
+                outputs).ConfigureAwait(false) is { } grouped) return grouped;
+        return await ApplyExternalOutputsAsync(app, outputs, preferred).ConfigureAwait(false);
+    }
+
+    internal async Task<ControlReply> ApplyExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred)
+    {
+        if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
         var session = FindSession(app.ExternalSourceId);
         if (session is not IMultiOutputAudioSession multi)
             return new("error: external_session_unavailable");
         bool confirmed = RequiresConfirmedOutput(app.ExternalSourceId);
+        bool Current() => ReferenceEquals(session, FindSession(app.ExternalSourceId)) && session.State.State == CaptureState.Receiving;
         try
         {
             var normalized = outputs
@@ -424,7 +437,35 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             if (normalized.Length == 0) normalized = [null];
             if (session is AndroidAudioSession { State.Device: { IsApp: true } source })
                 normalized = AppCapturePermission.WithLocalPlayback(source, normalized);
-            if (confirmed && session is AirPlayAudioOutput playback)
+            if (preferred != null && session is AndroidAudioSession android)
+            {
+                var state = android.State;
+                if (state.Device is not { } device || state.State != CaptureState.Receiving)
+                    return new("error: external_session_unavailable");
+                var sourceKey = AndroidDeviceIdentity.Key(device);
+                bool Own(string? id) => AndroidOutputIdentity.TryParseDeviceId(id, out var key, out _) &&
+                    string.Equals(sourceKey, key, StringComparison.OrdinalIgnoreCase);
+                string? Canonical(string? id) => AudioService.IsSystemDefault(id) || id == null ? null
+                    : string.Equals(id, AndroidAudioSession.SourcePhoneOutputId, StringComparison.OrdinalIgnoreCase) ||
+                      Own(id) && AndroidOutputIdentity.IsPhoneCurrentOutput(id)
+                        ? AndroidAudioSession.SourcePhoneOutputId : AudioPolicyConfig.UnpackDeviceId(id);
+                normalized = normalized.Select(Canonical).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+                string? expected = Canonical(preferred);
+                if (!normalized.Contains(expected, StringComparer.OrdinalIgnoreCase) ||
+                    expected != null && normalized.Contains(null))
+                    return new("error: output_unavailable");
+                if (normalized.Contains(AndroidAudioSession.SourcePhoneOutputId) &&
+                    (expected == AndroidAudioSession.SourcePhoneOutputId && normalized.Length > 1 || normalized.Any(Own)))
+                    return new("error: " + L10n.T("Group.OriginalPrimary"));
+                bool Active() => Current() && ReferenceEquals(android.State.Device, device) &&
+                    ReferenceEquals(android.State.App, state.App);
+                await android.SetSelectedOutputsAsync(normalized, expected, Active).ConfigureAwait(false);
+                _onChanged();
+                if (!Active()) return new("error: external_session_unavailable");
+                if (!string.Equals(Canonical(android.State.OutputId), expected, StringComparison.OrdinalIgnoreCase))
+                    return new("error: output_readback_mismatch");
+            }
+            else if ((confirmed || preferred != null) && session is AirPlayAudioOutput playback)
             {
                 if (normalized.Contains(AndroidAudioSession.SourcePhoneOutputId, StringComparer.OrdinalIgnoreCase))
                     return new("error: output_unavailable");
@@ -439,7 +480,9 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                         expected != null && normalized.Contains(null))
                         return new("error: output_unavailable");
                 }
+                if (!confirmed && !Current()) return new("error: external_session_unavailable");
                 await playback.SetConfirmedOutputsAsync(normalized, expected).ConfigureAwait(false);
+                if (!confirmed) _onChanged();
             }
             else
             {
@@ -448,7 +491,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             }
             if (!ReferenceEquals(session, FindSession(app.ExternalSourceId)) || session.State.State != CaptureState.Receiving)
                 return new("error: external_session_unavailable");
-            if (confirmed && preferred != null &&
+            if ((confirmed || session is AirPlayAudioOutput) && preferred != null &&
                 !string.Equals(session.State.OutputId ?? AudioService.SystemDefaultDeviceId, preferred, StringComparison.OrdinalIgnoreCase))
                 return new("error: output_readback_mismatch");
             var requested = normalized.Select(id => AddressedOutput(app, id ?? AudioService.SystemDefaultDeviceId))
@@ -462,6 +505,11 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             return new("error: " + ex.Message);
         }
     }
+
+    internal static bool DefaultPrimaryConflict(string? source, string? preferred, string[] outputs) =>
+        preferred != null && !AudioService.IsSystemDefault(preferred) && !AudioGroup.IsTarget(preferred) &&
+        !string.Equals(preferred, AndroidAudioSession.SourcePhoneOutputId, StringComparison.OrdinalIgnoreCase) &&
+        outputs.Length > 1 && outputs.Any(AudioService.IsSystemDefault);
 
     private static bool RequiresConfirmedOutput(string? id) => IsWindowsSource(id) || ExternalAudioPreference.IsBluetoothKey(id);
 

@@ -301,7 +301,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
     private readonly TaskCompletionSource _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly MirrorMeasurement _measurement;
     private readonly Thread _thread;
-    private int _closed, _resuming, _wantInput = 1, _outputSampleRate, _acceptsSharedResample;
+    private int _closed, _resuming, _wantInput = 1, _idle, _outputSampleRate, _acceptsSharedResample;
     private int _gain = MirrorGainState.DefaultMaximumVolumePercent;
     private long _lastService, _wakeAfter;
     private long _leadUpdated;
@@ -374,6 +374,9 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             return;
         }
         Volatile.Write(ref _groupLead, groupLead);
+        int gain = Volatile.Read(ref _gain);
+        bool muted = gain == 0 || (gain & MuteBit) != 0;
+        if (Volatile.Read(ref _idle) != 0 && (muted || packet.Silent)) return;
         if (sharedResampled != null && sharedResampled.SampleRate == OutputSampleRate && AcceptsSharedResample)
         {
             lock (_sharedFloatQueue)
@@ -392,6 +395,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             // before taking this raw packet and returning to per-sink resampling.
             _packets.Write(packet);
         }
+        if (Volatile.Read(ref _idle) != 0) Interlocked.Exchange(ref _idle, 0);
         bool waiting = Volatile.Read(ref _wantInput) != 0 && Interlocked.Exchange(ref _wantInput, 0) != 0;
         if (waiting || packet.Timing.Arrival - Volatile.Read(ref _lastService) > Volatile.Read(ref _wakeAfter))
             Signal();
@@ -499,6 +503,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     Volatile.Write(ref _acceptsSharedResample, 0);
                     Volatile.Write(ref _outputSampleRate, 0);
                     Volatile.Write(ref _leadUpdated, 0);
+                    Volatile.Write(ref _idle, 0);
                     _inputCutoff = Stopwatch.GetTimestamp();
                     _packets.Trim(0, _inputCutoff);
                     TrimShared(0, _inputCutoff);
@@ -573,7 +578,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         private readonly DesktopMirrorPlayer _sink;
         private readonly PcmRender _output;
         private readonly WaitHandle[] _wait;
-        private readonly int _maxLead, _periodIn, _fadeFrames;
+        private readonly int _maxLead, _periodIn, _fadeFrames, _idleStopFrames;
         private readonly long _bufferTicks, _periodTicks;
         private long _lateWindow, _missWindow, _lastBufferEventTick, _lastPredictiveBump;
         private int _lateWakes, _shortageBurst;
@@ -592,7 +597,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         private double _clockRate = 1d;
         private double _capJitterFrames, _renJitterFrames;
         private int _adaptiveMargin;
-        private int _offset, _head, _frames, _packetFrames, _reserve, _fadeLeft;
+        private int _offset, _head, _frames, _packetFrames, _reserve, _fadeLeft, _silentFrames;
         private float _lastL, _lastR, _fromL, _fromR;
         private bool _resampling, _running, _starved, _wroteSinceEvent, _clockLocked, _syncEngaged, _ringSilent = true, _hadSignal;
         private int _lastWait = -1;
@@ -601,6 +606,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         {
             (_sink, _output) = (sink, output);
             _writtenAtReset = sink._written;
+            Volatile.Write(ref sink._idle, 0);
             _wait = [sink._wake, output.BufferEvent];
             _nominalStep = Rate / (double)output.SampleRate;
             _maxLead = Math.Min(checked((int)output.Capacity), output.PeriodFrames * 2);
@@ -610,6 +616,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 _bufferTicks = output.Capacity * Stopwatch.Frequency / output.SampleRate;
             _packetFrames = _periodIn;
             _fadeFrames = Math.Max(1, output.SampleRate / 1000);
+            _idleStopFrames = Math.Max(output.PeriodFrames * 2, output.SampleRate / 2);
             _resampling = output.SampleRate != Rate;
             Volatile.Write(ref sink._acceptsSharedResample, _resampling ? 1 : 0);
             _resampler = new StereoResampler(_nominalStep);
@@ -717,6 +724,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     }
                     ResetClock(clock);
                     _lastL = _lastR = 0;
+                    _silentFrames = 0;
                     BreakContinuity();
                 }
                 _lastPass = now;
@@ -735,7 +743,41 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     }
                     BreakContinuity();
                 }
-                TakePacket();
+                if (!_running && _frames == 0)
+                {
+                    int gainState = Volatile.Read(ref _sink._gain);
+                    bool muted = gainState == 0 || (gainState & MuteBit) != 0;
+                    if (_sharedCurrent != null && (muted || _sharedCurrent.Silent))
+                        ReleaseSharedPacket();
+                    if (_current != null && (muted || IsPacketSilent(_current, _offset)))
+                        ReleasePacket();
+                    while (_sharedCurrent == null && _current == null)
+                    {
+                        TakePacket();
+                        if (_sharedCurrent == null && _current == null) break;
+                        if (_sharedCurrent != null && (muted || _sharedCurrent.Silent))
+                            ReleaseSharedPacket();
+                        else if (_current != null && (muted || IsPacketSilent(_current, _offset)))
+                            ReleasePacket();
+                        else break;
+                    }
+                    if (_sharedCurrent == null && _current == null)
+                    {
+                        _generation = 0;
+                        _sequence = 0;
+                        _lastArrival = 0;
+                        _primingSince = 0;
+                        _silentFrames = 0;
+                        _openingUntil = 0;
+                        _sharedTailFrames = 0;
+                        WaitForIdleInput();
+                        continue;
+                    }
+                }
+                else
+                {
+                    TakePacket();
+                }
                 UpdateAdaptiveMargin();
                 int padding = _running ? (int)_output.Padding : 0;
                 long freshTicks = Math.Max(Stopwatch.Frequency * 3 / 100,
@@ -786,7 +828,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     AlignOpening(padding);
                 if (!_running && Buffered == 0)
                 {
-                    WaitForInput(Timeout.Infinite);
+                    WaitForIdleInput();
                     continue;
                 }
 
@@ -889,8 +931,14 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                         _running = false;
                         ResetClock(clock);
                         _lastL = _lastR = 0;
+                        _silentFrames = 0;
                         BreakContinuity();
                     }
+                }
+                if (_running && _silentFrames >= _idleStopFrames && _fadeLeft == 0 && _lastL == 0f && _lastR == 0f)
+                {
+                    StopToIdle(clock);
+                    continue;
                 }
                 if (_running && fresh && !_starved)
                 {
@@ -1036,6 +1084,56 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 _sink._wake.WaitOne(timeout);
         }
 
+        private void WaitForIdleInput()
+        {
+            Volatile.Write(ref _sink._acceptsSharedResample, 0);
+            _lastPass = 0;
+            Interlocked.Exchange(ref _sink._idle, 1);
+            Interlocked.Exchange(ref _sink._wantInput, 1);
+            if (Volatile.Read(ref _sink._closed) != 0) return;
+            if (_sink._packets.Frames != 0 || _sink.SharedQueuedFrames != 0)
+            {
+                Interlocked.Exchange(ref _sink._idle, 0);
+                return;
+            }
+            _sink._wake.WaitOne(Timeout.Infinite);
+        }
+
+        private void StopToIdle(AudioClockReader? clock)
+        {
+            // All buffered frames after sustained silence are silent; discard without counting drops.
+            Volatile.Write(ref _sink._acceptsSharedResample, 0);
+            _frames = _head = 0;
+            _ringSilent = true;
+            _sharedTailFrames = 0;
+            ReleasePacket();
+            ReleaseSharedPacket();
+            _output.StopAndReset();
+            _running = false;
+            ResetClock(clock);
+            ClearFade();
+            _resampler.Reset();
+            _drift = default;
+            _resampling = _output.SampleRate != Rate;
+            _generation = 0;
+            _sequence = 0;
+            _lastArrival = 0;
+            _lastPass = 0;
+            _openingUntil = 0;
+            _primingSince = 0;
+            _pendingShortage = 0;
+            _silentFrames = 0;
+            _starved = false;
+        }
+
+        private static bool IsFloatSilent(ReadOnlySpan<float> samples)
+        {
+            if (!samples.ContainsAnyExcept(0f)) return true;
+            for (int i = 0; i < samples.Length; i++)
+                if (MathF.Abs(samples[i]) > 1e-5f) return false;
+            return true;
+        }
+
         private int PacketLimit => Math.Min(MaximumFrames, Math.Max(_packetFrames, _periodIn) * 2
             + _adaptiveMargin + _reserve + _syncFrames + Lookahead);
 
@@ -1154,6 +1252,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     {
                         ClearFade();
                         _output.WriteSilence(take);
+                        _silentFrames = Math.Min(_idleStopFrames, _silentFrames + take);
                         Count(take, false);
                     }
                     else
@@ -1165,11 +1264,19 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                             slice.CopyTo(buf);
                             Emit(buf, gain);
                         }
+                        else if (IsFloatSilent(slice))
+                        {
+                            _output.WriteSilence(take);
+                            _lastL = _lastR = 0;
+                            _silentFrames = Math.Min(_idleStopFrames, _silentFrames + take);
+                            Count(take, false);
+                        }
                         else
                         {
                             _output.WriteFloat(slice, gain);
                             _lastL = Math.Clamp(slice[^2] * gain, -1f, 1f);
                             _lastR = Math.Clamp(slice[^1] * gain, -1f, 1f);
+                            _silentFrames = 0;
                             if (!_hadSignal) _hadSignal = true;
                             Count(take, _sink._measurement.Enabled && slice.ContainsAnyExcept(0f));
                         }
@@ -1226,12 +1333,17 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 }
                 else
                 {
-                    bool silent = gain == 0 || _current.Silent;
-                    if (silent) _output.WriteSilence(take);
+                    bool silent = gain == 0 || _current.Silent || !source.ContainsAnyExceptInRange((short)-1, (short)1);
+                    if (silent)
+                    {
+                        _output.WriteSilence(take);
+                        _silentFrames = Math.Min(_idleStopFrames, _silentFrames + take);
+                    }
                     else
                     {
                         _output.WritePcm16(source, gain);
-                        if (!_hadSignal && source.ContainsAnyExceptInRange((short)-1, (short)1)) _hadSignal = true;
+                        _silentFrames = 0;
+                        if (!_hadSignal) _hadSignal = true;
                     }
                     _lastL = silent ? 0 : Math.Clamp(source[^2] * (gain / 32768f), -1f, 1f);
                     _lastR = silent ? 0 : Math.Clamp(source[^1] * (gain / 32768f), -1f, 1f);
@@ -1265,14 +1377,15 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             int end = (_head + _frames * 2) % _ring.Length;
             if (_frames == 0) _ringSilent = true;
             int first = Math.Min(length * 2, _ring.Length - end);
-            if (packet.Silent)
+            if (IsPacketSilent(packet, offset))
             {
                 _ring.AsSpan(end, first).Clear();
                 _ring.AsSpan(0, length * 2 - first).Clear();
             }
             else
             {
-                if (!IsPacketSilent(packet, offset)) { _ringSilent = false; _hadSignal = true; }
+                _ringSilent = false;
+                _hadSignal = true;
                 var samples = MemoryMarshal.Cast<byte, short>(packet.Bytes.Span[(offset * 4)..]);
                 ConvertPcm16ToFloat(samples[..first], _ring.AsSpan(end, first));
                 ConvertPcm16ToFloat(samples[first..], _ring);
@@ -1282,11 +1395,21 @@ internal sealed class DesktopMirrorPlayer : IDisposable
 
         private void Emit(Span<float> samples, float gain)
         {
+            int frames = samples.Length / 2;
             if (gain == 0f)
             {
                 ClearFade();
-                _output.WriteSilence(samples.Length / 2);
-                Count(samples.Length / 2, false);
+                _output.WriteSilence(frames);
+                _silentFrames = Math.Min(_idleStopFrames, _silentFrames + frames);
+                Count(frames, false);
+                return;
+            }
+            if (_fadeLeft == 0 && IsFloatSilent(samples))
+            {
+                _output.WriteSilence(frames);
+                _lastL = _lastR = 0;
+                _silentFrames = Math.Min(_idleStopFrames, _silentFrames + frames);
+                Count(frames, false);
                 return;
             }
             if (_fadeLeft == 0)
@@ -1307,7 +1430,8 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 _output.WriteFloat(samples, 1f);
                 (_lastL, _lastR) = (samples[^2], samples[^1]);
             }
-            Count(samples.Length / 2, _sink._measurement.Enabled && samples.ContainsAnyExcept(0f));
+            _silentFrames = 0;
+            Count(frames, _sink._measurement.Enabled && samples.ContainsAnyExcept(0f));
         }
 
         private int FadeOut(int available)

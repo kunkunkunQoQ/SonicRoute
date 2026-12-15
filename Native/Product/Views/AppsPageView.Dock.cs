@@ -9,6 +9,7 @@ internal sealed partial class AppsPageView
 {
     private const string DockToolsId = "apps.tools";
     private const string DockItemPrefix = "apps.item.";
+    private const string DockCreateGroupId = DockItemPrefix + "groups.create";
     private const string DockResultPrefix = "apps.result.";
     private const float DockResultHeight = 42f;
     private const int DockMaxResultRows = 12;
@@ -19,8 +20,9 @@ internal sealed partial class AppsPageView
     private bool _dockToolsOpen;
 
     public UiDockRail Dock { get; }
-    public bool NeedsAnimationTick => Dock.NeedsAnimationTick;
-    public bool TickAnimation(long now, float elapsedSeconds) => Dock.TickAnimation(now);
+    public bool NeedsAnimationTick => Dock.NeedsAnimationTick || _order.NeedsScrollTick(Dock.Scroller, Dock.Viewport);
+    public bool TickAnimation(long now, float elapsedSeconds) => Dock.TickAnimation(now) |
+        _order.TickScroll(Dock.Scroller, Dock.Viewport, elapsedSeconds);
     private bool ResetDockHover() => Dock.ResetHover();
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
@@ -28,6 +30,7 @@ internal sealed partial class AppsPageView
         _clicks.Clear();
         _appRows.Clear();
         RenderCanvasWorkspace(g, t, hit, contentRect);
+        RenderGroupDragPreview(g, t, contentRect);
     }
 
     public void RenderDock(D2dTarget g, UiThemePalette t, UiHitMap hit, float navEdge)
@@ -37,8 +40,16 @@ internal sealed partial class AppsPageView
         DrawDockSearchButton(g, t, hit, toolsButton, navEdge);
 
         float listTop = toolsButton.Bottom + 5.5f;
+        _order.ClearRows();
+        void OrderRow(UiDockRail.Item item, UiRect row)
+        {
+            if (!_appRows.TryGetValue(item.Id, out var app) || app.AudioGroupId is not { } group) return;
+            _order.AddRow(group, row, Dock.Scroller.Offset);
+            _order.DrawInsertionLine(g, t, group, row, 0);
+        }
         Dock.Render(g, t, hit, new UiRect(navEdge, listTop, _canvasRect.Right - navEdge,
-            MathF.Max(0f, _canvasRect.Bottom - listTop)), _filteredApps.Count, GetDockItem, allowExpansion: !_dockToolsOpen);
+            MathF.Max(0f, _canvasRect.Bottom - listTop)), _filteredApps.Count + 1, GetDockItem, allowExpansion: !_dockToolsOpen && !_order.Dragging, decorate: OrderRow);
+        hit.Describe(DockCreateGroupId, L10n.T("Group.New"));
         if (_dockToolsOpen)
         {
             float x = toolsButton.Right + 6f;
@@ -64,17 +75,24 @@ internal sealed partial class AppsPageView
 
     private UiDockRail.Item GetDockItem(int index)
     {
+        if (index == _filteredApps.Count)
+        {
+            _clicks[DockCreateGroupId] = CreateGroup;
+            return new(DockCreateGroupId, L10n.T("Group.New"), new(null, UiIcon.Plus, GlyphInset: 0.08f),
+                Primary: false, Selected: false, Offline: false);
+        }
         var app = _filteredApps[index];
         string id = DockItemPrefix + app.Identity;
         string label = GetAppDisplayLabel(app);
         bool primary = _selectedIdentity == app.Identity;
         _appRows[id] = app;
         return new UiDockRail.Item(id, label, ResolveAppIcon(app, label), primary,
-            primary || _multiSelected.Contains(app.Identity), app.IsExternalOffline);
+            primary || _multiSelected.Contains(app.Identity), app.IsExternalOffline,
+            app.AudioGroupId is { } groupId ? Groups.Status(groupId).Text : Groups.For(app)?.Name);
     }
 
     private static string AppSubtitle(AudioAppInfo app) =>
-        app.IsExternal ? app.SourceLabel ?? "" : app.ProcessName ?? $"PID {app.ProcessId}";
+        app.AudioGroupId != null ? L10n.T("Group.Title") : app.IsExternal ? app.SourceLabel ?? "" : app.ProcessName ?? $"PID {app.ProcessId}";
 
     public void OnFocusLost()
     {
@@ -110,10 +128,12 @@ internal sealed partial class AppsPageView
         _clicks["apps.tools.close"] = CloseDockTools;
 
         bool searchFocused = _actions.ActiveInlineEditTag == "apps.search";
+        bool showClear = !searchFocused && _searchQuery.Length > 0;
         UiPrimitives.DrawTextBox(g, t, hit, "apps.search", _searchBoxRect, _searchQuery,
-            placeholder: L10n.T("Phone.SearchAppsHint"), focused: searchFocused, fontSize: 12f, search: true);
+            placeholder: L10n.T("Phone.SearchAppsHint"), focused: searchFocused, fontSize: 12f, search: true,
+            rightPadding: showClear ? 30f : 11f);
         _clicks["apps.search"] = BeginSearchEdit;
-        if (!searchFocused && _searchQuery.Length > 0)
+        if (showClear)
         {
             var clear = new UiRect(_searchBoxRect.Right - 25f, _searchBoxRect.CenterY - 10f, 21f, 20f);
             UiPrimitives.DrawGhostIconButton(g, t, hit, "apps.search.clear", clear, UiIcon.Close, 10f,
@@ -125,7 +145,11 @@ internal sealed partial class AppsPageView
         if (_filteredApps.Count != _apps.Count) count += " / " + _apps.Count.ToString(CultureInfo.CurrentCulture);
         string status = _apps.Count == 0 ? L10n.T("Apps.Canvas.NoApps")
             : _filteredApps.Count == 0 ? L10n.T("Apps.Dock.NoMatches") : GetFilterLabel(_filterMode);
-        g.DrawText(status, statusRect.Deflate(0f, 0f, 55f, 0f), t.TextSecondary, 11f);
+        float countReserve = _apps.Count == 0 ? 0f : UiPrimitives.MeasureTextWidth(count, 11f, 500) + 10f;
+        var statusTextRect = statusRect.Deflate(0f, 0f, countReserve, 0f);
+        g.DrawText(status, statusTextRect, t.TextSecondary, 11f);
+        if (UiPrimitives.MeasureTextWidth(status, 11f, 400) > statusTextRect.Width)
+            hit.Add("apps.dock.status.tip", statusTextRect, UiCursorKind.Arrow, status);
         if (_apps.Count != 0)
             g.DrawText(count, statusRect, t.TextSecondary, 11f, 500, UiTextAlign.Trailing, UiVertAlign.Center);
         DrawDockResults(g, t, hit, new UiRect(inner.X, listTop, inner.Width, listHeight));
@@ -154,13 +178,15 @@ internal sealed partial class AppsPageView
             bool selected = _selectedIdentity == app.Identity || _multiSelected.Contains(app.Identity);
             float y = list.Y + i * DockResultHeight - _dockResultsScroll.Offset;
             var row = new UiRect(list.X, y + 1f, width, DockResultHeight - 2f);
-            hit.Add(id, row);
+            string displayLabel = GetAppDisplayLabel(app);
+            var name = new UiRect(row.X + 38f, row.Y + 3f, row.Width - 46f, 18f);
+            string? rowTip = UiPrimitives.MeasureTextWidth(displayLabel, 12.5f, selected ? 600 : 400) > name.Width ? displayLabel : null;
+            hit.Add(id, row, UiCursorKind.Hand, rowTip);
             _appRows[id] = app;
             if (selected || hit.IsHover(id))
                 g.FillRoundedRect(row, 7f, selected ? t.NavSelected : t.NavHover);
             DrawAppIcon(g, t, app, new UiRect(row.X + 8f, row.CenterY - 10f, 20f, 20f));
-            var name = new UiRect(row.X + 38f, row.Y + 3f, row.Width - 62f, 18f);
-            g.DrawText(GetAppDisplayLabel(app), name, app.IsExternalOffline ? t.TextSecondary : t.TextPrimary,
+            g.DrawText(displayLabel, name, app.IsExternalOffline ? t.TextSecondary : t.TextPrimary,
                 12.5f, selected ? 600 : 400);
             g.DrawText(AppSubtitle(app), name.Offset(0f, 17f), t.TextSecondary, 10.5f);
         }

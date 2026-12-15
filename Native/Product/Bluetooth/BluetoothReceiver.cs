@@ -468,7 +468,7 @@ internal sealed class BluetoothReceiver : IDisposable
             DefaultOutputNotifications.Subscribe, renderStop.Token, _settings, entry.Key,
             static outputs => ExternalAudioBridge.ResolveAvailableOutputs(outputs
                 .Where(id => id != AndroidAudioSession.SourcePhoneOutputId).ToArray()),
-            ExternalAudioBridge.ResolveSavedMirrorGain);
+            ExternalAudioBridge.ResolveSavedMirrorGain, AudioGroups.ExternalLevel);
         try
         {
             output.StartConfirmedAsync(renderStop.Token).GetAwaiter().GetResult();

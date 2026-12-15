@@ -37,9 +37,35 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     private int _start, _count;
     private int _playbackEpoch;
     internal const int MaximumMirrorVolumePercent = 300;
+    // Read-side SmartVolume AGC + noise gate + soft limiter constants
+    // Phone capture arrives near full scale; keep SmartVolume as a downward-only pad (-12 dB to -25.2 dB).
+    private const float SmartKneeRms = 0.055f;         // ~ -25.2 dBFS compression knee
+    private const float SmartNoiseGateRms = 0.003f;    // ~ -50.5 dBFS silence/noise-floor gate
+    private const float SmartAgcExponent = 0.75f;      // 4:1 downward leveling preserving natural dynamics
+    private const float SmartMinAgcGain = 0.055f;      // -25.2 dB max attenuation for very loud audio
+    private const float SmartMaxAgcGain = 0.25f;       // -12.0 dB ceiling pad (never boosts above -12 dB)
+    private const double SmartRmsAttackSec = 0.035;    // 35 ms RMS attack
+    private const double SmartRmsReleaseSec = 0.600;   // 600 ms RMS release
+    private const double SmartGainDownSec = 0.025;     // 25 ms gain reduction smoothing
+    private const double SmartGainUpSec = 0.350;       // 350 ms gain recovery smoothing
+    private const double SmartSilenceHoldSec = 0.400;  // 400 ms pause hold before relaxing
+    private const double SmartIdleRelaxSec = 2.500;    // 2.5 s slow return toward ceiling pad in silence
+    private const float SoftLimiterKnee = 0.85f;       // -1.4 dBFS transparent linear knee
+    private const float SoftLimiterHeadroom = 1f - SoftLimiterKnee;
+
     private float _volume = 1, _gain = 1, _mirrorGain = 1;
     private bool _smartVolume;
-    private float _smartEnvelope;
+    internal PcmGroupLevel GroupLevel { get; init; } = new();
+    internal string? GroupSink { get; init; }
+    private float _smartAgcGain = SmartMaxAgcGain;
+    private float _smartRms;
+    private double _smartSilenceSec;
+    private bool _smartInitialized;
+    private bool _smartWasActive;
+    private bool _hasSmartGain;
+    private float _lastSmartGain;
+    private int _smartResetEpoch;
+    private int _appliedSmartEpoch;
     private long _dropped, _underflow;
     private long _written, _nonSilent, _read;
     private float _lastPeak;
@@ -106,6 +132,11 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     }
     public float HeaderGain { get => Volatile.Read(ref _gain); set => Volatile.Write(ref _gain, value); }
     public bool SmartVolume { get => Volatile.Read(ref _smartVolume); set => Volatile.Write(ref _smartVolume, value); }
+    internal float GroupGain
+    {
+        get => GroupLevel.Value;
+        set => GroupLevel.Value = value;
+    }
     public float EffectiveGain => ComputeEffectiveGain();
 
     internal volatile PcmOutputMirrors? Mirrors;
@@ -167,12 +198,6 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
         Interlocked.Add(ref _written, samples.Length);
         Interlocked.Add(ref _nonSilent, nonSilent);
         Volatile.Write(ref _lastPeak, peak);
-        if (!float.IsNaN(peak) && peak >= 0f)
-        {
-            float prev = Volatile.Read(ref _smartEnvelope);
-            float alpha = peak > prev ? 0.35f : 0.04f;
-            Volatile.Write(ref _smartEnvelope, prev + (peak - prev) * alpha);
-        }
         float gain = Volatile.Read(ref _gain);
         float meterPeak = float.IsNaN(peak) || float.IsNaN(gain) || peak <= 0.0001f || gain <= 0f
             ? 0f : Math.Clamp(peak * gain, 0f, 1f);
@@ -300,8 +325,9 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
 
     private void ReadCore(Span<float> destination, PlaybackRate? playback, long renderTick, double deviceClockRate)
     {
-        float gain = ComputeEffectiveGain();
         int take = 0, consumed = 0, missing = 0;
+        int outputSampleRate = playback?.SampleRate ?? SampleRate;
+        bool underrunFade = false;
         lock (_gate)
         {
             double nowMs = NowMs();
@@ -328,21 +354,20 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
 
             if (!_primingEnabled || _primed)
             {
-                double requestMs = destination.Length * 1000d / ((playback?.SampleRate ?? SampleRate) * Channels);
+                double requestMs = destination.Length * 1000d / (outputSampleRate * Channels);
                 double lowWaterMs = Math.Clamp(_profile.PrimeMs - Math.Max(requestMs, _lastPacketDurationMs) +
                     Math.Min(12, _estimatedJitterMs), 3, _targetBufferMs);
                 if (playback != null && playback.UseResampler(renderTick, _playbackEpoch,
                     _count * 1000d / (SampleRate * Channels), lowWaterMs, deviceClockRate, _count > 0))
                 {
                     take = playback.Read(_samples, _start, _count, destination, out consumed);
-                    ApplyGain(destination[..take], destination, gain);
                 }
                 else
                 {
                     take = consumed = Math.Min(destination.Length, _count);
                     int first = Math.Min(take, _samples.Length - _start);
-                    ApplyGain(_samples.AsSpan(_start, first), destination, gain);
-                    ApplyGain(_samples.AsSpan(0, take - first), destination[first..], gain);
+                    _samples.AsSpan(_start, first).CopyTo(destination);
+                    _samples.AsSpan(0, take - first).CopyTo(destination[first..]);
                 }
                 if (consumed > 0) { _start = (_start + consumed) % _samples.Length; _count -= consumed; }
                 if (_hasReceivedAudio && destination.Length > 0)
@@ -352,7 +377,7 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
                         missing = (int)Math.Round((destination.Length - take) * (playback?.NominalStep ?? 1d));
                         if (!releasedByTimeout) RecordUnderrunLocked(missing, nowMs);
                         else _stableSinceMs = nowMs;
-                        playback?.FadeTail(destination[..take]);
+                        underrunFade = playback != null && take > 0;
                     }
                     else
                     {
@@ -364,6 +389,11 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
             Interlocked.Add(ref _read, consumed);
             Interlocked.Add(ref _underflow, missing != 0 ? missing :
                 (int)Math.Round((destination.Length - take) * (playback?.NominalStep ?? 1d)));
+        }
+        if (take > 0)
+        {
+            ProcessOutputGain(destination[..take], outputSampleRate);
+            if (underrunFade) playback!.FadeTail(destination[..take]);
         }
         PlaybackBufferRequested?.Invoke();
     }
@@ -552,22 +582,210 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
         }
     }
 
-    private float ComputeEffectiveGain()
+    private float ComputeEffectiveGain() => ComputeEffectiveGain(Volatile.Read(ref _smartAgcGain));
+
+    private float ComputeEffectiveGain(float agcGain)
     {
-        float mirror = MirrorGain;
+        // A group-specific mirror setting overrides, rather than multiplies,
+        // the saved personal setting. Read both from a single published generation.
+        var (group, groupMirror) = GroupLevel.Read(GroupSink);
+        float mirror = groupMirror ?? MirrorGain;
         float volume = Volume;
         float headerGain = HeaderGain;
-        if (!SmartVolume) return volume * mirror * headerGain;
-        // Preserve the smart curve for attenuation. Boost above unity scales its output linearly.
-        volume *= Math.Min(1f, mirror);
-        headerGain *= Math.Max(1f, mirror);
-        if (volume <= 0f || headerGain <= 0f || float.IsNaN(headerGain)) return 0f;
-        float curved = volume * (0.12f + 0.88f * volume);
-        float env = Math.Max(Volatile.Read(ref _smartEnvelope), Volatile.Read(ref _lastPeak));
-        float rangeFactor = float.IsNaN(env) || env <= 0.15f
-            ? 0.25f
-            : Math.Clamp(0.25f * MathF.Pow(0.15f / env, 0.70f), 0.08f, 0.25f);
-        return curved * headerGain * rangeFactor;
+        if (!SmartVolume) return volume * mirror * headerGain * group;
+        // Preserve perceptual slider curve for attenuation; boost above unity and group gain scale linearly.
+        float attenuated = volume * Math.Min(1f, mirror);
+        float boost = Math.Max(1f, mirror);
+        if (attenuated <= 0f || headerGain <= 0f || float.IsNaN(headerGain) || group <= 0f) return 0f;
+        float curved = attenuated * (0.12f + 0.88f * attenuated);
+        return curved * headerGain * agcGain * boost * group;
+    }
+
+    private void ProcessOutputGain(Span<float> samples, int sampleRate)
+    {
+        int epoch = Volatile.Read(ref _smartResetEpoch);
+        if (epoch != _appliedSmartEpoch)
+        {
+            _appliedSmartEpoch = epoch;
+            _smartInitialized = false;
+            _smartRms = 0f;
+            _smartSilenceSec = 0d;
+            _hasSmartGain = false;
+            _lastSmartGain = 0f;
+            _smartWasActive = false;
+            Volatile.Write(ref _smartAgcGain, SmartMaxAgcGain);
+        }
+
+        if (!SmartVolume)
+        {
+            float linearGain = ComputeEffectiveGain(1f);
+            _smartWasActive = false;
+            _lastSmartGain = linearGain;
+            _hasSmartGain = true;
+            ApplyGain(samples, samples, linearGain);
+            return;
+        }
+
+        if (!_smartWasActive)
+        {
+            _smartWasActive = true;
+            _smartInitialized = false;
+            _smartSilenceSec = 0d;
+        }
+
+        float headerGain = HeaderGain;
+        float safeHeaderGain = float.IsFinite(headerGain) && headerGain > 0f ? headerGain : 0f;
+        int frames = samples.Length / Channels;
+        double dtSec = frames > 0 && sampleRate > 0 ? (double)frames / sampleRate : 0d;
+        float signalRms = ComputeRms(samples) * safeHeaderGain;
+        float agcGain = UpdateSmartAgc(signalRms, dtSec);
+        float targetGain = ComputeEffectiveGain(agcGain);
+        // Do not fade through a mute. The first buffer after a mute must be silent,
+        // including a preserved mirror whose AGC was already running.
+        float startGain = _hasSmartGain && targetGain > 0f ? _lastSmartGain : targetGain;
+        int rampFrames = Math.Max(1, sampleRate / 200); // up to 5 ms linear ramp to prevent clicks
+        ApplySmartGainAndSoftLimit(samples, startGain, targetGain, rampFrames);
+        _lastSmartGain = targetGain;
+        _hasSmartGain = true;
+    }
+
+    private float UpdateSmartAgc(float signalRms, double dtSec)
+    {
+        float agc = Volatile.Read(ref _smartAgcGain);
+        if (!float.IsFinite(signalRms) || signalRms < SmartNoiseGateRms)
+        {
+            _smartSilenceSec += dtSec;
+            if (_smartInitialized && _smartSilenceSec > SmartSilenceHoldSec && dtSec > 0d)
+            {
+                float relaxAlpha = TimeAlpha(dtSec, SmartIdleRelaxSec);
+                _smartRms += (SmartKneeRms - _smartRms) * relaxAlpha;
+                agc += (SmartMaxAgcGain - agc) * relaxAlpha;
+            }
+            Volatile.Write(ref _smartAgcGain, agc);
+            return agc;
+        }
+
+        _smartSilenceSec = 0d;
+        if (!_smartInitialized)
+        {
+            _smartInitialized = true;
+            _smartRms = Math.Max(signalRms, SmartKneeRms);
+            agc = ComputeTargetAgcGain(_smartRms);
+            Volatile.Write(ref _smartAgcGain, agc);
+            return agc;
+        }
+
+        if (dtSec > 0d)
+        {
+            float envAlpha = TimeAlpha(dtSec, signalRms > _smartRms ? SmartRmsAttackSec : SmartRmsReleaseSec);
+            _smartRms += (signalRms - _smartRms) * envAlpha;
+            float targetAgc = ComputeTargetAgcGain(_smartRms);
+            float gainAlpha = TimeAlpha(dtSec, targetAgc < agc ? SmartGainDownSec : SmartGainUpSec);
+            agc += (targetAgc - agc) * gainAlpha;
+        }
+        agc = Math.Clamp(agc, SmartMinAgcGain, SmartMaxAgcGain);
+        Volatile.Write(ref _smartAgcGain, agc);
+        return agc;
+    }
+
+    private static float ComputeTargetAgcGain(float rms)
+    {
+        if (rms <= SmartKneeRms) return SmartMaxAgcGain;
+        return Math.Clamp(SmartMaxAgcGain * MathF.Pow(SmartKneeRms / rms, SmartAgcExponent), SmartMinAgcGain, SmartMaxAgcGain);
+    }
+
+    private static float TimeAlpha(double dtSec, double tauSec) =>
+        dtSec <= 0d || tauSec <= 0d ? 1f : (float)(1.0 - Math.Exp(-dtSec / tauSec));
+
+    private static float ComputeRms(ReadOnlySpan<float> samples)
+    {
+        if (samples.Length == 0) return 0f;
+        double sumSq = 0d;
+        int i = 0;
+        if (Vector.IsHardwareAccelerated && samples.Length >= Vector<float>.Count)
+        {
+            var acc = Vector<float>.Zero;
+            for (; i <= samples.Length - Vector<float>.Count; i += Vector<float>.Count)
+            {
+                var v = new Vector<float>(samples.Slice(i));
+                acc += v * v;
+            }
+            float vecSum = Vector.Sum(acc);
+            if (float.IsFinite(vecSum)) sumSq = vecSum;
+            else i = 0;
+        }
+        for (; i < samples.Length; i++)
+        {
+            float s = samples[i];
+            if (float.IsFinite(s)) sumSq += (double)s * s;
+        }
+        return (float)Math.Sqrt(sumSq / samples.Length);
+    }
+
+    private static void ApplySmartGainAndSoftLimit(Span<float> samples, float startGain, float endGain, int rampFrames)
+    {
+        int totalFrames = samples.Length / Channels;
+        if (totalFrames == 0) return;
+
+        int rampEndSample = 0;
+        if (MathF.Abs(endGain - startGain) > 1e-6f && rampFrames > 0)
+        {
+            int frames = Math.Min(totalFrames, rampFrames);
+            float step = (endGain - startGain) / frames;
+            float g = startGain;
+            for (int f = 0; f < frames; f++)
+            {
+                g += step;
+                int idx = f * Channels;
+                samples[idx] = SoftLimitSample(samples[idx] * g);
+                samples[idx + 1] = SoftLimitSample(samples[idx + 1] * g);
+            }
+            rampEndSample = frames * Channels;
+        }
+
+        Span<float> rest = samples[rampEndSample..];
+        if (rest.IsEmpty) return;
+        int i = 0;
+        if (Vector.IsHardwareAccelerated && rest.Length >= Vector<float>.Count)
+        {
+            var factor = new Vector<float>(endGain);
+            var vKnee = new Vector<float>(SoftLimiterKnee);
+            var vHeadroom = new Vector<float>(SoftLimiterHeadroom);
+            var vZero = Vector<float>.Zero;
+            var vMaxAbs = new Vector<float>(1e6f);
+            var vLower = new Vector<float>(-1f);
+            var vUpper = new Vector<float>(1f);
+            for (; i <= rest.Length - Vector<float>.Count; i += Vector<float>.Count)
+            {
+                var scaled = new Vector<float>(rest.Slice(i)) * factor;
+                var abs = Vector.Abs(scaled);
+                if (Vector.LessThanOrEqualAll(abs, vKnee))
+                {
+                    scaled.CopyTo(rest.Slice(i));
+                    continue;
+                }
+                var clampedAbs = Vector.Min(abs, vMaxAbs);
+                var excess = Vector.Max(clampedAbs - vKnee, vZero);
+                var limitedAbs = vKnee + (vHeadroom * excess) / (vHeadroom + excess);
+                var outAbs = Vector.ConditionalSelect(Vector.GreaterThan(abs, vKnee), limitedAbs, abs);
+                var signed = Vector.ConditionalSelect(Vector.LessThan(scaled, vZero), -outAbs, outAbs);
+                signed = Vector.ConditionalSelect(Vector.Equals(scaled, scaled), signed, vZero);
+                signed = Vector.ConditionalSelect(Vector.LessThan(signed, vLower), vLower, signed);
+                signed = Vector.ConditionalSelect(Vector.GreaterThan(signed, vUpper), vUpper, signed);
+                signed.CopyTo(rest.Slice(i));
+            }
+        }
+        for (; i < rest.Length; i++) rest[i] = SoftLimitSample(rest[i] * endGain);
+    }
+
+    private static float SoftLimitSample(float x)
+    {
+        if (!float.IsFinite(x)) return float.IsNaN(x) ? 0f : (x > 0f ? 1f : -1f);
+        float abs = MathF.Abs(x);
+        if (abs <= SoftLimiterKnee) return x;
+        float excess = abs - SoftLimiterKnee;
+        float limited = SoftLimiterKnee + (SoftLimiterHeadroom * excess) / (SoftLimiterHeadroom + excess);
+        return x < 0f ? -limited : limited;
     }
 
     private static void ApplyGain(ReadOnlySpan<float> samples, Span<float> destination, float gain)
@@ -596,7 +814,8 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
         {
             _start = _count = 0;
             ++_playbackEpoch;
-            _smartEnvelope = 0f;
+            Interlocked.Increment(ref _smartResetEpoch);
+            Volatile.Write(ref _smartAgcGain, SmartMaxAgcGain);
             _meterUnreadPeak = -1f;
             _meterActivePeak = 0f;
             _meterUnreadTick = _lastNonSilentWriteTick = -1000;

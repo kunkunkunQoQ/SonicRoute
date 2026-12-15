@@ -7,6 +7,7 @@ internal static partial class Program
 {
     private static async Task CheckAndroidReceiveMirrorsAsync(string directory)
     {
+        await CheckExternalGroupGainAsync();
         var device = new AndroidDevice("android-input-fixture", "Fixture", "device", true);
         var app = new AndroidApp("cn.test.music", "Music", 1001, "media");
         var wire = BuildWire(rebase: true);
