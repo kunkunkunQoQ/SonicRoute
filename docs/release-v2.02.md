@@ -4,14 +4,20 @@
 
 ---
 
-## 📢 开发者公告（2026-12-06）
+## 📢 开发者公告（2026-12-12）
 
-> **更新节奏调整与长期维护说明** · 原文见 [GitHub Issues 公告栏（#14）](https://github.com/kunkunkunQoQ/SonicRoute/issues/14) · [反馈与问题列表](https://github.com/kunkunkunQoQ/SonicRoute/issues)
+> **更新节奏调整、内测进展与长期维护说明** · 原文见 [GitHub Issues 公告栏（#14）](https://github.com/kunkunkunQoQ/SonicRoute/issues/14) · [反馈与问题列表](https://github.com/kunkunkunQoQ/SonicRoute/issues)
 
-- **近期暂缓更新**：由于当前需要应对学业与考试，SonicRoute 的开发与更新不得不暂时放缓，**预计在 2027 年 1 月中旬恢复**。
-- **长期持续维护**：**SonicRoute 不会停止维护**，但后续的更新节奏将更多取决于开发者的空闲时间和个人状态。
-- **硬件与功能规划说明**：部分尚未完善的功能受限于个人精力与硬件条件暂时无法推进（例如手头缺少苹果设备，无法进行充分的实机开发与兼容性测试；设备投放功能仍处于起步阶段），相关想法并未放弃。
-- **其他个人项目计划**：未来还计划开发两个全新个人项目——一款全新的音乐播放器（**采用闭源开发**，暂不公开源代码）与一个 Minecraft Mod（**仍保持开源**），详见 [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)。
+- **近期暂缓更新**：由于当前需要应对学业与成绩回退，开发者暂时降低开发频率并进入“节能模式”，**预计在 2027 年 1 月中旬恢复开发**。
+- **长期开源维护**：**SonicRoute 不会停更，也会继续保持开源和免费**；后续不再追求高强度更新，将根据个人时间、精力和兴趣稳步推进。
+- **未来功能与硬件条件**：苹果设备适配预计安排在 **2027 年 2 月**，届时也会一并补上 **AirDrop 相关功能**（目前主要难点仍是手头缺少苹果真机，难以进行实机开发与兼容性测试）；设备投放功能仍处于早期阶段，距离完善尚需时间。
+- **内测版音频底层进展（[爱发电赞助获取内测版](https://afdian.com/a/koukou021)；注：以下优化属于内测/后续版本内容，未包含在发布的 `v2.02` 正式版与beta安装包中）**：
+  - **延迟大降**：针对 Process Loopback 自带约 35～39ms 额外缓冲的问题，根据应用发声状态动态切换捕获方式，单应用发声时实测延迟直降约 40ms。
+  - **虚拟声卡更稳**：针对 Sonar 等虚拟声卡做兼容性加固，自动匹配合适的音频周期，减少无声与断音问题。
+  - **多设备同步更准**：当前测试环境实测同步误差压至 1～2ms，测试期间无掉音。
+  - **性能更省**：使用 AVX2 / SSE2 优化重采样和格式转换，相关处理耗时降低约 45%～69%（以上数据来自开发者测试环境，具体表现因设备而异）。
+- **音频延迟小建议**：Sonar 和部分虚拟声卡本身会引入额外延迟；如果没有 EQ 调节需求，建议直接使用 Windows 中对应的物理音频设备，仅在需要游戏/聊天 EQ 等场景时再使用 Sonar。
+- **其他个人项目计划**：未来还计划开发一个**开源的 Minecraft Mod**，详见 [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14)。
 - **反馈与兼容协助**：
   - 功能建议或问题反馈欢迎提交至 [GitHub Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues)，无法打开 Issues 时可发送邮件至 `2090531680@qq.com`（见 [#4](https://github.com/kunkunkunQoQ/SonicRoute/issues/4)），或加入反馈 QQ 群 `935677970`。
   - 如遇 Android 音频或投屏兼容性问题，可在连接设备右上角 `...` 菜单中按需导出「Android 兼容诊断报告」（仅本地手动导出、默认关闭，见 [#17](https://github.com/kunkunkunQoQ/SonicRoute/issues/17)）后附带反馈。
@@ -55,14 +61,20 @@
 <details>
 <summary>English release notes</summary>
 
-## Developer Notice (2026-12-06)
+## Developer Notice (2026-12-12)
 
-> **Update cadence adjustment and long-term maintenance** · Source post: [GitHub Issues Notice (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14) · [Issues & Feedback](https://github.com/kunkunkunQoQ/SonicRoute/issues)
+> **Update cadence adjustment, preview audio progress, and long-term maintenance** · Source post: [GitHub Issues Notice (#14)](https://github.com/kunkunkunQoQ/SonicRoute/issues/14) · [Issues & Feedback](https://github.com/kunkunkunQoQ/SonicRoute/issues)
 
-- **Temporary slowdown:** Due to schoolwork and exams, SonicRoute development and updates are temporarily slowed and are expected to resume around **mid-January 2027**.
-- **Continued maintenance:** SonicRoute will **not** stop being maintained; future update cadence will depend more on the developer’s free time and personal bandwidth.
-- **Planned features & hardware limits:** Due to personal energy and hardware limits, some planned work is temporarily on hold (for instance, the developer lacks Apple hardware for thorough physical-device development and compatibility testing, and device casting is still in an early stage), though these plans have not been abandoned.
-- **Upcoming personal projects:** Plans also include two new personal projects—a brand-new music player (**closed-source**, with source code kept private for now) and a Minecraft Mod (**remaining open-source**); see [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
+- **Temporary slowdown:** Due to schoolwork and grades, SonicRoute development has temporarily slowed into "power-saving mode" and is expected to resume around **mid-January 2027**.
+- **Continued open-source maintenance:** SonicRoute will **not** stop being updated and will **remain open-source and free**, with future updates paced by available time, energy, and personal interest rather than high-intensity sprints.
+- **Planned features & hardware limits:** Apple device support and **AirDrop-related features** are tentatively planned for **February 2027** (the main bottleneck remains the lack of physical Apple hardware for development and testing), and device casting is still in an early stage.
+- **Preview audio engine overhaul ([Afdian preview](https://afdian.com/a/koukou021); note: these changes apply to the preview / upcoming builds and are not included in the Dec 6 `v2.02` stable binaries):**
+  - **Lower latency:** Because Windows Process Loopback adds roughly 35–39 ms of extra buffering, the preview build switches capture paths dynamically based on app playback state, cutting measured single-app playback latency by about 40 ms.
+  - **Virtual soundcard hardening:** Hardened compatibility for virtual soundcards such as Sonar by automatically matching audio periods to reduce dropouts and silence.
+  - **Tighter multi-device sync:** Measured multi-device sync skew reduced to 1–2 ms in the developer's test environment with no dropouts during testing.
+  - **Lower CPU overhead:** AVX2 / SSE2 optimization for resampling and format conversion reduced processing time by roughly 45%–69% (test-environment figures; actual results vary by hardware).
+- **Audio latency tip:** Sonar and similar virtual soundcards add extra latency on their own. If you do not need EQ adjustments, use the underlying physical Windows audio device directly and reserve virtual soundcards for EQ-specific games or voice scenarios.
+- **Upcoming personal project:** Future plans also include developing an **open-source Minecraft Mod**; see [#14](https://github.com/kunkunkunQoQ/SonicRoute/issues/14).
 - **Feedback channels:** Use [GitHub Issues](https://github.com/kunkunkunQoQ/SonicRoute/issues), email `2090531680@qq.com` if GitHub is unreachable ([#4](https://github.com/kunkunkunQoQ/SonicRoute/issues/4)), or join QQ group `935677970`. For Android compatibility troubleshooting, you can export an optional local diagnostic report from the device `...` menu (off by default, see [#17](https://github.com/kunkunkunQoQ/SonicRoute/issues/17)).
 
 ## What’s new

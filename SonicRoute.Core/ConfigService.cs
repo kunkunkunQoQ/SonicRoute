@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using System.Threading;
 using System.Threading.Tasks;
+using SonicRoute.Core.Compat;
 using SonicRoute.Core.Interop;
 using SonicRoute.Core.Models;
 
@@ -464,7 +465,7 @@ namespace SonicRoute.Core
             SharedBackgroundPosition = SharedBackgroundPosition.Clamped();
             SharedBackgroundPanelPositions = SharedBackgroundPanelPositions.Clamped();
             OsdPosition ??= "TR";
-            MirrorSyncClusterSpreadMs = Math.Clamp(MirrorSyncClusterSpreadMs, 0, 80);
+            MirrorSyncClusterSpreadMs = MathEx.Clamp(MirrorSyncClusterSpreadMs, 0, 80);
             HiddenOutputDevices = NormalizeList(HiddenOutputDevices);
             HiddenInputDevices = NormalizeList(HiddenInputDevices);
             DisabledAutoSwitchApps = NormalizeList(DisabledAutoSwitchApps);
