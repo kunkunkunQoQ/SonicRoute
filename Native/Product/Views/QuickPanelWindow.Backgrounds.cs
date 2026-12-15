@@ -40,7 +40,7 @@ internal sealed partial class QuickPanelWindow
 #endif
     }
 
-    internal bool PaintSharedBackground(D2dTarget g, LayeredWindow panel, UiRect viewport, UiThemePalette theme)
+    internal bool PaintSharedBackground(D2dTarget g, LayeredWindow panel, UiRect viewport, UiThemePalette theme, bool alreadyClipped = false)
     {
         var layout = _sharedBackgroundLayout;
         WicBackgroundImage? image = null;
@@ -69,7 +69,7 @@ internal sealed partial class QuickPanelWindow
             }
         }
         if (image == null) g.ReleaseBackgroundBindings();
-        return BackgroundPainter.Paint(g, theme, image, viewport, destination, UiMetrics.QuickPanelCornerRadius);
+        return BackgroundPainter.Paint(g, theme, image, viewport, destination, UiMetrics.QuickPanelCornerRadius, alreadyClipped);
     }
 
     private UiRect LocalSurface(LayeredWindow window, float width, float height) =>

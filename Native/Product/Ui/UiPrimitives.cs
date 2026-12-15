@@ -135,6 +135,14 @@ internal sealed partial class UiHitMap
         return false;
     }
 
+    public int ItemCount => _items.Count;
+
+    public void TruncateItems(int count)
+    {
+        if (count < 0 || count >= _items.Count) return;
+        _items.RemoveRange(count, _items.Count - count);
+    }
+
     public void Clear()
     {
         _accessibleItems?.Clear();
@@ -708,7 +716,8 @@ internal static class UiPrimitives
         bool hot = enabled && hit.IsHover(id);
         g.FillRoundedRect(rect, 8f, t.SurfaceBg);
         g.DrawRoundedRect(rect, 8f, focused || hot ? t.Accent : t.Border, 1f);
-        float textLeft = 11f;
+        float textLeft = centered && !search && swatch == null ? 4f : 11f;
+        float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
         if (search)
         {
             g.DrawIcon(UiIcon.Search, new UiRect(rect.X + 10, rect.CenterY - 8, 16, 16), t.TextSecondary);
@@ -723,7 +732,7 @@ internal static class UiPrimitives
             g.DrawRoundedRect(swatchRect.Deflate(0.5f), 5f, t.IsDark ? UiColor.White.WithAlpha(36) : UiColor.Black.WithAlpha(28), 1f);
             textLeft = pad + size + 8f;
         }
-        var textBox = rect.Deflate(textLeft, 2f, MathF.Max(6f, rightPadding), 2f);
+        var textBox = rect.Deflate(textLeft, 2f, textRight, 2f);
         if (focused && g.Editor is { } editor)
         {
             editor.SetLayout(

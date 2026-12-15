@@ -212,6 +212,8 @@
   "St.SaveFailed": "La configuración está activa, pero no se ha guardado en el disco. Comprueba los permisos o el espacio disponible y vuelve a intentarlo.",
   "St.VolumeStep": "Incremento de volumen",
   "St.VolumeStepHint": "Puntos porcentuales que sube o baja el volumen con cada muesca de la rueda o cada pulsación del atajo (de 1 a 20).",
+  "St.MirrorSyncSpread": "Ventana de sincronización multisalida",
+  "St.MirrorSyncSpreadHint": "Umbral de sincronización adaptativa por grupos para duplicación multisalida (0–80 ms, predeterminado 45 ms). 0 desactiva la sincronización; los dispositivos locales dentro de este margen se alinean sin verse frenados por Bluetooth. Se aplica al instante.",
   "St.TrayWheelEverywhere": "Usar la rueda en toda el área de notificación",
   "St.TrayWheelEverywhereHint": "Si desactivas esta opción, la rueda solo funciona sobre el icono de SonicRoute. Gírala para ajustar el volumen de la aplicación, o mantén pulsada Mayús para ajustar el del sistema. Con Alt cambias la salida de la aplicación y con Alt+Mayús, la salida predeterminada del sistema.",
   "St.OpacityHint": "Cuanto mayor sea el valor, más opaco será el fondo; 100 % es totalmente opaco. Se recomienda un mínimo del 50 %.",

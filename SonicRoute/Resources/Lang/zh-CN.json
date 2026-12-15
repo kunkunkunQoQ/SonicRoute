@@ -213,6 +213,8 @@
   "St.SaveFailed": "设置当前已生效，但尚未保存到磁盘；请检查权限或剩余空间后重试。",
   "St.VolumeStep": "每次调节的音量幅度",
   "St.VolumeStepHint": "每滚动一格或按一次音量快捷键，音量增减的百分点（1–20）。",
+  "St.MirrorSyncSpread": "多输出同步窗口",
+  "St.MirrorSyncSpreadHint": "多设备转发的自适应分簇同步阈值（0–80 ms，默认 45 ms）。设为 0 关闭同步对齐；差值在该范围内的本地设备自动对齐播放，高延迟设备（如蓝牙）不拖慢本地设备。修改即时生效。",
   "St.TrayWheelEverywhere": "在整个托盘区域使用滚轮",
   "St.TrayWheelEverywhereHint": "关闭后，滚轮仅在 SonicRoute 图标上生效。滚动可调节应用音量，按住 Shift 滚动可调节系统音量。按住 Alt 滚动可切换应用输出，按住 Alt＋Shift 滚动可切换系统默认播放设备。",
   "St.OpacityHint": "数值越大越不透明；100% 完全不透明，建议至少 50%。",

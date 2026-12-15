@@ -629,7 +629,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         else PresentSurface(WidthPx, HeightPx, null);
     }
 
-    private void DrawSurface(int wPx, int hPx, bool reserveHeight = false)
+    private void DrawSurface(int wPx, int hPx, bool reserveHeight = false, bool holidayOnly = false)
     {
         _paintPending = false;
         // Keep both the DIB and the D2D DC binding stable across small height changes.
@@ -643,21 +643,27 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         _target ??= new D2dTarget(D2dSharedContext.Instance);
         _target.BeginDraw(_memDc, wPx, bufferHeight, _dpi);
         var editor = ActiveEditor;
-        _target.Editor = editor is { IsOpen: true } ? editor : null;
-        _target.Editor?.BeginLayout();
+        bool editorOpen = editor is { IsOpen: true };
+        bool allowHolidayFastPath = holidayOnly && !editorOpen;
+        _target.Editor = editorOpen ? editor : null;
+        if (!allowHolidayFastPath) _target.Editor?.BeginLayout();
         float width = wPx / DpiScale, height = hPx / DpiScale;
-        if (_panelPresentation && InputMap is { } input && input.PrepareInteraction(PanelAnimationsEnabled))
+        if (!allowHolidayFastPath && _panelPresentation && InputMap is { } input && input.PrepareInteraction(PanelAnimationsEnabled))
             RequestAnimationFrame();
+        IsHolidayOnlyFrame = allowHolidayFastPath;
+        UsedUiLayerCache = false;
         try
         {
             OnRender(_target, width, height);
-            if (_accessibility != null && InputMap is { } map)
+            if (!UsedUiLayerCache && _accessibility != null && InputMap is { } map)
                 _accessibility.Publish(map, new UiRect(0, 0, width, height), DpiScale, InputOffsetY,
                     AccessibleFocusId, AccessibleWindowFocused);
             DrawFocusRing(_target);
         }
         finally
         {
+            IsHolidayOnlyFrame = false;
+            UsedUiLayerCache = false;
             _target.Editor = null;
             if (_target.EndDraw()) PrepareOverlay(wPx, hPx);
             else ClearOverlayBackground();
@@ -783,6 +789,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private void ClearOverlayBackground() => D2dSharedContext.Release(ref _overlayBackground);
 
     protected void ReleaseRenderSnapshot() => _target?.ReleaseSnapshot();
+    protected void ReleaseUiLayerCache() => _target?.ReleaseUiCache();
+    protected void InvalidateUiLayerCache() => _target?.InvalidateUiCache();
 
     private bool PresentSurface(int wPx, int hPx, Point* dest)
     {

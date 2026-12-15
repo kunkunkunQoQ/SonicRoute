@@ -212,6 +212,8 @@
   "St.SaveFailed": "Les paramètres sont actifs, mais n’ont pas été enregistrés sur le disque. Vérifiez les autorisations ou l’espace disponible, puis réessayez.",
   "St.VolumeStep": "Incrément de volume",
   "St.VolumeStepHint": "Variation du volume, en points de pourcentage, par cran de molette ou par utilisation du raccourci (1 à 20).",
+  "St.MirrorSyncSpread": "Fenêtre de synchro multi-sortie",
+  "St.MirrorSyncSpreadHint": "Seuil de synchronisation adaptative par grappes pour le miroir multi-sortie (0–80 ms, 45 ms par défaut). 0 désactive l'alignement ; les sorties locales dans cet écart se synchronisent sans être ralenties par le Bluetooth. Effet immédiat.",
   "St.TrayWheelEverywhere": "Utiliser la molette dans toute la zone de notification",
   "St.TrayWheelEverywhereHint": "Si l’option est désactivée, la molette fonctionne uniquement sur l’icône de SonicRoute. La molette règle le volume de l’application, ou celui du système avec Maj. Avec Alt, elle change la sortie de l’application, et avec Alt+Maj, la sortie par défaut du système.",
   "St.OpacityHint": "Plus la valeur est élevée, plus l’arrière-plan est opaque ; 100 % signifie une opacité totale. 50 % minimum est recommandé.",

@@ -35,6 +35,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private HolidayEffectHost? _holiday;
     private bool _clientAnimationsEnabled = true;
     private bool _windowActive = true;
+    private bool _holidayOnlyAdvance;
 #endif
     private readonly AppConfig _config;
     private readonly Action? _onDeactivatedCheck;
@@ -163,6 +164,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 #if SONICROUTE_HOLIDAYS
             _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
             if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+            InvalidateUiLayerCache();
 #endif
             Invalidate();
         }
@@ -170,6 +172,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         else
         {
             HolidayEffectHost.Unload(ref _holiday);
+            ReleaseUiLayerCache();
         }
 #endif
     }
@@ -773,22 +776,83 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
-        _hit.Clear();
-        _scroll.TrackRect = default;
         var outer = new UiRect(0f, 0f, widthDip, heightDip);
-        g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
-        if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
 #if SONICROUTE_HOLIDAYS
         var holiday = SyncHoliday(IsVisible);
-        if (holiday != null)
+        bool canCacheUi = holiday != null && ActiveEditor is not { IsOpen: true };
+        if (canCacheUi && IsHolidayOnlyFrame && g.HasValidUiCache(widthDip, heightDip, DpiScale))
         {
-            nint holBg = g.PushRoundedLayer(outer, UiMetrics.QuickPanelCornerRadius);
-            holiday.RenderBackdrop(g, _theme, outer, HolidaySurfaceKind.Companion);
-            if (holBg != 0) g.PopRoundedLayer(holBg);
+            nint fastLayer = g.PushRoundedLayer(outer, UiMetrics.QuickPanelCornerRadius);
+            try
+            {
+                g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme, alreadyClipped: fastLayer != 0) == true, _theme);
+                if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+                holiday!.RenderBackdrop(g, _theme, outer, HolidaySurfaceKind.Companion);
+                g.DrawUiCache(outer);
+                holiday.RenderForeground(g, _theme, outer, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.Companion);
+            }
+            finally
+            {
+                if (fastLayer != 0) g.PopRoundedLayer(fastLayer);
+            }
+            g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
+            if (holiday!.NeedsAnimation) RequestAnimationFrame();
+            UsedUiLayerCache = true;
+            return;
         }
+        if (holiday == null) g.ReleaseUiCache();
+        else if (!canCacheUi) g.InvalidateUiCache();
 #endif
-        g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
 
+        _hit.Clear();
+        _scroll.TrackRect = default;
+
+#if SONICROUTE_HOLIDAYS
+        nint roundedLayer = holiday != null ? g.PushRoundedLayer(outer, UiMetrics.QuickPanelCornerRadius) : 0;
+        try
+        {
+            g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme, alreadyClipped: roundedLayer != 0) == true, _theme);
+            if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+            holiday?.RenderBackdrop(g, _theme, outer, HolidaySurfaceKind.Companion);
+
+            D2dTarget uiTarget = g;
+            bool cachingUi = false;
+            if (canCacheUi && g.BeginUiCache(widthDip, heightDip, DpiScale) is { } cachedTarget)
+            {
+                uiTarget = cachedTarget;
+                cachingUi = true;
+            }
+            try
+            {
+                RenderCompanionUi(uiTarget, widthDip, heightDip);
+            }
+            finally
+            {
+                if (cachingUi && g.EndUiCache())
+                    g.DrawUiCache(outer);
+            }
+
+            if (holiday != null)
+            {
+                holiday.RenderForeground(g, _theme, outer, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.Companion);
+                if (holiday.NeedsAnimation) RequestAnimationFrame();
+            }
+        }
+        finally
+        {
+            if (roundedLayer != 0) g.PopRoundedLayer(roundedLayer);
+        }
+        g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
+#else
+        g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
+        if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+        g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
+        RenderCompanionUi(g, widthDip, heightDip);
+#endif
+    }
+
+    private void RenderCompanionUi(D2dTarget g, float widthDip, float heightDip)
+    {
         const float padX = PanelPaddingX;
         const float padY = PanelPaddingY;
         float contentW = widthDip - padX * 2f;
@@ -803,9 +867,6 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         {
             RenderWindowsApps(g, widthDip, heightDip);
             RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
-#if SONICROUTE_HOLIDAYS
-            FinishHolidayForeground(g, outer, holiday);
-#endif
             return;
         }
 
@@ -813,9 +874,6 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         {
             RenderLinkPanel(g, LinkPanelBounds(widthDip, heightDip));
             RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
-#if SONICROUTE_HOLIDAYS
-            FinishHolidayForeground(g, outer, holiday);
-#endif
             return;
         }
 
@@ -1021,21 +1079,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         }
 
         RenderFooter(g, padX, footerY, contentW, footerH, phone, profile, online);
-#if SONICROUTE_HOLIDAYS
-        FinishHolidayForeground(g, outer, holiday);
-#endif
     }
-
-#if SONICROUTE_HOLIDAYS
-    private void FinishHolidayForeground(D2dTarget g, UiRect outer, HolidayEffectHost? holiday)
-    {
-        if (holiday == null) return;
-        nint holFg = g.PushRoundedLayer(outer, UiMetrics.QuickPanelCornerRadius);
-        holiday.RenderForeground(g, _theme, outer, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.Companion);
-        if (holFg != 0) g.PopRoundedLayer(holFg);
-        if (holiday.NeedsAnimation) RequestAnimationFrame();
-    }
-#endif
 
     private void RenderDropZoneOverlay(D2dTarget g, UiRect area, bool isOnline)
     {

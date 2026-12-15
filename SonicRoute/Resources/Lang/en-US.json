@@ -212,6 +212,8 @@
   "St.SaveFailed": "Settings are active, but they have not been saved to disk. Check permissions or available space, then try again.",
   "St.VolumeStep": "Volume step",
   "St.VolumeStepHint": "Each wheel notch or volume hotkey press changes the volume by this many percentage points (1–20).",
+  "St.MirrorSyncSpread": "Multi-output sync window",
+  "St.MirrorSyncSpreadHint": "Adaptive cluster sync threshold for multi-device mirroring (0–80 ms, default 45 ms). Set to 0 to disable sync alignment; local sinks within this spread align automatically while high-latency devices (e.g. Bluetooth) never drag them down. Applies immediately.",
   "St.TrayWheelEverywhere": "Scroll anywhere in the system tray",
   "St.TrayWheelEverywhereHint": "When off, the wheel works only over the SonicRoute icon. Scroll to adjust app volume, or hold Shift for system volume. Hold Alt and scroll to switch the app’s output, or Alt+Shift to switch the system’s default output.",
   "St.OpacityHint": "Higher values are more opaque; 100% is fully opaque. At least 50% is recommended.",

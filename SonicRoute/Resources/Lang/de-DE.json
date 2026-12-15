@@ -212,6 +212,8 @@
   "St.SaveFailed": "Die Einstellungen sind aktiv, wurden aber nicht auf dem Datenträger gespeichert. Prüfen Sie die Berechtigungen oder den verfügbaren Speicherplatz und versuchen Sie es erneut.",
   "St.VolumeStep": "Schrittweite der Lautstärke",
   "St.VolumeStepHint": "Änderung in Prozentpunkten pro Mausradschritt oder Druck auf ein Lautstärke-Tastenkürzel (1–20).",
+  "St.MirrorSyncSpread": "Sync-Fenster (Mehrfachausgabe)",
+  "St.MirrorSyncSpreadHint": "Adaptiver Cluster-Sync-Schwellenwert für Mehrfachausgabe (0–80 ms, Standard 45 ms). 0 deaktiviert die Synchronisierung; lokale Ausgaben innerhalb dieses Bereichs werden ausgerichtet, ohne dass Bluetooth-Geräte sie ausbremsen. Sofort wirksam.",
   "St.TrayWheelEverywhere": "Mausrad im gesamten Infobereich verwenden",
   "St.TrayWheelEverywhereHint": "Ist die Option aus, reagiert das Mausrad nur über dem SonicRoute-Symbol. Drehen regelt die App-Lautstärke, mit Umschalt die Systemlautstärke. Alt wechselt beim Drehen das Ausgabegerät der App, Alt+Umschalt das Standardausgabegerät von Windows.",
   "St.OpacityHint": "Höhere Werte machen den Hintergrund weniger durchsichtig. Bei 100 % ist er vollständig deckend. Empfohlen werden mindestens 50 %.",

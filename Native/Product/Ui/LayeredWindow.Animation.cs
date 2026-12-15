@@ -16,6 +16,9 @@ internal abstract unsafe partial class LayeredWindow
     internal long NextFrame { get; private set; }
     internal bool IsPanelOpen => IsVisible && !_panelClosing;
     protected bool PanelAnimationsEnabled { get; private set; }
+    protected bool IsHolidayOnlyFrame { get; private set; }
+    protected bool UsedUiLayerCache { get; set; }
+    protected virtual bool WasHolidayOnlyAdvance => false;
     protected long MonitorFrameInterval => _frameInterval;
 
     protected void ShowAnimatedPanel(LayeredWindow? owner = null, bool activate = true, bool animate = true)
@@ -215,13 +218,20 @@ internal abstract unsafe partial class LayeredWindow
             return;
         }
 
+        bool paintWasPending = _paintPending;
         bool contentChanged = !closing && AdvancePanelContent(now);
         if (!_visible || IsMinimized) return;
-        if (!closing && InputMap is { } map) contentChanged |= map.AdvanceInteraction(now);
+        bool interactionChanged = !closing && InputMap is { } map && map.AdvanceInteraction(now);
+        contentChanged |= interactionChanged;
         int oldX = _frameX, oldY = _frameY;
         bool positionChanged = _panelPresentation && RecordPanelFrame();
         bool redraw = contentChanged || _paintPending;
-        if (redraw) DrawSurface(WidthPx, HeightPx);
+        if (redraw)
+        {
+            bool holidayOnly = !paintWasPending && !_paintPending && !interactionChanged && !closing && !moving
+                && WasHolidayOnlyAdvance && ActiveEditor is not { IsOpen: true };
+            DrawSurface(WidthPx, HeightPx, holidayOnly: holidayOnly);
+        }
         if (positionChanged || redraw) PresentCurrentFrame();
         if (!moving && !closing && !HasAnimatedPanelContent && InputMap?.HasInteractionAnimation != true)
             CancelAnimationFrame();

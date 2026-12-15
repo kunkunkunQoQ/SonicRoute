@@ -548,6 +548,23 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         bool volStacked = volTitleW + 12f + volControlsW > innerW;
         float volRowH = volStacked ? 20f + 6f + CtrlH : CtrlH;
 
+        // Multi-output adaptive cluster sync window row measurement
+        string syncTitle = L10n.T("St.MirrorSyncSpread");
+        float syncTitleW = 22f + MeasureTextW(syncTitle, 12.5f, 500);
+        ReadOnlySpan<UiTextSegment> syncPresets =
+        [
+            new("st.mirrorsync.0", L10n.T("Th.MicMuteOff")),
+            new("st.mirrorsync.25", "25ms"),
+            new("st.mirrorsync.45", "45ms"),
+            new("st.mirrorsync.80", "80ms"),
+        ];
+        Span<float> syncW = stackalloc float[4];
+        float syncPresetsW = UiSegmentedSwitch.MeasureTextSegments(syncPresets, syncW, 11f, 12f, 38f);
+        const float syncStepperW = 110f;
+        float syncControlsW = syncPresetsW + 8f + syncStepperW;
+        bool syncStacked = syncTitleW + 12f + syncControlsW > innerW;
+        float syncRowH = syncStacked ? 20f + 6f + CtrlH : CtrlH;
+
         // Switch grid measurement (adaptive 2-col vs 1-col based on actual localized label widths)
         const float tileH = 36f, tileGap = 8f;
         string expModeLabel = StripLeadingFlask(L10n.T("St.ExperimentalMode"));
@@ -561,7 +578,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         int tileRows = twoCols ? (tileCount + 1) / 2 : tileCount;
         float gridH = tileRows * tileH + Math.Max(0, tileRows - 1) * tileGap;
 
-        float cardH = CardPadY * 2f + appHeaderH + 5f + modeHintH + fixedComboH + 18f + volRowH + 18f + gridH;
+        float cardH = CardPadY * 2f + appHeaderH + 5f + modeHintH + fixedComboH + 18f + volRowH + 18f + syncRowH + 18f + gridH;
         var card = new UiRect(x, y, w, cardH);
         UiPrimitives.DrawCard(g, t, card, UiMetrics.CardCornerRadius);
 
@@ -653,6 +670,60 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         }
         cy += volRowH;
 
+        // Divider -> Section B2: Multi-Output Adaptive Cluster Sync Window
+        cy += 9f;
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        cy += 9f;
+
+        string syncHint = L10n.T("St.MirrorSyncSpreadHint");
+        g.DrawIcon(UiIcon.Link, new UiRect(cx, cy + (syncStacked ? 2.5f : 6.5f), 15f, 15f), t.Accent, 1.7f);
+        var syncTitleRect = new UiRect(cx + 22f, cy, syncStacked ? innerW - 22f : MathF.Max(1f, innerW - syncControlsW - 30f), syncStacked ? 20f : CtrlH);
+        hit.Add("st.mirrorsync.lbl", syncTitleRect, UiCursorKind.Arrow, syncHint);
+        g.DrawText(syncTitle, syncTitleRect, t.TextPrimary, 12.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float syncCtrlY = syncStacked ? cy + 26f : cy;
+        int clampedSync = Math.Clamp(cfg.MirrorSyncClusterSpreadMs, 0, 80);
+        int syncPresetIdx = clampedSync switch { 0 => 0, 25 => 1, 45 => 2, 80 => 3, _ => -1 };
+        int prevSync = clampedSync % 5 == 0 ? clampedSync - 5 : (clampedSync / 5) * 5;
+        int nextSync = clampedSync % 5 == 0 ? clampedSync + 5 : ((clampedSync / 5) + 1) * 5;
+
+        float syncStepperX = rightEnd - syncStepperW;
+        var syncDecRect = new UiRect(syncStepperX, syncCtrlY, 26f, CtrlH);
+        var syncBoxRect = new UiRect(syncDecRect.Right + 2f, syncCtrlY, 54f, CtrlH);
+        var syncIncRect = new UiRect(syncBoxRect.Right + 2f, syncCtrlY, 26f, CtrlH);
+
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.mirrorsync.dec", syncDecRect, "−", fontSize: 13f, enabled: clampedSync > 0);
+        if (clampedSync > 0) register("st.mirrorsync.dec", syncDecRect, () => SetMirrorSyncSpreadMs(prevSync), UiCursorKind.Hand, syncHint);
+
+        string syncDisplay = clampedSync == 0 ? "0ms" : $"{clampedSync}ms";
+        UiPrimitives.DrawTextBox(g, t, hit, "st.mirrorsync.box", syncBoxRect, syncDisplay,
+            focused: actions.ActiveInlineEditTag == "st.mirrorsync.box", fontSize: 11.5f, centered: true);
+        register("st.mirrorsync.box", syncBoxRect, () =>
+        {
+            actions.StartInlineEdit("st.mirrorsync.box", syncBoxRect, clampedSync.ToString(CultureInfo.InvariantCulture), null, (text, _) =>
+            {
+                string raw = text.Trim();
+                if (raw.EndsWith("ms", StringComparison.OrdinalIgnoreCase)) raw = raw[..^2].Trim();
+                if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int value))
+                    SetMirrorSyncSpreadMs(value);
+            }, centered: true);
+        }, UiCursorKind.IBeam, syncHint);
+
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "st.mirrorsync.inc", syncIncRect, "+", fontSize: 13f, enabled: clampedSync < 80);
+        if (clampedSync < 80) register("st.mirrorsync.inc", syncIncRect, () => SetMirrorSyncSpreadMs(nextSync), UiCursorKind.Hand, syncHint);
+
+        float availSyncPresetsW = MathF.Min(syncPresetsW, MathF.Max(0f, syncStepperX - 8f - cx));
+        if (availSyncPresetsW >= 120f)
+        {
+            var syncPresetsRect = new UiRect(syncStepperX - 8f - availSyncPresetsW, syncCtrlY, availSyncPresetsW, CtrlH);
+            UiSegmentedSwitch.DrawTextSegments(g, t, hit, syncPresetsRect, syncPresets, syncW, syncPresetIdx, true, 11f, _switches);
+            _clicks["st.mirrorsync.0"] = () => SetMirrorSyncSpreadMs(0);
+            _clicks["st.mirrorsync.25"] = () => SetMirrorSyncSpreadMs(25);
+            _clicks["st.mirrorsync.45"] = () => SetMirrorSyncSpreadMs(45);
+            _clicks["st.mirrorsync.80"] = () => SetMirrorSyncSpreadMs(80);
+        }
+        cy += syncRowH;
+
         // Divider -> Section C: Compact Switch Grid
         cy += 9f;
         g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
@@ -709,6 +780,14 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         int step = Math.Clamp(value, 1, 20);
         if (actions.Config.VolumeStep == step) return;
         actions.Config.VolumeStep = step;
+        actions.CommitSettings(notify: true);
+    }
+
+    private void SetMirrorSyncSpreadMs(int value)
+    {
+        int ms = Math.Clamp(value, 0, 80);
+        if (actions.Config.MirrorSyncClusterSpreadMs == ms) return;
+        actions.Config.MirrorSyncClusterSpreadMs = ms;
         actions.CommitSettings(notify: true);
     }
 

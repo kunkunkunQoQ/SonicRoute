@@ -11,40 +11,54 @@ namespace SonicRoute.AndroidAudio;
 
 // Cluster-aware multi-sink sync target planner:
 // Syncs devices whose intrinsic hardware/driver pipeline difference is within MaxSyncClusterSpread
-// (45 ms), while exempting un-syncable high-latency outliers (e.g. Bluetooth / high-buffer virtual
-// sinks) so they never drag down low-latency local devices without achieving sync.
+// (default 45 ms, user-configurable 0–80 ms; 0 disables sync alignment), while exempting un-syncable
+// high-latency outliers (e.g. Bluetooth / high-buffer virtual sinks) so they never drag down
+// low-latency local devices without achieving sync.
 internal static class MirrorSyncPlanner
 {
-    internal const int MaxSyncClusterSpreadFrames = CapturedPcm.SampleRate * 45 / 1000; // 45 ms
+    internal const int DefaultSpreadMs = 45;
+    internal const int MinSpreadMs = 0;
+    internal const int MaxSpreadMs = 80;
+
+    private static int _maxSyncClusterSpreadFrames = CapturedPcm.SampleRate * DefaultSpreadMs / 1000;
+
+    internal static int MaxSyncClusterSpreadFrames => Volatile.Read(ref _maxSyncClusterSpreadFrames);
+
+    internal static void ConfigureSpreadMs(int spreadMs)
+    {
+        int clamped = Math.Clamp(spreadMs, MinSpreadMs, MaxSpreadMs);
+        Volatile.Write(ref _maxSyncClusterSpreadFrames, CapturedPcm.SampleRate * clamped / 1000);
+    }
 
     internal static int TargetLeadFor(ReadOnlySpan<int> leads, int myIndex)
     {
-        if (leads.Length <= 1 || (uint)myIndex >= (uint)leads.Length) return 0;
+        int spread = MaxSyncClusterSpreadFrames;
+        if (spread <= 0 || leads.Length <= 1 || (uint)myIndex >= (uint)leads.Length) return 0;
         int myLead = leads[myIndex];
         if (myLead <= 0) return 0;
         if (leads.Length == 2)
         {
             int other = leads[1 - myIndex];
-            return other > myLead && other - myLead <= MaxSyncClusterSpreadFrames ? other : myLead;
+            return other > myLead && other - myLead <= spread ? other : myLead;
         }
 
         // Partition from the fastest remaining device, not from each device independently.
         // Otherwise 13/43/73 ms produces 43/73/73: the middle sink bridges two clusters.
-        // Positive estimates are bounded by 250 ms, so at most six scans to find a cluster.
+        // Each step advances floor past at least one active sink, so termination is bounded.
         int floor = 0;
         while (true)
         {
             int first = myLead;
             foreach (int lead in leads)
                 if (lead > floor && lead < first) first = lead;
-            if (myLead - first <= MaxSyncClusterSpreadFrames)
+            if (myLead - first <= spread)
             {
                 int target = myLead;
                 foreach (int lead in leads)
-                    if (lead > target && lead - first <= MaxSyncClusterSpreadFrames) target = lead;
+                    if (lead > target && lead - first <= spread) target = lead;
                 return target;
             }
-            floor = first + MaxSyncClusterSpreadFrames;
+            floor = first + spread;
         }
     }
 
@@ -1042,6 +1056,14 @@ internal sealed class DesktopMirrorPlayer : IDisposable
 
         private void UpdateSyncTarget(int difference)
         {
+            int maxSpread = MirrorSyncPlanner.MaxSyncClusterSpreadFrames;
+            if (maxSpread <= 0)
+            {
+                _syncEngaged = false;
+                _syncFrames = 0;
+                return;
+            }
+
             // Hysteresis deadband prevents needless intervention on naturally-synced devices.
             if (!_syncEngaged)
             {
@@ -1050,7 +1072,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             else if (difference < Rate / 800) _syncEngaged = false; // < 1.25 ms
 
             _syncFrames = _syncEngaged
-                ? Math.Min(MirrorSyncPlanner.MaxSyncClusterSpreadFrames, Math.Max(0, difference))
+                ? Math.Min(maxSpread, Math.Max(0, difference))
                 : 0;
         }
 

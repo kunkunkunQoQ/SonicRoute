@@ -31,6 +31,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
             return true;
         }));
         _config = config;
+        SonicRoute.AndroidAudio.MirrorSyncPlanner.ConfigureSpreadMs(_config.MirrorSyncClusterSpreadMs);
         _window.CallbackError += HandleError;
         _window.Signal += OnSignal;
     }

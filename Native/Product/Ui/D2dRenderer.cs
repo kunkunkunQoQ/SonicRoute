@@ -632,12 +632,15 @@ internal sealed unsafe class D2dTarget : IDisposable
     internal InlineEditHost? Editor { get; set; }
     private const int RecreateTarget = unchecked((int)0x8899000C);
     private const int MaxCachedBitmaps = 96;
+    private const int RadialGlowTexSize = 32;
+    private const int MaxRadialGlowBitmaps = 24;
+    private static byte[]? s_radialGlowAlphaLut;
 
     private readonly D2dSharedContext _shared;
     private nint _target;
     private nint _brush;
     private nint _textEffectBrush;
-    private Dictionary<uint, nint>? _radialGlowBrushes;
+    private Dictionary<uint, nint>? _radialGlowBitmaps;
     private Dictionary<(uint StartRgba, uint EndRgba), nint>? _linearGradBrushes;
     private int _gradBrushGen;
     private nint _layer;
@@ -662,6 +665,11 @@ internal sealed unsafe class D2dTarget : IDisposable
     private nint _snapshotBitmap;
     private D2dSizeU _snapshotSize;
     private D2dSizeF _snapshotDipSize;
+    private D2dTarget? _uiCacheTarget;
+    private nint _uiCacheBitmap;
+    private D2dSizeU _uiCacheSize;
+    private D2dSizeF _uiCacheDipSize;
+    private bool _uiCacheValid;
 
     public D2dTarget(D2dSharedContext shared) => _shared = shared;
 
@@ -912,57 +920,67 @@ internal sealed unsafe class D2dTarget : IDisposable
         }
     }
 
+    private static byte[] GetRadialGlowAlphaLut()
+    {
+        if (s_radialGlowAlphaLut is { } lut) return lut;
+        lut = new byte[RadialGlowTexSize * RadialGlowTexSize];
+        // Center directly on pixel (15, 15) center (15.5, 15.5) with usable radius 14.5 so:
+        // - center reaches exact 255 peak under bilinear filtering
+        // - border pixels (0 and 30..31) are strictly alpha=0 (zero edge bleed)
+        const float center = 15.5f;
+        const float maxR = 14.5f;
+        for (int y = 0; y < RadialGlowTexSize; y++)
+        {
+            float dy = (y + 0.5f) - center;
+            for (int x = 0; x < RadialGlowTexSize; x++)
+            {
+                float dx = (x + 0.5f) - center;
+                float d = MathF.Sqrt(dx * dx + dy * dy) / maxR;
+                float a;
+                if (d >= 1f) a = 0f;
+                else if (d <= 0.45f) a = 1f + (87f / 255f - 1f) * (d / 0.45f);
+                else a = (87f / 255f) * (1f - (d - 0.45f) / 0.55f);
+                lut[y * RadialGlowTexSize + x] = (byte)Math.Clamp((int)MathF.Round(a * 255f), 0, 255);
+            }
+        }
+        s_radialGlowAlphaLut = lut;
+        return lut;
+    }
+
     public void FillRadialGlow(float cx, float cy, float radius, UiColor centerColor)
     {
-        if (centerColor.A == 0 || radius <= 0.5f) return;
+        if (centerColor.A == 0 || radius <= 0.5f || _target == 0) return;
         SyncGradientCacheGeneration();
         uint rgb = ((uint)centerColor.R << 16) | ((uint)centerColor.G << 8) | centerColor.B;
 
-        _radialGlowBrushes ??= new Dictionary<uint, nint>();
-        if (!_radialGlowBrushes.TryGetValue(rgb, out nint radBrush) || radBrush == 0)
+        _radialGlowBitmaps ??= new Dictionary<uint, nint>();
+        if (!_radialGlowBitmaps.TryGetValue(rgb, out nint bmp) || bmp == 0)
         {
-            if (_radialGlowBrushes.Count >= 16) ReleaseRadialGlowBrushes();
-            _radialGlowBrushes ??= new Dictionary<uint, nint>();
+            if (_radialGlowBitmaps.Count >= MaxRadialGlowBitmaps) ReleaseRadialGlowBitmaps();
+            _radialGlowBitmaps ??= new Dictionary<uint, nint>();
 
-            var opaque = new UiColor(centerColor.R, centerColor.G, centerColor.B, 255);
-            D2dGradientStop* stops = stackalloc D2dGradientStop[3];
-            stops[0] = new D2dGradientStop { Position = 0f, Color = new D2dColorF(opaque) };
-            stops[1] = new D2dGradientStop { Position = 0.45f, Color = new D2dColorF(opaque.WithAlpha(87)) };
-            stops[2] = new D2dGradientStop { Position = 1f, Color = new D2dColorF(opaque.WithAlpha(0)) };
-
-            nint stopColl = 0;
-            if (((delegate* unmanaged[Stdcall]<nint, D2dGradientStop*, uint, uint, uint, nint*, int>)D2dSharedContext.Slot(_target, 9))(_target, stops, 3, 0 /*GAMMA_2_2*/, 0 /*CLAMP*/, &stopColl) != 0 || stopColl == 0)
-                return;
-
-            var rgProps = new D2dRadialGradProps
+            byte[] lut = GetRadialGlowAlphaLut();
+            byte* pixels = stackalloc byte[RadialGlowTexSize * RadialGlowTexSize * 4];
+            byte r = centerColor.R, gCol = centerColor.G, b = centerColor.B;
+            for (int i = 0; i < lut.Length; i++)
             {
-                Center = new D2dPoint(cx, cy),
-                GradientOriginOffset = default,
-                RadiusX = radius,
-                RadiusY = radius,
-            };
-            try
-            {
-                if (((delegate* unmanaged[Stdcall]<nint, D2dRadialGradProps*, nint, nint, nint*, int>)D2dSharedContext.Slot(_target, 11))(_target, &rgProps, 0, stopColl, &radBrush) != 0 || radBrush == 0)
-                    return;
+                int o = i * 4;
+                byte a = lut[i];
+                pixels[o + 0] = (byte)((b * a + 127) / 255);
+                pixels[o + 1] = (byte)((gCol * a + 127) / 255);
+                pixels[o + 2] = (byte)((r * a + 127) / 255);
+                pixels[o + 3] = a;
             }
-            finally
-            {
-                D2dSharedContext.Release(ref stopColl);
-            }
-            _radialGlowBrushes[rgb] = radBrush;
-        }
-        else
-        {
-            ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)D2dSharedContext.Slot(radBrush, 8))(radBrush, new D2dPoint(cx, cy));
-            ((delegate* unmanaged[Stdcall]<nint, float, void>)D2dSharedContext.Slot(radBrush, 10))(radBrush, radius);
-            ((delegate* unmanaged[Stdcall]<nint, float, void>)D2dSharedContext.Slot(radBrush, 11))(radBrush, radius);
+            bmp = CreateBgraBitmap((nint)pixels, RadialGlowTexSize, RadialGlowTexSize, RadialGlowTexSize * 4);
+            if (bmp == 0) return;
+            _radialGlowBitmaps[rgb] = bmp;
         }
 
-        // Apply per-call alpha via ID2D1Brush::SetOpacity so one brush serves every alpha level for this RGB color.
-        ((delegate* unmanaged[Stdcall]<nint, float, void>)D2dSharedContext.Slot(radBrush, 4))(radBrush, centerColor.A / 255f);
-        var e = new D2dEllipse(new D2dPoint(cx, cy), radius, radius);
-        ((delegate* unmanaged[Stdcall]<nint, D2dEllipse*, nint, void>)D2dSharedContext.Slot(_target, 21))(_target, &e, radBrush);
+        // Source (1..30) maps exact center (15.5, 15.5) and radius 14.5 onto destination (cx +/- radius).
+        var dst = new D2dRectF(cx - radius, cy - radius, cx + radius, cy + radius);
+        var src = new D2dRectF(1f, 1f, 30f, 30f);
+        ((delegate* unmanaged[Stdcall]<nint, nint, D2dRectF*, float, uint, D2dRectF*, void>)D2dSharedContext.Slot(_target, 26))
+            (_target, bmp, &dst, centerColor.A / 255f, 1u /*D2D1_BITMAP_INTERPOLATION_MODE_LINEAR*/, &src);
     }
 
     private static uint PackRgba(UiColor c) =>
@@ -973,16 +991,16 @@ internal sealed unsafe class D2dTarget : IDisposable
         int gen = D2dSharedContext.CustomResourceGeneration;
         if (_gradBrushGen == gen) return;
         _gradBrushGen = gen;
-        ReleaseRadialGlowBrushes();
+        ReleaseRadialGlowBitmaps();
         ReleaseLinearGradientBrushes();
     }
 
-    private void ReleaseRadialGlowBrushes()
+    private void ReleaseRadialGlowBitmaps()
     {
-        if (_radialGlowBrushes == null) return;
-        foreach (nint b in _radialGlowBrushes.Values) { nint tmp = b; D2dSharedContext.Release(ref tmp); }
-        _radialGlowBrushes.Clear();
-        _radialGlowBrushes = null;
+        if (_radialGlowBitmaps == null) return;
+        foreach (nint b in _radialGlowBitmaps.Values) { nint tmp = b; D2dSharedContext.Release(ref tmp); }
+        _radialGlowBitmaps.Clear();
+        _radialGlowBitmaps = null;
     }
 
     private void ReleaseLinearGradientBrushes()
@@ -1218,6 +1236,83 @@ internal sealed unsafe class D2dTarget : IDisposable
         _snapshotTarget = null;
     }
 
+    internal bool HasValidUiCache(float widthDip, float heightDip, float dpiScale)
+    {
+        if (!_uiCacheValid || _uiCacheBitmap == 0) return false;
+        uint wPx = (uint)MathF.Round(widthDip * dpiScale);
+        uint hPx = (uint)MathF.Round(heightDip * dpiScale);
+        return wPx != 0 && hPx != 0 && _uiCacheSize.W == wPx && _uiCacheSize.H == hPx &&
+               MathF.Abs(_uiCacheDipSize.W - widthDip) < 0.01f && MathF.Abs(_uiCacheDipSize.H - heightDip) < 0.01f;
+    }
+
+    internal D2dTarget? BeginUiCache(float widthDip, float heightDip, float dpiScale)
+    {
+        _uiCacheValid = false;
+        if (_target == 0) return null;
+        var size = new D2dSizeU((uint)MathF.Round(widthDip * dpiScale), (uint)MathF.Round(heightDip * dpiScale));
+        if (size.W == 0 || size.H == 0) return null;
+        if (_uiCacheBitmap == 0 || size.W != _uiCacheSize.W || size.H != _uiCacheSize.H ||
+            MathF.Abs(widthDip - _uiCacheDipSize.W) >= 0.01f || MathF.Abs(heightDip - _uiCacheDipSize.H) >= 0.01f)
+        {
+            ReleaseUiCache();
+            var desired = new D2dSizeF(widthDip, heightDip);
+            var format = new D2dPixelFormat { Format = 87, AlphaMode = 1 };
+            nint target = 0, bitmap = 0;
+            int hr = ((delegate* unmanaged[Stdcall]<nint, D2dSizeF*, D2dSizeU*, D2dPixelFormat*, uint, nint*, int>)
+                D2dSharedContext.Slot(_target, 12))(_target, &desired, &size, &format, 0, &target);
+            if (hr < 0) return null;
+            _uiCacheTarget = new D2dTarget(_shared) { _target = target };
+            hr = ((delegate* unmanaged[Stdcall]<nint, nint*, int>)D2dSharedContext.Slot(target, 57))(target, &bitmap);
+            if (hr < 0)
+            {
+                ReleaseUiCache();
+                return null;
+            }
+            _uiCacheBitmap = bitmap;
+            _uiCacheSize = size;
+            _uiCacheDipSize = desired;
+            _uiCacheTarget.CreateBrushAndLayer();
+        }
+
+        var cache = _uiCacheTarget!;
+        cache.HasCustomBackdrop = HasCustomBackdrop;
+        cache._secondaryInk = _secondaryInk;
+        cache._backdropSecondaryInk = _backdropSecondaryInk;
+        cache.BeginTransparentDraw();
+        return cache;
+    }
+
+    internal bool EndUiCache()
+    {
+        if (_uiCacheTarget == null) return false;
+        if (_uiCacheTarget.EndDraw())
+        {
+            _uiCacheValid = true;
+            return true;
+        }
+        ReleaseUiCache();
+        return false;
+    }
+
+    internal bool DrawUiCache(UiRect bounds)
+    {
+        if (!_uiCacheValid || _uiCacheBitmap == 0) return false;
+        DrawBitmap(_uiCacheBitmap, _uiCacheDipSize, bounds, opacity: 1f, nearestNeighbor: true);
+        return true;
+    }
+
+    internal void InvalidateUiCache() => _uiCacheValid = false;
+
+    internal void ReleaseUiCache()
+    {
+        _uiCacheValid = false;
+        D2dSharedContext.Release(ref _uiCacheBitmap);
+        _uiCacheTarget?.Dispose();
+        _uiCacheTarget = null;
+        _uiCacheSize = default;
+        _uiCacheDipSize = default;
+    }
+
     internal void PushOpacityLayer(UiRect bounds, float opacity)
     {
         var layer = new D2dLayerParams
@@ -1322,7 +1417,8 @@ internal sealed unsafe class D2dTarget : IDisposable
     {
         ReleaseBackgroundBindings();
         ReleaseSnapshot();
-        ReleaseRadialGlowBrushes();
+        ReleaseUiCache();
+        ReleaseRadialGlowBitmaps();
         ReleaseLinearGradientBrushes();
         foreach (var e in _bitmaps.Values) { nint tmp = e.Bitmap; D2dSharedContext.Release(ref tmp); }
         _bitmaps.Clear();

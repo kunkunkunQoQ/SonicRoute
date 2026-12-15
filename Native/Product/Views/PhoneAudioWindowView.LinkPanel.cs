@@ -57,6 +57,8 @@ internal sealed partial class PhoneAudioWindowView
         _linkBluetoothSwitch.Running || _linkWindowsSwitch.Running || _linkAirPlaySwitch.Running || _linkConnectionButtons.Running;
 
 #if SONICROUTE_HOLIDAYS
+    protected override bool WasHolidayOnlyAdvance => _holidayOnlyAdvance;
+
     protected override long SlowFrameInterval =>
         _holiday == null || _windowActive || _holiday.NeedsFastAnimation || InputMap?.HasInteractionAnimation == true ||
         _linkBluetoothSwitch.Running || _linkWindowsSwitch.Running || _linkAirPlaySwitch.Running || _linkConnectionButtons.Running
@@ -66,15 +68,18 @@ internal sealed partial class PhoneAudioWindowView
     protected override bool AdvancePanelContent(long now)
     {
 #if SONICROUTE_HOLIDAYS
-        bool changed = _holiday?.Advance(now) == true;
+        bool holidayFrame = _holiday?.Advance(now) == true;
 #else
-        bool changed = false;
+        bool holidayFrame = false;
 #endif
-        changed |= _linkBluetoothSwitch.Advance(now);
-        changed |= _linkWindowsSwitch.Advance(now);
-        changed |= _linkAirPlaySwitch.Advance(now);
-        changed |= _linkConnectionButtons.Advance(now);
-        return changed;
+        bool uiChanged = _linkBluetoothSwitch.Advance(now)
+            | _linkWindowsSwitch.Advance(now)
+            | _linkAirPlaySwitch.Advance(now)
+            | _linkConnectionButtons.Advance(now);
+#if SONICROUTE_HOLIDAYS
+        _holidayOnlyAdvance = holidayFrame && !uiChanged;
+#endif
+        return holidayFrame || uiChanged;
     }
 
     private string LinkPanelStatus()

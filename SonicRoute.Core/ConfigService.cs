@@ -348,6 +348,9 @@ namespace SonicRoute.Core
         /// <summary>音量调节步进（1–20%，默认 4）：托盘滚轮、面板行滑块滚轮、音量±快捷键共用，设置页可自定义。</summary>
         public int VolumeStep { get; set; } = 4;
 
+        /// <summary>多输出转发自适应分簇同步窗口（0–80 ms，默认 45 ms；0=关闭同步对齐），修改即时生效。</summary>
+        public int MirrorSyncClusterSpreadMs { get; set; } = 45;
+
         /// <summary>托盘滚轮音量/Alt设备切换区域：默认false=仅音跃图标；true=整个托盘通知区。保留已保存选择。</summary>
         public bool TrayWheelEverywhere { get; set; } = false;
         /// <summary>暂停托盘区域滚轮音量和Alt设备切换，保存后跨重启生效；不影响全局快捷键。</summary>
@@ -461,6 +464,7 @@ namespace SonicRoute.Core
             SharedBackgroundPosition = SharedBackgroundPosition.Clamped();
             SharedBackgroundPanelPositions = SharedBackgroundPanelPositions.Clamped();
             OsdPosition ??= "TR";
+            MirrorSyncClusterSpreadMs = Math.Clamp(MirrorSyncClusterSpreadMs, 0, 80);
             HiddenOutputDevices = NormalizeList(HiddenOutputDevices);
             HiddenInputDevices = NormalizeList(HiddenInputDevices);
             DisabledAutoSwitchApps = NormalizeList(DisabledAutoSwitchApps);

@@ -213,6 +213,8 @@
   "St.SaveFailed": "設定目前已生效，但尚未儲存至磁碟；請檢查權限或剩餘空間後重試。",
   "St.VolumeStep": "每次調整的音量幅度",
   "St.VolumeStepHint": "滾輪每捲動一格或按一次音量快速鍵，音量增減的百分點（1–20）。",
+  "St.MirrorSyncSpread": "多輸出同步視窗",
+  "St.MirrorSyncSpreadHint": "多裝置轉發的自適應分簇同步閾值（0–80 ms，預設 45 ms）。設為 0 關閉同步對齊；差值在此範圍內的本機裝置會自動對齊播放，高延遲裝置（如藍牙）不會拖慢本機裝置。修改即時生效。",
   "St.TrayWheelEverywhere": "在整個系統匣使用滾輪",
   "St.TrayWheelEverywhereHint": "關閉時，滾輪只在 SonicRoute 圖示上有效。捲動可調整應用程式音量，按住 Shift 捲動可調整系統音量。按住 Alt 捲動可切換應用程式的輸出裝置，按住 Alt＋Shift 捲動可切換系統預設播放裝置。",
   "St.OpacityHint": "數值越大越不透明；100% 完全不透明，建議至少 50%。",

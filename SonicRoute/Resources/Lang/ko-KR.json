@@ -212,6 +212,8 @@
   "St.SaveFailed": "설정은 현재 적용되어 있지만 디스크에 저장되지 않았습니다. 권한이나 남은 공간을 확인한 후 다시 시도하세요.",
   "St.VolumeStep": "볼륨 조절 간격",
   "St.VolumeStepHint": "휠을 한 칸 돌리거나 볼륨 단축키를 한 번 사용할 때 바뀌는 값입니다(1~20%p).",
+  "St.MirrorSyncSpread": "다중 출력 동기화 창",
+  "St.MirrorSyncSpreadHint": "다중 장치 미러링의 적응형 클러스터 동기화 임계값(0–80 ms, 기본 45 ms). 0으로 설정하면 동기화를 끕니다. 범위 내 로컬 출력만 자동 정렬하며 블루투스 같은 고지연 장치는 영향을 주지 않습니다. 즉시 적용됩니다.",
   "St.TrayWheelEverywhere": "알림 영역 전체에서 휠 사용",
   "St.TrayWheelEverywhereHint": "끄면 SonicRoute 아이콘 위에서만 휠을 사용할 수 있습니다. 휠로 앱 볼륨을, Shift+휠로 시스템 볼륨을 조절합니다. Alt+휠은 앱의 출력 장치를, Alt+Shift+휠은 시스템 기본 출력 장치를 전환합니다.",
   "St.OpacityHint": "값이 클수록 불투명합니다. 100%는 완전히 불투명하며 50% 이상을 권장합니다.",

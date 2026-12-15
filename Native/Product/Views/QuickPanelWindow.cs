@@ -185,6 +185,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private HolidayEffectHost? _holiday;
     private bool _clientAnimationsEnabled = true;
     private bool _windowActive = true;
+    private bool _holidayOnlyAdvance;
+    private int _staticHitCount;
+    private UiRect _logoOrnamentRect;
 #endif
 
 
@@ -237,6 +240,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
 #if SONICROUTE_HOLIDAYS
             if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
+            InvalidateUiLayerCache();
 #endif
             RefreshData();
             Invalidate();
@@ -245,6 +249,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         else
         {
             HolidayEffectHost.Unload(ref _holiday);
+            ReleaseUiLayerCache();
         }
 #endif
     }
@@ -803,29 +808,88 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
+        float surfaceW = MathF.Min(UiMetrics.QuickPanelSurfaceWidth, widthDip);
+        var surface = new UiRect(0f, 0f, surfaceW, heightDip);
+#if SONICROUTE_HOLIDAYS
+        var holiday = SyncHoliday(IsVisible);
+        bool canCacheUi = holiday != null && !_adjustMode && ActiveEditor is not { IsOpen: true };
+        if (canCacheUi && IsHolidayOnlyFrame && g.HasValidUiCache(surface.Width, surface.Height, DpiScale))
+        {
+            nint fastLayer = g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius);
+            try
+            {
+                g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: fastLayer != 0), _theme);
+                holiday!.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
+                g.DrawUiCache(surface);
+                _hit.TruncateItems(_staticHitCount);
+                if (!_logoOrnamentRect.IsEmpty)
+                    holiday.DrawLogoOrnament(g, _theme, _logoOrnamentRect);
+                holiday.RenderForeground(g, _theme, surface, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.QuickPanel, _hit);
+            }
+            finally
+            {
+                if (fastLayer != 0) g.PopRoundedLayer(fastLayer);
+            }
+            g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
+            if (holiday!.NeedsAnimation) RequestAnimationFrame();
+            UsedUiLayerCache = true;
+            return;
+        }
+        if (holiday == null) g.ReleaseUiCache();
+        else if (!canCacheUi) g.InvalidateUiCache();
+#endif
+
         _hit.Clear();
         foreach (var row in _rows) row.PeakVisible = false;
-        RenderPanelContent(g, _theme, widthDip, heightDip);
+
+#if SONICROUTE_HOLIDAYS
+        nint roundedLayer = holiday != null ? g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius) : 0;
+        try
+        {
+            g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: roundedLayer != 0), _theme);
+            holiday?.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
+
+            D2dTarget uiTarget = g;
+            bool cachingUi = false;
+            if (canCacheUi && g.BeginUiCache(surface.Width, surface.Height, DpiScale) is { } cachedTarget)
+            {
+                uiTarget = cachedTarget;
+                cachingUi = true;
+            }
+            try
+            {
+                RenderPanelUi(uiTarget, _theme, surfaceW, heightDip);
+            }
+            finally
+            {
+                if (cachingUi && g.EndUiCache())
+                    g.DrawUiCache(surface);
+            }
+
+            _staticHitCount = _hit.ItemCount;
+            if (holiday != null)
+            {
+                if (!_logoOrnamentRect.IsEmpty)
+                    holiday.DrawLogoOrnament(g, _theme, _logoOrnamentRect);
+                holiday.RenderForeground(g, _theme, surface, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.QuickPanel, _hit);
+                if (holiday.NeedsAnimation) RequestAnimationFrame();
+            }
+        }
+        finally
+        {
+            if (roundedLayer != 0) g.PopRoundedLayer(roundedLayer);
+        }
+        g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
+#else
+        g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme), _theme);
+        g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
+        RenderPanelUi(g, _theme, surfaceW, heightDip);
+#endif
         UpdatePeakTargets();
     }
 
-    private void RenderPanelContent(D2dTarget g, UiThemePalette theme, float widthDip, float heightDip)
+    private void RenderPanelUi(D2dTarget g, UiThemePalette theme, float surfaceW, float heightDip)
     {
-        // Surface leaves 6 DIP right margin (Width = 366 inside 372 window)
-        float surfaceW = MathF.Min(UiMetrics.QuickPanelSurfaceWidth, widthDip);
-        var surface = new UiRect(0f, 0f, surfaceW, heightDip);
-        g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, theme), theme);
-#if SONICROUTE_HOLIDAYS
-        var holiday = SyncHoliday(IsVisible);
-        if (holiday != null)
-        {
-            nint holBg = g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius);
-            holiday.RenderBackdrop(g, theme, surface, HolidaySurfaceKind.QuickPanel);
-            if (holBg != 0) g.PopRoundedLayer(holBg);
-        }
-#endif
-        g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? theme.Accent : theme.Border, _adjustMode ? 2f : 1f);
-
         // Top & bottom resize grips (invisible hit zones)
         _hit.Add("qp.resize.top", new UiRect(12f, 0f, surfaceW - 24f, 5f), UiCursorKind.SizeNS);
         _hit.Add("qp.resize.bottom", new UiRect(12f, heightDip - 5f, surfaceW - 24f, 5f), UiCursorKind.SizeNS);
@@ -849,7 +913,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         g.DrawText(BuildIdentity.DisplayName, titleRect, _pinned ? theme.Accent : theme.TextPrimary,
             14f, 700, UiTextAlign.Leading, UiVertAlign.Top);
 #if SONICROUTE_HOLIDAYS
-        holiday?.DrawLogoOrnament(g, theme, titleRect);
+        _logoOrnamentRect = titleRect;
 #endif
 
 #if SONICROUTE_PHONE
@@ -1008,16 +1072,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         // 7. Footer Toolbar (Global Mute, Mic Mute, Full UI)
         RenderFooterBar(g, theme, new UiRect(padX, footerTop, innerW, footerH));
-
-#if SONICROUTE_HOLIDAYS
-        if (holiday != null)
-        {
-            nint holFg = g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius);
-            holiday.RenderForeground(g, theme, surface, UiMetrics.QuickPanelCornerRadius, HolidaySurfaceKind.QuickPanel, _hit);
-            if (holFg != 0) g.PopRoundedLayer(holFg);
-            if (holiday.NeedsAnimation) RequestAnimationFrame();
-        }
-#endif
     }
 
 #if SONICROUTE_PHONE
@@ -1123,6 +1177,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     }
 
 #if SONICROUTE_HOLIDAYS
+    protected override bool WasHolidayOnlyAdvance => _holidayOnlyAdvance;
+
     protected override long SlowFrameInterval
     {
         get
@@ -1139,21 +1195,25 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     protected override bool AdvancePanelContent(long now)
     {
 #if SONICROUTE_HOLIDAYS
-        bool changed = _holiday?.Advance(now) == true;
+        bool holidayFrame = _holiday?.Advance(now) == true;
 #else
-        bool changed = false;
+        bool holidayFrame = false;
 #endif
+        bool revealChanged = false;
         foreach (var (id, reveal) in _deviceReveals)
         {
             if (reveal.Amount.Running && !PanelAnimationsEnabled)
             {
                 reveal.Amount.Set(id == _expandedAppId ? 1f : 0f);
-                changed = true;
+                revealChanged = true;
             }
-            else changed |= reveal.Amount.Advance(now);
+            else revealChanged |= reveal.Amount.Advance(now);
             if (!reveal.Amount.Running && reveal.Amount.Value == 0f) _deviceReveals.Remove(id);
         }
-        return changed;
+#if SONICROUTE_HOLIDAYS
+        _holidayOnlyAdvance = holidayFrame && !revealChanged;
+#endif
+        return holidayFrame || revealChanged;
     }
 
     private readonly record struct RowLayout(float TotalH, IReadOnlyList<(string Id, string Label, UiRect Rect, bool IsExit)> OutPills,
@@ -1690,7 +1750,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             SetCursorKind(UiCursorKind.Hand);
             if (_holiday.NeedsAnimation) RequestAnimationFrame();
-            Invalidate();
+            else Invalidate();
             return;
         }
 #endif
