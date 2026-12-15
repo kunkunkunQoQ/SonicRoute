@@ -41,19 +41,19 @@
   },
   "statusBoundary": {
     "publishedStable": {
-      "tag": "v2.02",
-      "date": "2026-12-06",
-      "commit": "d0913eba91a7acdc42403971a59416479300d9fb",
+      "tag": "v2.10",
+      "date": "2026-12-15",
+      "commit": "eba0a4a9eff169d8c5b6f8d147c448fb58527c52",
       "scope": [
         "Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently.",
-        "Both editions: local Windows routing, multi-output, automation, theme cropping, on-demand animation, selectable release notes, version-2 .srconfig JSON backup with rollback and ProcessTraceNames fixes.",
-        "Full only: LAN Windows Link (audio and files, not relay or screen control), Bluetooth A2DP reception, Android ADB and SRAP with channel management, Android encoder bounds and AirPlay reception."
+        "Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, group automation actions, execution history, theme backgrounds and v2 .srconfig migration.",
+        "Full only: Windows Link LAN plus optional self-hosted Internet relay, Bluetooth A2DP reception, Android 1.3 companion integration with dynamic multi-app capture and reusable projection grants, ADB audio/display tools and AirPlay reception."
       ]
     },
     "betaAndCommittedMaster": {
       "betaTag": "v2.02-beta",
       "scope": [
-        "v2.02-beta and later master add optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination and duplicate-output handling (MirrorAliasPolicy).",
+        "v2.02-beta introduced optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination and duplicate-output handling (MirrorAliasPolicy); these shipped in Stable v2.10.",
         "Master reconciled the rebuilt min-API 30 Android helper manifest at 06e0bdc. Check the manifest for the exact source revision; v2.02-beta predates this fix.",
         "Master only after the beta tag: retirement of the old WPF solution and obsolete Android lab packaging, BenchmarkLab 2.2 calibrated chirps and new Schema 2 measurements of the published v2.02 binaries. A shared 2.02 product version does not imply identical commits or binaries."
       ]
@@ -70,7 +70,7 @@
     "experimental": [
       "Experimental Settings: click the author label five times in Settings. Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.",
       "ARM64 portable Native AOT builds (win-arm64 cross-compiled and PE/AOT-verified, not hardware-executed).",
-      "Windows Link private relay (in master / v2.02-beta; not in published Stable v2.02)."
+      "Windows Link private relay is part of Stable v2.10 as an optional self-hosted relay; LAN direct connections remain preferred."
     ],
     "historicalAndDiscontinued": [
       "WPF .NET 10 Desktop Runtime baseline archived at tag v1.36 (3d9f9e1083b228f666e30d97e3c8edfce5e6654a); SonicRoute.sln retired on master.",
@@ -204,7 +204,7 @@
         "route", "audio", "endpoint", "headset", "speaker", "microphone", "default device", "wasapi", "AudioPolicyConfig", "current app",
         "音频路由", "分流", "播放设备", "录音设备", "默认设备", "当前应用", "耳机", "音箱", "麦克风", "按应用", "切换输出", "跟随系统", "改名", "隐藏设备"
       ],
-      "status": "released:v2.02",
+      "status": "released:v2.10",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "Start playback first. In Apps, connect the primary output or right-click a device to make it native. In Quick Panel, expand the app row and click one playback device. This changes the app, not the system default.",
@@ -269,7 +269,7 @@
         "canvas", "wire", "node", "dock", "zoom", "pan", "layout", "apps page", "popup",
         "路由画布", "画布", "连线", "节点", "应用页", "缩放", "自动整理", "侧边栏", "麦克风连线", "加号", "拖拽"
       ],
-      "status": "released:v2.02",
+      "status": "released:v2.10",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "Filter apps in left UiDockRail (All, Active, Saved, Hidden) and floating search/refresh panel.",
@@ -326,7 +326,7 @@
         "multi-output", "mirror", "simultaneous", "loopback", "process loopback", "capture forwarding", "gain", "ceiling", "resampler", "drift", "isolation", "forward",
         "多设备", "同时播放", "捕获转发", "转发", "环回", "音量上限", "重采样", "隔离", "一拖二", "双路", "多路输出", "耳机和音箱", "回声", "不同步", "延迟", "双输出", "多设备出声"
       ],
-      "status": "released:v2.02; source_head_and_beta:v2.02-beta adds MirrorAliasPolicy",
+      "status": "released:v2.10 (includes MirrorAliasPolicy)",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "On Apps Canvas, keep the solid primary route and click '+' to add additional dashed capture-forwarded outputs; adjust each forward's independent volume slider, mute, and right-click ceiling (1%-300%).",
@@ -406,7 +406,7 @@
         "quick panel", "tray", "tray wheel", "hotkey", "shortcut", "mouse hook", "osd", "peak meter", "custom icon", "output volumes", "quickpanel", "Ctrl+Shift+M",
         "快速面板", "快捷面板", "托盘", "托盘滚轮", "快捷键", "鼠标快捷键", "悬浮提示", "电平条", "自定义图标", "附加音量", "一键闭麦", "静音", "电平表", "经典", "简洁", "托盘图标", "音量步长", "滚轮"
       ],
-      "status": "released:v2.02",
+      "status": "released:v2.10",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "New profiles start in the tray. Click the icon or press Ctrl+Alt+Space for Quick Panel; double-click for Main; right-click for menu and Exit. Click the panel title to pin it. Check hidden tray icons if no window appears.",
@@ -468,13 +468,13 @@
     },
     {
       "id": "AUTOMATION_ENGINE",
-      "title": "Automation Rule Engine (6 Triggers x 39 Actions, WMI Trace & Scheduler)",
+      "title": "Automation Rule Engine (6 Triggers x 41 Actions, WMI Trace & Scheduler)",
       "intent": "Automate multi-step audio routing, volume/mute changes, program launching, PowerShell scripts, OSD alerts, and chained rules via global hotkeys, app lifecycle, schedules, or startup.",
       "keywords": [
         "automation", "rule", "trigger", "action", "wmi", "schedule", "chain", "ExecuteRule", "powershell", "template", "execution history",
         "自动化", "规则", "触发器", "动作", "定时", "规则链", "执行记录", "脚本", "自动切换", "程序启动", "应用退出", "切前台", "开机", "延时", "开机自动执行"
       ],
-      "status": "released:v2.02",
+      "status": "released:v2.10",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "Create rules on the Automation page from scratch or from built-in starter templates; reorder rules/steps using drag handles (edge-scrolls, Esc cancels).",
@@ -544,7 +544,7 @@
         "cli", "sr", "run-rule", "control", "ipc", "named pipe", "stream deck", "ahk", "exit code", "candidate", "run rule", "--control", "server_unavailable", "pipe",
         "命令行", "短命令", "管道", "退出码", "脚本调用", "控制接口", "运行规则", "命令行调用", "找不到sr", "命令返回"
       ],
-      "status": "released:v2.02",
+      "status": "released:v2.10",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "Run rules against a running instance: sr \"RuleNameOrId\" (case-insensitive, ID takes priority); target a specific portable edition with sr --full or sr --lite (archived --legacy also parsed).",
@@ -609,7 +609,7 @@
         "android", "adb", "winusb", "usb debugging", "wireless debugging", "qr", "spake2", "tls", "mdns", "dns-sd", "compatibility log", "reconnect",
         "安卓", "连接手机", "无线调试", "扫码配对", "配对码", "兼容日志", "重连", "配对失败", "手机连不上", "连接端口", "配对端口", "USB调试", "ADB授权"
       ],
-      "status": "released:v2.02; master reconciles the rebuilt helper manifest",
+      "status": "released:v2.10 (includes rebuilt Android helper manifest)",
       "editions": ["Full", "Store"],
       "usage": [
         "USB: enable USB debugging, use a data cable and approve the PC on the unlocked phone. No companion APK is required.",
@@ -683,7 +683,7 @@
         "phone audio", "opus", "raw pcm", "smartvolume", "virtual display", "mirror", "hevc", "h265", "h264", "d3d11", "gamepad", "ime", "clipboard", "file transfer", "obs", "PCM", "sdcard",
         "手机声音", "虚拟屏", "投屏", "手柄", "剪贴板", "文件传输", "智能音量", "编码器", "手机传声", "双向音频", "串流", "反控", "投屏黑屏", "有画面没声音", "复制粘贴", "传文件", "手机音频"
       ],
-      "status": "released:v2.02 (physical multi-output/OEM/full canvas matrix still partial)",
+      "status": "released:v2.10 (physical multi-output/OEM/full canvas matrix still partial)",
       "editions": ["Full", "Store"],
       "usage": [
         "In Full’s device panel, drag a phone app to PC playback (PC only or both), or drag a PC app to a phone speaker/Bluetooth target. Android device settings include Opus/PCM, Ultra-low/Balanced/Stable, per-app SmartVolume and bitrate/FPS for the next stream.",
@@ -785,7 +785,7 @@
         "android app", "srap", "companion", "shizuku", "root", "floating ball", "nearby pairing", "mtls", "dual channel", "cooperative audio", "profile linking",
         "安卓端", "手机端", "手机App", "悬浮球", "局域网配对", "协同共享", "通道模式", "独立分流", "双输出", "免调试", "无需ADB", "手机独立使用", "本机路由", "蓝牙双放", "双通道", "投影授权", "屏幕共享"
       ],
-      "status": "android_app:v1.3 + released:v2.02 (physical BT dual-output listening & v1.3 hardware handoff pending)",
+      "status": "android_app:v1.3 + released:v2.10 (physical BT dual-output listening & v1.3 hardware handoff pending)",
       "editions": ["Full", "Store", "AndroidApp(v1.3)"],
       "usage": [
         "On Android, add a shortcut under Sound → App output. Choose one device to move its media, or select simultaneous playback to keep the original and add copies (up to eight targets). Capture volume controls the copy, not the source app’s native volume.",
@@ -877,7 +877,7 @@
         "airplay", "apple", "iphone", "ipad", "mac", "aac-eld", "alac", "aac-lc", "mirror", "pin", "firewall", "mdns",
         "苹果投屏", "隔空播放", "音频接收", "投屏", "配对码", "苹果手机", "无线镜像", "视频无声"
       ],
-      "status": "released:v2.02 (physical Apple hardware verification pending per #14)",
+      "status": "released:v2.10 (physical Apple hardware verification pending per #14)",
       "editions": ["Full", "Store"],
       "usage": [
         "Open Devices → Connect devices → AirPlay in Full. Set the receiver name and optionally require a PIN. Enable reception; enter the generated code on the sender if asked.",
@@ -934,20 +934,20 @@
     },
     {
       "id": "WINDOWS_LINK",
-      "title": "Windows Link PC-to-PC Audio & File Sharing (LAN + Post-v2.02 Private Relay)",
-      "intent": "Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers over authenticated TLS. Stable v2.02 is LAN-only; later source also offers a private relay.",
+      "title": "Windows Link PC-to-PC Audio & File Sharing (LAN + Optional Private Relay)",
+      "intent": "Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers over authenticated TLS. Stable v2.10 adds an optional self-hosted private relay while keeping LAN direct connections preferred.",
       "keywords": [
         "windows link", "pc to pc", "lan", "pairing", "file transfer", "folder transfer", "device audio", "relay", "wlr1", "udp 41075", "41076", "WAN",
         "电脑互联", "双机互联", "局域网传声", "文件互传", "私有中继", "中继服务器", "双机联动", "电脑传文件", "文件夹", "跨网", "两台电脑", "公网"
       ],
-      "status": "released:v2.02 (LAN-only); source_head_and_beta:v2.02-beta (adds opt-in private relay)",
+      "status": "released:v2.10 (LAN + optional self-hosted Internet relay)",
       "editions": ["Full", "Store"],
       "usage": [
         "Enable Windows Link on both Windows Full PCs (Devices -> Connect devices -> Windows or Quick Panel LinkPanel), optionally set local display name (1-64 chars).",
         "Find nearby PCs on the same LAN and confirm the matching eight-digit pairing code on both PCs.",
         "Audio: choose a remote app or whole-PC (DeviceAudio) stream -> Play on this PC only (silences source if spare endpoint available), Play on both PCs, Return to source, or route onward to connected Android ADB outputs.",
         "Files: browse folders and push or pull files and directories with a trusted peer. Choose a receive folder; pair only PCs you trust with file access.",
-        "Beta/master relay: pair on LAN first, then use the same host:port and private 64-hex key on both PCs under Internet relay (optional). The status distinguishes Direct (LAN) from Via relay. The relay README covers Python, TLS and server setup."
+        "Optional Internet relay: pair both PCs once on the same LAN, then paste an sr-relay:// link or enter the same relay host:port and passphrase/key on both PCs under Name & relay / Internet relay (optional). Installation and connection tests and syncing the relay configuration to a connected PC are available in the UI; LAN direct connections remain preferred. The relay README covers Python 3.11+, TLS and server setup."
       ],
       "mechanism": [
         "Enabled peers use SRWL discovery on local IPv4 networks. Paused prevents automatic reconnect after a manual disconnect. Limits: 16 trusted peers, 64 catalog entries, four concurrent streams per direction.",
@@ -957,12 +957,12 @@
       ],
       "limits": [
         "Full edition only; does NOT include window sharing, screen mirroring, or remote desktop control.",
-        "Published Stable v2.02 is LAN-only (UDP 41075, TCP 41076-41091); private relay exists only in v2.02-beta and current master source.",
+        "LAN direct connections require UDP 41075 and TCP 41076–41091; the optional self-hosted Internet relay uses TCP 41443 by default and forwards inner Windows Link TLS without P2P hole punching.",
         "The relay sees IPs, claimed peer fingerprints, size, timing and lifetime, not plaintext audio or files. Protect relay secrets and windows-link.json; the shared token is not a replacement for peer identity.",
         "Windows Link pairing trust, certificates, peer list, and relay endpoint/secret are excluded from .srconfig backups (only local device display Name exports)."
       ],
       "config": [
-        "%LocalAppData%\\SonicRoute\\windows-link.json (Enabled, Name, Trusted peers, Paused; plus post-v2.02 RelayEndpoint, RelayToken — protect this file).",
+        "%LocalAppData%\\SonicRoute\\windows-link.json (Enabled, Name, Trusted peers, Paused; plus RelayEndpoint and RelayToken when an Internet relay is configured — protect this file).",
         "Store Full AppxManifest.xml inbound rules: UDP 41075, TCP 41076-41091 (domainAndPrivate)."
       ],
       "source": [
@@ -1012,7 +1012,7 @@
         "bluetooth", "a2dp", "sink", "AudioPlaybackConnection", "bluetooth receiver", "phone to pc bluetooth",
         "蓝牙", "蓝牙接收", "蓝牙音箱", "蓝牙音频", "电脑当蓝牙音箱", "手机蓝牙", "蓝牙音响"
       ],
-      "status": "released:v2.02 (OEM Bluetooth adapter/phone interop depends on physical hardware)",
+      "status": "released:v2.10 (OEM Bluetooth adapter/phone interop depends on physical hardware)",
       "editions": ["Full", "Store"],
       "usage": [
         "Pair the phone or Bluetooth audio source in Windows Bluetooth Settings first.",
@@ -1067,7 +1067,7 @@
         "theme", "background", "crop", "opacity", "animation", "frame clock", "release notes", "language", "i18n", "localization", "accessibility", "uia",
         "主题", "背景图片", "背景裁切", "透明度", "动效", "语言", "多语言", "无障碍", "更新日志", "皮肤", "裁剪", "换背景", "自定义语言"
       ],
-      "status": "released:v2.02",
+      "status": "released:v2.10",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "Theme: choose system/light/dark, accent, opacity or a custom bitmap. Configure panel style and independent microphone OSD switches. Format support depends on installed WIC decoders.",
@@ -1134,7 +1134,7 @@
         "srconfig", "backup", "restore", "migration", "import", "export", "reset", "experimental", "corrupt", "shared profile",
         "配置迁移", "配置备份", "导入配置", "导出配置", "恢复默认", "实验设置", "配置损坏", "备份恢复", "换电脑", "导入失败", "还原设置", "实验模式", "重置"
       ],
-      "status": "released:v2.02; source_head_and_beta:v2.02-beta adds shared-profile merging",
+      "status": "released:v2.10 (includes shared-profile merging)",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "Unlock Experimental Settings: click the author label 5 times on the Settings page (sets ExperimentalUnlocked=true and ExperimentalMode=true; toggling ExperimentalMode later shows a restart notice).",
@@ -1196,7 +1196,7 @@
         "security", "privacy", "firewall", "ports", "tls", "encryption", "offline", "anti-cheat", "drm", "compatibility", "diagnostics", "logs", "license",
         "安全", "隐私", "防火墙", "端口", "加密", "离线", "反作弊", "兼容性", "诊断日志", "许可证", "隐私保护", "崩溃日志", "管理员权限", "防火墙弹窗"
       ],
-      "status": "released:v2.02 (relay security model applies to source_head_and_beta:v2.02-beta)",
+      "status": "released:v2.10 (relay security model applies to released v2.10)",
       "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.3)"],
       "usage": [
         "Review offline GPL-3.0-only license and edition-specific third-party notices anytime via Settings -> GPL-3.0 link (SettingsPageView.ShowLicense).",
@@ -1261,7 +1261,7 @@
         "update", "updater", "protocol 2", "sha256", "rollback", "msix", "microsoft store", "build", "release", "github actions", "beta channel", "ARM64", "download", "manifest",
         "更新", "自动更新", "回滚", "商店包", "打包", "构建", "发布流程", "测试通道", "下载", "安装", "便携版", "升级", "自动检查"
       ],
-      "status": "released:v2.02 (Stable & Beta channel parameterization active)",
+      "status": "released:v2.10 (Stable & Beta channel parameterization active)",
       "editions": ["Full", "Lite", "Store", "StoreLite"],
       "usage": [
         "For local Windows audio choose Lite; for device links choose Full. Match x64 or ARM64, compare the downloaded file hash (Get-FileHash -Algorithm SHA256) with SHA256SUMS.txt, then run the EXE. No separate desktop runtime is required. To upgrade manually, exit through the tray before replacing the EXE.",
@@ -1399,7 +1399,7 @@
         "ecosystem", "changelog", "history", "version", "roadmap", "license", "gpl", "wiki", "discussions", "issues", "qq", "email", "sponsor", "afdian", "notice",
         "项目生态", "版本历史", "更新日志", "开源协议", "路线图", "公告", "反馈", "社区", "赞助", "历史版本", "Full和Lite", "哪个版本", "区别", "免费", "商业使用", "许可证", "音跃"
       ],
-      "status": "released:v2.02; dated maintenance notices are not release promises",
+      "status": "released:v2.10; dated maintenance notices are not release promises",
       "editions": ["Full", "Lite", "Store", "StoreLite", "AndroidApp(v1.3)", "Legacy(archived:v1.36)"],
       "usage": [
         "Choose Lite for local Windows routing and automation, Full for connected devices, or the Android app for standalone mobile use. Use official release links; Store package versions can differ.",
@@ -1761,6 +1761,10 @@
     {
       "version": "After v2.02: beta vs master",
       "summary": "Private relay, profile merging and mirror alias handling in beta/master. Later master also updates the helper manifest, retires old packaging and publishes new benchmark evidence. See STATUS."
+    },
+    {
+      "version": "v2.10 (2026-12-15, Published Stable)",
+      "summary": "Audio groups, volume links, configurable multi-output sync window, group automation actions and execution history, optional Windows Link Internet relay, Android 1.3 dynamic multi-app capture and reusable projection grants."
     },
     {
       "version": "Android v1.3 (2026-12-15, Published)",
