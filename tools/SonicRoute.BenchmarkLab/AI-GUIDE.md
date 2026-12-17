@@ -1,4 +1,4 @@
-# AI-GUIDE.md — SonicRoute BenchmarkLab 2.1 完整 AI 操作手册
+# AI-GUIDE.md — SonicRoute BenchmarkLab 2.2 完整 AI 操作手册
 
 本手册面向进入本工作区的 AI 代理，无需用户额外解释即可独立完成能力探测、场景选择、轻量/全量/专项测量、前后对比回归、异常排查、紧凑摘要读取、AI Review 编写及最终报告交付。
 
@@ -6,7 +6,7 @@
 
 ## 一、定位与构建工具
 
-工具位于仓库的 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行；`.NET 8 x64`，显式固定版本 `2.1.0`，通过自带独立 `Directory.Build.props` / `Directory.Build.targets` 隔绝主仓库产品版本与构建重定向，同时完整支持 `dotnet build --artifacts-path`）。为避免上层目录可能存在的 `global.json`（例如锁定 `.NET 10`）干扰 `.NET 8` 构建，建议在临时目录或通过 `Invoke-IsolatedChecks.ps1` 构建：
+工具位于仓库的 `tools/SonicRoute.BenchmarkLab`（亦支持独立目录运行；`.NET 8 x64`，项目版本 `2.2.0`，采样协议 `benchmarklab-2.2-calibrated-v4`，通过自带独立 `Directory.Build.props` / `Directory.Build.targets` 隔绝主仓库产品版本与构建重定向，同时完整支持 `dotnet build --artifacts-path`）。为避免上层目录可能存在的 `global.json`（例如锁定 `.NET 10`）干扰 `.NET 8` 构建，建议在临时目录或通过 `Invoke-IsolatedChecks.ps1` 构建：
 
 ```powershell
 # 在 tools/SonicRoute.BenchmarkLab 目录下（或传入相对/绝对项目路径）

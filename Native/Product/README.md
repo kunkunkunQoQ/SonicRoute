@@ -17,6 +17,20 @@ Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和
 
 修改后可用 [EditionChecks](../../checks/EditionChecks/) 检查两个版型的依赖、真实资源与命令管道。[ReliabilityChecks](../../checks/ReliabilityChecks/README.md) 覆盖配置恢复、日志和重启交接。
 
+## 按改动范围最小验证速查
+
+统一快检脚本：[packaging/Invoke-ScopedCheck.ps1](../../packaging/Invoke-ScopedCheck.ps1)（支持 `-DryRun` 仅预览命令）。
+
+| 改动范围 (`-Scope`) | 对应模块 | 最小验证命令（在仓库根目录执行） |
+| --- | --- | --- |
+| `Docs` | `README*`、`docs/readme/`、`docs/performance/` | `node docs/performance/render.cjs --check` 与 `node docs/readme/generate.cjs --check` |
+| `Core` | `SonicRoute.Core/`、配置迁移/序列化/兼容 | `SerializationChecks`、`PersistenceChecks`、`LegacyCompatChecks` |
+| `Audio` | `Native/Audio/`、`Native/Product/Audio|Routing/`、`Native/Monitoring/` | `AudioPathChecks`、`MonitoringChecks`、`AudioIdentityChecks` |
+| `Android` | `SonicRoute.AndroidAudio/`、SRAP/ADB/AirPlay/Windows Link | `AndroidAudioChecks`（`--srap-capture`、`--managed-connections`、`--cooperative-compat`）与 `WindowsLinkChecks` |
+| `Edition` | `Product.csproj`、Full/Lite 边界、本地化/可靠恢复 | `checks/EditionChecks/Check-BuildContracts.ps1`、`EditionChecks`、`ReliabilityChecks` |
+| `BenchmarkLab` | `tools/SonicRoute.BenchmarkLab/` | `tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light` |
+| `Build` | Native AOT 产物构建 | `./Native/Build-Product.ps1 -Edition Full -Architecture x64`（或 `-Edition Lite`） |
+
 ## 编译与启动
 
 在源码根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。Stable 候选默认写入 `../outputs/native-product-stable/candidate/<版型>-<架构>/`。指定 `-Channel Beta` 可构建 Beta 更新通道，输出到 `../outputs/native-product-beta`。自定义目录用 `-OutputRoot`。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。

@@ -4,7 +4,7 @@ Windows Full 和 Lite 通过 [Native AOT 产品入口](../../Native/Product/READ
 
 ## 构建内嵌组件
 
-- [`Build-Catalog.ps1`](Build-Catalog.ps1) 使用 Android SDK 36 和 JDK 21 编译 `android-helper/`。设备目录、媒体桥接和虚拟屏服务一起封入 `AndroidRuntime/sonicroute-catalog.jar`，脚本同时更新内嵌清单中的大小和 SHA-256。可用 `-ReferenceDirectory` 指定 SDK 参考目录，用 `-JdkBinDirectory` 指定 JDK 的 `bin` 目录。默认参考目录是源码仓库同级的 `android-audio-test`，构建记录写入同级 `outputs`。
+- [`Build-Catalog.ps1`](Build-Catalog.ps1) 使用 Android SDK 36 和 JDK 21 编译 `android-helper/`。设备目录、媒体桥接和虚拟屏服务一起封入 `AndroidRuntime/sonicroute-catalog.jar`，脚本同时更新内嵌清单中的大小和 SHA-256。可用 `-ReferenceDirectory` 指定 SDK 目录，用 `-JdkBinDirectory` 指定 JDK 的 `bin` 目录。默认依次查找共享缓存 `outputs/cache/native-sdk-tools/android-sdk` 与 `$env:ANDROID_HOME`，构建记录写入 `outputs/runs/active/catalog-build`。
 - [`Build-PhoneIcon.ps1`](Build-PhoneIcon.ps1) 从脚本内的手机轮廓导出内嵌 PNG。使用 `pwsh -STA -File packaging/AndroidLab/Build-PhoneIcon.ps1` 执行。
 
 ## 运行检查

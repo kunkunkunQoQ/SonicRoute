@@ -48,8 +48,6 @@ _attach_tmp.bin
 /docs/*
 !/docs/LICENSING.md
 !/docs/automation-command-line.md
-!/docs/automation-convenience.md
-!/docs/theme-settings.md
 !/docs/release-*.md
 !/docs/readme/
 !/docs/performance/
@@ -118,3 +116,6 @@ Thumbs.db
 
 # Private performance evidence (publish only sanitized exports)
 *.private.json
+
+# Local agent bridge state
+.agent-bridge/

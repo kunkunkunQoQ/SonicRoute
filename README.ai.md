@@ -5,13 +5,15 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.10](docs/release-v2.10.md) · [Source version 2.10](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.10](docs/release-v2.10.md) · [Source version 2.11](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.3 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/README.md#install).
 
 **Quick start.** Run the self-contained portable EXE or install from Microsoft Store ([Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6)). Play audio, open the tray panel and choose an output under the app. Exiting stops capture forwarding, tray gestures, hotkeys, automation and device connections. It does not reset Windows app routing or session volumes. An app can recreate a session or choose a different device.
 
 **Check scope first.** A source version is not proof a feature shipped. Check [STATUS](#status) for Stable vs beta/source vs historical builds, and [VERIFICATION](#verification) for untested hardware. Use the matching release tag for shipped behavior and the checked-out revision for implementation.
+
+**Token-saving read rule.** This generated file is ~156 KB; read [L0](#l0) (this header + router table) first, then extract only the matching `### ID` or `### SRC-ID` section instead of loading the entire file.
 
 ### KNOWLEDGE_RETRIEVAL_ROUTER
 
@@ -1204,7 +1206,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Other sources:** [ProductMicMonitor.cs](Native/Product/Automation/ProductMicMonitor.cs) · [HistoryWindow.cs](Native/Product/Views/HistoryWindow.cs) · [ExperimentalPageView.cs](Native/Product/Views/ExperimentalPageView.cs) · [AutoRuleTemplates.cs](Native/Product/Automation/AutoRuleTemplates.cs)
 
-**References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [automation-scenario-designs.md](docs/automation-scenario-designs.md) · [release-v2.10.md](docs/release-v2.10.md)
+**References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [release-v2.10.md](docs/release-v2.10.md)
 
 ### SRC-CLI_AND_CONTROL_IPC
 
@@ -1362,7 +1364,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Other sources:** [LayeredWindow.Animation.cs](Native/Product/Ui/LayeredWindow.Animation.cs) · [UiTheme.cs](Native/Product/Ui/UiTheme.cs) · [AccessibilityWindow.cs](Native/Product/Ui/AccessibilityWindow.cs) · [QuickPanelWindow.Backgrounds.cs](Native/Product/Views/QuickPanelWindow.Backgrounds.cs) · [MainWindowShell.NavigationMotion.cs](Native/Product/Views/MainWindowShell.NavigationMotion.cs)
 
-**References:** [wiki:01-使用指南] · [release-v2.02.md](docs/release-v2.02.md) · [theme-settings.md](docs/theme-settings.md)
+**References:** [wiki:01-使用指南] · [release-v2.02.md](docs/release-v2.02.md)
 
 ### SRC-CONFIG_MIGRATION_AND_EXPERIMENTAL
 

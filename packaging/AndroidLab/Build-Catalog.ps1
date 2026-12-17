@@ -3,8 +3,31 @@ $ErrorActionPreference = 'Stop'
 $repositoryRoot = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
 . (Join-Path $repositoryRoot 'packaging\WorkspaceOutputs.ps1')
 $outputsRoot = Resolve-WorkspaceOutputsRoot -StartPath $repositoryRoot
-$reference = if ($ReferenceDirectory) { [IO.Path]::GetFullPath($ReferenceDirectory) } else { Join-Path (Resolve-WorkspaceContainerRoot -StartPath $repositoryRoot) 'android-audio-test' }
-$sdkFiles = @('tools\sdk\platforms\android-36\android.jar','tools\sdk\build-tools\36.0.0\lib\d8.jar')
+$containerRoot = Resolve-WorkspaceContainerRoot -StartPath $repositoryRoot
+$sdkFiles = @('platforms\android-36\android.jar','build-tools\36.0.0\lib\d8.jar')
+function Resolve-AndroidSdkRoot {
+    param([string]$ExplicitDir)
+    $candidates = [Collections.Generic.List[string]]::new()
+    if ($ExplicitDir) {
+        $full = [IO.Path]::GetFullPath($ExplicitDir)
+        $candidates.Add($full)
+        $candidates.Add((Join-Path $full 'tools\sdk'))
+    } else {
+        $candidates.Add((Join-Path $outputsRoot 'cache\native-sdk-tools\android-sdk'))
+        if ($env:ANDROID_HOME) { $candidates.Add([IO.Path]::GetFullPath($env:ANDROID_HOME)) }
+        $localSdk = Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+        if ($localSdk) { $candidates.Add($localSdk) }
+        $candidates.Add((Join-Path $containerRoot 'android-audio-test\tools\sdk'))
+    }
+    foreach ($c in $candidates) {
+        if ((Test-Path -LiteralPath (Join-Path $c $sdkFiles[0]) -PathType Leaf) -and
+            (Test-Path -LiteralPath (Join-Path $c $sdkFiles[1]) -PathType Leaf)) {
+            return $c
+        }
+    }
+    return $candidates[0]
+}
+$reference = Resolve-AndroidSdkRoot -ExplicitDir $ReferenceDirectory
 $copied = @()
 foreach ($relative in $sdkFiles) {
     $destination = Join-Path $reference $relative

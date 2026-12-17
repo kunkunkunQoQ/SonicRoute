@@ -82,10 +82,7 @@ $protectedTopNames = @(
     'native-aot-phase1-20261125', 'native-aot-main-migration-20261126', 'beta-worktree-migration-20261204',
     'workspace-consolidation-20261104'
 )
-$protectedWorktreePaths = @(
-    (Join-Path $OutputsRoot 'native-legacy-ui-repair\source'),
-    (Join-Path $OutputsRoot 'native-aot-phase1-20261125\source')
-) | ForEach-Object { [IO.Path]::GetFullPath($_).ToLowerInvariant() }
+$protectedWorktreePaths = @()
 
 [long]$totalReclaimed = 0
 
