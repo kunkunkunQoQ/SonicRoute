@@ -244,6 +244,9 @@ function renderAI(knowledge, symbols) {
   add('**Check scope first.** A source version is not proof a feature shipped. Check ' + jump('STATUS') +
     ' for Stable vs beta/source vs historical builds, and ' + jump('VERIFICATION') + ' for untested hardware. ' +
     'Use the matching release tag for shipped behavior and the checked-out revision for implementation.');
+  add('**Token-saving read rule.** This generated file is ~156 KB; read ' + jump('L0') +
+    ' (this header + router table) first, then extract only the matching ' + code('### ID') +
+    ' or ' + code('### SRC-ID') + ' section instead of loading the entire file.');
   section('KNOWLEDGE_RETRIEVAL_ROUTER');
   add('Choose by task: change the primary device → routing; make simultaneous copies → multi-output; measure delay → performance. ' +
     'For sharing, choose the peer: Windows Link = PC; ADB = Android control/files; SRAP = companion; AirPlay = Apple; A2DP = Bluetooth.');

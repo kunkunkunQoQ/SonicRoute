@@ -13,6 +13,8 @@ SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback a
 
 **Check scope first.** A source version is not proof a feature shipped. Check [STATUS](#status) for Stable vs beta/source vs historical builds, and [VERIFICATION](#verification) for untested hardware. Use the matching release tag for shipped behavior and the checked-out revision for implementation.
 
+**Token-saving read rule.** This generated file is ~156 KB; read [L0](#l0) (this header + router table) first, then extract only the matching `### ID` or `### SRC-ID` section instead of loading the entire file.
+
 ### KNOWLEDGE_RETRIEVAL_ROUTER
 
 Choose by task: change the primary device → routing; make simultaneous copies → multi-output; measure delay → performance. For sharing, choose the peer: Windows Link = PC; ADB = Android control/files; SRAP = companion; AirPlay = Apple; A2DP = Bluetooth.
@@ -1204,7 +1206,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Other sources:** [ProductMicMonitor.cs](Native/Product/Automation/ProductMicMonitor.cs) · [HistoryWindow.cs](Native/Product/Views/HistoryWindow.cs) · [ExperimentalPageView.cs](Native/Product/Views/ExperimentalPageView.cs) · [AutoRuleTemplates.cs](Native/Product/Automation/AutoRuleTemplates.cs)
 
-**References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [automation-scenario-designs.md](docs/automation-scenario-designs.md) · [release-v2.10.md](docs/release-v2.10.md)
+**References:** [wiki:04-自动化规则] · [automation-reference.md](docs/automation-reference.md) · [release-v2.10.md](docs/release-v2.10.md)
 
 ### SRC-CLI_AND_CONTROL_IPC
 
@@ -1362,7 +1364,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Other sources:** [LayeredWindow.Animation.cs](Native/Product/Ui/LayeredWindow.Animation.cs) · [UiTheme.cs](Native/Product/Ui/UiTheme.cs) · [AccessibilityWindow.cs](Native/Product/Ui/AccessibilityWindow.cs) · [QuickPanelWindow.Backgrounds.cs](Native/Product/Views/QuickPanelWindow.Backgrounds.cs) · [MainWindowShell.NavigationMotion.cs](Native/Product/Views/MainWindowShell.NavigationMotion.cs)
 
-**References:** [wiki:01-使用指南] · [release-v2.02.md](docs/release-v2.02.md) · [theme-settings.md](docs/theme-settings.md)
+**References:** [wiki:01-使用指南] · [release-v2.02.md](docs/release-v2.02.md)
 
 ### SRC-CONFIG_MIGRATION_AND_EXPERIMENTAL
 

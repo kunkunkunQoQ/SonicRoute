@@ -4,7 +4,7 @@ SonicRoute 2.x 的便携发行矩阵包括 Full 和 Lite。两者使用内置 .N
 
 | 版型 | 发行文件 | 功能范围 |
 | --- | --- | --- |
-| `SonicRouteEdition=Full`（默认） | `SonicRoute-v<版本>-x64.exe`、`SonicRoute-v<版本>-arm64.exe` | Windows 本机音频、Android App 与 ADB 互联、AirPlay 接收 |
+| `SonicRouteEdition=Full`（默认） | `SonicRoute-v<版本>-x64.exe`、`SonicRoute-v<版本>-arm64.exe` | Windows 本机音频、Android App 与 ADB 互联、AirPlay 接收、Windows Link 与蓝牙 A2DP 接收 |
 | `SonicRouteEdition=Lite` | `SonicRoute-v<版本>-Lite-x64.exe`、`SonicRoute-v<版本>-Lite-arm64.exe` | Windows 本机音频。编译时排除 AndroidAudio、手机资源与相关依赖 |
 
 Full 和 Lite 的「应用」画布用实线显示 Windows 原生输出，可以添加转发并单独调整各路音量和静音。快捷面板仍可通过 Ctrl 增减播放设备、通过 Shift 追加连续范围。应用再次播放或设备重新连接时会尝试恢复已保存的多输出组合。ARM64 构建为实验版，交叉编译和 PE 检查与原生 ARM64 实机运行分别记录。

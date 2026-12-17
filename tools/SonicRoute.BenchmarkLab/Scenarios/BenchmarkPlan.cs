@@ -4,7 +4,7 @@ namespace SonicRoute.BenchmarkLab.Scenarios;
 
 public sealed class BenchmarkPlan
 {
-    public string ToolVersion { get; set; } = "2.1.0";
+    public string ToolVersion { get; set; } = MeasurementProtocol.CurrentToolVersion;
     public string Mode { get; set; } = "";
     public string Profile { get; set; } = "Standard";
     public List<string> Categories { get; set; } = new();

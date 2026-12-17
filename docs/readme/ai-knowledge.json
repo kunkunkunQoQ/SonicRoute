@@ -581,7 +581,7 @@
         "Manual/CLI run fails with step error -> enable Experimental -> ExecutionHistoryEnabled to inspect per-step results in recent.jsonl."
       ],
       "related": ["CLI_AND_CONTROL_IPC", "CORE_AUDIO_ROUTING", "CONFIG_MIGRATION_AND_EXPERIMENTAL", "QUICK_PANEL_TRAY_HOTKEYS_OSD"],
-      "authorities": ["wiki:04-自动化规则", "docs/automation-reference.md", "docs/automation-scenario-designs.md", "docs/release-v2.10.md"],
+      "authorities": ["wiki:04-自动化规则", "docs/automation-reference.md", "docs/release-v2.10.md"],
       "visual_examples": ["docs/images/automation-editor.png"]
     },
     {
@@ -1173,7 +1173,7 @@
         "Custom language missing new strings -> re-export latest template JSON from Settings -> Language -> More options; unmapped keys automatically fall back to zh-CN."
       ],
       "related": ["CONFIG_MIGRATION_AND_EXPERIMENTAL", "QUICK_PANEL_TRAY_HOTKEYS_OSD", "APPS_ROUTING_CANVAS"],
-      "authorities": ["wiki:01-使用指南", "docs/release-v2.02.md", "docs/theme-settings.md"]
+      "authorities": ["wiki:01-使用指南", "docs/release-v2.02.md"]
     },
     {
       "id": "CONFIG_MIGRATION_AND_EXPERIMENTAL",

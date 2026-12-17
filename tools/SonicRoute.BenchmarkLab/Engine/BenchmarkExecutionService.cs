@@ -330,7 +330,7 @@ public static class BenchmarkExecutionService
             var metadata = new
             {
                 SchemaVersion = 5,
-                ToolVersion = "2.1.0",
+                ToolVersion = MeasurementProtocol.CurrentToolVersion,
                 JobId = jobId,
                 Profile = profile.ToString(),
                 Categories = scenarios.Select(s => s.Category.ToString()).Distinct().ToList(),

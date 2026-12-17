@@ -46,7 +46,7 @@ public sealed class ScenarioCapabilityStatus
 
 public sealed class CapabilityReport
 {
-    public string ToolVersion { get; set; } = "2.1.0";
+    public string ToolVersion { get; set; } = MeasurementProtocol.CurrentToolVersion;
     public DateTime CapturedUtc { get; set; } = DateTime.UtcNow;
     public SystemEnvironmentInfo Environment { get; set; } = new();
     public TargetBinaryInfo? Target { get; set; }

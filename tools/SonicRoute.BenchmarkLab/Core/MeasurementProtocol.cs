@@ -1,3 +1,4 @@
+using System.Reflection;
 using SonicRoute.BenchmarkLab.Scenarios;
 
 namespace SonicRoute.BenchmarkLab.Core;
@@ -5,6 +6,22 @@ namespace SonicRoute.BenchmarkLab.Core;
 public sealed class MeasurementProtocol
 {
     public const string CurrentRevision = "benchmarklab-2.2-calibrated-v4";
+    public static string CurrentToolVersion { get; } = ResolveToolVersion();
+
+    private static string ResolveToolVersion()
+    {
+        var asm = typeof(MeasurementProtocol).Assembly;
+        var info = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+        if (!string.IsNullOrWhiteSpace(info))
+        {
+            int plus = info.IndexOf('+');
+            var clean = (plus > 0 ? info[..plus] : info).Trim();
+            if (!string.IsNullOrWhiteSpace(clean))
+                return clean;
+        }
+        var ver = asm.GetName().Version;
+        return ver != null ? $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}" : "2.2.0";
+    }
 
     public string Revision { get; set; } = "";
     public string Profile { get; set; } = "";
