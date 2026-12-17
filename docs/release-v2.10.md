@@ -1,6 +1,8 @@
 # 🎧 SonicRoute v2.10
 
 > **主题** 音频分组与音量联动、多输出同步窗口、自动化执行记录、Windows Link 外网中继与 Android 1.3 互联适配 · [📥 发布页](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) · [📖 使用指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97)
+>
+> **🎨 2.10 更新介绍漫画**：[《小跃的奇妙日常 · Sync：圣诞合唱派对》](https://github.com/kunkunkunQoQ/XiaoYue-Comics/tree/main/series/xiaoyue-daily/extras/sync-christmas-chorus#readme)
 
 ---
 
@@ -58,6 +60,8 @@
 
 <details>
 <summary>English release notes</summary>
+
+> **Update intro comic:** [Sync：圣诞合唱派对 (XiaoYue-Comics)](https://github.com/kunkunkunQoQ/XiaoYue-Comics/tree/main/series/xiaoyue-daily/extras/sync-christmas-chorus#readme)
 
 ## What’s new
 
