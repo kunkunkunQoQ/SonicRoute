@@ -102,7 +102,7 @@ internal sealed class PluginSession(PluginSlot slot)
                         && NativeCliClient.IsPublicSafeVerb(msg.Verb) && msg.Args is { Length: <= 32 } && !msg.Args.Contains(null):
                         Dispatch(msg, () => slot.Host.ControlAsync(msg));
                         break;
-                    case "ui.set_view" or "ui.patch_state" or "ui.remove_view" or "canvas.draw_list" or
+                    case "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
                         ui ??= new PluginUi(slot, this);
                         ui.Receive(msg);

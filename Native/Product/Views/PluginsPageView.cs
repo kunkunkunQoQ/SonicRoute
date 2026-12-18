@@ -5,7 +5,7 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
-internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
+internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewPage
 {
     private readonly UiScrollState _scroll = new();
     private readonly Dictionary<string, Action> _clicks = new();
@@ -213,6 +213,8 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         string id = "plugins/" + m.Id + "/";
         bool expanded = _expanded == m.Id, enabled = slot.Enabled, native = m.Runtime == "native_dsp";
         var dsp = slot.Dsp;
+        var pages = expanded && !native && slot.Online
+            ? PluginUi.Pages().Where(p => p.Client.Slot == slot).OrderBy(p => p.Order).ToArray() : [];
         var preview = dsp is { Bypassed: false } ? dsp.Preview : null;
         if (preview?.IsValueCreated == true && preview.Value.IsCompletedSuccessfully && preview.Value.Result.Length == 0)
             preview = null;
@@ -246,6 +248,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
             int rows = (m.SettingsSchema?.Length ?? 0) + (native || !slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
             bottom = details.Bottom + 16 + (rows + (dsp?.Fields.Length ?? 0)) * 38 + (preview != null ? 110 : 0);
+            if (pages.Length > 0) bottom += 28 + pages.Length * 38;
         }
         if (bottom <= _viewport.Y || y >= _viewport.Bottom) return bottom;
         UiPrimitives.DrawCard(g, t, new(x, y, w, bottom - y));
@@ -289,6 +292,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         g.DrawText(info, details, t.TextSecondary, 12, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
         hit.DescribeText(id + "info", details, info);
         var row = new UiRect(left, details.Bottom + 10, inner, 30);
+        if (pages.Length > 0) row = NavigationSettings(g, t, hit, pages, row);
         if (m.SettingsSchema is { Length: > 0 } schema)
         {
             var settings = slot.Settings();

@@ -2,6 +2,9 @@
   "type":"ui.set_view","id":"studio",
   "ui":{
     "slot":"main.sidebar",
+    "title":"Monitor",
+    "titles":{"zh-CN":"信号监测","zh-TW":"訊號監測","ja-JP":"モニター","ko-KR":"모니터","fr-FR":"Moniteur","de-DE":"Monitor","es-ES":"Monitor","ru-RU":"Монитор"},
+    "nav":{"group":"Signal Studio","order":10,"path":"M 2 12 L 6 12 L 9 4 L 13 20 L 16 9 L 18 12 L 22 12","badgeColor":"#36D5AB"},
     "state":{"bands":3,"peak":0,"visible":true,"eq":"0.25,0.65,0.42,0.82,0.57","gain0":38,"gain1":60,"gain2":75},
     "styles":{"control":{"radius":9,"background":"@surface.card","hover":{"background":"@surface.alt","border":"@accent"}}},
     "components":{"fader":{"type":"slider","id":"gain$index","$bind":"$arg.key","style":"control","weight":1}},

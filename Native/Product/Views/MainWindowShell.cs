@@ -90,6 +90,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _pageFactory = pageFactory;
         _theme = UiThemePalette.Resolve(config);
         ResetNavigationMotion();
+        if (PluginUi.Active) CheckExtension();
 
         Resizable = true;
         ShowInTaskbar = true;
@@ -381,21 +382,25 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (_activePage is AutomationPageView automation) automation.OpenNewHotkeyRuleIfIdle();
     }
 
-    public void NavigateTo(MainNavTab tab)
+    public void NavigateTo(MainNavTab tab) => Navigate(tab, null);
+
+    private void Navigate(MainNavTab tab, PluginView? extension)
     {
         if (tab == MainNavTab.Experimental && !(_config.ExperimentalUnlocked && _config.ExperimentalMode))
             tab = MainNavTab.Settings;
-        if (_currentTab == tab && _activePage != null) return;
+        if (_currentTab == tab && _extension == extension && (_activePage != null || extension != null)) return;
 
-        _extension = null;
+        int previous = SelectedIndex;
+        bool switching = _activePage != null || _extension != null;
         CloseInlineEdit(commit: true);
         ClosePopups();
         if (_pressedPage != null) OnCaptureLost();
         _pageViewport = default;
         _activePage?.OnDeactivated();
-        var previous = _currentTab;
+        _activePage = null;
+        _extension = extension;
         _currentTab = tab;
-        if (_activePage != null) BeginNavigationMotion(previous, tab);
+        if (switching) BeginNavigationMotion(previous, SelectedIndex);
         else ResetNavigationMotion();
         ActivateCurrentPage();
         Invalidate();
@@ -484,6 +489,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override void OnCaptureLost()
     {
+        _navScroll?.EndDrag();
 #if SONICROUTE_HOLIDAYS
         _holiday?.EndMascotDrag(cancelled: true);
 #endif
@@ -738,8 +744,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             MathF.Max(40f, bodyH - padTop - padBottom)).Deflate(1f, isApps ? 0f : 1f, 1f, 1f);
         // The frozen RootBorder reserves 1 DIP on every side of the content presenter; the Apps canvas aligns flush with bodyY.
 
-        if (_extension != null) PluginPainter.Paint(this,g,_theme,contentRect,_extension);
-        else if (_activePage != null)
+        if (_extension != null || _activePage != null)
         {
             g.PushClip(_pageViewport);
             RenderMovingPage(g, contentRect, dockPage);
@@ -775,11 +780,34 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _hit.PushClip(bounds);
         DrawNavigationBackdrop(g, bounds);
         _navigationBounds = bounds;
-        _navigationPatch = new UiRect(bounds.X + 3f, bounds.Y + 12f, MathF.Max(0f, bounds.Width - 6f),
-            20f + ItemOffset((MainNavTab)(NavigationCount - 1)) + UiMetrics.NavItemHeight);
+        LayoutThemeSwitch(bounds);
+        if (_layoutBuiltins != BuiltinCount) ResetNavigationMotion();
+        float height = 20 + ItemOffset(NavigationCount - 1) + UiMetrics.NavItemHeight;
+        var viewport = new UiRect(bounds.X, bounds.Y + 12, bounds.Width, Math.Max(0, _themeSwitchBounds.Y - bounds.Y - 16));
+        if (height > viewport.Height + .5f)
+        {
+            _revealSelection |= _navScroll == null || viewport.Height < _navScroll.ViewportHeight;
+            _navScroll ??= new();
+            _navScroll.ContentHeight = height;
+            _navScroll.ViewportHeight = viewport.Height;
+            if (_revealSelection)
+            {
+                float top = ItemOffset(SelectedIndex) + 10;
+                _navScroll.EnsureVisible(top, top + UiMetrics.NavItemHeight);
+                _revealSelection = false;
+            }
+            _navScroll.Clamp();
+        }
+        else _navScroll = null;
+        _navigationPatch = viewport.Deflate(3, 0, _navScroll?.MaxOffset > 0 ? 10 : 3, 0)
+            with { Height = Math.Min(height, viewport.Height) };
+        g.PushClip(_navigationPatch);
+        _hit.PushClip(_navigationPatch);
         DrawNavigationItems(g, registerTargets: true);
-        DrawThemeSwitch(g, bounds);
-        if (PluginUi.Active) DrawExtensions(g,bounds);
+        _hit.PopClip();
+        g.PopClip();
+        _navScroll?.Draw(g, _theme, _hit, "shell.navScroll", viewport, trackWidth: 10);
+        DrawThemeSelector(g, registerTargets: true);
         _hit.PopClip();
         g.PopClip();
         float edge = bounds.Right - 0.5f;
@@ -927,6 +955,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             }
         }
 
+        if (leftDown && _navScroll?.Dragging == true)
+        {
+            if (_navScroll.DragMove(yDip)) Invalidate();
+            return;
+        }
         string? previousHover = _hit.Hovered?.Id;
         bool hoverChanged = _hit.UpdateHover(xDip, yDip);
         string? hovered = _hit.Hovered?.Id;
@@ -997,6 +1030,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             return;
         }
         _hit.ActiveId = hit?.Id;
+        if (hit?.Id == "shell.navScroll" && _navScroll?.BeginDrag(e.Y) == true)
+        {
+            Invalidate();
+            return;
+        }
         if (IsNavigationItem(hit?.Id))
         {
             _hit.UpdateHover(e.X, e.Y);
@@ -1046,6 +1084,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     protected override void OnPointerUp(UiPointerEventArgs e)
     {
         if (e.Button != UiMouseButton.Left) return;
+        _navScroll?.EndDrag();
 
 #if SONICROUTE_HOLIDAYS
         if (_holiday?.EndMascotDrag() == true)
@@ -1093,7 +1132,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     private bool ActivateShellControl(string? clickId)
     {
-        if (clickId?.StartsWith("extension.",StringComparison.Ordinal)==true) return OpenExtensionAt(clickId);
+        if (ExtensionAt(clickId) is { } page) { Navigate(MainNavTab.Plugins, page); return true; }
         if (clickId is "shell.mode.system" or "shell.mode.light" or "shell.mode.dark")
         {
             SelectThemeMode(clickId);
@@ -1125,6 +1164,14 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal)
     {
+        if (!horizontal && _navScroll is { MaxOffset: > 0 } scroll && _navigationBounds.Contains(xDip, yDip) && yDip < _themeSwitchBounds.Y)
+        {
+            scroll.OnWheel(delta);
+            _hit.ClearHover();
+            UpdateNavigationPointer();
+            Invalidate();
+            return;
+        }
         if (_activePage?.OnMouseWheel(xDip, yDip, delta, horizontal) == true)
         {
             if (_pressedPage != null) SyncPageAnimation();

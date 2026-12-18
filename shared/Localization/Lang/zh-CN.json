@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "侧边栏页面",
+  "Plugin.NavOrder": "顺序",
+  "Plugin.NavShow": "在侧边栏显示",
   "Plugin.PageAccess": "独立插件页",
   "Plugin.ModifyAccess": "修改界面与热键",
   "Plugin.VisualAccess": "主题与原生绘制",

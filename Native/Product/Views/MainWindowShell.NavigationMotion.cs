@@ -29,7 +29,7 @@ internal sealed partial class MainWindowShell
 
     private struct NavigationHighlight
     {
-        internal MainNavTab Tab;
+        internal int Tab;
         internal UiTransition Offset, Opacity, Travel;
         internal float StartStretch;
 
@@ -38,8 +38,8 @@ internal sealed partial class MainWindowShell
             : .12f * (1f - Travel.Value) / .55f;
     }
 
-    private readonly NavigationItemMotion[] _navigationMotion = new NavigationItemMotion[NavigationItems.Length];
-    private readonly NavigationHighlight[] _navigationHighlights = new NavigationHighlight[NavigationItems.Length];
+    private NavigationItemMotion[] _navigationMotion = new NavigationItemMotion[NavigationItems.Length];
+    private NavigationHighlight[] _navigationHighlights = new NavigationHighlight[NavigationItems.Length];
     private int _selectedHighlight;
     private bool _navigationAnimating, _navigationDirty;
     private UiRect _navigationBounds, _navigationPatch;
@@ -50,11 +50,17 @@ internal sealed partial class MainWindowShell
 
     private float SidebarTargetWidth => _config.MainSidebarCollapsed ? UiMetrics.NavCollapsedWidth : UiMetrics.NavExpandedWidth;
 
-    private int NavigationCount => _config.ExperimentalUnlocked && _config.ExperimentalMode ? NavigationItems.Length : NavigationItems.Length - 1;
+    private int BuiltinCount => _config.ExperimentalUnlocked && _config.ExperimentalMode ? NavigationItems.Length : NavigationItems.Length - 1;
+    private int NavigationCount => BuiltinCount + _extensions.Length;
 
     private bool PageMotionRunning => _pageOpacity.Running || _pageOffset.Running;
 
-    private static float ItemOffset(MainNavTab tab) => (int)tab * ItemStep + (tab == MainNavTab.Experimental ? 4f : 0f);
+    private float ItemOffset(int index)
+    {
+        int count = BuiltinCount;
+        if (index < count) return index * ItemStep + (index == (int)MainNavTab.Experimental ? 4 : 0);
+        return count * ItemStep + (count == NavigationItems.Length ? 4 : 0) + _extensions[index - count].Offset;
+    }
 
     private void ResetNavigationMotion()
     {
@@ -62,27 +68,31 @@ internal sealed partial class MainWindowShell
         Array.Clear(_navigationHighlights);
         _navigationAnimating = _navigationDirty = false;
         _selectedHighlight = 0;
-        _navigationMotion[(int)_currentTab].Selection.Set(_extension==null?1f:0f);
+        _layoutBuiltins = BuiltinCount;
+        _revealSelection = true;
+        int selected = SelectedIndex;
+        _navigationMotion[selected].Selection.Set(1);
         ref var highlight = ref _navigationHighlights[0];
-        highlight.Tab = _currentTab;
-        highlight.Offset.Set(ItemOffset(_currentTab));
-        highlight.Opacity.Set(_extension==null?1f:0f);
+        highlight.Tab = selected;
+        highlight.Offset.Set(ItemOffset(selected));
+        highlight.Opacity.Set(1);
         highlight.Travel.Set(1f);
         _sidebarMotion.Set(_sidebarWidth = SidebarTargetWidth);
         FinishPageMotion();
         _hasPageSnapshot = false;
     }
 
-    private void BeginNavigationMotion(MainNavTab previous, MainNavTab target)
+    private void BeginNavigationMotion(int previous, int target)
     {
-        if (!IsVisible || IsMinimized || !ClientAreaAnimationsEnabled())
+        _revealSelection = true;
+        if (!IsVisible || IsMinimized || _layoutBuiltins != BuiltinCount || !ClientAreaAnimationsEnabled())
         {
             ResetNavigationMotion();
             return;
         }
 
         long now = Stopwatch.GetTimestamp();
-        int distance = (int)target - (int)previous;
+        int distance = target - previous;
         int direction = Math.Sign(distance);
         bool adjacent = Math.Abs(distance) == 1;
         if (!adjacent)
@@ -108,7 +118,7 @@ internal sealed partial class MainWindowShell
         next.Opacity.RetargetSoft(1f, now, SelectionDuration);
 
         for (int i = 0; i < _navigationMotion.Length; i++)
-            _navigationMotion[i].Selection.RetargetSoft(i == (int)target ? 1f : 0f, now, SelectionDuration);
+            _navigationMotion[i].Selection.RetargetSoft(i == target ? 1f : 0f, now, SelectionDuration);
         _navigationAnimating = true;
 
         if (!PageMotionRunning)
@@ -126,7 +136,7 @@ internal sealed partial class MainWindowShell
         RequestAnimationFrame();
     }
 
-    private int FindHighlight(MainNavTab target)
+    private int FindHighlight(int target)
     {
         int available = 0;
         float smallest = float.MaxValue;
@@ -151,9 +161,9 @@ internal sealed partial class MainWindowShell
     {
         long now = Stopwatch.GetTimestamp();
         int hoverDuration = ClientAreaAnimationsEnabled() ? HoverDuration : 0;
-        for (int i = 0; i < NavigationItems.Length; i++)
+        for (int i = 0; i < NavigationCount; i++)
         {
-            string id = NavigationItems[i].Id;
+            string id = i < BuiltinCount ? NavigationItems[i].Id : _extensions[i - BuiltinCount].Page.NavigationId;
             ref var motion = ref _navigationMotion[i];
             motion.Hover.RetargetSoft(_hit.IsHover(id) ? 1f : 0f, now, hoverDuration);
             motion.Press.RetargetSoft(_hit.IsActive(id) ? 1f : 0f, now, hoverDuration == 0 ? 0 : 85);
@@ -168,7 +178,7 @@ internal sealed partial class MainWindowShell
     {
         bool changed = _navigationDirty;
         _navigationDirty = _navigationAnimating = false;
-        for (int i = 0; i < NavigationItems.Length; i++)
+        for (int i = 0; i < _navigationMotion.Length; i++)
         {
             ref var motion = ref _navigationMotion[i];
             ref var highlight = ref _navigationHighlights[i];
@@ -186,13 +196,14 @@ internal sealed partial class MainWindowShell
         float expanded = Math.Clamp((bounds.Width - UiMetrics.NavCollapsedWidth) /
             (UiMetrics.NavExpandedWidth - UiMetrics.NavCollapsedWidth), 0f, 1f);
         float inset = float.Lerp(12f, 14f, expanded);
-        var row = new UiRect(bounds.X + inset, bounds.Y + 22f, bounds.Width - 2f * inset, UiMetrics.NavItemHeight);
+        var row = new UiRect(bounds.X + inset, bounds.Y + 22f - (_navScroll?.Offset ?? 0), bounds.Width - 2f * inset, UiMetrics.NavItemHeight);
         int count = NavigationCount;
+        int selectedIndex = SelectedIndex;
         for (int i = 0; i < count; i++)
         {
             ref var motion = ref _navigationMotion[i];
             float hover = motion.Hover.Value * (1f - motion.Selection.Value);
-            var rect = row.Offset(0f, ItemOffset((MainNavTab)i));
+            var rect = row.Offset(0f, ItemOffset(i));
             if (hover > 0f)
                 g.FillRoundedRect(ScaleRect(rect, 1f - .06f * motion.Press.Value), UiMetrics.NavItemRadius, _theme.NavHover.WithAlphaFraction(hover));
         }
@@ -203,33 +214,43 @@ internal sealed partial class MainWindowShell
             if (highlight.Opacity.Value <= 0f) continue;
             var rect = row.Offset(0f, highlight.Offset.Value);
             float stretch = highlight.Travel.Running ? highlight.Stretch : 0f;
-            float press = _navigationMotion[(int)highlight.Tab].Press.Value;
+            float press = _navigationMotion[highlight.Tab].Press.Value;
             float scale = 1f - .06f * press;
             g.FillRoundedRect(ScaleRect(rect, scale, stretch), UiMetrics.NavItemRadius, _theme.NavSelected.WithAlphaFraction(highlight.Opacity.Value));
         }
 
         for (int i = 0; i < count; i++)
         {
-            var item = NavigationItems[i];
-            var rect = row.Offset(0f, ItemOffset((MainNavTab)i));
+            var rect = row.Offset(0f, ItemOffset(i));
+            if (rect.Bottom < _navigationPatch.Y || rect.Y - GroupHeight > _navigationPatch.Bottom) continue;
+            var extra = i < BuiltinCount ? default : _extensions[i - BuiltinCount];
+            var page = extra.Page;
+            var item = page == null ? NavigationItems[i] : new UiSwitchSegment(page.NavigationId, "", page.Nav.Icon);
             var motion = _navigationMotion[i];
-            bool selected = _extension == null && (int)_currentTab == i;
-            string label = L10n.T(item.LabelKey);
+            bool selected = i == selectedIndex;
+            string label = page == null ? L10n.T(item.LabelKey) :
+                page.Tree.PageTitle is { Length: > 0 } title ? title : page.PageLabel;
+            if (page != null) DrawGroup(g, rect, extra.Header, expanded);
             if (registerTargets)
             {
+                string description = page?.PageLabel ?? label;
+                if (page?.Nav.Badge is { Length: > 0 } badge) description += " · " + badge;
                 bool labelClipped = rect.Width > 60f && UiPrimitives.MeasureTextWidth(label, UiMetrics.NavFontSize, selected ? 600 : 400) > rect.Width - 52f;
-                _hit.Add(item.Id, rect, UiCursorKind.Hand, _config.MainSidebarCollapsed || _sidebarMotion.Running || labelClipped ? label : null);
-                _hit.Describe(item.Id, label, UiAccessibleRole.PageTab, selected);
+                _hit.Add(item.Id, rect, UiCursorKind.Hand, page != null || _config.MainSidebarCollapsed || _sidebarMotion.Running || labelClipped ? description : null);
+                _hit.Describe(item.Id, description, UiAccessibleRole.PageTab, selected);
             }
             var idle = UiColor.Blend(_theme.TextSecondary, _theme.TextPrimary, .45f * motion.Hover.Value);
             var color = UiColor.Blend(idle, _theme.Accent, motion.Selection.Value);
             float scale = 1f - .06f * motion.Press.Value;
             float iconInset = float.Lerp((UiMetrics.NavItemHeight - 19f) * .5f, 14f, expanded);
             var icon = new UiRect(rect.X + iconInset, rect.CenterY - 9.5f, 19f, 19f);
-            g.DrawIcon(item.Icon, ScaleRect(icon, scale * (1f + .05f * motion.Selection.Value)), color, 1.8f);
-            if (rect.Width > 60f)
+            icon = ScaleRect(icon, scale * (1f + .05f * motion.Selection.Value));
+            if (page?.Nav.Path is { } path) PluginPainter.DrawVector(g, path, icon, color, 1.8f * icon.Width / 24);
+            else g.DrawIcon(item.Icon, icon, color, 1.8f);
+            float reserve = page == null ? 0 : DrawNavBadge(g, rect, icon, page.Nav, expanded);
+            if (rect.Width > 60f + reserve)
             {
-                var text = new UiRect(rect.X + 44f, rect.Y, rect.Width - 52f, rect.Height);
+                var text = new UiRect(rect.X + 44f, rect.Y, rect.Width - 52f - reserve, rect.Height);
                 if (scale != 1f)
                     g.PushTransform(D2dMatrix3x2.ScaleTranslate(scale, text.CenterX * (1f - scale), text.CenterY * (1f - scale)));
                 g.DrawText(label, text, _theme.TextPrimary.WithAlphaFraction(expanded),
@@ -268,7 +289,7 @@ internal sealed partial class MainWindowShell
         float left = MathF.Floor(_pageViewport.X * dpi) / dpi;
         var bounds = new UiRect(left, top, MathF.Ceiling(_pageViewport.Right * dpi) / dpi - left,
             MathF.Ceiling(_pageViewport.Bottom * dpi) / dpi - top);
-        if (!_sidebarMotion.Running && g.BeginSnapshot(bounds, dpi) is { } snapshot)
+        if (_extension == null && !_sidebarMotion.Running && g.BeginSnapshot(bounds, dpi) is { } snapshot)
         {
             _pageSnapshotBounds = bounds;
             try { DrawPage(snapshot, content, dock); }
@@ -298,7 +319,8 @@ internal sealed partial class MainWindowShell
     private void DrawPage(D2dTarget g, UiRect content, IViewDockPage? dock)
     {
         _hit.PushClip(_pageViewport);
-        _activePage!.Render(g, _theme, _hit, content);
+        if (_extension != null) PluginPainter.Paint(this, g, _theme, content, _extension, viewport: _pageViewport);
+        else _activePage!.Render(g, _theme, _hit, content);
         _hit.PopClip();
         dock?.RenderDock(g, _theme, _hit, _pageViewport.X);
     }

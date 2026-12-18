@@ -7,6 +7,12 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class ApplicationHost
 {
     internal NativeApplicationWindow PluginWindow => _window;
+    internal void PluginNavigationChanged(bool layout = true)
+    {
+        if (_disposed || mainView == null) return;
+        if (layout) mainView.CheckExtension();
+        if (mainView.IsVisible && !mainView.IsMinimized) mainView.Invalidate();
+    }
     internal void PluginViewsChanged()
     {
         if (_disposed) return;
@@ -27,6 +33,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
     private bool _registered;
     private volatile bool _failed;
     internal ApplicationHost Host => slot.Host.Shell!;
+    internal PluginSlot Slot => slot;
     private long Order => slot.Order;
     internal string Title => slot.Manifest.Title;
     internal bool HasMultipleUntitledPages => _views.Values.Count(v => v.Slot == "main.sidebar" && v.Tree.PageTitle.Length == 0) > 1;
@@ -85,6 +92,8 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
                     (target == "main.sidebar" || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
                 var tree = new PluginUiTree(data, Has("audio.analysis"));
                 var next = new PluginView(this, id, target, tree);
+                if (data.Get("nav") is { ValueKind: not JsonValueKind.Undefined } nav)
+                    next.PatchNavigation(nav, initial: true);
                 if (_views.Remove(id, out var old)) old.Dispose();
                 _views.Add(id, next);
                 Send(new("ui.suspend", Id: id));
@@ -102,6 +111,9 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
             case "ui.patch_state":
                 view.Tree.Patch(data);
                 break;
+            case "ui.patch_nav":
+                view.PatchNavigation(data);
+                return;
             case "canvas.draw_list":
                 view.SetCommands(f.Node ?? "", data);
                 break;
@@ -132,6 +144,11 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
                     foreach (var view in ui._views.Values)
                         if (view.Slot == "main.sidebar") yield return view;
     }
+
+    // Order groups by their earliest page, preserving activation order on ties.
+    internal static PluginView[] Sidebar() => Pages().Where(p => !p.Hidden).OrderBy(p => p.Order)
+        .GroupBy(p => p.Group.Length == 0 ? p.NavigationId : "group/" + p.Group, StringComparer.Ordinal)
+        .SelectMany(group => group).ToArray();
 
     internal void Disconnect() => Host?.PostContinuation(Detach);
 

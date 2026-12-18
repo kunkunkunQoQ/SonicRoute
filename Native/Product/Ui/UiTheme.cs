@@ -278,7 +278,7 @@ internal sealed class UiThemePalette
         };
     }
 
-    private static double Luminance(UiColor c)
+    internal static double Luminance(UiColor c)
     {
         static double Lin(byte ch)
         {

@@ -34,7 +34,7 @@ internal sealed partial class MainWindowShell
         Invalidate();
     }
 
-    private void DrawThemeSwitch(D2dTarget g, UiRect nav)
+    private void LayoutThemeSwitch(UiRect nav)
     {
         bool rail = nav.Width < 118f;
         float width = rail ? 40f : nav.Width - 16f;
@@ -63,7 +63,6 @@ internal sealed partial class MainWindowShell
         _themeSwitchVertical = rail;
         _themeSwitchLabels = showLabels;
         _themeSwitchWidths = (fractions[0], fractions[1], fractions[2]);
-        DrawThemeSelector(g, registerTargets: true);
     }
 
     protected override void OnRenderAnimationPatch(D2dTarget g, UiRect patch)

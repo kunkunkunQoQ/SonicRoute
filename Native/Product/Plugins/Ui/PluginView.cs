@@ -8,6 +8,27 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal readonly PluginUi Client = client;
     internal readonly string Id = id, Slot = slot;
     internal readonly PluginUiTree Tree = tree;
+    internal readonly string NavigationId = slot == "main.sidebar" ? $"nav.plugin/{client.Slot.Manifest.Id}/{id}" : "";
+    internal PluginNavigation Nav { get; private set; } = new();
+    internal PluginNavPreference? Preference => Client.Slot.State.Navigation?.GetValueOrDefault(Id) is { Valid: true } p ? p : null;
+    internal int Order => Preference?.Order ?? Nav.Order;
+    internal bool Hidden => Preference?.Hidden ?? Nav.Hidden;
+    internal string Group => Preference?.Group ?? Nav.Group;
+    private long _navWindow;
+    private int _navUpdates;
+
+    internal void PatchNavigation(JsonElement data, bool initial = false)
+    {
+        PluginManifest.Check(Slot == "main.sidebar");
+        long now = Environment.TickCount64;
+        if (now - _navWindow >= 1000) { _navWindow = now; _navUpdates = 0; }
+        PluginManifest.Check(initial || ++_navUpdates <= 10);
+        var next = Nav.Patch(data);
+        if (next == Nav) return;
+        bool layout = next.Order != Nav.Order || next.Group != Nav.Group || next.Hidden != Nav.Hidden;
+        Nav = next;
+        if (!initial && (layout || !Hidden)) Client.Host?.PluginNavigationChanged(layout);
+    }
     internal string PageLabel => Tree.PageTitle is { Length: > 0 } title ? $"{title} · {Client.Title}" :
         Client.HasMultipleUntitledPages ? $"{Client.Title} · {Id}" : Client.Title;
     internal readonly Dictionary<string, JsonElement[]> Lists = [];

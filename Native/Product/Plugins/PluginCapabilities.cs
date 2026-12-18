@@ -48,6 +48,7 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
             features.AddRange(["ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind"]);
         if (m.Permissions.Contains("ui.visuals")) features.AddRange(["canvas.surface", "theme.override"]);
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
+        if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav"]);
         return new(m.Permissions, slots, Topics.Concat(Analysis).Where(t => AllowsEvent(m, t)).ToArray(),
             AllowsSlot(m, "main.sidebar"), ViewLimit, PluginUiTree.MaxNodes, CommandLimit, FrameLimit,
             slots.Length == 0 ? [] : Elements.Where(w => AllowsWidget(w, m.Permissions.Contains("audio.analysis"))).ToArray(),

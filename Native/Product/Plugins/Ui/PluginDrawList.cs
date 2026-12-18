@@ -163,7 +163,11 @@ internal sealed partial class PluginPainter
     private void Path(string path, UiRect r, UiColor color, float stroke)
     {
         if (path.Length > 2048) return;
-        var tokens = path.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries);
+        DrawVector(g, path.Split([' ', ','], StringSplitOptions.RemoveEmptyEntries), r, color, stroke);
+    }
+
+    internal static void DrawVector(D2dTarget target, string[] tokens, UiRect r, UiColor color, float stroke)
+    {
         float x = 0, y = 0, startX = 0, startY = 0;
         int i = 0;
         float X() => r.X + Math.Clamp(UiData.Number(tokens[i++]), -256, 256) * r.Width / 24;
@@ -173,9 +177,9 @@ internal sealed partial class PluginPainter
             switch (tokens[i++])
             {
                 case "M" when i + 2 <= tokens.Length: startX = x = X(); startY = y = Y(); break;
-                case "L" when i + 2 <= tokens.Length: g.DrawLine(x, y, x = X(), y = Y(), color, stroke); break;
-                case "C" when i + 6 <= tokens.Length: g.DrawCubicBezier(x, y, X(), Y(), X(), Y(), x = X(), y = Y(), color, stroke); break;
-                case "Z": g.DrawLine(x, y, x = startX, y = startY, color, stroke); break;
+                case "L" when i + 2 <= tokens.Length: target.DrawLine(x, y, x = X(), y = Y(), color, stroke); break;
+                case "C" when i + 6 <= tokens.Length: target.DrawCubicBezier(x, y, X(), Y(), X(), Y(), x = X(), y = Y(), color, stroke); break;
+                case "Z": target.DrawLine(x, y, x = startX, y = startY, color, stroke); break;
                 default: return;
             }
         }

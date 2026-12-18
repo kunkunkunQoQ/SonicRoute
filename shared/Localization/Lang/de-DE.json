@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "Seitenleiste",
+  "Plugin.NavOrder": "Reihenfolge",
+  "Plugin.NavShow": "In der Seitenleiste anzeigen",
   "Plugin.PageAccess": "Plugin-Seite",
   "Plugin.ModifyAccess": "Oberfläche und Tastenkürzel ändern",
   "Plugin.VisualAccess": "Designs und native Grafik",

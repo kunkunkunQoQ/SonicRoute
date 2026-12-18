@@ -83,6 +83,32 @@ internal static class PluginUiChecks
             "invalid page label rejected before replacement");
         client.Apply(new("ui.patch_state",Id:"second",Ui:Json("""{"gain":1}""")));
         check(pages[0].Tree.State.Count == 0 && pages[1].Tree.State["gain"] == "1", "page patches are independent");
+        check(caps.Features.Contains("ui.patch_nav") && caps.Features.Contains("ui.sidebar"), "sidebar capability discovery");
+        void Nav(string id, string patch) => client.Apply(new("ui.patch_nav", Id:id, Ui:Json(patch)));
+        Nav("first", """{"group":"Studio","order":20,"icon":"Speaker"}""");
+        Nav("second", """{"group":"Studio","order":10,"path":"M 2 10 L 12 20 L 22 4"}""");
+        client.Apply(new("ui.set_view", Id:"middle", Ui:Json("""
+            {"slot":"main.sidebar","nav":{"order":15,"group":"Other"},"root":{"type":"text"}}
+            """)));
+        check(PluginUi.Sidebar().Select(p=>p.Id).SequenceEqual(["second","first","middle"]) &&
+            pages[0].Nav.Icon == UiIcon.Speaker && pages[1].Nav.Path != null, "stable grouped order and both icon forms");
+        var stableId = pages[1].NavigationId;
+        Nav("second", """{"badge":"LIVE","badgeColor":"@success"}""");
+        check(pages[1].NavigationId == stableId && pages[1].Nav.Badge == "LIVE" && pages[1].Tree.State["gain"] == "1",
+            "badge patch retains page, state and hit identity");
+        reject(()=>Nav("second", """{"order":-1,"path":"M 0 0 L 99 2"}"""), "reject overflowing icon before changing order");
+        reject(()=>Nav("second", """{"badge":"1234567"}"""), "badge length bound");
+        check(pages[1].Order == 10 && pages[1].Nav.Badge == "LIVE", "invalid navigation patch is atomic");
+        Nav("second", """{"hidden":true}""");
+        check(PluginUi.Sidebar().Length == 2 && PluginUi.Pages().Count() == 3, "hidden page remains manageable");
+        slot.SetNavigation("second", new(-5, "Local", false));
+        Nav("second", """{"order":300,"group":"Other","hidden":true,"badge":""}""");
+        check(PluginUi.Sidebar()[0] == pages[1] && pages[1].Group == "Local" && pages[1].Nav.Badge == "" &&
+            slot.Files.Load(slot.Manifest.Id).Navigation?["second"] == new PluginNavPreference(-5, "Local", false),
+            "local preferences persist and override later plugin changes");
+        slot.SetNavigation("second", null);
+        check(pages[1].Hidden && pages[1].Order == 300, "reset restores plugin defaults");
+        client.Apply(new("ui.remove_view", Id:"middle"));
         client.Apply(new("ui.remove_view",Id:"second"));
         check(pages[1].Disposed && PluginUi.Pages().Single() == pages[0] && pages[0].PageLabel == slot.Manifest.Title, "removing one page preserves sibling");
         client.Apply(new("ui.remove_view",Id:"first"));
@@ -91,6 +117,7 @@ internal static class PluginUiChecks
         client.Apply(new("theme.override",Ui:Json("""{"radius":16,"accent":"#112233"}""")));
         check(PluginSkin.Current?.Radius==16,"theme applied");
         client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"osd.replace","root":{"type":"canvas"}}""")));
+        reject(()=>Nav("test", """{"badge":"X"}"""), "only sidebar views accept navigation patches");
         reject(()=>client.Apply(new("ui.set_view",Id:"other",Ui:Json("""{"slot":"osd.replace","root":{"type":"box"}}"""))),
             "non-sidebar slots still have one owner per plugin");
         var view=PluginUi.Find("osd.replace")!;

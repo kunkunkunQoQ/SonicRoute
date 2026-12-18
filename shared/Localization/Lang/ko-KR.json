@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "사이드바 페이지",
+  "Plugin.NavOrder": "순서",
+  "Plugin.NavShow": "사이드바에 표시",
   "Plugin.PageAccess": "플러그인 페이지",
   "Plugin.ModifyAccess": "UI 및 단축키 변경",
   "Plugin.VisualAccess": "테마 및 네이티브 그리기",

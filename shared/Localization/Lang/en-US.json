@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "Sidebar pages",
+  "Plugin.NavOrder": "Order",
+  "Plugin.NavShow": "Show in sidebar",
   "Plugin.PageAccess": "Plugin page",
   "Plugin.ModifyAccess": "Modify UI and hotkeys",
   "Plugin.VisualAccess": "Themes and native drawing",

@@ -46,6 +46,21 @@ internal sealed class PluginSlot
     internal void Save() { lock (State) Files.Save(Manifest.Id, Dsp == null ? State : State with { Approval = null }); }
     internal Dictionary<string, string> Settings() { lock (State) return new(State.Settings); }
 
+    internal void SetNavigation(string id, PluginNavPreference? preference)
+    {
+        PluginManifest.Check(Manifest.Runtime == "process" && Manifest.Permissions.Contains("ui.page") &&
+            PluginManifest.Identifier(id) && preference?.Valid != false);
+        lock (State)
+        {
+            var next = new Dictionary<string, PluginNavPreference>(State.Navigation ?? []);
+            if (preference == null) next.Remove(id);
+            else next[id] = preference;
+            PluginManifest.Check(next.Count <= 128);
+            Files.Save(Manifest.Id, State with { Navigation = next });
+            State.Navigation = next;
+        }
+    }
+
     internal bool Configure(PluginField field, string value)
     {
         if (Dsp is { } dsp && dsp.Fields.FirstOrDefault(f => f.Key == field.Key) is { } parameter)

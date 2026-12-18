@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "サイドバーのページ",
+  "Plugin.NavOrder": "順序",
+  "Plugin.NavShow": "サイドバーに表示",
   "Plugin.PageAccess": "プラグインページ",
   "Plugin.ModifyAccess": "UI とショートカットの変更",
   "Plugin.VisualAccess": "テーマとネイティブ描画",

@@ -357,7 +357,7 @@ internal sealed class UiScrollState
 
     public void EndDrag() => Dragging = false;
 
-    public void Draw(D2dTarget g, UiThemePalette t, UiHitMap hit, string hitId, UiRect viewportRect)
+    public void Draw(D2dTarget g, UiThemePalette t, UiHitMap hit, string hitId, UiRect viewportRect, float trackWidth = UiMetrics.ScrollBarWidth)
     {
         ViewportHeight = viewportRect.Height;
         Clamp();
@@ -367,7 +367,7 @@ internal sealed class UiScrollState
             return;
         }
 
-        float width = MathF.Min(UiMetrics.ScrollBarWidth, viewportRect.Width);
+        float width = MathF.Min(trackWidth, viewportRect.Width);
         float inset = MathF.Min(2f, viewportRect.Height * .25f);
         TrackRect = new UiRect(viewportRect.Right - width, viewportRect.Y + inset, width, viewportRect.Height - 2f * inset);
         hit.RegisterScroll(this, viewportRect);

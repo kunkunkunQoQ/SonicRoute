@@ -128,6 +128,7 @@ internal sealed record PluginState
     public string? LastError { get; set; }
     public Dictionary<string, string> Settings { get; init; } = [];
     public Dictionary<string, string>? Parameters { get; set; }
+    public Dictionary<string, PluginNavPreference>? Navigation { get; set; }
     public Dictionary<string, PluginRoute> Sources { get; init; } = [];
     public Dictionary<string, MirrorGainState> Outputs { get; init; } = [];
     public string? Target { get; set; }
@@ -144,6 +145,7 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
 [JsonSerializable(typeof(PluginManifest))]
 [JsonSerializable(typeof(PluginField[]))]
+[JsonSerializable(typeof(PluginNavPatch))]
 [JsonSerializable(typeof(PluginFrame))]
 [JsonSerializable(typeof(PluginState))]
 [JsonSerializable(typeof(Dictionary<string, string>))]

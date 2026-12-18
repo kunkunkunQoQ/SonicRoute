@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "Боковая панель",
+  "Plugin.NavOrder": "Порядок",
+  "Plugin.NavShow": "Показывать на боковой панели",
   "Plugin.PageAccess": "Страница плагина",
   "Plugin.ModifyAccess": "Изменение интерфейса и горячих клавиш",
   "Plugin.VisualAccess": "Темы и отрисовка",

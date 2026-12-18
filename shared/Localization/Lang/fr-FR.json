@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "Barre latérale",
+  "Plugin.NavOrder": "Ordre",
+  "Plugin.NavShow": "Afficher dans la barre latérale",
   "Plugin.PageAccess": "Page du module",
   "Plugin.ModifyAccess": "Modifier l’interface et les raccourcis",
   "Plugin.VisualAccess": "Thèmes et dessin natif",

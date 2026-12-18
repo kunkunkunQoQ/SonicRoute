@@ -18,7 +18,7 @@
 4. 可选导入 `Gain.srplugin`，为 DSP 选中本机应用、插件源、分组或具体转发边。启用后展开卡片，调整增益或旁路，观察输入与输出的振幅曲线。默认增益 50%，作用于捕获或转发信号，Windows 直接播放的主输出保持原样。
 5. 停用可释放运行资源。更新时点击卡片的移除按钮，确认后宿主会停用插件并删除安装包目录。然后导入新版并重新确认。导入拒绝覆盖同 ID，重装会重置宿主侧设置，独立数据目录保留。
 
-6. 导入 `Studio.srplugin`（[进程](../examples/Plugins/Studio/Program.cs) · [视图](../examples/Plugins/Studio/view.json)），进入 Signal Studio，播放其他应用的音频。观察电平、频谱、矢量峰值条和右上角像素色条。拖动曲线和滑块，点 Reset 复位。切到 FFT 页可查看全尺寸频谱。该示例只编辑曲线，不处理播放信号。
+6. 导入并启用 `Studio.srplugin`（[进程](../examples/Plugins/Studio/Program.cs) · [视图](../examples/Plugins/Studio/view.json)）。展开侧边栏，在 Signal Studio 分组点波形图标进入信号监测，`LIVE` 徽标随页面显示或挂起。播放其他应用的音频，观察电平、频谱、矢量峰值条和右上角像素色条。拖动曲线和滑块，点 Reset 复位。点柱形图标进入 FFT 页，`32` 表示频段数。示例仅编辑曲线，不处理播放信号。
 
 源码见 [Probe](../examples/Plugins/Probe/Program.cs)、[Probe 清单](../examples/Plugins/Probe/plugin.json)、[Gain](../examples/Plugins/Gain/Gain.c) 和 [宿主](../Native/Product/Plugins/)。
 
@@ -159,7 +159,7 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 仅声明 `ui.page` 的插件会收到类似以下回复（`widgets` 节选）。查询不会注册界面或订阅事件。`multiPage` 表示可创建多个侧栏页。`widgets` 列出可用节点类型，`features` 列出已授权的扩展能力。插件应按名称探测，旧宿主缺少这两个数组时沿用基础组件、内联样式和静态指令。请忽略新增的回复字段。每个视图分别计算节点数、指令总数和每秒提交帧数。
 
 ```json
-{"type":"host.capabilities","id":"query","api":1,"ok":true,"capabilities":{"permissions":["ui.page"],"slots":["main.sidebar"],"events":[],"multiPage":true,"maxViews":16,"maxNodes":256,"maxCommands":512,"maxFps":60,"widgets":["row","text","slider","canvas"],"features":["ui.patch_state","ui.styles","ui.component_args","canvas.draw_list","canvas.bind"]}}
+{"type":"host.capabilities","id":"query","api":1,"ok":true,"capabilities":{"permissions":["ui.page"],"slots":["main.sidebar"],"events":[],"multiPage":true,"maxViews":16,"maxNodes":256,"maxCommands":512,"maxFps":60,"widgets":["row","text","slider","canvas"],"features":["ui.patch_state","ui.styles","ui.component_args","canvas.draw_list","canvas.bind","ui.sidebar","ui.patch_nav"]}}
 ```
 
 ### 视图与插槽
@@ -172,7 +172,7 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 
 | 清单权限 | slot | 矩形与上下文 |
 | --- | --- | --- |
-| `ui.page` | `main.sidebar` | 独立侧栏页面，支持多个视图 ID。空间不够时从更多菜单打开 |
+| `ui.page` | `main.sidebar` | 独立侧栏页面，支持多个视图 ID。超出可用高度时用滚轮或滚动条浏览，底部主题切换保持固定 |
 | `ui.modify_existing` | `main.header.actions` | 主标题和系统按钮之间的区域 |
 | `ui.visuals` | `main.backdrop`, `main.overlay` | 主窗背景与前景，受窗口圆角裁剪。装饰节点不声明手势时透传点击 |
 | `ui.modify_existing` | `quickpanel.header`, `quickpanel.footer`, `quickpanel.app_row.trailing` | 标题右侧、底栏右侧和各应用行尾。行上下文是应用 identity。设备报错时优先显示错误 |
@@ -184,6 +184,30 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 | `ui.visuals` | 其他 | 主题覆写和共享像素面，像素面还须有目标插槽权限 |
 
 同一进程最多 16 个视图，`main.sidebar` 可按不同 ID 并列，其他插槽各限一个。侧栏页可在 `ui` 中设置 `title` 和语言映射 `titles`，按当前语言、`en-US`、`title` 顺序回退。标题最长 96 字符，不能含控制或格式字符。宿主保留插件名以标识来源，未给标题时显示插件名，存在多个未命名页时追加视图 ID。每个页面单独接收状态补丁、挂起与恢复。不同进程的侧栏页面并列，其他同名插槽优先使用最后启用的在线实例。使用相同 ID 重新提交可替换视图，并释放旧的画布、映射和交互状态。发送 `{"type":"ui.remove_view","id":"studio"}` 撤下视图。断管、超时、停用或重启会清除本会话的注册，重新选取仍在线的提供方，没有提供方则恢复原生界面。重连需要重新注册。
+
+### 原生侧边栏入口
+
+`ui.sidebar` 表示支持可选的 `ui.nav`。宿主将页面排在内置导航之后，统一处理悬停、按压、选中、切页、折叠和高 DPI。标题使用 `ui.title` 和 `ui.titles`，提示与无障碍名称保留插件来源。未提供 `nav` 时使用默认拼图图标。
+
+```json
+{"type":"ui.set_view","id":"studio","ui":{"slot":"main.sidebar","title":"Monitor","titles":{"zh-CN":"信号监测"},"nav":{"group":"Signal Studio","order":10,"path":"M 2 12 L 6 12 L 9 4 L 13 20 L 16 9 L 18 12 L 22 12","badgeColor":"#36D5AB"},"root":{"type":"text","text":"Signal Studio"}}}
+```
+
+| 字段 | 规则 |
+| --- | --- |
+| `icon` 或 `path` | 二选一。`icon` 使用[内置图标名](../Native/Product/Ui/UiIcons.cs)，例如 `Speaker`、`Microphone`、`Plugins`。`path` 是 24 × 24 坐标系内的线条，跟随主题和选中颜色。由 `M x y` 起笔，支持 `L x y`、`C x1 y1 x2 y2 x y` 和 `Z`。命令与数字用空格或逗号隔开，坐标 0–24，至少一段线或曲线，最多 1024 字符、192 个标记。 |
+| `order`、`group` | 整数 −999 至 999，默认 0，较小值靠前。非空同名组连续排列，区分大小写，最长 32 字符。组的位置取首个可见页面的顺序，组内同序保留原注册顺序。空字符串取消分组。 |
+| `hidden` | 默认 `false`。隐藏保留页面和状态，当前页被隐藏、撤下或断开时返回插件管理。 |
+| `badge`、`badgeColor` | 徽标是最多 6 个 UTF-16 代码单元的字符串。`""` 清除，`"•"` 显示圆点，其他文字或数字在展开时显示为标签、折叠时显示为圆点。颜色可用主题令牌或十六进制色，默认 `@accent`。 |
+
+确认 `features` 包含 `ui.patch_nav` 后，可单独修改入口，每个视图每秒最多 10 次。`ui` 直接放需要变更的字段，未提供的字段保持原值。无需重新提交组件树。页面挂起后停止高频刷新，可在可见性变化时更新一次徽标。以下为两条独立消息。
+
+```jsonl
+{"type":"ui.patch_nav","id":"studio","ui":{"badge":"LIVE"}}
+{"type":"ui.patch_nav","id":"studio","ui":{"badge":"","icon":"Speaker"}}
+```
+
+用户可在插件详情的「侧边栏页面」中设置分组、顺序和显示开关。设置按插件 ID 与视图 ID 本地保存，仅覆盖用户改过的字段。还原按钮恢复插件当前声明值。请在更新版本时保留稳定的视图 ID。
 
 ### 声明式树、模板与状态
 

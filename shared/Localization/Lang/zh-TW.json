@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "側邊欄頁面",
+  "Plugin.NavOrder": "順序",
+  "Plugin.NavShow": "在側邊欄顯示",
   "Plugin.PageAccess": "獨立外掛頁面",
   "Plugin.ModifyAccess": "修改介面與快速鍵",
   "Plugin.VisualAccess": "佈景與原生繪圖",

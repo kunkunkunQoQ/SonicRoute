@@ -15,7 +15,14 @@ Environment.SetEnvironmentVariable("SR_PLUGIN_TOKEN", null);
 using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(4));
 var tick = heartbeat.WaitForNextTickAsync().AsTask();
 var line = input.ReadLineAsync();
-bool running=false, registered=false;
+bool running=false, registered=false, nav=false;
+void ShowLive(bool live)
+{
+    running = live;
+    if (nav) output.WriteLine(live
+        ? """{"type":"ui.patch_nav","id":"studio","ui":{"badge":"LIVE"}}"""
+        : """{"type":"ui.patch_nav","id":"studio","ui":{"badge":""}}""");
+}
 while (true)
 {
     if (await Task.WhenAny(tick,line)==tick)
@@ -42,9 +49,15 @@ while (true)
             break;
         case "host.capabilities":
             var caps = msg.GetProperty("capabilities");
+            nav = caps.TryGetProperty("features", out var features) && features.EnumerateArray().Any(p => p.GetString() == "ui.patch_nav");
+            if (running) ShowLive(true);
             if (caps.GetProperty("multiPage").GetBoolean() &&
                 caps.GetProperty("permissions").EnumerateArray().Any(p => p.GetString() == "audio.analysis"))
-                output.WriteLine("""{"type":"ui.set_view","id":"analyzer","ui":{"slot":"main.sidebar","title":"FFT","root":{"type":"column","gap":12,"children":[{"type":"spectrum","weight":1},{"type":"meter","height":20}]}}}""");
+                output.WriteLine("""
+                    {"type":"ui.set_view","id":"analyzer","ui":{"slot":"main.sidebar","title":"FFT",
+                    "nav":{"group":"Signal Studio","order":20,"path":"M 3 13 L 3 20 M 8 4 L 8 20 M 13 10 L 13 20 M 18 6 L 18 20 M 22 15 L 22 20","badge":"32","badgeColor":"@accent"},
+                    "root":{"type":"column","gap":12,"children":[{"type":"text","text":"FFT   /   32 BANDS","style":{"fontSize":19,"fontWeight":700}},{"type":"spectrum","weight":1},{"type":"meter","height":20}]}}}
+                    """.ReplaceLineEndings(""));
             break;
         case "canvas.surface":
             using (var map=MemoryMappedFile.OpenExisting(Get("map")))
@@ -54,8 +67,8 @@ while (true)
                         writer.Write((y*96+x)*4,0xff000000u | (uint)((x*2<<16) | ((230-y*4)<<8) | 192));
             output.WriteLine("""{"type":"canvas.surface","id":"studio","node":"pixels","ui":{"plane":0,"width":96,"height":32}}""");
             break;
-        case "ui.resume" when Get("id")=="studio": running=true; break;
-        case "ui.suspend" when Get("id")=="studio": running=false; break;
+        case "ui.resume" when Get("id")=="studio": ShowLive(true); break;
+        case "ui.suspend" when Get("id")=="studio": ShowLive(false); break;
         case "ui.event" when Get("verb")=="onClick" && Get("node")=="reset":
             output.WriteLine("""{"type":"ui.patch_state","id":"studio","ui":{"gain0":50,"gain1":50,"gain2":50,"eq":"0.5,0.5,0.5,0.5,0.5"}}""");
             break;

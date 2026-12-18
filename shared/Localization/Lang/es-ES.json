@@ -1,4 +1,7 @@
 {
+  "Plugin.NavPages": "Barra lateral",
+  "Plugin.NavOrder": "Orden",
+  "Plugin.NavShow": "Mostrar en la barra lateral",
   "Plugin.PageAccess": "Página del complemento",
   "Plugin.ModifyAccess": "Modificar interfaz y atajos",
   "Plugin.VisualAccess": "Temas y gráficos nativos",
