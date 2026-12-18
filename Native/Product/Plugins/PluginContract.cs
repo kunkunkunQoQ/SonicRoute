@@ -25,9 +25,11 @@ internal sealed class PluginDefaultConverter : JsonConverter<string>
 
 internal sealed record PluginField(string Key, string Name, string[] Choices,
     [property: JsonConverter(typeof(PluginDefaultConverter))] string Default,
-    string Type = "enum", int? Min = null, int? Max = null, int? MaxLength = null)
+    string Type = "enum", int? Min = null, int? Max = null, int? MaxLength = null,
+    Dictionary<string, string>? Names = null)
 {
     public string[] Choices { get; init; } = Choices ?? [];
+    internal string Label => PluginManifest.Localize(Name, Names);
 
     internal bool Accepts(string? value) => value != null && Type switch
     {
@@ -42,6 +44,7 @@ internal sealed record PluginField(string Key, string Name, string[] Choices,
     internal void Validate()
     {
         PluginManifest.Check(PluginManifest.Identifier(Key) && PluginManifest.Label(Name) &&
+            (Names == null || Names.Values.All(PluginManifest.Label)) &&
             (Type == "enum" ? Choices.Length is >= 2 and <= 64 && Choices.All(PluginManifest.Label) &&
                 Choices.Distinct().Count() == Choices.Length : Choices.Length == 0) &&
             (Type == "int" ? (Min ?? 0) >= -1_000_000_000 && (Max ?? 100) <= 1_000_000_000 &&
@@ -124,6 +127,7 @@ internal sealed record PluginState
     public bool Tripped { get; set; }
     public string? LastError { get; set; }
     public Dictionary<string, string> Settings { get; init; } = [];
+    public Dictionary<string, string>? Parameters { get; set; }
     public Dictionary<string, PluginRoute> Sources { get; init; } = [];
     public Dictionary<string, MirrorGainState> Outputs { get; init; } = [];
     public string? Target { get; set; }
@@ -139,6 +143,7 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
 [JsonSerializable(typeof(PluginManifest))]
+[JsonSerializable(typeof(PluginField[]))]
 [JsonSerializable(typeof(PluginFrame))]
 [JsonSerializable(typeof(PluginState))]
 [JsonSerializable(typeof(Dictionary<string, string>))]

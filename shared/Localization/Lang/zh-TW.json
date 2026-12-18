@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "獨立外掛頁面",
   "Plugin.ModifyAccess": "修改介面與快速鍵",
-  "Plugin.VisualAccess": "佈景、繪圖與貼靠視窗",
+  "Plugin.VisualAccess": "佈景與原生繪圖",
+  "Plugin.Get": "取得外掛程式 ↗",
+  "Plugin.SafeMode": "安全模式已暫停所有外掛程式。您可停用或移除外掛程式，其餘項目會在正常重新啟動後恢復。",
+  "Plugin.SafeRestart": "請先結束執行中的 SonicRoute，再使用 --safe-mode 啟動。",
+  "Plugin.Paused": "已暫停",
+  "Plugin.Curve": "響應曲線",
   "Plugin.EventsAccess": "訂閱系統事件",
   "Plugin.AudioAccess": "分析系統播放音訊",
   "Plugin.Title": "外掛程式",

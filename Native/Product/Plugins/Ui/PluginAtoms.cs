@@ -40,14 +40,7 @@ internal sealed partial class PluginPainter
                 }
                 break;
             case "curve":
-                float[] points = PluginInput.Curve(value);
-                float x = 0, y = 0;
-                for (int i = 0; i < points.Length; i++)
-                {
-                    float nx = r.X + i * r.Width / (points.Length - 1), ny = r.Bottom - r.Height * points[i];
-                    if (i > 0) g.DrawLine(x, y, nx, ny, ink, 2);
-                    g.FillEllipse(x = nx, y = ny, 4, 4, ink);
-                }
+                DrawCurve(g, r, PluginInput.Curve(value), ink, handles: true);
                 break;
             case "knob":
                 float rad = Math.Min(inner.Width, inner.Height) / 2, angle = (ratio * 1.5f - .75f) * MathF.PI;
@@ -91,6 +84,17 @@ internal sealed partial class PluginPainter
             default: return;
         }
         _painted = true;
+    }
+    internal static void DrawCurve(D2dTarget target, UiRect r, ReadOnlySpan<float> points, UiColor ink, bool handles)
+    {
+        float x = 0, y = 0;
+        for (int i = 0; i < points.Length; i++)
+        {
+            float nx = r.X + i * r.Width / (points.Length - 1), ny = r.Bottom - r.Height * points[i];
+            if (i > 0) target.DrawLine(x, y, nx, ny, ink, 2);
+            if (handles) target.FillEllipse(nx, ny, 4, 4, ink);
+            (x, y) = (nx, ny);
+        }
     }
     private void AppIcon(int pid, UiRect r)
     {

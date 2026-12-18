@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "プラグインページ",
   "Plugin.ModifyAccess": "UI とショートカットの変更",
-  "Plugin.VisualAccess": "テーマ、描画、連動ウィンドウ",
+  "Plugin.VisualAccess": "テーマとネイティブ描画",
+  "Plugin.Get": "プラグインを入手 ↗",
+  "Plugin.SafeMode": "セーフモードですべてのプラグインを一時停止しています。無効化または削除したものを除き、次回の通常起動時に再開します。",
+  "Plugin.SafeRestart": "実行中の SonicRoute を終了してから --safe-mode で起動してください。",
+  "Plugin.Paused": "一時停止中",
+  "Plugin.Curve": "応答曲線",
   "Plugin.EventsAccess": "システムイベントの購読",
   "Plugin.AudioAccess": "システム再生音の解析",
   "Plugin.Title": "プラグイン",

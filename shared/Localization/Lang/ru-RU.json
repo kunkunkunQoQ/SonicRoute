@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "Страница плагина",
   "Plugin.ModifyAccess": "Изменение интерфейса и горячих клавиш",
-  "Plugin.VisualAccess": "Темы, графика и связанные окна",
+  "Plugin.VisualAccess": "Темы и отрисовка",
+  "Plugin.Get": "Получить плагины ↗",
+  "Plugin.SafeMode": "В безопасном режиме все плагины приостановлены. Вы можете отключить или удалить плагины. Остальные возобновят работу при обычном запуске.",
+  "Plugin.SafeRestart": "Закройте запущенный экземпляр SonicRoute перед запуском с --safe-mode.",
+  "Plugin.Paused": "Приостановлен",
+  "Plugin.Curve": "Кривая отклика",
   "Plugin.EventsAccess": "Подписка на события системы",
   "Plugin.AudioAccess": "Анализ системного звука",
   "Plugin.Title": "Плагины",

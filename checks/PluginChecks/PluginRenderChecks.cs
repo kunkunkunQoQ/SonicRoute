@@ -38,6 +38,14 @@ internal static class PluginRenderChecks
             check(input.Hover?.Id=="zone" && input.Hover.Local(20,20).X==8,"hit coordinates use inverse transform");
             input.Move(34,34);
             check(input.Hover==null,"clip limits hit testing");
+            using var bar = System.Text.Json.JsonDocument.Parse("""
+                [{"op":"rect","color":"#0088FF","w":{"$bind":"peak","scale":60,"offset":2}}]
+                """);
+            view.SetCommands(view.Tree.Root.Id, bar.RootElement);
+            view.Tree.Set("peak","0.25");
+            check(Draw() && Read(16,10) == unchecked((int)0xff0088ff) && Read(18,10)==0, "bound D2D extent");
+            view.Tree.Set("peak","0.8");
+            check(Draw() && Read(42,10) == unchecked((int)0xff0088ff), "state patch redraws retained commands");
             view.Lists.Clear();
             view.SurfaceId=view.Tree.Root.Id;
             view.Surface=new(64,64);

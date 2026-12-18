@@ -103,9 +103,12 @@ internal sealed class PluginSession(PluginSlot slot)
                         Dispatch(msg, () => slot.Host.ControlAsync(msg));
                         break;
                     case "ui.set_view" or "ui.patch_state" or "ui.remove_view" or "canvas.draw_list" or
-                         "canvas.surface" or "window.owned" or "theme.override" or "events.subscribe" or "hotkeys.register":
-                        ui ??= new PluginUi(slot, this, wire.Job.Pid);
+                         "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
+                        ui ??= new PluginUi(slot, this);
                         ui.Receive(msg);
+                        break;
+                    case string extension when extension.StartsWith("window.", StringComparison.Ordinal):
+                        Send(new("ui.error", Id: msg.Id, Text: "unsupported_extension"));
                         break;
                     default: throw new InvalidDataException("Unexpected plugin message");
                 }

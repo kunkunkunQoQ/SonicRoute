@@ -11,10 +11,10 @@ internal enum MainNavTab
     Devices,
 #endif
     Hotkeys,
-    Automation,
-    Plugins,
     Theme,
     Settings,
+    Automation,
+    Plugins,
     Experimental,
 }
 

@@ -1,5 +1,5 @@
 {
-  "api": 1, "id": "example.studio", "name": "Signal Studio", "version": "1.0",
+  "api": 1, "id": "example.studio", "name": "Signal Studio", "version": "1.1",
   "runtime": "process", "entry": "Studio.exe",
   "permissions": ["ui.page", "ui.modify_existing", "ui.visuals", "events.subscribe", "audio.analysis"],
   "nodes": []

@@ -51,6 +51,7 @@ internal static partial class Program
     {
         if (args.Length > 0 && args[0] == "--control")
             return NativeCliClient.RunControlCommand(env, args[1..]);
+        bool safeMode = args.Contains("--safe-mode", StringComparer.OrdinalIgnoreCase);
         bool handoff = RestartCoordinator.IsHandoff(args);
         if (!ProductProtocol.BeforeStartup(env, ref args)) return 0;
         (string Id, bool AllowScripts)? restore = null;
@@ -75,6 +76,14 @@ internal static partial class Program
         if (!instance.IsPrimary)
         {
             if (mode == RuleMode.Run) return WriteRule(instance.SendRuleAsync(selector).GetAwaiter().GetResult());
+            if (safeMode)
+            {
+                SetEarlyLanguage();
+                string message = L10n.T("Plugin.SafeRestart");
+                if (env.IsIsolated) CommandOutput.Write(message);
+                else NativeDialogs.ShowWarning(0, BuildIdentity.DisplayName, message);
+                return 6;
+            }
             // WPF and Native publish the same activation HWND after acquiring their mutex.
             for (int attempt = 0; attempt < 50; attempt++)
             {
@@ -124,7 +133,7 @@ internal static partial class Program
         var config = ApplicationHost.LoadSettings(env.IsIsolated);
         bool temporary = mode == RuleMode.Run;
         using var window = new NativeApplicationWindow(env.ActivationTitle, env.ActivationMessage, "", trayEnabled: !temporary);
-        using var host = new ApplicationHost(env, window, instance, config);
+        using var host = new ApplicationHost(env, window, instance, config) { PluginSafeMode = safeMode };
         return host.Run(args, temporary ? selector : null, importMessage);
     }
 

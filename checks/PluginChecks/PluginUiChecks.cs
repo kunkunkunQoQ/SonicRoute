@@ -27,6 +27,16 @@ internal static class PluginUiChecks
         check(tree.Root.Children.Count==3 && !tree.State.ContainsKey("level") && tree.State["knob0"]=="44","structural patch, deletion and two-way state");
         reject(()=>tree.Patch(Json("""{"count":[]}""")),"non-scalar state rejected");
         check(tree.State["count"]=="3","failed patch leaves state intact");
+        var reused = new PluginUiTree(Json("""
+        {"styles":{"link":{"height":36,"hover":{"color":"@accent"}}},
+         "components":{"dial":{"type":"knob","id":"control","$bind":"$arg.key","style":"$arg.skin"}},
+         "root":{"type":"row","children":[{"use":"dial","id":"left","args":{"key":"l","skin":"link"}},
+         {"use":"dial","id":"right","args":{"key":"r","skin":"link"}}]}}
+        """), false);
+        check(reused.Root.Children is [{ Id: "left.control", Bind: "l", Height: 36 }, { Bind: "r" }],
+            "scoped component parameters with reusable style");
+        reject(() => new PluginUiTree(Json("""{"root":{"type":"text","style":"missing"}}"""), false), "unresolved style");
+        reject(() => new PluginUiTree(Json("""{"root":{"type":"text","$bind":"$arg.missing"}}"""), false), "missing template argument");
         reject(()=>new PluginUiTree(Json("""{"root":{"use":"a"},"components":{"a":{"use":"a"}}}"""),false),"recursive template depth");
         reject(()=>new PluginUiTree(Json("""{"root":{"type":"meter"}}"""),false),"audio requires explicit permission");
         reject(()=>new PluginUiTree(Json("""{"state":{"n":64},"root":{"type":"column","children":[{"for":"n","template":{"type":"box","children":[{"type":"box"},{"type":"box"},{"type":"box"}]}}]}}"""),false),"expanded node limit");
@@ -59,9 +69,11 @@ internal static class PluginUiChecks
         PluginAnalysis.Analyze(tone,bins);
         check(bins[1]>.99f && bins[2]<.001f,"FFT bin for synthesized tone");
         var caps = PluginCapabilities.For(slot.Manifest);
+        check(caps.Widgets.Contains("slider") && !caps.Widgets.Contains("meter") && caps.Features.Contains("canvas.bind") &&
+            caps.Features.Contains("canvas.surface") && !caps.Features.Contains("hotkeys.register"), "permission-aware widget discovery");
         check(caps.MultiPage && caps.Slots.Contains("main.sidebar") && !caps.Slots.Contains("tray.menu") &&
             caps.Events.Contains("volume") && !caps.Events.Contains("audio.fft"), "discovery respects UI and audio permissions");
-        var client=new PluginUi(slot,session,0);
+        var client=new PluginUi(slot,session);
         client.Apply(new("ui.set_view",Id:"first",Ui:Json("""{"slot":"main.sidebar","root":{"type":"text"}}""")));
         client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"Meters","titles":{"en-US":"Levels"},"root":{"type":"box"}}""")));
         var pages = PluginUi.Pages().ToArray();

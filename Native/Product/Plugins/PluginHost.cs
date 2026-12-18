@@ -7,10 +7,12 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class ApplicationHost
 {
+    internal bool PluginSafeMode { get; init; }
     private static string PluginPath => Path.Combine(AppDataRoot.DirectoryPath, "Plugins", BuildIdentity.Edition);
-    internal PluginHost Plugins => PluginHost.Current ?? new PluginHost(PluginPath, _audio, ExecuteControlAsync, this);
+    internal PluginHost Plugins => PluginHost.Current ?? new PluginHost(PluginPath, _audio, ExecuteControlAsync, this, PluginSafeMode);
     private void StartPlugins()
     {
+        if (PluginSafeMode) return;
         try
         {
             string directory = Path.Combine(PluginPath, "enabled");
@@ -29,6 +31,7 @@ internal sealed class PluginHost : IDisposable
     internal static volatile PluginHost? Current;
     internal readonly PluginFiles Files;
     internal readonly ApplicationHost? Shell;
+    internal readonly bool SafeMode;
     private readonly ProductAudio _audio;
     private readonly Func<string, Task<ControlReply>> _control;
     private readonly SemaphoreSlim _manage = new(1);
@@ -40,8 +43,9 @@ internal sealed class PluginHost : IDisposable
     private bool _loaded;
     internal volatile string Error = "";
 
-    internal PluginHost(string path, ProductAudio audio, Func<string, Task<ControlReply>> control, ApplicationHost? shell = null)
+    internal PluginHost(string path, ProductAudio audio, Func<string, Task<ControlReply>> control, ApplicationHost? shell = null, bool safeMode = false)
     {
+        SafeMode = safeMode;
         Shell = shell;
         Files = new(path);
         _audio = audio;
@@ -58,7 +62,7 @@ internal sealed class PluginHost : IDisposable
 
     internal Task RestoreAsync(bool browse = false) => ManageAsync(async () =>
     {
-        if (_loaded) return;
+        if (_loaded || SafeMode && !browse) return;
         try
         {
             PluginFiles.Safe(Files.Packages);
@@ -72,7 +76,7 @@ internal sealed class PluginHost : IDisposable
                     if (!browse && Files.Load(id).Approval == null) continue;
                     var slot = new PluginSlot(this, id);
                     Slots = [.. Slots, slot];
-                    if (slot.Enabled) await slot.SetAsync(true).ConfigureAwait(false);
+                    if (!SafeMode && slot.Enabled) await slot.SetAsync(true).ConfigureAwait(false);
                 }
                 catch (Exception e) { Error = id + " " + e.Message; }
             }
@@ -200,7 +204,7 @@ internal sealed class PluginHost : IDisposable
         if (!_manage.Wait(0)) return;
         try
         {
-            if (Slots.Any(s => s.Enabled || s.Online) || Current != this) return;
+            if (Current != this || !SafeMode && Slots.Any(s => s.Enabled || s.Online)) return;
             _closed = true;
             Current = null;
         }

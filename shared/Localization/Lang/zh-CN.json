@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "独立插件页",
   "Plugin.ModifyAccess": "修改界面与热键",
-  "Plugin.VisualAccess": "主题、绘制与贴靠窗",
+  "Plugin.VisualAccess": "主题与原生绘制",
+  "Plugin.Get": "获取插件 ↗",
+  "Plugin.SafeMode": "安全模式下所有插件已暂停。可停用或移除插件，正常重启后恢复其余插件。",
+  "Plugin.SafeRestart": "请先退出正在运行的 SonicRoute，再使用 --safe-mode 启动。",
+  "Plugin.Paused": "已暂停",
+  "Plugin.Curve": "响应曲线",
   "Plugin.EventsAccess": "订阅系统事件",
   "Plugin.AudioAccess": "分析系统播放音频",
   "Plugin.Title": "插件",

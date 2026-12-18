@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "Page du module",
   "Plugin.ModifyAccess": "Modifier l’interface et les raccourcis",
-  "Plugin.VisualAccess": "Thèmes, dessin et fenêtres ancrées",
+  "Plugin.VisualAccess": "Thèmes et dessin natif",
+  "Plugin.Get": "Obtenir des extensions ↗",
+  "Plugin.SafeMode": "Le mode sans échec suspend toutes les extensions. Vous pouvez en désactiver ou en supprimer. Les autres reprendront au prochain démarrage normal.",
+  "Plugin.SafeRestart": "Quittez SonicRoute avant de le relancer avec --safe-mode.",
+  "Plugin.Paused": "En pause",
+  "Plugin.Curve": "Courbe de réponse",
   "Plugin.EventsAccess": "Événements système",
   "Plugin.AudioAccess": "Analyser le son du système",
   "Plugin.Title": "Extensions",

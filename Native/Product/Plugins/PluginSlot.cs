@@ -46,9 +46,22 @@ internal sealed class PluginSlot
     internal void Save() { lock (State) Files.Save(Manifest.Id, Dsp == null ? State : State with { Approval = null }); }
     internal Dictionary<string, string> Settings() { lock (State) return new(State.Settings); }
 
-    internal void Configure(PluginField field, string value)
+    internal bool Configure(PluginField field, string value)
     {
-        PluginManifest.Check(field.Accepts(value));
+        if (Dsp is { } dsp && dsp.Fields.FirstOrDefault(f => f.Key == field.Key) is { } parameter)
+        {
+            PluginManifest.Check(parameter.Accepts(value));
+            lock (State)
+            {
+                var previous = State.Parameters;
+                State.Parameters = new(previous ?? []) { [field.Key] = value };
+                try { Save(); }
+                catch { State.Parameters = previous; throw; }
+                dsp.Publish(State.Parameters);
+            }
+            return false;
+        }
+        PluginManifest.Check(Manifest.SettingsSchema?.Any(f => f.Key == field.Key && f.Accepts(value)) == true);
         lock (State)
         {
             var previous = State.Settings[field.Key];
@@ -58,6 +71,7 @@ internal sealed class PluginSlot
         }
         if (Session is { Online: true } session && !session.Send(new("configure", Settings: Settings(), Data: Files.Data(Manifest.Id))))
             throw new IOException("Plugin busy");
+        return Dsp != null;
     }
 
     internal void Verify()
@@ -67,7 +81,7 @@ internal sealed class PluginSlot
 
     internal void InstallDriver()
     {
-        if (Manifest.DriverInstaller is not { } installer) throw new InvalidOperationException();
+        if (Host.SafeMode || Manifest.DriverInstaller is not { } installer) throw new InvalidOperationException();
         Verify();
         string exe = PluginFiles.Resolve(DirectoryPath, installer);
         using var process = Process.Start(new ProcessStartInfo(exe)
@@ -80,6 +94,7 @@ internal sealed class PluginSlot
     // waiting for a pipe reader, renderer or a native callback to drain.
     internal async Task SetAsync(bool enable, bool shutdown = false)
     {
+        if (enable && Host.SafeMode) throw new InvalidOperationException(L10n.T("Plugin.SafeMode"));
         if (_stop != null)
         {
             _stop.Cancel();

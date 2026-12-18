@@ -18,24 +18,26 @@ internal sealed partial class ApplicationHost
 
 // All mutations, including native resource disposal, are serialized on the host STA.
 // The session reader only posts bounded messages. No plugin can synchronously call the renderer.
-internal sealed partial class PluginUi(PluginSlot slot, PluginSession session, uint pid)
+internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
 {
     private static volatile PluginUi[]? _clients;
     internal static bool Active => _clients != null;
     private readonly Dictionary<string, PluginView> _views = [];
     private int _pending;
     private bool _registered;
+    private volatile bool _failed;
     internal ApplicationHost Host => slot.Host.Shell!;
     private long Order => slot.Order;
     internal string Title => slot.Manifest.Title;
     internal bool HasMultipleUntitledPages => _views.Values.Count(v => v.Slot == "main.sidebar" && v.Tree.PageTitle.Length == 0) > 1;
     internal string DirectoryPath => slot.DirectoryPath;
-    internal bool Online => session.Online && slot.Session == session;
+    internal bool Online => !_failed && session.Online && slot.Session == session;
     internal bool Has(string permission) => slot.Manifest.Permissions.Contains(permission);
     internal void Send(PluginFrame frame) { if (Online) session.Send(frame); }
 
     internal void Receive(PluginFrame frame)
     {
+        if (_failed) return;
         if (Host == null || Interlocked.Increment(ref _pending) > 16) throw new InvalidDataException();
         if (!Host.TryPost(() =>
         {
@@ -107,10 +109,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session, u
                 PluginManifest.Check(Has("ui.visuals"));
                 view.UpdateSurface(f.Node ?? "", data);
                 break;
-            case "window.owned":
-                PluginManifest.Check(Has("ui.visuals") && view.Slot == "main.sidebar");
-                view.Own(data, pid);
-                break;
+            default: throw new InvalidDataException();
         }
         view.Invalidate();
     }
@@ -135,6 +134,16 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session, u
     }
 
     internal void Disconnect() => Host?.PostContinuation(Detach);
+
+    internal void FailRender(Exception error)
+    {
+        if (_failed) return;
+        slot.Log = error.Message;
+        Send(new("ui.error", Text: "render_failed"));
+        _failed = true;
+        // Remove input, theme and hotkeys after the active D2D frame unwinds.
+        Disconnect();
+    }
 
     private void Detach()
     {

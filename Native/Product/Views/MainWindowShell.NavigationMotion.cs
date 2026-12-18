@@ -15,10 +15,10 @@ internal sealed partial class MainWindowShell
         new("nav.Devices", "Phone.Title", UiIcon.Devices),
 #endif
         new("nav.Hotkeys", "Nav.Hotkeys", UiIcon.Keyboard),
-        new("nav.Automation", "Nav.Automation", UiIcon.Automation),
-        new("nav.Plugins", "Plugin.Title", UiIcon.Plugins),
         new("nav.Theme", "Nav.Theme", UiIcon.Theme),
         new("nav.Settings", "Nav.Settings", UiIcon.Settings),
+        new("nav.Automation", "Nav.Automation", UiIcon.Automation),
+        new("nav.Plugins", "Plugin.Title", UiIcon.Plugins),
         new("nav.Experimental", "Nav.Experimental", UiIcon.Experiment),
     ];
 

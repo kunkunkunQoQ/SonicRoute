@@ -99,10 +99,18 @@ internal sealed class PluginUiTree
             _structural.Clear();
             _structural.UnionWith(dependencies);
 
-            void Expand(JsonElement e, List<UiElement> into, int depth, int index, string prefix)
+            void Expand(JsonElement e, List<UiElement> into, int depth, int index, string prefix,
+                Dictionary<string, string>? args = null)
             {
                 PluginManifest.Check(--budget >= 0 && depth <= 16 && e.ValueKind == JsonValueKind.Object);
-                string Resolve(string s) => index < 0 ? s : s.Replace("$index", index.ToString(CultureInfo.InvariantCulture));
+                string Resolve(string s)
+                {
+                    if (s.StartsWith("$arg.", StringComparison.Ordinal))
+                    {
+                        s = args?.GetValueOrDefault(s[5..]) ?? throw new InvalidDataException();
+                    }
+                    return index < 0 ? s : s.Replace("$index", index.ToString(CultureInfo.InvariantCulture));
+                }
                 string when = Resolve(e.Str("when"));
                 if (when.Length > 0)
                 {
@@ -115,36 +123,48 @@ internal sealed class PluginUiTree
                     dependencies.Add(repeat);
                     int count = (int)Math.Clamp(UiData.Number(next.GetValueOrDefault(repeat, "0")), 0, 64);
                     for (int i = 0; i < count; i++)
-                        Expand(e.Get("template"), into, depth + 1, i, prefix + i + ".");
+                        Expand(e.Get("template"), into, depth + 1, i, prefix + i + ".", args);
                     return;
                 }
                 string id = Resolve(e.Str("id", "n" + budget));
                 if (e.Str("use") is { Length: > 0 } use)
                 {
-                    Expand(_view.Get("components").Get(use), into, depth + 1, index, prefix + id + ".");
+                    Dictionary<string, string>? parameters = null;
+                    if (e.Get("args") is { ValueKind: not JsonValueKind.Undefined } supplied)
+                    {
+                        PluginManifest.Check(supplied.ValueKind == JsonValueKind.Object);
+                        parameters = [];
+                        foreach (var p in supplied.EnumerateObject())
+                            PluginManifest.Check(parameters.Count < 16 && PluginManifest.Identifier(p.Name) &&
+                                p.Value.ValueKind == JsonValueKind.String && parameters.TryAdd(p.Name, Resolve(p.Value.GetString()!)));
+                    }
+                    Expand(_view.Get("components").Get(use), into, depth + 1, index, prefix + id + ".", parameters);
                     return;
                 }
                 string type = e.Str("type");
-                PluginManifest.Check(type is "row" or "column" or "grid" or "stack" or "split" or "scroll" or
-                    "box" or "text" or "icon" or "image" or "divider" or "spacer" or "button" or "toggle" or
-                    "slider" or "knob" or "segmented" or "select" or "text_input" or "hotkey_recorder" or
-                    "color_picker" or "device_picker" or "app_picker" or "file_picker" or "meter" or "spectrum" or "curve" or "canvas");
-                if (type is "meter" or "spectrum") { PluginManifest.Check(_analysis); audio = true; spectrum |= type == "spectrum"; }
+                PluginManifest.Check(PluginCapabilities.AllowsWidget(type, _analysis));
+                if (type is "meter" or "spectrum") { audio = true; spectrum |= type == "spectrum"; }
                 string key = prefix + id, bind = Resolve(e.Str("$bind"));
                 PluginManifest.Check(key.Length <= 128 && keys.Add(key) && (bind == "" || PluginManifest.Identifier(bind)));
-                var item = new UiElement(e, type, key, bind, Resolve(e.Str("text")));
+                var style = e.Get("style");
+                if (style.ValueKind == JsonValueKind.String)
+                {
+                    style = _view.Get("styles").Get(Resolve(style.GetString()!));
+                    PluginManifest.Check(style.ValueKind == JsonValueKind.Object);
+                }
+                var item = new UiElement(e, style, type, key, bind, Resolve(e.Str("text")));
                 into.Add(item);
                 if (e.Get("children") is { ValueKind: JsonValueKind.Array } children)
-                    foreach (var child in children.EnumerateArray()) Expand(child, item.Children, depth + 1, index, prefix);
+                    foreach (var child in children.EnumerateArray()) Expand(child, item.Children, depth + 1, index, prefix, args);
             }
         }
         State = next;
     }
 }
 
-internal sealed class UiElement(JsonElement data, string type, string id, string bind, string text)
+internal sealed class UiElement(JsonElement data, JsonElement style, string type, string id, string bind, string text)
 {
-    internal readonly JsonElement Data = data, Style = data.Get("style");
+    internal readonly JsonElement Data = data, Style = style;
     internal readonly string Type = type, Id = id, Bind = bind, Text = text;
     internal readonly List<UiElement> Children = [];
     internal PluginMotion? Motion;

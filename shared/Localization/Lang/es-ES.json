@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "Página del complemento",
   "Plugin.ModifyAccess": "Modificar interfaz y atajos",
-  "Plugin.VisualAccess": "Temas, gráficos y ventanas acopladas",
+  "Plugin.VisualAccess": "Temas y gráficos nativos",
+  "Plugin.Get": "Obtener complementos ↗",
+  "Plugin.SafeMode": "El modo seguro ha pausado todos los complementos. Puedes desactivarlos o eliminarlos. Los demás se reanudarán al iniciar normalmente.",
+  "Plugin.SafeRestart": "Cierra SonicRoute antes de iniciarlo con --safe-mode.",
+  "Plugin.Paused": "En pausa",
+  "Plugin.Curve": "Curva de respuesta",
   "Plugin.EventsAccess": "Suscripción a eventos del sistema",
   "Plugin.AudioAccess": "Analizar audio del sistema",
   "Plugin.Title": "Complementos",

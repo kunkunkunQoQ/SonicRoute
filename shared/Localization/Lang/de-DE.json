@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "Plugin-Seite",
   "Plugin.ModifyAccess": "Oberfläche und Tastenkürzel ändern",
-  "Plugin.VisualAccess": "Design, Grafik und angedockte Fenster",
+  "Plugin.VisualAccess": "Designs und native Grafik",
+  "Plugin.Get": "Plugins beziehen ↗",
+  "Plugin.SafeMode": "Im abgesicherten Modus sind alle Plugins pausiert. Sie können Plugins deaktivieren oder entfernen. Die übrigen starten beim nächsten normalen Start.",
+  "Plugin.SafeRestart": "Beenden Sie SonicRoute, bevor Sie es mit --safe-mode starten.",
+  "Plugin.Paused": "Pausiert",
+  "Plugin.Curve": "Kennlinie",
   "Plugin.EventsAccess": "Systemereignisse abonnieren",
   "Plugin.AudioAccess": "Systemaudio analysieren",
   "Plugin.Title": "Plugins",

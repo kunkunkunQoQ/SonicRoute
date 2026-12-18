@@ -1,10 +1,10 @@
 {
   "api": 1,
   "id": "example.gain",
-  "name": "Half gain",
-  "version": "1.0",
+  "name": "Gain",
+  "version": "1.1",
   "runtime": "native_dsp",
   "entry": "Gain.dll",
   "permissions": ["audio_dsp"],
-  "nodes": [{ "id": "half", "kind": "audio_dsp", "name": "−6 dB" }]
+  "nodes": [{ "id": "half", "kind": "audio_dsp", "name": "Gain" }]
 }

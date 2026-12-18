@@ -29,6 +29,7 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         catch (Exception e)
         {
             Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Render", e);
+            view.Client.FailRender(e);
             return false;
         }
         finally { g.PopClip(); }

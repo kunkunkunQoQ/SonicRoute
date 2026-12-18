@@ -1,10 +1,9 @@
 using System.Text.Json;
-using System.Runtime.InteropServices;
 using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product;
 
-internal sealed partial class PluginView(PluginUi client, string id, string slot, PluginUiTree tree) : IDisposable
+internal sealed class PluginView(PluginUi client, string id, string slot, PluginUiTree tree) : IDisposable
 {
     internal readonly PluginUi Client = client;
     internal readonly string Id = id, Slot = slot;
@@ -21,9 +20,6 @@ internal sealed partial class PluginView(PluginUi client, string id, string slot
     private readonly HashSet<LayeredWindow> _windows = [];
     private long _next;
     private IDisposable? _deferred;
-    private nint _owned;
-    private uint _pid;
-    private string? _position;
     private long _frameWindow, _lastAllocation;
     private int _frames;
     private static void RequireLimit(bool ok) { if (!ok) throw new InvalidDataException(); }
@@ -74,7 +70,6 @@ internal sealed partial class PluginView(PluginUi client, string id, string slot
         _deferred?.Dispose();
         _deferred = null;
         Client.Send(new("ui.suspend", Id: Id));
-        SyncOwner(window, false);
     }
     internal void IconReady() => Client.Host.TryPost(Invalidate);
     internal void Invalidate()
@@ -91,38 +86,6 @@ internal sealed partial class PluginView(PluginUi client, string id, string slot
         }
     }
 
-    // The producer sets GWLP_HWNDPARENT on its own thread. Never synchronously
-    // send messages to an untrusted HWND from the SonicRoute message pump.
-    internal void Own(JsonElement data, uint pid)
-    {
-        RequireLimit(data.Get("hwnd") is { ValueKind: JsonValueKind.Number });
-        nint hwnd = (nint)data.Get("hwnd").GetInt64();
-        if (hwnd != 0)
-        {
-            GetWindowThreadProcessId(hwnd, out uint actual);
-            RequireLimit(pid == actual && GetAncestor(hwnd, 2) == hwnd);
-        }
-        if (_owned != 0 && _owned != hwnd)
-        {
-            GetWindowThreadProcessId(_owned, out uint oldPid);
-            if (oldPid == _pid) ShowWindowAsync(_owned, 0);
-        }
-        _owned = hwnd;
-        _pid = pid;
-        _position = null;
-        foreach (var window in _windows) SyncOwner(window, true);
-    }
-    internal void SyncOwner(LayeredWindow w, bool show)
-    {
-        if (_owned == 0) return;
-        GetWindowThreadProcessId(_owned, out uint actual);
-        if (actual != _pid) { _owned = 0; return; }
-        string position = $"{w.Handle},{w.LeftPx},{w.TopPx},{w.WidthPx},{w.HeightPx},{w.Dpi},{(show && w.IsVisible ? 1 : 0)},{(w.IsMinimized ? 1 : 0)}";
-        if (_position == position) return;
-        _position = position;
-        Client.Send(new("window.owned", Id: Id, Value: position));
-        if (!show) ShowWindowAsync(_owned, 0);
-    }
     public void Dispose()
     {
         if (Disposed) return;
@@ -133,7 +96,4 @@ internal sealed partial class PluginView(PluginUi client, string id, string slot
         Lists.Clear();
         PluginUi.RefreshAnalysis();
     }
-    [DllImport("user32")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
-    [DllImport("user32")] private static extern nint GetAncestor(nint hwnd, uint flags);
-    [DllImport("user32")] private static extern int ShowWindowAsync(nint hwnd, int command);
 }

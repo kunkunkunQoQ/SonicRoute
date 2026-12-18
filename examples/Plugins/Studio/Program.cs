@@ -16,7 +16,6 @@ using var heartbeat = new PeriodicTimer(TimeSpan.FromSeconds(4));
 var tick = heartbeat.WaitForNextTickAsync().AsTask();
 var line = input.ReadLineAsync();
 bool running=false, registered=false;
-using var dock = new Dock();
 while (true)
 {
     if (await Task.WhenAny(tick,line)==tick)
@@ -38,7 +37,7 @@ while (true)
             output.WriteLine("""{"type":"events.subscribe","nodes":["audio.meter"]}""");
             output.WriteLine("""{"type":"ui.set_view","id":"quick","ui":{"slot":"quickpanel.header","root":{"type":"meter"}}}""");
             output.WriteLine(File.ReadAllText(Path.Combine(AppContext.BaseDirectory,"view.json")).ReplaceLineEndings(""));
-            output.WriteLine("""{"type":"canvas.draw_list","id":"studio","node":"art","ui":[{"op":"text","text":"LIVE   /   BGRA  +  D2D","color":"#FFFFFF"},{"op":"bezier","p":[148,20,160,-12,190,48,210,20],"color":"#58E4CB","stroke":3},{"op":"hit","id":"wave"}]}""");
+            output.WriteLine("""{"type":"canvas.draw_list","id":"studio","node":"art","ui":[{"op":"text","text":"LIVE   /   BGRA  +  D2D","color":"#FFFFFF"},{"op":"bezier","p":[148,20,160,-12,190,48,210,20],"color":"#58E4CB","stroke":3},{"op":"rect","y":36,"w":{"$bind":"peak","scale":220},"h":3,"color":"#58E4CB"}]}""");
             output.WriteLine("""{"type":"canvas.surface","id":"studio","node":"pixels","ui":{"width":96,"height":32}}""");
             break;
         case "host.capabilities":
@@ -56,20 +55,19 @@ while (true)
             output.WriteLine("""{"type":"canvas.surface","id":"studio","node":"pixels","ui":{"plane":0,"width":96,"height":32}}""");
             break;
         case "ui.resume" when Get("id")=="studio": running=true; break;
-        case "ui.suspend" when Get("id")=="studio": running=false; dock.Hide(); break;
-        case "ui.event" when Get("verb")=="onClick" && Get("node")!="wave":
-            Send(new("window.owned",Id:"studio",Ui:new(hwnd:dock.Open())));
+        case "ui.suspend" when Get("id")=="studio": running=false; break;
+        case "ui.event" when Get("verb")=="onClick" && Get("node")=="reset":
+            output.WriteLine("""{"type":"ui.patch_state","id":"studio","ui":{"gain0":50,"gain1":50,"gain2":50,"eq":"0.5,0.5,0.5,0.5,0.5"}}""");
             break;
-        case "window.owned": dock.Sync(Get("value")); break;
         case "event" when running && Get("node")=="audio.meter":
-            Send(new("ui.patch_state",Id:"studio",Ui:new(message:"PEAK   "+Get("value"))));
+            Send(new("ui.patch_state",Id:"studio",Ui:new(Get("value"),"PEAK   "+Get("value"))));
             break;
         case "ui.error": Send(new("log",Text:Get("id")+" "+Get("text"))); break;
         case "shutdown": return;
     }
     line=input.ReadLineAsync();
 }
-internal record Data(long? hwnd=null,string? message=null);
+internal record Data(string peak,string message);
 internal record Message(string Type,string? Token=null,string? Id=null,Data? Ui=null,string? Text=null);
 [JsonSourceGenerationOptions(PropertyNamingPolicy=JsonKnownNamingPolicy.CamelCase,DefaultIgnoreCondition=JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(Message))]

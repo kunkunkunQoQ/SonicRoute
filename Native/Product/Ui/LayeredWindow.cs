@@ -1128,7 +1128,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     }
                     win.UpdateFrameMonitor();
                     win.OnMoved(win._leftPx, win._topPx);
-                    win.PluginInput?.Moved();
                     if (!win._presentingBounds && win.ActiveEditor is { IsOpen: true } editor) editor.FinishLayout(win);
                 }
                 return 0;

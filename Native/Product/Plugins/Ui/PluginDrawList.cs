@@ -6,6 +6,21 @@ namespace SonicRoute.Native.Product;
 
 internal static class PluginDrawList
 {
+    // A retained draw list can follow scalar state without any resubmission.
+    internal static float Metric(JsonElement command, string key, PluginUiTree tree,
+        float fallback = 0, float min = 0, float max = 4096)
+    {
+        var expression = command.Get(key);
+        if (expression.ValueKind != JsonValueKind.Object)
+            return expression.ValueKind == JsonValueKind.Number && expression.TryGetSingle(out float number) && float.IsFinite(number)
+                ? Math.Clamp(number, min, max) : fallback;
+        if (!tree.State.TryGetValue(expression.Str("$bind"), out var raw)) return fallback;
+        float n = UiData.Number(raw, float.NaN);
+        return float.IsFinite(n)
+            ? Math.Clamp(n * expression.Num("scale", 1, -4096) + expression.Num("offset", 0, -4096), min, max)
+            : fallback;
+    }
+
     internal static JsonElement[] Validate(JsonElement array)
     {
         PluginManifest.Check(array.ValueKind == JsonValueKind.Array && array.GetArrayLength() <= PluginCapabilities.CommandLimit);
@@ -87,9 +102,11 @@ internal sealed partial class PluginPainter
             {
                 if (--input.Budget < 0) break;
                 string op = cmd.Str("op");
-                var rect = new UiRect(cmd.Num("x", 0, -4096), cmd.Num("y", 0, -4096), cmd.Num("w", r.Width), cmd.Num("h", r.Height));
+                float Metric(string key, float fallback = 0, float min = 0, float max = 4096) =>
+                    PluginDrawList.Metric(cmd, key, view.Tree, fallback, min, max);
+                var rect = new UiRect(Metric("x", 0, -4096), Metric("y", 0, -4096), Metric("w", r.Width), Metric("h", r.Height));
                 var color = Color(cmd.Str("color"), t.Accent);
-                float radius = cmd.Num("radius", 0, 0, 256), stroke = cmd.Num("stroke", 0, 0, 64);
+                float radius = Metric("radius", 0, 0, 256), stroke = Metric("stroke", 0, 0, 64);
                 switch (op)
                 {
                     case "clip":
@@ -132,7 +149,7 @@ internal sealed partial class PluginPainter
                     case "app_icon": AppIcon(cmd.Int("pid"), rect); break;
                     case "text":
                         string text = UiData.Substitute(view.Tree.State.GetValueOrDefault(cmd.Str("$bind"), cmd.Str("text")), context);
-                        g.DrawText(text, rect, color, cmd.Num("size", 13, 6, 128), fontFamily: cmd.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
+                        g.DrawText(text, rect, color, Metric("size", 13, 6, 128), fontFamily: cmd.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
                         break;
                 }
                 _painted = true;

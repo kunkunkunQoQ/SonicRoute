@@ -52,7 +52,7 @@ internal sealed partial class PluginUi
         if (_clients == null) return false;
         if (s.Kind == ShellSignalKind.Hotkey)
             foreach (var c in _clients)
-                if (c._keys.TryGetValue((int)s.Value, out var id))
+                if (c.Online && c._keys.TryGetValue((int)s.Value, out var id))
                 {
                     c.Send(new("hotkey", Id: id));
                     return true;

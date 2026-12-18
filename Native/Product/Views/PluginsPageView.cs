@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using SonicRoute.Core;
 using SonicRoute.Native.Ui;
@@ -12,6 +13,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
     private IDisposable? _refresh;
     private string? _expanded;
     private PluginImport? _report;
+    private Task<float[]>? _preview;
     private UiRect _viewport;
     private bool _busy, _active, _disposed;
 
@@ -40,6 +42,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         _active = false;
         _refresh?.Dispose();
         _refresh = null;
+        _preview = null;
         _scroll.EndDrag();
         _clicks.Clear();
         if (!_busy) Release();
@@ -120,6 +123,11 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
             "SonicRoute (*.srplugin)|*.srplugin", L10n.T("Plugin.Import"))), true);
         Button("plugins.folder", "Plugin.Folder", () => Import(NativeDialogs.BrowseFolders(owner, L10n.T("Plugin.Folder"))));
         Button("plugins.open", "Plugin.Open", () => Work(() => Task.Run(host.Files.OpenPackages)));
+        Button("plugins.get", "Plugin.Get", () => Work(() => Task.Run(() =>
+        {
+            using var launcher = Process.Start(new ProcessStartInfo("https://github.com/kunkunkunQoQ/SonicRoute-Plugins")
+                { UseShellExecute = true });
+        })));
         y += 45;
         _viewport = new(x, y, width, Math.Max(0, contentRect.Bottom - y));
         _scroll.ViewportHeight = _viewport.Height;
@@ -128,6 +136,14 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         width -= UiMetrics.ScrollBarWidth;
         g.PushClip(_viewport);
         hit.PushClip(_viewport);
+        if (host.SafeMode)
+        {
+            string message = L10n.T("Plugin.SafeMode");
+            var banner = new UiRect(x, y, width, UiPrimitives.MeasureWrappedTextHeight(message, 13, width));
+            g.DrawText(message, banner, t.Accent, 13, wrap: true);
+            hit.DescribeText("plugins.safe", banner, message);
+            y = banner.Bottom + 12;
+        }
         if (_report is { } result)
         {
             string titleText = Summary(result);
@@ -183,7 +199,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         _scroll.Draw(g, t, hit, "plugins.scroll", _viewport);
 
         // Read only live counters. Hiding the page cancels the pending one-shot.
-        if (_refresh == null && slots.Any(s => s.Enabled))
+        if (_refresh == null && !host.SafeMode && slots.Any(s => s.Enabled))
             _refresh = actions.Host.ScheduleOnce(TimeSpan.FromSeconds(1), () =>
             {
                 _refresh = null;
@@ -197,8 +213,11 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         string id = "plugins/" + m.Id + "/";
         bool expanded = _expanded == m.Id, enabled = slot.Enabled, native = m.Runtime == "native_dsp";
         var dsp = slot.Dsp;
+        var preview = dsp is { Bypassed: false } ? dsp.Preview : null;
+        if (preview?.IsValueCreated == true && preview.Value.IsCompletedSuccessfully && preview.Value.Result.Length == 0)
+            preview = null;
         string state = L10n.T(slot.State.Tripped ? "Plugin.Fused" : !enabled ? "Plugin.Disabled" :
-            dsp?.Bypassed == true ? "Plugin.Bypass" : slot.Online ? "Plugin.Online" : "Plugin.Starting");
+            slot.Host.SafeMode ? "Plugin.Paused" : dsp?.Bypassed == true ? "Plugin.Bypass" : slot.Online ? "Plugin.Online" : "Plugin.Starting");
         string runtime = L10n.T(native ? "Plugin.Native" : "Plugin.Process");
         float left = x + 16, inner = w - 32, right = left + inner;
         var title = new UiRect(left, y + 10, inner - 160, 24);
@@ -225,8 +244,8 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
             if (slot.Log is { Length: > 0 } log) info += "\n" + log;
             if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
-            int rows = (m.SettingsSchema?.Length ?? 0) + (native || m.DriverInstaller != null ? 1 : 0);
-            bottom = details.Bottom + 16 + rows * 38;
+            int rows = (m.SettingsSchema?.Length ?? 0) + (native || !slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
+            bottom = details.Bottom + 16 + (rows + (dsp?.Fields.Length ?? 0)) * 38 + (preview != null ? 110 : 0);
         }
         if (bottom <= _viewport.Y || y >= _viewport.Bottom) return bottom;
         UiPrimitives.DrawCard(g, t, new(x, y, w, bottom - y));
@@ -244,7 +263,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
             if (enabled || NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title,
                 prompt + L10n.T(native ? "Plugin.Danger" : "Plugin.Trust")))
                 Work(() => slot.Host.ManageAsync(() => slot.SetAsync(!enabled)), slot);
-        });
+        }, available: enabled || !slot.Host.SafeMode);
         void Icon(string key, float offset, UiIcon icon, string label, Action click, bool available = true)
         {
             UiPrimitives.DrawGhostIconButton(g, t, hit, id + key, new(right - offset, y + 20, 32, 32),
@@ -252,7 +271,7 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
             if (available) _clicks[id + key] = click;
         }
         Icon("restart", 104, UiIcon.Refresh, "Plugin.Restart",
-            () => Work(() => slot.Host.ManageAsync(() => slot.SetAsync(true)), slot), enabled);
+            () => Work(() => slot.Host.ManageAsync(() => slot.SetAsync(true)), slot), enabled && !slot.Host.SafeMode);
         Icon("remove", 68, UiIcon.Delete, "Plugin.Remove", () =>
         {
             if (NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title,
@@ -270,20 +289,36 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         g.DrawText(info, details, t.TextSecondary, 12, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
         hit.DescribeText(id + "info", details, info);
         var row = new UiRect(left, details.Bottom + 10, inner, 30);
-        var settings = slot.Settings();
-        foreach (var field in m.SettingsSchema ?? [])
+        if (m.SettingsSchema is { Length: > 0 } schema)
         {
-            Field(g, t, hit, slot, field, settings[field.Key], id + "field/" + field.Key, row);
-            row = row.Offset(0, 38);
+            var settings = slot.Settings();
+            foreach (var field in schema)
+            {
+                Field(g, t, hit, slot, field, settings[field.Key], id + "field/" + field.Key, row);
+                row = row.Offset(0, 38);
+            }
         }
         if (native)
         {
+            for (int i = 0; i < (dsp?.Fields.Length ?? 0); i++)
+            {
+                var field = dsp!.Fields[i];
+                Field(g, t, hit, slot, field, dsp.Display(i), id + "param/" + field.Key, row);
+                row = row.Offset(0, 38);
+            }
+            if (preview != null)
+            {
+                var chart = row with { Height = 100 };
+                if (chart.Bottom > _viewport.Y && chart.Y < _viewport.Bottom)
+                    Curve(g, t, hit, id + "curve", chart, preview.Value);
+                row = row.Offset(0, 110);
+            }
             var target = slot.State.Target ?? "—";
             if (slot.State.Edge != null) target += " → " + slot.State.Edge;
             UiPrimitives.DrawComboBox(g, t, hit, id + "target", row, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
             _clicks[id + "target"] = () => PickDspTarget(slot, row);
         }
-        if (m.DriverInstaller is { } installer)
+        if (!slot.Host.SafeMode && m.DriverInstaller is { } installer)
         {
             UiPrimitives.DrawSecondaryButton(g, t, hit, id + "driver", row, L10n.T("Plugin.Driver"), !_busy);
             _clicks[id + "driver"] = () =>
@@ -296,11 +331,29 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         return bottom;
     }
 
-    private void Switch(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, bool value, string label, Action click)
+    private void Curve(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect box, Task<float[]> task)
     {
-        UiPrimitives.DrawSwitch(g, t, hit, id, rect, value, !_busy, tooltip: label);
-        hit.DescribeControl(id, rect, label, UiAccessibleRole.CheckBox, value, !_busy);
-        _clicks[id] = click;
+        if (_preview != task)
+        {
+            _preview = task;
+            if (!task.IsCompleted) task.GetAwaiter().OnCompleted(() => actions.Host.TryPost(() =>
+            {
+                if (_active && _preview == task) actions.Invalidate();
+            }));
+        }
+        string label = L10n.T("Plugin.Curve");
+        g.FillRoundedRect(box, 8, t.SurfaceAlt);
+        g.DrawText(label, box.Deflate(10, 4) with { Height = 18 }, t.TextSecondary, 12);
+        hit.DescribeText(id, box, label);
+        if (task.IsCompletedSuccessfully && task.Result is { Length: > 1 } points)
+            PluginPainter.DrawCurve(g, box.Deflate(12, 26, 12, 10), points, t.Accent, handles: false);
+    }
+
+    private void Switch(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, bool value, string label, Action click, bool available = true)
+    {
+        UiPrimitives.DrawSwitch(g, t, hit, id, rect, value, available && !_busy, tooltip: label);
+        hit.DescribeControl(id, rect, label, UiAccessibleRole.CheckBox, value, available && !_busy);
+        if (available) _clicks[id] = click;
     }
 
     private void Field(D2dTarget g, UiThemePalette t, UiHitMap hit, PluginSlot slot, PluginField field,
@@ -310,38 +363,36 @@ internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
         {
             if (next == value || _busy) return;
             Work(() => slot.Host.ManageAsync(() =>
-            {
-                slot.Configure(field, next);
-                return slot.Dsp != null ? slot.SetAsync(true) : Task.CompletedTask;
-            }), slot);
+                slot.Configure(field, next) ? slot.SetAsync(true) : Task.CompletedTask), slot);
         }
 
         float width = field.Type == "bool" ? 42 : Math.Min(330, row.Width * .56f);
         var box = new UiRect(row.Right - width, row.Y, width, row.Height);
-        g.DrawText(field.Name, row with { Width = row.Width - width - 10 }, t.TextPrimary, 12.5f);
+        string label = field.Label;
+        g.DrawText(label, row with { Width = row.Width - width - 10 }, t.TextPrimary, 12.5f);
         if (field.Type == "bool")
         {
-            Switch(g, t, hit, id, box, value == "true", field.Name, () => Save(value == "true" ? "false" : "true"));
+            Switch(g, t, hit, id, box, value == "true", label, () => Save(value == "true" ? "false" : "true"));
             return;
         }
         if (field.Type == "string")
         {
             UiPrimitives.DrawTextBox(g, t, hit, id, box, value, focused: actions.ActiveInlineEditTag == id,
                 fontSize: 12, enabled: !_busy);
-            hit.DescribeControl(id, box, field.Name, UiAccessibleRole.TextBox, null, !_busy);
+            hit.DescribeControl(id, box, label, UiAccessibleRole.TextBox, null, !_busy);
             _clicks[id] = () => actions.StartInlineEdit(id, box, value, null, (text, _) => Save(text),
                 maxLength: field.MaxLength ?? 128);
             return;
         }
         UiPrimitives.DrawComboBox(g, t, hit, id, box, value, enabled: !_busy);
-        hit.DescribeControl(id, box, field.Name + " · " + value, UiAccessibleRole.ComboBox, null, !_busy);
+        hit.DescribeControl(id, box, label + " · " + value, UiAccessibleRole.ComboBox, null, !_busy);
         if (field.Type == "int")
         {
             _clicks[id] = () =>
             {
                 int min = field.Min ?? 0, max = field.Max ?? 100;
                 int current = int.Parse(value, CultureInfo.InvariantCulture);
-                actions.ShowNumericCombo(box, field.Name, new(min, max, 1, 1, "", [min, (min + max) / 2, max]), current, n =>
+                actions.ShowNumericCombo(box, label, new(min, max, 1, 1, "", [min, (min + max) / 2, max]), current, n =>
                 {
                     if (_busy) return current;
                     string next = n.ToString(CultureInfo.InvariantCulture);

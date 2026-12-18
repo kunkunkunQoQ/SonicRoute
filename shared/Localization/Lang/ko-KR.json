@@ -1,7 +1,12 @@
 {
   "Plugin.PageAccess": "플러그인 페이지",
   "Plugin.ModifyAccess": "UI 및 단축키 변경",
-  "Plugin.VisualAccess": "테마, 그리기 및 도킹 창",
+  "Plugin.VisualAccess": "테마 및 네이티브 그리기",
+  "Plugin.Get": "플러그인 받기 ↗",
+  "Plugin.SafeMode": "안전 모드에서는 모든 플러그인이 일시 중지됩니다. 플러그인을 비활성화하거나 제거할 수 있습니다. 나머지는 정상 시작 시 다시 실행됩니다.",
+  "Plugin.SafeRestart": "실행 중인 SonicRoute를 종료한 후 --safe-mode로 시작하세요.",
+  "Plugin.Paused": "일시 중지됨",
+  "Plugin.Curve": "응답 곡선",
   "Plugin.EventsAccess": "시스템 이벤트 구독",
   "Plugin.AudioAccess": "시스템 재생 오디오 분석",
   "Plugin.Title": "플러그인",

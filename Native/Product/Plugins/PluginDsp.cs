@@ -4,7 +4,7 @@ using System.Text.Json;
 
 namespace SonicRoute.Native.Product;
 
-internal sealed unsafe class PluginDsp : IDisposable
+internal sealed unsafe partial class PluginDsp : IDisposable
 {
     // Serialized host management owns module changes. Keep this list only
     // when a callback failed to drain, even if the settings page is closed.
@@ -12,6 +12,7 @@ internal sealed unsafe class PluginDsp : IDisposable
     private readonly string _path;
     private nint _library;
     private readonly delegate* unmanaged[Cdecl]<float*, int, long, int> _process;
+    private readonly delegate* unmanaged[Cdecl]<float*, int, long, int*, int, int> _processV2;
     private int _closed, _active, _bypass;
     private long _last;
     internal readonly int Latency;
@@ -32,11 +33,15 @@ internal sealed unsafe class PluginDsp : IDisposable
             DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
         try
         {
-            _process = (delegate* unmanaged[Cdecl]<float*, int, long, int>)NativeLibrary.GetExport(_library, "sr_process_v1");
+            if (NativeLibrary.TryGetExport(_library, "sr_process_v2", out var process))
+                _processV2 = (delegate* unmanaged[Cdecl]<float*, int, long, int*, int, int>)process;
+            else
+                _process = (delegate* unmanaged[Cdecl]<float*, int, long, int>)NativeLibrary.GetExport(_library, "sr_process_v1");
             var init = (delegate* unmanaged[Cdecl]<byte*, int, int>)NativeLibrary.GetExport(_library, "sr_init_v1");
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state.Settings, PluginJson.Default.DictionaryStringString);
             fixed (byte* settings = bytes) Latency = init(settings, bytes.Length);
             PluginManifest.Check(Latency is >= 0 and <= 48000);
+            InitializeControls(state);
         }
         catch { Dispose(); throw; }
     }
@@ -45,24 +50,48 @@ internal sealed unsafe class PluginDsp : IDisposable
         (string.Equals(Target, key, StringComparison.OrdinalIgnoreCase) || group != null && (_groupId == group || Target == group)) &&
         string.Equals(Edge, edge, StringComparison.OrdinalIgnoreCase);
 
+    private bool Enter()
+    {
+        if (Bypassed || Volatile.Read(ref _closed) != 0) return false;
+        Interlocked.Increment(ref _active);
+        if (Volatile.Read(ref _closed) == 0) return true;
+        Interlocked.Decrement(ref _active);
+        return false;
+    }
+
+    // Stack storage is private to this stream, even when several captures share
+    // a DLL. Publish wet samples only after the complete block passes validation.
+    [System.Runtime.CompilerServices.SkipLocalsInit]
     internal void Apply(Span<float> audio, long stream)
     {
-        if (Bypassed || Volatile.Read(ref _closed) != 0) return;
-        Interlocked.Increment(ref _active);
+        if (audio.IsEmpty || (audio.Length & 1) != 0 || !Enter()) return;
         try
         {
-            if (Volatile.Read(ref _closed) != 0) return;
+            const int maxSamples = 2048;
+            float* raw = stackalloc float[Math.Min(audio.Length, maxSamples) + 15];
+            float* aligned = (float*)(((nuint)raw + 63) & ~(nuint)63);
+            var values = _values;
             long start = Stopwatch.GetTimestamp();
-            int result;
-            fixed (float* p = audio) result = _process(p, audio.Length / 2, stream);
-            long elapsed = Stopwatch.GetTimestamp() - start;
-            Interlocked.Exchange(ref _last, elapsed);
-            // A nonzero return promises unchanged input. A native fault cannot
-            // be caught safely here. Bypass subsequent packets after overruns.
-            if (result != 0 || elapsed > Math.Max(Stopwatch.Frequency / 1000, audio.Length * Stopwatch.Frequency / 192000))
-                Volatile.Write(ref _bypass, 1);
-            for (int i = 0; i < audio.Length; i++)
-                if (!float.IsFinite(audio[i])) { audio[i] = 0; Volatile.Write(ref _bypass, 1); }
+            while (!audio.IsEmpty)
+            {
+                var block = new Span<float>(aligned, Math.Min(maxSamples, audio.Length));
+                audio[..block.Length].CopyTo(block);
+                long before = Stopwatch.GetTimestamp();
+                int result;
+                fixed (int* parameters = values)
+                    result = _processV2 == null ? _process(aligned, block.Length / 2, stream)
+                        : _processV2(aligned, block.Length / 2, stream, parameters, values.Length);
+                long elapsed = Stopwatch.GetTimestamp() - before;
+                if (result != 0 || elapsed > Math.Max(Stopwatch.Frequency / 1000, block.Length * Stopwatch.Frequency / 192000)
+                    || block.ContainsAnyExceptInRange(float.MinValue, float.MaxValue))
+                {
+                    Volatile.Write(ref _bypass, 1);
+                    break;
+                }
+                block.CopyTo(audio);
+                audio = audio[block.Length..];
+            }
+            Interlocked.Exchange(ref _last, Stopwatch.GetTimestamp() - start);
         }
         catch (Exception) { Volatile.Write(ref _bypass, 1); }
         finally { Interlocked.Decrement(ref _active); }

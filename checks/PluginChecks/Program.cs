@@ -255,17 +255,34 @@ await gain.SetAsync(true);
 float[] audio = [.5f, -.5f];
 gain.Dsp!.Apply(audio, 5);
 Check(audio[0] == .25f && audio[1] == -.25f, "C ABI in-place processing");
+var activeDsp = gain.Dsp;
+Check(activeDsp.Fields is [{ Key: "gain" }, { Type: "bool" }] && activeDsp.Preview is { IsValueCreated: false },
+    "DLL metadata creates native fields without sampling hidden curves");
+Check(await activeDsp.Preview!.Value is [0f, .5f], "native response curve");
+Reject(() => gain.Configure(activeDsp.Fields[0], "101"), "reject out of range DSP parameter");
+Check(!gain.Configure(activeDsp.Fields[0], "25") && gain.Dsp == activeDsp && await activeDsp.Preview!.Value is [0f, .25f],
+    "hot snapshot changes curve without reloading DLL");
+var unaligned = Enumerable.Repeat(.5f, 4100).ToArray();
+activeDsp.Apply(unaligned.AsSpan(1, 4098), 5);
+Check(!activeDsp.Bypassed && unaligned[0] == .5f && unaligned[^1] == .5f && unaligned[1..^1].All(f => f == .125f),
+    "64-byte aligned multi-block processing with unaligned input and stereo tail");
+gain.Configure(activeDsp.Fields[1], "true");
+activeDsp.Apply(audio, 5);
+Check(audio[0] == .25f && audio[1] == -.25f, "boolean parameter reaches callback");
+await gain.SetAsync(true);
+Check(gain.Dsp!.Display(0) == "25" && gain.Dsp.Display(1) == "true", "parameters retained on restart");
 Check(host.Files.Load(gain.Manifest.Id).Approval == null, "DLL crash restart guard");
 await gain.SetAsync(false, shutdown: true);
 Check(host.Files.Load(gain.Manifest.Id).Approval != null, "healthy DSP authorization restored on clean exit");
 await gain.SetAsync(false);
-foreach (int stream in new[] { 1, 2 })
+foreach (int stream in new[] { 0, 1, 2 })
 {
     using var dsp = new PluginDsp(At("gain/Fault.dll"), new() { Target = "group:test", Edge = "device" });
     Check(PluginEffects.Delay([dsp], null, "group:test", "device") == 144 &&
         PluginEffects.Delay([dsp], null, "group:test", "other") == 0, "bound latency only");
     dsp.Apply(audio, stream);
-    Check(dsp.Bypassed && PluginEffects.Delay([dsp], null, "group:test", "device") == 0, "bypass " + stream);
+    Check(dsp.Bypassed && audio[0] == .25f && PluginEffects.Delay([dsp], null, "group:test", "device") == 0,
+        "dry fallback for nonfinite / overrun / error " + stream);
 }
 Directory.CreateDirectory(At("stall"));
 File.Copy(At("gain/Fault.dll"), At("stall/Fault.dll"));
@@ -300,4 +317,22 @@ var trip = host.Files.Load(failing.Manifest.Id);
 Check(trip.Approval == null && trip.Tripped && !string.IsNullOrEmpty(trip.LastError), "tripped state and error survive reopening");
 await failing.SetAsync(false);
 Check(!host.Files.Load(failing.Manifest.Id).Tripped, "manual disable clears trip indicator");
+using (var safe = new PluginHost(At("safe"), new ProductAudio(), _ => throw new Exception(), safeMode: true))
+{
+    foreach (var id in new[] { safe.Files.Import(archivePath).Id, safe.Files.Import(At("gain")).Id })
+        safe.Files.Save(id, new() { Approval = safe.Files.Digest(id) });
+    await safe.RestoreAsync();
+    Check(safe.Slots.Length == 0, "safe startup skips discovery");
+    await safe.RestoreAsync(browse: true);
+    Check(safe.Slots.Length == 2 && safe.Slots.All(s => s.Enabled && s.Session == null && s.Dsp == null),
+        "safe browsing loads neither approved EXE nor DLL");
+    foreach (var slot in safe.Slots)
+    {
+        try { await slot.SetAsync(true); throw new Exception("safe mode allowed restart"); }
+        catch (InvalidOperationException) { }
+        Check(safe.Files.Load(slot.Manifest.Id).Approval != null, "safe mode preserves approval " + slot.Manifest.Id);
+        await slot.SetAsync(false);
+        Check(safe.Files.Load(slot.Manifest.Id).Approval == null, "safe mode permits recovery " + slot.Manifest.Id);
+    }
+}
 Console.WriteLine($"PASS {count} offline plugin checks");

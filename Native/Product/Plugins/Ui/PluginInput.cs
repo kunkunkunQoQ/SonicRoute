@@ -59,11 +59,6 @@ internal sealed partial class PluginInput(LayeredWindow window)
     {
         if (!_frame.Add(view)) return;
         view.Show(window);
-        view.SyncOwner(window, true);
-    }
-    internal void Moved()
-    {
-        foreach (var view in _shown) view.SyncOwner(window, true);
     }
     internal void Remove(PluginView v)
     {
@@ -113,7 +108,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         for (int i = _hits.Count - 1; i >= 0; i--)
         {
             var h = _hits[i];
-            if (!h.Contains(x, y)) continue;
+            if (!h.View.Client.Online || !h.Contains(x, y)) continue;
             if (gesture == null && (h.Element.Type != "scroll" || h.Element.Data.Str("onClick") != "") ||
                 gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas")) return h;
         }

@@ -2,7 +2,7 @@ namespace SonicRoute.Native.Product;
 
 // Discovery and authorization share the same catalog. Never infer access from a client request.
 internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, string[] Events,
-    bool MultiPage, int MaxViews, int MaxNodes, int MaxCommands, int MaxFps)
+    bool MultiPage, int MaxViews, int MaxNodes, int MaxCommands, int MaxFps, string[] Widgets, string[] Features)
 {
     internal const int ViewLimit = 16, CommandLimit = 512, FrameLimit = 60;
 
@@ -25,6 +25,13 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
 
     private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute"];
     private static readonly string[] Analysis = ["audio.meter", "audio.fft"];
+    private static readonly string[] Elements = [
+        "row", "column", "grid", "stack", "split", "scroll", "box", "text", "icon", "image", "divider", "spacer",
+        "button", "toggle", "slider", "knob", "segmented", "select", "text_input", "hotkey_recorder", "color_picker",
+        "device_picker", "app_picker", "file_picker", "meter", "spectrum", "curve", "canvas"
+    ];
+    internal static bool AllowsWidget(string type, bool analysis) =>
+        Elements.Contains(type) && (analysis || type is not ("meter" or "spectrum"));
 
     internal static bool AllowsSlot(PluginManifest m, string slot) =>
         SlotsByName.TryGetValue(slot, out var permission) && m.Permissions.Contains(permission);
@@ -33,8 +40,17 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         m.Permissions.Contains("events.subscribe") &&
         (Topics.Contains(topic) || (m.Permissions.Contains("audio.analysis") && Analysis.Contains(topic)));
 
-    internal static PluginCapabilities For(PluginManifest m) => new(m.Permissions,
-        SlotsByName.Keys.Where(s => AllowsSlot(m, s)).ToArray(),
-        Topics.Concat(Analysis).Where(t => AllowsEvent(m, t)).ToArray(),
-        AllowsSlot(m, "main.sidebar"), ViewLimit, PluginUiTree.MaxNodes, CommandLimit, FrameLimit);
+    internal static PluginCapabilities For(PluginManifest m)
+    {
+        var slots = SlotsByName.Keys.Where(s => AllowsSlot(m, s)).ToArray();
+        List<string> features = [];
+        if (slots.Length != 0)
+            features.AddRange(["ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind"]);
+        if (m.Permissions.Contains("ui.visuals")) features.AddRange(["canvas.surface", "theme.override"]);
+        if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
+        return new(m.Permissions, slots, Topics.Concat(Analysis).Where(t => AllowsEvent(m, t)).ToArray(),
+            AllowsSlot(m, "main.sidebar"), ViewLimit, PluginUiTree.MaxNodes, CommandLimit, FrameLimit,
+            slots.Length == 0 ? [] : Elements.Where(w => AllowsWidget(w, m.Permissions.Contains("audio.analysis"))).ToArray(),
+            features.ToArray());
+    }
 }
