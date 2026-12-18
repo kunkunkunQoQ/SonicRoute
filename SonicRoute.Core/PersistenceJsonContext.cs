@@ -14,6 +14,7 @@ namespace SonicRoute.Core
     [JsonSerializable(typeof(CanvasPoint))]
     [JsonSerializable(typeof(AppCanvasLayout))]
     [JsonSerializable(typeof(Dictionary<string, AppCanvasLayout>))]
+    [JsonSerializable(typeof(MainWindowPlacement))]
     [JsonSerializable(typeof(AppConfig))]
     [JsonSerializable(typeof(AutoRuleCondition))]
     [JsonSerializable(typeof(List<AutoRuleCondition>))]

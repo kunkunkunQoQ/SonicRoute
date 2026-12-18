@@ -117,17 +117,33 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         OwnerHandle = 0; // Main window is top-level in taskbar
         bool firstCreate = Handle == 0;
-        EnsureCreated(GetWindowTitle());
         if (firstCreate)
         {
-            CenterOnPrimaryWorkArea();
-            if (_appIconHandle == 0) _appIconHandle = LoadAppIconHandle();
-            if (_appIconHandle != 0) SetIcon(_appIconHandle);
+            _restoringPlacement = true;
+            try
+            {
+                bool restoreMaximized = PrepareWindowPlacementBeforeCreate(out uint expectedDpi);
+                EnsureCreated(GetWindowTitle());
+                FinalizeWindowPlacementAfterCreate(expectedDpi);
+                if (_appIconHandle == 0) _appIconHandle = LoadAppIconHandle();
+                if (_appIconHandle != 0) SetIcon(_appIconHandle);
+                _theme = UiThemePalette.Resolve(_config);
+                EnsureValidTab();
+                Show(activate: true, maximized: restoreMaximized);
+                RecordBaselinePlacementAfterFirstShow();
+            }
+            finally
+            {
+                _restoringPlacement = false;
+            }
+        }
+        else
+        {
+            _theme = UiThemePalette.Resolve(_config);
+            EnsureValidTab();
+            Show(activate: true);
         }
 
-        _theme = UiThemePalette.Resolve(_config);
-        EnsureValidTab();
-        Show(activate: true);
         RequestFocus();
         ActivateCurrentPage();
     }
@@ -405,6 +421,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override void OnHidden()
     {
+        CapturePlacementState();
+        FlushPlacementSave();
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.Unload(ref _holiday);
 #endif
@@ -430,6 +448,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         if (minimized)
         {
+            FlushPlacementSave();
 #if SONICROUTE_HOLIDAYS
             HolidayEffectHost.Unload(ref _holiday);
             ReleaseUiLayerCache();
@@ -479,8 +498,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         SyncPageAnimation();
         Invalidate();
     }
-
-    protected override void OnDpiChanged(uint newDpi) => Invalidate();
 
     protected override void OnFocusLost() => _activePage?.OnFocusLost();
 
@@ -1229,6 +1246,13 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     public override void Dispose()
     {
+        if (!IsDisposed)
+        {
+            CapturePlacementState();
+            FlushPlacementSave();
+        }
+        _placementSaveTimer?.Dispose();
+        _placementSaveTimer = null;
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.Unload(ref _holiday);
 #endif

@@ -58,6 +58,8 @@ internal static partial class Program
             else if (type == typeof(BackgroundImagePosition)) property.SetValue(config, new BackgroundImagePosition(.25f, -.5f));
             else if (type == typeof(BackgroundPanelPositions))
                 property.SetValue(config, new BackgroundPanelPositions(new(.25f, .5f), new(-.5f, 0), null));
+            else if (type == typeof(MainWindowPlacement?))
+                property.SetValue(config, new MainWindowPlacement(-120, 48, 1080, 720, true));
             else if (type == typeof(DateTime)) property.SetValue(config, new DateTime(2026, 10, 23, 1, 2, 3, DateTimeKind.Utc));
             else if (type == typeof(List<string>)) property.SetValue(config, new List<string> { "中文.exe", "value & < >" });
             else if (type == typeof(Dictionary<string, string>)) property.SetValue(config, new Dictionary<string, string> { ["中文"] = "空 格 & <>" });
@@ -154,6 +156,16 @@ internal static partial class Program
         Check(!JsonSerializer.Deserialize<AppConfig>("{\"TrayWheelEverywhere\":false}", ProductJson)!.TrayWheelEverywhere, "saved own-icon choice remains disabled");
         Check(JsonSerializer.Deserialize<AppConfig>("{}", ProductJson)!.ExperimentalMic, "missing microphone field defaults on");
         Check(!JsonSerializer.Deserialize<AppConfig>("{\"ExperimentalMic\":false}", ProductJson)!.ExperimentalMic, "explicit saved microphone opt-out remains off");
+        Check(new AppConfig().MainWindowPlacement == null, "default config omits saved main window placement");
+        var normalizedInvalidPlacement = JsonSerializer.Deserialize<AppConfig>(
+            "{\"MainWindowPlacement\":{\"Left\":12,\"Top\":24,\"Width\":0,\"Height\":-10,\"Maximized\":true}}", ProductJson)!;
+        normalizedInvalidPlacement.NormalizeCollections();
+        Check(normalizedInvalidPlacement.MainWindowPlacement == null, "invalid main window placement normalizes to null");
+        var normalizedValidPlacement = JsonSerializer.Deserialize<AppConfig>(
+            "{\"MainWindowPlacement\":{\"Left\":-1500,\"Top\":80,\"Width\":1120,\"Height\":740,\"Maximized\":true}}", ProductJson)!;
+        normalizedValidPlacement.NormalizeCollections();
+        Check(normalizedValidPlacement.MainWindowPlacement == new MainWindowPlacement(-1500, 80, 1120, 740, true),
+            "valid multi-monitor main window placement round-trips cleanly");
         Check(!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY")), "isolated data root required");
 #if NET10_0_OR_GREATER
         Check(ProductJson.TypeInfoResolver!.GetType().Name == "PersistenceJsonContext", "NET10 uses generated contracts");

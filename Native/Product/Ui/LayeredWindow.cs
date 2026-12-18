@@ -77,6 +77,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private const uint WmXButtonUp = 0x020C;
     private const uint WmMouseHWheel = 0x020E;
     private const uint WmCaptureChanged = 0x0215;
+    private const uint WmEnterSizeMove = 0x0231;
+    private const uint WmExitSizeMove = 0x0232;
     internal const uint WmDropFiles = 0x0233;
     private const uint WmMouseLeave = 0x02A3;
     private const uint WmDpiChanged = 0x02E0;
@@ -136,6 +138,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private bool _repeatTimer;
     private bool _paintPending;
     private bool _updateTimerActive;
+    private int _renderGeneration;
     private UiCursorKind _cursor = UiCursorKind.Arrow;
 
     internal Product.PluginInput? PluginInput;
@@ -164,6 +167,20 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     public float DpiScale => _dpi / 96f;
     public uint Dpi => _dpi;
     public bool IsMaximized => Handle != 0 && IsZoomed(Handle);
+    protected bool IsWindowMinimized => Handle != 0 && IsIconic(Handle);
+    protected bool IsInSizeMove { get; private set; }
+    protected nint CurrentMonitor => Handle != 0 ? MonitorFromWindow(Handle, 2) : 0;
+    protected bool IsRestoredToMaximized
+    {
+        get
+        {
+            if (Handle == 0) return false;
+            if (IsZoomed(Handle)) return true;
+            if (!IsIconic(Handle)) return false;
+            var wp = new WindowPlacement { Length = (uint)Marshal.SizeOf<WindowPlacement>() };
+            return GetWindowPlacement(Handle, ref wp) && (wp.Flags & 0x0002 /*WPF_RESTORETOMAXIMIZED*/) != 0;
+        }
+    }
 
     protected bool TopMost { get; set; }
     protected bool ToolWindow { get; set; }
@@ -230,6 +247,16 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (Handle == 0 || hIcon == 0) return;
         SendMessageW(Handle, 0x0080, 0, hIcon);
         SendMessageW(Handle, 0x0080, 1, hIcon);
+    }
+
+    protected void SetInitialBoundsPx(int leftPx, int topPx, float widthDip, float heightDip, uint dpi)
+    {
+        if (Handle != 0) return;
+        _leftPx = leftPx;
+        _topPx = topPx;
+        _widthDip = MathF.Max(100f, widthDip);
+        _heightDip = MathF.Max(40f, heightDip);
+        _dpi = dpi >= 96 ? dpi : 96;
     }
 
     public void SetBoundsPx(int leftPx, int topPx, float widthDip, float heightDip)
@@ -340,13 +367,22 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (next != cur) SetWindowLongPtrW(Handle, GwlExStyle, next);
     }
 
-    public void Show(bool activate = true)
+    public void Show(bool activate = true, bool maximized = false)
     {
         if (_disposed) return;
         EnsureCreated(GetWindowTitle());
         _visible = true;
-        RenderNow();
-        ShowWindow(Handle, activate && !NoActivate ? SwShow : SwShowNoActivate);
+        if (maximized)
+        {
+            int before = _renderGeneration;
+            ShowWindow(Handle, SwMaximize);
+            if (_renderGeneration == before) RenderNow();
+        }
+        else
+        {
+            RenderNow();
+            ShowWindow(Handle, activate && !NoActivate ? SwShow : SwShowNoActivate);
+        }
         if (activate && !NoActivate)
         {
             SetForegroundWindow(Handle);
@@ -585,6 +621,20 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         GetMonitorWorkArea(mon, out left, out top, out right, out bottom, out dpi);
     }
 
+    public static void GetMonitorWorkAreaForRect(int rectLeft, int rectTop, int rectRight, int rectBottom,
+        out int left, out int top, out int right, out int bottom, out uint dpi)
+    {
+        var rect = new WinRect { Left = rectLeft, Top = rectTop, Right = rectRight, Bottom = rectBottom };
+        var mon = MonitorFromRect(ref rect, 2 /*MONITOR_DEFAULTTONEAREST*/);
+        GetMonitorWorkArea(mon, out left, out top, out right, out bottom, out dpi);
+    }
+
+    public static nint GetMonitorForRect(int rectLeft, int rectTop, int rectRight, int rectBottom)
+    {
+        var rect = new WinRect { Left = rectLeft, Top = rectTop, Right = rectRight, Bottom = rectBottom };
+        return MonitorFromRect(ref rect, 2 /*MONITOR_DEFAULTTONEAREST*/);
+    }
+
     public static void GetMonitorWorkAreaForWindow(nint hwnd, out int left, out int top, out int right, out int bottom, out uint dpi)
     {
         var mon = hwnd != 0
@@ -647,6 +697,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private void DrawSurface(int wPx, int hPx, bool reserveHeight = false, bool holidayOnly = false)
     {
         _paintPending = false;
+        _renderGeneration++;
         // Keep both the DIB and the D2D DC binding stable across small height changes.
         const int step = 64;
         int bufferHeight = hPx;
@@ -924,6 +975,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     protected virtual void OnResized(float widthDip, float heightDip) { }
     protected virtual InlineEditHost? ActiveEditor => null;
     protected virtual void OnMoved(int leftPx, int topPx) { }
+    protected virtual void OnExitSizeMove() { }
     protected virtual void OnCaptureLost() { }
     protected virtual void OnWindowStateChanged(bool minimized, bool maximized) { }
     protected virtual void OnFilesDropped(string[] paths, float xDip, float yDip) { }
@@ -960,8 +1012,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     mmi.MaxSize = new Point { X = Math.Max(100, work.Right - work.Left), Y = Math.Max(100, work.Bottom - work.Top) };
                     mmi.MinTrackSize = new Point
                     {
-                        X = (int)MathF.Round(win._minWidthDip * win.DpiScale),
-                        Y = (int)MathF.Round(win._minHeightDip * win.DpiScale),
+                        X = Math.Min(mmi.MaxSize.X, (int)MathF.Round(win._minWidthDip * win.DpiScale)),
+                        Y = Math.Min(mmi.MaxSize.Y, (int)MathF.Round(win._minHeightDip * win.DpiScale)),
                     };
                     Marshal.StructureToPtr(mmi, lParam, false);
                     return 0;
@@ -1050,6 +1102,15 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             case 0x007E: // WM_DISPLAYCHANGE
                 win.UpdateFrameMonitor(refreshRate: true);
                 break;
+
+            case WmEnterSizeMove:
+                win.IsInSizeMove = true;
+                return 0;
+
+            case WmExitSizeMove:
+                win.IsInSizeMove = false;
+                win.OnExitSizeMove();
+                return 0;
 
             case WmMove:
                 if (win._panelPresentation && win._presentingBounds) return 0;
@@ -1374,6 +1435,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win.PluginInput?.Clear();
                 win.PluginInput = null;
                 win._visible = false;
+                win.IsInSizeMove = false;
                 if (win._panelPresentation) win.ResetPanelPresentation();
                 win.ReleaseRenderResources();
                 win.Handle = 0;
@@ -1471,6 +1533,16 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct MinMaxInfo { public Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
     [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public uint Length;
+        public uint Flags;
+        public uint ShowCmd;
+        public Point MinPosition;
+        public Point MaxPosition;
+        public WinRect NormalPosition;
+    }
+    [StructLayout(LayoutKind.Sequential)]
     private struct BitmapInfoHeader
     {
         public uint BiSize; public int BiWidth, BiHeight; public ushort BiPlanes, BiBitCount;
@@ -1527,6 +1599,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     [DllImport("gdi32.dll")] private static extern nint SelectObject(nint hdc, nint obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out WinRect rect);
+    [DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint hwnd, ref WindowPlacement placement);
     [DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint hwnd, int idx);
     [DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint hwnd, int idx, nint val);
     [DllImport("shell32.dll")] private static extern void DragAcceptFiles(nint hwnd, bool accept);
