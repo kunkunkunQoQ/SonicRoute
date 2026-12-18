@@ -18,6 +18,7 @@ internal sealed class PluginSlot
     private static long _nextOrder;
     internal long Order { get; private set; }
     internal volatile PluginSession? Session;
+    internal TaskCompletionSource? Registered;
     internal volatile PluginDsp? Dsp;
     internal volatile string Log = "";
     internal bool Enabled => State.Approval != null;
@@ -89,6 +90,12 @@ internal sealed class PluginSlot
         return Dsp != null;
     }
 
+    internal void Verify(string expected)
+    {
+        PluginManifest.Check(expected == _digest);
+        Verify();
+    }
+
     internal void Verify()
     {
         if (Files.Digest(Manifest.Id) != _digest) throw new IOException(L10n.T("Plugin.Changed"));
@@ -107,7 +114,7 @@ internal sealed class PluginSlot
 
     // Called on the serialized management queue. Never hold a host lock while
     // waiting for a pipe reader, renderer or a native callback to drain.
-    internal async Task SetAsync(bool enable, bool shutdown = false)
+    internal async Task SetAsync(bool enable, bool shutdown = false, long order = 0)
     {
         if (enable && Host.SafeMode) throw new InvalidOperationException(L10n.T("Plugin.SafeMode"));
         if (_stop != null)
@@ -145,7 +152,7 @@ internal sealed class PluginSlot
         }
         State.Approval = _digest;
         Save();
-        Order = Interlocked.Increment(ref _nextOrder);
+        Order = order != 0 ? order : Interlocked.Increment(ref _nextOrder);
         _stop = new();
         _worker = SuperviseAsync(path, _stop.Token);
     }
@@ -163,7 +170,7 @@ internal sealed class PluginSlot
                 await Session.RunAsync(path, token).ConfigureAwait(false);
             }
             catch (Exception ex) { if (!token.IsCancellationRequested) State.LastError = ex.GetType().Name + " " + ex.Message; }
-            finally { Session = null; }
+            finally { Session = null; Registered?.TrySetCanceled(); }
             if (token.IsCancellationRequested) return;
             if (Environment.TickCount64 - start >= 60000) failures = 0;
             if (++failures >= 3)

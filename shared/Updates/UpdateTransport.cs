@@ -79,12 +79,18 @@ namespace SonicRoute.Updates
             return ParseRelease(doc.RootElement, out assets);
         }
 
-        private static UpdateRelease ParseRelease(JsonElement root, out Dictionary<string, ReleaseAsset> assets)
+        private static Version? PublishedVersion(JsonElement entry, bool includeBeta, out string tag)
         {
-            if (root.GetProperty("draft").GetBoolean() || root.GetProperty("prerelease").GetBoolean() != UpdateProtocol.BetaChannel)
+            tag = entry.GetProperty("tag_name").GetString() ?? "";
+            bool beta = UpdateProtocol.IsBeta(tag);
+            return entry.GetProperty("draft").GetBoolean() || entry.GetProperty("prerelease").GetBoolean() != beta ||
+                beta && !includeBeta ? null : UpdateProtocol.ParseReleaseVersion(tag);
+        }
+
+        private static UpdateRelease ParseRelease(JsonElement root, out Dictionary<string, ReleaseAsset> assets, bool includeBeta = false)
+        {
+            if (PublishedVersion(root, includeBeta, out var tag) == null)
                 throw new InvalidDataException("Release is outside the update channel.");
-            string tag = root.GetProperty("tag_name").GetString() ?? "";
-            if (UpdateProtocol.ParseReleaseVersion(tag) == null) throw new InvalidDataException("Not a release version.");
             var result = new UpdateRelease { Tag = tag, Notes = root.TryGetProperty("body", out var notes) ? notes.GetString() ?? "" : "",
                 Url = UpdateProtocol.Repository + "/releases/tag/" + Uri.EscapeDataString(tag) };
             assets = new Dictionary<string, ReleaseAsset>(StringComparer.Ordinal);
@@ -100,33 +106,30 @@ namespace SonicRoute.Updates
             return result;
         }
 
-#if SONICROUTE_BETA
-        private const int MaxBetaReleasePages = 10;
-
-        private async Task<JsonElement> ReadBetaReleaseAsync(CancellationToken token)
+        private async Task<JsonElement> ReadPublishedAsync(CancellationToken token)
         {
             const int pageSize = 30;
-            for (int page = 1; page <= MaxBetaReleasePages; page++)
+            JsonElement best = default;
+            Version? highest = null;
+            bool bestIsBeta = false;
+            for (int page = 1; page <= 10; page++)
             {
-                var json = await ReadAsync($"{UpdateProtocol.BetaApi}?per_page={pageSize}&page={page}",
+                var json = await ReadAsync($"{UpdateProtocol.ReleasesApi}?per_page={pageSize}&page={page}",
                     2 * 1024 * 1024, token).ConfigureAwait(false);
                 using var doc = JsonDocument.Parse(json);
-                JsonElement selected = default;
-                Version? selectedVersion = null;
                 foreach (var entry in doc.RootElement.EnumerateArray())
                 {
-                    if (entry.GetProperty("draft").GetBoolean() || !entry.GetProperty("prerelease").GetBoolean()) continue;
-                    var version = UpdateProtocol.ParseReleaseVersion(entry.GetProperty("tag_name").GetString() ?? "");
-                    if (version == null || version <= selectedVersion) continue;
-                    selected = entry;
-                    selectedVersion = version;
+                    var version = PublishedVersion(entry, true, out string tag);
+                    if (version == null || version < highest ||
+                        version == highest && (!bestIsBeta || UpdateProtocol.IsBeta(tag))) continue;
+                    best = entry.Clone();
+                    highest = version;
+                    bestIsBeta = UpdateProtocol.IsBeta(tag);
                 }
-                if (selectedVersion != null) return selected.Clone();
-                if (doc.RootElement.GetArrayLength() < pageSize) throw new InvalidDataException("No published Beta release.");
+                if (doc.RootElement.GetArrayLength() < pageSize) break;
             }
-            throw new InvalidDataException("No published Beta release.");
+            return highest != null ? best : throw new InvalidDataException("No published release.");
         }
-#endif
 
         private async Task<byte[]> MetadataAsync(ReleaseAsset asset, int limit, CancellationToken token)
         {
@@ -139,17 +142,15 @@ namespace SonicRoute.Updates
             return bytes;
         }
 
-        internal async Task<UpdateRelease> CheckAsync(string edition, string architecture, string current, CancellationToken token)
+        internal async Task<UpdateRelease> CheckAsync(string edition, string architecture, string current, CancellationToken token, bool includeBeta = false)
         {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(30));
             token = timeout.Token;
-#if SONICROUTE_BETA
-            var release = ParseRelease(await ReadBetaReleaseAsync(token).ConfigureAwait(false), out var assets);
-#else
-            var release = ParseRelease(await ReadAsync(UpdateProtocol.LatestApi, 2 * 1024 * 1024, token).ConfigureAwait(false), out var assets);
-#endif
-            if (UpdateProtocol.ParseReleaseVersion(release.Tag) <= UpdateProtocol.ParseVersion(current)) return release;
+            var release = includeBeta
+                ? ParseRelease(await ReadPublishedAsync(token).ConfigureAwait(false), out var assets, true)
+                : ParseRelease(await ReadAsync(UpdateProtocol.LatestApi, 2 * 1024 * 1024, token).ConfigureAwait(false), out assets);
+            if (!UpdateProtocol.IsNewer(release.Tag, current)) return release;
             // Releases made before the update protocol remain readable, but cannot be installed automatically.
             if (!assets.TryGetValue(UpdateProtocol.ManifestName, out var manifestAsset)
                 || !assets.TryGetValue("SHA256SUMS.txt", out var sumsAsset)) return release;

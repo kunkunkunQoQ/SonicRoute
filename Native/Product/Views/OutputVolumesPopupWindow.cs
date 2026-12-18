@@ -757,6 +757,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             });
         }
         var pt = DipToScreenPx(xDip, yDip);
+        UiMenuItem.AddPlugin(items, "device.presets", row.Id);
         _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
     }
 

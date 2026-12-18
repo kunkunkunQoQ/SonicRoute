@@ -57,6 +57,26 @@ internal static class PluginRenderChecks
             producer.Write(64*64*4+4*(10*64+10),0xff0000ffu);
             view.Surface.Present(1,10,10,1,1);
             check(Draw() && Read(0,0)==unchecked((int)0xff00ff00) && Read(10,10)==unchecked((int)0xff0000ff),"D2D dirty pixel with full source pitch");
+            check(!view.Surface.Present(1,10,10,1,1), "unchanged shared rectangle does not redraw");
+            input.Clear();
+            var motion = new PluginMotion();
+            motion.Position(0, 150, input);
+            check(motion.Position(1, 150, input) < 1 && input.Animating, "control transition requests frame");
+            input.Begin();
+            check(motion.Position(1, 0, input) == 1 && !input.Animating, "instant or reduced motion finishes without idle ticks");
+            foreach (var type in new[]{"settings_switch","checkbox","radio","accent_button","secondary_button","icon_button",
+                "value_slider","volume_slider","progress","tabs","numeric","badge","section_header","card","search","dock_rail","reorder_list"})
+            {
+                using var data = System.Text.Json.JsonDocument.Parse("""
+                    {"root":{"type":"TYPE","options":["A","B"],"text":"A","icon":"Speaker"}}
+                    """.Replace("TYPE", type));
+                using var native = new PluginView(view.Client, "control", "main.sidebar", new PluginUiTree(data.RootElement,false));
+                input.Begin();
+                target.BeginDraw(dc,64,64,96);
+                bool active = PluginPainter.Paint(window,target,theme,new(0,0,64,64),native);
+                input.End();
+                check(target.EndDraw() && active && native.Visible, "native control " + type);
+            }
             input.Clear();
             window.PluginInput=null;
         }

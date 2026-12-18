@@ -11,12 +11,13 @@ internal sealed class UiMenuItem
     internal string AccessibleId => _accessibleId ??= "menu.item." + System.Threading.Interlocked.Increment(ref _nextAccessibleId);
     internal bool MatchesAccessibleId(string id) => _accessibleId == id;
     internal bool? CheckedState => _checked;
-    internal string? PluginSlot { get; init; }
+    internal Product.PluginView? PluginView { get; init; }
     internal string PluginContext { get; init; } = "";
     internal static void AddPlugin(List<UiMenuItem> menu,string slot,string context="")
     {
-        if (Product.PluginUi.Find(slot) is { } view)
-            menu.Add(new() {Text=view.Client.Title,PluginSlot=slot,PluginContext=context});
+        foreach (var view in Product.PluginUi.Shared(slot))
+            if (!view.Disposed && view.Client.Online)
+                menu.Add(new() { Text = view.Client.Title, PluginView = view, PluginContext = context });
     }
     public string Text { get; set; } = "";
     public Action? Click { get; init; }
@@ -123,7 +124,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     internal void RemoveExpiredPluginItems()
     {
-        if (_items.RemoveAll(item => item.PluginSlot is { } slot && Product.PluginUi.Find(slot)==null)>0)
+        if (_items.RemoveAll(item => item.PluginView is { } page && (page.Disposed || !page.Client.Online)) > 0)
         {
             CloseSubMenu();
             _hoverIndex=_focusedIndex=-1;
@@ -275,14 +276,14 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 g.DrawLine(r.X + 4f, sy, r.Right - 4f, sy, _theme.Border, 1f, roundCaps: false);
                 continue;
             }
-            if (item.PluginSlot is { } slot)
+            if (item.PluginView is { } page)
             {
-                Product.PluginPainter.Paint(this,g,_theme,r,Product.PluginUi.Find(slot),item.PluginContext,view);
+                Product.PluginPainter.Paint(this,g,_theme,r,page,item.PluginContext,view);
                 continue;
             }
             bool highlighted = i == _hoverIndex || i == _focusedIndex || i == _openSubIndex;
             if (highlighted && item.CanSelect)
-                g.FillRoundedRect(r, 4f, _theme.NavHover);
+                g.FillRoundedRect(r, UiMetrics.ControlRadius(4), _theme.NavHover);
 
             if (_hit.AccessibilityEnabled)
             {

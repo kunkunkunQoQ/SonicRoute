@@ -142,7 +142,13 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private UiCursorKind _cursor = UiCursorKind.Arrow;
 
     internal Product.PluginInput? PluginInput;
-    internal void PluginFrame() => RequestAnimationFrame();
+    internal void PluginFrame()
+    {
+        if (!IsPanelOpen || IsMinimized || PluginInput == null) return;
+        PluginInput.Animating = true;
+        if (Product.NativeApplicationWindow.FrameClock == null) Invalidate();
+        else { WakeFrameIfDelayed(); RequestAnimationFrame(); }
+    }
     internal static void InvalidatePluginWindows()
     {
         foreach (var w in Instances.Values.ToArray())

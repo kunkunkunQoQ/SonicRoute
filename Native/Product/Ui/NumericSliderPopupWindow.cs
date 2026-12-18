@@ -95,8 +95,8 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
     {
         _hit.Clear();
         var outer = new UiRect(1f, 1f, widthDip - 2f, heightDip - 2f);
-        g.FillRoundedRect(outer, 9f, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, 9f, _theme.Border, 1f);
+        g.FillRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.SurfaceBg);
+        g.DrawRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.Border, 1f);
         var track = new UiRect(Pad, Pad, widthDip - 2f * Pad, TrackHeight);
         if (track.IsEmpty) return;
         if (_track != track)

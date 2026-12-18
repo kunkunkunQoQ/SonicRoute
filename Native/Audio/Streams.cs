@@ -522,6 +522,34 @@ internal sealed unsafe class ProcessCapture : AudioStream
             return result;
         }
     }
+    // Shared render-endpoint loopback uses the same packet reader and pool as
+    // process loopback. Never activate a recording device for UI analysis.
+    private ProcessCapture(Com endpoint, CancellationToken token)
+    {
+        try
+        {
+            _token = token;
+            _waits = [token.WaitHandle, BufferEvent];
+            _floatSamples = EventDriven = _verified = true;
+            Client = Endpoints.Activate(endpoint, Endpoints.AudioClient);
+            Com.Check(SharedAudioBuffers.Initialize(Client, PcmFormat.Stereo48Float(), 0x00020000, 0, null, BufferEvent),
+                "IAudioClient.Initialize render loopback");
+            Service = Client.Service(14, new("C8ADBD64-E71E-48a0-A4DE-185C395CD317"));
+        }
+        catch { Dispose(); throw; }
+    }
+
+    internal static void RunEndpoint(string id, CancellationToken token, Action<CapturedPcm> packet)
+    {
+        using var mta = new MtaScope();
+        using var devices = new Endpoints();
+        if (!devices.Active(Flow.Render).Any(d => d.Id == id)) throw new InvalidDataException();
+        using var endpoint = devices.Open(id);
+        using var capture = new ProcessCapture(endpoint, token);
+        capture.Start();
+        while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
+    }
+
     internal bool WaitForPacket(int timeoutMs)
     {
         _token.ThrowIfCancellationRequested();

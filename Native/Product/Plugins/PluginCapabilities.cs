@@ -4,7 +4,7 @@ namespace SonicRoute.Native.Product;
 internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, string[] Events,
     bool MultiPage, int MaxViews, int MaxNodes, int MaxCommands, int MaxFps, string[] Widgets, string[] Features)
 {
-    internal const int ViewLimit = 16, CommandLimit = 512, FrameLimit = 60;
+    internal const int ViewLimit = 16, CommandLimit = 4096;
 
     private static readonly Dictionary<string, string> SlotsByName = new()
     {
@@ -16,6 +16,9 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         ["canvas.node.overlay"] = "ui.modify_existing",
         ["canvas.wire.badge"] = "ui.modify_existing",
         ["canvas.context_menu"] = "ui.modify_existing",
+        ["group.context_menu"] = "ui.modify_existing",
+        ["device.context_menu"] = "ui.modify_existing",
+        ["device.presets"] = "ui.modify_existing",
         ["tray.menu"] = "ui.modify_existing",
         ["hotkeys.register"] = "ui.modify_existing",
         ["main.backdrop"] = "ui.visuals",
@@ -28,7 +31,10 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
     private static readonly string[] Elements = [
         "row", "column", "grid", "stack", "split", "scroll", "box", "text", "icon", "image", "divider", "spacer",
         "button", "toggle", "slider", "knob", "segmented", "select", "text_input", "hotkey_recorder", "color_picker",
-        "device_picker", "app_picker", "file_picker", "meter", "spectrum", "curve", "canvas"
+        "device_picker", "app_picker", "file_picker", "meter", "spectrum", "curve", "canvas",
+        "card", "section_header", "badge", "progress", "accent_button", "secondary_button", "icon_button",
+        "checkbox", "radio", "settings_switch", "volume_slider", "value_slider", "numeric", "search",
+        "folder_picker", "group_picker", "menu_button", "tabs", "dock_rail", "reorder_list"
     ];
     internal static bool AllowsWidget(string type, bool analysis) =>
         Elements.Contains(type) && (analysis || type is not ("meter" or "spectrum"));
@@ -45,12 +51,17 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         var slots = SlotsByName.Keys.Where(s => AllowsSlot(m, s)).ToArray();
         List<string> features = [];
         if (slots.Length != 0)
-            features.AddRange(["ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind"]);
+            features.AddRange(["ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots"]);
         if (m.Permissions.Contains("ui.visuals")) features.AddRange(["canvas.surface", "theme.override"]);
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
-        if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav"]);
-        return new(m.Permissions, slots, Topics.Concat(Analysis).Where(t => AllowsEvent(m, t)).ToArray(),
-            AllowsSlot(m, "main.sidebar"), ViewLimit, PluginUiTree.MaxNodes, CommandLimit, FrameLimit,
+        if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav", "ui.open_page"]);
+        if (AllowsEvent(m, "audio.fft")) features.Add("audio.targets");
+        if (m.Grants.Contains("control.read")) features.Add("group.read");
+        if (m.Grants.Contains("control.write")) features.AddRange(["group.write", "run-rule"]);
+        // Older clients use the legacy name in their handshake.
+        return new(m.Permissions.Contains("control") ? [.. m.Grants, "control"] : m.Permissions,
+            slots, Topics.Concat(Analysis).Where(t => AllowsEvent(m, t)).ToArray(),
+            AllowsSlot(m, "main.sidebar"), ViewLimit, PluginUiTree.MaxNodes, CommandLimit, 0,
             slots.Length == 0 ? [] : Elements.Where(w => AllowsWidget(w, m.Permissions.Contains("audio.analysis"))).ToArray(),
             features.ToArray());
     }

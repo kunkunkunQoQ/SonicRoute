@@ -189,6 +189,14 @@ internal sealed class UiThemePalette
             textPrimary = skin.Color("text.primary", textPrimary);
             textSecondary = skin.Color("text.secondary", textSecondary);
             border = skin.Color("border", border);
+            hover = skin.Color("accent.hover", hover);
+            pressed = skin.Color("accent.pressed", pressed);
+            disabled = skin.Color("accent.disabled", disabled);
+            peak = skin.Color("accent.peak", peak);
+            navHover = skin.Color("nav.hover", navHover);
+            navSelected = skin.Color("nav.selected", navSelected);
+            sliderBg = skin.Color("slider.bg", sliderBg);
+            overlay = skin.Color("overlay", overlay);
         }
         UiColor osdBg = dark ? UiColor.FromRgb(0x2B, 0x2B, 0x2B) : UiColor.White;
         UiColor osdTitle = UiColor.Blend(textPrimary, osdBg, 0.18);
@@ -231,10 +239,10 @@ internal sealed class UiThemePalette
             AccentDisabled = disabled,
             AccentPeak = peak,
             AccentInverse = UiColor.FromRgb((byte)(255 - accentColor.R), (byte)(255 - accentColor.G), (byte)(255 - accentColor.B)),
-            OnAccent = UiColor.White,
+            OnAccent = skin?.Color("text.onAccent", Luminance(accentColor) > .179 ? UiColor.Black : UiColor.White) ?? UiColor.White,
             AccentIconInk = Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White,
-            Success = UiColor.FromRgb(0x16, 0xA3, 0x4A),
-            Fail = UiColor.FromRgb(0xDC, 0x26, 0x26),
+            Success = skin?.Colors.TryGetValue("success", out var success) == true ? success : UiColor.FromRgb(0x16, 0xA3, 0x4A),
+            Fail = skin?.Colors.TryGetValue("fail", out var fail) == true ? fail : UiColor.FromRgb(0xDC, 0x26, 0x26),
             DeviceNativeBg = deviceNativeBg,
             DeviceNativeFg = deviceNativeFg,
             DeviceMirrorBorder = deviceMirrorBorder,
@@ -326,7 +334,8 @@ internal static class UiMetrics
     public const float NavExpandedWidth = 196f;
     public const float NavCollapsedWidth = 64f;
     public const float NavItemHeight = 40f;
-    public const float NavItemRadius = 8f;
+    internal static float ControlRadius(float fallback) => PluginSkin.Current?.Radius ?? fallback;
+    public static float NavItemRadius => ControlRadius(8f);
     public const float NavFontSize = 13.5f;
     public const float MainContentPaddingH = 22f;
     public const float MainContentPaddingTop = 10f;
@@ -334,7 +343,7 @@ internal static class UiMetrics
 
     public const float QuickPanelWindowWidth = 372f;
     public const float QuickPanelSurfaceWidth = 366f;
-    public const float QuickPanelCornerRadius = 12f;
+    public static float QuickPanelCornerRadius => ControlRadius(12f);
     public const float QuickPanelMinHeight = 350f;
     public const float QuickPanelMaxHeight = 850f;
     public const float QuickPanelCompactRowHeight = 38f;
@@ -351,9 +360,9 @@ internal static class UiMetrics
     public const float ScrollThumbHoverWidth = 8f;
     public const float ScrollThumbRadius = 4f;
 
-    public const float MenuCornerRadius = 6f;
+    public static float MenuCornerRadius => ControlRadius(6f);
     public const float MenuItemHeight = 32f;
-    public const float ComboCornerRadius = 8f;
+    public static float ComboCornerRadius => ControlRadius(8f);
     public const float CardCornerRadius = 10f;
     public const float ButtonCornerRadius = 6f;
 }

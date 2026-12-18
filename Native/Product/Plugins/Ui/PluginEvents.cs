@@ -4,7 +4,7 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PluginUi
 {
-    private readonly Dictionary<int, string> _keys = [];
+    private readonly Dictionary<int, (string Id, string Page)> _keys = [];
     private volatile string[] _topics = [];
     internal static bool Foreground => _clients?.Any(c => c._topics.Contains("foreground")) == true;
     internal static volatile bool Sessions;
@@ -14,7 +14,9 @@ internal sealed partial class PluginUi
         PluginManifest.Check(Has("ui.modify_existing") && PluginManifest.Identifier(id));
         int vk = data.Int("vk"), mods = data.Int("modifiers");
         PluginManifest.Check(vk == 0 || vk is >= 8 and <= 254 && mods is >= 1 and <= 15);
-        foreach (var old in _keys.Where(p => p.Value == id).ToArray())
+        string page = data.Str("page");
+        PluginManifest.Check(page == "" || Has("ui.page") && PluginManifest.Identifier(page));
+        foreach (var old in _keys.Where(p => p.Value.Id == id).ToArray())
         {
             Host.PluginWindow.UnregisterHotkey(old.Key);
             _keys.Remove(old.Key);
@@ -24,16 +26,24 @@ internal sealed partial class PluginUi
         int key = 0x9000;
         while (key < 0x9100 && _clients!.Any(c => c._keys.ContainsKey(key))) key++;
         bool ok = key < 0x9100 && Host.PluginWindow.RegisterHotkey(key, (uint)mods | 0x4000, (uint)vk);
-        if (ok) _keys[key] = id;
+        if (ok) _keys[key] = (id, page);
         Send(new("hotkeys.result", Id: id, Ok: ok));
     }
 
-    private void Subscribe(string[] topics)
+    private void Subscribe(string[] topics, JsonElement targets)
     {
         PluginManifest.Check(Has("events.subscribe") && topics.Length <= 8);
         foreach (string topic in topics)
             PluginManifest.Check(PluginCapabilities.AllowsEvent(slot.Manifest, topic));
+        if (targets.ValueKind != JsonValueKind.Undefined)
+        {
+            PluginManifest.Check(Has("audio.analysis") && targets.ValueKind == JsonValueKind.Array &&
+                targets.GetArrayLength() is > 0 and <= 8);
+            _targets = targets.EnumerateArray().Select(v => PluginCapture.Key(v.GetString() ?? "")).Distinct().ToArray();
+        }
+        else _targets = ["system"];
         _topics = topics;
+        InitialReading = true;
         Host.RefreshForegroundInterest();
         RefreshSessions();
         RefreshAnalysis();
@@ -52,9 +62,10 @@ internal sealed partial class PluginUi
         if (_clients == null) return false;
         if (s.Kind == ShellSignalKind.Hotkey)
             foreach (var c in _clients)
-                if (c.Online && c._keys.TryGetValue((int)s.Value, out var id))
+                if (c.Online && c._keys.TryGetValue((int)s.Value, out var key))
                 {
-                    c.Send(new("hotkey", Id: id));
+                    if (key.Page.Length != 0) c.OpenPage(key.Page);
+                    c.Send(new("hotkey", Id: key.Id));
                     return true;
                 }
         if (s.Kind == ShellSignalKind.Foreground) Publish("foreground", s.Window.ToString());

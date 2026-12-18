@@ -668,7 +668,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (radius > 0f) layer = g.PushRoundedLayer(windowRect, radius);
 
         DrawMainBackdrop(g, windowRect, radius, alreadyClipped: layer != 0);
-        if (PluginUi.Find("main.backdrop") is { } backdrop) PluginPainter.Paint(this,g,_theme,windowRect,backdrop);
+        PluginPainter.Shared(this, g, _theme, windowRect, "main.backdrop", overlay: true);
 #if SONICROUTE_HOLIDAYS
         holiday?.RenderBackdrop(g, _theme, windowRect, HolidaySurfaceKind.MainWindow);
 #endif
@@ -708,7 +708,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }
 #endif
 
-        if (PluginUi.Find("main.overlay") is { } overlay) PluginPainter.Paint(this,g,_theme,windowRect,overlay);
+        PluginPainter.Shared(this, g, _theme, windowRect, "main.overlay", overlay: true);
         if (!string.IsNullOrEmpty(_noticeText))
             RenderNoticeToast(g, widthDip, heightDip, _noticeText);
 
@@ -879,8 +879,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (dragRight > dragLeft)
             _hit.Add("shell.titleDrag", new UiRect(dragLeft, 0f, dragRight - dragLeft, rect.Height), UiCursorKind.Arrow);
 
-        if (PluginUi.Find("main.header.actions") is { } actions)
-            PluginPainter.Paint(this,g,_theme,new(dragLeft,btnY,dragRight-dragLeft-4,btnH),actions);
+        PluginPainter.Shared(this, g, _theme, new(dragLeft, btnY, dragRight-dragLeft-4, btnH), "main.header.actions");
         DrawCaptionButton(g, "shell.min", new UiRect(minX, btnY, btnW, btnH), UiIcon.Minimize, false, L10n.T("Window.Minimize"));
         DrawCaptionButton(g, "shell.max", new UiRect(maxX, btnY, btnW, btnH), IsMaximized ? UiIcon.Restore : UiIcon.Maximize, false,
             L10n.T(IsMaximized ? "Window.Restore" : "Window.Maximize"));

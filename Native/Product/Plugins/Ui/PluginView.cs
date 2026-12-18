@@ -9,6 +9,8 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal readonly string Id = id, Slot = slot;
     internal readonly PluginUiTree Tree = tree;
     internal readonly string NavigationId = slot == "main.sidebar" ? $"nav.plugin/{client.Slot.Manifest.Id}/{id}" : "";
+    internal string PageAddress => $"plugin:{Client.Slot.Manifest.Id}/@page/{Id}";
+    internal bool TrayShortcut;
     internal PluginNavigation Nav { get; private set; } = new();
     internal PluginNavPreference? Preference => Client.Slot.State.Navigation?.GetValueOrDefault(Id) is { Valid: true } p ? p : null;
     internal int Order => Preference?.Order ?? Nav.Order;
@@ -39,27 +41,20 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal bool Disposed { get; private set; }
     internal bool Visible => _windows.Count != 0 && !Disposed;
     private readonly HashSet<LayeredWindow> _windows = [];
-    private long _next;
-    private IDisposable? _deferred;
-    private long _frameWindow, _lastAllocation;
-    private int _frames;
+    private long _lastAllocation;
     private static void RequireLimit(bool ok) { if (!ok) throw new InvalidDataException(); }
 
-    internal void SetCommands(string key, JsonElement data)
+    internal bool SetCommands(string key, JsonElement data)
     {
         var items = PluginDrawList.Validate(data);
         RequireLimit(key.Length <= 128 && (Lists.Count < 8 || Lists.ContainsKey(key)) &&
             Lists.Where(p => p.Key != key).Sum(p => p.Value.Length) + items.Length <= PluginCapabilities.CommandLimit);
-        CountFrame();
+        if (Lists.TryGetValue(key, out var previous) && items.Length == previous.Length &&
+            items.Zip(previous).All(pair => JsonElement.DeepEquals(pair.First, pair.Second))) return false;
         Lists[key] = items;
+        return true;
     }
-    private void CountFrame()
-    {
-        long now = Environment.TickCount64;
-        if (now - _frameWindow >= 1000) { _frameWindow = now; _frames = 0; }
-        RequireLimit(++_frames <= PluginCapabilities.FrameLimit);
-    }
-    internal void UpdateSurface(string key, JsonElement data)
+    internal bool UpdateSurface(string key, JsonElement data)
     {
         if (data.Get("plane").ValueKind == JsonValueKind.Undefined)
         {
@@ -72,39 +67,32 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
             Surface = surface;
             SurfaceId = key;
             Client.Send(new("canvas.surface", Id: Id, Node: key, Map: surface.Name));
-            return;
+            return true;
         }
         PluginManifest.Check(Surface != null && SurfaceId == key);
-        CountFrame();
         int plane = data.Int("plane");
-        Surface.Present(plane, data.Int("x", 0), data.Int("y", 0), data.Int("width", Surface.Width), data.Int("height", Surface.Height));
+        bool changed = Surface.Present(plane, data.Int("x", 0), data.Int("y", 0), data.Int("width", Surface.Width), data.Int("height", Surface.Height));
         Client.Send(new("surface.ack", Id: Id, Node: key, Value: plane.ToString()));
+        return changed;
     }
     internal void Show(LayeredWindow window)
     {
-        if (_windows.Add(window) && _windows.Count == 1) Client.Send(new("ui.resume", Id: Id));
+        if (!_windows.Add(window) || _windows.Count != 1) return;
+        PluginUi.AnalysisDirty = true;
+        Client.InitialReading = true;
+        Client.Send(new("ui.resume", Id: Id));
     }
     internal void Hide(LayeredWindow window)
     {
         if (!_windows.Remove(window) || _windows.Count != 0) return;
+        PluginUi.AnalysisDirty = true;
         Surface?.ReleaseBitmaps();
-        _deferred?.Dispose();
-        _deferred = null;
         Client.Send(new("ui.suspend", Id: Id));
     }
     internal void IconReady() => Client.Host.TryPost(Invalidate);
     internal void Invalidate()
     {
-        if (!Visible || _deferred != null) return;
-        long wait = _next - Environment.TickCount64;
-        if (wait > 0) _deferred = Client.Host.ScheduleOnce(TimeSpan.FromMilliseconds(wait), Redraw);
-        else Redraw();
-        void Redraw()
-        {
-            _deferred = null;
-            _next = Environment.TickCount64 + 17;
-            foreach (var window in _windows) window.Invalidate();
-        }
+        foreach (var window in _windows) window.PluginFrame();
     }
 
     public void Dispose()

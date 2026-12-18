@@ -11,7 +11,8 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class PluginWire : IDisposable
 {
     private readonly NamedPipeServerStream _pipe;
-    private readonly byte[] _buffer = new byte[32768];
+    private const int LineLimit = 32768, CanvasLimit = 1024 * 1024;
+    private byte[] _buffer = new byte[LineLimit];
     private int _start, _end;
     private string? _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     internal readonly string Name;
@@ -49,6 +50,7 @@ internal sealed partial class PluginWire : IDisposable
             if (newline >= 0)
             {
                 var msg = JsonSerializer.Deserialize(_buffer.AsSpan(_start, newline - _start), PluginJson.Default.PluginFrame);
+                if (newline - _start >= LineLimit && msg?.Type != "canvas.draw_list") throw new InvalidDataException();
                 _start = newline + 1;
                 return msg ?? throw new InvalidDataException();
             }
@@ -58,7 +60,8 @@ internal sealed partial class PluginWire : IDisposable
                 _end -= _start;
                 _start = 0;
             }
-            if (_end == _buffer.Length) throw new InvalidDataException();
+            if (_end == CanvasLimit) throw new InvalidDataException();
+            if (_end == _buffer.Length) Array.Resize(ref _buffer, _end * 2);
             int count = await _pipe.ReadAsync(_buffer.AsMemory(_end), token).ConfigureAwait(false);
             if (count == 0) throw new EndOfStreamException();
             _end += count;
@@ -68,7 +71,7 @@ internal sealed partial class PluginWire : IDisposable
     internal async Task WriteAsync(PluginFrame message, CancellationToken token)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message, PluginJson.Default.PluginFrame) + "\n");
-        if (bytes.Length > _buffer.Length) throw new InvalidDataException();
+        if (bytes.Length > LineLimit) throw new InvalidDataException();
         await _pipe.WriteAsync(bytes, token).ConfigureAwait(false);
     }
 

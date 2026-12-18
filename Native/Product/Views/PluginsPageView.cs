@@ -19,6 +19,8 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
 
     private static string PermissionName(string id) => id switch
     {
+        "control.read" => L10n.T("Plugin.ControlRead"),
+        "control.write" => L10n.T("Plugin.ControlWrite"),
         "ui.page" => L10n.T("Plugin.PageAccess"),
         "ui.modify_existing" => L10n.T("Plugin.ModifyAccess"),
         "ui.visuals" => L10n.T("Plugin.VisualAccess"),
@@ -68,8 +70,23 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             var result = batch.GetAwaiter().GetResult();
             if (result.Failures.Length == 0) actions.ShowNotice(Summary(result));
             else _report = result;
+            var approved = result.Consent.Where(s => !s.Enabled && ConfirmEnable(s)).ToArray();
+            if (approved.Length > 0) Work(() => host.ManageAsync(async () =>
+            {
+                foreach (var item in approved)
+                    if (host.Slots.Contains(item)) await item.SetAsync(true).ConfigureAwait(false);
+            }));
         });
         actions.Invalidate();
+    }
+
+    private bool ConfirmEnable(PluginSlot slot)
+    {
+        var m = slot.Manifest;
+        bool native = m.Runtime == "native_dsp";
+        string runtime = L10n.T(native ? "Plugin.Native" : "Plugin.Process");
+        string prompt = $"{m.Id}  ·  {runtime}\n{string.Join(", ", m.Grants.Select(PermissionName))}\n{Path.Combine(slot.DirectoryPath, m.Entry)}\n\n";
+        return NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, prompt + L10n.T(native ? "Plugin.Danger" : "Plugin.Trust"));
     }
 
     private static string Summary(PluginImport result) =>
@@ -231,7 +248,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         {
             float tx = left;
             tags = [];
-            foreach (string permission in m.Permissions.Select(PermissionName))
+            foreach (string permission in m.Grants.Select(PermissionName))
             {
                 float width = UiPrimitives.MeasureTextWidth(permission, 10.5f, 600) + 16;
                 if (tx + width > right) { bottom += 26; tx = left; }
@@ -262,9 +279,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         var toggle = new UiRect(right - 152, y + 21, 42, 30);
         Switch(g, t, hit, id + "enable", toggle, enabled, L10n.T(enabled ? "Plugin.Disable" : "Plugin.Enable") + " · " + m.Title, () =>
         {
-            string prompt = $"{m.Id}  ·  {runtime}\n{string.Join(", ", m.Permissions.Select(PermissionName))}\n{Path.Combine(slot.DirectoryPath, m.Entry)}\n\n";
-            if (enabled || NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title,
-                prompt + L10n.T(native ? "Plugin.Danger" : "Plugin.Trust")))
+            if (enabled || ConfirmEnable(slot))
                 Work(() => slot.Host.ManageAsync(() => slot.SetAsync(!enabled)), slot);
         }, available: enabled || !slot.Host.SafeMode);
         void Icon(string key, float offset, UiIcon icon, string label, Action click, bool available = true)

@@ -925,9 +925,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #endif
 
         var statusRect = new UiRect(titleRect.Right + 4f, y, MathF.Max(0f, rx - titleRect.Right - 4f), 28f);
-        if (_deviceError == null && PluginUi.Find("quickpanel.header") is { } header)
-            PluginPainter.Paint(this, g, theme, statusRect, header);
-        else
+        if (_deviceError != null || !PluginPainter.Shared(this, g, theme, statusRect, "quickpanel.header"))
         {
             if (_deviceError != null) _hit.Add("qp.deviceError", statusRect, UiCursorKind.Arrow, _deviceError);
             g.DrawText(_deviceError ?? VersionLabel, statusRect, _deviceError == null ? theme.TextSecondary : theme.TextPrimary,
@@ -1468,11 +1466,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             g.FillEllipse(iconBtnRect.Right - 5f, iconBtnRect.Y + 6f, 4f, 4f, theme.AccentInverse);
         }
 
-        if (PluginUi.Find("quickpanel.app_row.trailing") is { } trailing)
-        {
-            PluginPainter.Paint(this, g, theme, new(headerRect.Right - 38, headerRect.Y, 36, headerH), trailing, row.App.Identity, _listViewport);
-            headerRect = headerRect.Deflate(0, 0, 40, 0);
-        }
+        float trailing = Math.Min(headerRect.Width * .35f, 36 * PluginUi.Shared("quickpanel.app_row.trailing").Count());
+        if (trailing > 0 && PluginPainter.Shared(this, g, theme, new(headerRect.Right - trailing - 2, headerRect.Y, trailing, headerH),
+            "quickpanel.app_row.trailing", row.App.Identity, _listViewport))
+            headerRect = headerRect.Deflate(0, 0, trailing + 4, 0);
         // Expand button on right
         bool showCompactOutName = legacyLayout && _config.QuickPanelCompactShowOutputName;
         float expandW = showCompactOutName ? 80f : 32f;
@@ -1659,11 +1656,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private void RenderFooterBar(D2dTarget g, UiThemePalette theme, UiRect rect)
     {
         const float gap = 6f;
-        if (PluginUi.Find("quickpanel.footer") is { } footer)
-        {
-            PluginPainter.Paint(this, g, theme, new(rect.Right - 48, rect.Y, 48, rect.Height), footer);
-            rect = rect.Deflate(0, 0, 52, 0);
-        }
+        float extra = Math.Min(rect.Width * .35f, 48 * PluginUi.Shared("quickpanel.footer").Count());
+        if (extra > 0 && PluginPainter.Shared(this, g, theme, new(rect.Right - extra, rect.Y, extra, rect.Height), "quickpanel.footer"))
+            rect = rect.Deflate(0, 0, extra + 4, 0);
         string muteLabel = L10n.T("Qp.GlobalMute");
         string micLabel = L10n.T("Qp.MicMute");
         string mainLabel = L10n.T("Qp.FullUi");

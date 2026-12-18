@@ -12,6 +12,14 @@ internal sealed partial class MainWindowShell
     private bool _revealSelection;
     private int _layoutBuiltins;
 
+    internal void OpenExtension(PluginView page)
+    {
+        CheckExtension();
+        if (ExtensionAt(page.NavigationId) != page) return;
+        Navigate(MainNavTab.Plugins, page);
+        ShowMain(0);
+    }
+
     private int SelectedIndex => _extension == null ? (int)_currentTab :
         BuiltinCount + Array.FindIndex(_extensions, row => row.Page == _extension);
 

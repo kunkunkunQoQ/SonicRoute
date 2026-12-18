@@ -24,9 +24,9 @@ internal sealed partial class ApplicationHost
     }
 }
 
-internal sealed record PluginImport(int Imported, string[] Failures);
+internal sealed record PluginImport(int Imported, string[] Failures, PluginSlot[] Consent);
 
-internal sealed class PluginHost : IDisposable
+internal sealed partial class PluginHost : IDisposable
 {
     internal static volatile PluginHost? Current;
     internal readonly PluginFiles Files;
@@ -85,38 +85,6 @@ internal sealed class PluginHost : IDisposable
         catch (Exception e) { Error = e.Message; }
     });
 
-    internal const int MaxImport = 64;
-
-    internal async Task<PluginImport> ImportAsync(params string[] paths)
-    {
-        if (paths.Length > MaxImport)
-            throw new InvalidDataException(string.Format(L10n.T("Plugin.ImportLimit"), MaxImport));
-        var failures = new List<string>();
-        var added = new List<PluginSlot>();
-        await ManageAsync(() =>
-        {
-            foreach (string path in paths)
-            {
-                if (_closed) break;
-                try
-                {
-                    var manifest = Files.Import(path);
-                    added.Add(new PluginSlot(this, manifest.Id));
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException
-                    or JsonException or ArgumentException or NotSupportedException)
-                {
-                    var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
-                    string reason = e is JsonException ? L10n.T("Plugin.Invalid") : e.Message;
-                    failures.Add($"{name}  ·  {reason[..Math.Min(240, reason.Length)]}");
-                }
-            }
-            if (added.Count > 0) Slots = [.. Slots, .. added];
-            return Task.CompletedTask;
-        }).ConfigureAwait(false);
-        return new(added.Count, failures.ToArray());
-    }
-
     internal Task RemoveAsync(PluginSlot slot) => ManageAsync(async () =>
     {
         if (!Slots.Contains(slot)) return;
@@ -125,11 +93,35 @@ internal sealed class PluginHost : IDisposable
         Slots = Slots.Where(s => s != slot).ToArray();
     });
 
-    internal async Task<string> ControlAsync(PluginFrame msg)
+    internal static bool Allowed(PluginManifest manifest, PluginFrame msg)
     {
-        if (_closed || msg.Verb is not ("devices" or "apps" or "current" or "default" or "default-set" or "mute"
-            or "volume" or "route" or "outputs-get" or "outputs-set" or "cycle-output")) return "error: denied";
-        var request = new ControlRequest(msg.Verb, msg.Args!);
+        if (msg.Args is not { Length: <= 32 } args || args.Contains(null)) return false;
+        string? permission = msg.Verb switch
+        {
+            "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
+            "route" or "volume" when args.Length == 2 => "control.read",
+            "group" when args is ["list"] or ["status", _] => "control.read",
+            "group" when args is ["outputs", _, _, ..] or ["level" or "mute", _, _] => "control.write",
+            "default-set" or "mute" or "volume" or "route" or "outputs-set" or "cycle-output" or "run-rule" => "control.write",
+            _ => null
+        };
+        return permission != null && manifest.Grants.Contains(permission);
+    }
+
+    internal async Task<string> ControlAsync(PluginManifest manifest, PluginFrame msg, CancellationToken token = default)
+    {
+        if (_closed || !Allowed(manifest, msg)) return "error: denied";
+        token.ThrowIfCancellationRequested();
+        if (msg.Verb == "group") return (await _audio.Groups.ControlAsync(msg.Args!).ConfigureAwait(false)).Text;
+        if (msg.Verb == "run-rule")
+        {
+            if (msg.Args is not [var selector] || RuleCommandLine.SelectRule(selector.Trim(),
+                AutoRuleStore.ReadSnapshot().Rules ?? [], out _) is not { Enabled: true } rule) return "error: unavailable";
+            var result = await AutoRuleService.ExecutePluginAsync(rule, token).ConfigureAwait(false);
+            return result.Busy ? "error: busy" : result.Canceled ? "error: canceled" :
+                result.Failed > 0 || result.Succeeded == 0 ? "error: failed" : "ok";
+        }
+        var request = new ControlRequest(msg.Verb!, msg.Args!);
         return (await _control(JsonSerializer.Serialize(request, HostJson.Default.ControlRequest)).ConfigureAwait(false)).Text;
     }
 
@@ -145,6 +137,8 @@ internal sealed class PluginHost : IDisposable
     internal static async Task<bool> InvokeAsync(AutoRuleStep step, CancellationToken token)
     {
         if (Current is not { } host) return false;
+        if (step.TargetApp?.Contains("/@page/", StringComparison.Ordinal) == true)
+            return host.Shell != null && await host.Shell.OpenPluginPageAsync(step.TargetApp, token).ConfigureAwait(false);
         foreach (var (slot, node) in host.Nodes("automation_action"))
             if (slot.Address(node) == step.TargetApp && slot.Session is { } session)
                 return await session.ActionAsync(node, step.TargetDeviceId, token).ConfigureAwait(false);

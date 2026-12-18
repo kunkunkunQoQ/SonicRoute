@@ -7,6 +7,15 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class ApplicationHost
 {
     internal NativeApplicationWindow PluginWindow => _window;
+    internal Task<bool> OpenPluginPageAsync(string address, CancellationToken token = default) => OnOwner(() =>
+    {
+        if (_disposed || token.IsCancellationRequested ||
+            PluginUi.Pages().FirstOrDefault(v => !v.Hidden && v.PageAddress == address) is not { } page) return false;
+        panelView?.Hide();
+        Views.TrayMenuController.Shared.CloseActive();
+        EnsureMainShell().OpenExtension(page);
+        return true;
+    });
     internal void PluginNavigationChanged(bool layout = true)
     {
         if (_disposed || mainView == null) return;
@@ -29,7 +38,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
     private static volatile PluginUi[]? _clients;
     internal static bool Active => _clients != null;
     private readonly Dictionary<string, PluginView> _views = [];
-    private int _pending;
+    private readonly SemaphoreSlim _pending = new(16);
     private bool _registered;
     private volatile bool _failed;
     internal ApplicationHost Host => slot.Host.Shell!;
@@ -41,14 +50,20 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
     internal bool Online => !_failed && session.Online && slot.Session == session;
     internal bool Has(string permission) => slot.Manifest.Permissions.Contains(permission);
     internal void Send(PluginFrame frame) { if (Online) session.Send(frame); }
+    internal void OpenPage(string id)
+    {
+        if (_views.TryGetValue(id, out var v) && v.Slot == "main.sidebar" && !v.Hidden && Online)
+            _ = Host.OpenPluginPageAsync(v.PageAddress);
+    }
 
-    internal void Receive(PluginFrame frame)
+    internal async ValueTask ReceiveAsync(PluginFrame frame, CancellationToken token)
     {
         if (_failed) return;
-        if (Host == null || Interlocked.Increment(ref _pending) > 16) throw new InvalidDataException();
+        if (Host == null) throw new InvalidDataException();
+        await _pending.WaitAsync(token).ConfigureAwait(false);
         if (!Host.TryPost(() =>
         {
-            Interlocked.Decrement(ref _pending);
+            _pending.Release();
             if (!Online) return;
             try
             {
@@ -80,7 +95,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
                 Host?.PluginViewsChanged();
                 return;
             case "events.subscribe":
-                Subscribe(f.Nodes ?? []);
+                Subscribe(f.Nodes ?? [], data.Get("targets"));
                 return;
             case "hotkeys.register":
                 Register(id, data);
@@ -92,10 +107,12 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
                     (target == "main.sidebar" || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
                 var tree = new PluginUiTree(data, Has("audio.analysis"));
                 var next = new PluginView(this, id, target, tree);
+                next.TrayShortcut = target == "main.sidebar" && Has("ui.modify_existing") && data.Flag("tray");
                 if (data.Get("nav") is { ValueKind: not JsonValueKind.Undefined } nav)
                     next.PatchNavigation(nav, initial: true);
                 if (_views.Remove(id, out var old)) old.Dispose();
                 _views.Add(id, next);
+                _shared = null;
                 Send(new("ui.suspend", Id: id));
                 Host?.PluginViewsChanged();
                 return;
@@ -105,25 +122,34 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
         {
             case "ui.remove_view":
                 _views.Remove(id);
+                _shared = null;
                 view.Dispose();
                 Host?.PluginViewsChanged();
                 return;
             case "ui.patch_state":
-                view.Tree.Patch(data);
+                if (!view.Tree.Patch(data)) return;
                 break;
             case "ui.patch_nav":
                 view.PatchNavigation(data);
                 return;
             case "canvas.draw_list":
-                view.SetCommands(f.Node ?? "", data);
+                if (!view.SetCommands(f.Node ?? "", data)) return;
                 break;
             case "canvas.surface":
                 PluginManifest.Check(Has("ui.visuals"));
-                view.UpdateSurface(f.Node ?? "", data);
+                if (!view.UpdateSurface(f.Node ?? "", data)) return;
                 break;
             default: throw new InvalidDataException();
         }
         view.Invalidate();
+    }
+
+    private static ILookup<string, PluginView>? _shared;
+    internal static IEnumerable<PluginView> Shared(string name)
+    {
+        if (_clients == null) return [];
+        _shared ??= _clients.SelectMany(c => c._views.Values).ToLookup(v => v.Slot);
+        return _shared[name];
     }
 
     internal static PluginView? Find(string name)
@@ -166,6 +192,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
     {
         if (!_registered) return;
         _registered = false;
+        _shared = null;
         _clients = _clients!.Where(c => c != this).ToArray();
         if (_clients.Length == 0) _clients = null;
         foreach (var view in _views.Values) view.Dispose();

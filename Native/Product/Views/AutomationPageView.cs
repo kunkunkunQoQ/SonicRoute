@@ -2707,7 +2707,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         foreach (var group in AutoActionDisplay.Groups)
         {
             if (group.Key == "Group.Title" && actions.Config.AudioGroups.Length == 0) continue;
-            if (group.Key == "Plugin.Title" && PluginHost.Current?.Nodes("automation_action").Any() != true) continue;
+            if (group.Key == "Plugin.Title" && PluginHost.Current?.Nodes("automation_action").Any() != true &&
+                !PluginUi.Pages().Any(p => !p.Hidden)) continue;
             string groupLabel = L10n.T(group.Key);
             foreach (var act in group.Actions)
             {

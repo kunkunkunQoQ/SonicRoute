@@ -1077,10 +1077,10 @@ internal sealed partial class AppsPageView
             g.DrawGeometry(geometries[i], col, width, wire.Dashed);
             CanvasWireGeometryCache.DrawWireChevron(g, wire, col, strokeWidth: hot ? 2.2f : 1.85f);
 
-            if (PluginUi.Find("canvas.wire.badge") is { } badge)
+            if (PluginUi.Active && PluginUi.Shared("canvas.wire.badge").Any())
             {
                 var point=CanvasWireGeometryCache.GetWireMidpoint(wire);
-                PluginPainter.Paint(_actions.OwnerWindow,g,t,new(point.X-32,point.Y-28,64,20),badge,wire.Key,_canvasRect);
+                PluginPainter.Shared(_actions.OwnerWindow,g,t,new(point.X-32,point.Y-28,64,20),"canvas.wire.badge",wire.Key,_canvasRect);
             }
             if (wire.Diagnostic != AudioDiagnosticFlags.None)
             {
@@ -1536,8 +1536,7 @@ internal sealed partial class AppsPageView
             hasProc ? t.TextPrimary : t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
         UiPrimitives.DrawSwitch(g, t, hit, Id("apps.ctrl.showPanel"), new UiRect(sw2Row.Right - 36f, sw2Row.CenterY - 12f, 34f, 24f), showInPanel, hasProc);
         if (hasProc) _clicks[Id("apps.ctrl.showPanel")] = () => ToggleShowInQuickPanel(app);
-        if (PluginUi.Find("canvas.node.overlay") is { } overlay)
-            PluginPainter.Paint(_actions.OwnerWindow,g,t,card,overlay,app.Identity,_canvasRect);
+        PluginPainter.Shared(_actions.OwnerWindow,g,t,card,"canvas.node.overlay",app.Identity,_canvasRect,overlay: true);
     }
 
     private void RenderDeviceNode(D2dTarget g, UiThemePalette t, UiHitMap hit, CanvasDeviceNode node, bool connected, bool isNative)
@@ -1651,8 +1650,7 @@ internal sealed partial class AppsPageView
                     node.DeviceId, (_, value) => { ApplyDeviceSliderVolume(node, (int)Math.Round(value)); _actions.Host.FlushVolumeWrites(); });
         }
 
-        if (PluginUi.Find("canvas.node.overlay") is { } overlay)
-            PluginPainter.Paint(_actions.OwnerWindow,g,t,card,overlay,node.DeviceId,_canvasRect);
+        PluginPainter.Shared(_actions.OwnerWindow,g,t,card,"canvas.node.overlay",node.DeviceId,_canvasRect,overlay: true);
         // Left-edge connection port: extend generously to the left at low zoom, cap right inside card at 12u so mute button (card.X + 14) is never overlapped
         float devPortOuter = GetOuterPortHitReach();
         float devPortY = MathF.Min(20f, devPortOuter);
@@ -1997,6 +1995,7 @@ internal sealed partial class AppsPageView
         }
 
         UiMenuItem.AddPlugin(items,"canvas.context_menu",node.DeviceId);
+        UiMenuItem.AddPlugin(items,"device.context_menu",node.DeviceId);
         _actions.ShowMenu(anchorScreen, items);
     }
 

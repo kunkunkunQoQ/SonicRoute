@@ -1,0 +1,74 @@
+using SonicRoute.Native.Audio;
+
+namespace SonicRoute.Native.Product;
+
+// Single producer per PCM history. A busy writer never waits for analysis.
+internal sealed class PluginCapture : IDisposable
+{
+    private const int Size = PluginAnalysis.Size;
+    private readonly float[] _mono = new float[Size];
+    private readonly CancellationTokenSource? _stop;
+    private long _last;
+    private int _cursor;
+    internal static string Key(string value)
+    {
+        if (value == "system") return value;
+        PluginManifest.Check(value.Length <= 512 && !value.Any(char.IsControl));
+        if (value.StartsWith("windows:", StringComparison.Ordinal)) value = "app:" + value[8..];
+        if (value.StartsWith("app:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(4), out int pid) && pid > 0)
+            return "app:" + pid.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        PluginManifest.Check(value.StartsWith("device:", StringComparison.Ordinal) && value.Length > 7 ||
+            value.StartsWith("group:", StringComparison.Ordinal) && value.Length > 6 ||
+            value.StartsWith("plugin:", StringComparison.Ordinal) && value.Length > 7);
+        return value;
+    }
+
+    internal PluginCapture(string key)
+    {
+        if (key.StartsWith("plugin:", StringComparison.Ordinal)) return;
+        _stop = new();
+        var token = _stop.Token;
+        _ = Task.Factory.StartNew(() =>
+        {
+            void Packet(CapturedPcm p) { if (!p.Silent) Write(p.Span); }
+            try
+            {
+                if (key.StartsWith("device:", StringComparison.Ordinal))
+                    ProcessCapture.RunEndpoint(key[7..], token, Packet);
+                else
+                    ProcessCapture.Run(key == "system" ? (uint)Environment.ProcessId : uint.Parse(key.AsSpan(4)),
+                        Guid.NewGuid(), token, Packet, null, excludeProcessTree: key == "system");
+            }
+            catch (OperationCanceledException) { }
+            catch (Exception e) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Analysis", e); }
+            finally { _stop.Dispose(); }
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+    }
+
+    internal static void Attach(Dictionary<string, PluginCapture>? streams)
+    {
+        if (PluginHost.Current is { } host)
+            foreach (var source in host.Sources) source.Analysis = streams?.GetValueOrDefault(source.Id);
+    }
+
+    internal void Write(ReadOnlySpan<float> pcm)
+    {
+        int cursor = _cursor;
+        for (int i = Math.Max(0, pcm.Length - 2 * Size); i + 1 < pcm.Length; i += 2)
+            _mono[cursor++ & (Size - 1)] = (pcm[i] + pcm[i + 1]) * .5f;
+        Volatile.Write(ref _cursor, cursor);
+        Volatile.Write(ref _last, Environment.TickCount64);
+    }
+
+    internal void Mix(Span<float> destination)
+    {
+        if (Environment.TickCount64 - Volatile.Read(ref _last) > 110) return;
+        int start = Volatile.Read(ref _cursor);
+        for (int i = 0; i < Size; i++) destination[i] += _mono[(start + i) & (Size - 1)];
+    }
+
+    public void Dispose()
+    {
+        try { _stop?.Cancel(); } catch (ObjectDisposedException) { }
+    }
+}

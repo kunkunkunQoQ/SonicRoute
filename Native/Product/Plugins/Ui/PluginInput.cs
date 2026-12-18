@@ -10,6 +10,9 @@ internal sealed record PluginHit(PluginView View, UiElement Element, string Cont
     Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "")
 {
     internal string Id => Region.Length > 0 ? Region : Element.Id;
+    internal static string ControlKey(PluginView view, string context, string id) =>
+        $"{view.Client.Slot.Manifest.Id}/{view.Id}/{context}/{id}";
+    internal string ControlId => ControlKey(View, Context, Id);
     internal Vector2 Local(float x, float y) => Vector2.Transform(new(x, y), Inverse) - new Vector2(Bounds.X, Bounds.Y);
     internal bool Contains(float x, float y)
     {
@@ -46,15 +49,24 @@ internal sealed partial class PluginInput(LayeredWindow window)
     internal bool Animating;
     private int _point = -1;
     private InlineEditHost? _edit;
+    internal readonly UiHitMap Controls = new();
+    private bool _motion;
+    internal int Duration(UiElement node) => _motion ? (int)node.Style.Num("transition", 120, 0, 600) : 0;
     internal void Begin()
     {
         _edit?.BeginLayout();
         _frame.Clear();
         _hits.Clear();
         Animating = false;
-        Budget = 2048;
+        _motion = LayeredWindow.ClientAreaAnimationsEnabled();
+        Controls.Clear();
+        Controls.Preview(Hover?.ControlId, Press?.ControlId);
+        Controls.PrepareInteraction(_motion && (Hover == null || Duration(Hover.Element) > 0));
+        Animating = Controls.AdvanceInteraction(System.Diagnostics.Stopwatch.GetTimestamp());
+        Budget = FrameBudget;
     }
-    internal int Budget = 2048;
+    private const int FrameBudget = 4 * (PluginCapabilities.CommandLimit + PluginUiTree.MaxNodes);
+    internal int Budget = FrameBudget;
     internal void Include(PluginView view)
     {
         if (!_frame.Add(view)) return;
@@ -79,7 +91,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         if (Hover != null && !_hits.Any(Hover.Same)) Hover = null;
         if (_edit?.IsOpen == true) _edit.FinishLayout(window);
         if (Animating) window.PluginFrame();
-        PluginUi.RefreshAnalysis();
+        if (PluginUi.AnalysisDirty) PluginUi.RefreshAnalysis();
     }
     internal void Clear()
     {
@@ -98,7 +110,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
     internal bool LayoutEditor(PluginHit hit, InlineEditHost? editor)
     {
         editor ??= _edit;
-        if (editor?.ActiveTag != "plugin." + hit.Id || !hit.Same(Focus)) return false;
+        if (editor?.ActiveTag != "plugin." + hit.ControlId || !hit.Same(Focus)) return false;
         editor.SetLayout(hit.Clip, hit.Clip.Deflate(6, 2), hit.Clip, 13, false, "");
         return true;
     }
@@ -110,7 +122,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
             var h = _hits[i];
             if (!h.View.Client.Online || !h.Contains(x, y)) continue;
             if (gesture == null && (h.Element.Type != "scroll" || h.Element.Data.Str("onClick") != "") ||
-                gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas")) return h;
+                gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas" or "dock_rail" or "reorder_list")) return h;
         }
         return null;
     }
@@ -143,6 +155,8 @@ internal sealed partial class PluginInput(LayeredWindow window)
         Focus = Press = hit;
         _point = -1;
         if (hit == null) return false;
+        if (e.Button == UiMouseButton.Left && hit.Element.Type == "reorder_list")
+            hit.Element.MotionFor(hit.Context).List?.Begin(hit.Local(e.X, e.Y).Y);
         if (hit.Element.Type == "canvas") hit.Event("down", e.Button.ToString(), e.X, e.Y);
         if (e.Button == UiMouseButton.Left) Drag(hit, e.X, e.Y);
         window.Invalidate();
@@ -154,6 +168,11 @@ internal sealed partial class PluginInput(LayeredWindow window)
         Press = null;
         window.Invalidate();
         if (h.Element.Type == "canvas") h.Event("up", e.Button.ToString(), e.X, e.Y);
+        if (h.Element.Type == "reorder_list" && h.Element.MotionFor(h.Context).List?.End(h.Contains(e.X, e.Y)) is { } order)
+        {
+            h.Change(order);
+            return true;
+        }
         if (!h.Contains(e.X, e.Y)) return true;
         string name = e.Button == UiMouseButton.Right ? "onRightClick" : e.ClickCount == 2 ? "onDoubleClick" : "onClick";
         if (h.Element.Data.Str(name) != "" || h.Element.Type == "canvas") h.Event(name, e.Button.ToString(), e.X, e.Y);
@@ -167,6 +186,13 @@ internal sealed partial class PluginInput(LayeredWindow window)
         if (h.Element.Type == "scroll")
         {
             h.Element.Scroll = Math.Clamp(h.Element.Scroll - 36 * delta, 0, h.Element.Overflow);
+            window.Invalidate();
+        }
+        if (h.Element.Type is "dock_rail" or "reorder_list")
+        {
+            var motion = h.Element.MotionFor(h.Context);
+            motion.Rail?.Scroll(delta);
+            motion.List?.Scroll.OnWheel(delta);
             window.Invalidate();
         }
         h.Event("onWheel", UiData.F(delta), x, y, horizontal ? "horizontal" : h.Element.Data.Str("onWheel"));
@@ -196,9 +222,12 @@ internal sealed partial class PluginInput(LayeredWindow window)
         var n = h.Element;
         if (n.Type == "canvas" || n.Data.Str("onDrag") != "") h.Event("onDrag", x: x, y: y);
         var p = h.Local(x, y);
+        if (n.Type == "reorder_list" && n.MotionFor(h.Context).List?.Move(p.Y) == true) window.Invalidate();
         float u = Math.Clamp(p.X / h.Bounds.Width, 0, 1), v = Math.Clamp(1 - p.Y / h.Bounds.Height, 0, 1);
-        if (n.Type is "knob" or "slider")
+        if (n.Type is "knob" or "slider" or "volume_slider" or "value_slider")
         {
+            if (n.Type is "volume_slider" or "value_slider" || n.Type == "slider" && n.Style.ValueKind == JsonValueKind.Undefined)
+                u = Math.Clamp((p.X - 14) / Math.Max(1, h.Bounds.Width - 28), 0, 1);
             float ratio = n.Type == "knob" || n.Data.Flag("vertical") ? v : u;
             float min = n.Data.Num("min", 0, -10000, 10000), max = n.Data.Num("max", 100, -10000, 10000);
             h.Change(UiData.F(float.Lerp(min, max, ratio)));

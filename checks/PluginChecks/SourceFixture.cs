@@ -22,7 +22,8 @@ internal static class SourceFixture
                     Send(new("host.describe", Id: "query"));
                     break;
                 case "host.capabilities" when msg.Ok && msg.Id == "query" && msg.Capabilities is
-                    { MultiPage: false, Slots.Length: 0, Events.Length: 0 } caps && caps.Permissions.Contains("control"):
+                    { MultiPage: false, Slots.Length: 0, Events.Length: 0 } caps && caps.Permissions.Contains("control") &&
+                    caps.Permissions.Contains("control.read") && caps.Permissions.Contains("control.write"):
                     Send(new("control", Id: "allowed", Verb: "devices", Args: ["render"]));
                     break;
                 case "open":

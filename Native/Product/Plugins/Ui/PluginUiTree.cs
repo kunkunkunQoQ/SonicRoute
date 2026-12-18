@@ -45,6 +45,7 @@ internal sealed class PluginUiTree
     internal string PageTitle => PluginManifest.Localize(_title, _titles);
     internal bool Audio { get; private set; }
     internal bool Spectrum { get; private set; }
+    internal Dictionary<string, bool> AudioTargets { get; private set; } = [];
     private readonly HashSet<string> _structural = [];
     private readonly bool _analysis;
 
@@ -63,7 +64,7 @@ internal sealed class PluginUiTree
         Patch(view.Get("state"));
     }
 
-    internal void Patch(JsonElement patch)
+    internal bool Patch(JsonElement patch)
     {
         var next = new Dictionary<string, string>(State);
         if (patch.ValueKind != JsonValueKind.Undefined)
@@ -77,7 +78,9 @@ internal sealed class PluginUiTree
                 else next[pair.Name] = pair.Value.ToString();
             }
         }
+        if (Root != null && next.Count == State.Count && next.All(p => State.GetValueOrDefault(p.Key) == p.Value)) return false;
         Commit(next);
+        return true;
     }
 
     internal void Set(string key, string value) => Commit(new(State) { [key] = value });
@@ -89,13 +92,16 @@ internal sealed class PluginUiTree
         {
             int budget = MaxNodes;
             bool audio = false, spectrum = false;
+            Dictionary<string, bool> sources = [];
             HashSet<string> keys = [], dependencies = [];
             var root = new List<UiElement>();
             Expand(_view.Get("root"), root, 0, -1, "");
             PluginManifest.Check(root.Count == 1);
             Root = root[0];
+            if (audio || Audio) PluginUi.AnalysisDirty = true;
             Audio = audio;
             Spectrum = spectrum;
+            AudioTargets = sources;
             _structural.Clear();
             _structural.UnionWith(dependencies);
 
@@ -153,6 +159,23 @@ internal sealed class PluginUiTree
                     PluginManifest.Check(style.ValueKind == JsonValueKind.Object);
                 }
                 var item = new UiElement(e, style, type, key, bind, Resolve(e.Str("text")));
+                if (type is "meter" or "spectrum")
+                {
+                    var source = Resolve(e.Str("source", "system"));
+                    if (source.StartsWith('$'))
+                    {
+                        dependencies.Add(source[1..]);
+                        source = next.GetValueOrDefault(source[1..], "");
+                        if (source.Length > 0 && e.Str("scope") is "device" or "group")
+                            source = e.Str("scope") + ":" + source;
+                    }
+                    item.AudioSource = source == "" ? "" : PluginCapture.Key(source);
+                    if (item.AudioSource != "") sources[item.AudioSource] = type == "spectrum" || sources.GetValueOrDefault(item.AudioSource);
+                    PluginManifest.Check(sources.Count <= 8);
+                }
+                if (type is "segmented" or "tabs" or "dock_rail" or "reorder_list" && e.Get("options") is { ValueKind: JsonValueKind.Array } options &&
+                    options.GetArrayLength() is > 0 and <= 32)
+                    item.Segments = options.EnumerateArray().Select((o, i) => new UiTextSegment(key + "." + i, o.ToString())).ToArray();
                 into.Add(item);
                 if (e.Get("children") is { ValueKind: JsonValueKind.Array } children)
                     foreach (var child in children.EnumerateArray()) Expand(child, item.Children, depth + 1, index, prefix, args);
@@ -167,6 +190,8 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
     internal readonly JsonElement Data = data, Style = style;
     internal readonly string Type = type, Id = id, Bind = bind, Text = text;
     internal readonly List<UiElement> Children = [];
+    internal UiTextSegment[]? Segments;
+    internal string AudioSource = "";
     internal PluginMotion? Motion;
     private Dictionary<string, PluginMotion>? _instances;
 
@@ -184,7 +209,7 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
     internal float Size(string name, float fallback = 0) => Style.Num(name, Data.Num(name, fallback));
     internal float Margin => Size("margin");
     internal float Weight => Size("weight", Type == "spacer" ? 1 : 0);
-    internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type == "divider" ? 1 : 32;
+    internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type is "dock_rail" or "reorder_list" ? 160 : Type == "divider" ? 1 : 32;
     internal float Height => Size("height", Natural) + 2 * Margin;
     internal string Value(PluginUiTree tree, string context) => Bind != "" && tree.State.TryGetValue(Bind, out var value)
         ? value : Text.Length > 0 ? UiData.Substitute(Text, context) : Data.Str("value");

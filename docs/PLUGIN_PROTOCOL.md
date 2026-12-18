@@ -1,6 +1,6 @@
 # SonicRoute 原生插件协议 v1
 
-适用于 Windows Beta 的 Full 和 Lite。插件安装和授权按版型隔离。宿主仍是单文件 Native AOT。插件自行携带依赖，不向宿主加载托管程序集，也不能获取 Direct2D 上下文。
+适用于 Windows 2.20 Beta 的 Full 和 Lite。插件安装和授权按版型隔离。宿主仍是单文件 Native AOT。插件自行携带依赖，不向宿主加载托管程序集，也不能获取 Direct2D 上下文。
 
 ## 快速试用
 
@@ -12,13 +12,15 @@
 
 脚本输出三个 x64 包及其 SHA-256，默认位于工作区的 `outputs/runs/active/plugin-samples/`。每次运行会重建该专用测试目录。
 
-1. 在侧边栏的“插件”页导入 `Probe.srplugin` 或选择包含 `plugin.json` 的文件夹。两个选择器均支持多选，也可把包和文件夹混合拖到本页。每次最多 64 项，超出时整批拒绝。每项单独校验，某项损坏或 ID 重复不影响后续导入。目录必须直接包含清单，宿主不搜索子目录。成功项默认停用，失败项在本页列出文件名和原因。检查名称、版本、路径、运行时和能力后点击“启用”。
+1. 在侧边栏的“插件”页导入 `Probe.srplugin` 或选择包含 `plugin.json` 的文件夹。两个选择器均支持多选，也可把包和文件夹混合拖到本页。每次最多 64 项，超出时整批拒绝。每项单独校验，某项损坏或 ID 重复不影响后续导入。目录必须直接包含清单，宿主不搜索子目录。首次导入默认停用，失败项在本页列出文件名和原因。检查名称、版本、路径、运行时和能力后点击“启用”。
 2. 在应用画布给一个正在播放的本机应用添加转发，目标选 Probe · Monitor。保留原来的播放设备。探针消费数据，不播放、不录音。把 Report 选为 Frames。
 3. 在自动化编辑器新增规则，触发器选插件事件 Probe ready，动作选 Report → Audio。手动执行后展开插件卡片可看到累计帧数。重启探针会触发该规则。执行历史沿用产品原有开关。
 4. 可选导入 `Gain.srplugin`，为 DSP 选中本机应用、插件源、分组或具体转发边。启用后展开卡片，调整增益或旁路，观察输入与输出的振幅曲线。默认增益 50%，作用于捕获或转发信号，Windows 直接播放的主输出保持原样。
-5. 停用可释放运行资源。更新时点击卡片的移除按钮，确认后宿主会停用插件并删除安装包目录。然后导入新版并重新确认。导入拒绝覆盖同 ID，重装会重置宿主侧设置，独立数据目录保留。
+5. 直接导入同 ID 包可覆盖升级。宿主先在临时目录校验文件与清单，再切换安装目录，保留 `PluginData`、导航偏好和通过新字段校验的设置。新字段或失效值使用默认值。原来启用的插件在运行时和授权范围不变或权限缩减时自动恢复，进程注册失败或加载失败会尝试回滚。新增权限或切换 `runtime` 时先停用并重新询问授权，拒绝后新版保持停用。安全模式不会启动插件。同批次重复 ID 仅处理第一份通过文件校验的包。
 
-6. 导入并启用 `Studio.srplugin`（[进程](../examples/Plugins/Studio/Program.cs) · [视图](../examples/Plugins/Studio/view.json)）。展开侧边栏，在 Signal Studio 分组点波形图标进入信号监测，`LIVE` 徽标随页面显示或挂起。播放其他应用的音频，观察电平、频谱、矢量峰值条和右上角像素色条。拖动曲线和滑块，点 Reset 复位。点柱形图标进入 FFT 页，`32` 表示频段数。示例仅编辑曲线，不处理播放信号。
+   ID 和版本号不能证明作者身份。覆盖会让新代码继承原有授权，请先核对来源。移除再安装会重置宿主侧设置，私有数据目录保留。
+
+6. 导入并启用 `Studio.srplugin`（[进程](../examples/Plugins/Studio/Program.cs) · [视图](../examples/Plugins/Studio/view.json)）。展开侧边栏，在 Signal Studio 分组点波形图标进入信号监测，`LIVE` 徽标随页面显示或挂起。播放其他应用的音频，观察电平、频谱、矢量峰值条和右上角像素色条。在 GAIN 1 行点击 0、50 或 100，观察分段指示器、旋钮与第一条滑块联动，点右侧数字微调。拖动曲线和滑块，点 Reset 复位。点击 FFT ↗ 或柱形图标进入 FFT 页，通过托盘的信号监测入口返回。徽标 `32` 表示频段数。示例仅编辑曲线，不处理播放信号。
 
 源码见 [Probe](../examples/Plugins/Probe/Program.cs)、[Probe 清单](../examples/Plugins/Probe/plugin.json)、[Gain](../examples/Plugins/Gain/Gain.c) 和 [宿主](../Native/Product/Plugins/)。
 
@@ -68,9 +70,9 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 | `name`、`version`、选项 | 非空文本，最多 96 个 UTF-16 代码单元。插件和节点的 `names` 按当前语言、en-US、name 回退。 |
 | `runtime`、`entry` | `process` 对应可直接启动的 EXE，`native_dsp` 对应与宿主架构一致的 DLL。 |
 | `nodes` | 最多 32 个。进程支持 `audio_sink`、`audio_source`、`automation_action`、`automation_trigger`。DLL 只声明一个 `audio_dsp`。 |
-| `permissions` | 必须精确覆盖所有节点种类，进程可选加 `control` 和下文列出的 UI、事件、音频分析权限，带独立安装器的输出插件还要加 `driver_installer`。 |
+| `permissions` | 必须精确覆盖所有节点种类，进程可选加 `control.read`、`control.write` 和下文列出的 UI、事件、音频分析权限，带独立安装器的输出插件还要加 `driver_installer`。 |
 | `settingsSchema` | 最多 32 个字段，每个含 `key`、`name`、`default`。省略 `type` 时沿用 `enum`。默认值和恢复的值都要通过字段校验。 |
-| `nodes[].parameter` | 自动化动作或触发器可声明一个 `enum` 单选参数。编辑器展开为节点与选项组合，消息传 value。无参数用空字符串或省略。 |
+| `nodes[].parameter` | 动作可声明一个与 `settingsSchema` 同构的字段，支持 `enum`、`bool`、`int`、`string`，沿用默认值和范围校验。编辑器持久化选定值，`action.value` 为字符串，例如 `"false"`、`"25"`。触发器参数仍限 `enum`。无参数时传空字符串或省略。 |
 
 | 字段类型 | 控件与约束 |
 |---|---|
@@ -87,10 +89,10 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 
 宿主以入口所在目录为工作目录，通过进程创建属性 `PROC_THREAD_ATTRIBUTE_JOB_LIST` 绑定启用 `KILL_ON_JOB_CLOSE` 的 Job，禁止继承句柄。主进程强杀时 Windows 清理 Job 内进程。入口自身必须连接，不能转交给另一个 PID。
 
-1. 从环境读取 `SR_PLUGIN_PIPE`（管道短名称）和 `SR_PLUGIN_TOKEN`（32 随机字节的十六进制表示）。连接本机命名管道，使用 UTF-8、每行一个 JSON 对象、LF 结束。单行含换行最多 32768 字节。不要把令牌写入参数、日志、配置或传给子进程。
+1. 从环境读取 `SR_PLUGIN_PIPE`（管道短名称）和 `SR_PLUGIN_TOKEN`（32 随机字节的十六进制表示）。连接本机命名管道，使用 UTF-8、每行一个 JSON 对象、LF 结束。单行含换行最多 32768 字节，仅上行 `canvas.draw_list` 可达 1 MiB。不要把令牌写入参数、日志、配置或传给子进程。
 2. 启动后 5 秒内发送 `{"type":"hello","api":1,"token":"..."}`。服务器限制当前 SID，检查发起连接的 PID，恒时比较令牌并一次性消费。重新连接需由宿主重启进程。
 3. 收到 `{"type":"configure","settings":{"color":"red"},"data":"..."}` 后在 5 秒内回复 `{"type":"register","nodes":["mark"]}`。必须一次注册清单中的全部节点，顺序任意。只有 control 时传空数组。后续 configure 为完整配置更新，无需重复注册。
-4. 建议每 4 秒发 `{"type":"heartbeat"}`，服务器回复 pong。15 秒未收到心跳、管道中断、非法消息、超出每秒 128 条的输入限额会终止本次会话。失败后延迟 0.5、1 秒重试，连续三次停用并保存。运行满 60 秒后的故障重新计数。手动重启只替换选定实例。
+4. 建议每 4 秒发 `{"type":"heartbeat"}`，服务器回复 pong。15 秒未收到心跳、管道中断、非法消息、普通消息超过每秒 128 条会终止本次会话。`canvas.draw_list`、`canvas.surface`、`ui.patch_state` 单独受 UI 队列和绘制预算限制。失败后延迟 0.5、1 秒重试，连续三次停用并保存。运行满 60 秒后的故障重新计数。手动重启只替换选定实例。
 5. 停用时宿主尝试发送 shutdown，给子进程 500 毫秒退出。收到后立即停止工作并关闭映射、事件和管道。对端关闭也应退出。控制写队列最多 64 项，动作等待上限 32 个，插件应持续读管道。
 
 | 方向 | 消息示例和语义 |
@@ -100,11 +102,29 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 | 插件 → 宿主 | `{"type":"flow","stream":"s","value":"pause"}` 或 `resume`。暂停发往该输出的帧，源插件自行控制生产速率。 |
 | 宿主 → 插件 | `{"type":"action","id":"r","node":"mark","value":""}`。插件 5 秒内回复 `{"type":"result","id":"r","ok":true}`。超时或失败按引擎原有策略处理。 |
 | 插件 → 宿主 | `{"type":"trigger","node":"ready","id":"r"}`。只运行匹配本插件节点和参数的已启用规则。可使用冷却、条件、历史与失败策略。 |
-| 插件 → 宿主 | `{"type":"control","id":"r","verb":"devices","args":["render"]}`。须声明 control。允许 devices、apps、current、default、default-set、mute、volume、route、outputs-get、outputs-set、cycle-output，参数采用现有控制协议。禁止调用退出、安装或按名运行规则。 |
+| 插件 → 宿主 | `{"type":"control","id":"r","verb":"devices","args":["render"]}`。按下表声明所需权限。 |
 | 宿主 → 插件 | `{"type":"reply","id":"r","text":"ok"}`。trigger 的 ok 代表已分派，具体步骤见执行历史。control 返回原控制结果文本。每插件同时处理一个上行请求，忙时返回 error: busy。结果超过 5000 字符返回 error: overflow。 |
 | 插件 → 宿主 | `{"type":"log","text":"ready"}`。最多 512 个字符，插件详情显示最后一条，不应包含秘密。 |
 
 所有消息共享帧模型，可能带默认的 api、ok 字段。接收方按 type 分派。发送动作结果和心跳时不能等待 trigger 处理完成，否则同一管道上的回调可能互相等待。
+
+### 控制权限
+
+| 权限 | 允许的命令与参数 |
+| --- | --- |
+| `control.read` | `devices`、`apps`、`current`、`default`、`outputs-get`，以及双参数查询 `route [pid,flow]` 和 `volume [flow,target]` |
+| `control.read` | `group` 配 `["list"]` 或 `["status","分组ID"]` |
+| `control.write` | `default-set`、`outputs-set`、`cycle-output`、带目标的 `route`、带 `level` 或 `mute` 的四参数 `volume`、`mute`。省略静音值也会切换静音 |
+| `control.write` | `group` 配 `["outputs","分组ID","主输出ID","转发ID"]`（转发可零个或多个）、`["level","分组ID","65"]`（0–100）、`["mute","分组ID","true"]`（true / false） |
+| `control.write` | `run-rule` 配一个已有、已启用规则的 ID 或唯一名称。执行走原有自动化引擎和历史记录，可能触发该规则内的所有动作 |
+
+~~~json
+{"type":"control","id":"g1","verb":"group","args":["list"]}
+{"type":"control","id":"g2","verb":"group","args":["level","my-group","65"]}
+{"type":"control","id":"r1","verb":"run-rule","args":["直播模式"]}
+~~~
+
+每条请求最多 32 个字符串参数。只读、写入可分开授权，写权限不会自动授予查询。旧清单的 `control` 等价于两项，能力回复同时保留旧名。升级到等价拆分声明无需再次授权。禁止混用旧名和新名。插件无法创建或删除分组、改写规则库、拦截宿主事件或调用任意 CLI 指令。
 
 ## 音频数据面
 
@@ -156,10 +176,10 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 
 进程插件可在首次 `register` 消息中附加 `"verb":"host.describe"`。支持查询的宿主会回复 `host.capabilities`，未实现的 v1 宿主可忽略该字段。建议保留基本界面，仅收到回复后再开启增强功能。已确认支持此协议后也可在注册完成后单独发送 `{"type":"host.describe","id":"query"}`。可选请求 ID 遵循插件 ID 规则，回复原样带回。
 
-仅声明 `ui.page` 的插件会收到类似以下回复（`widgets` 节选）。查询不会注册界面或订阅事件。`multiPage` 表示可创建多个侧栏页。`widgets` 列出可用节点类型，`features` 列出已授权的扩展能力。插件应按名称探测，旧宿主缺少这两个数组时沿用基础组件、内联样式和静态指令。请忽略新增的回复字段。每个视图分别计算节点数、指令总数和每秒提交帧数。
+仅声明 `ui.page` 的插件会收到类似以下回复（`widgets` 节选）。查询不会注册界面或订阅事件。`multiPage` 表示可创建多个侧栏页。`widgets` 列出可用节点类型，`features` 列出已授权的扩展能力。插件应按名称探测，旧宿主缺少这两个数组时沿用基础组件、内联样式和静态指令。请忽略新增的回复字段。节点与指令按视图计数。`maxFps:0` 表示按需跟随宿主窗口的帧时钟。读写分组、运行规则和独立音频目标分别探测 `group.read`、`group.write`、`run-rule` 和 `audio.targets`。
 
 ```json
-{"type":"host.capabilities","id":"query","api":1,"ok":true,"capabilities":{"permissions":["ui.page"],"slots":["main.sidebar"],"events":[],"multiPage":true,"maxViews":16,"maxNodes":256,"maxCommands":512,"maxFps":60,"widgets":["row","text","slider","canvas"],"features":["ui.patch_state","ui.styles","ui.component_args","canvas.draw_list","canvas.bind","ui.sidebar","ui.patch_nav"]}}
+{"type":"host.capabilities","id":"query","api":1,"ok":true,"capabilities":{"permissions":["ui.page"],"slots":["main.sidebar"],"events":[],"multiPage":true,"maxViews":16,"maxNodes":256,"maxCommands":4096,"maxFps":0,"widgets":["row","text","slider","canvas"],"features":["ui.patch_state","ui.styles","ui.component_args","canvas.draw_list","canvas.bind","canvas.dirty","ui.shared_slots","ui.sidebar","ui.patch_nav","ui.open_page"]}}
 ```
 
 ### 视图与插槽
@@ -177,13 +197,14 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 | `ui.visuals` | `main.backdrop`, `main.overlay` | 主窗背景与前景，受窗口圆角裁剪。装饰节点不声明手势时透传点击 |
 | `ui.modify_existing` | `quickpanel.header`, `quickpanel.footer`, `quickpanel.app_row.trailing` | 标题右侧、底栏右侧和各应用行尾。行上下文是应用 identity。设备报错时优先显示错误 |
 | `ui.modify_existing` | `canvas.node.overlay`, `canvas.wire.badge`, `canvas.context_menu` | 画布节点矩形、连线中点上方及应用、设备或连线菜单行。上下文为应用 identity、设备 ID 或连线 key，命中考虑缩放和平移 |
+| `ui.modify_existing` | `group.context_menu`, `device.context_menu`, `device.presets` | 分组菜单、画布设备菜单和输出设备预设菜单。`context` 分别提供分组 ID 或设备 ID。菜单点击返回事件，控制音频另需写权限 |
 | `ui.visuals` | `osd.replace` | OSD 内容区，上下文为标题与正文。沿用原生显示时间、位置、点击穿透和淡出。空画布、位置调整或失联时使用原生绘制 |
 | `ui.modify_existing` | `tray.menu`, `hotkeys.register` | 托盘菜单行、快捷键页顶部。实际注册快捷键另发同名消息 |
 | `events.subscribe` | 事件总线 | 订阅通知，无权发控制命令 |
 | `audio.analysis` | 音频分析 | 允许使用电平和频谱控件。订阅分析事件还需 `events.subscribe` |
 | `ui.visuals` | 其他 | 主题覆写和共享像素面，像素面还须有目标插槽权限 |
 
-同一进程最多 16 个视图，`main.sidebar` 可按不同 ID 并列，其他插槽各限一个。侧栏页可在 `ui` 中设置 `title` 和语言映射 `titles`，按当前语言、`en-US`、`title` 顺序回退。标题最长 96 字符，不能含控制或格式字符。宿主保留插件名以标识来源，未给标题时显示插件名，存在多个未命名页时追加视图 ID。每个页面单独接收状态补丁、挂起与恢复。不同进程的侧栏页面并列，其他同名插槽优先使用最后启用的在线实例。使用相同 ID 重新提交可替换视图，并释放旧的画布、映射和交互状态。发送 `{"type":"ui.remove_view","id":"studio"}` 撤下视图。断管、超时、停用或重启会清除本会话的注册，重新选取仍在线的提供方，没有提供方则恢复原生界面。重连需要重新注册。
+同一进程最多 16 个视图，`main.sidebar` 可按不同 ID 并列，其他插槽各限一个。侧栏页可在 `ui` 中设置 `title` 和语言映射 `titles`，按当前语言、`en-US`、`title` 顺序回退。标题最长 96 字符，不能含控制或格式字符。宿主保留插件名以标识来源，未给标题时显示插件名，存在多个未命名页时追加视图 ID。每个页面单独接收状态补丁、挂起与恢复。不同插件按启用顺序共存。菜单逐项排列，工具栏等共享区域横向均分，`main.backdrop`、`main.overlay`、`canvas.node.overlay` 按顺序叠画。`osd.replace` 独占，优先使用最后启用的在线实例。使用相同 ID 重新提交可替换视图，并释放旧的画布、映射和交互状态。发送 `{"type":"ui.remove_view","id":"studio"}` 撤下视图。断管、超时、停用或重启会清除本会话的注册，重新选取仍在线的提供方，没有提供方则恢复原生界面。重连需要重新注册。
 
 ### 原生侧边栏入口
 
@@ -208,6 +229,12 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 ```
 
 用户可在插件详情的「侧边栏页面」中设置分组、顺序和显示开关。设置按插件 ID 与视图 ID 本地保存，仅覆盖用户改过的字段。还原按钮恢复插件当前声明值。请在更新版本时保留稳定的视图 ID。
+
+### 跳转到侧栏页
+
+- 在 `main.sidebar` 视图的 `ui` 里设置 `"tray":true` 添加托盘快捷入口。也可发送 `{"type":"hotkeys.register","id":"show","ui":{"vk":75,"modifiers":3,"page":"studio"}}`，按下组合键时打开页面并送达原有热键事件。两者都需 `ui.page` 和 `ui.modify_existing`。
+- 可点击节点可写 `{"type":"accent_button","text":"FFT","openPage":"analyzer"}`。仅在用户点击时跳到同一插件已注册且未隐藏的页面。插件管理页也提供入口。
+- 自动化编辑器的插件动作可直接选择侧栏页。保存的地址形如 `plugin:example.studio/@page/analyzer`。页面离线或隐藏时跳转失败。协议不提供任意抢焦点的指令。
 
 ### 声明式树、模板与状态
 
@@ -242,7 +269,7 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 | `split` | 默认水平，`vertical:true` 改为垂直。按权重分割，缺省权重 1 |
 | `scroll` | 纵向滚轮滚动并裁剪，内容高度由各子项的高度和边距决定 |
 
-尺寸、`margin`、`padding`、`gap`、`weight` 可放在节点或 `style` 中，后者优先。尺寸为 `width`、`height`，内外边距是四边统一数值。背景色 `background` 配合 `gradient` 结束色创建线性渐变，默认垂直，`horizontal:true` 切为水平。另有 `color`、`accent`、`border`、`stroke`、`radius`、`opacity`（0–1）、`clip`、`shadow`、`fontSize`、`fontWeight`。颜色采用 #RRGGBB、#AARRGGBB 或下文 Token。状态样式放在 `style.hover`、`style.active`、`style.selected`、`style.disabled` 中，例如 `{"background":"@surface.card","hover":{"background":"@accent","color":"@text.onAccent"},"transition":140}`。颜色、圆角和透明度的过渡使用宿主 UiFrameClock，`transition` 范围 0–600 毫秒。
+尺寸、`margin`、`padding`、`gap`、`weight` 可放在节点或 `style` 中，后者优先。尺寸为 `width`、`height`，内外边距是四边统一数值。背景色 `background` 配合 `gradient` 结束色创建线性渐变，默认垂直，`horizontal:true` 切为水平。另有 `color`、`accent`、`border`、`stroke`、`radius`、`opacity`（0–1）、`clip`、`shadow`、`fontSize`、`fontWeight`。颜色采用 #RRGGBB、#AARRGGBB 或下文 Token。状态样式放在 `style.hover`、`style.active`、`style.selected`、`style.disabled` 中，例如 `{"background":"@surface.card","hover":{"background":"@accent","color":"@text.onAccent"},"transition":140}`。颜色、圆角和透明度的过渡使用宿主 UiFrameClock，`transition` 范围 0–600 毫秒，默认 120。原生按钮的悬停、按压和选中反馈复用宿主交互，开关、分段、进度与滑块值也支持过渡。拖动滑块即时跟手，系统关闭动画时跳到目标值。动画收尾后停止请求帧。
 
 | 控件 | 字段 |
 | --- | --- |
@@ -252,6 +279,12 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 | `segmented`, `select` | `options` 为字符串数组，分段最多 32，菜单最多 64 |
 | `text_input`, `hotkey_recorder`, `color_picker` | 单行编辑 512 字符、键盘组合录制和宿主颜色选择器。录制只产生值，不自动占用快捷键 |
 | `device_picker`, `app_picker`, `file_picker` | 用户选择后返回端点 ID、应用 identity 或本机路径 |
+| `card`, `section_header`, `badge`, `progress` | 原生卡片、带 `icon` 的节标题、徽标和进度。进度使用 `min`、`max`，默认 0–100 |
+| `accent_button`, `secondary_button`, `icon_button`, `menu_button` | 主按钮、次按钮、图标按钮及菜单，可设 `icon`。菜单用 `options`，最多 64 项 |
+| `checkbox`, `radio`, `settings_switch` | 复选、单选（共用绑定键，每项设置 `option`）、设置开关行（可带 `hint`、`icon`、`divider`） |
+| `volume_slider`, `value_slider`, `numeric` | 音量滑块、普通滑块和数值弹窗。音量滑块支持 `muted` 与 `peak`（0–1 数值或状态键） |
+| `search`, `folder_picker`, `group_picker` | 原生搜索输入、文件夹和分组选择。返回文本、目录路径或分组 ID |
+| `tabs`, `dock_rail`, `reorder_list` | 使用最多 32 个字符串的 `options`。前两者按选项文本绑定，停靠栏可指定 `icons` 数组。拖动排序后 `change` 返回从 0 开始的索引序列，如 `"2,0,1"` |
 | `meter`, `spectrum`, `curve` | 前两者直接读取宿主共享分析结果。曲线值为 2–64 个逗号分隔的 0–1 纵坐标，横向等距，拖动最近控制点。它提供编辑数据，DSP 参数由插件自行解释 |
 | `canvas` | 使用节点 ID 或 `canvas` 字符串关联图层，先贴像素面后绘制指令。可在任何插槽独立作为根或嵌入布局 |
 
@@ -265,15 +298,17 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 
 `text` 是上下文，`args` 前四项是相对命中区的 X、Y、宽、高（不受 DPI 影响），最后一项是动作名、change 的绑定键或键盘 Ctrl/Shift/Alt 的三位标志。非定位事件忽略坐标。`value` 可为修改值、指针按钮、滚轮刻度、虚拟键码或投放对象。输入输出沿用 v1 的字符串约定。
 
-每个视图初始收到 `ui.suspend`，首次实际可见发 `ui.resume`。最后一个承载窗口隐藏、最小化、菜单关闭或切出页面时再次发 `ui.suspend`，均带视图 `id`。挂起时插件必须停止该视图的高频更新并保持原协议心跳。宿主保留最后状态，取消绘制调度。每视图合计最多 512 条绘图指令、8 份指令表，每秒最多 60 次画布提交，重绘请求按约 17 毫秒合并。窗口每帧的节点和指令预算合计 2048，最多 512 个命中区。每进程最多 16 条等待主线程处理的 UI 消息，仍受 v1 帧长和每秒 128 条入站总量限制。
+每个视图初始收到 `ui.suspend`，首次实际可见发 `ui.resume`。最后一个承载窗口隐藏、最小化、菜单关闭或切出页面时再次发 `ui.suspend`，均带视图 `id`。挂起时插件必须停止该视图的高频更新并保持原协议心跳。宿主保留最后状态，取消绘制调度。每视图共用 4096 条指令、最多 8 份指令表。相同指令、未改变的脏区和无变化的状态补丁无需持续重绘。脏帧交由宿主窗口的 UiFrameClock 合并，随显示器刷新，不设固定 60 Hz 提交上限。每个窗口每帧最多处理 17408 个节点和指令、512 个命中区。每个进程最多排队 16 条 UI 消息，满时通过管道施加背压。
 
-- 发送 `{"type":"events.subscribe","nodes":["foreground","volume","audio.meter"]}` 替换订阅，空数组取消。`event` 的 `node` 为主题。`app.session` 报告新播放会话 PID，`foreground` 报告前台 HWND，`device` 报告设备广播代码，`route` 是重新查询路由的通知，`volume` 返回宿主写入的百分比和静音位（逗号分隔，`text` 是相关标识），`mic.mute` 为全局麦克风静音操作结果。需要查询或改变状态时另行声明 `control`。
-- `audio.meter` 返回 0–1 峰值，`audio.fft` 返回 32 个逗号分隔的幅度值。仅向有可见视图的订阅方推送，最多 20 Hz。宿主按需共享一次 WASAPI 进程环回，排除宿主进程树，取最近 512 个单声道样本，使用 Hann 窗和 FFT。无使用者时停止采集。受保护内容或不支持进程环回的设备可能没有读数。
+- 发送 `{"type":"events.subscribe","nodes":["foreground","volume","audio.meter"]}` 替换订阅，空数组取消。`event` 的 `node` 为主题。`app.session` 报告新播放会话 PID，`foreground` 报告前台 HWND，`device` 报告设备广播代码，`route` 是重新查询路由的通知，`volume` 返回宿主写入的百分比和静音位（逗号分隔，`text` 是相关标识），`mic.mute` 为全局麦克风静音操作结果。需要查询或改变状态时另行声明 `control.read` 或 `control.write`。
+- `{"type":"events.subscribe","nodes":["audio.meter","audio.fft"],"ui":{"targets":["app:123","device:端点ID","group:分组ID"]}}` 同时订阅多个目标，需要 `events.subscribe` 和 `audio.analysis`。每次替换全部订阅，`targets` 可列 1–8 个目标。省略时沿用 `system`（排除宿主进程树）。`windows:123` 会规范成 `app:123`，也支持插件音源 `plugin:example.fm/radio`。回复的 `text` 是目标，默认系统流省略该字段。`audio.meter` 的 `value` 为 0–1 峰值，`audio.fft` 为 32 个逗号分隔的幅度值。
+- 控件可直接写 `{"type":"spectrum","source":"app:123"}` 或 `{"type":"meter","source":"$target","scope":"device"}`。后者从状态读取选择器返回的裸设备 ID，分组用 `scope:"group"`。每个视图最多 8 个独立目标。
+- 分析只在视图可见时按需运行，首次读数后有变化才推送，最多 20 Hz。全宿主最多共享 32 路采集。应用按进程树环回，设备使用本机播放端点环回，分组对当前 Windows 播放进程和插件音源混合后再做 512 点 Hann 窗 FFT。受保护内容、不支持的端点或超出上限的流可能没有读数。
 - `{"type":"hotkeys.register","id":"show","ui":{"vk":75,"modifiers":3}}` 请求 Alt+Ctrl+K。修饰位为 Alt 1、Ctrl 2、Shift 4、Win 8。最多 8 个，需至少一个修饰键。注册结果为 `hotkeys.result` 的 `ok`，触发为 `hotkey` 加 ID，`vk:0` 注销。
 
 ### 主题
 
-`{"type":"theme.override","ui":{"accent":"#138A80","surface.card":"#26333B","font":"Segoe UI","radius":10,"opacity":94}}` 替换该插件的整组覆写，空对象清空。支持 `accent`、`surface.window`、`surface.bg`、`surface.alt`、`surface.card`、`text.primary`、`text.secondary`、`border` 的十六进制颜色、字体族、0–24 DIP 的窗口与卡片圆角、20–100 的背景不透明度百分比。按启用顺序逐键合并，不写入用户配置。高对比度模式优先保留原生颜色。样式引用在键名前加 @，还可用 `@accent.hover`、`@accent.pressed`、`@text.onAccent`、`@success`、`@fail`。
+`{"type":"theme.override","ui":{"accent":"#138A80","surface.card":"#26333B","font":"Segoe UI","radius":10,"opacity":94}}` 替换该插件的整组覆写，空对象清空。支持 `accent`、`surface.window`、`surface.bg`、`surface.alt`、`surface.card`、`text.primary`、`text.secondary`、`border`、`accent.hover`、`accent.pressed`、`accent.disabled`、`accent.peak`、`nav.hover`、`nav.selected`、`slider.bg`、`overlay`、`text.onAccent`、`success`、`fail` 的十六进制颜色、字体族、0–24 DIP 的窗口、卡片与控件圆角、20–100 的背景不透明度百分比。按启用顺序逐键合并，不写入用户配置。高对比度模式优先保留原生颜色。样式引用在键名前加 @，还可用 `@accent.hover`、`@accent.pressed`、`@text.onAccent`、`@success`、`@fail`。
 
 ### 同帧直接绘制
 

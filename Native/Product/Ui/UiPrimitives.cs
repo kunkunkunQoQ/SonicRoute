@@ -278,6 +278,12 @@ internal sealed partial class UiHitMap
 
     public void ClearHover() => Hovered = null;
 
+    internal void Preview(string? hover, string? press)
+    {
+        Hovered = hover == null ? null : new UiHitItem(hover, default, AnimateColor: true);
+        ActiveId = press;
+    }
+
     public bool IsHover(string id) => Hovered?.Id == id;
     public bool IsActive(string id) => ActiveId == id && Hovered?.Id == id;
     public bool IsHoverOrActive(string id) => Hovered?.Id == id || ActiveId == id;
@@ -415,7 +421,7 @@ internal static class UiPrimitives
     internal static float DrawSettingsSwitchWithHint(
         D2dTarget g, UiThemePalette t, UiHitMap hit,
         string id, UiRect rect, UiIcon icon, string title, string hint, bool isChecked, bool drawBottomBorder,
-        Action onClick, Action<string, UiRect, Action, UiCursorKind, string?> register)
+        Action onClick, Action<string, UiRect, Action, UiCursorKind, string?> register, float? position = null)
     {
         register(id, rect, onClick, UiCursorKind.Hand, string.IsNullOrEmpty(hint) ? null : hint);
         float textW = MathF.Max(1f, rect.Width - 84f);
@@ -427,7 +433,7 @@ internal static class UiPrimitives
         if (hintH > 0)
             g.DrawText(hint, new UiRect(rect.X + 32f, textY + titleH + 3f, textW, hintH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
         DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked,
-            tooltip: string.IsNullOrEmpty(hint) ? null : hint);
+            position: position, tooltip: string.IsNullOrEmpty(hint) ? null : hint);
         hit.DescribeControl(id, rect, title, UiAccessibleRole.CheckBox, isChecked, true);
         if (drawBottomBorder)
             g.DrawLine(rect.X, rect.Bottom - .5f, rect.Right, rect.Bottom - .5f, t.Border, 1f, roundCaps: false);
@@ -448,6 +454,7 @@ internal static class UiPrimitives
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: true);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, null, enabled);
         UiColor bg = enabled ? hit.InteractionColor(id, t.Accent, t.AccentHover, t.AccentPressed) : t.AccentDisabled;
+        radius = UiMetrics.ControlRadius(radius);
         g.FillRoundedRect(rect, radius, bg);
         if (icon is UiIcon ic)
         {
@@ -476,6 +483,7 @@ internal static class UiPrimitives
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, active ? true : null, enabled);
         UiColor Surface(UiColor c) => translucent ? BackgroundPainter.CardSurface(g, c.WithAlpha(t.SurfaceBgAlpha.A)) : c;
+        radius = UiMetrics.ControlRadius(radius);
         UiColor bg = active ? t.NavSelected : enabled
             ? hit.InteractionColor(id, Surface(t.SurfaceBg), Surface(t.SurfaceAlt), Surface(t.NavHover), keepInstantHover: true) : Surface(t.SurfaceBg);
         UiColor hoverBorder = danger ? t.Fail : t.Accent;
@@ -515,6 +523,7 @@ internal static class UiPrimitives
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, tooltip, UiAccessibleRole.Button, active ? true : null, enabled);
+        radius = UiMetrics.ControlRadius(radius);
         if (active) g.FillRoundedRect(rect, radius, t.NavSelected);
         else if (enabled)
         {
@@ -715,8 +724,8 @@ internal static class UiPrimitives
         if (enabled) hit.Add(id, rect, UiCursorKind.IBeam);
         hit.DescribeControl(id, rect, placeholder, UiAccessibleRole.TextBox, null, enabled);
         bool hot = enabled && hit.IsHover(id);
-        g.FillRoundedRect(rect, 8f, t.SurfaceBg);
-        g.DrawRoundedRect(rect, 8f, focused || hot ? t.Accent : t.Border, 1f);
+        g.FillRoundedRect(rect, UiMetrics.ComboCornerRadius, t.SurfaceBg);
+        g.DrawRoundedRect(rect, UiMetrics.ComboCornerRadius, focused || hot ? t.Accent : t.Border, 1f);
         float textLeft = centered && !search && swatch == null ? 4f : 11f;
         float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
         if (search)

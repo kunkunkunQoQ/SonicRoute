@@ -198,6 +198,7 @@ internal sealed partial class AppsPageView
             UiMenuItem.Information(Groups.Status(id).Text),
             new() { Text = L10n.T("Apps.Rename"), Icon = UiIcon.Edit, Click = () => EditGroupName(id) }
         };
+        UiMenuItem.AddPlugin(items, "group.context_menu", id);
         AddIconMenuItems(items, group.Target);
         bool custom = Groups.CustomIcon(group) != null;
         items.AddRange([

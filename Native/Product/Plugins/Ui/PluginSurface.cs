@@ -29,12 +29,16 @@ internal sealed class PluginSurface : IDisposable
         catch { _map.Dispose(); throw; }
     }
 
-    internal void Present(int plane, int x, int y, int w, int h)
+    internal bool Present(int plane, int x, int y, int w, int h)
     {
         PluginManifest.Check(plane is 0 or 1 && w > 0 && h > 0 && x >= 0 && y >= 0 && w <= Width - x && h <= Height - y);
+        bool changed = !Ready;
+        Span<byte> before = stackalloc byte[w * 4];
         for (int row = y; row < y + h; row++)
         {
             int offset = (row * Width + x) * 4;
+            var line = _pixels.AsSpan(offset, w * 4);
+            if (!changed) line.CopyTo(before);
             _reader.ReadArray(plane * _pixels.Length + offset, _pixels, offset, w * 4);
             for (int i = offset; i < offset + w * 4; i += 4)
             {
@@ -43,9 +47,12 @@ internal sealed class PluginSurface : IDisposable
                 _pixels[i + 1] = Math.Min(_pixels[i + 1], alpha);
                 _pixels[i + 2] = Math.Min(_pixels[i + 2], alpha);
             }
+            if (!changed) changed = !before.SequenceEqual(line);
         }
+        if (!changed) return false;
         _dirty = new(x, y, w, h);
         _version++;
+        return true;
     }
     internal ReadOnlySpan<byte> Pixels => _pixels;
     internal bool Ready => _version != 0;

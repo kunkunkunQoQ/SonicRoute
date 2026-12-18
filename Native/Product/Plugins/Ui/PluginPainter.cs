@@ -10,10 +10,28 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
     private bool _painted;
     private UiColor Color(string name, UiColor fallback) => PluginSkin.Resolve(t, name, fallback);
 
+    internal static bool Shared(LayeredWindow owner, D2dTarget g, UiThemePalette theme, UiRect area, string slot,
+        string context = "", UiRect? viewport = null, bool overlay = false)
+    {
+        if (!PluginUi.Active) return false;
+        var views = PluginUi.Shared(slot);
+        int count = views.Count();
+        if (count == 0) return false;
+        float width = area.Width / count;
+        bool painted = false;
+        int i = 0;
+        foreach (var page in views)
+        {
+            var cell = overlay ? area : new UiRect(area.X + width * i++, area.Y, width, area.Height);
+            painted |= Paint(owner, g, theme, cell, page, context, viewport);
+        }
+        return painted;
+    }
+
     internal static bool Paint(LayeredWindow owner, D2dTarget g, UiThemePalette t, UiRect bounds, PluginView? view,
         string context = "", UiRect? viewport = null)
     {
-        if (view == null || view.Disposed || !view.Client.Online || bounds.IsEmpty || owner.IsMinimized) return false;
+        if (view == null || view.Disposed || !view.Client.Online || bounds.IsEmpty || owner.IsMinimized || owner.IsPanelClosing) return false;
         var clip = UiData.Intersect(Screen(bounds, Matrix(g.Transform)), viewport ?? new(0, 0, owner.WidthDip, owner.HeightDip));
         if (clip.IsEmpty) return false;
         var input = owner.PluginInput ??= new(owner);
@@ -58,32 +76,36 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         bool Flag(string name) => data.Flag(name) || view.Tree.State.GetValueOrDefault(data.Str(name)) is "true" or "1" or "True";
         enabled &= !Flag("disabled");
         bool interactive = n.Type is "button" or "toggle" or "slider" or "knob" or "segmented" or "select" or
-            "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker";
-        bool gestures = data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
+            "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
+            "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or
+            "volume_slider" or "value_slider" or "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs";
+        bool gestures = data.Str("openPage") != "" || data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
             data.Str("onDrop") != "" || data.Str("onDrag") != "" || data.Str("onWheel") != "" ||
             data.Get("menu").ValueKind == JsonValueKind.Array || style.Get("hover").ValueKind == JsonValueKind.Object ||
             style.Get("active").ValueKind == JsonValueKind.Object;
         var hit = enabled && (gestures || interactive || n.Type is "curve" or "scroll" or "canvas") ? Hit(n, r, clip) : null;
-        bool selected = Flag("selected") || n.Type == "toggle" && value is "true" or "True" or "1";
+        bool selected = Flag("selected") || n.Type is "toggle" or "settings_switch" or "checkbox" && value is "true" or "True" or "1"
+            || n.Type == "radio" && value == data.Str("option", "true");
         string state = !enabled ? "disabled" : hit?.Same(input.Press) == true ? "active" : hit?.Same(input.Hover) == true ? "hover" : selected ? "selected" : "";
         var variant = style.Get(state);
         float Metric(string key, float fallback, float max = 128) => variant.Num(key, style.Num(key, fallback, 0, max), 0, max);
         UiColor Ink(string key, UiColor fallback) => Color(variant.Str(key, style.Str(key)), fallback);
-        var bg = Ink("background", interactive ? state switch { "hover" => t.NavHover, "active" or "selected" => t.NavSelected, _ => t.SurfaceAlt } : UiColor.Transparent);
+        bool native = NativeControl(n);
+        var bg = Ink("background", interactive && !native ? state switch { "hover" => t.NavHover, "active" or "selected" => t.NavSelected, _ => t.SurfaceAlt } : UiColor.Transparent);
         var fg = Ink("color", t.TextPrimary);
         var border = Ink("border", UiColor.Transparent);
-        float radius = Metric("radius", interactive ? 6 : 0), opacity = Metric("opacity", enabled ? 1 : .45f, 1);
+        float radius = Metric("radius", interactive ? UiMetrics.ControlRadius(6) : 0), opacity = Metric("opacity", enabled ? 1 : .45f, 1);
         var paint = new PluginStyle(bg, fg, border, radius, opacity);
         if (interactive || gestures || state != "" || n.Motion != null)
         {
             var motion = n.MotionFor(context);
-            paint = motion.Advance(paint, Stopwatch.GetTimestamp(), (int)style.Num("transition", 120, 0, 600));
+            paint = motion.Advance(paint, Stopwatch.GetTimestamp(), input.Duration(n));
             input.Animating |= motion.Running;
         }
-        bool crop = n.Type is "scroll" or "canvas" || style.Flag("clip");
+        bool crop = native || n.Type is "scroll" or "canvas" or "dock_rail" or "reorder_list" || style.Flag("clip");
         if (crop) { g.PushClip(r); clip = visible; }
         nint layer = 0;
-        if (crop && paint.Radius > 0) layer = g.PushRoundedLayer(r, paint.Radius, paint.Opacity, allocateLayer: true);
+        if (crop && paint.Radius > 0 && (!native || style.Flag("clip"))) layer = g.PushRoundedLayer(r, paint.Radius, paint.Opacity, allocateLayer: true);
         bool fade = layer == 0 && paint.Opacity < 1;
         if (fade) g.PushOpacityLayer(r, paint.Opacity);
         try
@@ -100,11 +122,16 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
             {
                 if (!Canvas(n, r, clip, enabled) && hit != null && (gestures || view.Slot == "main.sidebar")) input.Add(hit);
             }
+            else if (n.Type is "dock_rail" or "reorder_list")
+                DrawListControl(n, r, value, clip, enabled);
             else
             {
                 if (hit != null) input.Add(hit);
-                if (n.Type != "text_input" || hit == null || !input.LayoutEditor(hit, g.Editor))
-                    Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
+                if (n.Type is not ("text_input" or "search") || hit == null || !input.LayoutEditor(hit, g.Editor))
+                {
+                    if (native) DrawControl(n, r, value, paint, selected, state);
+                    else Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
+                }
             }
             PluginUiLayout.Arrange(n, r, (child, rect) => PaintNode(child, rect, clip, enabled));
         }
@@ -120,6 +147,20 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
 internal readonly record struct PluginStyle(UiColor Bg, UiColor Fg, UiColor Border, float Radius, float Opacity);
 internal sealed class PluginMotion
 {
+    internal UiDockRail? Rail;
+    internal PluginReorder? List;
+    private UiTransition _position;
+    private float? _last;
+    internal float Position(float target, int duration, PluginInput owner)
+    {
+        long now = Stopwatch.GetTimestamp();
+        if (_last == null || duration == 0) _position.Set(target);
+        else if (_last != target) _position.RetargetSoft(target, now, duration);
+        _last = target;
+        _position.Advance(now);
+        owner.Animating |= _position.Running;
+        return _position.Value;
+    }
     private PluginStyle? _target;
     private PluginStyle _start, _current;
     private UiTransition _mix;

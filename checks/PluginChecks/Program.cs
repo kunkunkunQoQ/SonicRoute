@@ -148,7 +148,7 @@ Check(level.Volume(50).Percent == 50 && level.Gain == .5f && level.Volume(toggle
 level.Volume(100, false);
 Check(SavedPlaybackStore.TrySave(@"EXE:C:\Demo.exe", [sinkId], sinkId) &&
     SavedPlaybackStore.ReadAll().Values.Any(s => s.Outputs.SequenceEqual([sinkId])), "single plugin primary persists");
-Check(await host.ControlAsync(new("control", Verb: "exit", Args: [])) == "error: denied", "control rejects host exit");
+Check(await host.ControlAsync(m, new("control", Verb: "exit", Args: [])) == "error: denied", "control rejects host exit");
 Check(!await PluginHost.InvokeAsync(new() { TargetApp = "plugin:example.probe/report", TargetDeviceId = "bad" }, default), "action argument allow list");
 probe.Configure(m.SettingsSchema![0], "Frames");
 await Until(() => probe.Log == "Frames", "hot configuration");
@@ -167,6 +167,38 @@ await Until(() => probe.Session != session && probe.Online && probe.Log == "Fram
 Check(PluginUi.Find("osd.replace")==null,"detached session immediately loses OSD takeover");
 PluginUi.Shutdown();
 Check(!PluginUi.Active && PluginSkin.Current==null,"shutdown clears slots and theme overrides");
+var storage = Path.Combine(host.Files.Data(m.Id), "keep.txt");
+File.WriteAllText(storage, "private");
+void WriteVersion(PluginManifest next) => File.WriteAllText(At("probe/plugin.json"), JsonSerializer.Serialize(next, PluginJson.Default.PluginManifest));
+WriteVersion(uiProbe with { Version = "2" });
+var upgraded = await host.ImportAsync(At("probe"));
+probe = host.Slots.Single();
+Check(upgraded is { Imported: 1, Consent.Length: 0 } && probe.Online && probe.Manifest.Version == "2" &&
+    probe.Settings()["mode"] == "Frames" && File.ReadAllText(storage) == "private", "live upgrade preserves settings and private data");
+WriteVersion(uiProbe with { Version = "3", Entry = "bad.exe" });
+File.WriteAllText(At("probe/bad.exe"), "invalid executable");
+var failed = await host.ImportAsync(At("probe"));
+File.Delete(At("probe/bad.exe"));
+await Until(() => probe.Online && host.Slots.Single() == probe && failed.Failures.Length == 1, "failed launch restores previous live package");
+WriteVersion(uiProbe with { Version = "4", Permissions = [.. uiProbe.Permissions, "control.read"] });
+var ask = await host.ImportAsync(At("probe"));
+probe = host.Slots.Single();
+Check(ask.Consent.Single() == probe && !probe.Enabled && !probe.Online && probe.Settings()["mode"] == "Frames", "expanded grants require fresh consent");
+await probe.SetAsync(true);
+await Until(() => probe.Online, "approved upgrade starts");
+var read = probe.Manifest;
+var write = read with { Permissions = [.. uiProbe.Permissions, "control.write"] };
+var legacy = uiProbe with { Permissions = [.. uiProbe.Permissions, "control"] };
+bool Allows(PluginManifest manifest, string verb, params string[] arguments) =>
+    PluginHost.Allowed(manifest, new("control", Verb:verb, Args:arguments));
+Check(!write.NeedsConsent(legacy) && write.NeedsConsent(read) && (read with { Runtime = "native_dsp" }).NeedsConsent(read),
+    "legacy control migrates and runtime switch needs consent");
+Check(Allows(read, "volume", "render", "default") && !Allows(read, "volume", "render", "default", "level", "1") &&
+    Allows(read, "route", "1", "render") && !Allows(read, "route", "1", "render", "default") && !Allows(read, "mute", "render", "1"),
+    "read grants cannot change audio through mixed verbs");
+Check(Allows(read,"group","list") && !Allows(write,"group","list") && Allows(write,"group","outputs","g","d") &&
+    Allows(write,"group","level","g","20") && Allows(write,"group","mute","g","true") && !Allows(read,"group","mute","g","true") &&
+    !Allows(legacy,"group","delete","g") && !Allows(legacy,"save-rule","x") && !Allows(read,"run-rule","x"), "group and rule allow lists");
 var fixtureDir = Directory.CreateDirectory(At("source")).FullName;
 foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
     if (!file.EndsWith(".exe") || file == exe) File.Copy(file, Path.Combine(fixtureDir, Path.GetFileName(file)));
@@ -198,6 +230,8 @@ rule.SetSteps([new AutoRuleStep { Action = AutoRuleAction.Plugin, TargetApp = st
 AutoRuleStore.Save(rule);
 await probe.SetAsync(true);
 await Until(() => probe.Online && probe.Log == "Hello!", "plugin event runs stored rule and completes action on same pipe");
+Check(await host.ControlAsync(write, new("control", Verb:"run-rule", Args:[rule.Id])) == "ok" &&
+    await host.ControlAsync(write, new("control", Verb:"run-rule", Args:["absent"])) == "error: unavailable", "existing rules only");
 await probe.SetAsync(false);
 Check(!PluginHost.Available("plugin:example.probe/meter") && !await PluginHost.InvokeAsync(step, default), "disabled node unavailable");
 Check(host.Files.Load(m.Id).Settings["mode"] == "Frames", "settings persist independently");
@@ -218,6 +252,12 @@ var typed = JsonSerializer.Deserialize("""
     """, PluginJson.Default.PluginManifest)!;
 typed.Validate();
 var fields = typed.SettingsSchema!;
+foreach (var field in fields)
+{
+    var action = new PluginNode("edit", "automation_action", "Edit", field);
+    (typed with { Permissions = ["automation_action"], Nodes = [action] }).Validate();
+    Check(PluginSession.Valid(action, field.Default) && !PluginSession.Valid(action, "invalid\n"), "action schema " + field.Type);
+}
 Check(fields[0].Default == "false" && fields[0].Accepts("true") && !fields[0].Accepts("0"), "boolean default and validation");
 Check(fields[1].Default == "-2" && fields[1].Accepts("-10") && fields[1].Accepts("10") &&
     !fields[1].Accepts("11") && !fields[1].Accepts("0.5"), "integer range and canonical wire format");

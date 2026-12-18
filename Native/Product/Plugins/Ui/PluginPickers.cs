@@ -10,10 +10,18 @@ internal sealed partial class PluginInput
     private void Activate(PluginHit h, float x, float y)
     {
         var n = h.Element;
+        if (n.Data.Str("openPage") is { Length: > 0 } page) h.View.Client.OpenPage(page);
         var value = n.Value(h.View.Tree, h.Context);
         switch (n.Type)
         {
+            case "dock_rail":
+                if (n.Segments?.FirstOrDefault(s => s.Id == h.Region).Label is { } choice) h.Change(choice);
+                break;
+            case "settings_switch":
+            case "checkbox":
             case "toggle": h.Change(value is "true" or "True" or "1" ? "false" : "true"); break;
+            case "radio": h.Change(n.Data.Str("option", "true")); break;
+            case "tabs":
             case "segmented":
                 if (n.Data.Get("options") is { ValueKind: JsonValueKind.Array } items && items.GetArrayLength() is > 0 and <= 32)
                 {
@@ -21,21 +29,37 @@ internal sealed partial class PluginInput
                     h.Change(items[i].ToString());
                 }
                 break;
+            case "menu_button":
             case "select": Menu(h, n.Data.Get("options"), false); break;
+            case "numeric":
+                int min = (int)n.Data.Num("min", 0, -1000000, 1000000), max = (int)n.Data.Num("max", 100, -1000000, 1000000);
+                if (max <= min) break;
+                NumericSliderPopupWindow.ShowFor(h.Theme, window, h.Clip, n.Text, new(min, max, 1, 1, "", [min, max]),
+                    (int)Math.Clamp(UiData.Number(value), min, max), v => { h.Change(UiData.F(v)); return v; }, false);
+                break;
+            case "search":
             case "text_input":
                 if (window is IViewHostActions actions)
-                    actions.StartInlineEdit("plugin." + n.Id, h.Clip, value, null, (s, _) => h.Change(s), selectAll: true, maxLength: 512);
+                    actions.StartInlineEdit("plugin." + h.ControlId, h.Clip, value, null, (s, _) => h.Change(s), selectAll: true, maxLength: 512);
                 else
                 {
                     _edit = new InlineEditHost();
                     _edit.Committed += (_, s, _) => h.Change(s);
-                    _edit.Open(window, "plugin." + n.Id, value, h.Clip, 13, h.Theme.SurfaceBg, h.Theme.TextPrimary, selectAll: true, maxLength: 512);
+                    _edit.Open(window, "plugin." + h.ControlId, value, h.Clip, 13, h.Theme.SurfaceBg, h.Theme.TextPrimary, selectAll: true, maxLength: 512);
                 }
                 break;
             case "color_picker":
                 ColorPickerWindow.Open(window, h.Theme, PluginSkin.Resolve(h.Theme, value, h.Theme.Accent), c => h.Change(c.ToHexRgb()));
                 break;
             case "hotkey_recorder": h.View.Client.Host.HoldHotkeys(true); break;
+            case "group_picker":
+                var groups = h.View.Client.Host.Audio.Groups.All.Select(group => new UiMenuItem
+                    { Text = group.Name, Click = () => h.Change(group.Id) }).ToList();
+                if (groups.Count > 0) PopupMenuWindow.ShowAtRect(h.Theme, groups, window, h.Clip);
+                break;
+            case "folder_picker":
+                if (NativeDialogs.BrowseFolder(window.Handle, h.View.Client.Title) is { } folder) h.Change(folder);
+                break;
             case "file_picker":
                 if (NativeDialogs.Open(window.Handle, "*.*|*.*", h.View.Client.Title) is { } path) h.Change(path);
                 break;

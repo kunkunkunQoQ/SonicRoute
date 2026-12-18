@@ -36,7 +36,13 @@ internal sealed partial class PluginsPageView
             var groupBox = group with { Y = row.Y };
             var orderBox = order with { Y = row.Y };
             g.DrawText(name, caption, t.TextPrimary, 12.5f);
-            hit.DescribeText(key + "name", caption, name);
+            if (page.Hidden) hit.DescribeText(key + "name", caption, name);
+            else
+            {
+                hit.Add(key + "name", caption, UiCursorKind.Hand, page.PageLabel);
+                hit.Describe(key + "name", page.PageLabel, UiAccessibleRole.Button);
+                _clicks[key + "name"] = () => page.Client.OpenPage(page.Id);
+            }
             string groupId = key + "group";
             UiPrimitives.DrawTextBox(g, t, hit, groupId, groupBox, page.Group, groupLabel,
                 focused: actions.ActiveInlineEditTag == groupId, fontSize: 12, enabled: !_busy);

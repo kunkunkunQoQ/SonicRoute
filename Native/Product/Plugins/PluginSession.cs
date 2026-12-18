@@ -48,7 +48,7 @@ internal sealed class PluginSession(PluginSlot slot)
         finally { _pending.TryRemove(id, out _); }
     }
 
-    private static bool Valid(PluginNode node, string? value) => node.Parameter?.Choices.Contains(value) ?? string.IsNullOrEmpty(value);
+    internal static bool Valid(PluginNode node, string? value) => node.Parameter?.Accepts(value) ?? string.IsNullOrEmpty(value);
 
     internal async Task RunAsync(string path, CancellationToken stop)
     {
@@ -67,6 +67,7 @@ internal sealed class PluginSession(PluginSlot slot)
         try
         {
             _online = true;
+            slot.Registered?.TrySetResult();
             if (register.Verb == "host.describe") Describe(register.Id);
             slot.Host.Changed();
             long window = Environment.TickCount64;
@@ -75,7 +76,8 @@ internal sealed class PluginSession(PluginSlot slot)
             {
                 var msg = await wire.ReadAsync(token).ConfigureAwait(false);
                 if (Environment.TickCount64 - window > 1000) { window = Environment.TickCount64; count = 0; }
-                if (++count > 128 || msg.Api != 1) throw new InvalidDataException();
+                if (msg.Api != 1 || msg.Type is not ("canvas.draw_list" or "canvas.surface" or "ui.patch_state") && ++count > 128)
+                    throw new InvalidDataException();
                 switch (msg.Type)
                 {
                     case "host.describe":
@@ -98,14 +100,13 @@ internal sealed class PluginSession(PluginSlot slot)
                         && Valid(trigger, msg.Value):
                         Dispatch(msg, () => slot.TriggerAsync(trigger, msg.Value, token));
                         break;
-                    case "control" when slot.Manifest.Permissions.Contains("control") && msg.Verb != "run-rule"
-                        && NativeCliClient.IsPublicSafeVerb(msg.Verb) && msg.Args is { Length: <= 32 } && !msg.Args.Contains(null):
-                        Dispatch(msg, () => slot.Host.ControlAsync(msg));
+                    case "control":
+                        Dispatch(msg, () => slot.Host.ControlAsync(slot.Manifest, msg, token));
                         break;
                     case "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
                         ui ??= new PluginUi(slot, this);
-                        ui.Receive(msg);
+                        await ui.ReceiveAsync(msg, token).ConfigureAwait(false);
                         break;
                     case string extension when extension.StartsWith("window.", StringComparison.Ordinal):
                         Send(new("ui.error", Id: msg.Id, Text: "unsupported_extension"));

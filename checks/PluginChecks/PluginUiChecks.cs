@@ -22,6 +22,13 @@ internal static class PluginUiChecks
         var before=tree.Root;
         tree.Patch(Json("""{"level":0.75}"""));
         check(tree.Root==before && tree.State["level"]=="0.75","incremental scalar patch retains tree");
+        check(!tree.Patch(Json("""{"level":0.75}""")), "identical state stays clean");
+        var sources = new PluginUiTree(Json("""
+        {"state":{"target":"windows:42"},"root":{"type":"row","children":[{"type":"meter","source":"$target"},{"type":"spectrum","source":"group:demo"},{"type":"meter","source":"device:speakers"}]}}
+        """),true);
+        check(sources.AudioTargets["group:demo"] && !sources.AudioTargets["app:42"] && sources.AudioTargets.ContainsKey("device:speakers"),"scoped analysis requests");
+        reject(()=>sources.Patch(Json("""{"target":"other:42"}""")), "unknown analysis target");
+        check(sources.AudioTargets.ContainsKey("app:42"), "rejected target leaves former subscription intact");
         tree.Set("knob0","44");
         tree.Patch(Json("""{"count":3,"show":false,"level":null}"""));
         check(tree.Root.Children.Count==3 && !tree.State.ContainsKey("level") && tree.State["knob0"]=="44","structural patch, deletion and two-way state");
@@ -51,7 +58,7 @@ internal static class PluginUiChecks
         check(PluginDrawList.Validate(Json("""[{"op":"clip"},{"op":"transform","m":[2,0,0,2,5,5]},{"op":"hit","id":"a"},{"op":"pop"},{"op":"pop"}]""")).Length==5,"balanced D2D clip and matrix");
         foreach (var bad in new[]{"""[{"op":"pop"}]""","""[{"op":"clip"}]""","""[{"op":"transform","m":[0,0,0,0,1,1]},{"op":"pop"}]""","""[{"op":"polyline","p":[0,0,1]}]""","""[{"op":"dll"}]"""})
             reject(()=>PluginDrawList.Validate(Json(bad)),"unsafe drawing sequence");
-        reject(()=>PluginDrawList.Validate(Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",513))+"]")),"draw command ceiling");
+        reject(()=>PluginDrawList.Validate(Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",4097))+"]")),"draw command ceiling");
         reject(()=>new PluginSurface(2048,2048),"surface allocation limit");
         using (var surface=new PluginSurface(4,3))
         using (var map=MemoryMappedFile.OpenExisting(surface.Name))
@@ -68,6 +75,12 @@ internal static class PluginUiChecks
         float[] bins=new float[32];
         PluginAnalysis.Analyze(tone,bins);
         check(bins[1]>.99f && bins[2]<.001f,"FFT bin for synthesized tone");
+        var track = new PluginAnalysis.Track("group:demo") { Fft = true };
+        var samples = Enumerable.Range(0,512).Select(i=>(float)Math.Sin(i*16*Math.PI/512)).ToArray();
+        track.Read(samples,tone);
+        check(track.Level == 1 && track.Bins[1] > .98f && track.Changed, "independent target peak and spectrum");
+        track.Read(samples,tone);
+        check(!track.Changed, "identical analysis skips redraw");
         var caps = PluginCapabilities.For(slot.Manifest);
         check(caps.Widgets.Contains("slider") && !caps.Widgets.Contains("meter") && caps.Features.Contains("canvas.bind") &&
             caps.Features.Contains("canvas.surface") && !caps.Features.Contains("hotkeys.register"), "permission-aware widget discovery");
@@ -77,6 +90,13 @@ internal static class PluginUiChecks
         client.Apply(new("ui.set_view",Id:"first",Ui:Json("""{"slot":"main.sidebar","root":{"type":"text"}}""")));
         client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"Meters","titles":{"en-US":"Levels"},"root":{"type":"box"}}""")));
         var pages = PluginUi.Pages().ToArray();
+        check(pages[0].PageAddress == "plugin:example.probe/@page/first" && caps.MaxFps == 0 && caps.MaxCommands == 4096,
+            "page address and refresh capability");
+        var draw = Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",4096))+"]");
+        check(pages[0].SetCommands("art",draw) && !pages[0].SetCommands("art",draw),"4096 commands accepted and duplicate frame stays clean");
+        reject(()=>pages[0].SetCommands("second",Json("""[{"op":"rect"}]""")),"combined drawing limit");
+        for (int i=0;i<144;i++) pages[1].SetCommands("art",Json("[{\"op\":\"rect\",\"x\":"+i+"}]"));
+        check(pages[1].Lists["art"][0].GetProperty("x").GetInt32()==143, "high refresh burst retains latest frame");
         check(pages.Length == 2 && pages[0].PageLabel == slot.Manifest.Title && pages[1].PageLabel.StartsWith("Levels"),
             "multiple pages, legacy title and localized fallback");
         reject(()=>client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"bad\nname","root":{"type":"text"}}"""))),
@@ -116,6 +136,14 @@ internal static class PluginUiChecks
         reject(()=>client.Apply(new("events.subscribe",Nodes:["audio.fft"])),"subscription alone cannot access audio");
         client.Apply(new("theme.override",Ui:Json("""{"radius":16,"accent":"#112233"}""")));
         check(PluginSkin.Current?.Radius==16,"theme applied");
+        var sibling = new PluginUi(slot,session);
+        var decoration = Json("""{"slot":"main.overlay","root":{"type":"text","text":"Decoration"}}""");
+        client.Apply(new("ui.set_view",Id:"bottom",Ui:decoration));
+        sibling.Apply(new("ui.set_view",Id:"top",Ui:decoration));
+        check(PluginUi.Shared("main.overlay").Select(v=>v.Id).SequenceEqual(["bottom","top"]), "shared slot keeps activation order");
+        sibling.Apply(new("ui.remove_view",Id:"top"));
+        check(PluginUi.Shared("main.overlay").Single().Id=="bottom", "removing one shared provider preserves peers");
+        client.Apply(new("ui.remove_view",Id:"bottom"));
         client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"osd.replace","root":{"type":"canvas"}}""")));
         reject(()=>Nav("test", """{"badge":"X"}"""), "only sidebar views accept navigation patches");
         reject(()=>client.Apply(new("ui.set_view",Id:"other",Ui:Json("""{"slot":"osd.replace","root":{"type":"box"}}"""))),

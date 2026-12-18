@@ -145,21 +145,19 @@ internal static class UiSegmentedSwitch
         D2dTarget g, UiThemePalette theme, UiHitMap hit, UiRect track,
         ReadOnlySpan<UiTextSegment> segments, ReadOnlySpan<float> weights,
         int selected, bool enabled = true, float fontSize = 11.5f,
-        UiSegmentedSwitchMotion? motion = null, string? motionKey = null)
+        UiSegmentedSwitchMotion? motion = null, string? motionKey = null, float? position = null)
     {
         if (segments.Length == 0 || track.IsEmpty) return;
 
         float trackOpacity = enabled ? 1f : 0.5f;
-        g.FillRoundedRect(track, 7f, theme.SurfaceAlt.WithAlphaFraction(trackOpacity));
-        g.DrawRoundedRect(track, 7f, theme.Border.WithAlphaFraction(trackOpacity), 1f);
+        g.FillRoundedRect(track, UiMetrics.ControlRadius(7f), theme.SurfaceAlt.WithAlphaFraction(trackOpacity));
+        g.DrawRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Border.WithAlphaFraction(trackOpacity), 1f);
 
         var inner = track.Deflate(Padding);
         float weightSum = 0f;
         for (int i = 0; i < segments.Length; i++) weightSum += MathF.Max(1f, weights[i]);
 
-        float indicatorPosition = motion != null
-            ? motion.Resolve(motionKey ?? segments[0].Id, selected, segments.Length)
-            : selected;
+        float indicatorPosition = position ?? motion?.Resolve(motionKey ?? segments[0].Id, selected, segments.Length) ?? selected;
         bool hasIndicator = (uint)selected < (uint)segments.Length
             || (motion != null && indicatorPosition >= 0f && indicatorPosition <= segments.Length - 1);
         float clampedPos = hasIndicator ? Math.Clamp(indicatorPosition, 0f, segments.Length - 1) : -1f;
@@ -179,7 +177,7 @@ internal static class UiSegmentedSwitch
             bool segEnabled = enabled && seg.Enabled;
             bool segInteractive = segEnabled && seg.Interactive;
             if (segInteractive && (isSliding || i != selected) && (hit.IsHover(seg.Id) || hit.IsActive(seg.Id)))
-                g.FillRoundedRect(cells[i], 5f, theme.NavHover);
+                g.FillRoundedRect(cells[i], UiMetrics.ControlRadius(5f), theme.NavHover);
         }
 
         if (hasIndicator)
@@ -187,8 +185,8 @@ internal static class UiSegmentedSwitch
             var indicator = InterpolateIndicator(cells, clampedPos);
             var activeFill = UiColor.Blend(theme.SurfaceBg, theme.Accent, theme.IsDark ? 0.16 : 0.10).WithAlphaFraction(trackOpacity);
             var activeBorder = theme.Accent.WithAlphaFraction((theme.IsDark ? 0.48f : 0.36f) * trackOpacity);
-            g.FillRoundedRect(indicator, 5f, activeFill);
-            g.DrawRoundedRect(indicator, 5f, activeBorder, 1f);
+            g.FillRoundedRect(indicator, UiMetrics.ControlRadius(5f), activeFill);
+            g.DrawRoundedRect(indicator, UiMetrics.ControlRadius(5f), activeBorder, 1f);
         }
 
         for (int i = 0; i < segments.Length; i++)
@@ -209,7 +207,7 @@ internal static class UiSegmentedSwitch
             hit.DescribeControl(seg.Id, cell, seg.Label, UiAccessibleRole.PageTab, isSelected ? true : null, segEnabled);
 
             if (segInteractive && hit.ShowFocus && hit.FocusId == seg.Id)
-                g.DrawRoundedRect(cell, 5f, theme.Accent, 1.25f);
+                g.DrawRoundedRect(cell, UiMetrics.ControlRadius(5f), theme.Accent, 1.25f);
 
             UiColor ink;
             if (!segEnabled)
@@ -246,8 +244,8 @@ internal static class UiSegmentedSwitch
         bool registerTargets = true)
     {
         if (segments.Length == 0 || track.IsEmpty) return;
-        g.FillRoundedRect(track, 7f, theme.SurfaceAlt);
-        g.DrawRoundedRect(track, 7f, theme.Border, 1f);
+        g.FillRoundedRect(track, UiMetrics.ControlRadius(7f), theme.SurfaceAlt);
+        g.DrawRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Border, 1f);
 
         var inner = track.Deflate(Padding);
         Span<UiRect> cells = stackalloc UiRect[segments.Length];
@@ -260,13 +258,13 @@ internal static class UiSegmentedSwitch
                 : new UiRect(x, inner.Y, width, inner.Height);
             x += width;
             if (hit.IsHover(segments[i].Id) || hit.IsActive(segments[i].Id))
-                g.FillRoundedRect(cells[i], 5f, theme.NavHover);
+                g.FillRoundedRect(cells[i], UiMetrics.ControlRadius(5f), theme.NavHover);
         }
 
         indicatorPosition = Math.Clamp(indicatorPosition, 0f, cells.Length - 1);
         var indicator = InterpolateIndicator(cells, indicatorPosition);
-        g.FillRoundedRect(indicator, 5f, theme.SurfaceBg);
-        g.DrawRoundedRect(indicator, 5f, theme.Border, 1f);
+        g.FillRoundedRect(indicator, UiMetrics.ControlRadius(5f), theme.SurfaceBg);
+        g.DrawRoundedRect(indicator, UiMetrics.ControlRadius(5f), theme.Border, 1f);
 
         for (int i = 0; i < cells.Length; i++)
         {

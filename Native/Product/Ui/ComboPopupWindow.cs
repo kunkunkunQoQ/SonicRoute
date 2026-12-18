@@ -147,8 +147,8 @@ internal sealed class ComboPopupWindow : LayeredWindow
     {
         _hit.Clear();
         var outer = new UiRect(1f, 1f, widthDip - 2f, heightDip - 2f);
-        g.FillRoundedRect(outer, 9f, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, 9f, _theme.Border, 1f);
+        g.FillRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.SurfaceBg);
+        g.DrawRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.Border, 1f);
 
         var view = new UiRect(Pad, Pad, widthDip - Pad * 2f, heightDip - Pad * 2f);
         _scroll.ViewportHeight = view.Height;
@@ -166,7 +166,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
             bool sel = choice.Key == _selectedKey;
             bool hot = i == _hoverIndex || i == _focusedIndex;
             var inner = r.Deflate(RowInset);
-            if (sel || hot) g.FillRoundedRect(inner, 7f, _theme.Accent);
+            if (sel || hot) g.FillRoundedRect(inner, UiMetrics.ControlRadius(7), _theme.Accent);
             UiColor ink = sel || hot ? _theme.OnAccent : _theme.TextPrimary;
             var label = inner.Deflate(LabelInset, 0f);
             if (choice.AppIcon is { } appIcon)

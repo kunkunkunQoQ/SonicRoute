@@ -78,6 +78,9 @@ internal sealed class TrayMenuController
         items.Add(mic);
         items.Add(favorites);
         UiMenuItem.AddPlugin(items,"tray.menu");
+        if (PluginUi.Active)
+            foreach (var page in PluginUi.Sidebar().Where(v => v.TrayShortcut))
+                items.Add(new() { Text = page.PageLabel, Icon = page.Nav.Icon, Click = () => page.Client.OpenPage(page.Id) });
         items.Add(UiMenuItem.Separator());
         items.Add(new UiMenuItem
         {

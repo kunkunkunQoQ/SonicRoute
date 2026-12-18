@@ -11,20 +11,23 @@ internal sealed partial class PluginPainter
         var ink = Color(n.Style.Str("accent"), t.Accent);
         float min = d.Num("min", 0, -10000, 10000), max = d.Num("max", 100, -10000, 10000);
         float ratio = Math.Clamp((UiData.Number(value) - min) / Math.Max(.001f, max - min), 0, 1);
+        if (n.Type is "knob" or "slider")
+            ratio = n.MotionFor(context).Position(ratio, input.Press?.Element == n ? 0 : input.Duration(n), input);
         var inner = r.Deflate(Math.Min(6, r.Width / 4), Math.Min(3, r.Height / 4));
         switch (n.Type)
         {
             case "divider": g.FillRect(r, Color(n.Style.Str("color"), t.Border)); break;
             case "toggle":
                 var track = new UiRect(r.Right - 38, r.CenterY - 9, 32, 18);
-                g.FillRoundedRect(track, 9, selected ? ink : t.Border);
-                g.FillEllipse(track.X + (selected ? 23 : 9), track.CenterY, 6, 6, t.SurfaceBg);
+                float position = n.MotionFor(context).Position(selected ? 1 : 0, input.Duration(n), input);
+                g.FillRoundedRect(track, 9, UiColor.Blend(t.Border, ink, position));
+                g.FillEllipse(track.X + 9 + 14 * position, track.CenterY, 6, 6, t.SurfaceBg);
                 g.DrawText(n.Text, r.Deflate(8, 0, 42, 0), fg, 12);
                 break;
             case "slider":
             case "meter":
                 bool slider = n.Type == "slider", vertical = d.Flag("vertical");
-                if (!slider) ratio = PluginUi.Level;
+                if (!slider) ratio = Math.Max(0, PluginUi.Analysis(n.AudioSource)?.Level ?? 0);
                 var bar = slider ? vertical ? new(r.CenterX - 2, inner.Y, 4, inner.Height) : new(inner.X, r.CenterY - 2, inner.Width, 4) : inner;
                 g.FillRoundedRect(bar, 2, t.SliderBg);
                 var fill = vertical ? bar with { Y = bar.Bottom - bar.Height * ratio, Height = bar.Height * ratio } : bar with { Width = bar.Width * ratio };
@@ -32,7 +35,7 @@ internal sealed partial class PluginPainter
                 if (slider) g.FillEllipse(vertical ? bar.CenterX : fill.Right, vertical ? fill.Y : bar.CenterY, 5, 5, ink);
                 break;
             case "spectrum":
-                var bins = PluginUi.Spectrum;
+                ReadOnlySpan<float> bins = PluginUi.Analysis(n.AudioSource)?.Bins;
                 for (int i = 0; i < bins.Length; i++)
                 {
                     float width = inner.Width / bins.Length, height = inner.Height * MathF.Sqrt(bins[i]);
@@ -51,11 +54,13 @@ internal sealed partial class PluginPainter
                 if (d.Get("options") is { ValueKind: JsonValueKind.Array } options && options.GetArrayLength() is > 0 and <= 32)
                 {
                     float width = r.Width / options.GetArrayLength();
+                    int active = Array.FindIndex(n.Segments!, s => s.Label == value);
+                    float at = n.MotionFor(context).Position(active, input.Duration(n), input);
+                    if (active >= 0) g.FillRoundedRect(new(r.X + Math.Max(0, at) * width, r.Y, width, r.Height), UiMetrics.ControlRadius(6), t.NavSelected);
                     for (int i = 0; i < options.GetArrayLength(); i++)
                     {
                         var cell = new UiRect(r.X + i * width, r.Y, width, r.Height);
                         string option = options[i].ToString();
-                        if (option == value) g.FillRoundedRect(cell, 6, t.NavSelected);
                         g.DrawText(option, cell, fg, 12, 500, UiTextAlign.Center);
                     }
                 }

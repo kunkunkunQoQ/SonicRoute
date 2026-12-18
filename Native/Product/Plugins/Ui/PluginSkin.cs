@@ -24,7 +24,9 @@ internal sealed class PluginSkin
                 "radius" => UiData.Number(value, -1) is >= 0 and <= 24,
                 "opacity" => int.TryParse(value, out int n) && n is >= 20 and <= 100,
                 "accent" or "surface.window" or "surface.bg" or "surface.card" or "surface.alt" or "text.primary"
-                    or "text.secondary" or "border" => UiColor.TryParseHex(value, out _),
+                    or "text.secondary" or "border" or "accent.hover" or "accent.pressed" or "accent.disabled"
+                    or "accent.peak" or "nav.hover" or "nav.selected" or "slider.bg" or "overlay"
+                    or "text.onAccent" or "success" or "fail" => UiColor.TryParseHex(value, out _),
                 _ => false
             });
             tokens[p.Name] = value;
@@ -48,6 +50,12 @@ internal sealed class PluginSkin
         "@accent" => t.Accent,
         "@accent.hover" => t.AccentHover,
         "@accent.pressed" => t.AccentPressed,
+        "@accent.disabled" => t.AccentDisabled,
+        "@accent.peak" => t.AccentPeak,
+        "@nav.hover" => t.NavHover,
+        "@nav.selected" => t.NavSelected,
+        "@slider.bg" => t.SliderBg,
+        "@overlay" => t.Overlay,
         "@text.primary" => t.TextPrimary,
         "@text.secondary" => t.TextSecondary,
         "@text.onAccent" => t.OnAccent,

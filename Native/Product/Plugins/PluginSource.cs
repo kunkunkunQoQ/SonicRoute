@@ -24,6 +24,7 @@ internal sealed class PluginSource : IDisposable
     }
 
     internal readonly PluginSession Session;
+    internal volatile PluginCapture? Analysis;
     internal readonly string Id;
     private readonly PluginSlot _slot;
     private readonly PluginNode _node;
@@ -79,6 +80,7 @@ internal sealed class PluginSource : IDisposable
                         int read = _ring.Read(packet.Samples.AsSpan(0, 960));
                         if (read == 0) break;
                         if (read != 480) packet.Initialize(read, packet.Timing, false);
+                        Analysis?.Write(packet.Span);
                         var effects = _slot.Host.Effects;
                         var group = _group;
                         PluginEffects.Apply(effects, _key, group, null, Id.GetHashCode(), packet, ref wet);

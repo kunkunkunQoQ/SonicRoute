@@ -15,6 +15,7 @@ internal abstract unsafe partial class LayeredWindow
 
     internal long NextFrame { get; private set; }
     internal bool IsPanelOpen => IsVisible && !_panelClosing;
+    internal bool IsPanelClosing => _panelClosing;
     protected bool PanelAnimationsEnabled { get; private set; }
     protected bool IsHolidayOnlyFrame { get; private set; }
     protected bool UsedUiLayerCache { get; set; }
@@ -61,6 +62,7 @@ internal abstract unsafe partial class LayeredWindow
     private void CloseAnimatedPanel()
     {
         _panelClosing = true;
+        PluginInput?.Clear();
         _paintPending = false;
         ReleasePointerCapture();
         ReleaseAccessibility();
@@ -153,7 +155,7 @@ internal abstract unsafe partial class LayeredWindow
         long interval = _frameInterval;
         if (!_panelX.Running && !_panelY.Running && !_panelAlpha.Running)
         {
-            long slow = SlowFrameInterval;
+            long slow = PluginInput?.Animating == true ? 0 : SlowFrameInterval;
             if (slow > interval) interval = slow;
         }
         return now - now % interval + interval;

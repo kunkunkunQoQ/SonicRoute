@@ -72,6 +72,28 @@ internal sealed class PluginFiles(string root)
 
     internal PluginManifest Import(string input)
     {
+        var manifest = Stage(input, out var stage);
+        try { Install(stage, manifest.Id); return manifest; }
+        finally { Discard(stage); }
+    }
+
+    internal void Install(string stage, string id)
+    {
+        var destination = Resolve(Packages, id);
+        if (Directory.Exists(destination)) throw new IOException(L10n.T("Plugin.Duplicate"));
+        Save(id, new());
+        Directory.Move(stage, destination);
+    }
+
+    internal static void Discard(string path)
+    {
+        if (!Directory.Exists(path)) return;
+        foreach (var _ in Walk(path)) { }
+        Directory.Delete(path, recursive: true);
+    }
+
+    internal PluginManifest Stage(string input, out string staged)
+    {
         PluginManifest.Check(!string.IsNullOrWhiteSpace(input) && Path.IsPathFullyQualified(input));
         input = Path.TrimEndingDirectorySeparator(Path.GetFullPath(input));
         Safe(input);
@@ -127,15 +149,13 @@ internal sealed class PluginFiles(string root)
             }
             var manifest = Read(stage);
             Create(Packages);
-            var destination = Resolve(Packages, manifest.Id);
-            if (Directory.Exists(destination)) throw new IOException(L10n.T("Plugin.Duplicate"));
-            Save(manifest.Id, new());
-            Directory.Move(stage, destination);
+            staged = stage;
             return manifest;
         }
-        finally
+        catch
         {
-            if (Directory.Exists(stage)) { Safe(stage); Directory.Delete(stage, recursive: true); }
+            Discard(stage);
+            throw;
         }
     }
 
@@ -151,9 +171,9 @@ internal sealed class PluginFiles(string root)
         return m;
     }
 
-    internal string Digest(string id)
+    internal string Digest(string id) => HashPackage(Package(id));
+    internal static string HashPackage(string dir)
     {
-        string dir = Package(id);
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (string file in Walk(dir).Where(File.Exists).Order(StringComparer.Ordinal))
         {
@@ -197,9 +217,7 @@ internal sealed class PluginFiles(string root)
     {
         PluginManifest.Check(PluginManifest.Identifier(id));
         string directory = Resolve(Packages, id);
-        // Check every entry before removing anything. Never follow a junction.
-        foreach (var _ in Walk(directory)) { }
-        Directory.Delete(directory, recursive: true);
+        Discard(directory);
     }
 
     internal void OpenPackages()

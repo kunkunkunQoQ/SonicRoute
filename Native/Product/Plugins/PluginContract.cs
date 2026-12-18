@@ -64,6 +64,9 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
     Dictionary<string, string>? Names = null, string? Driver = null)
 {
     internal string? DriverInstaller => Driver ?? Installer;
+    internal string[] Grants => Permissions.Contains("control")
+        ? [.. Permissions.Where(p => p != "control"), "control.read", "control.write"] : Permissions;
+    internal bool NeedsConsent(PluginManifest old) => Runtime != old.Runtime || Grants.Except(old.Grants).Any();
     internal string Title => Localize(Name, Names);
     internal static string Localize(string fallback, Dictionary<string, string>? names) =>
         names?.GetValueOrDefault(L10n.CurrentLanguage) ?? names?.GetValueOrDefault("en-US") ?? fallback;
@@ -94,15 +97,16 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
                 : Nodes.Length == 1 && n.Kind == "audio_dsp");
             if (n.Parameter != null)
             {
-                Check(n.Parameter.Type == "enum" && n.Kind is "automation_trigger" or "automation_action");
+                Check(n.Kind == "automation_action" || n.Kind == "automation_trigger" && n.Parameter.Type == "enum");
                 n.Parameter.Validate();
             }
             expected.Add(n.Kind);
         }
         if (Runtime == "process")
             foreach (string p in Permissions)
-                if (p is "control" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "events.subscribe" or "audio.analysis")
+                if (p is "control" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "events.subscribe" or "audio.analysis")
                     expected.Add(p);
+        Check(!expected.Contains("control") || !expected.Overlaps(["control.read", "control.write"]));
         if (DriverInstaller is { } installer)
         {
             Check((Driver == null || Installer == null) && expected.Contains("audio_sink") && installer.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
