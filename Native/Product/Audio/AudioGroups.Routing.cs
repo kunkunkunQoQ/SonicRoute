@@ -513,6 +513,7 @@ internal sealed partial class AudioGroups
         // Resolve each phone once. A disconnect between two lookups must not
         // substitute a different primary or pass a null sink to the route writer.
         string? Resolve(string id) => AudioService.IsSystemDefault(id) ? outputs.Count != 0 ? id : null
+            : PluginHost.IsSink(id) ? PluginHost.Available(id) ? id : null
             : PcRoutingApi.IsPhoneOutputDevice(id) ? Runtime(id) : outputs.Contains(id) ? id : null;
         var resolved = desired.Select(Resolve).ToArray();
         string? primary = resolved[0];

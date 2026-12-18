@@ -1,3 +1,4 @@
+using SonicRoute.Native.Product;
 using AudioService = SonicRoute.Native.Product.PcRoutingApi;
 using PhoneRoutingHost = SonicRoute.Native.Product.PcRoutingApi;
 using ApplicationAudio = SonicRoute.Native.Product.PcRoutingApi;
@@ -19,11 +20,12 @@ internal static class AppPlaybackRestore
         // fallback has its own ownership and must not be undone by this repair.
         internal bool DesktopMirrorsLive(int pid)
         {
+            if (Available.Any(PluginHost.IsSink) && Available.Where(PluginHost.IsSink).Any(id => !LocalAppOutputMirrors.HasSink(pid, id))) return false;
             if (Available.Length < 2) return true;
             var physical = Available.Where(id => !ApplicationAudio.IsPhoneOutputDevice(id)).ToArray();
             if (physical.Length < 2) return true;
             var primary = AppPlaybackOutputs.PreferredPrimary(physical, Choice.Preferred);
-            var extras = LocalAppOutputMirrors.GetExtraOutputs(pid);
+            var extras = LocalAppOutputMirrors.GetEffectiveExtraOutputs(pid, App.Key);
             return physical.All(id => Ids.Equals(id, primary) || extras.Contains(id, Ids));
         }
     }
@@ -107,7 +109,7 @@ internal static class AppPlaybackRestore
         // Re-read under the store's interprocess writer lock even with an empty local cache.
         // For a lone native endpoint without a known mirror, do not wait seconds to
         // confirm a likely no-op. A busy writer still returns an explicit save warning.
-        bool wait = ids.Length > 1 || previous.ContainsKey(app.Value.Key);
+        bool wait = ids.Length > 1 || PluginHost.IsSink(first) || previous.ContainsKey(app.Value.Key);
         if (!SavedPlaybackStore.TrySave(app.Value.Key, ids, first, wait)) return NotSaved();
         var saved = SavedPlaybackStore.ReadAll();
         lock (Gate)
@@ -138,8 +140,14 @@ internal static class AppPlaybackRestore
                     if (Unsaved.TryGetValue(id, out var current) && current == app) Unsaved.Remove(id);
     }
 
+    internal static void EnsureWatchingActiveIdentities()
+    {
+        lock (Gate) { if (_active) ScheduleScan(); }
+    }
+
     internal static async Task<bool> ClearAsync()
     {
+        AppIdentityRouteRegistry.ClearAll();
         if (!SavedPlaybackStore.TryClear()) return false;
         Task worker;
         lock (Gate)
@@ -156,6 +164,7 @@ internal static class AppPlaybackRestore
     internal static void SessionCreated(int pid)
     {
         if (pid == AppInfo.CurrentProcessId) return;
+        if (PluginUi.Sessions) PluginUi.Publish("app.session", pid.ToString());
         lock (Gate) { if (!_active) return; if (Pending.Count < 256) Pending.Add(pid); else _scan = true; Queue(); }
     }
 
@@ -214,7 +223,8 @@ internal static class AppPlaybackRestore
                     if (refresh || scan && ids.Length == 0 && _watch == null) groups.TopologyChanged();
                     else foreach (int pid in ids) groups.SessionCreated(pid);
                 }
-                if (groups?.NeedsWatch != true && SavedPlaybackStore.ReadAll().Count == 0)
+                bool hasRuntimeIdentityRoutes = AppIdentityRouteRegistry.HasActiveRoutes;
+                if (groups?.NeedsWatch != true && SavedPlaybackStore.ReadAll().Count == 0 && !hasRuntimeIdentityRoutes && !PluginUi.Sessions)
                 {
                     ReleaseWatch();
 #if SONICROUTE_PHONE
@@ -232,7 +242,7 @@ internal static class AppPlaybackRestore
 #if SONICROUTE_PHONE
                 if (groups != null) missingPhones.UnionWith(groups.MissingPhones);
 #endif
-                if (SavedPlaybackStore.ReadAll().Count == 0)
+                if (SavedPlaybackStore.ReadAll().Count == 0 && !hasRuntimeIdentityRoutes)
                 {
 #if SONICROUTE_PHONE
                     UpdatePhonePreparation(missingPhones, replace: scan);
@@ -247,13 +257,19 @@ internal static class AppPlaybackRestore
                     var present = ids.ToHashSet();
                     lock (Gate)
                         foreach (int stale in AppliedRoutes.Keys.Where(id => !present.Contains(id)).ToArray()) AppliedRoutes.Remove(stale);
+                    AppIdentityRouteRegistry.PruneDeadPids(present);
                     PruneUnsaved(present);
                 }
+                var savedAll = SavedPlaybackStore.ReadAll();
                 foreach (int pid in ids)
                 {
-                    if (PlaybackAppIdentity.Read(pid) is not { } app ||
-                        !SavedPlaybackStore.ReadAll().TryGetValue(app.Key, out var choice)) continue;
+                    if (PlaybackAppIdentity.Read(pid) is not { } app) continue;
+                    SavedPlaybackSelection? choice = savedAll.TryGetValue(app.Key, out var persistedChoice) ? persistedChoice : null;
+                    if (choice == null && AppIdentityRouteRegistry.TryGetActiveRoute(app.Key, out var liveOutputs, out var livePreferred))
+                        choice = new SavedPlaybackSelection(liveOutputs, livePreferred);
+                    if (choice == null) continue;
                     if (groups?.OwnsPlayback(app.Key) == true) { lock (Gate) AppliedRoutes.Remove(pid); continue; }
+                    AppIdentityRouteRegistry.AddMemberPid(app.Key, pid);
                     lock (Gate)
                     {
                         if (!_active) break;
@@ -327,6 +343,7 @@ internal static class AppPlaybackRestore
     {
         string? Available(string id)
         {
+            if (PluginHost.IsSink(id)) return PluginHost.Available(id) ? id : null;
             if (_watch!.IsAvailable(id)) return id;
 #if SONICROUTE_PHONE
             if (PhoneRoutingHost.ResolvePersistentOutputId(id) is { } runtime && ApplicationAudio.IsPhoneOutputDevice(runtime)) return runtime;
@@ -336,7 +353,7 @@ internal static class AppPlaybackRestore
         var available = choice.Outputs.Select(Available).Where(id => id != null).Cast<string>().Distinct(Ids).ToArray();
         if (available.Length == 0) return;
         // Do not turn a mixed PC/phone choice into exclusive phone playback while its PC endpoint is missing.
-        if (available.All(ApplicationAudio.IsPhoneOutputDevice) && available.Length < choice.Outputs.Count) return;
+        if (available.All(id => ApplicationAudio.IsPhoneOutputDevice(id) || PluginHost.IsSink(id)) && available.Length < choice.Outputs.Count) return;
         bool repair = false, alreadyFailed = false, deferred = false;
         lock (Gate)
         {
@@ -366,8 +383,14 @@ internal static class AppPlaybackRestore
         bool StillWanted()
         {
             if (ApplicationAudio.Groups?.OwnsPlayback(app.Key) == true) return false;
-            lock (Gate) return _active && !(Unsaved.TryGetValue(pid, out var retained) && retained == app) &&
-                SavedPlaybackStore.ReadAll().TryGetValue(app.Key, out var current) && current == choice;
+            lock (Gate)
+            {
+                if (!_active || (Unsaved.TryGetValue(pid, out var retained) && retained == app)) return false;
+                if (SavedPlaybackStore.ReadAll().TryGetValue(app.Key, out var current) && current == choice) return true;
+                return AppIdentityRouteRegistry.TryGetActiveRoute(app.Key, out var liveOut, out var livePref)
+                    && Ids.Equals(livePref, choice.Preferred)
+                    && liveOut.SequenceEqual(choice.Outputs, Ids);
+            }
         }
         bool applied = false;
         try { applied = await AppPlaybackOutputs.RestoreAsync(pid, app, available, preferred, StillWanted).ConfigureAwait(false); }

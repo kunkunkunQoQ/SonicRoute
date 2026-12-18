@@ -1,0 +1,423 @@
+using System.Globalization;
+using SonicRoute.Core;
+using SonicRoute.Native.Ui;
+
+namespace SonicRoute.Native.Product.Views;
+
+internal sealed class PluginsPageView(IViewHostActions actions) : IViewPage
+{
+    private readonly UiScrollState _scroll = new();
+    private readonly Dictionary<string, Action> _clicks = new();
+    private PluginHost? _host;
+    private IDisposable? _refresh;
+    private string? _expanded;
+    private PluginImport? _report;
+    private UiRect _viewport;
+    private bool _busy, _active, _disposed;
+
+    private static string PermissionName(string id) => id switch
+    {
+        "ui.page" => L10n.T("Plugin.PageAccess"),
+        "ui.modify_existing" => L10n.T("Plugin.ModifyAccess"),
+        "ui.visuals" => L10n.T("Plugin.VisualAccess"),
+        "events.subscribe" => L10n.T("Plugin.EventsAccess"),
+        "audio.analysis" => L10n.T("Plugin.AudioAccess"),
+        _ => id
+    };
+
+    public void OnActivated()
+    {
+        if (_active || _disposed) return;
+        _active = true;
+        _host = actions.Host.Plugins;
+        Work(() => _host.RestoreAsync(browse: true));
+    }
+
+    public void RefreshData() { } // Audio refreshes must not trigger directory scans.
+
+    public void OnDeactivated()
+    {
+        _active = false;
+        _refresh?.Dispose();
+        _refresh = null;
+        _scroll.EndDrag();
+        _clicks.Clear();
+        if (!_busy) Release();
+    }
+
+    private void Release()
+    {
+        _host?.ReleaseIfIdle();
+        _host = null;
+    }
+
+    public void OnFilesDropped(string[] paths) => Import(paths);
+
+    private void Import(string[] paths)
+    {
+        if (paths.Length == 0 || !_active || _disposed || _host is not { } host) return;
+        if (_busy) { actions.ShowNotice(L10n.T("Plugin.ImportBusy")); return; }
+        _report = null;
+        _scroll.Offset = 0;
+        var batch = host.ImportAsync(paths);
+        Work(() => batch, completed: () =>
+        {
+            var result = batch.GetAwaiter().GetResult();
+            if (result.Failures.Length == 0) actions.ShowNotice(Summary(result));
+            else _report = result;
+        });
+        actions.Invalidate();
+    }
+
+    private static string Summary(PluginImport result) =>
+        string.Format(L10n.T("Plugin.ImportResult"), result.Imported, result.Failures.Length);
+
+    private async void Work(Func<Task> work, PluginSlot? slot = null, Action? completed = null)
+    {
+        if (_busy || _disposed) return;
+        _busy = true;
+        string? error = null;
+        try { await work().ConfigureAwait(false); }
+        catch (Exception e)
+        {
+            error = e.Message;
+            if (slot != null) slot.State.LastError = error;
+        }
+        actions.Host.TryPost(() =>
+        {
+            _busy = false;
+            if (!_active) { Release(); return; }
+            if (error != null) actions.ShowNotice(error);
+            else completed?.Invoke();
+            actions.Invalidate();
+        });
+    }
+
+    public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
+    {
+        if (!_active || _host is not { } host) return;
+        _clicks.Clear();
+        var slots = host.Slots;
+        float x = contentRect.X, y = contentRect.Y, width = contentRect.Width;
+        var title = contentRect with { Height = 30 };
+        g.DrawText(L10n.T("Plugin.Title"), title, t.TextPrimary, 22, 600);
+        hit.DescribeText("plugins.title", title, L10n.T("Plugin.Title"));
+        y += 40;
+        float bx = x;
+        void Button(string id, string key, Action click, bool primary = false)
+        {
+            string label = L10n.T(key);
+            float w = Math.Min(width, UiPrimitives.MeasureSecondaryButtonWidth(label, 12, primary, primary, 90));
+            if (bx + w > contentRect.Right + .1f) { bx = x; y += 38; }
+            var box = new UiRect(bx, y, w, 31);
+            if (primary) UiPrimitives.DrawAccentButton(g, t, hit, id, box, label, !_busy, 12, icon: UiIcon.Plus);
+            else UiPrimitives.DrawSecondaryButton(g, t, hit, id, box, label, !_busy, 12);
+            _clicks[id] = click;
+            bx += w + 8;
+        }
+        nint owner = actions.OwnerWindow.Handle;
+        Button("plugins.import", "Plugin.Import", () => Import(NativeDialogs.OpenMultiple(owner,
+            "SonicRoute (*.srplugin)|*.srplugin", L10n.T("Plugin.Import"))), true);
+        Button("plugins.folder", "Plugin.Folder", () => Import(NativeDialogs.BrowseFolders(owner, L10n.T("Plugin.Folder"))));
+        Button("plugins.open", "Plugin.Open", () => Work(() => Task.Run(host.Files.OpenPackages)));
+        y += 45;
+        _viewport = new(x, y, width, Math.Max(0, contentRect.Bottom - y));
+        _scroll.ViewportHeight = _viewport.Height;
+        float start = y - _scroll.Offset;
+        y = start;
+        width -= UiMetrics.ScrollBarWidth;
+        g.PushClip(_viewport);
+        hit.PushClip(_viewport);
+        if (_report is { } result)
+        {
+            string titleText = Summary(result);
+            var heading = new UiRect(x, y, width - 36, 30);
+            g.DrawText(titleText, heading, t.TextPrimary, 13, 600);
+            hit.DescribeText("plugins.result", heading, titleText);
+            UiPrimitives.DrawGhostIconButton(g, t, hit, "plugins.dismiss", new(x + width - 30, y, 30, 30),
+                UiIcon.Close, tooltip: L10n.T("Window.Close"));
+            _clicks["plugins.dismiss"] = () => _report = null;
+            y += 32;
+            for (int i = 0; i < result.Failures.Length; i++)
+            {
+                string line = result.Failures[i];
+                var row = new UiRect(x, y, width, UiPrimitives.MeasureWrappedTextHeight(line, 12, width));
+                g.DrawText(line, row, t.Fail, 12, wrap: true);
+                hit.DescribeText("plugins.failure." + i, row, line);
+                y = row.Bottom + 6;
+            }
+            y += 6;
+        }
+        if (host.Error.Length != 0)
+        {
+            var error = new UiRect(x, y, width, UiPrimitives.MeasureWrappedTextHeight(host.Error, 12, width));
+            g.DrawText(host.Error, error, t.Fail, 12, wrap: true);
+            hit.DescribeText("plugins.error", error, host.Error);
+            y = error.Bottom + 10;
+        }
+        if (slots.Length == 0)
+        {
+            string hint = _busy ? L10n.T("Tray.Loading") : L10n.T("Plugin.Drop") + "\n" + L10n.T("Plugin.Empty");
+            var card = new UiRect(x, y, width, 90 + UiPrimitives.MeasureWrappedTextHeight(hint, 13, width - 40));
+            UiPrimitives.DrawCard(g, t, card);
+            g.DrawIcon(UiIcon.Plugins, new(card.CenterX - 13, y + 22, 26, 26), t.Accent);
+            g.DrawText(hint, card.Deflate(20, 60, 20, 20), t.TextSecondary, 13, 400, UiTextAlign.Center, wrap: true);
+            hit.DescribeText("plugins.empty", card, hint);
+            y = card.Bottom;
+        }
+        else if (_report == null)
+        {
+            string hint = L10n.T(_busy ? "Tray.Loading" : "Plugin.Drop");
+            var row = new UiRect(x, y, width, UiPrimitives.MeasureWrappedTextHeight(hint, 12, width));
+            g.DrawText(hint, row, t.TextSecondary, 12, wrap: true);
+            hit.DescribeText("plugins.drop", row, hint);
+            y = row.Bottom + 10;
+        }
+        foreach (var slot in slots) y = Card(g, t, hit, slot, x, y, width) + 10;
+        hit.PopClip();
+        g.PopClip();
+        _scroll.ContentHeight = y - start;
+        float before = _scroll.Offset;
+        _scroll.Clamp();
+        if (before != _scroll.Offset) actions.Invalidate();
+        _scroll.Draw(g, t, hit, "plugins.scroll", _viewport);
+
+        // Read only live counters. Hiding the page cancels the pending one-shot.
+        if (_refresh == null && slots.Any(s => s.Enabled))
+            _refresh = actions.Host.ScheduleOnce(TimeSpan.FromSeconds(1), () =>
+            {
+                _refresh = null;
+                if (_active) actions.Invalidate();
+            });
+    }
+
+    private float Card(D2dTarget g, UiThemePalette t, UiHitMap hit, PluginSlot slot, float x, float y, float w)
+    {
+        var m = slot.Manifest;
+        string id = "plugins/" + m.Id + "/";
+        bool expanded = _expanded == m.Id, enabled = slot.Enabled, native = m.Runtime == "native_dsp";
+        var dsp = slot.Dsp;
+        string state = L10n.T(slot.State.Tripped ? "Plugin.Fused" : !enabled ? "Plugin.Disabled" :
+            dsp?.Bypassed == true ? "Plugin.Bypass" : slot.Online ? "Plugin.Online" : "Plugin.Starting");
+        string runtime = L10n.T(native ? "Plugin.Native" : "Plugin.Process");
+        float left = x + 16, inner = w - 32, right = left + inner;
+        var title = new UiRect(left, y + 10, inner - 160, 24);
+        float bottom = y + 75;
+        List<(UiRect Rect, string Name)>? tags = null;
+        string info = "";
+        UiRect details = default;
+        if (expanded)
+        {
+            float tx = left;
+            tags = [];
+            foreach (string permission in m.Permissions.Select(PermissionName))
+            {
+                float width = UiPrimitives.MeasureTextWidth(permission, 10.5f, 600) + 16;
+                if (tx + width > right) { bottom += 26; tx = left; }
+                tags.Add((new(tx, bottom, width, 21), permission));
+                tx += width + 6;
+            }
+            bottom += 30;
+            info = m.Id + "  ·  " + Path.Combine(slot.DirectoryPath, m.Entry);
+            if (native) info += "\n" + L10n.T("Plugin.DspHint");
+            if (dsp != null) info += $"\n{L10n.T("Plugin.Time")}  {dsp.LastMs:F3} ms   ·   {L10n.T("Plugin.Latency")}  {dsp.Latency / 48d:F2} ms";
+            if (slot.Session is { } session) info += $"\n{L10n.T("Plugin.Drops")}  {session.Drops}";
+            if (slot.Log is { Length: > 0 } log) info += "\n" + log;
+            if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
+            details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
+            int rows = (m.SettingsSchema?.Length ?? 0) + (native || m.DriverInstaller != null ? 1 : 0);
+            bottom = details.Bottom + 16 + rows * 38;
+        }
+        if (bottom <= _viewport.Y || y >= _viewport.Bottom) return bottom;
+        UiPrimitives.DrawCard(g, t, new(x, y, w, bottom - y));
+        string name = m.Title + "   " + m.Version;
+        g.DrawText(name, title, t.TextPrimary, 14, 600);
+        float badge = UiPrimitives.MeasureTextWidth(runtime, 10.5f, 600) + 18;
+        UiPrimitives.DrawBadge(g, t, new(left, y + 39, badge, 21), runtime, t.NavSelected, t.Accent);
+        g.DrawText(state, new(left + badge + 10, y + 38, inner - badge - 10, 23),
+            slot.State.Tripped || dsp?.Bypassed == true ? t.Fail : t.TextSecondary, 12);
+        hit.DescribeText(id + "title", title, $"{name} · {runtime} · {state}");
+        var toggle = new UiRect(right - 152, y + 21, 42, 30);
+        Switch(g, t, hit, id + "enable", toggle, enabled, L10n.T(enabled ? "Plugin.Disable" : "Plugin.Enable") + " · " + m.Title, () =>
+        {
+            string prompt = $"{m.Id}  ·  {runtime}\n{string.Join(", ", m.Permissions.Select(PermissionName))}\n{Path.Combine(slot.DirectoryPath, m.Entry)}\n\n";
+            if (enabled || NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title,
+                prompt + L10n.T(native ? "Plugin.Danger" : "Plugin.Trust")))
+                Work(() => slot.Host.ManageAsync(() => slot.SetAsync(!enabled)), slot);
+        });
+        void Icon(string key, float offset, UiIcon icon, string label, Action click, bool available = true)
+        {
+            UiPrimitives.DrawGhostIconButton(g, t, hit, id + key, new(right - offset, y + 20, 32, 32),
+                icon, enabled: available && !_busy, tooltip: L10n.T(label) + " · " + m.Title);
+            if (available) _clicks[id + key] = click;
+        }
+        Icon("restart", 104, UiIcon.Refresh, "Plugin.Restart",
+            () => Work(() => slot.Host.ManageAsync(() => slot.SetAsync(true)), slot), enabled);
+        Icon("remove", 68, UiIcon.Delete, "Plugin.Remove", () =>
+        {
+            if (NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title,
+                L10n.T("Plugin.RemovePrompt") + "\n\n" + slot.DirectoryPath))
+                Work(() => slot.Host.RemoveAsync(slot), slot);
+        });
+        Icon("expand", 32, expanded ? UiIcon.ChevronUp : UiIcon.ChevronDown, "Exp.CollapseTip",
+            () => _expanded = expanded ? null : m.Id);
+        if (tags == null) return bottom;
+        foreach (var tag in tags)
+        {
+            UiPrimitives.DrawBadge(g, t, tag.Rect, tag.Name, t.SurfaceAlt, t.TextSecondary, t.Border);
+            hit.DescribeText(id + tag.Name, tag.Rect, tag.Name);
+        }
+        g.DrawText(info, details, t.TextSecondary, 12, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
+        hit.DescribeText(id + "info", details, info);
+        var row = new UiRect(left, details.Bottom + 10, inner, 30);
+        var settings = slot.Settings();
+        foreach (var field in m.SettingsSchema ?? [])
+        {
+            Field(g, t, hit, slot, field, settings[field.Key], id + "field/" + field.Key, row);
+            row = row.Offset(0, 38);
+        }
+        if (native)
+        {
+            var target = slot.State.Target ?? "—";
+            if (slot.State.Edge != null) target += " → " + slot.State.Edge;
+            UiPrimitives.DrawComboBox(g, t, hit, id + "target", row, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
+            _clicks[id + "target"] = () => PickDspTarget(slot, row);
+        }
+        if (m.DriverInstaller is { } installer)
+        {
+            UiPrimitives.DrawSecondaryButton(g, t, hit, id + "driver", row, L10n.T("Plugin.Driver"), !_busy);
+            _clicks[id + "driver"] = () =>
+            {
+                string prompt = L10n.T("Plugin.Driver") + "\n" + Path.Combine(slot.DirectoryPath, installer) + "\n\n" + L10n.T("Plugin.Trust");
+                if (NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, prompt))
+                    Work(() => slot.Host.ManageAsync(() => { slot.InstallDriver(); return Task.CompletedTask; }), slot);
+            };
+        }
+        return bottom;
+    }
+
+    private void Switch(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, bool value, string label, Action click)
+    {
+        UiPrimitives.DrawSwitch(g, t, hit, id, rect, value, !_busy, tooltip: label);
+        hit.DescribeControl(id, rect, label, UiAccessibleRole.CheckBox, value, !_busy);
+        _clicks[id] = click;
+    }
+
+    private void Field(D2dTarget g, UiThemePalette t, UiHitMap hit, PluginSlot slot, PluginField field,
+        string value, string id, UiRect row)
+    {
+        void Save(string next)
+        {
+            if (next == value || _busy) return;
+            Work(() => slot.Host.ManageAsync(() =>
+            {
+                slot.Configure(field, next);
+                return slot.Dsp != null ? slot.SetAsync(true) : Task.CompletedTask;
+            }), slot);
+        }
+
+        float width = field.Type == "bool" ? 42 : Math.Min(330, row.Width * .56f);
+        var box = new UiRect(row.Right - width, row.Y, width, row.Height);
+        g.DrawText(field.Name, row with { Width = row.Width - width - 10 }, t.TextPrimary, 12.5f);
+        if (field.Type == "bool")
+        {
+            Switch(g, t, hit, id, box, value == "true", field.Name, () => Save(value == "true" ? "false" : "true"));
+            return;
+        }
+        if (field.Type == "string")
+        {
+            UiPrimitives.DrawTextBox(g, t, hit, id, box, value, focused: actions.ActiveInlineEditTag == id,
+                fontSize: 12, enabled: !_busy);
+            hit.DescribeControl(id, box, field.Name, UiAccessibleRole.TextBox, null, !_busy);
+            _clicks[id] = () => actions.StartInlineEdit(id, box, value, null, (text, _) => Save(text),
+                maxLength: field.MaxLength ?? 128);
+            return;
+        }
+        UiPrimitives.DrawComboBox(g, t, hit, id, box, value, enabled: !_busy);
+        hit.DescribeControl(id, box, field.Name + " · " + value, UiAccessibleRole.ComboBox, null, !_busy);
+        if (field.Type == "int")
+        {
+            _clicks[id] = () =>
+            {
+                int min = field.Min ?? 0, max = field.Max ?? 100;
+                int current = int.Parse(value, CultureInfo.InvariantCulture);
+                actions.ShowNumericCombo(box, field.Name, new(min, max, 1, 1, "", [min, (min + max) / 2, max]), current, n =>
+                {
+                    if (_busy) return current;
+                    string next = n.ToString(CultureInfo.InvariantCulture);
+                    // The numeric popup can stay open for multiple commits.
+                    Save(next);
+                    value = next;
+                    return current = n;
+                });
+            };
+        }
+        else _clicks[id] = () => actions.ShowCombo(box, field.Choices.Select(v => new ComboChoice(v, v)).ToArray(),
+            value, choice => Save(choice.Key));
+    }
+
+    public bool OnPointerMove(float x, float y, bool leftDown) => leftDown && _scroll.DragMove(y);
+    public bool OnPointerDown(UiPointerEventArgs e, string? targetId) =>
+        e.Button == UiMouseButton.Left && targetId == "plugins.scroll" && _scroll.BeginDrag(e.Y);
+
+    public bool OnPointerUp(UiPointerEventArgs e, string? clickId)
+    {
+        if (e.Button != UiMouseButton.Left) return false;
+        if (_scroll.Dragging) { _scroll.EndDrag(); return true; }
+        if (_busy || clickId == null || !_clicks.TryGetValue(clickId, out var click)) return false;
+        click();
+        return true;
+    }
+
+    public void OnCaptureLost() => _scroll.EndDrag();
+    public bool OnMouseWheel(float x, float y, float delta, bool horizontal)
+    {
+        if (horizontal || !_viewport.Contains(x, y)) return false;
+        _scroll.OnWheel(delta);
+        return true;
+    }
+
+    public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt) => false;
+    public void Dispose() { _disposed = true; OnDeactivated(); }
+
+    private void PickDspTarget(PluginSlot slot, UiRect box)
+    {
+        var audio = actions.Host.Audio;
+        Work(async () =>
+        {
+            var targets = await Task.Run(() =>
+            {
+                List<(string Label, string? Key, string? Edge)> items = [("—", null, null)];
+                foreach (var group in audio.Groups.All)
+                {
+                    items.Add((audio.Groups.Label(group), group.Target, null));
+                    foreach (var output in AudioGroups.OutputSet(group))
+                        items.Add(($"{audio.Groups.Label(group)} → {output}", group.Target, output));
+                }
+                foreach (var app in audio.Apps(true))
+                {
+                    if (app.IsExternal && !PluginHost.IsSource(app) || audio.Groups.Key(app) is not { } key) continue;
+                    items.Add((app.Label, key, null));
+                    foreach (var output in audio.GetSelectedOutputs(app))
+                        items.Add(($"{app.Label} → {output}", key, output));
+                }
+                return items;
+            }).ConfigureAwait(false);
+            actions.Host.TryPost(() =>
+            {
+                if (_disposed || !_active) return;
+                actions.ShowCombo(box, targets.Select((item, i) => new ComboChoice(i.ToString(), item.Label)).ToArray(), "", c =>
+                {
+                    var item = targets[int.Parse(c.Key)];
+                    Work(() => slot.Host.ManageAsync(() =>
+                    {
+                        slot.State.Target = item.Key;
+                        slot.State.Edge = item.Edge;
+                        slot.Save();
+                        return slot.Dsp != null ? slot.SetAsync(true) : Task.CompletedTask;
+                    }));
+                });
+            });
+        });
+    }
+}

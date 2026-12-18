@@ -43,7 +43,7 @@ internal static partial class ConfigurationTransfer
         settings.AdditionalFields?.Remove("AutoRules");
         settings.LastUpdateCheckUtc = default;
         settings.AutoStart = settings.AutoStartStore = false;
-        settings.AirPlayRequireCode = false;
+        settings.AirPlayRequireCode = true;
         var icons = AppIconFiles.ExportAssets(settings);
         var backgrounds = new Dictionary<Guid, byte[]>();
         foreach (bool shared in new[] { false, true })
@@ -201,7 +201,8 @@ internal static partial class ConfigurationTransfer
         }
         else
         {
-            settings.AutoStart = settings.AutoStartStore = settings.AirPlayRequireCode = false;
+            settings.AutoStart = settings.AutoStartStore = false;
+            settings.AirPlayRequireCode = true;
             settings.LastUpdateCheckUtc = default;
         }
 
@@ -327,7 +328,7 @@ internal static partial class ConfigurationTransfer
         {
             foreach (var step in rule.CloneSteps())
             {
-                if ((step.Action is AutoRuleAction.LaunchProgram or AutoRuleAction.RunPowerShell) && unsafeIds.Add(rule.Id))
+                if ((step.Action is AutoRuleAction.LaunchProgram or AutoRuleAction.RunPowerShell or AutoRuleAction.Plugin) && unsafeIds.Add(rule.Id))
                     queue.Enqueue(rule.Id);
                 if (step.Action != AutoRuleAction.ExecuteRule) continue;
                 if (!dependents.TryGetValue(step.TargetRuleId, out var parents)) dependents.Add(step.TargetRuleId, parents = []);

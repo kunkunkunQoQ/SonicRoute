@@ -101,10 +101,12 @@ namespace SonicRoute.Updates
         }
 
 #if SONICROUTE_BETA
+        private const int MaxBetaReleasePages = 10;
+
         private async Task<JsonElement> ReadBetaReleaseAsync(CancellationToken token)
         {
             const int pageSize = 30;
-            for (int page = 1; ; page++)
+            for (int page = 1; page <= MaxBetaReleasePages; page++)
             {
                 var json = await ReadAsync($"{UpdateProtocol.BetaApi}?per_page={pageSize}&page={page}",
                     2 * 1024 * 1024, token).ConfigureAwait(false);
@@ -122,6 +124,7 @@ namespace SonicRoute.Updates
                 if (selectedVersion != null) return selected.Clone();
                 if (doc.RootElement.GetArrayLength() < pageSize) throw new InvalidDataException("No published Beta release.");
             }
+            throw new InvalidDataException("No published Beta release.");
         }
 #endif
 

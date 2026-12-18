@@ -1,0 +1,171 @@
+using System.Globalization;
+using System.Text.Json;
+using SonicRoute.Native.Ui;
+
+namespace SonicRoute.Native.Product;
+
+// The dynamic portion of the v1 frame is a source-generated JsonElement.
+// Resolve templates only on structural changes, never while painting.
+internal static class UiData
+{
+    internal static JsonElement Get(this JsonElement e, string key) =>
+        e.ValueKind == JsonValueKind.Object && e.TryGetProperty(key, out var v) ? v : default;
+    internal static string Str(this JsonElement e, string key, string fallback = "") =>
+        e.Get(key) is { ValueKind: JsonValueKind.String } v ? v.GetString()! : fallback;
+    internal static bool Flag(this JsonElement e, string key) => e.Get(key).ValueKind == JsonValueKind.True;
+    internal static float Num(this JsonElement e, string key, float fallback = 0, float min = 0, float max = 4096) =>
+        e.Get(key) is { ValueKind: JsonValueKind.Number } n && n.TryGetSingle(out float v) && float.IsFinite(v)
+            ? Math.Clamp(v, min, max) : fallback;
+    internal static int Int(this JsonElement e, string key, int fallback = -1) =>
+        e.Get(key) is { ValueKind: JsonValueKind.Number } n && n.TryGetInt32(out int v) ? v : fallback;
+    internal static string Substitute(string text, string context)
+    {
+        int pos = text.IndexOf("$context", StringComparison.Ordinal);
+        if (pos < 0) return text;
+        return string.Concat(text.AsSpan(0, pos), context, text.AsSpan(pos + 8));
+    }
+    internal static string F(float n) => n.ToString("0.####", CultureInfo.InvariantCulture);
+    internal static float Number(string s, float fallback = 0) =>
+        float.TryParse(s, NumberStyles.Float, CultureInfo.InvariantCulture, out float n) && float.IsFinite(n) ? n : fallback;
+    internal static UiRect Intersect(UiRect a, UiRect b)
+    {
+        float x = Math.Max(a.X, b.X), y = Math.Max(a.Y, b.Y);
+        return new(x, y, Math.Max(0, Math.Min(a.Right, b.Right) - x), Math.Max(0, Math.Min(a.Bottom, b.Bottom) - y));
+    }
+}
+
+internal sealed class PluginUiTree
+{
+    internal const int MaxNodes = 256;
+    private readonly JsonElement _view;
+    internal Dictionary<string, string> State { get; private set; } = [];
+    internal UiElement Root { get; private set; } = null!;
+    private readonly string _title;
+    private readonly Dictionary<string, string>? _titles;
+    internal string PageTitle => PluginManifest.Localize(_title, _titles);
+    internal bool Audio { get; private set; }
+    internal bool Spectrum { get; private set; }
+    private readonly HashSet<string> _structural = [];
+    private readonly bool _analysis;
+
+    internal PluginUiTree(JsonElement view, bool analysis)
+    {
+        _view = view;
+        _analysis = analysis;
+        _title = view.Str("title");
+        PluginManifest.Check(view.Get("title").ValueKind == JsonValueKind.Undefined || PluginManifest.Label(_title));
+        if (view.Get("titles") is { ValueKind: not JsonValueKind.Undefined } names)
+        {
+            _titles = names.Deserialize(PluginJson.Default.DictionaryStringString);
+            PluginManifest.Check(_titles is { Count: <= 32 } && _titles.All(p =>
+                p.Key.Length is > 0 and <= 32 && PluginManifest.Label(p.Value)));
+        }
+        Patch(view.Get("state"));
+    }
+
+    internal void Patch(JsonElement patch)
+    {
+        var next = new Dictionary<string, string>(State);
+        if (patch.ValueKind != JsonValueKind.Undefined)
+        {
+            PluginManifest.Check(patch.ValueKind == JsonValueKind.Object);
+            foreach (var pair in patch.EnumerateObject())
+            {
+                PluginManifest.Check(PluginManifest.Identifier(pair.Name) &&
+                    pair.Value.ValueKind is not (JsonValueKind.Object or JsonValueKind.Array));
+                if (pair.Value.ValueKind == JsonValueKind.Null) next.Remove(pair.Name);
+                else next[pair.Name] = pair.Value.ToString();
+            }
+        }
+        Commit(next);
+    }
+
+    internal void Set(string key, string value) => Commit(new(State) { [key] = value });
+
+    private void Commit(Dictionary<string, string> next)
+    {
+        PluginManifest.Check(next.Count <= 256 && next.Values.All(s => s.Length <= 2048) && next.Values.Sum(s => s.Length) <= 16384);
+        if (Root == null || _structural.Any(k => next.GetValueOrDefault(k) != State.GetValueOrDefault(k)))
+        {
+            int budget = MaxNodes;
+            bool audio = false, spectrum = false;
+            HashSet<string> keys = [], dependencies = [];
+            var root = new List<UiElement>();
+            Expand(_view.Get("root"), root, 0, -1, "");
+            PluginManifest.Check(root.Count == 1);
+            Root = root[0];
+            Audio = audio;
+            Spectrum = spectrum;
+            _structural.Clear();
+            _structural.UnionWith(dependencies);
+
+            void Expand(JsonElement e, List<UiElement> into, int depth, int index, string prefix)
+            {
+                PluginManifest.Check(--budget >= 0 && depth <= 16 && e.ValueKind == JsonValueKind.Object);
+                string Resolve(string s) => index < 0 ? s : s.Replace("$index", index.ToString(CultureInfo.InvariantCulture));
+                string when = Resolve(e.Str("when"));
+                if (when.Length > 0)
+                {
+                    dependencies.Add(when);
+                    if (next.GetValueOrDefault(when) is not ("1" or "true" or "True")) return;
+                }
+                string repeat = Resolve(e.Str("for"));
+                if (repeat != "")
+                {
+                    dependencies.Add(repeat);
+                    int count = (int)Math.Clamp(UiData.Number(next.GetValueOrDefault(repeat, "0")), 0, 64);
+                    for (int i = 0; i < count; i++)
+                        Expand(e.Get("template"), into, depth + 1, i, prefix + i + ".");
+                    return;
+                }
+                string id = Resolve(e.Str("id", "n" + budget));
+                if (e.Str("use") is { Length: > 0 } use)
+                {
+                    Expand(_view.Get("components").Get(use), into, depth + 1, index, prefix + id + ".");
+                    return;
+                }
+                string type = e.Str("type");
+                PluginManifest.Check(type is "row" or "column" or "grid" or "stack" or "split" or "scroll" or
+                    "box" or "text" or "icon" or "image" or "divider" or "spacer" or "button" or "toggle" or
+                    "slider" or "knob" or "segmented" or "select" or "text_input" or "hotkey_recorder" or
+                    "color_picker" or "device_picker" or "app_picker" or "file_picker" or "meter" or "spectrum" or "curve" or "canvas");
+                if (type is "meter" or "spectrum") { PluginManifest.Check(_analysis); audio = true; spectrum |= type == "spectrum"; }
+                string key = prefix + id, bind = Resolve(e.Str("$bind"));
+                PluginManifest.Check(key.Length <= 128 && keys.Add(key) && (bind == "" || PluginManifest.Identifier(bind)));
+                var item = new UiElement(e, type, key, bind, Resolve(e.Str("text")));
+                into.Add(item);
+                if (e.Get("children") is { ValueKind: JsonValueKind.Array } children)
+                    foreach (var child in children.EnumerateArray()) Expand(child, item.Children, depth + 1, index, prefix);
+            }
+        }
+        State = next;
+    }
+}
+
+internal sealed class UiElement(JsonElement data, string type, string id, string bind, string text)
+{
+    internal readonly JsonElement Data = data, Style = data.Get("style");
+    internal readonly string Type = type, Id = id, Bind = bind, Text = text;
+    internal readonly List<UiElement> Children = [];
+    internal PluginMotion? Motion;
+    private Dictionary<string, PluginMotion>? _instances;
+
+    internal PluginMotion MotionFor(string context)
+    {
+        if (context.Length == 0) return Motion ??= new();
+        _instances ??= [];
+        if (_instances.TryGetValue(context, out var motion)) return motion;
+        if (_instances.Count >= 64) _instances.Remove(_instances.Keys.First());
+        return _instances[context] = new();
+    }
+    internal NativeAppIconService.IconBitmap? Image;
+    internal bool Loading;
+    internal float Scroll, Overflow;
+    internal float Size(string name, float fallback = 0) => Style.Num(name, Data.Num(name, fallback));
+    internal float Margin => Size("margin");
+    internal float Weight => Size("weight", Type == "spacer" ? 1 : 0);
+    internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type == "divider" ? 1 : 32;
+    internal float Height => Size("height", Natural) + 2 * Margin;
+    internal string Value(PluginUiTree tree, string context) => Bind != "" && tree.State.TryGetValue(Bind, out var value)
+        ? value : Text.Length > 0 ? UiData.Substitute(Text, context) : Data.Str("value");
+}

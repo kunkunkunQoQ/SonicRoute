@@ -1,0 +1,212 @@
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using SonicRoute.Core;
+using SonicRoute.Updates;
+
+namespace SonicRoute.Native.Product;
+
+internal sealed class PluginFiles(string root)
+{
+    internal string Enabled => Path.Combine(root, "enabled");
+    internal string Packages => Path.Combine(root, "packages");
+    internal string Package(string id) => Path.Combine(Packages, id);
+    internal string Data(string id) => Path.Combine(root, "data", id);
+    private string StatePath(string id) => Path.Combine(root, "state", id + ".json");
+    private const int Limit = 128 * 1024 * 1024;
+
+    internal static bool SafeSegment(string s)
+    {
+        if (s.Length is 0 or > 128 || s.EndsWith('.') || s.EndsWith(' ') || s.Contains('~') ||
+            s.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 || s.Any(c => char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format)) return false;
+        var name = s.Split('.')[0].TrimEnd().ToUpperInvariant();
+        return name is not ("CON" or "AUX" or "PRN" or "NUL" or "CONIN$" or "CONOUT$") &&
+            !(name.Length == 4 && name[..3] is "COM" or "LPT" && "0123456789¹²³".Contains(name[3]));
+    }
+
+    internal static void Safe(string path)
+    {
+        UpdateProtocol.RejectReparsePoints(path);
+        // File.Exists returns false for some dangling links and access errors.
+        for (string? p = Path.GetFullPath(path); p != null; p = Path.GetDirectoryName(p))
+        {
+            try
+            {
+                if ((File.GetAttributes(p) & FileAttributes.ReparsePoint) != 0) throw new IOException("Reparse point");
+            }
+            catch (FileNotFoundException) { }
+            catch (DirectoryNotFoundException) { }
+        }
+    }
+
+    internal static string Resolve(string directory, string name)
+    {
+        var parts = name.Replace('\\', '/').Split('/');
+        PluginManifest.Check(parts.Length <= 12 && parts.All(SafeSegment));
+        var path = Path.GetFullPath(Path.Combine(directory, name));
+        PluginManifest.Check(path.StartsWith(Path.GetFullPath(directory) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase));
+        Safe(path);
+        return path;
+    }
+
+    private static void Create(string path)
+    {
+        Safe(path);
+        Directory.CreateDirectory(path);
+        Safe(path);
+    }
+
+    private static IEnumerable<string> Walk(string path, int depth = 0)
+    {
+        PluginManifest.Check(depth <= 12);
+        Safe(path);
+        foreach (string item in Directory.EnumerateFileSystemEntries(path))
+        {
+            Safe(item);
+            yield return item;
+            if (Directory.Exists(item))
+                foreach (var child in Walk(item, depth + 1)) yield return child;
+        }
+    }
+
+    internal PluginManifest Import(string input)
+    {
+        PluginManifest.Check(!string.IsNullOrWhiteSpace(input) && Path.IsPathFullyQualified(input));
+        input = Path.TrimEndingDirectorySeparator(Path.GetFullPath(input));
+        Safe(input);
+        bool directory = Directory.Exists(input);
+        if (directory)
+        {
+            // A dropped parent folder or drive must never trigger a recursive search.
+            PluginManifest.Check(input != Path.GetPathRoot(input) && File.Exists(Resolve(input, "plugin.json")));
+            Read(input);
+        }
+        else PluginManifest.Check(input.EndsWith(".srplugin", StringComparison.OrdinalIgnoreCase) && new FileInfo(input).Length <= Limit);
+        string stage = Path.Combine(root, ".import-" + Guid.NewGuid().ToString("N"));
+        PluginManifest.Check(!stage.StartsWith(Path.TrimEndingDirectorySeparator(input) + "\\", StringComparison.OrdinalIgnoreCase));
+        Create(stage);
+        try
+        {
+            long remaining = Limit;
+            var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            void Copy(string name, Stream? source, long size)
+            {
+                string file = Resolve(stage, name);
+                PluginManifest.Check(paths.Add(file) && paths.Count <= 512 && size >= 0 && (remaining -= size) >= 0);
+                if (source == null) { Create(file); return; }
+                Create(Path.GetDirectoryName(file)!);
+                using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
+                byte[] buffer = new byte[65536];
+                int count;
+                while ((count = source.Read(buffer)) != 0)
+                {
+                    PluginManifest.Check((size -= count) >= 0);
+                    output.Write(buffer, 0, count);
+                }
+                PluginManifest.Check(size == 0);
+            }
+            if (directory)
+            {
+                foreach (string file in Walk(input))
+                {
+                    using var source = Directory.Exists(file) ? null : File.OpenRead(file);
+                    Copy(Path.GetRelativePath(input, file), source, source?.Length ?? 0);
+                }
+            }
+            else
+            {
+                using var zip = ZipFile.OpenRead(input);
+                foreach (var e in zip.Entries)
+                {
+                    PluginManifest.Check((e.ExternalAttributes & 0x400) == 0 && ((e.ExternalAttributes >> 16) & 0xf000) is 0 or 0x4000 or 0x8000);
+                    bool folder = e.FullName.EndsWith('/');
+                    using var source = folder ? null : e.Open();
+                    Copy(folder ? e.FullName[..^1] : e.FullName, source, e.Length);
+                }
+            }
+            var manifest = Read(stage);
+            Create(Packages);
+            var destination = Resolve(Packages, manifest.Id);
+            if (Directory.Exists(destination)) throw new IOException(L10n.T("Plugin.Duplicate"));
+            Save(manifest.Id, new());
+            Directory.Move(stage, destination);
+            return manifest;
+        }
+        finally
+        {
+            if (Directory.Exists(stage)) { Safe(stage); Directory.Delete(stage, recursive: true); }
+        }
+    }
+
+    internal static PluginManifest Read(string directory)
+    {
+        var file = Resolve(directory, "plugin.json");
+        PluginManifest.Check(new FileInfo(file).Length <= 65536);
+        var m = JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginManifest)
+            ?? throw new InvalidDataException();
+        m.Validate();
+        PluginManifest.Check(File.Exists(Resolve(directory, m.Entry)) &&
+            (m.DriverInstaller == null || File.Exists(Resolve(directory, m.DriverInstaller))));
+        return m;
+    }
+
+    internal string Digest(string id)
+    {
+        string dir = Package(id);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        foreach (string file in Walk(dir).Where(File.Exists).Order(StringComparer.Ordinal))
+        {
+            hash.AppendData(Encoding.UTF8.GetBytes(Path.GetRelativePath(dir, file) + "\0"));
+            using var stream = File.OpenRead(file);
+            hash.AppendData(SHA256.HashData(stream));
+        }
+        return Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    internal PluginState Load(string id)
+    {
+        string file = StatePath(id);
+        Safe(file);
+        if (!File.Exists(file)) return new();
+        PluginManifest.Check(new FileInfo(file).Length <= 1024 * 1024);
+        return JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginState) ?? throw new InvalidDataException();
+    }
+
+    internal void Save(string id, PluginState state)
+    {
+        Create(Path.Combine(root, "state"));
+        string file = StatePath(id);
+        Safe(file);
+        ConfigurationFiles.WriteAtomic(file, s => JsonSerializer.Serialize(s, state, PluginJson.Default.PluginState));
+        // Only a discovery hint. The catalog always checks the approval digest.
+        string marker = Path.Combine(Enabled, id);
+        Safe(marker);
+        if (state.Approval == null)
+        {
+            if (File.Exists(marker)) File.Delete(marker);
+        }
+        else if (!File.Exists(marker))
+        {
+            Create(Enabled);
+            ConfigurationFiles.WriteAtomic(marker, static _ => { });
+        }
+    }
+
+    internal void RemovePackage(string id)
+    {
+        PluginManifest.Check(PluginManifest.Identifier(id));
+        string directory = Resolve(Packages, id);
+        // Check every entry before removing anything. Never follow a junction.
+        foreach (var _ in Walk(directory)) { }
+        Directory.Delete(directory, recursive: true);
+    }
+
+    internal void OpenPackages()
+    {
+        Create(Packages);
+        if (!ShellOpen.Folder(Packages)) throw new IOException(L10n.T("Plugin.OpenFailed"));
+    }
+
+    internal void Prepare(string id) => Create(Data(id));
+}

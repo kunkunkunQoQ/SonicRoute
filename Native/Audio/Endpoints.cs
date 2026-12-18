@@ -60,10 +60,10 @@ internal sealed unsafe class Endpoints : IDisposable
             using var device = new Com(ptr);
             string id;
             try { id = Id(device); }
-            catch (COMException) { continue; } // An unplugged item must not hide its siblings.
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ActiveId", ex); continue; } // An unplugged item must not hide its siblings.
             string name;
             try { name = ReadName(device); }
-            catch (COMException) { name = ""; } // The stable endpoint ID is usable without its friendly name.
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ReadName", ex); name = ""; } // The stable endpoint ID is usable without its friendly name.
             result.Add(new(id, name));
         }
         return result;
@@ -116,7 +116,7 @@ internal sealed unsafe class Endpoints : IDisposable
                 pid = control2.UInt32(14);
                 state = control.UInt32(3);
             }
-            catch (COMException) { complete = false; continue; } // The session can disappear during enumeration.
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.VisitSession", ex); complete = false; continue; } // The session can disappear during enumeration.
             visit(pid, state, control);
         }
         return complete;

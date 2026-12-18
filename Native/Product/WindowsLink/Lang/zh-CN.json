@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "名称与中继",
   "WindowsLink.Off": "已关闭",
   "WindowsLink.On": "已开启",
-  "WindowsLink.ConnectedCount": "已连接 {0} 台"
+  "WindowsLink.ConnectedCount": "已连接 {0} 台",
+  "WindowsLink.File.PermissionsTitle": "本机文件共享权限",
+  "WindowsLink.File.PermissionsHint": "独立于音频共享，默认关闭。开启后允许已配对电脑发送文件至本机接收目录，并仅浏览下方授权的本机文件夹。",
+  "WindowsLink.File.SystemDrive": "共享系统盘 {0} 后，配对电脑可以浏览并复制你有权读取的文件，包括个人资料。确认共享整个系统盘？",
+  "WindowsLink.File.SharedFoldersTitle": "已授权共享文件夹",
+  "WindowsLink.File.AddSharedFolder": "添加文件夹",
+  "WindowsLink.File.RemoveSharedFolder": "移除共享文件夹",
+  "WindowsLink.File.NoSharedFolders": "尚未添加共享文件夹（仅允许接收文件，对方无法浏览本机目录）。",
+  "WindowsLink.File.SharedRoots": "共享文件夹",
+  "WindowsLink.File.RemoteDisabled": "对方未开启文件共享权限。",
+  "WindowsLink.File.RemoteNoSharedFolders": "对方尚未添加任何共享文件夹。"
 }

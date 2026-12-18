@@ -13,7 +13,7 @@ namespace SonicRoute.AndroidAudio;
 internal sealed record SrapAdvertisement(string Instance, bool Pairing);
 
 /// <summary>Short-lived DNS-SD queries for an explicit connect operation, independent of the shared ADB cache.</summary>
-public static class AndroidMdnsDiscovery
+public static partial class AndroidMdnsDiscovery
 {
     private const string PairingType = "_adb-tls-pairing._tcp";
     private const string ConnectType = AndroidWirelessConnection.ConnectType;
@@ -58,7 +58,7 @@ public static class AndroidMdnsDiscovery
     internal static IAsyncEnumerable<bool> WatchAppsAsync(CancellationToken token) =>
         WindowsServiceBrowse.WatchAsync(AppType + ".local", token);
 
-    internal static bool HasDiscoveryInterface() => SelectCandidateAddresses(null).Length != 0;
+    internal static bool HasDiscoveryInterface() => SelectCandidateAddresses(null).Length != 0 || HotspotGateways().Count != 0;
 
     // Keep the long-lived browse in the Windows DNS client. The app only sends
     // short-lived queries for endpoints after a browse notification.
@@ -181,12 +181,17 @@ public static class AndroidMdnsDiscovery
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(queryToken);
         lifetime.CancelAfter(duration);
         IPAddress[] addresses = SelectCandidateAddresses(preferredHost);
-        if (addresses.Length == 0) return;
+        bool apps = types.Length == 1 && types[0] == AppType;
+        if (!apps && addresses.Length == 0) return;
 
         byte[][] queries = types.Select(t => BuildQuery(t, name)).ToArray();
         var work = addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token)).ToList();
-        if (types.Length == 1 && types[0] == AppType)
+        if (apps)
+        {
             work.AddRange(addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token, multicastReply: true)));
+            foreach (var (local, gateway) in HotspotGateways())
+                work.Add(QueryHotspotAsync(local, gateway, onService, lifetime.Token));
+        }
         try
         {
             await Task.WhenAll(work).ConfigureAwait(false);

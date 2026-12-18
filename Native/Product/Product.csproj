@@ -40,17 +40,16 @@
     <EmbeddedResource Include="Protocol/RuleCommand.ps1" LogicalName="SonicRoute.Resources.RuleCommand.ps1" />
     <EmbeddedResource Include="../../build/FullRelease.files.json" LogicalName="SonicRoute.FullRelease.files.json" Condition="'$(SonicRouteEdition)'=='Full'" />
     <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
+    <InternalsVisibleTo Include="EditionChecks" />
+    <InternalsVisibleTo Include="PluginChecks" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="WindowsLink/Lang/*.json" LogicalName="SonicRoute.Resources.WindowsLink.%(Filename)%(Extension)" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="Bluetooth/Lang/*.json" LogicalName="SonicRoute.Resources.Bluetooth.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../shared/Branding/SonicRoute.png" LogicalName="SonicRoute.SonicRoute.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">
     <Compile Remove="WindowsLink/**/*.cs" />
-    <Compile Remove="Routing/AndroidAudioHost.IsolationRules.cs" />
     <Compile Remove="Routing/AppPlaybackRecovery.cs" />
     <Compile Remove="Routing/LocalAppOutputMirrors.Phone.cs" />
-    <Compile Remove="Routing/LocalSilenceLeasePool.cs" />
-    <Compile Remove="Routing/SourceSpeakerLeases.cs" />
     <Compile Remove="Automation/AutoRuleService.ExternalAudio.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteIncludeHolidays)'!='true'">

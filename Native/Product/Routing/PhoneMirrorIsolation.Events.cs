@@ -1,4 +1,3 @@
-#if SONICROUTE_PHONE
 using System.Runtime.InteropServices;
 using SonicRoute.Core;
 using SonicRoute.Native.Audio;
@@ -168,4 +167,3 @@ internal static partial class PhoneMirrorIsolation
         }
     }
 }
-#endif

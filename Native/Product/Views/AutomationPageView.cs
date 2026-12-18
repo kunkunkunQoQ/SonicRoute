@@ -13,7 +13,7 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
-internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, IViewAnimationPatch
+internal sealed partial class AutomationPageView(IViewHostActions actions) : IViewPage, IViewAnimationPatch
 {
     private readonly UiScrollState _listScroll = new();
     private readonly UiScrollState _editorScroll = new();
@@ -34,6 +34,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
     private int _triggerFilter = -1;
     private AutoRule? _editingRule;
     private List<AutoRuleStep> _editingSteps = new();
+    private List<AutoRuleCondition> _editingConditions = new();
     private readonly HashSet<AutoRuleStep> _expandedStepOptions = new(ReferenceEqualityComparer.Instance);
     private bool _isNewDraft;
     private string? _templateHint;
@@ -162,7 +163,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
                 {
                     outs = actions.Host.Audio.RenderDevicesWithPhone(includePhoneCurrent: true);
                     ins = ProductAudio.Devices(Flow.Capture);
-                    apps = actions.Host.Audio.Apps().Where(app => !AudioService.IsInternalApplication(app.ProcessId, app.ProcessName)).ToArray();
+                    apps = actions.Host.Audio.Apps().Where(app => PluginHost.IsSource(app) || !AudioService.IsInternalApplication(app.ProcessId, app.ProcessName)).ToArray();
                 }
                 catch { }
                 actions.Host.TryPost(() =>
@@ -328,7 +329,13 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         var triggerRect = new UiRect(trigX, filterRowY, trigActualW, ctrlH);
         UiPrimitives.DrawComboBox(g, t, hit, "auto.triggerFilter", triggerRect, TriggerLabel(_triggerFilter), fontSize: 12f);
         RegisterBtn("auto.triggerFilter", triggerRect, card, hit, () =>
-            actions.ShowCombo(triggerRect, Enumerable.Range(-1, 7).Select(n => new ComboChoice(n.ToString(), TriggerLabel(n))).ToList(), _triggerFilter.ToString(), p =>
+            actions.ShowCombo(triggerRect, Enumerable.Range(-1,
+#if SONICROUTE_PHONE
+                9
+#else
+                7
+#endif
+                ).Concat(_rules.Any(r => r.Trigger == AutoRuleTrigger.Plugin) ? new[] { 8 } : []).Select(n => new ComboChoice(n.ToString(), TriggerLabel(n))).ToList(), _triggerFilter.ToString(), p =>
             {
                 _triggerFilter = int.Parse(p.Key, CultureInfo.InvariantCulture);
                 _listScroll.Offset = 0f;
@@ -679,6 +686,10 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
 
         // Unified Compact Basic Info + Trigger Card
         y = RenderBasicAndTriggerCard(g, t, hit, ex, y, bodyW);
+        y += 12f;
+
+        // Preconditions Card (AND-combined optional conditions)
+        y = RenderConditionsCard(g, t, hit, ex, y, bodyW);
         y += 14f;
 
         // Steps Section Header with right-aligned "+ Add action" button
@@ -782,6 +793,19 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         string modeLbl = L10n.T("Auto.ScheduleMode");
         float schedLabelW = MathF.Min(innerW * 0.30f, MathF.Max(leftLabelW, MeasureAutoTextWidth(modeLbl, 12f) + 10f));
 
+#if SONICROUTE_PHONE
+        bool isExternalTrigger = rule.Trigger is AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected;
+        string extLbl = L10n.T("Auto.TriggerExternalSource");
+        float extLabelW = MathF.Min(innerW * 0.36f, MathF.Max(leftLabelW, MeasureAutoTextWidth(extLbl, 12f) + 10f));
+        bool supportsAutoRestore = rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.ExternalAudioConnected;
+        bool supportsCooldown = rule.Trigger is AutoRuleTrigger.Hotkey or AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit
+            or AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected;
+#else
+        bool isExternalTrigger = false;
+        bool supportsAutoRestore = rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch;
+        bool supportsCooldown = rule.Trigger is AutoRuleTrigger.Hotkey or AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit;
+#endif
+        supportsCooldown |= rule.Trigger == AutoRuleTrigger.Plugin;
         bool hasDynamic = rule.Trigger != AutoRuleTrigger.Startup;
         bool hasConflict = rule.Trigger == AutoRuleTrigger.Hotkey && HasHotkeyConflict(rule);
         bool schedTimeInline = false;
@@ -809,7 +833,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         {
             dynamicH = ctrlH + 4f + hkHintH + (hasConflict ? 4f + hkConflictH : 0f);
         }
-        else if (rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit)
+        else if (rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit or AutoRuleTrigger.Plugin || isExternalTrigger)
         {
             dynamicH = ctrlH;
         }
@@ -817,8 +841,11 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         {
             dynamicH = (schedTimeInline ? ctrlH : ctrlH + 8f + ctrlH) + (rule.ScheduleMode == 2 ? 8f + 26f : 0f);
         }
+        float extraOptsH = 0f;
+        if (supportsAutoRestore) extraOptsH += 8f + 28f;
+        if (supportsCooldown) extraOptsH += 8f + 30f;
 
-        float cardH = pad * 2f + row1H + (hasDynamic ? 14f + dynamicH : 0f);
+        float cardH = pad * 2f + row1H + (hasDynamic ? 14f + dynamicH + extraOptsH : 0f);
         var cardRect = new UiRect(x, y, w, cardH);
         UiPrimitives.DrawCard(g, t, cardRect, 12f);
 
@@ -902,6 +929,19 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
                 OpenAppPickerCombo(pickRect, rule.TriggerApp, proc => { rule.TriggerApp = proc; actions.Invalidate(); },
                     includeWindowApps: rule.Trigger == AutoRuleTrigger.AppSwitch));
         }
+        else if (rule.Trigger == AutoRuleTrigger.Plugin)
+            PluginPicker(g, t, hit, "edit.plugin", new UiRect(cx, cy, innerW, ctrlH), true, rule.TriggerApp, key => rule.TriggerApp = key);
+#if SONICROUTE_PHONE
+        else if (isExternalTrigger)
+        {
+            g.DrawText(extLbl, new UiRect(cx, cy, extLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var pickRect = new UiRect(cx + extLabelW, cy, MathF.Max(80f, innerW - extLabelW), ctrlH);
+            string selectedExt = string.IsNullOrWhiteSpace(rule.TriggerApp) ? ExternalAudioSelectors.Any : rule.TriggerApp;
+            DrawAppPicker(g, t, hit, "edit.trigext.pick", pickRect, selectedExt, fontSize: 12f);
+            RegisterBtn("edit.trigext.pick", pickRect, _editorViewport, hit, () =>
+                OpenExternalSourcePickerCombo(pickRect, selectedExt, picked => { rule.TriggerApp = picked; actions.Invalidate(); }));
+        }
+#endif
         else if (rule.Trigger == AutoRuleTrigger.Schedule)
         {
             g.DrawText(modeLbl, new UiRect(cx, cy, schedLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
@@ -949,7 +989,241 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             }
         }
 
+        if (supportsAutoRestore || supportsCooldown)
+        {
+            float optY = cy + dynamicH;
+            if (supportsAutoRestore)
+            {
+                optY += 8f;
+                var restoreRow = new UiRect(cx, optY, innerW, 28f);
+                RegisterBtn("edit.autorestore", restoreRow, _editorViewport, hit, () =>
+                {
+                    rule.AutoRestoreOnEnd = !rule.AutoRestoreOnEnd;
+                    actions.Invalidate();
+                }, UiCursorKind.Hand, L10n.T("Auto.AutoRestoreHint"));
+                g.DrawIcon(UiIcon.Reset, new UiRect(cx, optY + 6.5f, 15f, 15f),
+                    rule.AutoRestoreOnEnd ? t.Accent : t.TextSecondary, 1.7f);
+                g.DrawText(L10n.T("Auto.AutoRestore"), new UiRect(cx + 22f, optY, MathF.Max(40f, innerW - 64f), 28f),
+                    t.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                UiPrimitives.DrawSwitch(g, t, hit, "edit.autorestore", new UiRect(cx + innerW - 36f, optY + 2f, 34f, 24f),
+                    rule.AutoRestoreOnEnd, tooltip: L10n.T("Auto.AutoRestoreHint"));
+                optY += 28f;
+            }
+            if (supportsCooldown)
+            {
+                optY += 8f;
+                string cdLbl = L10n.T("Auto.Cooldown");
+                float cdLabelW = MathF.Min(innerW * 0.45f, MathF.Max(leftLabelW, MeasureAutoTextWidth(cdLbl, 12f) + 10f));
+                g.DrawText(cdLbl, new UiRect(cx, optY, cdLabelW - 4f, 30f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                var cdRect = new UiRect(cx + cdLabelW, optY, 96f, 30f);
+                string cdVal = Math.Clamp(rule.CooldownMs, 0, AutoRuleStore.MaxCooldownMs).ToString(CultureInfo.InvariantCulture);
+                UiPrimitives.DrawTextBox(g, t, hit, "edit.cooldown", cdRect, cdVal, "0",
+                    focused: actions.ActiveInlineEditTag == "edit.cooldown", fontSize: 12f);
+                RegisterBtn("edit.cooldown", cdRect, _editorViewport, hit, () =>
+                {
+                    actions.StartInlineEdit("edit.cooldown", cdRect, cdVal, null, (txt, _) =>
+                    {
+                        if (int.TryParse(txt.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int v))
+                            rule.CooldownMs = Math.Clamp(v, 0, AutoRuleStore.MaxCooldownMs);
+                        actions.Invalidate();
+                    }, maxLength: 6);
+                }, UiCursorKind.IBeam, L10n.T("Auto.CooldownHint"));
+                g.DrawText(L10n.T("Auto.DelayUnit"), new UiRect(cdRect.Right + 6f, optY, 44f, 30f),
+                    t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                float hintX = cdRect.Right + 52f;
+                float hintW = cx + innerW - hintX;
+                if (hintW >= 90f)
+                {
+                    g.DrawText(L10n.T("Auto.CooldownHint"), new UiRect(hintX, optY, hintW, 30f),
+                        t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                }
+            }
+        }
+
         return cardRect.Bottom;
+    }
+
+    private float RenderConditionsCard(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w)
+    {
+        const float pad = 12f, headerH = 28f, rowH = 32f, rowGap = 8f;
+        float innerW = MathF.Max(120f, w - pad * 2f);
+        int count = _editingConditions.Count;
+        float bodyH = count > 0 ? 10f + count * rowH + (count - 1) * rowGap : 0f;
+        float cardH = pad * 2f + headerH + bodyH;
+        var cardRect = new UiRect(x, y, w, cardH);
+        UiPrimitives.DrawCard(g, t, cardRect, 12f);
+
+        float cx = x + pad;
+        float cy = y + pad;
+        string addLbl = L10n.T("Auto.AddCondition");
+        float addW = MathF.Min(innerW * 0.44f, MathF.Max(88f, MeasureAutoTextWidth(addLbl, 11.5f, 500) + 22f));
+        var addRect = new UiRect(cx + innerW - addW, cy, addW, headerH);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "edit.cond.add", addRect, addLbl, fontSize: 11.5f, enabled: count < 16);
+        if (count < 16)
+        {
+            RegisterBtn("edit.cond.add", addRect, _editorViewport, hit, () =>
+            {
+                _editingConditions.Add(new AutoRuleCondition { Kind = AutoRuleConditionKind.DeviceOnline });
+                actions.Invalidate();
+            });
+        }
+
+        g.DrawIcon(UiIcon.Filter, new UiRect(cx, cy + 6.5f, 15f, 15f), count > 0 ? t.Accent : t.TextSecondary, 1.7f);
+        string title = count > 0
+            ? $"{L10n.T("Auto.Conditions")} ({count})"
+            : L10n.T("Auto.Conditions");
+        float titleW = MeasureAutoTextWidth(title, 13f, 600) + 8f;
+        g.DrawText(title, new UiRect(cx + 21f, cy, MathF.Min(titleW, MathF.Max(20f, addRect.X - cx - 26f)), headerH),
+            t.TextPrimary, 13f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+
+        float hintX = cx + 21f + titleW + 6f;
+        float hintW = addRect.X - hintX - 8f;
+        if (hintW >= 90f)
+        {
+            g.DrawText(L10n.T("Auto.ConditionsHint"), new UiRect(hintX, cy, hintW, headerH),
+                t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+        }
+
+        if (count == 0) return cardRect.Bottom;
+
+        cy += headerH + 10f;
+        for (int i = 0; i < count; i++)
+        {
+            int idx = i;
+            var cond = _editingConditions[i];
+            const float delW = 28f, gap = 8f;
+            float kindW = MathF.Min(138f, MathF.Max(92f, innerW * 0.28f));
+            var kindRect = new UiRect(cx, cy, kindW, rowH);
+            UiPrimitives.DrawComboBox(g, t, hit, $"edit.cond.kind.{idx}", kindRect, ConditionKindLabel(cond.Kind), fontSize: 11.5f);
+            RegisterBtn($"edit.cond.kind.{idx}", kindRect, _editorViewport, hit, () => OpenConditionKindCombo(kindRect, cond));
+
+            var delRect = new UiRect(cx + innerW - delW, cy + 2f, delW, 28f);
+            UiPrimitives.DrawGhostIconButton(g, t, hit, $"edit.cond.del.{idx}", delRect, UiIcon.Close, 13f, tooltip: L10n.T("Auto.Delete"));
+            RegisterBtn($"edit.cond.del.{idx}", delRect, _editorViewport, hit, () =>
+            {
+                if (idx >= 0 && idx < _editingConditions.Count) _editingConditions.RemoveAt(idx);
+                actions.Invalidate();
+            });
+
+            float paramX = kindRect.Right + gap;
+            float paramW = MathF.Max(60f, delRect.X - gap - paramX);
+            if (cond.Kind == AutoRuleConditionKind.DeviceOnline)
+            {
+                var devRect = new UiRect(paramX, cy, paramW, rowH);
+                string devLabel = string.IsNullOrWhiteSpace(cond.Target)
+                    ? L10n.T("Auto.SelectDevice")
+                    : ResolveConditionDeviceLabel(cond.Target);
+                UiPrimitives.DrawComboBox(g, t, hit, $"edit.cond.dev.{idx}", devRect, devLabel, fontSize: 11.5f);
+                RegisterBtn($"edit.cond.dev.{idx}", devRect, _editorViewport, hit, () => OpenConditionDeviceCombo(devRect, cond));
+            }
+            else if (cond.Kind == AutoRuleConditionKind.ProcessRunning)
+            {
+                var procRect = new UiRect(paramX, cy, paramW, rowH);
+                UiPrimitives.DrawTextBox(g, t, hit, $"edit.cond.proc.{idx}", procRect, cond.Target,
+                    L10n.T("Auto.ConditionProcHint"), focused: actions.ActiveInlineEditTag == $"edit.cond.proc.{idx}", fontSize: 11.5f);
+                RegisterBtn($"edit.cond.proc.{idx}", procRect, _editorViewport, hit, () =>
+                {
+                    actions.StartInlineEdit($"edit.cond.proc.{idx}", procRect, cond.Target, null, (txt, _) =>
+                    {
+                        cond.Target = txt.Trim();
+                        actions.Invalidate();
+                    });
+                }, UiCursorKind.IBeam);
+            }
+            else
+            {
+                float fieldW = MathF.Min(86f, (paramW - 22f) * 0.5f);
+                var startRect = new UiRect(paramX, cy, fieldW, rowH);
+                string startVal = string.IsNullOrWhiteSpace(cond.StartTime) ? "22:00" : cond.StartTime;
+                UiPrimitives.DrawTextBox(g, t, hit, $"edit.cond.start.{idx}", startRect, startVal, "22:00",
+                    focused: actions.ActiveInlineEditTag == $"edit.cond.start.{idx}", fontSize: 11.5f);
+                RegisterBtn($"edit.cond.start.{idx}", startRect, _editorViewport, hit, () =>
+                {
+                    actions.StartInlineEdit($"edit.cond.start.{idx}", startRect, startVal, null, (txt, _) =>
+                    {
+                        cond.StartTime = txt.Trim();
+                        actions.Invalidate();
+                    }, maxLength: 5);
+                }, UiCursorKind.IBeam);
+
+                g.DrawText("–", new UiRect(startRect.Right + 2f, cy, 18f, rowH), t.TextSecondary, 12f, 500, UiTextAlign.Center, UiVertAlign.Center);
+
+                var endRect = new UiRect(startRect.Right + 22f, cy, fieldW, rowH);
+                string endVal = string.IsNullOrWhiteSpace(cond.EndTime) ? "07:00" : cond.EndTime;
+                UiPrimitives.DrawTextBox(g, t, hit, $"edit.cond.end.{idx}", endRect, endVal, "07:00",
+                    focused: actions.ActiveInlineEditTag == $"edit.cond.end.{idx}", fontSize: 11.5f);
+                RegisterBtn($"edit.cond.end.{idx}", endRect, _editorViewport, hit, () =>
+                {
+                    actions.StartInlineEdit($"edit.cond.end.{idx}", endRect, endVal, null, (txt, _) =>
+                    {
+                        cond.EndTime = txt.Trim();
+                        actions.Invalidate();
+                    }, maxLength: 5);
+                }, UiCursorKind.IBeam);
+            }
+
+            cy += rowH + rowGap;
+        }
+        return cardRect.Bottom;
+    }
+
+    private static string ConditionKindLabel(AutoRuleConditionKind kind) => kind switch
+    {
+        AutoRuleConditionKind.DeviceOnline => L10n.T("Auto.ConditionDevice"),
+        AutoRuleConditionKind.ProcessRunning => L10n.T("Auto.ConditionProcess"),
+        AutoRuleConditionKind.TimeWindow => L10n.T("Auto.ConditionTime"),
+        _ => L10n.T("Auto.ConditionDevice")
+    };
+
+    private string ResolveConditionDeviceLabel(string target)
+    {
+        var all = _outputs.Concat(_inputs);
+        foreach (var d in all)
+        {
+            if (string.Equals(d.Id, target, StringComparison.OrdinalIgnoreCase))
+                return actions.Config.DeviceNames.TryGetValue(d.Id, out var custom) && !string.IsNullOrWhiteSpace(custom) ? custom : d.Name;
+        }
+        return target;
+    }
+
+    private void OpenConditionKindCombo(UiRect anchor, AutoRuleCondition cond)
+    {
+        var choices = new[]
+        {
+            new ComboChoice("0", L10n.T("Auto.ConditionDevice")),
+            new ComboChoice("1", L10n.T("Auto.ConditionProcess")),
+            new ComboChoice("2", L10n.T("Auto.ConditionTime")),
+        };
+        actions.ShowCombo(anchor, choices, ((int)cond.Kind).ToString(CultureInfo.InvariantCulture), p =>
+        {
+            if (int.TryParse(p.Key, out int val))
+            {
+                cond.Kind = (AutoRuleConditionKind)val;
+                if (cond.Kind == AutoRuleConditionKind.TimeWindow)
+                {
+                    if (string.IsNullOrWhiteSpace(cond.StartTime)) cond.StartTime = "22:00";
+                    if (string.IsNullOrWhiteSpace(cond.EndTime)) cond.EndTime = "07:00";
+                }
+                actions.Invalidate();
+            }
+        });
+    }
+
+    private void OpenConditionDeviceCombo(UiRect anchor, AutoRuleCondition cond)
+    {
+        var choices = new List<ComboChoice>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var d in _outputs.Concat(_inputs))
+        {
+            if (!seen.Add(d.Id)) continue;
+            string name = actions.Config.DeviceNames.TryGetValue(d.Id, out var custom) && !string.IsNullOrWhiteSpace(custom) ? custom : d.Name;
+            choices.Add(new ComboChoice(d.Id, name));
+        }
+        actions.ShowCombo(anchor, choices, cond.Target, p =>
+        {
+            cond.Target = p.Key;
+            actions.Invalidate();
+        });
     }
 
     private float RenderStepCard(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w, int index, AutoRuleStep step)
@@ -1127,7 +1401,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             AddBlock(28f);
         if (step.Action == AutoRuleAction.ShowOsd)
             AddBlock(IsShowOsdInline(contentW, out _, out _) ? 32f : 72f);
-        if (step.Action == AutoRuleAction.ExecuteRule)
+        if (step.Action is AutoRuleAction.ExecuteRule or AutoRuleAction.Plugin)
             AddBlock(32f);
         if (step.Action == AutoRuleAction.LaunchProgram)
         {
@@ -1283,6 +1557,14 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             }
         }
 
+        if (step.Action == AutoRuleAction.Plugin)
+            PluginPicker(g, t, hit, $"step.plugin.{index}", new UiRect(x, y, w, 32f), false,
+                PluginHost.Option(step.TargetApp, step.TargetDeviceId), key =>
+                {
+                    int split = key.IndexOf(':', 7);
+                    step.TargetApp = split < 0 ? key : key[..split];
+                    step.TargetDeviceId = split < 0 ? "" : key[(split + 1)..];
+                });
         if (step.Action == AutoRuleAction.ExecuteRule)
         {
             g.DrawText(L10n.T("Auto.TargetRule"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
@@ -1807,6 +2089,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         _editingRule.TriggerApp ??= string.Empty;
         _editingSteps = _editingRule.CloneSteps();
         if (_editingSteps.Count == 0) _editingSteps.Add(new AutoRuleStep());
+        _editingConditions = _editingRule.Conditions?.Select(c => c.Clone()).ToList() ?? new List<AutoRuleCondition>();
         _expandedStepOptions.Clear();
         _isNewDraft = isNewDraft;
         _templateHint = templateHint;
@@ -1829,6 +2112,9 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             Icon = UiIcon.Templates,
             Click = () => OpenTemplateDraft(tpl)
         }).ToList();
+        items.Add(UiMenuItem.Separator());
+        items.Add(new() { Text = L10n.T("Auto.ImportRuleFile"), Icon = UiIcon.File, Click = ImportSingleRuleFromFile });
+        items.Add(new() { Text = L10n.T("Auto.ImportRuleClipboard"), Icon = UiIcon.Copy, Click = ImportSingleRuleFromClipboard });
         actions.ShowMenu(anchor, items);
     }
 
@@ -1846,8 +2132,119 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             Click = () => actions.ShowNotice(L10n.T(NativeTextClipboard.TryWrite(actions.OwnerWindow.Handle, RuleCommandLine.BuildShortCommand(id))
                 ? "Auto.CommandCopied" : "Auto.CommandCopyFailed"))
         });
+        items.Add(UiMenuItem.Separator());
+        items.Add(new() { Text = L10n.T("Auto.ExportRuleFile"), Icon = UiIcon.File, Click = () => ExportSingleRuleToFile(id) });
+        items.Add(new() { Text = L10n.T("Auto.CopyRuleJson"), Icon = UiIcon.Copy, Click = () => CopySingleRuleJson(id) });
+        items.Add(UiMenuItem.Separator());
         items.Add(new() { Text = L10n.T("Auto.Delete"), Icon = UiIcon.Delete, Click = () => DeleteRule(id) });
         actions.ShowMenu(anchor, items);
+    }
+
+    private void ExportSingleRuleToFile(string id)
+    {
+        var rule = AutoRuleStore.Find(id);
+        if (rule == null) return;
+        string? path = NativeDialogs.Save(
+            actions.OwnerWindow.Handle,
+            "SonicRoute Rule (*.srrule)|*.srrule|JSON (*.json)|*.json",
+            AutoRuleStore.SingleRuleExtension,
+            L10n.T("Auto.ExportRuleFile"));
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            string json = AutoRuleStore.SerializeSingleRuleShare(rule);
+            AutoRuleStore.WriteTextAtomically(path, json);
+            actions.ShowNotice(L10n.T("Auto.ExportRuleSuccess"));
+        }
+        catch (Exception ex)
+        {
+            ExceptionDiagnostics.Record("Automation.ExportSingleRule", ex);
+            actions.ShowNotice(L10n.T("Auto.ExportRuleFailed"));
+        }
+    }
+
+    private void CopySingleRuleJson(string id)
+    {
+        var rule = AutoRuleStore.Find(id);
+        if (rule == null) return;
+        try
+        {
+            string json = AutoRuleStore.SerializeSingleRuleShare(rule);
+            actions.ShowNotice(L10n.T(NativeTextClipboard.TryWrite(actions.OwnerWindow.Handle, json)
+                ? "Auto.RuleJsonCopied" : "Auto.ExportRuleFailed"));
+        }
+        catch (Exception ex)
+        {
+            ExceptionDiagnostics.Record("Automation.CopySingleRule", ex);
+            actions.ShowNotice(L10n.T("Auto.ExportRuleFailed"));
+        }
+    }
+
+    private void ImportSingleRuleFromFile()
+    {
+        string? path = NativeDialogs.Open(
+            actions.OwnerWindow.Handle,
+            "SonicRoute Rule (*.srrule;*.json)|*.srrule;*.json",
+            L10n.T("Auto.ImportRuleFile"));
+        if (string.IsNullOrWhiteSpace(path)) return;
+        try
+        {
+            var info = new FileInfo(path);
+            if (!info.Exists || info.Length <= 0 || info.Length > AutoRuleStore.MaxSingleRuleShareBytes)
+            {
+                actions.ShowNotice(L10n.T("Auto.ImportRuleInvalid"));
+                return;
+            }
+            ImportSingleRuleJson(File.ReadAllText(path, Encoding.UTF8));
+        }
+        catch (Exception ex)
+        {
+            ExceptionDiagnostics.Record("Automation.ImportSingleRuleFile", ex);
+            actions.ShowNotice(L10n.T("Auto.ImportRuleInvalid"));
+        }
+    }
+
+    private void ImportSingleRuleFromClipboard()
+    {
+        string? text = NativeTextClipboard.ReadBoundedText(AutoRuleStore.MaxSingleRuleShareBytes);
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            actions.ShowNotice(L10n.T("Auto.ImportRuleInvalid"));
+            return;
+        }
+        ImportSingleRuleJson(text);
+    }
+
+    private void ImportSingleRuleJson(string json)
+    {
+        AutoRule imported;
+        bool hasScripts;
+        try
+        {
+            imported = AutoRuleStore.ParseSingleRuleShare(json, out hasScripts);
+        }
+        catch (Exception ex)
+        {
+            ExceptionDiagnostics.Record("Automation.ImportSingleRuleParse", ex);
+            actions.ShowNotice(L10n.T("Auto.ImportRuleInvalid"));
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(imported.Name))
+            imported.Name = L10n.T("Auto.DefaultNamePrefix");
+        var occupied = new HashSet<string>(_rules.Select(r => r.Name), StringComparer.OrdinalIgnoreCase);
+        string baseName = imported.Name;
+        string finalName = baseName;
+        for (int suffix = 2; occupied.Contains(finalName); suffix++)
+            finalName = $"{baseName} ({suffix})";
+        imported.Name = finalName;
+
+        if (!actions.WriteRule(() => AutoRuleStore.Save(imported, L10n.T("Auto.DefaultNamePrefix")))) return;
+        actions.Host.ViewSettingsChanged();
+        LoadRules();
+        _selectedRuleId = imported.Id;
+        actions.Invalidate();
+        actions.ShowNotice(L10n.T(hasScripts ? "Auto.ImportRuleScriptDisabled" : "Auto.ImportRuleSuccess"));
     }
 
     private void DuplicateRule(string id)
@@ -1936,8 +2333,11 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         }
         _editingRule.Name = _editingRule.Name.Trim();
         _editingRule.Hotkey = _editingRule.Hotkey.Trim();
-        _editingRule.TriggerApp = _editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit
-            ? _editingRule.TriggerApp.Trim() : "";
+        _editingRule.TriggerApp = _editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit or AutoRuleTrigger.Plugin
+            ? _editingRule.TriggerApp.Trim()
+            : _editingRule.Trigger is AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected
+                ? (string.IsNullOrWhiteSpace(_editingRule.TriggerApp) ? ExternalAudioSelectors.Any : _editingRule.TriggerApp.Trim())
+                : "";
         if (_editingRule.Trigger != AutoRuleTrigger.Schedule)
         {
             _editingRule.ScheduleMode = 0;
@@ -1948,6 +2348,13 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         {
             _editingRule.ScheduleTime = "08:00";
         }
+        _editingRule.CooldownMs = _editingRule.Trigger is AutoRuleTrigger.Hotkey or AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit
+            or AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected or AutoRuleTrigger.Plugin
+            ? Math.Clamp(_editingRule.CooldownMs, 0, AutoRuleStore.MaxCooldownMs) : 0;
+        if (_editingRule.Trigger is not (AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.ExternalAudioConnected))
+            _editingRule.AutoRestoreOnEnd = false;
+        _editingRule.Conditions = _editingConditions.Count > 0
+            ? _editingConditions.Select(c => c.Clone()).ToList() : null;
         _editingRule.SetSteps(_editingSteps);
         if (!actions.WriteRule(() =>
         {
@@ -1961,6 +2368,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         _selectedRuleId = _editingRule.Id;
         _editingRule = null;
         _editingSteps.Clear();
+        _editingConditions.Clear();
         _expandedStepOptions.Clear();
         actions.Host.ViewSettingsChanged();
         LoadRules();
@@ -1975,6 +2383,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         _templateHint = null;
         _editingRule = null;
         _editingSteps.Clear();
+        _editingConditions.Clear();
         _expandedStepOptions.Clear();
         _isNewDraft = false;
         actions.Invalidate();
@@ -1991,11 +2400,33 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         if (_editingRule.Trigger == AutoRuleTrigger.Schedule && _editingRule.ScheduleMode == 2 && _editingRule.ScheduleWeekdays.Count == 0)
         { message = L10n.T("Auto.ScheduleWeekdayRequired"); return false; }
 
+        if (_editingRule.Trigger == AutoRuleTrigger.Plugin && !PluginHost.IsSink(_editingRule.TriggerApp))
+        { message = L10n.T("Plugin.Pick"); return false; }
+        for (int c = 0; c < _editingConditions.Count; c++)
+        {
+            var cond = _editingConditions[c];
+            if (cond.Kind == AutoRuleConditionKind.TimeWindow)
+            {
+                if (!AutoRuleConditionEvaluator.TryParseTime(cond.StartTime, out _) ||
+                    !AutoRuleConditionEvaluator.TryParseTime(cond.EndTime, out _))
+                {
+                    message = L10n.T("Auto.ConditionInvalidTime");
+                    return false;
+                }
+            }
+            else if (string.IsNullOrWhiteSpace(cond.Target))
+            {
+                message = L10n.T("Auto.ConditionTargetRequired");
+                return false;
+            }
+        }
+
         for (int i = 0; i < _editingSteps.Count; i++)
         {
             var s = _editingSteps[i];
             string? key = null;
-            if (s.Action == AutoRuleAction.ExecuteRule && (string.IsNullOrWhiteSpace(s.TargetRuleId) || s.TargetRuleId == _editingRule.Id || AutoRuleStore.Find(s.TargetRuleId) == null))
+            if (s.Action == AutoRuleAction.Plugin && !PluginHost.IsSink(s.TargetApp)) key = "Plugin.Pick";
+            else if (s.Action == AutoRuleAction.ExecuteRule && (string.IsNullOrWhiteSpace(s.TargetRuleId) || s.TargetRuleId == _editingRule.Id || AutoRuleStore.Find(s.TargetRuleId) == null))
                 key = "Auto.RuleRequired";
             else if (AutoRuleActions.NeedsApp(s.Action) && (AutoRuleActions.GroupOnly(s.Action) ||
                 s.TargetApp?.StartsWith("group:", StringComparison.Ordinal) == true) &&
@@ -2011,7 +2442,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
                 || (_templateHint != null && !AudioGroup.IsTarget(s.TargetDeviceId) && !AudioService.IsSystemDefault(s.TargetDeviceId) && !(AutoRuleActions.UsesCaptureDevice(s.Action) ? _inputs : _outputs)
                     .Any(endpoint => string.Equals(endpoint.Id, s.TargetDeviceId, StringComparison.OrdinalIgnoreCase)))
                 || (s.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput)
-                    && (AudioService.IsSystemDefault(s.TargetDeviceId) || PcRoutingApi.IsPhoneOutputDevice(s.TargetDeviceId)))))
+                    && (AudioService.IsSystemDefault(s.TargetDeviceId) || PcRoutingApi.IsPhoneOutputDevice(s.TargetDeviceId) || PluginHost.IsSink(s.TargetDeviceId)))))
                 key = "Auto.DeviceRequired";
             else if ((s.Action == AutoRuleAction.LaunchProgram && s.CurrentLaunchItems().Count == 0)
                 || (s.Action == AutoRuleAction.RunPowerShell && s.ProgramPaths.All(string.IsNullOrWhiteSpace)))
@@ -2030,6 +2461,9 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
     {
         var items = new List<UiMenuItem>
         {
+            new() { Text = L10n.T("Auto.ImportRuleFile"), Icon = UiIcon.File, Click = ImportSingleRuleFromFile },
+            new() { Text = L10n.T("Auto.ImportRuleClipboard"), Icon = UiIcon.Copy, Click = ImportSingleRuleFromClipboard },
+            UiMenuItem.Separator(),
             new() { Text = L10n.T("Auto.ResetFilters"), Click = () => { _searchText = ""; _stateFilter = 0; _triggerFilter = -1; _listScroll.Offset = 0f; actions.Invalidate(); } },
             new() { Text = L10n.T("Auto.ResetRuleOrder"), Enabled = actions.Config.AutomationRuleOrder.Count > 0, Click = () =>
             {
@@ -2050,7 +2484,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
     private void OpenTriggerCombo(UiRect anchor)
     {
         if (_editingRule == null) return;
-        var choices = new[]
+        var choices = new List<ComboChoice>
         {
             new ComboChoice(((int)AutoRuleTrigger.Hotkey).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerHotkey")),
             new ComboChoice(((int)AutoRuleTrigger.AppStart).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerAppStart")),
@@ -2059,12 +2493,25 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             new ComboChoice(((int)AutoRuleTrigger.Schedule).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerSchedule")),
             new ComboChoice(((int)AutoRuleTrigger.Startup).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerStartup")),
         };
+#if SONICROUTE_PHONE
+        choices.Add(new ComboChoice(((int)AutoRuleTrigger.ExternalAudioConnected).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerExternalConnected")));
+        choices.Add(new ComboChoice(((int)AutoRuleTrigger.ExternalAudioDisconnected).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerExternalDisconnected")));
+#endif
+        if (PluginHost.Current?.Nodes("automation_trigger").Any() == true)
+            choices.Add(new("8", L10n.T("Plugin.Trigger")));
         actions.ShowCombo(anchor, choices, ((int)_editingRule.Trigger).ToString(CultureInfo.InvariantCulture), p =>
         {
             if (int.TryParse(p.Key, out int val))
             {
                 CancelHotkeyCapture();
+                if (_editingRule.Trigger != (AutoRuleTrigger)val && (_editingRule.Trigger == AutoRuleTrigger.Plugin || val == 8))
+                    _editingRule.TriggerApp = "";
                 _editingRule.Trigger = (AutoRuleTrigger)val;
+#if SONICROUTE_PHONE
+                if (_editingRule.Trigger is AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected &&
+                    !ExternalAudioSelectors.IsExternalSelector(_editingRule.TriggerApp))
+                    _editingRule.TriggerApp = ExternalAudioSelectors.Any;
+#endif
                 actions.Invalidate();
             }
         });
@@ -2103,13 +2550,89 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
                 appIcon: group == null ? null : ComboAppIcon.ForGroup(groups.CustomIcon(group)), onAppIconLoaded: OnAppPickerIconLoaded);
             return;
         }
-        var app = Array.Find(_apps, a => string.Equals(a.ProcessName, process, StringComparison.OrdinalIgnoreCase));
-        string label = app != null ? AppDisplayName.Get(app, actions.Config) : AppDisplayName.Get(process, process, actions.Config);
+        var app = Array.Find(_apps, a =>
+            string.Equals(a.ProcessName, process, StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(a.ExternalPreferenceKey) &&
+             string.Equals(a.ExternalPreferenceKey, process, StringComparison.OrdinalIgnoreCase)));
+        string label = app != null ? AppDisplayName.Get(app, actions.Config) : FormatExternalSelectorLabel(process, actions.Config);
         ComboAppIcon? icon = app != null ? ComboAppIcon.ForApp(app, actions.Config) :
-            string.IsNullOrWhiteSpace(process) ? null : new ComboAppIcon(UiIcon.Application);
+            string.IsNullOrWhiteSpace(process) ? null : ExternalSelectorIcon(process);
         UiPrimitives.DrawComboBox(g, theme, hit, id, rect, label, fontSize: fontSize,
             appIcon: icon, onAppIconLoaded: OnAppPickerIconLoaded);
     }
+
+    private static ComboAppIcon ExternalSelectorIcon(string selector)
+    {
+#if SONICROUTE_PHONE
+        if (string.Equals(selector, ExternalAudioSelectors.Any, StringComparison.OrdinalIgnoreCase))
+            return new ComboAppIcon(UiIcon.Speaker);
+        string cat = ExternalAudioSelectors.DetectCategory(selector, selector, selector);
+        if (cat == ExternalAudioSelectors.Bluetooth) return new ComboAppIcon(UiIcon.Bluetooth);
+        if (cat == ExternalAudioSelectors.Android) return new ComboAppIcon(UiIcon.Phone);
+        if (cat == ExternalAudioSelectors.AirPlay) return new ComboAppIcon(UiIcon.AirPlay);
+        if (cat == ExternalAudioSelectors.WindowsLink) return new ComboAppIcon(WindowsLinkUi.DeviceIcon);
+#endif
+        return new ComboAppIcon(UiIcon.Application);
+    }
+
+    private static string FormatExternalSelectorLabel(string? value, AppConfig? config = null)
+    {
+        if (string.IsNullOrWhiteSpace(value)) return "";
+        string v = value.Trim();
+        if (string.Equals(v, ExternalAudioSelectors.Any, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceAny");
+        if (string.Equals(v, ExternalAudioSelectors.Bluetooth, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceBluetooth");
+        if (string.Equals(v, ExternalAudioSelectors.Android, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceAndroid");
+        if (string.Equals(v, ExternalAudioSelectors.AirPlay, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceAirPlay");
+        if (string.Equals(v, ExternalAudioSelectors.WindowsLink, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceWindows");
+        return config != null ? AppDisplayName.Get(v, v, config) : AppDisplayName.Get(v, v);
+    }
+
+#if SONICROUTE_PHONE
+    private void AppendExternalChoices(List<ComboChoice> choices, HashSet<string> seen)
+    {
+        (string Key, string LabelKey, UiIcon Icon)[] categories =
+        [
+            (ExternalAudioSelectors.Any, "Auto.ExtSourceAny", UiIcon.Speaker),
+            (ExternalAudioSelectors.Bluetooth, "Auto.ExtSourceBluetooth", UiIcon.Bluetooth),
+            (ExternalAudioSelectors.Android, "Auto.ExtSourceAndroid", UiIcon.Phone),
+            (ExternalAudioSelectors.AirPlay, "Auto.ExtSourceAirPlay", UiIcon.AirPlay),
+            (ExternalAudioSelectors.WindowsLink, "Auto.ExtSourceWindows", WindowsLinkUi.DeviceIcon),
+        ];
+        foreach (var cat in categories)
+        {
+            if (seen.Add(cat.Key))
+                choices.Add(new(cat.Key, L10n.T(cat.LabelKey), AppIcon: new ComboAppIcon(cat.Icon)));
+        }
+        if (actions.Host.Audio.ExternalAudio is { } bridge)
+        {
+            foreach (var ext in bridge.GetKnownExternalSources())
+            {
+                string key = !string.IsNullOrWhiteSpace(ext.ExternalPreferenceKey)
+                    ? ext.ExternalPreferenceKey!
+                    : ext.ProcessName ?? "";
+                if (string.IsNullOrWhiteSpace(key) || !seen.Add(key)) continue;
+                string label = AppDisplayName.Get(ext, actions.Config);
+                if (!string.IsNullOrWhiteSpace(ext.SourceLabel) &&
+                    !label.Contains(ext.SourceLabel, StringComparison.OrdinalIgnoreCase))
+                    label += $" · {ext.SourceLabel}";
+                choices.Add(new(key, label, AppIcon: ComboAppIcon.ForApp(ext, actions.Config)));
+            }
+        }
+    }
+
+    private void OpenExternalSourcePickerCombo(UiRect anchor, string current, Action<string> onPick)
+    {
+        var choices = new List<ComboChoice>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        AppendExternalChoices(choices, seen);
+        actions.ShowCombo(anchor, choices, current, p => { if (!string.IsNullOrEmpty(p.Key)) onPick(p.Key); });
+    }
+#endif
 
     private void OnAppPickerIconLoaded() => actions.Host.TryPost(actions.Invalidate);
 
@@ -2127,7 +2650,10 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         string? app = rule.TriggerApp?.Trim();
         if (string.IsNullOrEmpty(app)) return false;
         bool switchesApp = rule.Trigger == AutoRuleTrigger.AppSwitch;
-        if (AppPickerSources(switchesApp).Any(entry => string.Equals(entry.ProcessName, app, StringComparison.OrdinalIgnoreCase)))
+        if (AppPickerSources(switchesApp).Any(entry =>
+            string.Equals(entry.ProcessName, app, StringComparison.OrdinalIgnoreCase) ||
+            (!string.IsNullOrWhiteSpace(entry.ExternalPreferenceKey) &&
+             string.Equals(entry.ExternalPreferenceKey, app, StringComparison.OrdinalIgnoreCase))))
             return true;
         return switchesApp && !_isNewDraft && AutoRuleStore.Find(rule.Id) is { Trigger: AutoRuleTrigger.AppSwitch } saved
             && string.Equals(saved.TriggerApp?.Trim(), app, StringComparison.OrdinalIgnoreCase);
@@ -2142,13 +2668,35 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
                 choices.Add(new(group.Target, actions.Host.Audio.Groups.Label(group) + " · " + L10n.T("Group.Title"),
                     AppIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(group))));
         if (!targetAction.HasValue || !AutoRuleActions.GroupOnly(targetAction.Value))
-        foreach (var app in AppPickerSources(includeWindowApps))
         {
-            string proc = app.ProcessName ?? "";
-            if (string.IsNullOrWhiteSpace(proc) || !seen.Add(proc)) continue;
-            string label = AppDisplayName.Get(app, actions.Config);
-            if (!app.IsExternal && !string.Equals(label, proc, StringComparison.OrdinalIgnoreCase)) label += $" ({proc})";
-            choices.Add(new(proc, label, AppIcon: ComboAppIcon.ForApp(app, actions.Config)));
+            bool supportsExternalTarget = targetAction is AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppVolume
+                or AutoRuleAction.AdjustAppVolume or AutoRuleAction.SetAppMute or AutoRuleAction.ToggleAppMute;
+#if SONICROUTE_PHONE
+            if (supportsExternalTarget)
+                AppendExternalChoices(choices, seen);
+#endif
+            foreach (var app in AppPickerSources(includeWindowApps))
+            {
+#if SONICROUTE_PHONE
+                if (app.IsExternal && targetAction.HasValue && !supportsExternalTarget) continue;
+#endif
+                if (PluginHost.IsSource(app))
+                {
+                    string plugin = "ext:" + app.ExternalSourceId;
+                    if (supportsExternalTarget && seen.Add(plugin)) choices.Add(new(plugin, app.Label));
+                    continue;
+                }
+                string proc = app.IsExternal && !string.IsNullOrWhiteSpace(app.ExternalPreferenceKey)
+                    ? app.ExternalPreferenceKey!
+                    : app.ProcessName ?? "";
+                if (string.IsNullOrWhiteSpace(proc) || !seen.Add(proc)) continue;
+                string label = AppDisplayName.Get(app, actions.Config);
+                if (!app.IsExternal && !string.Equals(label, proc, StringComparison.OrdinalIgnoreCase)) label += $" ({proc})";
+#if SONICROUTE_PHONE
+                if (ExternalAudioBridge.IsSystemStream(proc)) label += $" · {app.SourceLabel}";
+#endif
+                choices.Add(new(proc, label, AppIcon: ComboAppIcon.ForApp(app, actions.Config)));
+            }
         }
         actions.ShowCombo(anchor, choices, current, p => { if (!string.IsNullOrEmpty(p.Key)) onPick(p.Key); });
     }
@@ -2159,6 +2707,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         foreach (var group in AutoActionDisplay.Groups)
         {
             if (group.Key == "Group.Title" && actions.Config.AudioGroups.Length == 0) continue;
+            if (group.Key == "Plugin.Title" && PluginHost.Current?.Nodes("automation_action").Any() != true) continue;
             string groupLabel = L10n.T(group.Key);
             foreach (var act in group.Actions)
             {
@@ -2169,6 +2718,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         {
             if (int.TryParse(p.Key, out int val))
             {
+                if (step.Action != (AutoRuleAction)val && (step.Action == AutoRuleAction.Plugin || val == 43))
+                    step.TargetApp = step.TargetDeviceId = "";
                 step.Action = (AutoRuleAction)val;
                 if (AutoRuleActions.GroupOnly(step.Action) && !AudioGroup.IsTarget(step.TargetApp) ||
                     !AutoRuleActions.CanTargetGroup(step.Action) && AudioGroup.IsTarget(step.TargetApp))
@@ -2237,7 +2788,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         foreach (var ep in endpoints)
         {
             if (!actions.Config.IsDeviceShown((EDataFlow)flow, ep.PreferenceId)) continue;
-            if (step.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput) && PcRoutingApi.IsPhoneOutputDevice(ep.Id)) continue;
+            if (step.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput) && (PcRoutingApi.IsPhoneOutputDevice(ep.Id) || PluginHost.IsSink(ep.Id))) continue;
             string name = actions.Config.DeviceNames.TryGetValue(ep.Id, out var alias) && !string.IsNullOrWhiteSpace(alias) ? alias : ep.Name;
             list.Add(new ComboChoice(ep.Id, name, AppIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(ep.Id))));
         }
@@ -2338,6 +2889,9 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         AutoRuleTrigger.AppExit => "Auto.TriggerAppExit",
         AutoRuleTrigger.Schedule => "Auto.TriggerSchedule",
         AutoRuleTrigger.Startup => "Auto.TriggerStartup",
+        AutoRuleTrigger.Plugin => "Plugin.Trigger",
+        AutoRuleTrigger.ExternalAudioConnected => "Auto.TriggerExternalConnected",
+        AutoRuleTrigger.ExternalAudioDisconnected => "Auto.TriggerExternalDisconnected",
         _ => "Auto.TriggerHotkey",
     });
 
@@ -2349,6 +2903,8 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
             return "SonicRoute.exe";
         if (rule.Trigger == AutoRuleTrigger.Schedule)
             return string.IsNullOrWhiteSpace(rule.ScheduleTime) ? "08:00" : rule.ScheduleTime;
+        if (rule.Trigger is AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected)
+            return FormatExternalSelectorLabel(string.IsNullOrWhiteSpace(rule.TriggerApp) ? ExternalAudioSelectors.Any : rule.TriggerApp);
         return string.IsNullOrWhiteSpace(rule.TriggerApp) ? "*" : rule.TriggerApp;
     }
 
@@ -2367,6 +2923,7 @@ internal sealed class AutomationPageView(IViewHostActions actions) : IViewPage, 
         AutoRuleAction.LaunchProgram => "Auto.ActionLaunch",
         AutoRuleAction.RunPowerShell => "Auto.ActionPowerShell",
         AutoRuleAction.ExecuteRule => "Auto.ActionExecuteRule",
+        AutoRuleAction.Plugin => "Plugin.Action",
         AutoRuleAction.ShowOsd => "Auto.ActionShowOsd",
         AutoRuleAction.SetSystemMute => "Auto.ActionSetSystemMute",
         AutoRuleAction.SetAppMute => "Auto.ActionSetAppMute",

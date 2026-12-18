@@ -80,6 +80,14 @@ internal static partial class LocalAppOutputMirrors
                 foreach (var sink in route.Sinks) ApplyGainToSink(sink, ReadGain(route, sink));
     }
 
+    internal static void ObserveSessionPeak(int pid, float peak)
+    {
+        if (pid > 0 && Routes.TryGetValue(pid, out var route))
+            route.ObserveExternalSessionPeak(peak);
+    }
+
+    internal static IEnumerable<int> ActiveRouteProcessIds() => Routes.Keys;
+
     private static MirrorGainState ReadGain(Route route, Sink sink) =>
         PcRoutingApi.Groups?.ForwardGain(route.GainAppKey, sink.GainOutputId) ??
         (LiveMirrorGains.TryGetValue(route.ProcessId, out var gains) && gains.TryGetValue(sink.Id, out var state)
@@ -89,6 +97,7 @@ internal static partial class LocalAppOutputMirrors
     {
         if (sink.DesktopPlayer is { } desktop)
             desktop.SetGain(state.VolumePercent, state.Muted);
+        else if (sink.Player is PluginSink plugin) plugin.Gain = state.Muted ? 0 : state.VolumePercent / 100f;
 #if SONICROUTE_PHONE
         else if (sink.Pcm is { } pcm)
             pcm.MirrorGain = state.Muted ? 0f : state.VolumePercent / 100f;
@@ -99,7 +108,12 @@ internal static partial class LocalAppOutputMirrors
     {
         private readonly MirrorMeasurement _measurement = new();
         private readonly AppCaptureController _captureController = new();
+        private readonly object _drmGate = new();
+        private DrmSilenceDetector _drmDetector;
+        private long _lastDrmProbeMs;
+        private int _drmProbeInFlight;
         internal string? GainAppKey { get; private set; }
+        private string? _dspKey;
 
         // Changes admits one transaction. Never publish a pending sink via
         // Routes / Sinks, nor expose it to a different app with shared gain state.
@@ -155,6 +169,7 @@ internal static partial class LocalAppOutputMirrors
         private Sink[] PublishSinks(Sink[] next, bool register, PlaybackAppIdentity? authorized, CancellationToken token)
         {
             if (register) GainAppKey = authorized?.Key ?? PlaybackAppIdentity.Read(ProcessId)?.Key;
+            _dspKey = AudioGroup.StableKey(GainAppKey);
             // Keep gain edits and publication of the players in the same critical section.
             lock (CaptureForwardGainPreferences.Gate)
             {
@@ -178,15 +193,74 @@ internal static partial class LocalAppOutputMirrors
         partial void OnRouteStopped()
         {
             lock (CaptureForwardGainPreferences.Gate) LiveMirrorGains.Remove(ProcessId);
+            lock (_drmGate) _drmDetector.Reset();
+            AudioDiagnostics.ClearRouteDiagnostics(ProcessId);
+        }
+
+        internal void ObserveExternalSessionPeak(float peak)
+        {
+            if (Sinks.Length == 0) return;
+            ApplyDrmPeakSample(peak, peak >= DrmSilenceDetector.ActivePeakThreshold);
+        }
+
+        private void ApplyDrmPeakSample(float peak, bool activeUnmuted)
+        {
+            bool changed;
+            bool detected;
+            lock (_drmGate)
+            {
+                changed = _drmDetector.EvaluateSessionPeak(Environment.TickCount64, peak, activeUnmuted);
+                detected = _drmDetector.Detected;
+            }
+            if (!changed) return;
+            if (detected) AudioDiagnostics.ReportProcessFlag(ProcessId, AudioDiagnosticFlags.LoopbackSilentOrDrm);
+            else AudioDiagnostics.ClearProcessFlag(ProcessId, AudioDiagnosticFlags.LoopbackSilentOrDrm);
+        }
+
+        private void TrackLoopbackSilenceForDrm(bool silent, int sinkCount)
+        {
+            long nowMs = Environment.TickCount64;
+            bool cleared = false;
+            long silentMs = 0;
+            lock (_drmGate)
+            {
+                cleared = _drmDetector.ObservePacket(nowMs, silent);
+                if (silent && sinkCount > 0) silentMs = _drmDetector.ContinuousSilentMs(nowMs);
+            }
+            if (cleared)
+                AudioDiagnostics.ClearProcessFlag(ProcessId, AudioDiagnosticFlags.LoopbackSilentOrDrm);
+
+            if (!silent || sinkCount == 0 || silentMs < DrmSilenceDetector.MinSustainedSilentMs)
+                return;
+
+            long lastProbe = Volatile.Read(ref _lastDrmProbeMs);
+            if (nowMs - lastProbe < 1500) return;
+            if (Interlocked.CompareExchange(ref _drmProbeInFlight, 1, 0) != 0) return;
+            Volatile.Write(ref _lastDrmProbeMs, nowMs);
+
+            ThreadPool.UnsafeQueueUserWorkItem(static route =>
+            {
+                try
+                {
+                    if (route._stop.IsCancellationRequested || route.Sinks.Length == 0) return;
+                    var (peak, active) = ProductAudio.ReadSingleProcessActivePeak(route.ProcessId);
+                    route.ApplyDrmPeakSample(peak, active);
+                }
+                catch (Exception ex)
+                {
+                    SonicRoute.Core.ExceptionDiagnostics.RecordRateLimited("DrmDetector.PeakProbe", ex);
+                }
+                finally
+                {
+                    Volatile.Write(ref route._drmProbeInFlight, 0);
+                }
+            }, this, preferLocal: false);
         }
 
         private Task CaptureNativeAsync(Action started) => Task.Factory.StartNew(() =>
         {
             bool ready = false;
             Func<long> readDiscontinuities = static () => 0;
-#if SONICROUTE_PHONE
-            float[]? phoneScratch = null;
-#endif
             HashSet<string> ActiveDesktopSinkIds()
             {
                 var set = new HashSet<string>(Ids);
@@ -196,7 +270,8 @@ internal static partial class LocalAppOutputMirrors
                 return set;
             }
             SharedRateResampler? sharedResampler = null;
-            void PushDesktop(Sink[] outputs, CapturedPcm pcm)
+            CapturedPcmPool? branch = null;
+            void PushDesktop(Sink[] outputs, CapturedPcm pcm, PluginDsp[]? effects, string? group)
             {
                 // No alias, group delay or shared rate to resolve for a single local sink.
                 // Muted sinks (gain == 0) still need to consume packets to stay on the clock.
@@ -204,7 +279,11 @@ internal static partial class LocalAppOutputMirrors
                 {
                     if (outputs.Length == 1 &&
                         outputs[0].DesktopPlayer is { EndpointId.Length: > 0, DeliveryGain: >= 0 } only)
-                        only.Write(pcm);
+                    {
+                        var packet = PluginEffects.Apply(effects, _dspKey, group, outputs[0].Id, ProcessId, pcm, ref branch);
+                        only.Write(packet);
+                        if (packet != pcm) packet.Release();
+                    }
                     return;
                 }
                 int desktopCount = 0;
@@ -217,7 +296,8 @@ internal static partial class LocalAppOutputMirrors
                     if (winner >= 0)
                     {
                         desktopIndices[desktopCount] = winner;
-                        desktopLeads[desktopCount] = outputs[winner].DesktopPlayer!.DeviceLeadAt(pcm.Timing.Arrival);
+                        desktopLeads[desktopCount] = outputs[winner].DesktopPlayer!.DeviceLeadAt(pcm.Timing.Arrival)
+                            + PluginEffects.Delay(effects, _dspKey, group, outputs[winner].Id);
                         desktopCount++;
                     }
                 }
@@ -226,7 +306,7 @@ internal static partial class LocalAppOutputMirrors
                 // and currently accept nominal-rate resampled frames (zero overhead otherwise).
                 SharedResampledPcm? sharedPkt = null;
                 int sharedRate = 0;
-                if (desktopCount >= 2)
+                if (desktopCount >= 2 && effects is not { Length: > 0 })
                 {
                     for (int i = 0; i < desktopCount && sharedRate == 0; i++)
                     {
@@ -252,7 +332,10 @@ internal static partial class LocalAppOutputMirrors
                         int targetLead = MirrorSyncPlanner.TargetLeadFor(activeLeads, i);
                         var sharedForSink = sharedPkt != null && sink.OutputSampleRate == sharedRate && sink.AcceptsSharedResample
                             ? sharedPkt : null;
-                        sink.Write(pcm, targetLead, sharedForSink);
+                        string id = outputs[desktopIndices[i]].Id;
+                        var packet = PluginEffects.Apply(effects, _dspKey, group, id, ProcessId, pcm, ref branch);
+                        sink.Write(packet, Math.Max(0, targetLead - PluginEffects.Delay(effects, _dspKey, group, id)), sharedForSink);
+                        if (packet != pcm) packet.Release();
                     }
                 }
                 finally { sharedPkt?.Release(); }
@@ -263,13 +346,28 @@ internal static partial class LocalAppOutputMirrors
                 long before = measure ? Stopwatch.GetTimestamp() : 0;
                 long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
                 var outputs = Delivery;
-                PushDesktop(outputs, pcm);
+                TrackLoopbackSilenceForDrm(pcm.Silent, outputs.Length);
+                var plugins = PluginHost.Current;
+                var effects = plugins?.Effects;
+                string? group = effects is { Length: > 0 } ? PcRoutingApi.Groups?.EffectGroup(_dspKey) : null;
+                if (plugins != null)
+                {
+                    PluginEffects.Apply(effects, _dspKey, group, null, ProcessId, pcm, ref branch);
+                    foreach (var output in outputs)
+                    {
+                        if (output.Player is not PluginSink target) continue;
+                        var packet = PluginEffects.Apply(effects, _dspKey, group, output.Id, ProcessId, pcm, ref branch);
+                        target.Write(packet);
+                        if (packet != pcm) packet.Release();
+                    }
+                }
+                PushDesktop(outputs, pcm, effects, group);
 #if SONICROUTE_PHONE
-                PushToPhones(outputs, pcm, ref phoneScratch);
+                PushToPhones(outputs, pcm);
                 PushWindows(pcm);
 #endif
                 if (measure)
-                    _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Bytes.Length, readDiscontinuities(),
+                    _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Frames, readDiscontinuities(),
                         GC.GetAllocatedBytesForCurrentThread() - allocations);
             }
             try
@@ -292,28 +390,16 @@ internal static partial class LocalAppOutputMirrors
             finally
             {
                 sharedResampler?.Dispose();
-#if SONICROUTE_PHONE
-                if (phoneScratch != null) ArrayPool<float>.Shared.Return(phoneScratch);
-#endif
             }
         }, _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
 #if SONICROUTE_PHONE
-        private static void PushToPhones(Sink[] outputs, CapturedPcm pcm, ref float[]? scratch)
+        private static void PushToPhones(Sink[] outputs, CapturedPcm pcm)
         {
             int first = 0;
             while (first < outputs.Length && outputs[first].Pcm == null) first++;
             if (first == outputs.Length) return;
-            var samples = MemoryMarshal.Cast<byte, short>(pcm.Bytes.Span);
-            if (scratch == null || scratch.Length < samples.Length)
-            {
-                var next = ArrayPool<float>.Shared.Rent(samples.Length);
-                if (scratch != null) ArrayPool<float>.Shared.Return(scratch);
-                scratch = next;
-            }
-            var floats = scratch.AsSpan(0, samples.Length);
-            if (pcm.Silent) floats.Clear();
-            else DesktopMirrorPlayer.ConvertPcm16ToFloat(samples, floats);
+            var floats = pcm.Span;
             var metrics = pcm.Silent ? (0, 0f) : AndroidPcmSource.Measure(floats);
             for (int i = first; i < outputs.Length; i++) outputs[i].Pcm?.WriteMeasured(floats, metrics);
         }

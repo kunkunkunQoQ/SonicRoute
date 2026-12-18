@@ -48,6 +48,7 @@ _attach_tmp.bin
 /docs/*
 !/docs/LICENSING.md
 !/docs/automation-command-line.md
+!/docs/PLUGIN_PROTOCOL.md
 !/docs/release-*.md
 !/docs/readme/
 !/docs/performance/

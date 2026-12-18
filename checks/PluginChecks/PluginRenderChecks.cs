@@ -1,0 +1,68 @@
+using System.Runtime.InteropServices;
+using SonicRoute.Native.Product;
+using SonicRoute.Native.Ui;
+
+internal static class PluginRenderChecks
+{
+    // A private DIB exercises the actual D2D DC target and ID2D1Bitmap dirty upload
+    // without a visible HWND or a GPU-specific screenshot baseline.
+    internal static void Run(PluginView view, LayeredWindow window,Action<bool,string> check)
+    {
+        nint dc=CreateCompatibleDC(0);
+        nint dib=CreateDIBSection(dc,[40,64,-64,1 | (32<<16),0,0,0,0,0,0],0,out var bits,0,0);
+        nint old=SelectObject(dc,dib);
+        try
+        {
+            using var target=new D2dTarget(D2dSharedContext.Instance);
+            var theme=new UiThemePalette();
+            var input=window.PluginInput=new PluginInput(window);
+            bool Draw()
+            {
+                target.BeginDraw(dc,64,64,96);
+                input.Begin();
+                bool painted=PluginPainter.Paint(window,target,theme,new(0,0,64,64),view);
+                input.End();
+                check(target.EndDraw(),"D2D end draw");
+                GdiFlush();
+                return painted;
+            }
+            check(!Draw(),"empty OSD canvas falls through to native drawing");
+            using var doc=System.Text.Json.JsonDocument.Parse("""
+                [{"op":"clip","w":32,"h":32},{"op":"transform","m":[2,0,0,2,4,4]},
+                {"op":"rect","color":"#FF0000","w":20,"h":20},{"op":"hit","id":"zone","w":20,"h":20},{"op":"pop"},{"op":"pop"}]
+                """);
+            view.SetCommands(view.Tree.Root.Id,doc.RootElement);
+            int Read(int x,int y)=>Marshal.ReadInt32(bits,4*(y*64+x));
+            check(Draw() && Read(15,15)==unchecked((int)0xffff0000) && Read(34,34)==0,"transformed rectangle clipped in same frame");
+            input.Move(20,20);
+            check(input.Hover?.Id=="zone" && input.Hover.Local(20,20).X==8,"hit coordinates use inverse transform");
+            input.Move(34,34);
+            check(input.Hover==null,"clip limits hit testing");
+            view.Lists.Clear();
+            view.SurfaceId=view.Tree.Root.Id;
+            view.Surface=new(64,64);
+            using var map=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(view.Surface.Name);
+            using var producer=map.CreateViewAccessor();
+            producer.Write(0,0xff00ff00u);
+            view.Surface.Present(0,0,0,64,64);
+            check(Draw() && Read(0,0)==unchecked((int)0xff00ff00),"D2D first BGRA plane");
+            producer.Write(64*64*4+4*(10*64+10),0xff0000ffu);
+            view.Surface.Present(1,10,10,1,1);
+            check(Draw() && Read(0,0)==unchecked((int)0xff00ff00) && Read(10,10)==unchecked((int)0xff0000ff),"D2D dirty pixel with full source pitch");
+            input.Clear();
+            window.PluginInput=null;
+        }
+        finally
+        {
+            SelectObject(dc,old);
+            DeleteObject(dib);
+            DeleteDC(dc);
+        }
+    }
+    [DllImport("gdi32")] private static extern nint CreateCompatibleDC(nint dc);
+    [DllImport("gdi32")] private static extern nint CreateDIBSection(nint dc,int[] header,uint usage,out nint bits,nint section,uint offset);
+    [DllImport("gdi32")] private static extern nint SelectObject(nint dc,nint obj);
+    [DllImport("gdi32")] private static extern int DeleteObject(nint obj);
+    [DllImport("gdi32")] private static extern int DeleteDC(nint dc);
+    [DllImport("gdi32")] private static extern int GdiFlush();
+}

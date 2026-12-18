@@ -53,7 +53,10 @@ internal sealed partial class PhoneDevicePageView
         var paired = link.Devices;
         y = RenderWindowsMasterCard(g, theme, link, paired, x, y, w);
         if (link.Listening || paired.Length > 0)
+        {
             y = RenderWindowsDevicesCard(g, theme, link, paired, x, y, w);
+            y = RenderWindowsFilePermissionsCard(g, theme, link, x, y, w);
+        }
         return y;
     }
 
@@ -599,6 +602,13 @@ internal sealed partial class PhoneDevicePageView
         switch (id)
         {
             case "windowslink.enable": RunWindows(() => link.SetEnabledAsync(!link.Listening)); return true;
+            case "windowslink.filesharing":
+                RunWindows(() => Task.Run(() => link.SetFileSharingEnabled(!link.FileSharingEnabled)));
+                return true;
+            case "windowslink.addshare":
+                if (NativeDialogs.BrowseFolder(_actions.OwnerWindow.Handle, L10n.T("WindowsLink.File.AddSharedFolder")) is { Length: > 0 } pickedShare)
+                    ToggleShare(link, pickedShare, remove: false);
+                return true;
             case "windowslink.name":
                 _actions.StartInlineEdit(id, bounds, link.Name, null, (name, _) =>
                 {
@@ -697,6 +707,20 @@ internal sealed partial class PhoneDevicePageView
                 case "windowslink.connect": RunWindows(() => link.ConnectAsync(target), connection: (target, DeviceConnectionState.Connecting)); break;
                 case "windowslink.disconnect": RunWindows(() => link.DisconnectAsync(target), connection: (target, DeviceConnectionState.Disconnecting)); break;
                 case "windowslink.forget": RunWindows(() => link.ForgetAsync(target)); break;
+                case "windowslink.drive":
+                    if (_shareDrives?.Contains(target) == true) ToggleShare(link, target, remove: true);
+                    break;
+                case "windowslink.unshare":
+                    if (int.TryParse(target, out int shareIndex))
+                    {
+                        var shares = link.SharedFolders;
+                        if ((uint)shareIndex < (uint)shares.Length)
+                        {
+                            string removed = shares[shareIndex];
+                            RunWindows(() => Task.Run(() => link.RemoveSharedFolder(removed)));
+                        }
+                    }
+                    break;
             }
         }
         return true;
@@ -863,16 +887,18 @@ internal static class WindowsLinkUi
         return L10n.T("WindowsLink.OperationFailed");
     }
 
-    internal static string Error(Exception error) => L10n.T(error switch
-    {
-        WindowsLinkException { Result: WindowsLinkResult.ExclusiveUnavailable } => "WindowsLink.ExclusiveUnavailable",
-        WindowsLinkException { Result: WindowsLinkResult.Unavailable } => "WindowsLink.CaptureUnavailable",
-        WindowsLinkException { Result: WindowsLinkResult.Busy } => "WindowsLink.Busy",
-        WindowsLinkPlaybackException => "WindowsLink.PlaybackUnavailable",
-        AuthenticationException => "WindowsLink.IdentityRejected",
-        ArgumentException => "WindowsLink.InvalidName",
-        TimeoutException => "WindowsLink.Timeout",
-        OperationCanceledException => "Phone.StatusCancelled",
-        _ => "WindowsLink.OperationFailed"
-    });
+    internal static string Error(Exception error) => error is WindowsFileException fileError
+        ? WindowsFileText.Error(fileError.Code)
+        : L10n.T(error switch
+        {
+            WindowsLinkException { Result: WindowsLinkResult.ExclusiveUnavailable } => "WindowsLink.ExclusiveUnavailable",
+            WindowsLinkException { Result: WindowsLinkResult.Unavailable } => "WindowsLink.CaptureUnavailable",
+            WindowsLinkException { Result: WindowsLinkResult.Busy } => "WindowsLink.Busy",
+            WindowsLinkPlaybackException => "WindowsLink.PlaybackUnavailable",
+            AuthenticationException => "WindowsLink.IdentityRejected",
+            ArgumentException => "WindowsLink.InvalidName",
+            TimeoutException => "WindowsLink.Timeout",
+            OperationCanceledException => "Phone.StatusCancelled",
+            _ => "WindowsLink.OperationFailed"
+        });
 }

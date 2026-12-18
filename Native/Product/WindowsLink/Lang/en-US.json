@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "Name \u0026 relay",
   "WindowsLink.Off": "Off",
   "WindowsLink.On": "On",
-  "WindowsLink.ConnectedCount": "{0} connected"
+  "WindowsLink.ConnectedCount": "{0} connected",
+  "WindowsLink.File.PermissionsTitle": "Local file sharing permissions",
+  "WindowsLink.File.PermissionsHint": "Separate from audio sharing and off by default. When on, paired PCs can send files to your local receive folder and browse only the local folders authorized below.",
+  "WindowsLink.File.SystemDrive": "Sharing the system drive {0} lets paired PCs browse and copy files you can read, including personal data. Share the entire drive?",
+  "WindowsLink.File.SharedFoldersTitle": "Authorized shared folders",
+  "WindowsLink.File.AddSharedFolder": "Add folder",
+  "WindowsLink.File.RemoveSharedFolder": "Remove shared folder",
+  "WindowsLink.File.NoSharedFolders": "No shared folders added (paired PCs can only send files to your receive folder).",
+  "WindowsLink.File.SharedRoots": "Shared folders",
+  "WindowsLink.File.RemoteDisabled": "File sharing is turned off on the remote PC.",
+  "WindowsLink.File.RemoteNoSharedFolders": "The remote PC has not shared any folders yet."
 }

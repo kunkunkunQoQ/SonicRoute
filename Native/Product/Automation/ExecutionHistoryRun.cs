@@ -27,7 +27,7 @@ namespace SonicRoute
         {
             if (Entry.Steps.Count >= 100) return null;
             var detail = new ExecutionHistoryStep { Number = index + 1, Action = (int)step.Action, TargetApp = Cut(AppDisplayName.FormatIdentifier(step.TargetApp), 80),
-                TargetDeviceId = AutoRuleActions.NeedsDevice(step.Action) ? Cut(step.TargetDeviceId, 160) : null };
+                TargetDeviceId = step.Action == AutoRuleAction.Plugin || AutoRuleActions.NeedsDevice(step.Action) ? Cut(step.TargetDeviceId, 160) : null };
             Entry.Steps.Add(detail);
             return detail;
         }

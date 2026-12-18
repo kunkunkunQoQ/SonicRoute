@@ -9,6 +9,7 @@
     <Compile Include="../../Product/Audio/VolumeLink.cs" Link="VolumeLink.cs" />
     <Compile Include="../../Product/Audio/GroupSessionState.cs" Link="GroupSessionState.cs" />
     <Compile Include="../../Product/Routing/MirrorAliasPolicy.cs" Link="MirrorAliasPolicy.cs" />
+    <Compile Include="../../../shared/WindowsAudio/ProcessLoopbackSupport.cs" Link="ProcessLoopbackSupport.cs" />
     <ProjectReference Include="../../../SonicRoute.Core/SonicRoute.Core.csproj" />
   </ItemGroup>
 </Project>

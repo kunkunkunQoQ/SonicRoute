@@ -33,6 +33,7 @@ namespace SonicRoute.Core.Models
                 AutoRuleAction.SetDefaultInputMute, AutoRuleAction.ToggleDefaultInputMute),
             new AutoActionDisplayGroup("Auto.GroupProgram", AutoRuleAction.LaunchProgram, AutoRuleAction.RunPowerShell),
             new AutoActionDisplayGroup("Auto.GroupAutomation", AutoRuleAction.ExecuteRule),
+            new AutoActionDisplayGroup("Plugin.Title", AutoRuleAction.Plugin),
             new AutoActionDisplayGroup("Auto.GroupNotice", AutoRuleAction.ShowOsd, AutoRuleAction.ShowQuickPanel, AutoRuleAction.HideQuickPanel)
         });
     }

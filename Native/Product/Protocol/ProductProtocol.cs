@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using SonicRoute.Core;
+using SonicRoute.Native.Product.Views;
 using SonicRoute.StoreInterop;
 using SonicRoute.Updates;
 
@@ -25,7 +26,13 @@ internal static class ProductProtocol
         // or failure during an update instead of exiting successfully with no response.
         if (args.Length > 0 && args[0] == "--control") return true;
         if (!UpdateBootstrap.BeforeStartup(args, profile.DataDirectory, profile.Edition, profile.IsPackaged,
-            profile.MutexName, message => Console.Error.WriteLine(message), AppRuntimeIdentity.Current.CommandEdition,
+            profile.MutexName, message =>
+            {
+                Program.SetEarlyLanguage();
+                string localized = L10n.T(message);
+                if (profile.IsIsolated) Console.Error.WriteLine(localized);
+                else NativeDialogs.ShowWarning(0, BuildIdentity.DisplayName, localized);
+            }, AppRuntimeIdentity.Current.CommandEdition,
             profile.EnsureInstallTarget)) return false;
         if (UpdateBootstrap.Pending != null) args = [];
         return RestartCoordinator.CompleteHandoff(ref args);

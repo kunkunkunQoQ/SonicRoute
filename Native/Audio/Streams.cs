@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -102,35 +103,10 @@ internal sealed unsafe class PcmRender : AudioStream
             if (FloatOutput)
             {
                 var pcm = new Span<float>((void*)target, (int)frames * channels);
+                bool softLimit = gain > 1f;
                 if (channels == 2)
                 {
-                    int i = 0;
-                    if (Vector256.IsHardwareAccelerated && stereo.Length >= 8)
-                    {
-                        var vMin = Vector256.Create(-1f);
-                        var vMax = Vector256.Create(1f);
-                        ref float srcRef = ref MemoryMarshal.GetReference(stereo);
-                        ref float dstRef = ref MemoryMarshal.GetReference(pcm);
-                        int limit = stereo.Length - 8;
-                        if (gain == 1f)
-                        {
-                            for (; i <= limit; i += 8)
-                            {
-                                var v = Vector256.LoadUnsafe(ref srcRef, (nuint)i);
-                                Vector256.MinNative(vMax, Vector256.MaxNative(vMin, v)).StoreUnsafe(ref dstRef, (nuint)i);
-                            }
-                        }
-                        else
-                        {
-                            var vGain = Vector256.Create(gain);
-                            for (; i <= limit; i += 8)
-                            {
-                                var v = Vector256.LoadUnsafe(ref srcRef, (nuint)i) * vGain;
-                                Vector256.MinNative(vMax, Vector256.MaxNative(vMin, v)).StoreUnsafe(ref dstRef, (nuint)i);
-                            }
-                        }
-                    }
-                    for (; i < stereo.Length; i++) pcm[i] = Math.Clamp(stereo[i] * gain, -1f, 1f);
+                    ProcessLoopbackSupport.ApplyGainFloat(stereo, pcm, gain);
                 }
                 else if (channels == 8 && Avx2.IsSupported)
                 {
@@ -143,20 +119,34 @@ internal sealed unsafe class PcmRender : AudioStream
                     for (; i <= stereo.Length - 8; i += 8, dst += 32)
                     {
                         var f = Vector256.LoadUnsafe(ref srcRef, (nuint)i) * vScale;
-                        f = Vector256.MinNative(hi, Vector256.MaxNative(lo, f));
+                        f = softLimit ? ProcessLoopbackSupport.SoftLimitVector256(f) : Vector256.MinNative(hi, Vector256.MaxNative(lo, f));
                         WriteSurround(ref dstRef, dst, f);
                     }
                     for (; i < stereo.Length; i += 2, dst += 8)
-                        Vector256.Create(Math.Clamp(stereo[i] * gain, -1f, 1f), Math.Clamp(stereo[i + 1] * gain, -1f, 1f),
-                            0f, 0f, 0f, 0f, 0f, 0f).StoreUnsafe(ref dstRef, (nuint)dst);
+                    {
+                        float l = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i] * gain) : Math.Clamp(stereo[i] * gain, -1f, 1f);
+                        float r = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i + 1] * gain) : Math.Clamp(stereo[i + 1] * gain, -1f, 1f);
+                        Vector256.Create(l, r, 0f, 0f, 0f, 0f, 0f, 0f).StoreUnsafe(ref dstRef, (nuint)dst);
+                    }
                 }
                 else
                 {
                     pcm.Clear();
-                    for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += channels)
+                    if (softLimit)
                     {
-                        pcm[dst] = Math.Clamp(stereo[i] * gain, -1f, 1f);
-                        pcm[dst + 1] = Math.Clamp(stereo[i + 1] * gain, -1f, 1f);
+                        for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += channels)
+                        {
+                            pcm[dst] = ProcessLoopbackSupport.SoftLimitSample(stereo[i] * gain);
+                            pcm[dst + 1] = ProcessLoopbackSupport.SoftLimitSample(stereo[i + 1] * gain);
+                        }
+                    }
+                    else
+                    {
+                        for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += channels)
+                        {
+                            pcm[dst] = Math.Clamp(stereo[i] * gain, -1f, 1f);
+                            pcm[dst + 1] = Math.Clamp(stereo[i + 1] * gain, -1f, 1f);
+                        }
                     }
                 }
             }
@@ -164,6 +154,14 @@ internal sealed unsafe class PcmRender : AudioStream
             {
                 var pcm = new Span<short>((void*)target, stereo.Length);
                 if (gain == 1f) ProcessLoopbackSupport.FloatToPcm16(stereo, pcm);
+                else if (gain > 1f)
+                {
+                    for (int i = 0; i < stereo.Length; i++)
+                    {
+                        float s = ProcessLoopbackSupport.SoftLimitSample(stereo[i] * gain);
+                        pcm[i] = (short)Math.Clamp((int)MathF.Round(s * 32768f), short.MinValue, short.MaxValue);
+                    }
+                }
                 else
                 {
                     for (int i = 0; i < stereo.Length; i++)
@@ -215,6 +213,7 @@ internal sealed unsafe class PcmRender : AudioStream
                 int channels = Settings.Format.Channels;
                 var pcm = new Span<float>((void*)target, (int)frames * channels);
                 float scale = gain / 32768f;
+                bool softLimit = gain > 1f;
                 if (channels == 2 && Vector256.IsHardwareAccelerated && stereo.Length >= 8)
                 {
                     var vScale = Vector256.Create(scale);
@@ -228,10 +227,12 @@ internal sealed unsafe class PcmRender : AudioStream
                         var s16 = Vector128.LoadUnsafe(ref srcRef, (nuint)i);
                         var (lo, hi) = Vector128.Widen(s16);
                         var f = Vector256.ConvertToSingle(Vector256.Create(lo, hi)) * vScale;
-                        if (gain > 1f || gain < -1f) f = Vector256.MinNative(vMax, Vector256.MaxNative(vMin, f));
+                        if (softLimit) f = ProcessLoopbackSupport.SoftLimitVector256(f);
+                        else if (gain < -1f) f = Vector256.MinNative(vMax, Vector256.MaxNative(vMin, f));
                         f.StoreUnsafe(ref dstRef, (nuint)i);
                     }
-                    for (; i < stereo.Length; i++) pcm[i] = Math.Clamp(stereo[i] * scale, -1f, 1f);
+                    for (; i < stereo.Length; i++)
+                        pcm[i] = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i] * scale) : Math.Clamp(stereo[i] * scale, -1f, 1f);
                 }
                 else if (channels == 8 && Avx2.IsSupported)
                 {
@@ -244,28 +245,41 @@ internal sealed unsafe class PcmRender : AudioStream
                     for (; i <= stereo.Length - 8; i += 8, dst += 32)
                     {
                         var f = Vector256.ConvertToSingle(Avx2.ConvertToVector256Int32(Vector128.LoadUnsafe(ref srcRef, (nuint)i))) * vScale;
-                        if (gain > 1f || gain < -1f) f = Vector256.MinNative(hi, Vector256.MaxNative(lo, f));
+                        if (softLimit) f = ProcessLoopbackSupport.SoftLimitVector256(f);
+                        else if (gain < -1f) f = Vector256.MinNative(hi, Vector256.MaxNative(lo, f));
                         WriteSurround(ref dstRef, dst, f);
                     }
                     for (; i < stereo.Length; i += 2, dst += 8)
-                        Vector256.Create(Math.Clamp(stereo[i] * scale, -1f, 1f), Math.Clamp(stereo[i + 1] * scale, -1f, 1f),
-                            0f, 0f, 0f, 0f, 0f, 0f).StoreUnsafe(ref dstRef, (nuint)dst);
+                    {
+                        float l = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i] * scale) : Math.Clamp(stereo[i] * scale, -1f, 1f);
+                        float r = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i + 1] * scale) : Math.Clamp(stereo[i + 1] * scale, -1f, 1f);
+                        Vector256.Create(l, r, 0f, 0f, 0f, 0f, 0f, 0f).StoreUnsafe(ref dstRef, (nuint)dst);
+                    }
                 }
                 else
                 {
                     if (channels != 2) pcm.Clear();
                     for (int i = 0, dst = 0; i < stereo.Length; i += 2, dst += channels)
                     {
-                        pcm[dst] = Math.Clamp(stereo[i] * scale, -1f, 1f);
-                        pcm[dst + 1] = Math.Clamp(stereo[i + 1] * scale, -1f, 1f);
+                        pcm[dst] = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i] * scale) : Math.Clamp(stereo[i] * scale, -1f, 1f);
+                        pcm[dst + 1] = softLimit ? ProcessLoopbackSupport.SoftLimitSample(stereo[i + 1] * scale) : Math.Clamp(stereo[i + 1] * scale, -1f, 1f);
                     }
                 }
             }
             else
             {
                 var pcm = new Span<short>((void*)target, stereo.Length);
-                for (int i = 0; i < stereo.Length; i++)
-                    pcm[i] = (short)Math.Clamp((int)MathF.Round(stereo[i] * gain), short.MinValue, short.MaxValue);
+                if (gain > 1f)
+                {
+                    float scale = gain / 32768f;
+                    for (int i = 0; i < stereo.Length; i++)
+                        pcm[i] = (short)Math.Clamp((int)MathF.Round(ProcessLoopbackSupport.SoftLimitSample(stereo[i] * scale) * 32768f), short.MinValue, short.MaxValue);
+                }
+                else
+                {
+                    for (int i = 0; i < stereo.Length; i++)
+                        pcm[i] = (short)Math.Clamp((int)MathF.Round(stereo[i] * gain), short.MinValue, short.MaxValue);
+                }
             }
             committed = frames;
         }
@@ -541,12 +555,12 @@ internal sealed unsafe class ProcessCapture : AudioStream
             {
                 try
                 {
-                    int length = checked((int)frames * CapturedPcm.FrameBytes);
-                    if (length > 192_000) throw new InvalidDataException("Unexpected process capture packet larger than one second.");
-                    if (length == 0) return;
+                    int frameCount = checked((int)frames);
+                    if (frameCount > CapturedPcm.SampleRate) throw new InvalidDataException("Unexpected process capture packet larger than one second.");
+                    if (frameCount == 0) return;
                     bool silent = (flags & 2) != 0;
                     if (!silent && data == 0) throw new InvalidDataException("A process capture packet has no PCM buffer.");
-                    int sampleCount = length / sizeof(short);
+                    int sampleCount = checked(frameCount * CapturedPcm.Channels);
                     ReadOnlySpan<float> floatInput = default;
                     ReadOnlySpan<short> pcmInput = default;
                     if (!silent)
@@ -563,16 +577,18 @@ internal sealed unsafe class ProcessCapture : AudioStream
                             if (!pcmInput.ContainsAnyExceptInRange((short)-1, (short)1)) silent = true;
                         }
                     }
-                    packet = _packets.Rent(length, TrackTiming(flags, position, qpc), silent);
-                    var samples = packet.Buffer.AsSpan(0, length);
+                    packet = _packets.Rent(frameCount, TrackTiming(flags, position, qpc), silent);
+                    var samples = packet.Samples.AsSpan(0, sampleCount);
                     if (silent) samples.Clear();
                     else if (_floatSamples)
                     {
-                        var pcmOut = MemoryMarshal.Cast<byte, short>(samples);
-                        ProcessLoopbackSupport.FloatToPcm16(floatInput, pcmOut);
-                        if (!pcmOut.ContainsAnyExcept((short)0)) packet.MarkSilent();
+                        ProcessLoopbackSupport.SanitizeFloat(floatInput, samples);
+                        if (!samples.ContainsAnyExcept(0f)) packet.MarkSilent();
                     }
-                    else MemoryMarshal.AsBytes(pcmInput).CopyTo(samples);
+                    else
+                    {
+                        ProcessLoopbackSupport.Pcm16ToFloat(pcmInput, samples);
+                    }
                 }
                 finally { Com.Check(((delegate* unmanaged[Stdcall]<nint,uint,int>)reader.Slot(4))(reader.Handle,frames),"IAudioCaptureClient.ReleaseBuffer"); }
                 if (!_verified)
@@ -581,7 +597,18 @@ internal sealed unsafe class ProcessCapture : AudioStream
                     ProcessLoopbackSupport.ConfirmPcm(_excludeProcessTree);
                 }
                 if (sharedPacket != null) sharedPacket(packet);
-                else samplesPacket!(MemoryMarshal.Cast<byte,short>(packet.Bytes.Span));
+                else
+                {
+                    short[] pcm16 = ArrayPool<short>.Shared.Rent(packet.SampleCount);
+                    try
+                    {
+                        var slice = pcm16.AsSpan(0, packet.SampleCount);
+                        if (packet.Silent) slice.Clear();
+                        else ProcessLoopbackSupport.FloatToPcm16(packet.Span, slice);
+                        samplesPacket!(slice);
+                    }
+                    finally { ArrayPool<short>.Shared.Return(pcm16); }
+                }
             }
             finally { packet?.Release(); }
         }

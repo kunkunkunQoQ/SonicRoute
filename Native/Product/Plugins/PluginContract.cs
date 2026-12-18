@@ -1,0 +1,145 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using SonicRoute.Core.Models;
+
+namespace SonicRoute.Native.Product;
+
+// Keep v1 settings and the DLL ABI string-valued. Manifests may also use JSON
+// boolean and integer literals for defaults.
+internal sealed class PluginDefaultConverter : JsonConverter<string>
+{
+    public override string Read(ref Utf8JsonReader reader, Type type, JsonSerializerOptions options) =>
+        reader.TokenType switch
+        {
+            JsonTokenType.String => reader.GetString()!,
+            JsonTokenType.True => "true",
+            JsonTokenType.False => "false",
+            JsonTokenType.Number when reader.TryGetInt32(out int n) => n.ToString(CultureInfo.InvariantCulture),
+            _ => throw new JsonException()
+        };
+
+    public override void Write(Utf8JsonWriter writer, string value, JsonSerializerOptions options) =>
+        writer.WriteStringValue(value);
+}
+
+internal sealed record PluginField(string Key, string Name, string[] Choices,
+    [property: JsonConverter(typeof(PluginDefaultConverter))] string Default,
+    string Type = "enum", int? Min = null, int? Max = null, int? MaxLength = null)
+{
+    public string[] Choices { get; init; } = Choices ?? [];
+
+    internal bool Accepts(string? value) => value != null && Type switch
+    {
+        "enum" => Choices.Contains(value),
+        "bool" => value is "true" or "false",
+        "int" => int.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out int n) &&
+            n >= (Min ?? 0) && n <= (Max ?? 100) && value == n.ToString(CultureInfo.InvariantCulture),
+        "string" => value.Length <= (MaxLength ?? 128) && !value.Any(char.IsControl),
+        _ => false
+    };
+
+    internal void Validate()
+    {
+        PluginManifest.Check(PluginManifest.Identifier(Key) && PluginManifest.Label(Name) &&
+            (Type == "enum" ? Choices.Length is >= 2 and <= 64 && Choices.All(PluginManifest.Label) &&
+                Choices.Distinct().Count() == Choices.Length : Choices.Length == 0) &&
+            (Type == "int" ? (Min ?? 0) >= -1_000_000_000 && (Max ?? 100) <= 1_000_000_000 &&
+                (Min ?? 0) < (Max ?? 100) : Min == null && Max == null) &&
+            (Type == "string" ? (MaxLength ?? 128) is >= 1 and <= 128 : MaxLength == null) && Accepts(Default));
+    }
+}
+
+internal sealed record PluginNode(string Id, string Kind, string Name, PluginField? Parameter = null,
+    Dictionary<string, string>? Names = null)
+{
+    internal string Label => PluginManifest.Localize(Name, Names);
+}
+
+internal sealed record PluginManifest(int Api, string Id, string Name, string Version, string Runtime, string Entry,
+    string[] Permissions, PluginNode[] Nodes, PluginField[]? SettingsSchema = null, string? Installer = null,
+    Dictionary<string, string>? Names = null, string? Driver = null)
+{
+    internal string? DriverInstaller => Driver ?? Installer;
+    internal string Title => Localize(Name, Names);
+    internal static string Localize(string fallback, Dictionary<string, string>? names) =>
+        names?.GetValueOrDefault(L10n.CurrentLanguage) ?? names?.GetValueOrDefault("en-US") ?? fallback;
+
+    internal static void Check([System.Diagnostics.CodeAnalysis.DoesNotReturnIf(false)] bool valid)
+    {
+        if (!valid) throw new InvalidDataException(L10n.T("Plugin.Invalid"));
+    }
+
+    internal static bool Label(string? s) => !string.IsNullOrWhiteSpace(s) && s.Length <= 96 &&
+        !s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
+    internal static bool Identifier(string? s) => s is { Length: > 0 and <= 64 } &&
+        char.IsAsciiLetterLower(s[0]) && s.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_' or '.')
+        && !s.EndsWith('.') && !s.Contains("..") && PluginFiles.SafeSegment(s);
+
+    internal void Validate()
+    {
+        Check(Api == 1 && Identifier(Id) && Label(Name) && Label(Version) && Runtime is "process" or "native_dsp"
+            && (Names == null || Names.Values.All(Label)) && Entry != null
+            && Entry.EndsWith(Runtime == "process" ? ".exe" : ".dll", StringComparison.OrdinalIgnoreCase)
+            && Permissions is { Length: > 0 and <= 16 } && Nodes is { Length: <= 32 });
+        var expected = new HashSet<string>();
+        var keys = new HashSet<string>();
+        foreach (var n in Nodes)
+        {
+            Check(n != null && Identifier(n.Id) && keys.Add(n.Id) && Label(n.Name) && (n.Names == null || n.Names.Values.All(Label)));
+            Check(Runtime == "process" ? n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action"
+                : Nodes.Length == 1 && n.Kind == "audio_dsp");
+            if (n.Parameter != null)
+            {
+                Check(n.Parameter.Type == "enum" && n.Kind is "automation_trigger" or "automation_action");
+                n.Parameter.Validate();
+            }
+            expected.Add(n.Kind);
+        }
+        if (Runtime == "process")
+            foreach (string p in Permissions)
+                if (p is "control" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "events.subscribe" or "audio.analysis")
+                    expected.Add(p);
+        if (DriverInstaller is { } installer)
+        {
+            Check((Driver == null || Installer == null) && expected.Contains("audio_sink") && installer.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+                && !installer.Equals(Entry, StringComparison.OrdinalIgnoreCase));
+            expected.Add("driver_installer");
+        }
+        Check(Permissions.Length == expected.Count && expected.SetEquals(Permissions));
+        keys.Clear();
+        Check(SettingsSchema == null || SettingsSchema.Length <= 32);
+        foreach (var field in SettingsSchema ?? [])
+        {
+            Check(field != null && keys.Add(field.Key));
+            field.Validate();
+        }
+    }
+}
+
+internal sealed record PluginRoute(string[] Outputs, int Volume, bool Muted, Dictionary<string, MirrorGainState> Gains);
+internal sealed record PluginState
+{
+    public string? Approval { get; set; }
+    public bool Tripped { get; set; }
+    public string? LastError { get; set; }
+    public Dictionary<string, string> Settings { get; init; } = [];
+    public Dictionary<string, PluginRoute> Sources { get; init; } = [];
+    public Dictionary<string, MirrorGainState> Outputs { get; init; } = [];
+    public string? Target { get; set; }
+    public string? Edge { get; set; }
+}
+
+internal sealed record PluginFrame(string Type, string? Token = null, int Api = 1, string? Node = null,
+    string? Stream = null, string? Map = null, string? Signal = null, string? Value = null,
+    string? Id = null, bool Ok = false, string? Text = null, string? Verb = null, string[]? Args = null,
+    Dictionary<string, string>? Settings = null, string? Data = null, string[]? Nodes = null, JsonElement? Ui = null,
+    PluginCapabilities? Capabilities = null);
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
+[JsonSerializable(typeof(PluginManifest))]
+[JsonSerializable(typeof(PluginFrame))]
+[JsonSerializable(typeof(PluginState))]
+[JsonSerializable(typeof(Dictionary<string, string>))]
+internal sealed partial class PluginJson : JsonSerializerContext;

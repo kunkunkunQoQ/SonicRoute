@@ -39,6 +39,11 @@ internal sealed class ProductRouting : IDisposable
 
     internal string? ReadPlaybackRoute(int pid, bool includeSelection, out HashSet<string>? selected)
     {
+        if (LocalAppOutputMirrors.LogicalPrimary(pid) is { } plugin)
+        {
+            selected = includeSelection ? AppPlaybackOutputs.GetSelected(pid, LocalAppOutputMirrors.PluginOnly(pid) ? plugin : PcRoutingApi.GetPersistedEndpoint(pid, EDataFlow.eRender)) : null;
+            return plugin;
+        }
 #if SONICROUTE_PHONE
         if (LocalAppOutputMirrors.GetExclusivePhone(pid, out _) is { } phone)
         {
@@ -127,8 +132,6 @@ internal sealed class ProductRouting : IDisposable
         _drained.Task.GetAwaiter().GetResult();
         AppPlaybackRestore.StopAsync().GetAwaiter().GetResult();
         LocalAppOutputMirrors.ShutdownAsync().GetAwaiter().GetResult();
-#if SONICROUTE_PHONE
         PhoneMirrorIsolation.Shutdown();
-#endif
     }
 }

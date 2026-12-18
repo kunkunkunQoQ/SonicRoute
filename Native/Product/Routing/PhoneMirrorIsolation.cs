@@ -1,4 +1,3 @@
-#if SONICROUTE_PHONE
 using System.Runtime.InteropServices;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
@@ -202,7 +201,7 @@ internal static partial class PhoneMirrorIsolation
             using var vol = Endpoints.Activate(dev, Endpoints.VolumeInterface);
             return (vol.UInt32(15) != 0, true);
         }
-        catch (COMException) { return (false, false); }
+        catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("Routing.PhoneIsolation.ReadMute", ex); return (false, false); }
     }
 
     private static bool WriteMute(string id, bool muted, bool allowDefault)
@@ -216,7 +215,7 @@ internal static partial class PhoneMirrorIsolation
             Endpoints.SetMute(vol, endpoint: true, muted, MuteContext);
             return true;
         }
-        catch (COMException) { return false; }
+        catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("Routing.PhoneIsolation.WriteMute", ex); return false; }
     }
 
     private static HashSet<string> Defaults(Endpoints devices)
@@ -272,11 +271,11 @@ internal static partial class PhoneMirrorIsolation
                 if (!hardware)
                 {
                     try { hardware = AndroidAudioHost.IsHardwareRenderBus(Endpoints.ConnectedAdapterId(dev)); }
-                    catch (COMException) { }
+                    catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("Routing.PhoneIsolation.AdapterId", ex); }
                 }
                 candidates.Add((output.Id, (hardware ? 4 : dormant ? 0 : 2) + (volume.UInt32(15) != 0 ? 1 : 0)));
             }
-            catch (COMException) { /* An endpoint whose state is unknown cannot be reserved. */ }
+            catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("Routing.PhoneIsolation.Candidates", ex); }
         }
         return candidates.OrderByDescending(c => c.Rank).Select(c => c.Id).ToArray();
     }
@@ -357,4 +356,3 @@ internal static partial class PhoneMirrorIsolation
         public void Dispose() { }
     }
 }
-#endif

@@ -70,6 +70,8 @@ internal sealed partial class PhoneDevicePageView
             Tooltip = L10n.T("Phone.UnlinkAppUnavailable") });
     }
 
+    private string _manualAppAddress = "";
+
     private float RenderAppConnection(D2dTarget g, UiThemePalette t, float x, float y, float w)
     {
         if (_nearbyPairing is { } pairing) return RenderNearbyPairing(g, t, x, y, w, pairing);
@@ -88,7 +90,7 @@ internal sealed partial class PhoneDevicePageView
         float topBlockH = MathF.Max(iconSide, headerTextH);
         float bodyHeight = topBlockH + (beside ? 0f : 40f);
         float candidatesH = _appCandidates.Length == 0 ? 0f : 11f + 40f * _appCandidates.Length - 8f;
-        var card = new UiRect(x, y, w, pad * 2 + bodyHeight + candidatesH);
+        var card = new UiRect(x, y, w, pad * 2 + bodyHeight + candidatesH + (_appSearchComplete ? 42f : 0f));
         UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
 
         var iconBox = new UiRect(x + pad, y + pad + (topBlockH - iconSide) * 0.5f, iconSide, iconSide);
@@ -119,6 +121,17 @@ internal sealed partial class PhoneDevicePageView
                     CandidateLabel(service), enabled: !_busy, fontSize: 12f, icon: UiIcon.Phone);
                 row += 40f;
             }
+        }
+        if (_appSearchComplete)
+        {
+            string label = L10n.T("Phone.PairAndConnect");
+            float buttonWidth = MathF.Min(inner * .48f, PhoneTextWidth(label, 12f, 600) + 24f);
+            var box = new UiRect(x + pad, card.Bottom - pad - 32f, inner - buttonWidth - 8f, 32f);
+            UiPrimitives.DrawTextBox(g, t, _hit, "phone.app.address", box, _manualAppAddress, "192.168.x.x:port",
+                focused: _actions.ActiveInlineEditTag == "phone.app.address", fontSize: 12f, enabled: !_busy);
+            _hit.DescribeControl("phone.app.address", box, L10n.T("Phone.PairingAddressLabel"), UiAccessibleRole.TextBox, null, !_busy);
+            UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.app.direct",
+                new UiRect(box.Right + 8f, box.Y, buttonWidth, 32f), label, enabled: !_busy, fontSize: 12f);
         }
         return card.Bottom + DeviceCardGap;
     }
@@ -256,6 +269,20 @@ internal sealed partial class PhoneDevicePageView
     private bool HandleAppDeviceAction(string id, UiRect anchor)
     {
         var host = _actions.Host;
+        if (AndroidConnectionVisible && !_busy && _appSearchComplete && id == "phone.app.address")
+        {
+            _actions.StartInlineEdit(id, anchor, _manualAppAddress,
+                text => { _manualAppAddress = text; _actions.Invalidate(); },
+                (text, _) => _manualAppAddress = text, maxLength: 24);
+            return true;
+        }
+        if (AndroidConnectionVisible && !_busy && _appSearchComplete && id == "phone.app.direct")
+        {
+            _actions.CloseInlineEdit(commit: true);
+            if (AndroidMdnsDiscovery.ManualApp(_manualAppAddress) is { } target) BeginNearbyPairing(target);
+            else SetStatus(L10n.T("Phone.Err.InvalidAddress"), true);
+            return true;
+        }
         if (id == "phone.app.find")
         {
             SearchAppCandidates();
@@ -492,7 +519,7 @@ internal sealed partial class PhoneDevicePageView
                 _appDiscovery = null;
                 if (!AndroidConnectionVisible) return;
                 _appCandidates = found;
-                _appSearchComplete = failure == null;
+                _appSearchComplete = true; // The manual pairing address remains usable when discovery fails.
                 if (failure != null) SetStatus(PhonePreview.TranslateError(failure), true);
                 else _actions.Invalidate();
             })) searching.Dispose();

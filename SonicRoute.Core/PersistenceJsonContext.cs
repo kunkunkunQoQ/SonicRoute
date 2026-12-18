@@ -15,8 +15,11 @@ namespace SonicRoute.Core
     [JsonSerializable(typeof(AppCanvasLayout))]
     [JsonSerializable(typeof(Dictionary<string, AppCanvasLayout>))]
     [JsonSerializable(typeof(AppConfig))]
+    [JsonSerializable(typeof(AutoRuleCondition))]
+    [JsonSerializable(typeof(List<AutoRuleCondition>))]
     [JsonSerializable(typeof(AutoRule))]
     [JsonSerializable(typeof(List<AutoRule>))]
+    [JsonSerializable(typeof(SingleRuleTransferEnvelope))]
     [JsonSerializable(typeof(Dictionary<string, SavedPlaybackSelection>))]
     internal partial class PersistenceJsonContext : JsonSerializerContext
     {

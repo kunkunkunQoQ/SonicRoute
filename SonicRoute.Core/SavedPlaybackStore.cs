@@ -29,6 +29,8 @@ public sealed class SavedPlaybackSelection
             ?? ids.FirstOrDefault() ?? "";
     }
 
+    internal bool NeedsRestore => Outputs.Count > 1 || Preferred.StartsWith("plugin:", StringComparison.Ordinal);
+
     internal bool Matches(SavedPlaybackSelection other) =>
         string.Equals(Preferred, other.Preferred, StringComparison.OrdinalIgnoreCase)
         && Outputs.SequenceEqual(other.Outputs, StringComparer.OrdinalIgnoreCase);
@@ -78,7 +80,7 @@ public static class SavedPlaybackStore
     {
         if (string.IsNullOrWhiteSpace(appKey) || outputs == null || outputs.Any(string.IsNullOrWhiteSpace)) return false;
         var selection = new SavedPlaybackSelection(outputs, preferred);
-        return Update(appKey, selection.Outputs.Count > 1 ? selection : null, waitForWriter);
+        return Update(appKey, selection.NeedsRestore ? selection : null, waitForWriter);
     }
 
     public static bool TryClear() => Update(null, null);
@@ -186,7 +188,7 @@ public static class SavedPlaybackStore
         foreach (var item in saved)
         {
             if (string.IsNullOrWhiteSpace(item.Key) || item.Value == null) throw new JsonException("Invalid playback selection.");
-            if (item.Value.Outputs.Count > 1) entries[item.Key] = ReuseSelection(item.Key, item.Value);
+            if (item.Value.NeedsRestore) entries[item.Key] = ReuseSelection(item.Key, item.Value);
         }
         return entries;
     }

@@ -77,6 +77,7 @@ internal sealed class TrayMenuController
         items.Add(output);
         items.Add(mic);
         items.Add(favorites);
+        UiMenuItem.AddPlugin(items,"tray.menu");
         items.Add(UiMenuItem.Separator());
         items.Add(new UiMenuItem
         {

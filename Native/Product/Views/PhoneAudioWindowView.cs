@@ -513,6 +513,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _wired = true;
         var phone = _host.Phone;
         phone.Changed += OnPhoneChanged;
+        phone.SystemPlaybackFailed += SystemFailed;
         phone.StartTracking();
         var profile = phone.Store.Profile;
         if (!_linkSelected && profile is { LastDevice: not null, ManuallyDisconnected: false })
@@ -529,6 +530,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (!_wired) return;
         _wired = false;
         _host.Phone.Changed -= OnPhoneChanged;
+        _host.Phone.SystemPlaybackFailed -= SystemFailed;
     }
 
     private void CancelOpeningReconnect()
@@ -541,7 +543,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private void AttachCrossDeviceDrag()
     {
-        _dragRegistration ??= CrossDeviceDragHost.RegisterTarget(HitTestScreenDropZone, HandleExternalAppDrop);
+        _dragRegistration ??= CrossDeviceDragHost.RegisterTarget(HitTestScreenDropZone, HandleExternalAppDrop, HandleSystemDrop);
         if (!_dragSubscribed)
         {
             _dragSubscribed = true;
@@ -727,13 +729,15 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     private void EnsureDropGeometry()
     {
-        if (_dropAreaRect != ComputeDropAreaRect(WidthDip, HeightDip, _linkSelected))
+        if (_systemZones != (CrossDeviceDragHost.DraggedSystem != null) ||
+            _dropAreaRect != ComputeDropAreaRect(WidthDip, HeightDip, _linkSelected))
             RebuildDropZones(WidthDip, HeightDip);
     }
 
     private void RebuildDropZones(float widthDip, float heightDip)
     {
         _dropZones.Clear();
+        _systemZones = CrossDeviceDragHost.DraggedSystem != null;
         _dropAreaRect = ComputeDropAreaRect(widthDip, heightDip, _linkSelected);
         if (_windowsSelected != null || _linkSelected || _dropAreaRect.IsEmpty) return;
 
@@ -741,6 +745,12 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         var profile = phone.Store.Profile;
         var online = phone.Connections.ForFeature(profile.LastDevice, PhoneFeature.Playback);
         if (online == null) return;
+        if (CrossDeviceDragHost.DraggedSystem is { } system)
+        {
+            if (system.ProfileId == profile.Id && system.Device != null &&
+                AndroidDeviceIdentity.SameAttachment(system.Device, online)) BuildSystemZones();
+            return;
+        }
 
         string phoneKey = AndroidDeviceIdentity.Key(online);
         IReadOnlyList<AndroidOutputSink> sinks = profile.OutputSinks is { Count: > 0 } configured

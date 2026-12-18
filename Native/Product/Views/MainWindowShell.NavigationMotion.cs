@@ -15,9 +15,10 @@ internal sealed partial class MainWindowShell
         new("nav.Devices", "Phone.Title", UiIcon.Devices),
 #endif
         new("nav.Hotkeys", "Nav.Hotkeys", UiIcon.Keyboard),
+        new("nav.Automation", "Nav.Automation", UiIcon.Automation),
+        new("nav.Plugins", "Plugin.Title", UiIcon.Plugins),
         new("nav.Theme", "Nav.Theme", UiIcon.Theme),
         new("nav.Settings", "Nav.Settings", UiIcon.Settings),
-        new("nav.Automation", "Nav.Automation", UiIcon.Automation),
         new("nav.Experimental", "Nav.Experimental", UiIcon.Experiment),
     ];
 
@@ -61,11 +62,11 @@ internal sealed partial class MainWindowShell
         Array.Clear(_navigationHighlights);
         _navigationAnimating = _navigationDirty = false;
         _selectedHighlight = 0;
-        _navigationMotion[(int)_currentTab].Selection.Set(1f);
+        _navigationMotion[(int)_currentTab].Selection.Set(_extension==null?1f:0f);
         ref var highlight = ref _navigationHighlights[0];
         highlight.Tab = _currentTab;
         highlight.Offset.Set(ItemOffset(_currentTab));
-        highlight.Opacity.Set(1f);
+        highlight.Opacity.Set(_extension==null?1f:0f);
         highlight.Travel.Set(1f);
         _sidebarMotion.Set(_sidebarWidth = SidebarTargetWidth);
         FinishPageMotion();
@@ -212,7 +213,7 @@ internal sealed partial class MainWindowShell
             var item = NavigationItems[i];
             var rect = row.Offset(0f, ItemOffset((MainNavTab)i));
             var motion = _navigationMotion[i];
-            bool selected = (int)_currentTab == i;
+            bool selected = _extension == null && (int)_currentTab == i;
             string label = L10n.T(item.LabelKey);
             if (registerTargets)
             {

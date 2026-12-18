@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "Имя и ретранслятор",
   "WindowsLink.Off": "Выкл.",
   "WindowsLink.On": "Вкл.",
-  "WindowsLink.ConnectedCount": "Подключено: {0}"
+  "WindowsLink.ConnectedCount": "Подключено: {0}",
+  "WindowsLink.File.PermissionsTitle": "Локальные права обмена файлами",
+  "WindowsLink.File.PermissionsHint": "Независимо от обмена звуком и выключено по умолчанию. При включении сопряжённые ПК могут отправлять файлы в локальную папку приёма и просматривать только разрешённые ниже локальные папки.",
+  "WindowsLink.File.SystemDrive": "Если открыть доступ к системному диску {0}, сопряжённые ПК смогут просматривать и копировать доступные вам файлы, включая личные данные. Открыть доступ ко всему диску?",
+  "WindowsLink.File.SharedFoldersTitle": "Разрешённые общие папки",
+  "WindowsLink.File.AddSharedFolder": "Добавить папку",
+  "WindowsLink.File.RemoveSharedFolder": "Удалить общую папку",
+  "WindowsLink.File.NoSharedFolders": "Общие папки не добавлены (сопряжённые ПК могут только отправлять файлы в папку приёма).",
+  "WindowsLink.File.SharedRoots": "Общие папки",
+  "WindowsLink.File.RemoteDisabled": "Обмен файлами отключён на удалённом ПК.",
+  "WindowsLink.File.RemoteNoSharedFolders": "На удалённом ПК ещё не добавлены общие папки."
 }

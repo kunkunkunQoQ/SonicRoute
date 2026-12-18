@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "Nom et relais",
   "WindowsLink.Off": "Désactivé",
   "WindowsLink.On": "Activé",
-  "WindowsLink.ConnectedCount": "{0} connecté(s)"
+  "WindowsLink.ConnectedCount": "{0} connecté(s)",
+  "WindowsLink.File.PermissionsTitle": "Autorisations locales de partage de fichiers",
+  "WindowsLink.File.PermissionsHint": "Indépendant du partage audio et désactivé par défaut. Activé, les PC appairés peuvent envoyer des fichiers dans votre dossier de réception local et parcourir uniquement les dossiers locaux autorisés ci-dessous.",
+  "WindowsLink.File.SystemDrive": "Le partage du lecteur système {0} permet aux PC associés de parcourir et copier tous les fichiers que vous pouvez lire, y compris vos données personnelles. Partager tout le lecteur ?",
+  "WindowsLink.File.SharedFoldersTitle": "Dossiers partagés autorisés",
+  "WindowsLink.File.AddSharedFolder": "Ajouter un dossier",
+  "WindowsLink.File.RemoveSharedFolder": "Retirer le dossier partagé",
+  "WindowsLink.File.NoSharedFolders": "Aucun dossier partagé ajouté (les PC appairés peuvent uniquement envoyer des fichiers vers votre dossier de réception).",
+  "WindowsLink.File.SharedRoots": "Dossiers partagés",
+  "WindowsLink.File.RemoteDisabled": "Le partage de fichiers est désactivé sur le PC distant.",
+  "WindowsLink.File.RemoteNoSharedFolders": "Le PC distant n'a encore partagé aucun dossier."
 }

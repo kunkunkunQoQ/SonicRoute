@@ -36,7 +36,7 @@ internal sealed class WindowsLinkSend(CancellationToken session, bool observeSig
 
     internal void Write(CapturedPcm pcm)
     {
-        if (observeSignal && !pcm.Silent && pcm.Bytes.Span.ContainsAnyExcept((byte)0))
+        if (observeSignal && !pcm.Silent && !ProcessLoopbackSupport.IsFloatSilent(pcm.Span))
         {
             Volatile.Write(ref _hasSignal, 1);
             Interlocked.Exchange(ref _nextSignal, null)?.TrySetResult();
@@ -49,22 +49,36 @@ internal sealed class WindowsLinkSend(CancellationToken session, bool observeSig
     internal async Task PumpAsync(WindowsLinkPeer peer, Guid id)
     {
         var token = Token;
-        while (await _available.Reader.WaitToReadAsync(token).ConfigureAwait(false))
+        byte[] pcm16Buffer = ArrayPool<byte>.Shared.Rent(4096);
+        try
         {
-            _available.Reader.TryRead(out _);
-            while (_queue.Take() is { } packet)
+            while (await _available.Reader.WaitToReadAsync(token).ConfigureAwait(false))
             {
-                try
+                _available.Reader.TryRead(out _);
+                while (_queue.Take() is { } packet)
                 {
-                    if (Stopwatch.GetElapsedTime(packet.Timing.Arrival) > TimeSpan.FromMilliseconds(120)) continue;
-                    var bytes = packet.Bytes;
-                    for (int offset = 0; offset < bytes.Length; offset += WindowsLinkProtocol.MaxPcm)
-                        await peer.SendAsync(WindowsLinkMessage.Pcm, id,
-                            bytes.Slice(offset, Math.Min(WindowsLinkProtocol.MaxPcm, bytes.Length - offset)), token).ConfigureAwait(false);
+                    try
+                    {
+                        if (Stopwatch.GetElapsedTime(packet.Timing.Arrival) > TimeSpan.FromMilliseconds(120)) continue;
+                        int pcm16Bytes = packet.Frames * CapturedPcm.Pcm16FrameBytes;
+                        if (pcm16Buffer.Length < pcm16Bytes)
+                        {
+                            ArrayPool<byte>.Shared.Return(pcm16Buffer);
+                            pcm16Buffer = ArrayPool<byte>.Shared.Rent(pcm16Bytes);
+                        }
+                        var encoded = pcm16Buffer.AsSpan(0, pcm16Bytes);
+                        if (packet.Silent) encoded.Clear();
+                        else ProcessLoopbackSupport.FloatToPcm16(packet.Span, MemoryMarshal.Cast<byte, short>(encoded));
+                        var bytes = pcm16Buffer.AsMemory(0, pcm16Bytes);
+                        for (int offset = 0; offset < bytes.Length; offset += WindowsLinkProtocol.MaxPcm)
+                            await peer.SendAsync(WindowsLinkMessage.Pcm, id,
+                                bytes.Slice(offset, Math.Min(WindowsLinkProtocol.MaxPcm, bytes.Length - offset)), token).ConfigureAwait(false);
+                    }
+                    finally { packet.Release(); }
                 }
-                finally { packet.Release(); }
             }
         }
+        finally { ArrayPool<byte>.Shared.Return(pcm16Buffer); }
     }
 
     internal void Cancel()

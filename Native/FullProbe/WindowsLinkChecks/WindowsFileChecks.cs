@@ -67,11 +67,48 @@ internal static class WindowsFileChecks
         var fromB = b.Connected(aid)!;
         Require(fromA.SupportsFiles && fromB.SupportsFiles, "files negotiated beside control protocol v1");
         Require(a.Files.ReceiveFolder(bid) == ReceiveDirectorySettings.GetDownloadsFolder(requireKnownFolder: true), "actual Downloads Known Folder");
+        Require(!a.FileSharingEnabled && !b.FileSharingEnabled, "file sharing is off by default and decoupled from audio sharing");
         string rxA = Make(root, "received-a"), rxB = Make(root, "received-b");
         a.Files.SetReceiveFolder(bid, rxA);
-        await a.Files.SetRemoteReceiveFolderAsync(fromA, rxB, token);
+        b.Files.SetReceiveFolder(aid, rxB);
+
+        // When FileSharingEnabled is off, Info must not leak local paths, and Browse/Push/Pull must return Access.
+        var disabledInfo = await a.Files.InfoAsync(fromA, token);
+        Require(!disabledInfo.FileSharingEnabled && disabledInfo.ReceiveFolder == "", "disabled file sharing hides local receive path");
+        await Expect(WindowsFileError.Access, () => Page(fromA, "", token));
+
+        // Legacy remote ChangeReceive (operation ordinal 2) must return Unsupported without disconnecting the session.
+        using (var legacyClient = await fromA.OpenFileAsync((WindowsFileOperation)2, rxB, null, token))
+        {
+            await Expect(WindowsFileError.Unsupported, async () => await legacyClient.Lane.ExpectAckAsync(token));
+        }
+        Require(a.Connected(bid) == fromA && b.Connected(aid) == fromB, "unsupported legacy ChangeReceive leaves control session intact");
+
+        // Enable file sharing independently on both peers (still zero shared folders -> cannot browse/pull arbitrary paths).
+        a.SetFileSharingEnabled(true);
+        b.SetFileSharingEnabled(true);
         var info = await a.Files.InfoAsync(fromA, token);
-        Require(info.ReceiveFolder == rxB && b.Files.ReceiveFolder(aid) == rxB, "remote directory change applies immediately");
+        Require(info.FileSharingEnabled && info.ReceiveFolder == rxB && b.Files.ReceiveFolder(aid) == rxB, "local receive directory change reflected in Info");
+        Require((await Page(fromA, "", token)).Entries.Length == 0, "empty shared-folder whitelist exposes nothing at root");
+        var systemDrive = Path.GetPathRoot(Environment.SystemDirectory)!;
+        await Expect(WindowsFileError.Access, () => Page(fromB, systemDrive, token));
+        await Expect(WindowsFileError.Access, () => Page(fromB, Path.GetDirectoryName(Environment.SystemDirectory)!, token));
+        await Expect(WindowsFileError.Access, () => Page(fromA, rxB, token));
+        Require(WindowsFileTree.IsPathWithin(@"D:\任意子目录", @"d:\") &&
+            WindowsFileTree.IsPathWithin(@"D:\", @"D:\") && !WindowsFileTree.IsPathWithin(@"E:\", @"D:\") &&
+            WindowsFileTree.IsPathWithin(@"D:\Share\a", @"D:\Share\") &&
+            !WindowsFileTree.IsPathWithin(@"D:\Share2", @"D:\Share\"), "drive and directory boundaries");
+        string drive = Path.GetPathRoot(rxB)!;
+        b.AddSharedFolder(drive);
+        Require((await Page(fromA, "", token)).Entries.Single().Location == drive, "explicit local drive visible");
+        _ = await Page(fromA, drive, token);
+        _ = await Page(fromA, rxB, token);
+        b.RemoveSharedFolder(drive);
+        await Expect(WindowsFileError.Access, () => Page(fromA, drive, token));
+        await Expect(WindowsFileError.Access, () => Page(fromA, rxB, token));
+        Console.WriteLine("PASS local drive whitelist, descendant access, boundary checks and revocation");
+        try { b.AddSharedFolder(@"\\server\share"); throw new InvalidOperationException("UNC share was accepted as shared folder."); }
+        catch (WindowsFileException error) when (error.Code == WindowsFileError.Path) { }
 
         string source = Make(root, "source");
         string file = Path.Combine(source, "测试 🚲 #100%.txt");
@@ -101,16 +138,11 @@ internal static class WindowsFileChecks
         Require(File.ReadAllBytes(Path.Combine(rxA, "reply.bin")).SequenceEqual(bytes), "reverse single file content");
         Console.WriteLine("PASS pairing alone enables direct receive-directory changes and bidirectional mixed transfers with conflicts");
 
-        var computer = (await Page(fromA, "", token)).Entries;
-        Require(Directory.GetLogicalDrives().All(drive => computer.Any(entry => entry.Directory && entry.Location == drive)) &&
-            computer.Any(entry => entry.Name == "Desktop") &&
-            computer.Single(entry => entry.Name == "Downloads").Location == ReceiveDirectorySettings.GetDownloadsFolder(requireKnownFolder: true),
-            "remote computer root lists all Windows drives and known folders");
-        var systemDrive = Path.GetPathRoot(Environment.SystemDirectory)!;
-        Require((await Page(fromB, systemDrive, token)).Entries.Length > 0 &&
-            (await Page(fromB, Path.GetDirectoryName(Environment.SystemDirectory)!, token)).Entries.Length > 0,
-            "reverse browse can open the system drive and its Windows folder directly");
         string browsed = Make(root, "browse-source");
+        b.AddSharedFolder(browsed);
+        var sharedRootEntries = (await Page(fromA, "", token)).Entries;
+        Require(sharedRootEntries.Length == 1 && sharedRootEntries[0].Name == "browse-source" &&
+            sharedRootEntries[0].Location == browsed, "remote root exposes only explicitly authorized shared folders");
         string child = Make(browsed, "传输子目录");
         Make(child, "空目录");
         string pagesFolder = Make(browsed, "page-items");
@@ -156,27 +188,29 @@ internal static class WindowsFileChecks
         Require(a.Files.StartPull(fromA, child, [changed], out var missing), "start deleted fixture");
         await missing.WaitAsync(token);
         Require(a.Files.Transfers.Get(bid) is { Phase: AndroidFilePhase.Failed, Text: "Changed" }, "deleted file fails stale selection");
-        Console.WriteLine("PASS both PCs browse all drive roots and known folders after pairing, with paged and recursive pull");
+        Console.WriteLine("PASS authorized whitelist browsing with paged and recursive pull");
 
-        Require(WindowsFileTree.LocalFolder(@"\\server\share\folder") == @"\\server\share\folder" &&
-            WindowsFileTree.LocalFolder("//server/share") == @"\\server\share", "ordinary UNC storage addresses are accepted");
-        foreach (string bad in new[] { "../source", @"\\server\pipe\sample", @"\\server\IPC$",
+        foreach (string bad in new[] { "../source", @"\\server\share\folder", "//server/share", @"\\server\pipe\sample", @"\\server\IPC$",
                      @"\\server\share\..\escape", @"\\?\C:\", @"\\.\PhysicalDrive0", "C:folder",
                      Path.Combine(browsed, "..", "source"), Path.Combine(browsed, "name:stream"),
                      Path.Combine(browsed, "CON.txt"), Path.Combine(browsed, "LPT¹"), Path.Combine(browsed, "trailing.") })
             await Expect(WindowsFileError.Path, () => Page(fromA, bad, token));
-        await Expect(WindowsFileError.Path, () => a.Files.SetRemoteReceiveFolderAsync(fromA, Path.Combine(browsed, ".."), token));
-        await Expect(WindowsFileError.Folder, () => a.Files.SetRemoteReceiveFolderAsync(fromA, Path.Combine(browsed, "missing"), token));
-        Require(b.Files.ReceiveFolder(aid) == rxB, "failed receive-directory changes preserve the previous path");
         string outside = Make(root, "outside");
         File.WriteAllText(Path.Combine(outside, "outside.txt"), "untouched");
         string linkPath = Path.Combine(browsed, "junction");
         CreateJunction(linkPath, outside);
-        var junction = (await Page(fromA, browsed, token)).Entries.Single(entry => entry.Name == "junction");
-        Require(junction.Directory && (await Page(fromA, linkPath, token)).Entries.Any(entry => entry.Name == "outside.txt"),
-            "ordinary Windows junctions are navigable");
+        Require((await Page(fromA, browsed, token)).Entries.All(entry => entry.Name != "junction"),
+            "escaping junction pointing outside shared whitelist is hidden from browse");
+        await Expect(WindowsFileError.Access, () => Page(fromA, linkPath, token));
+        string innerTarget = Make(browsed, "inner-target");
+        File.WriteAllText(Path.Combine(innerTarget, "inside.txt"), "allowed");
+        string innerLink = Path.Combine(browsed, "inner-junction");
+        CreateJunction(innerLink, innerTarget);
+        var junction = (await Page(fromA, browsed, token)).Entries.Single(entry => entry.Name == "inner-junction");
+        Require(junction.Directory && (await Page(fromA, innerLink, token)).Entries.Any(entry => entry.Name == "inside.txt"),
+            "junction staying inside the authorized shared folder remains navigable");
         await Pull(a, fromA, browsed, [junction], token);
-        Require(File.ReadAllText(Path.Combine(rxA, "junction", "outside.txt")) == "untouched", "junction target files can be pulled");
+        Require(File.ReadAllText(Path.Combine(rxA, "inner-junction", "inside.txt")) == "allowed", "in-scope junction target files can be pulled");
         string cycle = Make(browsed, "cycle");
         CreateJunction(Path.Combine(cycle, "again"), cycle);
         var cyclePick = (await Page(fromA, browsed, token)).Entries.Single(entry => entry.Name == "cycle");
@@ -206,7 +240,6 @@ internal static class WindowsFileChecks
         folderInfo.SetAccessControl(deny);
         try
         {
-            await Expect(WindowsFileError.Access, () => a.Files.SetRemoteReceiveFolderAsync(fromA, rxB, token));
             Require(a.Files.StartPush(fromA, [file], out var access), "start access fixture");
             await access.WaitAsync(token);
             Require(a.Files.Transfers.Get(bid) is { Phase: AndroidFilePhase.Failed, Text: "Access" }, "read-only destination returns an ACL error");
@@ -221,7 +254,7 @@ internal static class WindowsFileChecks
         folderInfo.SetAccessControl(deny);
         try
         {
-            await a.Files.SetRemoteReceiveFolderAsync(fromA, rxB, token);
+            b.Files.SetReceiveFolder(aid, rxB);
             var singleFile = Path.Combine(source, "file-only-drop.bin");
             File.WriteAllBytes(singleFile, bytes);
             await Push(a, fromA, [singleFile], token);
@@ -237,7 +270,7 @@ internal static class WindowsFileChecks
             deny.RemoveAccessRuleSpecific(fileOnly);
             folderInfo.SetAccessControl(deny);
         }
-        string deniedRead = Make(root, "cannot-list");
+        string deniedRead = Make(browsed, "cannot-list");
         var readInfo = new DirectoryInfo(deniedRead);
         var readAcl = readInfo.GetAccessControl();
         var readRule = new FileSystemAccessRule(user.User!, FileSystemRights.ListDirectory, AccessControlType.Deny);
@@ -250,7 +283,7 @@ internal static class WindowsFileChecks
             readInfo.SetAccessControl(readAcl);
         }
 
-        string listOnly = Make(root, "list-without-read-attributes");
+        string listOnly = Make(browsed, "list-without-read-attributes");
         string hiddenFolder = Make(listOnly, "hidden-folder");
         File.SetAttributes(hiddenFolder, FileAttributes.Directory | FileAttributes.Hidden);
         string hiddenFile = Path.Combine(listOnly, "hidden-system.txt");
@@ -283,7 +316,7 @@ internal static class WindowsFileChecks
             listAcl.RemoveAccessRuleSpecific(attributesRule);
             listInfo.SetAccessControl(listAcl);
         }
-        string largeDirectory = Make(root, "over-previous-directory-limit");
+        string largeDirectory = Make(browsed, "over-previous-directory-limit");
         const int largeDirectoryCount = 20_005;
         for (int i = 0; i < largeDirectoryCount; i++)
             File.Create(Path.Combine(largeDirectory, $"item-{i:D5}.txt")).Dispose();
@@ -462,6 +495,7 @@ internal static class WindowsFileChecks
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         var token = deadline.Token;
         string target = Make(root, "parallel-files");
+        receiver.SetFileSharingEnabled(true);
         receiver.Files.SetReceiveFolder(senderId, target);
         using var self = Process.GetCurrentProcess();
         byte[] data = new byte[128 * 1024];

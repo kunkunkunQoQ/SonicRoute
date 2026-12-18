@@ -17,16 +17,18 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
         return trust.ReceiveFolder ?? _downloads.Value;
     }
 
-    internal void SetReceiveFolder(string id, string? path, WindowsLinkPeer? sender = null, CancellationToken token = default)
+    internal void NotifyChanged() => Changed?.Invoke();
+
+    internal void SetReceiveFolder(string id, string? path, CancellationToken token = default)
     {
         try
         {
             token.ThrowIfCancellationRequested();
             using var folder = OpenFolder(path, write: true);
             token.ThrowIfCancellationRequested();
-            link.SetFileReceiveFolder(id, folder.Path, sender);
+            link.SetFileReceiveFolder(id, folder.Path);
         }
-        catch (Exception error) when (sender == null)
+        catch (Exception error)
         {
             WindowsFileDiagnostics.Record("SetLocalReceive", error, path);
             throw;
@@ -48,17 +50,6 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
         catch (Exception error) when (!token.IsCancellationRequested)
         {
             WindowsFileDiagnostics.Record("ReadInfo", error, request: client.Lane.Id);
-            throw;
-        }
-    }
-
-    internal async Task SetRemoteReceiveFolderAsync(WindowsLinkPeer peer, string path, CancellationToken token)
-    {
-        using var client = await peer.OpenFileAsync(WindowsFileOperation.ChangeReceive, path, null, token).ConfigureAwait(false);
-        try { await client.Lane.ExpectAckAsync(client.Token).ConfigureAwait(false); }
-        catch (Exception error) when (!token.IsCancellationRequested)
-        {
-            WindowsFileDiagnostics.Record("SetRemoteReceive", error, path, client.Lane.Id);
             throw;
         }
     }
@@ -169,17 +160,16 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
                     {
                         case WindowsFileOperation.Info:
                             await lane.WriteJsonAsync(WindowsLinkMessage.FileInfo,
-                                new WindowsFileInfo(ReceiveFolder(id)), Json.WindowsFileInfo, token).ConfigureAwait(false);
-                            break;
-                        case WindowsFileOperation.ChangeReceive:
-                            SetReceiveFolder(id, request.Folder, peer, token);
-                            await lane.AckAsync(token).ConfigureAwait(false);
+                                new WindowsFileInfo(link.FileSharingEnabled ? ReceiveFolder(id) : "", link.FileSharingEnabled),
+                                Json.WindowsFileInfo, token).ConfigureAwait(false);
                             break;
                         case WindowsFileOperation.Browse:
+                            if (!link.FileSharingEnabled) throw new WindowsFileException(WindowsFileError.Access);
                             await BrowseAsync(request.Folder, lane, token).ConfigureAwait(false);
                             break;
                         case WindowsFileOperation.Push:
                         case WindowsFileOperation.Pull:
+                            if (!link.FileSharingEnabled) throw new WindowsFileException(WindowsFileError.Access);
                             await BulkAsync(peer, request, lane, token).ConfigureAwait(false);
                             break;
                         default: throw new WindowsFileException(WindowsFileError.Unsupported);
@@ -201,11 +191,11 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
         token.ThrowIfCancellationRequested();
         if (address == "")
         {
-            await lane.WriteJsonAsync(WindowsLinkMessage.FilePage, new WindowsFilePage(ComputerFolders(), false),
+            await lane.WriteJsonAsync(WindowsLinkMessage.FilePage, new WindowsFilePage(SharedFoldersRoot(), false),
                 Json.WindowsFilePage, token).ConfigureAwait(false);
             return;
         }
-        using var directory = OpenFolder(address);
+        using var directory = OpenAuthorizedSharedFolder(address);
         using var entries = new WindowsFileTree.Entries(directory, request: lane.Id);
         WindowsFileEntry? next = entries.Next(token);
         do
@@ -226,21 +216,52 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
         } while (next != null);
     }
 
-    private WindowsFileEntry[] ComputerFolders()
+    private WindowsFileEntry[] SharedFoldersRoot()
     {
-        var locations = new List<WindowsFileEntry>();
-        Add("Desktop", () => Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory, Environment.SpecialFolderOption.DoNotVerify));
-        Add("Downloads", () => _downloads.Value);
-        foreach (string drive in Directory.GetLogicalDrives())
-            locations.Add(new(drive[..2], true, 0, 0, 0, Location: drive));
-        return locations.ToArray();
-
-        void Add(string name, Func<string> path)
+        var configured = link.SharedFolders;
+        if (configured.Length == 0) return [];
+        var locations = new List<WindowsFileEntry>(configured.Length);
+        var usedNames = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string raw in configured)
         {
-            try { locations.Add(new(name, true, 0, 0, 0, Location: WindowsFileTree.LocalFolder(path()))); }
-            catch (Exception error) when (error is IOException or System.Runtime.InteropServices.ExternalException or UnauthorizedAccessException)
-            { WindowsFileDiagnostics.Record("KnownFolder", error, name); }
+            try
+            {
+                string clean = WindowsFileTree.SharedFolder(raw);
+                using var opened = OpenFolder(clean, write: false);
+                _ = WindowsFileTree.VerifyShare(opened.Handle, clean);
+                string baseName = clean.Length == 3 ? clean[..2] : Path.GetFileName(clean);
+                if (string.IsNullOrEmpty(baseName)) continue;
+                string label = baseName;
+                for (int i = 1; !usedNames.Add(label); i++)
+                    label = AndroidFileTransfer.NumberedName(baseName, i);
+                locations.Add(new(label, true, 0, 0, 0, Location: clean));
+            }
+            catch (Exception error) when (error is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
+            {
+                WindowsFileDiagnostics.Record("SharedFolderRoot", error, raw);
+            }
         }
+        return locations.ToArray();
+    }
+
+    private WindowsFileTree.Folder OpenAuthorizedSharedFolder(string? address)
+    {
+        if (!link.FileSharingEnabled) throw new WindowsFileException(WindowsFileError.Access);
+        string normalized = WindowsFileTree.LocalFolder(address);
+        string? matchedRoot = null;
+        foreach (string allowed in link.SharedFolders)
+        {
+            if (WindowsFileTree.IsPathWithin(normalized, allowed))
+            {
+                matchedRoot = WindowsFileTree.SharedFolder(allowed);
+                break;
+            }
+        }
+        if (matchedRoot == null) throw new WindowsFileException(WindowsFileError.Access);
+        string allowedFinalPath;
+        using (var rootHandle = OpenFolder(matchedRoot, write: false))
+            allowedFinalPath = WindowsFileTree.VerifyShare(rootHandle.Handle, matchedRoot);
+        return OpenFolder(normalized, write: false, allowedRootFinalPath: allowedFinalPath);
     }
 
     private async Task BulkAsync(WindowsLinkPeer peer, WindowsFileRequest request, WindowsFileLane lane, CancellationToken transport)
@@ -256,7 +277,7 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
             {
                 token.ThrowIfCancellationRequested();
                 if (receiving) path = ReceiveFolder(peer.Id);
-                using var root = OpenFolder(path, write: receiving);
+                using var root = receiving ? OpenFolder(path, write: true) : OpenAuthorizedSharedFolder(path);
                 await lane.AckAsync(token).ConfigureAwait(false);
                 return receiving
                     ? await WindowsFileBatch.ReceiveAsync(lane, root, null, progress, token).ConfigureAwait(false)
@@ -278,9 +299,9 @@ internal sealed class WindowsLinkFiles(WindowsLink link)
     }
 
     private static AndroidFileProgress Initial(bool receiving) => new(AndroidFilePhase.Waiting, 0, 0, "", Receiving: receiving);
-    private static WindowsFileTree.Folder OpenFolder(string? path, bool write = false)
+    private static WindowsFileTree.Folder OpenFolder(string? path, bool write = false, string? allowedRootFinalPath = null)
     {
-        try { return WindowsFileTree.OpenRoot(path, write); }
+        try { return WindowsFileTree.OpenRoot(path, write, allowedRootFinalPath: allowedRootFinalPath); }
         catch (System.ComponentModel.Win32Exception error) when (error.NativeErrorCode is 2 or 3)
         { throw new WindowsFileException(WindowsFileError.Folder, inner: error); }
     }
@@ -318,9 +339,9 @@ internal sealed class WindowsRemoteBrowser(WindowsLinkPeer peer, string folder)
                     if (folder == "")
                     {
                         string path = WindowsFileTree.LocalFolder(item.Location);
-                        if (!item.Directory || item.Name is not ("Desktop" or "Downloads") &&
-                            (path.Length != 3 || !string.Equals(item.Name, path[..2], StringComparison.OrdinalIgnoreCase)))
-                            throw new WindowsFileException(WindowsFileError.Invalid);
+                        bool legacyDrive = path.Length == 3 && string.Equals(item.Name, path[..2], StringComparison.OrdinalIgnoreCase);
+                        if (!item.Directory) throw new WindowsFileException(WindowsFileError.Invalid);
+                        if (!legacyDrive) WindowsFileTree.RequireName(item.Name);
                     }
                     else if (item.Location != null)
                         throw new WindowsFileException(WindowsFileError.Invalid);

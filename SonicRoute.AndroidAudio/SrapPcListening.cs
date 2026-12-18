@@ -9,6 +9,7 @@ internal sealed class SrapPcListening : IAsyncDisposable
     private readonly AndroidPhoneStore store;
     private readonly SrapPhoneTransport transport;
     private readonly Func<Stream, CancellationToken, Task> captureAudio;
+    internal Func<IPhonePcmConnection, CancellationToken, Task>? PlaySystem { get; init; }
     private readonly bool? captureOverride;
     private readonly object gate = new();
     private readonly Dictionary<SrapSession, Peer> peers = [];
@@ -74,7 +75,7 @@ internal sealed class SrapPcListening : IAsyncDisposable
             {
                 if (transport.Resolve(profile) is not { } device || transport.Session(device) is not { } session) continue;
                 current.Add(session);
-                if (!peers.TryGetValue(session, out var peer)) peers.Add(session, peer = new(session, device, transport, captureAudio));
+                if (!peers.TryGetValue(session, out var peer)) peers.Add(session, peer = new(session, device, transport, captureAudio, PlaySystem));
                 peer.Update(CanCapture && session.SupportsPcm ? "available" : "unsupported", ReadRequest(session.Capabilities));
             }
             foreach (var session in peers.Keys.Where(s => !current.Contains(s)).ToArray())
@@ -118,6 +119,7 @@ internal sealed class SrapPcListening : IAsyncDisposable
         private readonly AndroidDevice device;
         private readonly SrapPhoneTransport transport;
         private readonly Func<Stream, CancellationToken, Task> captureAudio;
+        private readonly Func<IPhonePcmConnection, CancellationToken, Task>? playSystem;
         private readonly CancellationTokenSource lifetime;
         private readonly CancellationToken token;
         private readonly object gate = new();
@@ -139,12 +141,14 @@ internal sealed class SrapPcListening : IAsyncDisposable
         internal Task Completion { get; }
         internal bool HasActiveWork { get { lock (gate) return active != null; } }
         internal string? StoppableRequest { get { lock (gate) return local?.Id ?? activeRequest; } }
-        internal Peer(SrapSession session, AndroidDevice device, SrapPhoneTransport transport, Func<Stream, CancellationToken, Task> captureAudio)
+        internal Peer(SrapSession session, AndroidDevice device, SrapPhoneTransport transport, Func<Stream, CancellationToken, Task> captureAudio,
+            Func<IPhonePcmConnection, CancellationToken, Task>? playSystem)
         {
             this.session = session;
             this.device = device;
             this.transport = transport;
             this.captureAudio = captureAudio;
+            this.playSystem = playSystem;
             lifetime = CancellationTokenSource.CreateLinkedTokenSource(session.Token);
             token = lifetime.Token;
             Completion = Task.Run(RunAsync);
@@ -345,6 +349,11 @@ internal sealed class SrapPcListening : IAsyncDisposable
                 listenRequest: id).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (!CanPlay(id)) throw new SrapException("stale_session");
+            if (playSystem != null)
+            {
+                await playSystem(output, token).ConfigureAwait(false);
+                return;
+            }
             using var capturing = CancellationTokenSource.CreateLinkedTokenSource(token);
             var capture = captureAudio(output.Stream, capturing.Token);
             if (await Task.WhenAny(capture, output.Completion).ConfigureAwait(false) == output.Completion)

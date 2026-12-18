@@ -80,7 +80,7 @@ internal static partial class Program
             Check(outcome == true && Disk().FixedAppName == "recovered save", "later edits recover persistence after file contention");
             var actions = AutoActionDisplay.Groups.SelectMany(group => group.Actions).ToArray();
             // Wire IDs 39 and 40 are retired; validating only the count lets a reused ID slip through.
-            var stableIds = Enumerable.Range(0, 39).Concat(new[] { 41, 42 }).ToArray();
+            var stableIds = Enumerable.Range(0, 39).Concat(new[] { 41, 42, 43 }).ToArray();
             Check(Enum.GetValues(typeof(AutoRuleAction)).Cast<AutoRuleAction>().Select(a => (int)a).SequenceEqual(stableIds)
                 && (int)AutoRuleAction.CycleGroupOutput == 41 && (int)AutoRuleAction.CycleGroupInput == 42,
                 "stable action IDs exclude retired values and preserve group routing IDs");

@@ -31,7 +31,7 @@ internal static partial class ConfigurationTransfer
     {
         if (!root.TryGetProperty("WindowsLink", out var name)) return;
         var local = WindowsLinkProtocol.Load(WindowsLinkPath, requireValid: true);
-        replacements.Add("windows-link.json", JsonSerializer.SerializeToUtf8Bytes(
-            local with { Name = WindowsLinkProtocol.Name(name.GetString()) }, WindowsLinkJson.Default.WindowsLinkSettings));
+        replacements.Add("windows-link.json", WindowsLinkProtocol.SerializeSettings(
+            local with { Name = WindowsLinkProtocol.Name(name.GetString()) }));
     }
 }

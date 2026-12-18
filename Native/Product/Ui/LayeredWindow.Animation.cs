@@ -222,7 +222,7 @@ internal abstract unsafe partial class LayeredWindow
         bool contentChanged = !closing && AdvancePanelContent(now);
         if (!_visible || IsMinimized) return;
         bool interactionChanged = !closing && InputMap is { } map && map.AdvanceInteraction(now);
-        contentChanged |= interactionChanged;
+        contentChanged |= interactionChanged || PluginInput?.Animating == true;
         int oldX = _frameX, oldY = _frameY;
         bool positionChanged = _panelPresentation && RecordPanelFrame();
         bool redraw = contentChanged || _paintPending;
@@ -233,7 +233,7 @@ internal abstract unsafe partial class LayeredWindow
             DrawSurface(WidthPx, HeightPx, holidayOnly: holidayOnly);
         }
         if (positionChanged || redraw) PresentCurrentFrame();
-        if (!moving && !closing && !HasAnimatedPanelContent && InputMap?.HasInteractionAnimation != true)
+        if (!moving && !closing && !HasAnimatedPanelContent && PluginInput?.Animating != true && InputMap?.HasInteractionAnimation != true)
             CancelAnimationFrame();
         else if (oldX != _frameX || oldY != _frameY) UpdateFrameMonitor();
     }

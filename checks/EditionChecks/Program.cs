@@ -77,6 +77,9 @@ internal static partial class Program
             Check((string)runtimeIdentity.GetProperty("CommandEdition", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(packagedId)! == expectedStoreEdition,
                 "packaged store endpoints isolate Full Store and Lite Store instances");
             CheckUpdatePackages(assembly,phone);
+            CheckNativeCli(output);
+            CheckAudioDiagnostics(output);
+            CheckPhase3Capabilities(phone);
             if (phone) CheckCommandRouting(output);
             File.WriteAllText(Path.Combine(output,"result.json"),JsonSerializer.Serialize(new{Edition=edition,Assertions=_checks,PhoneCompiled=phone,
                 ProductAssembly=assembly.Location,DeviceAccess=false,ProductLaunched=false,Scope="Offline Native assembly, resources, identity and protocol checks"},new JsonSerializerOptions{WriteIndented=true}));

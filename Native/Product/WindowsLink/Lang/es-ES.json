@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "Nombre y relé",
   "WindowsLink.Off": "Desactivado",
   "WindowsLink.On": "Activado",
-  "WindowsLink.ConnectedCount": "{0} conectado(s)"
+  "WindowsLink.ConnectedCount": "{0} conectado(s)",
+  "WindowsLink.File.PermissionsTitle": "Permisos locales de intercambio de archivos",
+  "WindowsLink.File.PermissionsHint": "Independiente del audio compartido y desactivado por defecto. Al activarlo, los PC emparejados pueden enviar archivos a tu carpeta local de recepción y explorar solo las carpetas locales autorizadas abajo.",
+  "WindowsLink.File.SystemDrive": "Si compartes la unidad del sistema {0}, los equipos vinculados podrán ver y copiar los archivos que puedes leer, incluidos tus datos personales. ¿Compartir toda la unidad?",
+  "WindowsLink.File.SharedFoldersTitle": "Carpetas compartidas autorizadas",
+  "WindowsLink.File.AddSharedFolder": "Añadir carpeta",
+  "WindowsLink.File.RemoveSharedFolder": "Quitar carpeta compartida",
+  "WindowsLink.File.NoSharedFolders": "No hay carpetas compartidas (los PC emparejados solo pueden enviar archivos a tu carpeta de recepción).",
+  "WindowsLink.File.SharedRoots": "Carpetas compartidas",
+  "WindowsLink.File.RemoteDisabled": "El intercambio de archivos está desactivado en el PC remoto.",
+  "WindowsLink.File.RemoteNoSharedFolders": "El PC remoto aún no ha compartido ninguna carpeta."
 }

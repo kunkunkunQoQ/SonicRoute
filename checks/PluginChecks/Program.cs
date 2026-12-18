@@ -1,0 +1,303 @@
+using System.Diagnostics;
+using System.IO.Compression;
+using System.IO.MemoryMappedFiles;
+using System.IO.Pipes;
+using System.Text;
+using System.Text.Json;
+using SonicRoute.Core;
+using SonicRoute.Core.Models;
+using SonicRoute.Native.Product;
+
+if (Environment.GetEnvironmentVariable("SR_PLUGIN_PIPE") is { } pipeName)
+{
+    if (pipeName == "sleep") { await Task.Delay(30000); return; }
+    using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
+    client.Connect(4000);
+    string secret = Environment.GetEnvironmentVariable("PLUGIN_TEST_BAD") == "1" ? "bad" :
+        Environment.GetEnvironmentVariable("SR_PLUGIN_TOKEN")!;
+    client.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PluginFrame("hello", secret), PluginJson.Default.PluginFrame) + "\n"));
+    if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "source") await SourceFixture.RunAsync(client);
+    else if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") != "crash") await Task.Delay(30000);
+    return;
+}
+string exe = Environment.ProcessPath!;
+if (args is ["--parent", var pidFile])
+{
+    using var child = new PluginJob(exe, "sleep", "none");
+    File.WriteAllText(pidFile, child.Pid.ToString());
+    await Task.Delay(30000);
+    return;
+}
+string root = Path.GetFullPath(args.Single());
+Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", Path.Combine(root, "profile"));
+Environment.SetEnvironmentVariable("SONICROUTE_INSTANCE_ID", "PluginTests");
+int count = 0;
+void Check(bool ok, string name)
+{
+    if (!ok) throw new Exception("FAIL " + name);
+    Console.WriteLine("PASS " + name);
+    count++;
+}
+void Reject(Action act, string name)
+{
+    try { act(); }
+    catch (Exception e) when (e is IOException or InvalidDataException or UnauthorizedAccessException or JsonException)
+    { Check(true, name); return; }
+    throw new Exception("Accepted " + name);
+}
+async Task Until(Func<bool> predicate, string name)
+{
+    for (int i = 0; i < 150 && !predicate(); ++i) await Task.Delay(50);
+    Check(predicate(), name);
+}
+string At(string path) => Path.Combine(root, path);
+
+var m = PluginFiles.Read(At("probe"));
+Check(m.Id == "example.probe", "valid process manifest");
+Reject(() => (m with { Api = 2 }).Validate(), "future version");
+Reject(() => (m with { Id = "con.foo" }).Validate(), "Windows reserved names");
+Reject(() => (m with { Permissions = ["control"] }).Validate(), "undeclared capability");
+Reject(() => (m with { Nodes = [.. m.Nodes, m.Nodes[0]] }).Validate(), "duplicate nodes");
+Reject(() => (m with { SettingsSchema = [new("x", "x", ["a", "b"], "c")] }).Validate(), "invalid default");
+Reject(() => (m with { Runtime = "native_dsp" }).Validate(), "runtime mismatch");
+using var host = new PluginHost(At("profile/Plugins/test"), new ProductAudio(), _ => Task.FromResult(new ControlReply("ok")));
+foreach (var bad in new[] { "../outside", "x\\..\\outside", "/abs", "C:/x", "file:stream", "a./b", "nul", "COM1.txt", "x /y", "s//a" })
+    Reject(() => PluginFiles.Resolve(root, bad), "unsafe path " + bad);
+foreach (var entry in new[] { "../outside", "link" })
+{
+    string file = At("bad.srplugin");
+    using (var archive = new ZipArchive(File.Create(file), ZipArchiveMode.Create))
+    {
+        var target = archive.CreateEntry(entry);
+        if (entry == "link") target.ExternalAttributes = unchecked((int)0xA1FF0000);
+        using var stream = target.Open();
+        stream.WriteByte(1);
+    }
+    Reject(() => host.Files.Import(file), "zip " + entry);
+    Check(!File.Exists(At("outside")) && !Directory.EnumerateDirectories(At("profile/Plugins/test"), ".import-*").Any(), "staging rollback");
+}
+if (Directory.Exists(At("junction"))) Reject(() => host.Files.Import(At("junction")), "NTFS junction");
+
+using (var ring = new PluginRing())
+{
+    float[] data = new float[PluginRing.Capacity * 2];
+    Array.Fill(data, 0.5f);
+    Check(ring.Write(data, 0.5f) == PluginRing.Capacity && ring.Event.WaitOne(0), "full ring signals");
+    Check(ring.Write(data) == 0 && ring.Dropped == PluginRing.Capacity, "full ring drops without blocking");
+    Check(ring.Read(data.AsSpan(0, 6)) == 3 && data[5] == .25f, "gain and partial read");
+    Check(ring.Write([.1f,.2f,.3f,.4f,.5f,.6f]) == 3 && ring.Read(data) == PluginRing.Capacity && data[^1] == .6f, "wrap and order");
+    Check(ring.Read(data) == 0, "empty");
+    ring.Paused = true;
+    Check(ring.Write(data) == 0, "backpressure");
+    ring.Paused = false;
+    using var peer = MemoryMappedFile.OpenExisting(ring.Name);
+    using var view = peer.CreateViewAccessor();
+    view.Write(64, long.MaxValue);
+    Reject(() => ring.Read(data), "untrusted cursor bound");
+}
+using (var wire = new PluginWire(exe))
+{
+    await wire.AuthenticateAsync(default);
+    Check(!wire.Job.Wait(0), "same SID and child PID handshake");
+    try { await wire.AuthenticateAsync(default); throw new Exception("token reuse"); }
+    catch (InvalidOperationException) { Check(true, "token consumed once"); }
+}
+Environment.SetEnvironmentVariable("PLUGIN_TEST_BAD", "1");
+using (var wire = new PluginWire(exe))
+{
+    try { await wire.AuthenticateAsync(default); throw new Exception("invalid secret"); }
+    catch (UnauthorizedAccessException) { Check(true, "bad token rejected"); }
+}
+Environment.SetEnvironmentVariable("PLUGIN_TEST_BAD", null);
+using (var parent = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = false, CreateNoWindow = true,
+    ArgumentList = { "--parent", At("pid") } })!)
+{
+    await Until(() => File.Exists(At("pid")) && int.TryParse(File.ReadAllText(At("pid")), out _), "job child started");
+    using var orphan = Process.GetProcessById(int.Parse(File.ReadAllText(At("pid"))));
+    Check(!orphan.HasExited, "job child alive before parent death");
+    parent.Kill();
+    parent.WaitForExit();
+    Check(orphan.WaitForExit(3000), "forced parent death terminates child without managed cleanup");
+}
+
+string archivePath = At("Probe.srplugin");
+var uiProbe = m with { Permissions = [.. m.Permissions, "ui.page", "ui.visuals", "events.subscribe"] };
+File.WriteAllText(At("probe/plugin.json"), JsonSerializer.Serialize(uiProbe,PluginJson.Default.PluginManifest));
+ZipFile.CreateFromDirectory(At("probe"), archivePath);
+try
+{
+    await host.ImportAsync(Enumerable.Repeat(archivePath, PluginHost.MaxImport + 1).ToArray());
+    throw new Exception("Oversized batch accepted");
+}
+catch (InvalidDataException) { Check(host.Slots.Length == 0, "oversized batch rejected before copying"); }
+var batch = await host.ImportAsync(At("profile"), archivePath, At("bad.srplugin"), At("gain"), At("probe"), exe);
+Check(batch.Imported == 2 && batch.Failures.Length == 4 && batch.Failures[1].Contains("bad.srplugin") &&
+    batch.Failures[2].Contains("probe"), "mixed package + folder batch isolates invalid, duplicate and unsupported items");
+Check(host.Slots.Length == 2 && host.Slots.All(s => !s.Enabled && !s.Online) &&
+    !Directory.EnumerateDirectories(At("profile/Plugins/test"), ".import-*").Any(), "batch disabled, no partial staging");
+await host.RemoveAsync(host.Slots.Last());
+var probe = host.Slots.Single();
+const string sinkId = "plugin:example.probe/meter";
+Check(!probe.Enabled && probe.Session == null && !Directory.Exists(host.Files.Data(m.Id)), "import disabled and no private data yet");
+Reject(() => host.Files.Import(archivePath), "duplicate import");
+await probe.SetAsync(true);
+await Until(() => probe.Online && probe.Log == "Peak", "live registration and settings");
+Check(PluginHost.Available(sinkId), "output node online");
+var level = probe.Levels[sinkId];
+Check(level.Volume(50).Percent == 50 && level.Gain == .5f && level.Volume(toggle: true).Muted && level.Gain == 0, "sink level and mute");
+level.Volume(100, false);
+Check(SavedPlaybackStore.TrySave(@"EXE:C:\Demo.exe", [sinkId], sinkId) &&
+    SavedPlaybackStore.ReadAll().Values.Any(s => s.Outputs.SequenceEqual([sinkId])), "single plugin primary persists");
+Check(await host.ControlAsync(new("control", Verb: "exit", Args: [])) == "error: denied", "control rejects host exit");
+Check(!await PluginHost.InvokeAsync(new() { TargetApp = "plugin:example.probe/report", TargetDeviceId = "bad" }, default), "action argument allow list");
+probe.Configure(m.SettingsSchema![0], "Frames");
+await Until(() => probe.Log == "Frames", "hot configuration");
+var session = probe.Session!;
+PluginUiChecks.Run(probe,session,Check,Reject);
+var pcm = session.Open("meter", "fixture");
+pcm.Write([.1f,.2f,.3f,.4f]);
+using (var map = MemoryMappedFile.OpenExisting(pcm.Name))
+using (var access = map.CreateViewAccessor())
+    await Until(() => access.ReadInt64(128) == 2, "cross-process PCM read");
+var step = new AutoRuleStep { Action = AutoRuleAction.Plugin, TargetApp = "plugin:example.probe/report", TargetDeviceId = "Audio" };
+Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 2", "action ACK and plugin log");
+session.Close("fixture");
+await probe.SetAsync(true);
+await Until(() => probe.Session != session && probe.Online && probe.Log == "Frames", "single-plugin restart");
+Check(PluginUi.Find("osd.replace")==null,"detached session immediately loses OSD takeover");
+PluginUi.Shutdown();
+Check(!PluginUi.Active && PluginSkin.Current==null,"shutdown clears slots and theme overrides");
+var fixtureDir = Directory.CreateDirectory(At("source")).FullName;
+foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
+    if (!file.EndsWith(".exe") || file == exe) File.Copy(file, Path.Combine(fixtureDir, Path.GetFileName(file)));
+string manifest = Path.Combine(fixtureDir, "plugin.json");
+File.WriteAllText(manifest, JsonSerializer.Serialize(new PluginManifest(1, "test.generator", "Input", "1", "process",
+    Path.GetFileName(exe), ["audio_source", "control"], [new("in", "audio_source", "Input")]), PluginJson.Default.PluginManifest));
+await host.ImportAsync(fixtureDir);
+var generator = host.Slots.Last();
+const string sourceId = "plugin:test.generator/in";
+generator.State.Sources[sourceId] = new([sinkId], 100, false, []);
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "source");
+await generator.SetAsync(true);
+await Until(() => generator.Online && generator.Log == "ok" && host.Sources.Length == 1, "source, permission-filtered capability handshake, heartbeat and allowed control");
+var source = host.Sources.Single();
+Check(source.App().IsExternal && source.App().ExternalPreferenceKey == sourceId && source.Outputs[0] == sinkId, "stable external source identity");
+await Task.Delay(300);
+Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
+Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
+Check(source.SetGain(sinkId, 71, true, false, 100) is { VolumePercent: 71, Muted: true }, "edge volume and mute");
+await generator.SetAsync(false);
+Check(host.Sources.Length == 0, "source removed");
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "crash");
+await generator.SetAsync(true);
+await Until(() => !generator.Enabled && !File.Exists(Path.Combine(host.Files.Enabled, "test.generator")), "three real child crashes trip");
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", null);
+var rule = new AutoRule { Name = "Plugin ready", Enabled = true, Trigger = AutoRuleTrigger.Plugin,
+    TriggerApp = "plugin:example.probe/ready" };
+rule.SetSteps([new AutoRuleStep { Action = AutoRuleAction.Plugin, TargetApp = step.TargetApp, TargetDeviceId = "Hello" }]);
+AutoRuleStore.Save(rule);
+await probe.SetAsync(true);
+await Until(() => probe.Online && probe.Log == "Hello!", "plugin event runs stored rule and completes action on same pipe");
+await probe.SetAsync(false);
+Check(!PluginHost.Available("plugin:example.probe/meter") && !await PluginHost.InvokeAsync(step, default), "disabled node unavailable");
+Check(host.Files.Load(m.Id).Settings["mode"] == "Frames", "settings persist independently");
+string config = At("transfer.srconfig");
+ConfigurationTransfer.Export(config, new AppConfig(), []);
+string export = File.ReadAllText(config);
+Check(!export.Contains("Probe.exe") && !export.Contains("approval") && export.Contains("example.probe/ready") && !export.Contains("settingsSchema"), "configuration excludes plugins");
+File.AppendAllText(Path.Combine(probe.DirectoryPath, "plugin.json"), " ");
+Reject(probe.Verify, "modified approved package rejected");
+Check(m.SettingsSchema![0].Type == "enum", "legacy choices default to enum");
+var typed = JsonSerializer.Deserialize("""
+    {"api":1,"id":"test.fields","name":"Fields","version":"1","runtime":"process","entry":"Probe.exe",
+     "permissions":["audio_sink"],"nodes":[{"id":"out","kind":"audio_sink","name":"Output"}],
+     "settingsSchema":[{"key":"active","name":"Active","type":"bool","default":false},
+        {"key":"level","name":"Level","type":"int","min":-10,"max":10,"default":-2},
+        {"key":"tag","name":"Tag","type":"string","maxLength":4,"default":""},
+        {"key":"channel","name":"Channel","type":"enum","choices":["L","R"],"default":"L"}]}
+    """, PluginJson.Default.PluginManifest)!;
+typed.Validate();
+var fields = typed.SettingsSchema!;
+Check(fields[0].Default == "false" && fields[0].Accepts("true") && !fields[0].Accepts("0"), "boolean default and validation");
+Check(fields[1].Default == "-2" && fields[1].Accepts("-10") && fields[1].Accepts("10") &&
+    !fields[1].Accepts("11") && !fields[1].Accepts("0.5"), "integer range and canonical wire format");
+Check(fields[2].Accepts("标签") && !fields[2].Accepts("12345") && !fields[2].Accepts("x\n"), "text field bounds");
+Reject(() => (fields[1] with { Min = 11 }).Validate(), "inverted range");
+Reject(() => (fields[0] with { Type = "script" }).Validate(), "unknown field type");
+Reject(() => (typed with { Driver = "Setup.exe" }).Validate(), "driver requires explicit permission");
+var driver = typed with { Driver = "Setup.exe", Permissions = ["audio_sink", "driver_installer"] };
+driver.Validate();
+Check(driver.DriverInstaller == "Setup.exe", "driver path alias");
+Reject(() => (driver with { Installer = "other.exe" }).Validate(), "ambiguous installer paths");
+var typedDir = Directory.CreateDirectory(At("fields")).FullName;
+File.WriteAllText(Path.Combine(typedDir, "plugin.json"), JsonSerializer.Serialize(typed, PluginJson.Default.PluginManifest));
+File.Copy(At("probe/Probe.exe"), Path.Combine(typedDir, "Probe.exe"));
+await host.ImportAsync(typedDir);
+var edited = host.Slots.Last();
+edited.Configure(fields[0], "true");
+edited.Configure(fields[1], "7");
+edited.Configure(fields[2], "标签");
+edited.Configure(fields[3], "R");
+Reject(() => edited.Configure(fields[1], "11"), "invalid control value refused");
+var restored = new PluginSlot(host, typed.Id).Settings();
+Check(restored["active"] == "true" && restored["level"] == "7" && restored["tag"] == "标签" &&
+    restored["channel"] == "R", "all field types survive reopening");
+host.Files.Prepare(typed.Id);
+var keep = Path.Combine(host.Files.Data(typed.Id), "keep.txt");
+File.WriteAllText(keep, "private");
+await host.RemoveAsync(edited);
+Check(!host.Slots.Contains(edited) && !Directory.Exists(edited.DirectoryPath) && File.Exists(keep), "remove only installed package");
+await host.ImportAsync(typedDir);
+Check(!host.Slots.Last().Enabled && host.Slots.Last().Settings()["level"] == "-2", "reimport disabled with defaults");
+await host.ImportAsync(At("gain"));
+var gain = host.Slots.Last();
+await gain.SetAsync(true);
+float[] audio = [.5f, -.5f];
+gain.Dsp!.Apply(audio, 5);
+Check(audio[0] == .25f && audio[1] == -.25f, "C ABI in-place processing");
+Check(host.Files.Load(gain.Manifest.Id).Approval == null, "DLL crash restart guard");
+await gain.SetAsync(false, shutdown: true);
+Check(host.Files.Load(gain.Manifest.Id).Approval != null, "healthy DSP authorization restored on clean exit");
+await gain.SetAsync(false);
+foreach (int stream in new[] { 1, 2 })
+{
+    using var dsp = new PluginDsp(At("gain/Fault.dll"), new() { Target = "group:test", Edge = "device" });
+    Check(PluginEffects.Delay([dsp], null, "group:test", "device") == 144 &&
+        PluginEffects.Delay([dsp], null, "group:test", "other") == 0, "bound latency only");
+    dsp.Apply(audio, stream);
+    Check(dsp.Bypassed && PluginEffects.Delay([dsp], null, "group:test", "device") == 0, "bypass " + stream);
+}
+Directory.CreateDirectory(At("stall"));
+File.Copy(At("gain/Fault.dll"), At("stall/Fault.dll"));
+File.WriteAllText(At("stall/plugin.json"), File.ReadAllText(At("gain/plugin.json"))
+    .Replace("example.gain", "test.stall").Replace("Gain.dll", "Fault.dll"));
+await host.ImportAsync(At("stall"));
+var stalled = host.Slots.Last();
+await stalled.SetAsync(true);
+var callback = stalled.Dsp!;
+using (var entered = new EventWaitHandle(false, EventResetMode.ManualReset))
+{
+    var run = Task.Run(() => callback.Apply(audio, entered.SafeWaitHandle.DangerousGetHandle().ToInt64()));
+    Check(entered.WaitOne(3000), "native callback entered");
+    await stalled.SetAsync(false, shutdown: true);
+    Check(!run.IsCompleted && callback.Bypassed && host.Files.Load(stalled.Manifest.Id).Approval == null,
+        "stalled DLL retained without next-start authorization");
+    Reject(() => new PluginDsp(Path.Combine(stalled.DirectoryPath, "Fault.dll"), new()).Dispose(),
+        "reinitializing quarantined DLL refused");
+    await run;
+}
+Directory.CreateDirectory(At("broken"));
+File.WriteAllBytes(At("broken/Probe.exe"), [0,1,2]);
+File.Copy(At("probe/plugin.json"), At("broken/plugin.json"));
+File.WriteAllText(At("broken/plugin.json"), File.ReadAllText(At("broken/plugin.json")).Replace(m.Id, "example.broken"));
+await host.ImportAsync(At("broken"));
+var failing = host.Slots.Last();
+await failing.SetAsync(true);
+// The discovery marker is removed after the atomic state replacement has finished.
+await Until(() => !failing.Enabled && !File.Exists(Path.Combine(host.Files.Enabled, failing.Manifest.Id)),
+    "three launch failures persistently trip");
+var trip = host.Files.Load(failing.Manifest.Id);
+Check(trip.Approval == null && trip.Tripped && !string.IsNullOrEmpty(trip.LastError), "tripped state and error survive reopening");
+await failing.SetAsync(false);
+Check(!host.Files.Load(failing.Manifest.Id).Tripped, "manual disable clears trip indicator");
+Console.WriteLine($"PASS {count} offline plugin checks");

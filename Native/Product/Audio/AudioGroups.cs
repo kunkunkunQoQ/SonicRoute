@@ -411,6 +411,7 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
             }
             try
             {
+                if (PluginHost.Current is { } plugins) ReconcilePlugins(plugins);
                 if (scan) RefreshSessions();
                 ReconcileLevels(dirty);
                 if (routes) await ReconcileRoutesAsync(dirty).ConfigureAwait(false);

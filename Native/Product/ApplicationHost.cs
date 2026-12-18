@@ -86,6 +86,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
 #if SONICROUTE_PHONE
             RestoreFull();
 #endif
+            StartPlugins();
             _window.SetInterest(ShellInterest.Power | ShellInterest.Session | ShellInterest.Theme | ShellInterest.Time | ShellInterest.Device);
 
             switch (HostStartup.InitialView(_config, args))
@@ -162,6 +163,8 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         {
             var request = JsonSerializer.Deserialize(frame, HostJson.Default.ControlRequest);
             if (request?.Args == null || request.Verb == null) return new("error: invalid_arguments");
+            if (!_environment.IsIsolated && !NativeCliClient.IsPublicSafeVerb(request.Verb))
+                return new("error: isolated_only");
             if (request.Verb is "exit" or "restart" or "install" && ProductProtocol.TransactionActive())
                 return new("error: update_in_progress");
             switch (request.Verb)
@@ -220,6 +223,8 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         _window.Signal -= OnSignal;
         _window.CallbackError -= HandleError;
         StopViews();
+        PluginUi.Shutdown();
+        PluginHost.Current?.Dispose();
 #if SONICROUTE_PHONE
         Bluetooth?.Dispose();
         StopWindowsLink();

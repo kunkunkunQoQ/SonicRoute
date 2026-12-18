@@ -218,6 +218,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public void OnDeactivated()
     {
+        _shareDrives = null;
         if (!_active) return;
         _active = false;
         ResetNavigationSelection();
@@ -1052,7 +1053,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     }
 
     private readonly record struct FileCardData(string? Root, bool CanSend, string RemoteFolder, string LocalFolder,
-        AndroidFileProgress? Transfer, int Queued = 0, bool Windows = false);
+        AndroidFileProgress? Transfer, int Queued = 0, bool Windows = false, bool RemoteDisabled = false);
 
     private float RenderFileTransferCard(D2dTarget g, UiThemePalette t, float x, float y, float w,
         PhonePreview phone, AndroidPhoneProfile profile, AndroidDevice? online) =>
@@ -1114,8 +1115,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             }
             else if (entries.Count == 0)
             {
-                g.DrawText(L10n.T(_choosingPhoneFolder ? "Phone.AndroidNoSubfolders" : "Phone.AndroidEmptyFolder"),
-                    inner, t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+                string emptyKey = files.Windows && _remoteFolder.Length == 0
+                    ? "WindowsLink.File.RemoteNoSharedFolders"
+                    : _choosingPhoneFolder ? "Phone.AndroidNoSubfolders" : "Phone.AndroidEmptyFolder";
+                g.DrawText(L10n.T(emptyKey),
+                    inner, t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center, wrap: true);
             }
             else
             {
@@ -1206,7 +1210,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         bool hasStatus = transfer != null || queuedCount > 0;
         float cw = w - 2f * DeviceCardPadding;
         bool dropEnabled = files.CanSend;
-        string dropText = L10n.T(dropEnabled && files.Windows ? "WindowsLink.File.Drop"
+        string dropText = L10n.T(files.Windows && files.RemoteDisabled ? "WindowsLink.File.RemoteDisabled"
+            : dropEnabled && files.Windows ? "WindowsLink.File.Drop"
             : dropEnabled ? "Phone.FileDropHint" : "Phone.FileOfflineHint");
         float hintHeight = PhoneTextHeight(dropText, cw - 24f);
         float dropH = MathF.Max(70f, hintHeight + 42f);
@@ -1255,18 +1260,20 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         }
 
         y0 += statusHeight;
-        void DrawFolder(string label, string location, string id, bool enabled)
+        void DrawFolder(string label, string location, string id, bool enabled, bool readOnly = false)
         {
             string change = L10n.T("Phone.FileChangeFolder");
-            float actionW = MathF.Min(cw * 0.34f, PhoneTextWidth(change, 11f) + 18f);
+            float actionW = readOnly ? 0f : MathF.Min(cw * 0.34f, PhoneTextWidth(change, 11f) + 18f);
             float labelW = MathF.Min(cw * 0.42f, PhoneTextWidth(label, 11f) + 2f);
             var labelRect = new UiRect(x0, y0, labelW, 24f);
             g.DrawText(label, labelRect, t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             float pathX = x0 + labelW + 9f;
-            var pathRect = new UiRect(pathX, y0, MathF.Max(1f, x0 + cw - actionW - pathX - 6f), 24f);
+            float rightReserve = readOnly ? 0f : actionW + 6f;
+            var pathRect = new UiRect(pathX, y0, MathF.Max(1f, x0 + cw - rightReserve - pathX), 24f);
             g.DrawText(location, pathRect, t.TextPrimary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             if (PhoneTextWidth(label, 11f) > labelRect.Width || PhoneTextWidth(location, 11f) > pathRect.Width)
-                _hit.Add(id + ".tip", new UiRect(x0, y0, MathF.Max(1f, x0 + cw - actionW - x0 - 4f), 24f), UiCursorKind.Arrow, $"{label}\n{location}");
+                _hit.Add(id + ".tip", new UiRect(x0, y0, MathF.Max(1f, x0 + cw - rightReserve - x0 - (readOnly ? 0f : 4f)), 24f), UiCursorKind.Arrow, $"{label}\n{location}");
+            if (readOnly) return;
             var action = new UiRect(x0 + cw - actionW, y0, actionW, 24f);
             if (enabled)
             {
@@ -1278,7 +1285,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             g.DrawText(change, action, enabled ? t.TextPrimary : t.TextSecondary.WithAlphaFraction(0.55f), 11f, 400, UiTextAlign.Center, UiVertAlign.Center);
         }
         DrawFolder(L10n.T(files.Windows ? "WindowsLink.File.RemoteFolder" : "Phone.AndroidReceiveFolder"),
-            files.RemoteFolder, "phone.remotefolder", dropEnabled);
+            files.RemoteFolder, "phone.remotefolder", dropEnabled, readOnly: files.Windows);
         y0 += 31f;
         DrawFolder(L10n.T("Phone.FileReceiveFolder"), files.LocalFolder, "phone.localfolder", true);
         return card.Bottom + DeviceCardGap;

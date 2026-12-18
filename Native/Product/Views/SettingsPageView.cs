@@ -1195,6 +1195,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         AppendLink("GitHub", "st.about.github", () => OpenUrl(UpdateProtocol.Repository));
         AppendLink(" ‖ ");
         AppendLink("GPL-3.0", "st.about.license", ShowLicense);
+        AppendLink(" ‖ ");
+        AppendLink(L10n.T("Diag.ExportLog"), "st.about.diaglog", ExportDiagnosticLog);
 
         return card.Bottom;
     }
@@ -1547,6 +1549,30 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             _autoStartBusy = false;
             if (!_disposed) actions.Invalidate();
         }
+    }
+
+    private void ExportDiagnosticLog()
+    {
+        string? path = NativeDialogs.Save(
+            actions.OwnerWindow.Handle,
+            "Log (*.log)|*.log|Text (*.txt)|*.txt",
+            "log",
+            L10n.T("Diag.ExportLog"));
+        if (string.IsNullOrWhiteSpace(path)) return;
+        string runtimeSummary = AudioDiagnostics.FormatRuntimeSummary();
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                ExceptionDiagnostics.ExportDiagnostics(path, runtimeSummary);
+                actions.Host.TryPost(() => { if (!_disposed) actions.ShowNotice(L10n.T("Diag.ExportSuccess")); });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Settings.ExportDiagnostics", error);
+                actions.Host.TryPost(() => { if (!_disposed) actions.ShowNotice(L10n.T("Diag.ExportFailed")); });
+            }
+        });
     }
 
     private void ShowLicense()

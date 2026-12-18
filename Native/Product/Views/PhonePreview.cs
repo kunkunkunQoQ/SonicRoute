@@ -117,7 +117,8 @@ internal sealed partial class PhonePreview : IDisposable
         MigrateLegacyPhoneStore(root, storePath);
         Store = new(storePath, () => L10n.T("Phone.DefaultName"));
         appTransport = new(Store, root);
-        PcListening = new(Store, appTransport);
+        systemAdb = adb;
+        PcListening = new(Store, appTransport) { PlaySystem = RunAppSystemAsync };
         Settings = settings ?? new(Path.Combine(root, "android-audio.json"));
         Discovery = new(adbDiscovery.ReadAsync);
         Connections = new(Store, () => Discovery, Settings.MigrateConnectionPreferences, appTransport, adb, Settings.MigrateConnectionPreferences);
@@ -207,7 +208,7 @@ internal sealed partial class PhonePreview : IDisposable
     }
 
     internal bool HasActivePlaybackConnections =>
-        LocalAppOutputMirrors.HasPhoneOutputs || Sources.HasActiveWork || Displays.Count > 0 || Pc.HasActiveWork || PcListening.HasActiveWork ||
+        LocalAppOutputMirrors.HasPhoneOutputs || Sources.HasActiveWork || Displays.Count > 0 || Pc.HasActiveWork || !systemStreams.IsEmpty || PcListening.HasActiveWork ||
         tryGetAirPlay?.Invoke()?.Source != null;
 
     private static void MigrateLegacyPhoneStore(string root, string targetPath)
@@ -845,6 +846,8 @@ internal sealed partial class PhonePreview : IDisposable
         var device = Connections.ForFeature(Connections.ResolveKey(phoneKey), PhoneFeature.Playback)
             ?? throw AndroidError.WithCode(new IOException("Device is offline."), AndroidErrorCode.PhoneOffline);
         var profile = Store.FindProfile(device);
+        if (device.IsApp && profile != null && SystemStream(profile.Id)?.Device.IsApp == true)
+            throw new IOException(L10n.T("Phone.SystemBusy"));
         var sinks = profile?.OutputSinks is { Count: > 0 } configured
             ? AndroidOutputSink.NormalizeList(configured)
             : [AndroidOutputSink.DefaultSpeaker];
@@ -1307,7 +1310,9 @@ internal sealed partial class PhonePreview : IDisposable
         lifetime.Cancel();
         Task.Run(async () =>
         {
+            foreach (var stream in systemStreams.Values) stream.Stop();
             await PcListening.DisposeAsync().ConfigureAwait(false);
+            await Task.WhenAll(systemStreams.Values.Select(stream => stream.Ended)).ConfigureAwait(false);
             await appTransport.DisposeAsync().ConfigureAwait(false);
             if (transfers != null) await transfers.CloseAsync().ConfigureAwait(false);
             if (tracking != null) await tracking.ConfigureAwait(false);

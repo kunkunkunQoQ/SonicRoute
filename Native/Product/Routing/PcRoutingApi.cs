@@ -42,6 +42,7 @@ internal static partial class PcRoutingApi
     {
         try
         {
+            if (PluginHost.IsSink(endpoint)) throw new ArgumentException(nameof(endpoint));
             using var policy = new PcRoutingPolicy(flow);
             string? next = string.IsNullOrEmpty(endpoint) || IsSystemDefault(endpoint) ? null : AudioPolicyConfig.EnsureFullDeviceId(endpoint,flow);
             var old = policy.GetDefaultEndPoint(pid, ERole.eMultimedia);
@@ -90,6 +91,12 @@ internal static partial class PcRoutingApi
         foreach (string value in requested)
         {
             string id = PcRoutingPolicy.UnpackDeviceId(value);
+            if (PluginHost.IsSink(id))
+            {
+                if (PluginHost.Available(id)) valid.Add(id);
+                else if (strict) throw new IOException(L10n.T("Ov.CurrentUnavailable"));
+                continue;
+            }
 #if SONICROUTE_PHONE
             if (IsPhoneOutputDevice(id)) { valid.Add(id); continue; }
 #endif

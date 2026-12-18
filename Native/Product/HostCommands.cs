@@ -125,7 +125,7 @@ internal sealed partial class ApplicationHost
     {
         if (!_resident) return;
         var interest = _window.Interest;
-        bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground;
+        bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground || PluginUi.Foreground;
         _window.SetInterest(demand
             ? interest | ShellInterest.Foreground : interest & ~ShellInterest.Foreground);
         CurrentApp.WatchHealth(demand, _window.Interest.HasFlag(ShellInterest.Foreground), RefreshForegroundInterest);
@@ -166,6 +166,7 @@ internal sealed partial class ApplicationHost
         if (signal.Kind == ShellSignalKind.Power && signal.Value == 18)
             WasapiRecovery.NotifyResume();
         if (_automation == null || !_resident) return;
+        if (PluginUi.Active && PluginUi.Signal(signal)) return;
         if (signal.Kind == ShellSignalKind.Foreground) CurrentApp.OnForegroundChanged(signal.Window);
         if ((signal.Kind == ShellSignalKind.Power && signal.Value is 7 or 18)
             || (signal.Kind == ShellSignalKind.Session && signal.Value is 1 or 3 or 8))
@@ -180,6 +181,8 @@ internal sealed partial class ApplicationHost
     {
         switch (request.Verb)
         {
+            case "run-rule" when request.Args is [var ruleSelector] && !string.IsNullOrWhiteSpace(ruleSelector):
+                return new(await ExecuteRuleAsync(ruleSelector.Trim()));
             case "group" when _environment.IsIsolated:
                 return await _audio.Groups.ControlAsync(request.Args);
             case "current" when request.Args.Length <= 1:

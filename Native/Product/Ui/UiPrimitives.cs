@@ -436,6 +436,7 @@ internal static class UiPrimitives
 
     public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float radius = UiMetrics.CardCornerRadius, bool alt = false, bool highlightBorder = false)
     {
+        radius = Product.PluginSkin.Current?.Radius ?? radius;
         g.FillRoundedRect(rect, radius, BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
         g.DrawRoundedRect(rect, radius, highlightBorder ? t.Accent : t.Border, 1f);
     }

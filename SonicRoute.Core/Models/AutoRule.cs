@@ -26,7 +26,113 @@ namespace SonicRoute.Core.Models
         Schedule = 4,
 
         /// <summary>SonicRoute 本次进程启动完成时（每次启动只触发一次）。</summary>
-        Startup = 5
+        Startup = 5,
+
+        /// <summary>外部音频源接入时（仅 Full 版：蓝牙 / Android / AirPlay / Windows Link）。</summary>
+        ExternalAudioConnected = 6,
+
+        /// <summary>外部音频源断开时（仅 Full 版：蓝牙 / Android / AirPlay / Windows Link）。</summary>
+        ExternalAudioDisconnected = 7,
+        Plugin = 8
+    }
+
+    /// <summary>跨设备外部音频源的统一身份与类别匹配器（纯字符串逻辑，Full/Lite/net48 通用）。</summary>
+    public static class ExternalAudioSelectors
+    {
+        public const string Any = "ext:any";
+        public const string Bluetooth = "ext:bluetooth";
+        public const string Android = "ext:android";
+        public const string AirPlay = "ext:airplay";
+        public const string WindowsLink = "ext:windows";
+
+        public static bool IsCategorySelector(string? value) =>
+            string.Equals(value, Any, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, Bluetooth, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, Android, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, AirPlay, StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(value, WindowsLink, StringComparison.OrdinalIgnoreCase);
+
+        public static bool IsExternalSelector(string? value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return false;
+            string v = value!.Trim();
+            return IsCategorySelector(v) ||
+                   v.StartsWith("ext:", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("pc-system:", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("airplay-source:", StringComparison.OrdinalIgnoreCase) ||
+                   string.Equals(v, "airplay:receiver", StringComparison.OrdinalIgnoreCase) ||
+                   v.StartsWith("android:", StringComparison.OrdinalIgnoreCase) ||
+                   (v.IndexOf('\n') > 0 && (
+                       v.StartsWith("device:", StringComparison.OrdinalIgnoreCase) ||
+                       v.StartsWith("app:", StringComparison.OrdinalIgnoreCase) ||
+                       v.StartsWith("endpoint:", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        public static string DetectCategory(string? processName, string? externalPreferenceKey, string? externalSourceId)
+        {
+            static string Classify(string? candidate)
+            {
+                if (string.IsNullOrWhiteSpace(candidate)) return "";
+                string v = candidate!.Trim();
+                if (v.StartsWith("ext:", StringComparison.OrdinalIgnoreCase)) v = v.Substring(4);
+                if (v.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase)) return Bluetooth;
+                if (v.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase)) return WindowsLink;
+                if (string.Equals(v, "airplay:receiver", StringComparison.OrdinalIgnoreCase) ||
+                    v.StartsWith("airplay-source:", StringComparison.OrdinalIgnoreCase) ||
+                    v.StartsWith("airplay:", StringComparison.OrdinalIgnoreCase)) return AirPlay;
+                if (v.StartsWith("android:", StringComparison.OrdinalIgnoreCase) ||
+                    (v.IndexOf('\n') > 0 && (
+                        v.StartsWith("device:", StringComparison.OrdinalIgnoreCase) ||
+                        v.StartsWith("app:", StringComparison.OrdinalIgnoreCase) ||
+                        v.StartsWith("endpoint:", StringComparison.OrdinalIgnoreCase))))
+                    return Android;
+                return "";
+            }
+
+            string cat = Classify(externalPreferenceKey);
+            if (cat.Length > 0) return cat;
+            cat = Classify(processName);
+            if (cat.Length > 0) return cat;
+            return Classify(externalSourceId);
+        }
+
+        public static bool Matches(string? selector, string? processName, string? externalPreferenceKey, string? externalSourceId)
+        {
+            string? trimmed = selector?.Trim();
+            if (string.IsNullOrEmpty(trimmed) || string.Equals(trimmed, Any, StringComparison.OrdinalIgnoreCase))
+            {
+                string cat = DetectCategory(processName, externalPreferenceKey, externalSourceId);
+                return cat.Length > 0;
+            }
+            if (IsCategorySelector(trimmed))
+            {
+                string cat = DetectCategory(processName, externalPreferenceKey, externalSourceId);
+                return string.Equals(cat, trimmed, StringComparison.OrdinalIgnoreCase);
+            }
+
+            string bare = trimmed!.StartsWith("ext:", StringComparison.OrdinalIgnoreCase) ? trimmed.Substring(4) : trimmed;
+            static bool Eq(string? a, string b) => !string.IsNullOrWhiteSpace(a) && string.Equals(a!.Trim(), b, StringComparison.OrdinalIgnoreCase);
+
+            if (Eq(externalPreferenceKey, bare) || Eq(externalSourceId, bare) || Eq(processName, bare))
+                return true;
+            if (!string.IsNullOrWhiteSpace(externalPreferenceKey) &&
+                string.Equals("ext:" + externalPreferenceKey!.Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
+                return true;
+            // Support Android preference key matching legacy "android:<package>" selector and vice versa.
+            if (!string.IsNullOrWhiteSpace(externalPreferenceKey))
+            {
+                int nl = externalPreferenceKey!.IndexOf('\n');
+                if (nl > 0 && nl < externalPreferenceKey.Length - 1)
+                {
+                    string pkg = externalPreferenceKey.Substring(nl + 1);
+                    if (string.Equals(bare, "android:" + pkg, StringComparison.OrdinalIgnoreCase))
+                        return true;
+                }
+            }
+            return false;
+        }
     }
 
     /// <summary>自动化规则执行的操作。</summary>
@@ -113,7 +219,8 @@ namespace SonicRoute.Core.Models
         ToggleCurrentAppInputMute = 38,
         // 39 and 40 are retired wire values; never assign them to new actions.
         CycleGroupOutput = 41,
-        CycleGroupInput = 42
+        CycleGroupInput = 42,
+        Plugin = 43
     }
 
     /// <summary>编辑器、校验和摘要共用参数语义，不复制多份动作名单。</summary>
@@ -314,6 +421,58 @@ namespace SonicRoute.Core.Models
         }
     }
 
+    /// <summary>自动化规则附加前置条件类型（AND 组合）。</summary>
+    [JsonConverter(typeof(StoredRuleEnum<AutoRuleConditionKind>))]
+    public enum AutoRuleConditionKind
+    {
+        /// <summary>指定音频设备当前在线（播放或录音设备 ID / 名称）。</summary>
+        DeviceOnline = 0,
+
+        /// <summary>指定进程当前正在运行（进程名，不含路径，忽略 .exe 后缀）。</summary>
+        ProcessRunning = 1,
+
+        /// <summary>本地时间处于指定时间段内（HH:mm ~ HH:mm，支持跨午夜）。</summary>
+        TimeWindow = 2
+    }
+
+    /// <summary>自动化规则前置条件条目。</summary>
+    public sealed class AutoRuleCondition
+    {
+        [JsonExtensionData]
+        public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
+
+        public AutoRuleConditionKind Kind { get; set; } = AutoRuleConditionKind.DeviceOnline;
+
+        /// <summary>DeviceOnline 的设备 ID/名称，或 ProcessRunning 的进程名。</summary>
+        public string Target { get; set; } = "";
+
+        /// <summary>TimeWindow 起始时间（HH:mm）。</summary>
+        public string StartTime { get; set; } = "";
+
+        /// <summary>TimeWindow 结束时间（HH:mm）。</summary>
+        public string EndTime { get; set; } = "";
+
+        public AutoRuleCondition Clone() => new()
+        {
+            AdditionalFields = AdditionalFields == null ? null : new(AdditionalFields),
+            Kind = Kind,
+            Target = Target ?? "",
+            StartTime = StartTime ?? "",
+            EndTime = EndTime ?? ""
+        };
+    }
+
+    /// <summary>单条规则导出/分享封包（.srrule 或剪贴板 JSON）。</summary>
+    public sealed class SingleRuleTransferEnvelope
+    {
+        public const string FormatName = "SonicRoute.Rule";
+        public const int CurrentVersion = 1;
+
+        public string Format { get; set; } = FormatName;
+        public int Version { get; set; } = CurrentVersion;
+        public AutoRule? Rule { get; set; }
+    }
+
     /// <summary>
     /// 自动化规则（极简）：触发条件 + 一个或多个操作步骤。
     /// 持久化于 %LocalAppData%\SonicRoute\Automation\{规则名称}.json（见 AutoRuleStore）。
@@ -353,6 +512,18 @@ namespace SonicRoute.Core.Models
 
         /// <summary>最近一次已执行的调度时刻（yyyy-MM-dd HH:mm），用于防止同一时刻重复执行。</summary>
         public string LastRunKey { get; set; } = "";
+
+        /// <summary>AppStart / AppSwitch 触发条件结束时自动恢复受本规则修改的原始状态。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AutoRestoreOnEnd { get; set; }
+
+        /// <summary>两次自动触发之间的冷却时间（毫秒，0 = 无冷却，最大 600000）。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+        public int CooldownMs { get; set; }
+
+        /// <summary>附加前置条件（AND 组合，全部满足才执行；null/空表示无前置条件）。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public List<AutoRuleCondition>? Conditions { get; set; }
 
         /// <summary>执行的操作步骤（多操作，按顺序执行；为空时兼容旧配置，回退用 Action 等单操作字段）。</summary>
         public List<AutoRuleStep> Actions { get; set; } = new();
@@ -426,6 +597,9 @@ namespace SonicRoute.Core.Models
             var copy = (AutoRule)MemberwiseClone();
             if (AdditionalFields != null) copy.AdditionalFields = new(AdditionalFields);
             copy.ScheduleWeekdays = new List<int>(ScheduleWeekdays ?? new List<int>());
+            copy.Conditions = Conditions is { Count: > 0 }
+                ? Conditions.Where(c => c != null).Select(c => c.Clone()).ToList()
+                : null;
             copy.Actions = (Actions ?? new List<AutoRuleStep>()).Where(step => step != null).Select(step => step.Clone()).ToList();
             return copy;
         }
@@ -437,6 +611,11 @@ namespace SonicRoute.Core.Models
             {
                 AdditionalFields = AdditionalFields == null ? null : new(AdditionalFields),
                 Name = name, Enabled = false, Trigger = Trigger, TriggerApp = TriggerApp ?? "",
+                AutoRestoreOnEnd = AutoRestoreOnEnd,
+                CooldownMs = CooldownMs,
+                Conditions = Conditions is { Count: > 0 }
+                    ? Conditions.Where(c => c != null).Select(c => c.Clone()).ToList()
+                    : null,
                 ScheduleMode = ScheduleMode, ScheduleTime = ScheduleTime ?? "",
                 ScheduleWeekdays = new List<int>(ScheduleWeekdays ?? new List<int>())
             };

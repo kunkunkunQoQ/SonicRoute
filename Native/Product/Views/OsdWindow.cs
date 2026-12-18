@@ -307,6 +307,12 @@ internal sealed class OsdWindow : LayeredWindow
         float padY = 10f * s + 1f;
 
         var surface = new UiRect(0f, 0f, widthDip, heightDip);
+        if (!_adjusting && PluginUi.Find("osd.replace") is { } replacement)
+        {
+            g.PushOpacityLayer(surface,alphaFrac);
+            try { if (PluginPainter.Paint(this,g,_theme,surface,replacement,_title+" · "+_text)) return; }
+            finally { g.PopOpacityLayer(); }
+        }
         g.FillRoundedRect(surface, radius, _theme.SurfaceBgAlpha.WithAlphaFraction(alphaFrac));
         UiColor borderColor = (_adjusting ? _theme.Accent : _theme.Border).WithAlphaFraction(alphaFrac);
         g.DrawRoundedRect(surface, radius, borderColor, _adjusting ? 1.5f : 1f);

@@ -139,10 +139,9 @@ internal static class NativeAppIconService
         }
     }
 
-    public static IconBitmap? GetAppIcon(AppConfig? config, int pid, string? iconPath, string? processName, Action? onLoaded = null)
+    public static IconBitmap? GetAppIcon(AppConfig? config, int pid, string? iconPath, string? processName, Action? onLoaded = null, string? iconKey = null)
     {
-        if (config != null && !string.IsNullOrWhiteSpace(processName)
-            && AppIconFiles.GetFileName(config, processName!) is { } customFile
+        if (config != null && AppIconFiles.GetFileName(config, iconKey, processName) is { } customFile
             && GetCustomIcon(customFile, onLoaded) is { } custom) return custom;
         return GetAppIcon(pid, iconPath, processName, onLoaded);
     }
@@ -262,7 +261,14 @@ internal static class NativeAppIconService
     internal static string? TryResolveProcessPath(int pid)
     {
         nint hProc = OpenProcess(0x1000 /*PROCESS_QUERY_LIMITED_INFORMATION*/, false, (uint)pid);
-        if (hProc == 0) return null;
+        if (hProc == 0)
+        {
+            int err = Marshal.GetLastWin32Error();
+            if (err == 5 /*ERROR_ACCESS_DENIED*/)
+                SonicRoute.Native.Product.AudioDiagnostics.ReportProcessFlag(pid, SonicRoute.Native.Product.AudioDiagnosticFlags.ProtectedProcessFallback, err);
+            return null;
+        }
+        SonicRoute.Native.Product.AudioDiagnostics.ClearProcessFlag(pid, SonicRoute.Native.Product.AudioDiagnosticFlags.ProtectedProcessFallback);
         try
         {
             int cap = 512;

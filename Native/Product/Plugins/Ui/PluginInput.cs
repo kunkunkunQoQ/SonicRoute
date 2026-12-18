@@ -1,0 +1,224 @@
+using System.Numerics;
+using System.Text.Json;
+using SonicRoute.Native.Product.Views;
+using SonicRoute.Native.Ui;
+using SonicRoute.Native.Audio;
+
+namespace SonicRoute.Native.Product;
+
+internal sealed record PluginHit(PluginView View, UiElement Element, string Context, UiRect Clip,
+    Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "")
+{
+    internal string Id => Region.Length > 0 ? Region : Element.Id;
+    internal Vector2 Local(float x, float y) => Vector2.Transform(new(x, y), Inverse) - new Vector2(Bounds.X, Bounds.Y);
+    internal bool Contains(float x, float y)
+    {
+        if (!Clip.Contains(x, y)) return false;
+        var point = Local(x, y);
+        return point.X >= 0 && point.Y >= 0 && point.X < Bounds.Width && point.Y < Bounds.Height;
+    }
+    internal bool Same(PluginHit? hit) => hit != null && hit.View == View && hit.Id == Id && hit.Context == Context;
+    internal void Event(string name, string? value = null, float x = 0, float y = 0, string? key = null)
+    {
+        if (View.Disposed) return;
+        var local = Local(x, y);
+        View.Client.Send(new("ui.event", Id: View.Id, Node: Id, Verb: name, Value: value, Text: Context,
+            Args: [UiData.F(local.X), UiData.F(local.Y), UiData.F(Bounds.Width), UiData.F(Bounds.Height), key ?? Element.Data.Str(name)]));
+    }
+    internal void Change(string value)
+    {
+        if (View.Disposed || !View.Visible || value.Length > 2048) return;
+        if (Element.Bind != "")
+        {
+            try { View.Tree.Set(Element.Bind, value); }
+            catch (InvalidDataException) { return; }
+        }
+        Event("change", value, key: Element.Bind);
+        View.Invalidate();
+    }
+}
+
+internal sealed partial class PluginInput(LayeredWindow window)
+{
+    private readonly HashSet<PluginView> _shown = [], _frame = [];
+    private readonly List<PluginHit> _hits = [];
+    internal PluginHit? Hover, Press, Focus;
+    internal bool Animating;
+    private int _point = -1;
+    private InlineEditHost? _edit;
+    internal void Begin()
+    {
+        _edit?.BeginLayout();
+        _frame.Clear();
+        _hits.Clear();
+        Animating = false;
+        Budget = 2048;
+    }
+    internal int Budget = 2048;
+    internal void Include(PluginView view)
+    {
+        if (!_frame.Add(view)) return;
+        view.Show(window);
+        view.SyncOwner(window, true);
+    }
+    internal void Moved()
+    {
+        foreach (var view in _shown) view.SyncOwner(window, true);
+    }
+    internal void Remove(PluginView v)
+    {
+        _shown.Remove(v);
+        _frame.Remove(v);
+        _hits.RemoveAll(h => h.View == v);
+        if (Hover?.View == v) Hover = null;
+        if (Press?.View == v) Press = null;
+        if (Focus?.View == v) Blur();
+    }
+    internal void End()
+    {
+        foreach (var view in _shown) if (!_frame.Contains(view)) view.Hide(window);
+        _shown.Clear();
+        _shown.UnionWith(_frame);
+        if (Focus != null && !_hits.Any(Focus.Same)) Blur();
+        if (Press != null && !_hits.Any(Press.Same)) Press = null;
+        if (Hover != null && !_hits.Any(Hover.Same)) Hover = null;
+        if (_edit?.IsOpen == true) _edit.FinishLayout(window);
+        if (Animating) window.PluginFrame();
+        PluginUi.RefreshAnalysis();
+    }
+    internal void Clear()
+    {
+        Begin();
+        End();
+        Blur();
+    }
+    private void Blur()
+    {
+        if (Focus?.Element.Type == "hotkey_recorder") Focus.View.Client.Host.HoldHotkeys(false);
+        Focus = null;
+        _edit?.Close(commit: true, viaEnter: false);
+        _edit?.Dispose();
+        _edit = null;
+    }
+    internal bool LayoutEditor(PluginHit hit, InlineEditHost? editor)
+    {
+        editor ??= _edit;
+        if (editor?.ActiveTag != "plugin." + hit.Id || !hit.Same(Focus)) return false;
+        editor.SetLayout(hit.Clip, hit.Clip.Deflate(6, 2), hit.Clip, 13, false, "");
+        return true;
+    }
+    internal void Add(PluginHit h) { if (!h.Clip.IsEmpty && _hits.Count < 512) _hits.Add(h); }
+    private PluginHit? Pick(float x, float y, string? gesture = null)
+    {
+        for (int i = _hits.Count - 1; i >= 0; i--)
+        {
+            var h = _hits[i];
+            if (!h.Contains(x, y)) continue;
+            if (gesture == null && (h.Element.Type != "scroll" || h.Element.Data.Str("onClick") != "") ||
+                gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas")) return h;
+        }
+        return null;
+    }
+
+    internal void LostFocus()
+    {
+        if (Focus?.Element.Type == "hotkey_recorder") Blur();
+    }
+    internal void Leave() { if (Hover != null) { Hover = null; window.Invalidate(); } }
+    internal bool Move(float x, float y)
+    {
+        var next = Pick(x, y);
+        if (next?.Same(Hover) != true && (next != null || Hover != null))
+        {
+            Hover = next;
+            window.Invalidate();
+        }
+        if (Press is { } active)
+        {
+            Drag(active, x, y);
+            return true;
+        }
+        if (next is { Element.Type: "canvas" }) next.Event("move", x: x, y: y);
+        return false;
+    }
+    internal bool Down(UiPointerEventArgs e)
+    {
+        Blur();
+        var hit = Pick(e.X, e.Y);
+        Focus = Press = hit;
+        _point = -1;
+        if (hit == null) return false;
+        if (hit.Element.Type == "canvas") hit.Event("down", e.Button.ToString(), e.X, e.Y);
+        if (e.Button == UiMouseButton.Left) Drag(hit, e.X, e.Y);
+        window.Invalidate();
+        return true;
+    }
+    internal bool Up(UiPointerEventArgs e)
+    {
+        if (Press is not { } h) return false;
+        Press = null;
+        window.Invalidate();
+        if (h.Element.Type == "canvas") h.Event("up", e.Button.ToString(), e.X, e.Y);
+        if (!h.Contains(e.X, e.Y)) return true;
+        string name = e.Button == UiMouseButton.Right ? "onRightClick" : e.ClickCount == 2 ? "onDoubleClick" : "onClick";
+        if (h.Element.Data.Str(name) != "" || h.Element.Type == "canvas") h.Event(name, e.Button.ToString(), e.X, e.Y);
+        if (e.Button == UiMouseButton.Right) Menu(h, h.Element.Data.Get("menu"), true);
+        else if (e.Button == UiMouseButton.Left) Activate(h, e.X, e.Y);
+        return true;
+    }
+    internal bool Wheel(float x, float y, float delta, bool horizontal)
+    {
+        if (Pick(x, y, "onWheel") is not { } h) return false;
+        if (h.Element.Type == "scroll")
+        {
+            h.Element.Scroll = Math.Clamp(h.Element.Scroll - 36 * delta, 0, h.Element.Overflow);
+            window.Invalidate();
+        }
+        h.Event("onWheel", UiData.F(delta), x, y, horizontal ? "horizontal" : h.Element.Data.Str("onWheel"));
+        return true;
+    }
+    internal bool Drop(float x, float y, string kind, string value)
+    {
+        if (Pick(x, y, "onDrop") is not { } h) return false;
+        h.Event("onDrop", kind + ":" + value, x, y);
+        return true;
+    }
+    internal bool Key(int code, bool ctrl, bool shift, bool alt, bool down)
+    {
+        if (Focus is not { } h) return false;
+        if (code == 27) { Blur(); window.Invalidate(); return true; }
+        if (h.Element.Type == "hotkey_recorder")
+        {
+            if (down && HotkeyBinding.Keyboard(code, ctrl, alt, shift) is { } combo) { h.Change(combo); Blur(); }
+            return true;
+        }
+        if (h.Element.Type != "canvas") return false;
+        h.Event(down ? "keyDown" : "keyUp", code.ToString(), key: $"{(ctrl ? 1 : 0)}{(shift ? 1 : 0)}{(alt ? 1 : 0)}");
+        return true;
+    }
+    private void Drag(PluginHit h, float x, float y)
+    {
+        var n = h.Element;
+        if (n.Type == "canvas" || n.Data.Str("onDrag") != "") h.Event("onDrag", x: x, y: y);
+        var p = h.Local(x, y);
+        float u = Math.Clamp(p.X / h.Bounds.Width, 0, 1), v = Math.Clamp(1 - p.Y / h.Bounds.Height, 0, 1);
+        if (n.Type is "knob" or "slider")
+        {
+            float ratio = n.Type == "knob" || n.Data.Flag("vertical") ? v : u;
+            float min = n.Data.Num("min", 0, -10000, 10000), max = n.Data.Num("max", 100, -10000, 10000);
+            h.Change(UiData.F(float.Lerp(min, max, ratio)));
+        }
+        if (n.Type == "curve")
+        {
+            var points = Curve(n.Value(h.View.Tree, h.Context));
+            if (_point < 0) _point = (int)Math.Round(u * (points.Length - 1));
+            points[Math.Min(points.Length - 1, _point)] = v;
+            h.Change(string.Join(",", points.Select(UiData.F)));
+        }
+    }
+    internal static float[] Curve(string value)
+    {
+        var points = value.Split(',');
+        return points.Length is >= 2 and <= 64 ? points.Select(p => Math.Clamp(UiData.Number(p), 0, 1)).ToArray() : [.3f, .5f, .7f];
+    }
+}

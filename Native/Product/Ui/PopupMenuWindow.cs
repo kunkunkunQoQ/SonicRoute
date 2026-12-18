@@ -11,6 +11,13 @@ internal sealed class UiMenuItem
     internal string AccessibleId => _accessibleId ??= "menu.item." + System.Threading.Interlocked.Increment(ref _nextAccessibleId);
     internal bool MatchesAccessibleId(string id) => _accessibleId == id;
     internal bool? CheckedState => _checked;
+    internal string? PluginSlot { get; init; }
+    internal string PluginContext { get; init; } = "";
+    internal static void AddPlugin(List<UiMenuItem> menu,string slot,string context="")
+    {
+        if (Product.PluginUi.Find(slot) is { } view)
+            menu.Add(new() {Text=view.Client.Title,PluginSlot=slot,PluginContext=context});
+    }
     public string Text { get; set; } = "";
     public Action? Click { get; init; }
     public bool IsSeparator { get; init; }
@@ -112,6 +119,17 @@ internal sealed class PopupMenuWindow : LayeredWindow
         _focusOnLoad = false;
         _scroll.Offset = 0;
         Place();
+    }
+
+    internal void RemoveExpiredPluginItems()
+    {
+        if (_items.RemoveAll(item => item.PluginSlot is { } slot && Product.PluginUi.Find(slot)==null)>0)
+        {
+            CloseSubMenu();
+            _hoverIndex=_focusedIndex=-1;
+            _pressedItem=null;
+            if (_items.Count==0) CloseWindow(); else Place();
+        }
     }
 
     public void UpdateItem(UiMenuItem previous, UiMenuItem next)
@@ -255,6 +273,11 @@ internal sealed class PopupMenuWindow : LayeredWindow
             {
                 float sy = r.CenterY;
                 g.DrawLine(r.X + 4f, sy, r.Right - 4f, sy, _theme.Border, 1f, roundCaps: false);
+                continue;
+            }
+            if (item.PluginSlot is { } slot)
+            {
+                Product.PluginPainter.Paint(this,g,_theme,r,Product.PluginUi.Find(slot),item.PluginContext,view);
                 continue;
             }
             bool highlighted = i == _hoverIndex || i == _focusedIndex || i == _openSubIndex;

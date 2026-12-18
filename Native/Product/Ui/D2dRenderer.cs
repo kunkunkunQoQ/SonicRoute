@@ -118,6 +118,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         // External translation identifiers can be arbitrary file names.
         string locale = language is "zh-CN" or "zh-TW" or "en-US" or "ja-JP" or "ko-KR" or
             "de-DE" or "fr-FR" or "es-ES" or "ru-RU" ? language : "zh-CN";
+        if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
         var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
         if (_formats.TryGetValue(key, out nint fmt)) return fmt;
 
@@ -168,6 +169,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         bool wrap)
     {
         if (string.IsNullOrEmpty(text)) return new UiTextSize(0f, fontSize * 1.3f, 1);
+        if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
         var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap);
         bool cache = text.Length <= 160;
         if (cache && _measurements.TryGetValue(key, out var measured)) return measured;
@@ -1061,9 +1063,34 @@ internal sealed unsafe class D2dTarget : IDisposable
         foreach (var range in accentRanges) layout.SetDrawingEffect(range, 0);
     }
 
-    public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false)
+    internal void DropPluginBitmap(object key)
+    {
+        if (!_bitmaps.Remove(key,out var entry)) return;
+        nint bitmap=entry.Bitmap;
+        D2dSharedContext.Release(ref bitmap);
+        for (int i=_bitmapOrder.Count;i>0;i--)
+        {
+            var current=_bitmapOrder.Dequeue();
+            if (!ReferenceEquals(current,key)) _bitmapOrder.Enqueue(current);
+        }
+    }
+
+    public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false, UiRect dirty = default)
     {
         if (widthPx <= 0 || heightPx <= 0 || bgraPixels.Length < widthPx * heightPx * 4 || dstRect.IsEmpty) return;
+        if (!dirty.IsEmpty && _bitmaps.TryGetValue(cacheKey, out var oldEntry) && oldEntry.W == widthPx &&
+            oldEntry.H == heightPx && oldEntry.Version == version - 1 && dirty.X >= 0 && dirty.Y >= 0 &&
+            dirty.Right <= widthPx && dirty.Bottom <= heightPx)
+        {
+            uint* region = stackalloc uint[4] { (uint)dirty.X, (uint)dirty.Y, (uint)dirty.Right, (uint)dirty.Bottom };
+            fixed (byte* pixels = bgraPixels)
+            {
+                // ID2D1Bitmap::CopyFromMemory, source pitch remains the entire scanline.
+                var copy = (delegate* unmanaged[Stdcall]<nint,uint*,byte*,uint,int>)D2dSharedContext.Slot(oldEntry.Bitmap,10);
+                if (copy(oldEntry.Bitmap, region, pixels + ((int)dirty.Y * widthPx + (int)dirty.X)*4, (uint)widthPx*4) >= 0)
+                    _bitmaps[cacheKey] = new BitmapEntry(oldEntry.Bitmap,widthPx,heightPx,version);
+            }
+        }
         if (!_bitmaps.TryGetValue(cacheKey, out var entry) || entry.W != widthPx || entry.H != heightPx || entry.Version != version)
         {
             nint bmp;
@@ -1370,6 +1397,8 @@ internal sealed unsafe class D2dTarget : IDisposable
         if (geom == 0) return;
         ((delegate* unmanaged[Stdcall]<nint, void>)D2dSharedContext.Slot(_target, 41))(_target);
     }
+
+    internal D2dMatrix3x2 Transform => _currentTransform;
 
     public void PushTransform(D2dMatrix3x2 m)
     {

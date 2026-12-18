@@ -790,6 +790,11 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
 
     private static void ApplyGain(ReadOnlySpan<float> samples, Span<float> destination, float gain)
     {
+        if (gain > 1f)
+        {
+            SonicRoute.Native.Audio.ProcessLoopbackSupport.ApplyGainFloat(samples, destination, gain);
+            return;
+        }
         int i = 0;
         if (Vector.IsHardwareAccelerated)
         {

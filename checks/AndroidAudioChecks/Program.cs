@@ -66,6 +66,7 @@ internal static partial class Program
             if (args is ["--srap-paired-ui-ops", var operations]) { CheckPairedWindowOperations(operations); return 0; }
             if (args is ["--srap-stage2a", var fixtureDirectory]) { await SrapStage2ACheckAsync(fixtureDirectory); return 0; }
             if (args is ["--srap-stage2b", var aliasDirectory, var aliasVectors]) { await SrapAliasChecksAsync(aliasDirectory, aliasVectors); return 0; }
+            if (args is ["--system-phone", var systemDir]) { await SystemPhoneChecksAsync(systemDir); return 0; }
             if (args is ["--srap-pcm", var pcmDirectory, var pcmVectors]) { await SrapPcmChecksAsync(pcmDirectory, pcmVectors); return 0; }
             if (args is ["--srap-pc-listen", var listenDirectory]) { await SrapPcListenChecksAsync(listenDirectory); return 0; }
             if (args is ["--pc-listen-wave", var waveDirectory, var ownerPid]) { await PcListenWaveAsync(waveDirectory, int.Parse(ownerPid)); return 0; }

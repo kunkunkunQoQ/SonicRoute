@@ -7,7 +7,14 @@ using SonicRoute.Core;
 
 namespace SonicRoute.Native.Product;
 
-internal enum WindowsFileOperation { Info, Browse, ChangeReceive, Push, Pull }
+internal enum WindowsFileOperation
+{
+    Info = 0,
+    Browse = 1,
+    // Ordinal 2 (legacy remote ChangeReceive) is permanently removed; peers sending 2 receive Unsupported.
+    Push = 3,
+    Pull = 4
+}
 internal enum WindowsFileError : byte
 {
     Transfer = 1, Folder, Path, Changed, Busy, Space, Locked, Access,
@@ -69,7 +76,7 @@ internal sealed record WindowsFileEntry(string Name, bool Directory, long Length
     uint Volume = 0, string? Location = null);
 internal sealed record WindowsFilePage(WindowsFileEntry[] Entries, bool More);
 internal sealed record WindowsFilePlan(int Count, long Length);
-internal sealed record WindowsFileInfo(string ReceiveFolder);
+internal sealed record WindowsFileInfo(string ReceiveFolder, bool FileSharingEnabled = true);
 internal sealed record WindowsFileItem(string Path, bool Directory, long Length);
 
 [JsonSerializable(typeof(WindowsFileRequest))]

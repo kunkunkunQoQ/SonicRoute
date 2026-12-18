@@ -31,6 +31,10 @@ Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和
 | `BenchmarkLab` | `tools/SonicRoute.BenchmarkLab/` | `tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light` |
 | `Build` | Native AOT 产物构建 | `./Native/Build-Product.ps1 -Edition Full -Architecture x64`（或 `-Edition Lite`） |
 
+## 插件
+
+[插件协议与开发模板](../../docs/PLUGIN_PROTOCOL.md) · [宿主](Plugins/) · [离线检查](../../checks/PluginChecks/Run.ps1)。Full 和 Lite 使用各自的本地安装和授权目录。插件默认停用。
+
 ## 编译与启动
 
 在源码根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。Stable 候选默认写入 `../outputs/native-product-stable/candidate/<版型>-<架构>/`。指定 `-Channel Beta` 可构建 Beta 更新通道，输出到 `../outputs/native-product-beta`。自定义目录用 `-OutputRoot`。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。

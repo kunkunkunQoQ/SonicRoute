@@ -1,0 +1,159 @@
+using System.Text.Json;
+using SonicRoute.Native.Ui;
+using SonicRoute.Core;
+
+namespace SonicRoute.Native.Product;
+
+internal sealed partial class ApplicationHost
+{
+    internal NativeApplicationWindow PluginWindow => _window;
+    internal void PluginViewsChanged()
+    {
+        if (_disposed) return;
+        mainView?.CheckExtension();
+        RefreshViewThemes();
+        LayeredWindow.InvalidatePluginWindows();
+    }
+}
+
+// All mutations, including native resource disposal, are serialized on the host STA.
+// The session reader only posts bounded messages. No plugin can synchronously call the renderer.
+internal sealed partial class PluginUi(PluginSlot slot, PluginSession session, uint pid)
+{
+    private static volatile PluginUi[]? _clients;
+    internal static bool Active => _clients != null;
+    private readonly Dictionary<string, PluginView> _views = [];
+    private int _pending;
+    private bool _registered;
+    internal ApplicationHost Host => slot.Host.Shell!;
+    private long Order => slot.Order;
+    internal string Title => slot.Manifest.Title;
+    internal bool HasMultipleUntitledPages => _views.Values.Count(v => v.Slot == "main.sidebar" && v.Tree.PageTitle.Length == 0) > 1;
+    internal string DirectoryPath => slot.DirectoryPath;
+    internal bool Online => session.Online && slot.Session == session;
+    internal bool Has(string permission) => slot.Manifest.Permissions.Contains(permission);
+    internal void Send(PluginFrame frame) { if (Online) session.Send(frame); }
+
+    internal void Receive(PluginFrame frame)
+    {
+        if (Host == null || Interlocked.Increment(ref _pending) > 16) throw new InvalidDataException();
+        if (!Host.TryPost(() =>
+        {
+            Interlocked.Decrement(ref _pending);
+            if (!Online) return;
+            try
+            {
+                Apply(frame);
+            }
+            catch (Exception ex)
+            {
+                slot.Log = ex.Message;
+                Send(new("ui.error", Id: frame.Id, Text: "invalid_ui_request"));
+            }
+        })) throw new IOException();
+    }
+
+    internal void Apply(PluginFrame f)
+    {
+        if (!_registered)
+        {
+            _clients = (_clients ?? []).Append(this).OrderBy(c => c.Order).ToArray();
+            _registered = true;
+        }
+        JsonElement data = f.Ui ?? default;
+        string id = f.Id ?? "";
+        switch (f.Type)
+        {
+            case "theme.override":
+                PluginManifest.Check(Has("ui.visuals"));
+                _tokens = PluginSkin.Parse(data);
+                RebuildTheme();
+                Host?.PluginViewsChanged();
+                return;
+            case "events.subscribe":
+                Subscribe(f.Nodes ?? []);
+                return;
+            case "hotkeys.register":
+                Register(id, data);
+                return;
+            case "ui.set_view":
+                string target = data.Str("slot");
+                PluginManifest.Check(PluginManifest.Identifier(id) && PluginCapabilities.AllowsSlot(slot.Manifest, target) &&
+                    (_views.ContainsKey(id) || _views.Count < PluginCapabilities.ViewLimit) &&
+                    (target == "main.sidebar" || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
+                var tree = new PluginUiTree(data, Has("audio.analysis"));
+                var next = new PluginView(this, id, target, tree);
+                if (_views.Remove(id, out var old)) old.Dispose();
+                _views.Add(id, next);
+                Send(new("ui.suspend", Id: id));
+                Host?.PluginViewsChanged();
+                return;
+        }
+        PluginManifest.Check(_views.TryGetValue(id, out var view));
+        switch (f.Type)
+        {
+            case "ui.remove_view":
+                _views.Remove(id);
+                view.Dispose();
+                Host?.PluginViewsChanged();
+                return;
+            case "ui.patch_state":
+                view.Tree.Patch(data);
+                break;
+            case "canvas.draw_list":
+                view.SetCommands(f.Node ?? "", data);
+                break;
+            case "canvas.surface":
+                PluginManifest.Check(Has("ui.visuals"));
+                view.UpdateSurface(f.Node ?? "", data);
+                break;
+            case "window.owned":
+                PluginManifest.Check(Has("ui.visuals") && view.Slot == "main.sidebar");
+                view.Own(data, pid);
+                break;
+        }
+        view.Invalidate();
+    }
+
+    internal static PluginView? Find(string name)
+    {
+        if (_clients is { } clients)
+            for (int i = clients.Length - 1; i >= 0; i--)
+                if (clients[i].Online)
+                    foreach (var view in clients[i]._views.Values)
+                        if (view.Slot == name) return view;
+        return null;
+    }
+
+    internal static IEnumerable<PluginView> Pages()
+    {
+        if (_clients != null)
+            foreach (var ui in _clients)
+                if (ui.Online)
+                    foreach (var view in ui._views.Values)
+                        if (view.Slot == "main.sidebar") yield return view;
+    }
+
+    internal void Disconnect() => Host?.PostContinuation(Detach);
+
+    private void Detach()
+    {
+        if (!_registered) return;
+        _registered = false;
+        _clients = _clients!.Where(c => c != this).ToArray();
+        if (_clients.Length == 0) _clients = null;
+        foreach (var view in _views.Values) view.Dispose();
+        _views.Clear();
+        foreach (int key in _keys.Keys) Host.PluginWindow.UnregisterHotkey(key);
+        Host?.RefreshForegroundInterest();
+        RebuildTheme();
+        RefreshSessions();
+        RefreshAnalysis();
+        Host?.PluginViewsChanged();
+    }
+
+    internal static void Shutdown()
+    {
+        if (_clients is { } clients) foreach (var c in clients) c.Detach();
+    }
+}

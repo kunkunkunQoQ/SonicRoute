@@ -259,3 +259,31 @@ var malformed = new AppConfig
 malformed.NormalizeCollections();
 Check(malformed.PlaybackVolumeLinks is { Count: 1 } scopes && scopes["system"].SequenceEqual(["Out"]),
     "ignore input devices, duplicate outputs, stale PID and removed group on load");
+
+// Verify SIMD float passthrough and >100% soft-knee limiter math
+float[] unityInput = [-1f, -0.95f, -0.5f, -0.0001234f, 0f, 0.0001234f, 0.5f, 0.95f, 1f];
+float[] unityOutput = new float[unityInput.Length];
+SonicRoute.Native.Audio.ProcessLoopbackSupport.ApplyGainFloat(unityInput, unityOutput, 1f);
+Check(unityInput.SequenceEqual(unityOutput), "100% gain keeps 32-bit float samples bit-exact without limiting");
+
+float[] boostInput = [-0.9f, -0.5f, -0.2f, 0f, 0.2f, 0.35f, 0.5f, 0.7f, 0.9f, 1.0f, float.NaN, float.PositiveInfinity, float.NegativeInfinity];
+float[] boostOutput = new float[boostInput.Length];
+SonicRoute.Native.Audio.ProcessLoopbackSupport.ApplyGainFloat(boostInput, boostOutput, 3f);
+for (int i = 0; i < boostInput.Length; i++)
+{
+    float expected = SonicRoute.Native.Audio.ProcessLoopbackSupport.SoftLimitSample(boostInput[i] * 3f);
+    Check(MathF.Abs(boostOutput[i] - expected) <= 1e-5f, $"SIMD soft-limiter matches scalar at index {i}");
+}
+Check(MathF.Abs(boostOutput[4] - 0.6f) <= 1e-6f, "signals below knee stay strictly linear even at 300% gain");
+Check(boostOutput[5] > 0.75f && boostOutput[5] < boostOutput[6] && boostOutput[6] < boostOutput[7] &&
+    boostOutput[7] < boostOutput[8] && boostOutput[8] < boostOutput[9] && boostOutput[9] < 1f,
+    "300% gain compresses peaks strictly monotonically below 1.0 without flat-top hard clipping");
+Check(boostOutput[10] == 0f && boostOutput[11] == 1f && boostOutput[12] == -1f,
+    "soft-limiter sanitizes NaN and +/-Infinity safely");
+
+float[] rawFloats = [0.12345678f, -0.00000123f, float.NaN, float.PositiveInfinity, float.NegativeInfinity, 1.25f, -1.25f, 0f, 0.5f];
+float[] sanitized = new float[rawFloats.Length];
+SonicRoute.Native.Audio.ProcessLoopbackSupport.SanitizeFloat(rawFloats, sanitized);
+Check(sanitized[0] == 0.12345678f && sanitized[1] == -0.00000123f && sanitized[2] == 0f &&
+    sanitized[3] == 0f && sanitized[4] == 0f && sanitized[5] == 1.25f && sanitized[6] == -1.25f,
+    "SanitizeFloat preserves full 32-bit float precision and headroom while zeroing non-finite values");

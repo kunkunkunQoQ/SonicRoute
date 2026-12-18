@@ -52,7 +52,7 @@ internal sealed unsafe class AudioClockReader : IDisposable
             clock = null;
             return reader;
         }
-        catch (COMException) { return null; }
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Clock.TryOpen", ex); return null; }
         finally { clock?.Dispose(); }
     }
 

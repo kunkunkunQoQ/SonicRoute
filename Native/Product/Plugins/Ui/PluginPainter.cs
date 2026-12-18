@@ -1,0 +1,141 @@
+using System.Diagnostics;
+using System.Numerics;
+using System.Text.Json;
+using SonicRoute.Native.Ui;
+
+namespace SonicRoute.Native.Product;
+
+internal sealed partial class PluginPainter(PluginView view, PluginInput input, D2dTarget g, UiThemePalette t, string context)
+{
+    private bool _painted;
+    private UiColor Color(string name, UiColor fallback) => PluginSkin.Resolve(t, name, fallback);
+
+    internal static bool Paint(LayeredWindow owner, D2dTarget g, UiThemePalette t, UiRect bounds, PluginView? view,
+        string context = "", UiRect? viewport = null)
+    {
+        if (view == null || view.Disposed || !view.Client.Online || bounds.IsEmpty || owner.IsMinimized) return false;
+        var clip = UiData.Intersect(Screen(bounds, Matrix(g.Transform)), viewport ?? new(0, 0, owner.WidthDip, owner.HeightDip));
+        if (clip.IsEmpty) return false;
+        var input = owner.PluginInput ??= new(owner);
+        input.Include(view);
+        if (input.Budget <= 0) return false;
+        var painter = new PluginPainter(view, input, g, t, context);
+        g.PushClip(bounds);
+        try
+        {
+            painter.PaintNode(view.Tree.Root, bounds, clip, true);
+            return painter._painted;
+        }
+        catch (Exception e)
+        {
+            Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Render", e);
+            return false;
+        }
+        finally { g.PopClip(); }
+    }
+
+    private PluginHit? Hit(UiElement n, UiRect r, UiRect clip, string region = "")
+    {
+        var matrix = Matrix(g.Transform);
+        clip = UiData.Intersect(clip, Screen(r, matrix));
+        return clip.IsEmpty || !Matrix3x2.Invert(matrix, out var inverse) ? null :
+            new(view, n, context, clip, inverse, r, t, region);
+    }
+
+    private void PaintNode(UiElement n, UiRect area, UiRect clip, bool enabled)
+    {
+        if (--input.Budget < 0) return;
+        var r = area.Deflate(n.Margin);
+        var data = n.Data;
+        var style = n.Style;
+        if (n == view.Tree.Root)
+            r = r with { Width = Math.Min(r.Width, n.Size("width", r.Width)), Height = Math.Min(r.Height, n.Size("height", r.Height)) };
+        if (r.IsEmpty) return;
+        var visible = UiData.Intersect(clip, Screen(r, Matrix(g.Transform)));
+        if (visible.IsEmpty) return;
+        string value = n.Value(view.Tree, context);
+        bool Flag(string name) => data.Flag(name) || view.Tree.State.GetValueOrDefault(data.Str(name)) is "true" or "1" or "True";
+        enabled &= !Flag("disabled");
+        bool interactive = n.Type is "button" or "toggle" or "slider" or "knob" or "segmented" or "select" or
+            "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker";
+        bool gestures = data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
+            data.Str("onDrop") != "" || data.Str("onDrag") != "" || data.Str("onWheel") != "" ||
+            data.Get("menu").ValueKind == JsonValueKind.Array || style.Get("hover").ValueKind == JsonValueKind.Object ||
+            style.Get("active").ValueKind == JsonValueKind.Object;
+        var hit = enabled && (gestures || interactive || n.Type is "curve" or "scroll" or "canvas") ? Hit(n, r, clip) : null;
+        bool selected = Flag("selected") || n.Type == "toggle" && value is "true" or "True" or "1";
+        string state = !enabled ? "disabled" : hit?.Same(input.Press) == true ? "active" : hit?.Same(input.Hover) == true ? "hover" : selected ? "selected" : "";
+        var variant = style.Get(state);
+        float Metric(string key, float fallback, float max = 128) => variant.Num(key, style.Num(key, fallback, 0, max), 0, max);
+        UiColor Ink(string key, UiColor fallback) => Color(variant.Str(key, style.Str(key)), fallback);
+        var bg = Ink("background", interactive ? state switch { "hover" => t.NavHover, "active" or "selected" => t.NavSelected, _ => t.SurfaceAlt } : UiColor.Transparent);
+        var fg = Ink("color", t.TextPrimary);
+        var border = Ink("border", UiColor.Transparent);
+        float radius = Metric("radius", interactive ? 6 : 0), opacity = Metric("opacity", enabled ? 1 : .45f, 1);
+        var paint = new PluginStyle(bg, fg, border, radius, opacity);
+        if (interactive || gestures || state != "" || n.Motion != null)
+        {
+            var motion = n.MotionFor(context);
+            paint = motion.Advance(paint, Stopwatch.GetTimestamp(), (int)style.Num("transition", 120, 0, 600));
+            input.Animating |= motion.Running;
+        }
+        bool crop = n.Type is "scroll" or "canvas" || style.Flag("clip");
+        if (crop) { g.PushClip(r); clip = visible; }
+        nint layer = 0;
+        if (crop && paint.Radius > 0) layer = g.PushRoundedLayer(r, paint.Radius, paint.Opacity, allocateLayer: true);
+        bool fade = layer == 0 && paint.Opacity < 1;
+        if (fade) g.PushOpacityLayer(r, paint.Opacity);
+        try
+        {
+            float shadow = Metric("shadow", 0, 24);
+            if (shadow > 0) for (int i = 1; i <= 4; i++)
+                g.FillRoundedRect(r.Offset(0, shadow * i / 5), paint.Radius, UiColor.Black.WithAlpha(12));
+            string end = variant.Str("gradient", style.Str("gradient"));
+            if (end != "") g.FillLinearGradientRect(r, paint.Radius, paint.Bg, Color(end, paint.Bg), style.Flag("horizontal"));
+            else if (paint.Bg.A > 0) g.FillRoundedRect(r, paint.Radius, paint.Bg);
+            if (paint.Border.A > 0) g.DrawRoundedRect(r, paint.Radius, paint.Border, Metric("stroke", 1, 20));
+            if (end != "" || paint.Bg.A > 0 || paint.Border.A > 0) _painted = true;
+            if (n.Type == "canvas")
+            {
+                if (!Canvas(n, r, clip, enabled) && hit != null && (gestures || view.Slot == "main.sidebar")) input.Add(hit);
+            }
+            else
+            {
+                if (hit != null) input.Add(hit);
+                if (n.Type != "text_input" || hit == null || !input.LayoutEditor(hit, g.Editor))
+                    Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
+            }
+            PluginUiLayout.Arrange(n, r, (child, rect) => PaintNode(child, rect, clip, enabled));
+        }
+        finally
+        {
+            if (fade) g.PopOpacityLayer();
+            if (layer != 0) g.PopRoundedLayer(layer);
+            if (crop) g.PopClip();
+        }
+    }
+}
+
+internal readonly record struct PluginStyle(UiColor Bg, UiColor Fg, UiColor Border, float Radius, float Opacity);
+internal sealed class PluginMotion
+{
+    private PluginStyle? _target;
+    private PluginStyle _start, _current;
+    private UiTransition _mix;
+    internal bool Running => _mix.Running;
+    internal PluginStyle Advance(PluginStyle next, long now, int duration)
+    {
+        if (_target == null) { _start = _current = next; _mix.Set(1); }
+        else if (next != _target)
+        {
+            _start = _current;
+            _mix.Set(0);
+            _mix.RetargetSoft(1, now, duration);
+        }
+        _target = next;
+        _mix.Advance(now);
+        float f = _mix.Value;
+        return _current = new(UiColor.Blend(_start.Bg, next.Bg, f), UiColor.Blend(_start.Fg, next.Fg, f),
+            UiColor.Blend(_start.Border, next.Border, f), float.Lerp(_start.Radius, next.Radius, f), float.Lerp(_start.Opacity, next.Opacity, f));
+    }
+}

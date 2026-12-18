@@ -16,13 +16,22 @@ namespace SonicRoute.Core
         public static string Get(AudioAppInfo app, AppConfig cfg)
         {
             if (app == null) return "";
+            if (!string.IsNullOrWhiteSpace(app.AppIdentityKey) &&
+                cfg.AppNames.TryGetValue(app.AppIdentityKey!, out var idName) && !string.IsNullOrWhiteSpace(idName))
+                return idName;
+            if (!string.IsNullOrWhiteSpace(app.ExternalPreferenceKey) &&
+                cfg.AppNames.TryGetValue(app.ExternalPreferenceKey!, out var extPrefName) && !string.IsNullOrWhiteSpace(extPrefName))
+                return extPrefName;
+            if (!string.IsNullOrWhiteSpace(app.ExternalSourceId) &&
+                cfg.AppNames.TryGetValue(app.ExternalSourceId!, out var extSrcName) && !string.IsNullOrWhiteSpace(extSrcName))
+                return extSrcName;
             var pn = app.ProcessName;
             if (!string.IsNullOrWhiteSpace(pn) &&
                 cfg.AppNames.TryGetValue(pn!, out var n) && !string.IsNullOrWhiteSpace(n))
                 return n;
             if (!app.IsExternal && IsAndroidIdentifier(pn)
                 && (string.IsNullOrWhiteSpace(app.DisplayName)
-                    || string.Equals(app.DisplayName.Trim(), pn!.Substring(AndroidPrefix.Length), StringComparison.OrdinalIgnoreCase)))
+                    || string.Equals(app.DisplayName!.Trim(), pn!.Substring(AndroidPrefix.Length), StringComparison.OrdinalIgnoreCase)))
             {
                 var resolved = ResolveExternalName(pn!);
                 if (!string.IsNullOrWhiteSpace(resolved)) return resolved!;
@@ -46,6 +55,7 @@ namespace SonicRoute.Core
                     return fallback;
                 if (IsAndroidIdentifier(processName)) return StripAndroidFallback(processName!);
                 if (processName!.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase)) return "Bluetooth";
+                if (processName.StartsWith("pc-system:", StringComparison.OrdinalIgnoreCase)) return "PC";
                 if (processName.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase)) return "Windows";
                 return "AirPlay";
             }
@@ -65,6 +75,7 @@ namespace SonicRoute.Core
 
         private static bool IsExternalIdentifier(string? value) => IsAndroidIdentifier(value)
             || value?.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase) == true
+            || value?.StartsWith("pc-system:", StringComparison.OrdinalIgnoreCase) == true
             || value?.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase) == true
             || string.Equals(value, "airplay:receiver", StringComparison.OrdinalIgnoreCase);
 

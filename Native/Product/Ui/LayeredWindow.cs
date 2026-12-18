@@ -138,6 +138,19 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private bool _updateTimerActive;
     private UiCursorKind _cursor = UiCursorKind.Arrow;
 
+    internal Product.PluginInput? PluginInput;
+    internal void PluginFrame() => RequestAnimationFrame();
+    internal static void InvalidatePluginWindows()
+    {
+        foreach (var w in Instances.Values.ToArray())
+            if (w.IsVisible)
+            {
+                if (w is PopupMenuWindow menu) menu.RemoveExpiredPluginItems();
+                w.InvalidateUiLayerCache();
+                w.Invalidate();
+            }
+    }
+
     public nint Handle { get; private set; }
     public bool IsVisible => _visible && Handle != 0 && !IsIconic(Handle);
     public bool IsMinimized { get; private set; }
@@ -354,6 +367,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     internal void HideImmediately()
     {
         if (!_visible || Handle == 0) return;
+        PluginInput?.Clear();
+        PluginInput = null;
         _visible = false;
         _paintPending = false;
         CancelAnimationFrame();
@@ -654,7 +669,10 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         UsedUiLayerCache = false;
         try
         {
+            PluginInput?.Begin();
             OnRender(_target, width, height);
+            PluginInput?.End();
+            if (!Product.PluginUi.Active) PluginInput = null;
             if (!UsedUiLayerCache && _accessibility != null && InputMap is { } map)
                 _accessibility.Publish(map, new UiRect(0, 0, width, height), DpiScale, InputOffsetY,
                     AccessibleFocusId, AccessibleWindowFocused);
@@ -893,6 +911,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
     protected virtual bool ActivateFocused(UiHitItem item, UiPointerEventArgs e) => false;
     protected virtual bool ConsumeMouseActivationClick(int mouseMessage) => false;
+    private void DispatchDown(UiPointerEventArgs e) { if (PluginInput?.Down(e) != true) OnPointerDown(e); }
+    private void DispatchUp(UiPointerEventArgs e) { if (PluginInput?.Up(e) != true) OnPointerUp(e); }
     protected virtual void OnPointerDown(UiPointerEventArgs e) { }
     protected virtual void OnPointerUp(UiPointerEventArgs e) { }
     protected virtual void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal) { }
@@ -1047,6 +1067,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     }
                     win.UpdateFrameMonitor();
                     win.OnMoved(win._leftPx, win._topPx);
+                    win.PluginInput?.Moved();
                     if (!win._presentingBounds && win.ActiveEditor is { IsOpen: true } editor) editor.FinishLayout(win);
                 }
                 return 0;
@@ -1058,6 +1079,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
+                        win.PluginInput?.Clear();
+                        win.PluginInput = null;
                         win._paintPending = false;
                         win.CancelAnimationFrame();
                         win.ReleaseAccessibility();
@@ -1116,6 +1139,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 (float x, float y) = ExtractPoint(lParam, win.DpiScale);
                 (win._pointerX, win._pointerY) = (x, y);
                 win.UpdateScrollRepeat(false);
+                if (win.PluginInput?.Move(x, y) == true) return 0;
                 win.OnPointerMove(x, y, ((uint)wParam & 0x0001) != 0);
                 if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
                     win.InputMap?.HitTest(x, y - win.InputOffsetY) is { Tooltip.Length: > 0 } hovered)
@@ -1130,6 +1154,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             case WmMouseLeave:
                 win._tooltip?.Clear();
                 win._trackingLeave = false;
+                win.PluginInput?.Leave();
                 win.OnPointerLeave();
                 return 0;
 
@@ -1170,7 +1195,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 }
                 win._leftClickCount = msg == WmLButtonDblClk ? 2 : 1;
                 win.HoldPanelPosition();
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, win._leftClickCount));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, win._leftClickCount));
                 return 0;
 
             case WmLButtonUp:
@@ -1182,7 +1207,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win._leftClickCount = 0;
                 ReleaseCapture();
                 if (win.Handle != hwnd || !win._visible) return 0;
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, clicks));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, clicks));
                 win.ResumePanelPosition();
                 return 0;
 
@@ -1192,23 +1217,23 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win.Handle != hwnd || !win._visible) return 0;
                 win._rightPointerDown = true;
                 win.HoldPanelPosition();
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
                 return 0;
 
             case WmRButtonUp:
                 if (!win._rightPointerDown) return 0;
                 win._rightPointerDown = false;
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
                 win.ResumePanelPosition();
                 return 0;
 
             case WmMButtonDown:
                 if (!win.NoActivate) SetFocus(hwnd);
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
                 return 0;
 
             case WmMButtonUp:
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
                 return 0;
 
             case WmXButtonDown:
@@ -1216,7 +1241,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (!win.NoActivate) SetFocus(hwnd);
                 int xbtn = (int)(((uint)wParam >> 16) & 0xFFFF);
                 var btn = xbtn == 2 ? UiMouseButton.XButton2 : UiMouseButton.XButton1;
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
                 return 1;
             }
 
@@ -1224,7 +1249,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             {
                 int xbtn = (int)(((uint)wParam >> 16) & 0xFFFF);
                 var btn = xbtn == 2 ? UiMouseButton.XButton2 : UiMouseButton.XButton1;
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
                 return 1;
             }
 
@@ -1234,6 +1259,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     win._leftClickCount = 0;
                     win._rightPointerDown = false;
                     win.StopScrollRepeat();
+                    if (win.PluginInput is { } plugin) plugin.Press = null;
                     win.OnCaptureLost();
                     win.ResumePanelPosition();
                 }
@@ -1245,6 +1271,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
             case WmCancelMode:
             case WmKillFocus:
+                win.PluginInput?.LostFocus();
                 win.OnFocusLost();
                 if (win.InputMap is { ShowFocus: true } oldFocus)
                 {
@@ -1266,6 +1293,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 var pt = new Point { X = unchecked((short)((long)lParam & 0xFFFF)), Y = unchecked((short)(((long)lParam >> 16) & 0xFFFF)) };
                 ScreenToClient(hwnd, ref pt);
                 short delta = unchecked((short)((long)wParam >> 16));
+                if (win.PluginInput?.Wheel(pt.X / win.DpiScale, pt.Y / win.DpiScale, delta / 120f, msg == WmMouseHWheel) == true) return 0;
                 win.OnMouseWheel(pt.X / win.DpiScale, pt.Y / win.DpiScale, delta / 120f, msg == WmMouseHWheel);
                 return 0;
             }
@@ -1275,6 +1303,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             {
                 win._tooltip?.Clear();
                 bool ctrl = GetKeyState(0x11) < 0, shift = GetKeyState(0x10) < 0, alt = GetKeyState(0x12) < 0;
+                if (win.PluginInput?.Key((int)wParam, ctrl, shift, alt, true) == true) return 0;
                 if (win.OnKeyDown((int)wParam, ctrl, shift, alt))
                     return 0;
                 if (msg == WmKeyDown && !ctrl && !alt && win._leftClickCount == 0 && win.InputMap is { } inputs)
@@ -1305,6 +1334,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 break;
             }
             case WmKeyUp:
+                if (win.PluginInput?.Key((int)wParam, false, false, false, false) == true) return 0;
                 if (win.OnKeyUp((int)wParam)) return 0;
                 if ((int)wParam == win._armedKey && win._armedKeyTarget is string armed)
                 {
@@ -1341,6 +1371,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win.ReleasePointerCapture();
                 win.ReleaseAccessibility();
                 Instances.Remove(hwnd);
+                win.PluginInput?.Clear();
+                win.PluginInput = null;
                 win._visible = false;
                 if (win._panelPresentation) win.ResetPanelPresentation();
                 win.ReleaseRenderResources();

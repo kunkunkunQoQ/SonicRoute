@@ -2,6 +2,7 @@ using System;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Microsoft.Win32;
+using SonicRoute.Native.Product;
 using SonicRoute.Core;
 
 namespace SonicRoute.Native.Ui;
@@ -147,7 +148,9 @@ internal sealed class UiThemePalette
             }
         }
 #endif
-        int opacity = Math.Clamp(cfg.BackgroundOpacity, 0, 100);
+        var skin = useContrast ? null : PluginSkin.Current;
+        if (skin != null) accentColor = skin.Color("accent", accentColor);
+        int opacity = skin?.Opacity ?? Math.Clamp(cfg.BackgroundOpacity, 0, 100);
         byte alpha = (byte)(255 * opacity / 100);
 
         UiColor hover = UiColor.Blend(accentColor, dark ? UiColor.White : UiColor.Black, dark ? 0.14 : 0.10);
@@ -177,6 +180,16 @@ internal sealed class UiThemePalette
             : UiColor.Blend(accentColor, UiColor.White, 0.90);
         UiColor surfaceCard = dark ? UiColor.FromRgb(0x23, 0x23, 0x23) : UiColor.FromRgb(0xFA, 0xFB, 0xFC);
 
+        if (skin != null)
+        {
+            windowBg = skin.Color("surface.window", windowBg);
+            surfaceBg = skin.Color("surface.bg", surfaceBg);
+            surfaceAlt = skin.Color("surface.alt", surfaceAlt);
+            surfaceCard = skin.Color("surface.card", surfaceCard);
+            textPrimary = skin.Color("text.primary", textPrimary);
+            textSecondary = skin.Color("text.secondary", textSecondary);
+            border = skin.Color("border", border);
+        }
         UiColor osdBg = dark ? UiColor.FromRgb(0x2B, 0x2B, 0x2B) : UiColor.White;
         UiColor osdTitle = UiColor.Blend(textPrimary, osdBg, 0.18);
         UiColor osdAccent = ComputeOsdAccent(accentColor, osdBg, dark);
@@ -308,7 +321,7 @@ internal static class UiMetrics
     public const float MainDefaultHeight = 620f;
     public const float MainMinWidth = 780f;
     public const float MainMinHeight = 540f;
-    public const float MainCornerRadius = 10f;
+    public static float MainCornerRadius => PluginSkin.Current?.Radius ?? 10f;
     public const float TitleBarHeight = 42f;
     public const float NavExpandedWidth = 196f;
     public const float NavCollapsedWidth = 64f;

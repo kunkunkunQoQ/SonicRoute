@@ -23,13 +23,9 @@ function Resolve-WorkspaceContainerRoot {
     }
 
     if ($repoRoot) {
-        $parent = Split-Path -Parent $repoRoot
-        if ($parent) { return $parent }
         return $repoRoot
     }
 
-    $fallback = Split-Path -Parent ([IO.Path]::GetFullPath($StartPath))
-    if ($fallback) { return $fallback }
     return [IO.Path]::GetFullPath($StartPath)
 }
 
@@ -39,7 +35,11 @@ function Resolve-WorkspaceOutputsRoot {
     if (-not [string]::IsNullOrWhiteSpace($env:SONICROUTE_OUTPUTS_ROOT)) {
         return [IO.Path]::GetFullPath($env:SONICROUTE_OUTPUTS_ROOT)
     }
-    return Join-Path (Resolve-WorkspaceContainerRoot -StartPath $StartPath) 'outputs'
+    $container = Resolve-WorkspaceContainerRoot -StartPath $StartPath
+    if ([IO.File]::Exists((Join-Path $container 'LOCAL_WORKSPACE.md'))) {
+        return Join-Path $container 'outputs'
+    }
+    return Join-Path $container 'build-artifacts\outputs'
 }
 
 function Resolve-SharedToolchainDirectory {
@@ -61,7 +61,12 @@ function Resolve-SharedToolchainDirectory {
 function Initialize-SharedDotnetCache {
     param([Parameter(Mandatory)][string]$OutputsRoot)
 
-    if (-not $env:GITHUB_ACTIONS) {
+    $useSharedCache = -not $env:GITHUB_ACTIONS -and (
+        -not [string]::IsNullOrWhiteSpace($env:SONICROUTE_OUTPUTS_ROOT) -or
+        [IO.File]::Exists((Join-Path (Split-Path -Parent $OutputsRoot) 'LOCAL_WORKSPACE.md')) -or
+        (Test-Path -LiteralPath (Join-Path $OutputsRoot 'cache\nuget-packages'))
+    )
+    if ($useSharedCache) {
         $dotnetHome = Join-Path $OutputsRoot 'cache\dotnet-home'
         $nugetCache = Join-Path $OutputsRoot 'cache\nuget-packages'
         if (-not (Test-Path -LiteralPath $dotnetHome) -and (Test-Path -LiteralPath (Join-Path $OutputsRoot 'dotnet-home'))) {

@@ -197,6 +197,7 @@ internal sealed partial class AudioGroups
                             .Distinct(Ids).ToArray();
                         string? Resolve(string id)
                         {
+                            if (PluginHost.IsSink(id)) throw new NotSupportedException();
                             if (AudioService.IsSystemDefault(id)) return null;
                             if (id == AndroidAudioSession.SourcePhoneOutputId) return id;
                             return Runtime(id) ?? throw new IOException(L10n.T("Ov.CurrentUnavailable"));

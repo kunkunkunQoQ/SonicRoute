@@ -371,6 +371,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             tab = MainNavTab.Settings;
         if (_currentTab == tab && _activePage != null) return;
 
+        _extension = null;
         CloseInlineEdit(commit: true);
         ClosePopups();
         if (_pressedPage != null) OnCaptureLost();
@@ -571,7 +572,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 #if SONICROUTE_HOLIDAYS
         _holidayOnlyAdvance = holidayFrame && !themeFrame && !sidebarFrame && !navFrame && !pageFrame && !dockFrame && !pageTickFrame && count == 0;
 #endif
-        if (fullFrame || count < 0) return true;
+        if (fullFrame || count < 0 || PluginInput != null && (count != 0 || dockFrame)) return true;
         if (pageFrame)
         {
             // End on the live layout so text and borders use native pixel alignment.
@@ -616,7 +617,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
 #if SONICROUTE_HOLIDAYS
         var holiday = SyncHoliday(IsVisible && !IsMinimized);
-        bool canCacheUi = holiday != null && !PageMotionRunning && ActiveEditor is not { IsOpen: true } && string.IsNullOrEmpty(_noticeText);
+        bool canCacheUi = !PluginUi.Active && holiday != null && !PageMotionRunning && ActiveEditor is not { IsOpen: true } && string.IsNullOrEmpty(_noticeText);
         if (canCacheUi && IsHolidayOnlyFrame && g.HasValidUiCache(widthDip, heightDip, DpiScale))
         {
             nint fastLayer = radius > 0f ? g.PushRoundedLayer(windowRect, radius) : 0;
@@ -644,6 +645,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (radius > 0f) layer = g.PushRoundedLayer(windowRect, radius);
 
         DrawMainBackdrop(g, windowRect, radius, alreadyClipped: layer != 0);
+        if (PluginUi.Find("main.backdrop") is { } backdrop) PluginPainter.Paint(this,g,_theme,windowRect,backdrop);
 #if SONICROUTE_HOLIDAYS
         holiday?.RenderBackdrop(g, _theme, windowRect, HolidaySurfaceKind.MainWindow);
 #endif
@@ -683,6 +685,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }
 #endif
 
+        if (PluginUi.Find("main.overlay") is { } overlay) PluginPainter.Paint(this,g,_theme,windowRect,overlay);
         if (!string.IsNullOrEmpty(_noticeText))
             RenderNoticeToast(g, widthDip, heightDip, _noticeText);
 
@@ -718,7 +721,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             MathF.Max(40f, bodyH - padTop - padBottom)).Deflate(1f, isApps ? 0f : 1f, 1f, 1f);
         // The frozen RootBorder reserves 1 DIP on every side of the content presenter; the Apps canvas aligns flush with bodyY.
 
-        if (_activePage != null)
+        if (_extension != null) PluginPainter.Paint(this,g,_theme,contentRect,_extension);
+        else if (_activePage != null)
         {
             g.PushClip(_pageViewport);
             RenderMovingPage(g, contentRect, dockPage);
@@ -758,6 +762,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             20f + ItemOffset((MainNavTab)(NavigationCount - 1)) + UiMetrics.NavItemHeight);
         DrawNavigationItems(g, registerTargets: true);
         DrawThemeSwitch(g, bounds);
+        if (PluginUi.Active) DrawExtensions(g,bounds);
         _hit.PopClip();
         g.PopClip();
         float edge = bounds.Right - 0.5f;
@@ -829,6 +834,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (dragRight > dragLeft)
             _hit.Add("shell.titleDrag", new UiRect(dragLeft, 0f, dragRight - dragLeft, rect.Height), UiCursorKind.Arrow);
 
+        if (PluginUi.Find("main.header.actions") is { } actions)
+            PluginPainter.Paint(this,g,_theme,new(dragLeft,btnY,dragRight-dragLeft-4,btnH),actions);
         DrawCaptionButton(g, "shell.min", new UiRect(minX, btnY, btnW, btnH), UiIcon.Minimize, false, L10n.T("Window.Minimize"));
         DrawCaptionButton(g, "shell.max", new UiRect(maxX, btnY, btnW, btnH), IsMaximized ? UiIcon.Restore : UiIcon.Maximize, false,
             L10n.T(IsMaximized ? "Window.Restore" : "Window.Maximize"));
@@ -1069,6 +1076,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     private bool ActivateShellControl(string? clickId)
     {
+        if (clickId?.StartsWith("extension.",StringComparison.Ordinal)==true) return OpenExtensionAt(clickId);
         if (clickId is "shell.mode.system" or "shell.mode.light" or "shell.mode.dark")
         {
             SelectThemeMode(clickId);
@@ -1091,6 +1099,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             case "nav.Theme": NavigateTo(MainNavTab.Theme); break;
             case "nav.Settings": NavigateTo(MainNavTab.Settings); break;
             case "nav.Automation": NavigateTo(MainNavTab.Automation); break;
+            case "nav.Plugins": NavigateTo(MainNavTab.Plugins); break;
             case "nav.Experimental": NavigateTo(MainNavTab.Experimental); break;
             default: return false;
         }
@@ -1169,6 +1178,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     private void ActivateCurrentPage()
     {
+        if (_extension != null) return;
         var page = GetPage(_currentTab);
         _activePage = page;
         if (IsVisible) _activePage.OnActivated();

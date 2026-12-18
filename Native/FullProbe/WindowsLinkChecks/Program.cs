@@ -17,6 +17,12 @@ using SonicRoute.Native.Product;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product.Views;
 
+if (args is ["--system-app", var appRoot])
+{
+    await SystemAppChecks.RunAsync(Path.GetFullPath(appRoot));
+    return;
+}
+
 if (args is ["--frames"])
 {
     CheckFrames();
@@ -963,10 +969,28 @@ static async Task CheckRelayAsync(string relayRoot)
         Check(right.RelayConfigured && right.RelayEndpoint == loopbackEp && right.RelayCertFingerprint == certFp, "Right saved synced relay settings");
         Check(ReferenceEquals(left.Connected(b.Id), lanPeerBefore), "LAN session stayed uninterrupted after Right accepted relay");
 
-        // Verify windows-link.json persistence round-trip with RelayCertFingerprint
-        var reloadedRight = WindowsLinkProtocol.Load(Path.Combine(rightDir, "windows-link.json"), requireValid: true);
+        // Verify windows-link.json persistence round-trip with DPAPI-encrypted RelayToken and RelayCertFingerprint
+        string rightConfigFile = Path.Combine(rightDir, "windows-link.json");
+        string persistedRawJson = File.ReadAllText(rightConfigFile);
+        Check(!persistedRawJson.Contains(passphrase, StringComparison.Ordinal) &&
+            persistedRawJson.Contains(WindowsLinkSecretStorage.Prefix, StringComparison.Ordinal),
+            "windows-link.json stores RelayToken encrypted with DPAPI (never plaintext)");
+        var reloadedRight = WindowsLinkProtocol.Load(rightConfigFile, requireValid: true);
         Check(reloadedRight.RelayEndpoint == loopbackEp && reloadedRight.RelayToken == passphrase && reloadedRight.RelayCertFingerprint == certFp,
-            "windows-link.json persisted endpoint, passphrase, and cert pin");
+            "windows-link.json persisted endpoint, DPAPI passphrase, and cert pin");
+
+        // Verify legacy plaintext RelayToken migrates automatically to DPAPI on load
+        string legacyPath = Path.Combine(root, "legacy-windows-link.json");
+        var legacySettings = new WindowsLinkSettings(true, "Legacy PC", [], loopbackEp, passphrase, certFp);
+        File.WriteAllBytes(legacyPath, JsonSerializer.SerializeToUtf8Bytes(legacySettings, WindowsLinkJson.Default.WindowsLinkSettings));
+        Check(File.ReadAllText(legacyPath).Contains(passphrase, StringComparison.Ordinal), "legacy fixture starts with plaintext token");
+        var migrated = WindowsLinkProtocol.Load(legacyPath, requireValid: true);
+        Check(migrated.RelayToken == passphrase && migrated.RelayEndpoint == loopbackEp && !migrated.FileSharingEnabled,
+            "legacy plaintext config loads seamlessly with FileSharingEnabled defaulting to false");
+        string migratedRawJson = File.ReadAllText(legacyPath);
+        Check(!migratedRawJson.Contains(passphrase, StringComparison.Ordinal) &&
+            migratedRawJson.Contains(WindowsLinkSecretStorage.Prefix, StringComparison.Ordinal),
+            "legacy plaintext RelayToken auto-migrated to DPAPI on disk");
 
         // Sync again with a new endpoint and verify Right declining leaves Right untouched
         await left.SetRelayAsync("relay.example.com", "another-passphrase", null);

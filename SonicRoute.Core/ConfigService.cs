@@ -324,7 +324,7 @@ namespace SonicRoute.Core
 
         public string AirPlayReceiverName { get; set; } = "";
         public int AirPlayVideoDecoder { get; set; }
-        public bool AirPlayRequireCode { get; set; }
+        public bool AirPlayRequireCode { get; set; } = true;
 
         /// <summary>额外音量面板仅显示保留的输出设备；独立于顶部切换系统默认设备开关。</summary>
         public bool PanelOutputVolumesRetainedOnly { get; set; } = false;
@@ -841,8 +841,15 @@ namespace SonicRoute.Core
 #if NET10_0_OR_GREATER
             if (string.Equals(path, ConfigPath, StringComparison.Ordinal)) RememberDiskConfig(json);
 #endif
-            var cfg = JsonSerializer.Deserialize<AppConfig>(json, ReadContract)
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new JsonException("The configuration root must be an object.");
+            var cfg = document.RootElement.Deserialize<AppConfig>(ReadContract)
                 ?? throw new JsonException("The configuration root must be an object.");
+            // Existing profiles predating AirPlay PIN-by-default omit AirPlayRequireCode;
+            // keep their prior no-PIN setting untouched while new configs default to true.
+            if (!document.RootElement.TryGetProperty(nameof(AppConfig.AirPlayRequireCode), out _))
+                cfg.AirPlayRequireCode = false;
             return cfg;
         }
 

@@ -148,7 +148,8 @@ public sealed partial class AndroidAudioSettingsStore
     }
 
     private static bool IsBoundExternalAudio(ExternalAudioPreference preference) =>
-        ExternalAudioPreference.IsWindowsKey(preference.Key) || ExternalAudioPreference.IsBluetoothKey(preference.Key);
+        ExternalAudioPreference.IsWindowsKey(preference.Key) || ExternalAudioPreference.IsBluetoothKey(preference.Key)
+        || ExternalAudioPreference.IsSystemKey(preference.Key);
 
     public AndroidAppAudioSettings Get(string package)
     { lock (_gate) return _apps.TryGetValue(package, out var value) ? value : new(); }

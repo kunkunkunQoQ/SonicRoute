@@ -6,6 +6,9 @@ internal sealed record ExternalAudioPreference(string Key, string Name, AndroidA
     int Volume, bool Muted, string?[] Outputs, bool Visible = true, bool Resume = true)
 {
     internal const string AirPlayPrefix = "airplay-source:";
+    internal const string SystemPrefix = "pc-system:";
+    internal static bool IsSystemKey(string? key) => key?.StartsWith(SystemPrefix, StringComparison.Ordinal) == true &&
+        Guid.TryParseExact(key.AsSpan(SystemPrefix.Length), "N", out _);
     internal const string WindowsPrefix = "pc-link:";
     internal const string BluetoothPrefix = "bluetooth-source:";
     internal static bool IsBluetoothKey(string? key) => key?.StartsWith(BluetoothPrefix, StringComparison.Ordinal) == true
@@ -175,7 +178,8 @@ public sealed partial class AndroidAudioSettingsStore
                     && IsSavedPhoneKey(key[..split]) && key[(split + 1)..] == app.Package
                     && (app.IconPng?.Length ?? 0) <= 131072
                 : (choice.Key is { Length: <= 128 } airPlay && airPlay.StartsWith(ExternalAudioPreference.AirPlayPrefix, StringComparison.Ordinal))
-                    || (ExternalAudioPreference.IsWindowsKey(choice.Key) && !choice.Visible && !choice.Resume)
+                    || ((ExternalAudioPreference.IsWindowsKey(choice.Key) || ExternalAudioPreference.IsSystemKey(choice.Key))
+                        && !choice.Visible && !choice.Resume)
                     || (ExternalAudioPreference.IsBluetoothKey(choice.Key) && !choice.Resume)))
             .DistinctBy(choice => choice.Key).Select(choice => choice with { Volume = Math.Clamp(choice.Volume, 0, 100) }).ToArray();
     }

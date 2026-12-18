@@ -36,15 +36,17 @@ internal sealed partial class ProductAudio
         string[] args = command.Args;
         switch (command.Verb)
         {
-            case "devices" when args is [var flow]:
-                return JsonSerializer.Serialize(Devices(ParseFlow(flow)), AudioJson.Default.EndpointArray);
+            case "devices" when args.Length <= 1:
+                return JsonSerializer.Serialize(Devices(args.Length == 0 ? Flow.Render : ParseFlow(args[0])), AudioJson.Default.EndpointArray);
             case "apps" when args.Length <= 1:
                 int offset = args.Length == 0 ? 0 : int.Parse(args[0], CultureInfo.InvariantCulture);
                 if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
                 return JsonSerializer.Serialize(Apps().Skip(offset).Take(40).Select(a =>
                     new AppSession(a.ProcessId, a.ProcessName, a.Label, a.HasActiveSession)).ToArray(), AudioJson.Default.AppSessionArray);
-            case "default" when args is [var defaultFlow, var role]:
-                return DefaultId(ParseFlow(defaultFlow), ParseRole(role));
+            case "default" when args.Length <= 2:
+                Flow defaultFlow = args.Length == 0 ? Flow.Render : ParseFlow(args[0]);
+                Role defaultRole = args.Length < 2 ? Role.Multimedia : ParseRole(args[1]);
+                return DefaultId(defaultFlow, defaultRole);
             case "default-set" when args is [var setFlow, var id]:
                 SetDefault(ParseFlow(setFlow), id);
                 return "ok";
@@ -66,6 +68,23 @@ internal sealed partial class ProductAudio
                     else throw new ArgumentException("Expected level 0..100 or mute true/false.");
                 }
                 return JsonSerializer.Serialize(Volume(direction, endpoint, process, level, muted), AudioJson.Default.VolumeState);
+            case "mute" when args.Length is 2 or 3:
+                var muteDirection = ParseFlow(args[0]);
+                string muteTarget = args[1];
+                int muteProcess = int.TryParse(muteTarget, out _) ? Pid(muteTarget) : 0;
+                string? muteEndpoint = muteProcess == 0 && !string.Equals(muteTarget, "default", StringComparison.OrdinalIgnoreCase) ? muteTarget : null;
+                bool desiredMute;
+                if (args.Length == 2 || args[2].Equals("toggle", StringComparison.OrdinalIgnoreCase))
+                    desiredMute = !Volume(muteDirection, muteEndpoint, muteProcess).Muted;
+                else if (bool.TryParse(args[2], out bool parsedMute))
+                    desiredMute = parsedMute;
+                else if (args[2].Equals("on", StringComparison.OrdinalIgnoreCase) || args[2] == "1")
+                    desiredMute = true;
+                else if (args[2].Equals("off", StringComparison.OrdinalIgnoreCase) || args[2] == "0")
+                    desiredMute = false;
+                else
+                    throw new ArgumentException("Expected true, false, or toggle.");
+                return JsonSerializer.Serialize(Volume(muteDirection, muteEndpoint, muteProcess, null, desiredMute), AudioJson.Default.VolumeState);
             case "observe" when args is [var f, var subject]:
                 BeginObservation(ParseFlow(f), subject);
                 return "ok";

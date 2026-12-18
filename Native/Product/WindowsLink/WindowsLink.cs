@@ -71,6 +71,8 @@ internal sealed class WindowsLink : IAsyncDisposable
     }
 
     internal bool Enabled => _settings.Enabled;
+    internal bool FileSharingEnabled => _settings.FileSharingEnabled;
+    internal string[] SharedFolders => _settings.SharedFolders ?? [];
     internal string? RelayEndpoint => _settings.RelayEndpoint;
     internal string? RelayCertFingerprint => _settings.RelayCertFingerprint;
     internal bool RelayConfigured => !string.IsNullOrEmpty(_settings.RelayEndpoint) && !string.IsNullOrEmpty(_settings.RelayToken);
@@ -361,13 +363,63 @@ internal sealed class WindowsLink : IAsyncDisposable
         DevicesChanged?.Invoke();
     }
 
-    internal void SetFileReceiveFolder(string id, string path, WindowsLinkPeer? sender) =>
+    internal void SetFileSharingEnabled(bool enabled)
+    {
+        Change(settings => settings.FileSharingEnabled == enabled ? settings : settings with { FileSharingEnabled = enabled });
+        if (_network is { } running)
+        {
+            foreach (var peer in running.ConnectedPeers())
+            {
+                if (!enabled) Files.Transfers.Cancel(peer.Id);
+                peer.NotifyFileSettings();
+            }
+        }
+        DevicesChanged?.Invoke();
+        Files.NotifyChanged();
+    }
+
+    internal void AddSharedFolder(string path)
+    {
+        string normalized = WindowsFileTree.SharedFolder(path);
+        using (var folder = WindowsFileTree.OpenRoot(normalized, write: false))
+            _ = WindowsFileTree.VerifyShare(folder.Handle, normalized);
+        Change(settings =>
+        {
+            var existing = settings.SharedFolders ?? [];
+            if (existing.Any(item => string.Equals(item, normalized, StringComparison.OrdinalIgnoreCase))) return settings;
+            if (existing.Length >= WindowsLinkProtocol.MaxSharedFolders)
+                throw new WindowsFileException(WindowsFileError.Limit);
+            return settings with { SharedFolders = [.. existing, normalized] };
+        });
+        NotifyAllPeersFileSettings();
+        DevicesChanged?.Invoke();
+        Files.NotifyChanged();
+    }
+
+    internal void RemoveSharedFolder(string path)
+    {
+        Change(settings =>
+        {
+            var existing = settings.SharedFolders ?? [];
+            var next = existing.Where(item => !string.Equals(item, path, StringComparison.OrdinalIgnoreCase)).ToArray();
+            return next.Length == existing.Length ? settings : settings with { SharedFolders = next };
+        });
+        NotifyAllPeersFileSettings();
+        DevicesChanged?.Invoke();
+        Files.NotifyChanged();
+    }
+
+    private void NotifyAllPeersFileSettings()
+    {
+        if (_network is not { } running) return;
+        foreach (var peer in running.ConnectedPeers()) peer.NotifyFileSettings();
+    }
+
+    internal void SetFileReceiveFolder(string id, string path) =>
         Change(settings =>
         {
             var found = settings.Trusted.FirstOrDefault(peer => peer.Id == id)
                 ?? throw new WindowsFileException(WindowsFileError.Disconnected);
-            if (sender != null && (!settings.Enabled || found.Paused || !sender.SupportsFiles || Connected(id) != sender))
-                throw new WindowsFileException(WindowsFileError.Disconnected);
             if (found.ReceiveFolder == path) return settings;
             return settings with { Trusted = settings.Trusted.Select(peer => peer == found ? peer with { ReceiveFolder = path } : peer).ToArray() };
         });
@@ -379,7 +431,7 @@ internal sealed class WindowsLink : IAsyncDisposable
             var next = update(_settings);
             if (next == _settings) return;
             Directory.CreateDirectory(_directory);
-            AtomicFile.WriteAllBytes(_path, JsonSerializer.SerializeToUtf8Bytes(next, WindowsLinkJson.Default.WindowsLinkSettings));
+            AtomicFile.WriteAllBytes(_path, WindowsLinkProtocol.SerializeSettings(next));
             _settings = next;
         }
     }

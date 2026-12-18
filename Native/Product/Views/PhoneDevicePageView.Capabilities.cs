@@ -95,7 +95,20 @@ internal sealed partial class PhoneDevicePageView
                 items.Add(UiMenuItem.Separator());
                 items.Add(CaptureTargetsMenu(appDevice, profile, profileId));
             }
-            if (channels.App != null && PcListeningMenu(channels.App, profileId) is { } listen)
+            if (phone.SystemStream(profileId) is { } activeStream)
+            {
+                items.Add(UiMenuItem.Separator());
+                items.Add(new() { Text = L10n.T("Phone.StopPcAudioOnPhone") + " · " + ChannelLabel(activeStream.Device),
+                    Icon = UiIcon.Pause, Click = () => { if (Selected()) activeStream.Stop(); } });
+            }
+            else if (phone.Connections.ForCurrentChannels(channels, PhoneFeature.Playback) is { IsApp: false } adbOutput &&
+                     SrapPcListening.Supported && (channels.App == null || phone.PcListening.StoppableRequest(channels.App) == null))
+            {
+                items.Add(UiMenuItem.Separator());
+                items.Add(new() { Text = L10n.T("Phone.PlayPcAudioOnPhone") + " · ADB", Icon = UiIcon.Speaker,
+                    Click = () => { if (Selected()) RunBusy(_ => phone.StartSystemAsync(profileId, adbOutput)); } });
+            }
+            else if (channels.App != null && PcListeningMenu(channels.App, profileId) is { } listen)
             {
                 items.Add(UiMenuItem.Separator());
                 items.Add(listen);

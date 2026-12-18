@@ -67,6 +67,8 @@ internal struct CanvasWire
     public bool Dashed;
     public bool Pending;
     public bool Unavailable;
+    public AudioDiagnosticFlags Diagnostic;
+    public string? DiagnosticTooltip;
 }
 
 internal readonly record struct RememberedNodePosition(float X, float Y, bool UserPositioned);
@@ -1977,6 +1979,15 @@ internal sealed class CanvasWireGeometryCache : IDisposable
             return;
         }
         DrawDirectionChevron(g, wire.X0, wire.Y0, wire.X1, wire.Y1, wire.Kind == CanvasWireKind.MicrophoneInput, color, strokeWidth);
+    }
+
+    public static UiPoint GetWireMidpoint(CanvasWire wire)
+    {
+        if (wire.Route is { HasChevron: true } route)
+            return new UiPoint(route.ChevronTipX, route.ChevronTipY);
+        ComputeControlPoints(wire.X0, wire.Y0, wire.X1, wire.Y1, out float cx1, out float cy1, out float cx2, out float cy2);
+        EvaluateCubic(wire.X0, wire.Y0, cx1, cy1, cx2, cy2, wire.X1, wire.Y1, 0.5f, out float mx, out float my);
+        return new UiPoint(mx, my);
     }
 
     public static void EvaluateCubic(float x0, float y0, float cx1, float cy1, float cx2, float cy2, float x1, float y1, float t, out float x, out float y)

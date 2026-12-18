@@ -82,6 +82,11 @@ internal sealed class HotkeysPageView : IViewPage
     public void Render(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect contentRect)
     {
         _buttons.Clear();
+        if (PluginUi.Find("hotkeys.register") is { } keys)
+        {
+            PluginPainter.Paint(_actions.OwnerWindow,g,t,contentRect with {Height=36},keys);
+            contentRect=contentRect.Deflate(0,42,0,0);
+        }
         _viewportRect = contentRect;
 
         bool expMic = _actions.Config.ExperimentalMic;

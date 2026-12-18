@@ -5,7 +5,7 @@
     <_WorkspaceContainerRoot Condition="'$(SONICROUTE_OUTPUTS_ROOT)' == ''">$([MSBuild]::GetDirectoryNameOfFileAbove('$(MSBuildThisFileDirectory)', 'LOCAL_WORKSPACE.md'))</_WorkspaceContainerRoot>
     <_OutputsRoot Condition="'$(SONICROUTE_OUTPUTS_ROOT)' != ''">$(SONICROUTE_OUTPUTS_ROOT)</_OutputsRoot>
     <_OutputsRoot Condition="'$(_OutputsRoot)' == '' and '$(_WorkspaceContainerRoot)' != ''">$(_WorkspaceContainerRoot)\outputs</_OutputsRoot>
-    <_OutputsRoot Condition="'$(_OutputsRoot)' == ''">$(MSBuildThisFileDirectory)..\outputs</_OutputsRoot>
+    <_OutputsRoot Condition="'$(_OutputsRoot)' == ''">$(MSBuildThisFileDirectory)build-artifacts\outputs</_OutputsRoot>
     <_RepoSlotName>$([System.IO.Path]::GetFileName($([System.IO.Path]::GetDirectoryName('$(MSBuildThisFileDirectory)'))))</_RepoSlotName>
     <_RepoSlotName Condition="'$(_RepoSlotName)' == ''">default</_RepoSlotName>
     <!-- CsWinRT 2.x reads relative projection paths from a response file using the system

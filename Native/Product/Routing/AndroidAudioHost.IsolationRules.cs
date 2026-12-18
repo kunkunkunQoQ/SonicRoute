@@ -1,4 +1,3 @@
-#if SONICROUTE_PHONE
 using System;
 
 namespace SonicRoute;
@@ -59,4 +58,3 @@ internal static partial class AndroidAudioHost
         return false;
     }
 }
-#endif

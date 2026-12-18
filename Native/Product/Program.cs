@@ -1,6 +1,9 @@
 using System.Runtime.InteropServices;
 using System.Text.Json;
+using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
+using SonicRoute.Native.Audio;
+using SonicRoute.Native.Monitoring;
 
 namespace SonicRoute.Native.Product;
 
@@ -17,11 +20,20 @@ internal static partial class Program
             CommandOutput.Write(BuildIdentity.ProductVersion);
             return 0;
         }
+        if (args.Length > 0 && args[0].Equals("--sr", StringComparison.OrdinalIgnoreCase))
+        {
+            return NativeCliClient.RunShortCommand(args[1..]);
+        }
         CandidateEnvironment? environment = null;
         try
         {
             environment = CandidateEnvironment.Open();
             ExceptionDiagnostics.InstallProcessHandlers();
+            AudioDiagnosticHook.Attach(static (category, error) => ExceptionDiagnostics.RecordRateLimited(category, error));
+            ForegroundChangeSource.DiagnosticSink = static (category, error) => ExceptionDiagnostics.RecordRateLimited(category, error);
+            ProcessTraceSubscription.DiagnosticSink = static (category, error) => ExceptionDiagnostics.RecordRateLimited(category, error);
+            AudioProcessTree.ProtectedProcessDetected = static (pid, err) =>
+                AudioDiagnostics.ReportProcessFlag(pid, AudioDiagnosticFlags.ProtectedProcessFallback, err);
             int hr = CoInitializeEx(0, 2);
             Marshal.ThrowExceptionForHR(hr);
             try { return Start(environment, args); }
@@ -37,7 +49,8 @@ internal static partial class Program
 
     private static int Start(CandidateEnvironment env, string[] args)
     {
-        if (args.FirstOrDefault() == "--control" && !env.IsIsolated) { CommandOutput.Write("isolated_profile_required"); return 2; }
+        if (args.Length > 0 && args[0] == "--control")
+            return NativeCliClient.RunControlCommand(env, args[1..]);
         bool handoff = RestartCoordinator.IsHandoff(args);
         if (!ProductProtocol.BeforeStartup(env, ref args)) return 0;
         (string Id, bool AllowScripts)? restore = null;
@@ -59,14 +72,6 @@ internal static partial class Program
         if (mode == RuleMode.Invalid) return WriteRule(RuleCommandLine.EncodeResult(new() { ExitCode = 2, Code = "invalid_arguments" }));
 
         using var instance = new ProductInstance(env);
-        if (args is ["--control", var verb, .. var parameters])
-        {
-            if (instance.IsPrimary) { CommandOutput.Write("host_unavailable"); return 6; }
-            var request = JsonSerializer.Serialize(new ControlRequest(verb, parameters), HostJson.Default.ControlRequest);
-            string response = instance.SendControlAsync(request).GetAwaiter().GetResult();
-            CommandOutput.Write(response);
-            return response.StartsWith("error:", StringComparison.Ordinal) ? 1 : 0;
-        }
         if (!instance.IsPrimary)
         {
             if (mode == RuleMode.Run) return WriteRule(instance.SendRuleAsync(selector).GetAwaiter().GetResult());
@@ -136,7 +141,7 @@ internal static partial class Program
         }
     }
 
-    private static void SetEarlyLanguage()
+    internal static void SetEarlyLanguage()
     {
         string? language = null;
         try { language = ConfigurationTransfer.ReadLocalSettings().Language; }

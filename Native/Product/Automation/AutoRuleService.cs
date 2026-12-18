@@ -31,6 +31,8 @@ namespace SonicRoute
     {
         public const string HotkeyPrefix = "Rule:";
         private static readonly HashSet<string> _executingRules = new(StringComparer.Ordinal);
+        private static readonly object _cooldownGate = new();
+        private static readonly Dictionary<string, long> _lastTriggeredAtMs = new(StringComparer.Ordinal);
         private static readonly CancellationTokenSource _executionLifetime = new();
         private static readonly Dictionary<string, CancellationTokenSource> _nativeRuleCancellation = new(StringComparer.Ordinal);
         internal static bool CancelRule(string id)
@@ -122,12 +124,43 @@ namespace SonicRoute
             }
         }
 
+        internal static bool TryConsumeCooldown(string ruleId, int cooldownMs, long? nowMsOverride = null)
+        {
+            if (cooldownMs <= 0 || string.IsNullOrWhiteSpace(ruleId)) return true;
+            long now = nowMsOverride ?? Environment.TickCount64;
+            lock (_cooldownGate)
+            {
+                if (_lastTriggeredAtMs.TryGetValue(ruleId, out long last) && now - last < cooldownMs)
+                    return false;
+                _lastTriggeredAtMs[ruleId] = now;
+                return true;
+            }
+        }
+
+        internal static void ResetCooldownForTests()
+        {
+            lock (_cooldownGate) _lastTriggeredAtMs.Clear();
+        }
+
+        internal static bool EvaluateRuleConditions(AutoRule rule)
+        {
+            if (rule.Conditions == null || rule.Conditions.Count == 0) return true;
+            var product = Product;
+            if (product == null) return true;
+            return AutoRuleConditionEvaluator.EvaluateAll(
+                rule.Conditions,
+                product.IsDeviceOnline,
+                product.IsProcessRunning);
+        }
+
         internal static void Shutdown()
         {
             if (_shuttingDown) return;
             _shuttingDown = true;
             _executionLifetime.Cancel();
             StopWatcher();
+            try { AutoRuleRestoreManager.RestoreAllOnShutdownAsync(Product).Wait(TimeSpan.FromMilliseconds(1500)); }
+            catch { }
         }
 
         /// <summary>随机启动用的随机源（net48 无 Random.Shared）。
@@ -207,8 +240,13 @@ namespace SonicRoute
         private static long _watchRulesRevision = -1;
         private static List<AutoRule> _watchRules = new();
         private static bool _hasAppStart;
+        private static bool _hasAppStartRestore;
         private static bool _hasAppExit;
         private static bool _hasAppSwitch;
+#if SONICROUTE_PHONE
+        private static bool _hasExternalConnected;
+        private static bool _hasExternalDisconnected;
+#endif
         private static string? _cachedSnapshotTarget;
 
         // Dispatcher 上复用只读规则快照；执行引擎另行 CloneSteps，不修改该快照。
@@ -218,12 +256,24 @@ namespace SonicRoute
             if (snapshot.Rules != null)
             {
                 _watchRules = snapshot.Rules.Where(r => r.Enabled
-                    && (r.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit)).ToList();
+                    && (r.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit
+#if SONICROUTE_PHONE
+                        or AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected
+#endif
+                    )).ToList();
                 _watchRulesRevision = snapshot.Revision;
                 _hasAppStart = _watchRules.Any(r => r.Trigger == AutoRuleTrigger.AppStart);
+                _hasAppStartRestore = _watchRules.Any(r => r.Trigger == AutoRuleTrigger.AppStart && r.AutoRestoreOnEnd);
                 _hasAppExit = _watchRules.Any(r => r.Trigger == AutoRuleTrigger.AppExit);
                 _hasAppSwitch = _watchRules.Any(r => r.Trigger == AutoRuleTrigger.AppSwitch);
+#if SONICROUTE_PHONE
+                _hasExternalConnected = _watchRules.Any(r => r.Trigger == AutoRuleTrigger.ExternalAudioConnected);
+                _hasExternalDisconnected = _watchRules.Any(r => r.Trigger == AutoRuleTrigger.ExternalAudioDisconnected);
+#endif
                 _cachedSnapshotTarget = ComputeSnapshotTarget(_watchRules);
+                var staleRestores = AutoRuleRestoreManager.FindActiveRulesRemovedOrDisabled(_watchRules);
+                foreach (string staleId in staleRestores)
+                    _ = AutoRuleRestoreManager.ReleaseRuleAsync(staleId, Product);
             }
             return _watchRules;
         }
@@ -250,10 +300,7 @@ namespace SonicRoute
         }
 
         private static bool IsExternalTrigger(string? name) =>
-            name?.StartsWith("android:", StringComparison.OrdinalIgnoreCase) == true ||
-            name?.StartsWith("bluetooth-source:", StringComparison.OrdinalIgnoreCase) == true ||
-            name?.StartsWith("pc-link:", StringComparison.OrdinalIgnoreCase) == true ||
-            string.Equals(name, "airplay:receiver", StringComparison.OrdinalIgnoreCase);
+            ExternalAudioSelectors.IsExternalSelector(name);
 
         private static string? ComputeSnapshotTarget(List<AutoRule> rules)
         {
@@ -295,7 +342,11 @@ namespace SonicRoute
         {
             if (_shuttingDown) return;
             var rules = GetWatchRules();
-            bool needsExternal = _hasAppStart || _hasAppExit;
+            bool needsExternal = _hasAppStart || _hasAppExit
+#if SONICROUTE_PHONE
+                || _hasExternalConnected || _hasExternalDisconnected
+#endif
+                ;
 #if SONICROUTE_PHONE
             RefreshExternalWatcher(needsExternal);
 #endif
@@ -620,16 +671,24 @@ namespace SonicRoute
                             }
                         }
                     }
-                    // 应用退出：只对"上次存在、当前消失"的进程名触发
-                    if (_hasAppExit)
+                    // 应用退出：只对"上次存在、当前消失"的进程名触发；同时释放关联的 AppStart 自动回滚规则
+                    if (_hasAppExit || _hasAppStartRestore)
                     {
                         foreach (var gone in _runningSnapshot)
                         {
                             if (now.Contains(gone) || !WasKnown(gone) || !IsKnown(gone)) continue;
-                            foreach (var r in rules)
+                            if (_hasAppStartRestore)
                             {
-                                if (r.Trigger == AutoRuleTrigger.AppExit && MatchApp(r.TriggerApp, gone))
-                                    Trigger(r);
+                                foreach (string restoreId in AutoRuleRestoreManager.FindActiveRulesToReleaseForAppExit(gone, MatchApp))
+                                    _ = AutoRuleRestoreManager.ReleaseRuleAsync(restoreId, Product);
+                            }
+                            if (_hasAppExit)
+                            {
+                                foreach (var r in rules)
+                                {
+                                    if (r.Trigger == AutoRuleTrigger.AppExit && MatchApp(r.TriggerApp, gone))
+                                        Trigger(r);
+                                }
                             }
                         }
                     }
@@ -654,6 +713,8 @@ namespace SonicRoute
                 if (fgChanged)
                 {
                     string? name = Product!.ProcessName(fg, fgHwnd);
+                    foreach (string restoreId in AutoRuleRestoreManager.FindActiveRulesToReleaseForForegroundSwitch(name, MatchApp))
+                        _ = AutoRuleRestoreManager.ReleaseRuleAsync(restoreId, Product);
                     if (!string.IsNullOrWhiteSpace(name))
                     {
                         foreach (var r in rules)
@@ -670,6 +731,8 @@ namespace SonicRoute
                 if (fg != 0 && fg != _lastFgPid)
                 {
                     string? name = Product!.ProcessName(fg);
+                    foreach (string restoreId in AutoRuleRestoreManager.FindActiveRulesToReleaseForForegroundSwitch(name, MatchApp))
+                        _ = AutoRuleRestoreManager.ReleaseRuleAsync(restoreId, Product);
                     if (!string.IsNullOrWhiteSpace(name))
                     {
                         foreach (var r in rules)
@@ -694,6 +757,9 @@ namespace SonicRoute
             => (await ExecuteWithResultAsync(rule, rule?.Trigger.ToString() ?? "manual")).Succeeded > 0;
 
         /// <summary>各入口共享单飞、步骤快照、失败策略及结果计数。</summary>
+        internal static Task<ExecutionResult> ExecutePluginAsync(AutoRule rule, CancellationToken token)
+            => ExecuteCoreAsync(rule, new HashSet<string>(StringComparer.OrdinalIgnoreCase), "Plugin", null, token);
+
         internal static Task<ExecutionResult> ExecuteWithResultAsync(AutoRule rule, string source = "manual")
             => ExecuteCoreAsync(rule, new HashSet<string>(StringComparer.OrdinalIgnoreCase), source, null);
 
@@ -702,6 +768,23 @@ namespace SonicRoute
         {
             if (rule == null || string.IsNullOrWhiteSpace(rule.Id)) return new ExecutionResult(0, 1);
             if (_shuttingDown) return new ExecutionResult(0, 0, canceled: true);
+            bool isAutomaticTrigger = !string.Equals(source, "manual", StringComparison.OrdinalIgnoreCase) &&
+                                      !string.Equals(source, "favorite", StringComparison.OrdinalIgnoreCase) &&
+                                      !string.Equals(source, "command", StringComparison.OrdinalIgnoreCase) &&
+                                      !string.Equals(source, "rule", StringComparison.OrdinalIgnoreCase);
+            if (isAutomaticTrigger)
+            {
+                if (rule.CooldownMs > 0 && !TryConsumeCooldown(rule.Id, rule.CooldownMs))
+                {
+                    AutoRuleScheduler.Log($"Execute 冷却期内跳过: [{rule.Name}] CooldownMs={rule.CooldownMs}");
+                    return new ExecutionResult(0, 0, skipped: 1);
+                }
+                if (!EvaluateRuleConditions(rule))
+                {
+                    AutoRuleScheduler.Log($"Execute 前置条件未满足跳过: [{rule.Name}]");
+                    return new ExecutionResult(0, 0, skipped: 1);
+                }
+            }
             var history = BeginHistory(rule, source, parentRunId);
             ExecutionResult outcome = new(0, 1);
             ExecutionResult Finish(ExecutionResult value) { outcome = value; return value; }
@@ -730,11 +813,20 @@ namespace SonicRoute
                 var steps = rule.CloneSteps();
                 if (history != null) history.Entry.TotalSteps = steps.Count;
                 NotifyExecutionStateChanged();
+                bool trackAutoRestore = isAutomaticTrigger && rule.AutoRestoreOnEnd &&
+                    (rule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch
+#if SONICROUTE_PHONE
+                        or AutoRuleTrigger.ExternalAudioConnected
+#endif
+                    ) && Product != null;
+                if (trackAutoRestore) AutoRuleRestoreManager.RegisterActiveRule(rule);
                 AutoRuleScheduler.Log($"Execute 开始: [{name}] 触发={rule.Trigger} 步骤={steps.Count}");
                 for (int index = 0; index < steps.Count; index++)
                 {
                     var step = steps[index];
                     if (token.IsCancellationRequested) return Finish(new ExecutionResult(succeeded, failed, canceled: true));
+                    if (trackAutoRestore && Product != null)
+                        AutoRuleRestoreManager.CaptureBeforeStep(id, step, Product.Audio);
                     var detail = history?.Step(index, step);
                     long started = detail == null ? 0 : Stopwatch.GetTimestamp();
                     bool ok;
@@ -806,6 +898,10 @@ namespace SonicRoute
 
                 switch (step.Action)
                 {
+                    case AutoRuleAction.Plugin:
+                        bool ok = await PluginHost.InvokeAsync(step, token).ConfigureAwait(false);
+                        if (!ok && detail != null) detail.Reason = "plugin_unavailable";
+                        return ok;
                     case AutoRuleAction.ExecuteRule:
                         {
                             var target = await Task.Run(() => AutoRuleStore.Find(step.TargetRuleId));

@@ -55,6 +55,8 @@ internal sealed partial class ProductAutomation
                 return await ExecuteGroupAsync(step, detail, token).ConfigureAwait(false);
             }
             bool current = step.Action is AutoRuleAction.SetCurrentAppInputMute or AutoRuleAction.ToggleCurrentAppInputMute;
+            if (targetApp && !current && ExternalAudioSelectors.IsExternalSelector(step.TargetApp))
+                return await ExecuteExternalAppStepAsync(step, detail, token).ConfigureAwait(false);
             int pid = 0;
             AudioAppInfo? app = null;
             if (current || targetApp)
@@ -134,11 +136,95 @@ internal sealed partial class ProductAutomation
     private AudioAppInfo? FindApp(string name)
     {
         if (string.IsNullOrWhiteSpace(name)) return null;
+        var apps = audio.Apps();
+#if SONICROUTE_PHONE
+        if (ExternalAudioSelectors.IsExternalSelector(name))
+        {
+            var ext = apps.FirstOrDefault(a => a.IsExternal && a.HasActiveSession && !a.IsExternalOffline &&
+                ExternalAudioSelectors.Matches(name, a.ProcessName, a.ExternalPreferenceKey, a.ExternalSourceId));
+            if (ext != null) return ext;
+        }
+#endif
         string clean = Path.GetFileName(name.Trim());
         if (clean.EndsWith(".exe",StringComparison.OrdinalIgnoreCase)) clean = clean[..^4];
-        var apps = audio.Apps();
         bool Matches(string? v) => string.Equals(v,clean,StringComparison.OrdinalIgnoreCase) || string.Equals(v,name,StringComparison.OrdinalIgnoreCase);
         return apps.FirstOrDefault(a => Matches(a.ProcessName)) ?? apps.FirstOrDefault(a => Matches(a.Label));
+    }
+
+    private async Task<bool> ExecuteExternalAppStepAsync(AutoRuleStep step, ExecutionHistoryStep? detail, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        bool input = AutoRuleActions.UsesCaptureDevice(step.Action) ||
+                     step.Action is AutoRuleAction.SetAppInputMute or AutoRuleAction.ToggleAppInputMute;
+        if (input)
+        {
+            if (detail != null) detail.Reason = "unsupported";
+            return false;
+        }
+        var matches = audio.Apps()
+            .Where(a => a.IsExternal && a.HasActiveSession && !a.IsExternalOffline &&
+                ExternalAudioSelectors.Matches(step.TargetApp, a.ProcessName, a.ExternalPreferenceKey, a.ExternalSourceId))
+            .ToList();
+        if (matches.Count == 0)
+        {
+            if (detail != null) detail.Reason = "app_unavailable";
+            return false;
+        }
+        if (detail != null)
+        {
+            detail.TargetSourceId = matches.Count == 1 ? matches[0].ExternalSourceId : null;
+            detail.TargetApp = matches.Count == 1 ? AppDisplayName.Get(matches[0]) : AppDisplayName.Get(step.TargetApp, step.TargetApp);
+            detail.TotalTargets = matches.Count;
+        }
+
+        int succeeded = 0;
+        if (step.Action == AutoRuleAction.SetAppOutput)
+        {
+            string target = string.IsNullOrWhiteSpace(step.TargetDeviceId)
+                ? AudioService.SystemDefaultDeviceId
+                : step.TargetDeviceId;
+            if (detail != null && audio.Groups.Target(target) is { } group)
+            {
+                detail.TargetDeviceId = group.Target;
+                detail.TargetDeviceName = group.Name;
+            }
+            foreach (var ext in matches)
+            {
+                token.ThrowIfCancellationRequested();
+                if (PluginHost.IsSource(ext))
+                {
+                    if (Success(await audio.SetExternalOutputsAsync(ext, [target], target).ConfigureAwait(false))) succeeded++;
+                }
+#if SONICROUTE_PHONE
+                else if (!PluginHost.IsSink(target) && audio.ExternalAudio is { } bridge && Success(await bridge.SetExternalOutputAsync(ext, target).ConfigureAwait(false))) succeeded++;
+#endif
+            }
+        }
+        else
+        {
+            bool toggle = step.Action == AutoRuleAction.ToggleAppMute;
+            int? volume = AutoRuleActions.SetsVolume(step.Action) ? Math.Clamp(step.Volume, 0, 100) : null;
+            int? delta = AutoRuleActions.AdjustsVolume(step.Action) ? Math.Clamp(step.VolumeDelta, -100, 100) : null;
+            bool? mute = AutoRuleActions.SetsMute(step.Action) ? step.Muted : null;
+            if (!toggle && volume == null && delta == null && mute == null) return false;
+            foreach (var ext in matches)
+            {
+                token.ThrowIfCancellationRequested();
+                try
+                {
+                    var st = audio.Volume(ext, volume, mute, delta ?? 0, toggle);
+                    if (st.Count > 0) succeeded++;
+                }
+                catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("Automation.ExternalVolume", ex); }
+            }
+        }
+
+        if (detail != null)
+        {
+            detail.SucceededTargets = succeeded;
+            if (succeeded > 0 && succeeded < matches.Count) detail.Reason = "partial_failure";
+        }
+        return succeeded > 0 && succeeded == matches.Count;
     }
 
     private sealed record InputFeedback(string Title, string Text, int? Volume = null, bool? Muted = null, bool Success = true);
@@ -248,7 +334,7 @@ internal sealed partial class ProductAutomation
             string? old = system ? ProductAudio.DefaultId(flow) : output ? audio.ReadRoute(apps[0], flow)
                 : audio.ReadDeviceRoute(checked((int)apps[0].ProcessId), flow);
 #if SONICROUTE_PHONE
-            if (!system && output && apps[0].IsExternal && audio.ExternalAudio is { } source)
+            if (!system && output && apps[0].IsExternal && !PluginHost.IsSource(apps[0]) && audio.ExternalAudio is { } source)
                 old = source.AddressedOutput(apps[0], old);
 #endif
             old ??= action == HotkeyActions.ActSwitchInput ? defaultId : ProductAudio.DefaultId(flow);
@@ -270,6 +356,11 @@ internal sealed partial class ProductAutomation
                     {
                         if (flow == Flow.Render)
                         {
+                            if (PluginHost.IsSource(a))
+                            {
+                                if (Success(await audio.SetExternalOutputsAsync(a, [target.Id], target.Id))) writes++;
+                                continue;
+                            }
 #if SONICROUTE_PHONE
                             if (a.IsExternal)
                             {

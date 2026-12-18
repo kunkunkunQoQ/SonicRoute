@@ -13,7 +13,10 @@ namespace SonicRoute.Native.Product.Views;
 /// </summary>
 internal static class CrossDeviceDragHost
 {
-    private sealed record TargetEntry(Func<int, int, string?> HitTest, Action<AudioAppInfo, string> OnDrop);
+    internal sealed record SystemDrag(string ProfileId, AndroidDevice? Device, string? SourceId = null);
+    internal static SystemDrag? DraggedSystem { get; private set; }
+    private sealed record TargetEntry(Func<int, int, string?> HitTest, Action<AudioAppInfo, string> OnDrop,
+        Action<SystemDrag, string> OnSystemDrop);
 
     private sealed class Registration(Func<int, int, string?> hitTest) : IDisposable
     {
@@ -146,14 +149,15 @@ internal static class CrossDeviceDragHost
         }
     }
 
-    internal static IDisposable RegisterTarget(Func<int, int, string?> hitTestDropZone, Action<AudioAppInfo, string> onDrop)
+    internal static IDisposable RegisterTarget(Func<int, int, string?> hitTestDropZone, Action<AudioAppInfo, string> onDrop,
+        Action<SystemDrag, string> onSystemDrop)
     {
         ArgumentNullException.ThrowIfNull(hitTestDropZone);
         ArgumentNullException.ThrowIfNull(onDrop);
         lock (Gate)
         {
             Targets.RemoveAll(t => ReferenceEquals(t.HitTest, hitTestDropZone));
-            Targets.Add(new TargetEntry(hitTestDropZone, onDrop));
+            Targets.Add(new TargetEntry(hitTestDropZone, onDrop, onSystemDrop));
         }
         return new Registration(hitTestDropZone);
     }
@@ -167,8 +171,13 @@ internal static class CrossDeviceDragHost
     }
 
     internal static void BeginDrag(AudioAppInfo app, float screenX, float screenY)
+        => BeginDragCore(app, null, screenX, screenY);
+
+    internal static void BeginSystemDrag(SystemDrag system, float screenX, float screenY)
+        => BeginDragCore(null, system, screenX, screenY);
+
+    private static void BeginDragCore(AudioAppInfo? app, SystemDrag? system, float screenX, float screenY)
     {
-        ArgumentNullException.ThrowIfNull(app);
         int sx = (int)MathF.Round(screenX);
         int sy = (int)MathF.Round(screenY);
         string? zone;
@@ -176,6 +185,7 @@ internal static class CrossDeviceDragHost
         {
             IsDragging = true;
             DraggedApp = app;
+            DraggedSystem = system;
             ScreenX = sx;
             ScreenY = sy;
             zone = HitTestLocked(sx, sy);
@@ -207,18 +217,20 @@ internal static class CrossDeviceDragHost
     internal static bool EndDrag(int screenX, int screenY)
     {
         AudioAppInfo? app;
+        SystemDrag? system;
         TargetEntry? matchedTarget = null;
         string? matchedZone = null;
 
         lock (Gate)
         {
-            if (!IsDragging || DraggedApp == null)
+            if (!IsDragging || DraggedApp == null && DraggedSystem == null)
             {
                 ClearLocked();
                 return false;
             }
 
             app = DraggedApp;
+            system = DraggedSystem;
             for (int i = Targets.Count - 1; i >= 0; i--)
             {
                 string? zone = Targets[i].HitTest(screenX, screenY);
@@ -235,7 +247,8 @@ internal static class CrossDeviceDragHost
         StateChanged?.Invoke();
         if (matchedTarget != null && matchedZone != null)
         {
-            matchedTarget.OnDrop(app, matchedZone);
+            if (system != null) matchedTarget.OnSystemDrop(system, matchedZone);
+            else matchedTarget.OnDrop(app!, matchedZone);
             return true;
         }
         return false;
@@ -267,6 +280,7 @@ internal static class CrossDeviceDragHost
     {
         IsDragging = false;
         DraggedApp = null;
+        DraggedSystem = null;
         ActiveZone = null;
     }
 }

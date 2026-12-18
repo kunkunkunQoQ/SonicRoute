@@ -198,6 +198,9 @@ internal sealed class AirPlayReceiverViewControl
             bool twoCols = width >= 330f;
             h += twoCols ? 52f : 105f;
             h += 30f;
+            string trustHint = L10n.T("Phone.AirPlayTrustLanHint");
+            var hintSz = D2dSharedContext.Instance.MeasureText(trustHint, UiMetrics.FontFamily, 11f, 400, width, 60f, wrap: true);
+            h += MathF.Max(16f, MathF.Ceiling(hintSz.Height)) + 4f;
         }
         return h + 2f;
     }
@@ -497,6 +500,11 @@ internal sealed class AirPlayReceiverViewControl
         var pinSwRect = new UiRect(x + w - 36f, y + 2f, 36f, 24f);
         UiPrimitives.DrawSwitch(g, t, hit, $"{_idPrefix}.pin", pinSwRect, _config.AirPlayRequireCode, enabled: canEdit);
         hit.DescribeControl($"{_idPrefix}.pin", pinSwRect, pinLabelText, UiAccessibleRole.CheckBox, _config.AirPlayRequireCode, canEdit);
+        y += 30f;
+        string trustHint = L10n.T("Phone.AirPlayTrustLanHint");
+        var hintSz = D2dSharedContext.Instance.MeasureText(trustHint, UiMetrics.FontFamily, 11f, 400, w, 60f, wrap: true);
+        g.DrawText(trustHint, new UiRect(x, y, w, MathF.Max(16f, MathF.Ceiling(hintSz.Height))),
+            t.TextSecondary.WithAlphaFraction(0.85f), 11f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
     }
 
     private void DrawTrackRow(D2dTarget g, UiThemePalette t, float x, float y, float w, AirPlayStatus status, AirPlayMetadata track)

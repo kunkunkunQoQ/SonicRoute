@@ -101,6 +101,7 @@ internal sealed partial class ApplicationHost
     internal long AppVolumeRevision { get; private set; }
     internal bool HasPendingVolume(AudioAppInfo app)
     {
+        if (PluginHost.IsSource(app)) return _groupVolumeWriter.HasPending(app.Identity);
         if (app.AudioGroupId is { } group) return _groupVolumeWriter.HasPending(group);
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source) return _externalVolumeWriter.HasPending(source);
@@ -114,7 +115,7 @@ internal sealed partial class ApplicationHost
         string identity = app.Identity;
         var drag = _volumeDrag;
         Func<int, (bool, int)>? apply = null;
-        if (drag != null || app.IsExternal && _config.PlaybackVolumeLinks != null)
+        if (drag != null || PluginHost.IsSource(app) || app.IsExternal && _config.PlaybackVolumeLinks != null)
             apply = value =>
             {
                 var actual = _audio.Volume(app, level: value, drag: drag);
@@ -141,6 +142,9 @@ internal sealed partial class ApplicationHost
             return;
         }
         int request = -1;
+        if (PluginHost.IsSource(app))
+            request = _groupVolumeWriter.Enqueue(identity, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
+        else
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source)
             request = _externalVolumeWriter.Enqueue(source, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
@@ -238,6 +242,7 @@ internal sealed partial class ApplicationHost
             foreach (var update in updates)
             {
                 if (panelView is { IsPanelOpen: true }) panelView.ConfirmVolume(update);
+                if (PluginUi.Active) PluginUi.Volume(update.State, update.Identity ?? update.Output);
                 mainView?.ConfirmVolume(update);
             }
         });
@@ -283,6 +288,7 @@ internal sealed partial class ApplicationHost
 
     internal void NotifyAudioVisualChanged()
     {
+        if (PluginUi.Active) PluginUi.Publish("route");
         if (_disposed) return;
         _window.TryPost(() =>
         {
@@ -445,6 +451,7 @@ internal sealed partial class ApplicationHost
         MainNavTab.Theme => new ThemePageView(actions),
         MainNavTab.Settings => new SettingsPageView(actions),
         MainNavTab.Automation => new AutomationPageView(actions),
+        MainNavTab.Plugins => new PluginsPageView(actions),
         MainNavTab.Experimental => new ExperimentalPageView(actions),
         _ => new AppsPageView(actions),
     };

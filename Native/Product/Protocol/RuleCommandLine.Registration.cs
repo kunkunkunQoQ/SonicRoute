@@ -33,10 +33,24 @@ namespace SonicRoute
                     using var reader = new StreamReader(resource, Encoding.UTF8);
                     WriteIfChanged(Path.Combine(directory, "sr-client.ps1"), reader.ReadToEnd(), bom: true);
                     WriteIfChanged(Path.Combine(directory, "sr-help.txt"), help, bom: false);
-                    WriteIfChanged(Path.Combine(directory, "sr.cmd"),
-                        "@echo off\r\n\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" " +
-                        "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0sr-client.ps1\" %*\r\n" +
-                        "exit /b %errorlevel%\r\n", bom: false);
+                    string nativeExe = SonicRoute.Updates.UpdateBootstrap.ExecutablePath;
+                    bool useNativeShim = !SonicRoute.StoreInterop.NativePackageIdentity.IsPackaged() &&
+                        !string.IsNullOrWhiteSpace(nativeExe) &&
+                        nativeExe.IndexOfAny(['"', '%', '\r', '\n']) < 0 &&
+                        File.Exists(nativeExe);
+                    string cmd = useNativeShim
+                        ? "@echo off\r\n" +
+                          $"if exist \"{nativeExe}\" (\r\n" +
+                          $"  \"{nativeExe}\" --sr %*\r\n" +
+                          "  exit /b %errorlevel%\r\n" +
+                          ")\r\n" +
+                          "\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" " +
+                          "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0sr-client.ps1\" %*\r\n" +
+                          "exit /b %errorlevel%\r\n"
+                        : "@echo off\r\n\"%SystemRoot%\\System32\\WindowsPowerShell\\v1.0\\powershell.exe\" " +
+                          "-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"%~dp0sr-client.ps1\" %*\r\n" +
+                          "exit /b %errorlevel%\r\n";
+                    WriteIfChanged(Path.Combine(directory, "sr.cmd"), cmd, bom: false);
 
                     string processPath = Environment.GetEnvironmentVariable("PATH") ?? "";
                     if (!ContainsCommandPath(processPath, directory))

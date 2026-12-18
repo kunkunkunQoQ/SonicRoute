@@ -1,0 +1,98 @@
+using System.IO.MemoryMappedFiles;
+using System.Numerics;
+using System.Text.Json;
+using SonicRoute.Native.Product;
+using SonicRoute.Native.Ui;
+
+internal static class PluginUiChecks
+{
+    private sealed class Window() : LayeredWindow(400,300);
+    private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    internal static void Run(PluginSlot slot,PluginSession session,Action<bool,string> check,Action<Action,string> reject)
+    {
+        var tree=new PluginUiTree(Json("""
+        {"state":{"count":2,"show":true,"level":0.5},"components":{"cell":{"type":"slider","weight":1,"$bind":"knob$index"}},
+        "root":{"type":"row","padding":10,"gap":10,"children":[{"for":"count","template":{"use":"cell"}},
+        {"type":"text","when":"show","$bind":"level","width":40}]}}
+        """),false);
+        List<UiRect> boxes=[];
+        PluginUiLayout.Arrange(tree.Root,new(0,0,200,60),(_,r)=>boxes.Add(r));
+        check(boxes.Count==3 && boxes[0]==new UiRect(10,10,60,40) && boxes[2].Right==190,"padding gap and weighted row");
+        check(tree.Root.Children[1].Bind=="knob1","component expansion binds distinct indices");
+        var before=tree.Root;
+        tree.Patch(Json("""{"level":0.75}"""));
+        check(tree.Root==before && tree.State["level"]=="0.75","incremental scalar patch retains tree");
+        tree.Set("knob0","44");
+        tree.Patch(Json("""{"count":3,"show":false,"level":null}"""));
+        check(tree.Root.Children.Count==3 && !tree.State.ContainsKey("level") && tree.State["knob0"]=="44","structural patch, deletion and two-way state");
+        reject(()=>tree.Patch(Json("""{"count":[]}""")),"non-scalar state rejected");
+        check(tree.State["count"]=="3","failed patch leaves state intact");
+        reject(()=>new PluginUiTree(Json("""{"root":{"use":"a"},"components":{"a":{"use":"a"}}}"""),false),"recursive template depth");
+        reject(()=>new PluginUiTree(Json("""{"root":{"type":"meter"}}"""),false),"audio requires explicit permission");
+        reject(()=>new PluginUiTree(Json("""{"state":{"n":64},"root":{"type":"column","children":[{"for":"n","template":{"type":"box","children":[{"type":"box"},{"type":"box"},{"type":"box"}]}}]}}"""),false),"expanded node limit");
+        foreach (var type in new[]{"grid","stack","split","scroll","column"})
+        {
+            var layout=new PluginUiTree(Json("""{"root":{"type":"TYPE","gap":0,"minWidth":100,"children":[{"type":"box"},{"type":"box"}]}}""".Replace("TYPE",type)),false);
+            boxes.Clear();
+            PluginUiLayout.Arrange(layout.Root,new(0,0,200,48),(_,r)=>boxes.Add(r));
+            check(boxes.Count==2 && type switch { "grid" or "split"=>boxes[1].X==100,"stack"=>boxes[0]==boxes[1],
+                "scroll"=>layout.Root.Overflow==16,_=>boxes[1].Y==32 },"layout "+type);
+        }
+        check(PluginDrawList.Validate(Json("""[{"op":"clip"},{"op":"transform","m":[2,0,0,2,5,5]},{"op":"hit","id":"a"},{"op":"pop"},{"op":"pop"}]""")).Length==5,"balanced D2D clip and matrix");
+        foreach (var bad in new[]{"""[{"op":"pop"}]""","""[{"op":"clip"}]""","""[{"op":"transform","m":[0,0,0,0,1,1]},{"op":"pop"}]""","""[{"op":"polyline","p":[0,0,1]}]""","""[{"op":"dll"}]"""})
+            reject(()=>PluginDrawList.Validate(Json(bad)),"unsafe drawing sequence");
+        reject(()=>PluginDrawList.Validate(Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",513))+"]")),"draw command ceiling");
+        reject(()=>new PluginSurface(2048,2048),"surface allocation limit");
+        using (var surface=new PluginSurface(4,3))
+        using (var map=MemoryMappedFile.OpenExisting(surface.Name))
+        using (var writer=map.CreateViewAccessor())
+        {
+            writer.Write(48+20,0x801234ffu);
+            surface.Present(1,1,1,1,1);
+            check(surface.Pixels[20]==128 && surface.Pixels[21]==0x34 && surface.Pixels[0]==0,"BGRA plane, dirty rectangle and alpha clamp");
+            reject(()=>surface.Present(2,0,0,1,1),"invalid plane");
+            reject(()=>surface.Present(0,int.MaxValue,1,2,1),"overflowing dirty rectangle");
+            reject(()=>surface.Present(0,3,2,2,1),"dirty rectangle beyond stride");
+        }
+        Complex[] tone=Enumerable.Range(0,512).Select(i=>new Complex(Math.Sin(i*16*Math.PI/512),0)).ToArray();
+        float[] bins=new float[32];
+        PluginAnalysis.Analyze(tone,bins);
+        check(bins[1]>.99f && bins[2]<.001f,"FFT bin for synthesized tone");
+        var caps = PluginCapabilities.For(slot.Manifest);
+        check(caps.MultiPage && caps.Slots.Contains("main.sidebar") && !caps.Slots.Contains("tray.menu") &&
+            caps.Events.Contains("volume") && !caps.Events.Contains("audio.fft"), "discovery respects UI and audio permissions");
+        var client=new PluginUi(slot,session,0);
+        client.Apply(new("ui.set_view",Id:"first",Ui:Json("""{"slot":"main.sidebar","root":{"type":"text"}}""")));
+        client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"Meters","titles":{"en-US":"Levels"},"root":{"type":"box"}}""")));
+        var pages = PluginUi.Pages().ToArray();
+        check(pages.Length == 2 && pages[0].PageLabel == slot.Manifest.Title && pages[1].PageLabel.StartsWith("Levels"),
+            "multiple pages, legacy title and localized fallback");
+        reject(()=>client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"bad\nname","root":{"type":"text"}}"""))),
+            "invalid page label rejected before replacement");
+        client.Apply(new("ui.patch_state",Id:"second",Ui:Json("""{"gain":1}""")));
+        check(pages[0].Tree.State.Count == 0 && pages[1].Tree.State["gain"] == "1", "page patches are independent");
+        client.Apply(new("ui.remove_view",Id:"second"));
+        check(pages[1].Disposed && PluginUi.Pages().Single() == pages[0] && pages[0].PageLabel == slot.Manifest.Title, "removing one page preserves sibling");
+        client.Apply(new("ui.remove_view",Id:"first"));
+        reject(()=>client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"tray.menu","root":{"type":"box"}}"""))),"slot permission denied");
+        reject(()=>client.Apply(new("events.subscribe",Nodes:["audio.fft"])),"subscription alone cannot access audio");
+        client.Apply(new("theme.override",Ui:Json("""{"radius":16,"accent":"#112233"}""")));
+        check(PluginSkin.Current?.Radius==16,"theme applied");
+        client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"osd.replace","root":{"type":"canvas"}}""")));
+        reject(()=>client.Apply(new("ui.set_view",Id:"other",Ui:Json("""{"slot":"osd.replace","root":{"type":"box"}}"""))),
+            "non-sidebar slots still have one owner per plugin");
+        var view=PluginUi.Find("osd.replace")!;
+        using var window=new Window();
+        PluginRenderChecks.Run(view,window,check);
+        var input=new PluginInput(window);
+        input.Include(view);
+        input.End();
+        check(view.Visible,"visible slot resumes");
+        input.Begin();
+        input.End();
+        check(!view.Visible,"absent frame suspends slot");
+        client.Apply(new("ui.remove_view",Id:"test"));
+        check(view.Disposed && PluginUi.Find("osd.replace")==null,"removed slot yields native fallback");
+        client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"osd.replace","root":{"type":"text","text":"$context"}}""")));
+    }
+}
