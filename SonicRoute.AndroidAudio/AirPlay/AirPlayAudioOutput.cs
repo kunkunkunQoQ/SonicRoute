@@ -46,14 +46,16 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
         Func<string?, PcmGroupLevel>? resolveGroupLevel = null, Action<string?[]>? validateOutputs = null)
     {
         Name = name;
-        _changed = changed; _failed = failed; _createPlayer = createPlayer; _watchDefault = watchDefault;
+        _changed = changed; _failed = failed; _watchDefault = watchDefault;
+        _createPlayer = (pcm, id, token) => pcm.GroupLevel.Player?.Invoke(pcm, id) ?? createPlayer(pcm, id, token);
         _lifetime = lifetime;
         _mirrors = new(RemoveFailedOutputsAsync);
         _preferences = preferences;
         _resolveOutputs = resolveOutputs;
         _validateOutputs = validateOutputs;
         PreferenceKey = preferences == null ? null : preferenceKey;
-        if (resolveGroupLevel != null) _mirrors.GroupLevel = resolveGroupLevel(preferenceKey);
+        if (resolveGroupLevel != null) _mirrors.GroupLevel = resolveGroupLevel(preferenceKey == null ||
+            preferenceKey.StartsWith(ExternalAudioPreference.AirPlayPrefix + "name:", StringComparison.Ordinal) ? Id : preferenceKey);
         _pcm = new() { GroupLevel = _mirrors.GroupLevel };
         if (resolveMirrorGain != null) _mirrors.InitialGain = id => resolveMirrorGain(PreferenceKey, id);
         // A display name is enough for a card, but two senders may share it.
@@ -135,7 +137,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
                 if (player is WasapiPcmPlayer wasapi) await wasapi.PlayAndConfirmAsync(token).ConfigureAwait(false);
                 else { token.ThrowIfCancellationRequested(); player.Play(); }
                 if (primary == null) _defaultWatch ??= _watchDefault(DefaultChanged);
-                SetPlayer(player);
+                SetPlayer(player, primary);
             }
             catch { DisposeQuietly(player); throw; }
         }, token);
@@ -361,17 +363,18 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             }
             throw;
         }
-        SetPlayer(next);
+        SetPlayer(next, endpoint);
         DisposeQuietly(previous);
     }
 
-    private void SetPlayer(IPcmPlayer next)
+    private void SetPlayer(IPcmPlayer next, string? id = null)
     {
         lock (_gate)
         {
             Volatile.Write(ref _failedPlayer, null);
             Volatile.Write(ref _player, next);
         }
+        _pcm.OutputId = id;
         _mirrors.SetPrimary(next);
         if (next is WasapiPcmPlayer wasapi)
         {

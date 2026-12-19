@@ -17,6 +17,7 @@ internal sealed class PluginSlot
     private Task _worker = Task.CompletedTask;
     private static long _nextOrder;
     internal long Order { get; private set; }
+    internal long NextOsd;
     internal volatile PluginSession? Session;
     internal TaskCompletionSource? Registered;
     internal volatile PluginDsp? Dsp;
@@ -46,6 +47,16 @@ internal sealed class PluginSlot
 
     internal void Save() { lock (State) Files.Save(Manifest.Id, Dsp == null ? State : State with { Approval = null }); }
     internal Dictionary<string, string> Settings() { lock (State) return new(State.Settings); }
+
+    internal void SetDspOrder(int order)
+    {
+        int previous = State.DspOrder;
+        if (previous == order) return;
+        State.DspOrder = order;
+        try { Save(); }
+        catch { State.DspOrder = previous; throw; }
+        Host.RefreshEffects();
+    }
 
     internal void SetNavigation(string id, PluginNavPreference? preference)
     {

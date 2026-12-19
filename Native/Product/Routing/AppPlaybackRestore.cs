@@ -164,7 +164,7 @@ internal static class AppPlaybackRestore
     internal static void SessionCreated(int pid)
     {
         if (pid == AppInfo.CurrentProcessId) return;
-        if (PluginUi.Sessions) PluginUi.Publish("app.session", pid.ToString());
+        if (PluginUi.Sessions) PluginUi.Publish("app.session", pid.ToString(), data: new(Pid: pid));
         lock (Gate) { if (!_active) return; if (Pending.Count < 256) Pending.Add(pid); else _scan = true; Queue(); }
     }
 

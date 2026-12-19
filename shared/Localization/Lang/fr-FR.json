@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "Afficher de brefs messages à l’écran",
+  "Plugin.DspOrder": "Ordre des DSP (valeur croissante)",
   "Plugin.NavPages": "Barre latérale",
   "Plugin.NavOrder": "Ordre",
   "Plugin.NavShow": "Afficher dans la barre latérale",

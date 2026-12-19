@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "Show brief OSD messages",
+  "Plugin.DspOrder": "DSP order (lowest first)",
   "Plugin.NavPages": "Sidebar pages",
   "Plugin.NavOrder": "Order",
   "Plugin.NavShow": "Show in sidebar",

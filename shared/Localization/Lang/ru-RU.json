@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "Показывать краткие уведомления на экране",
+  "Plugin.DspOrder": "Порядок DSP (по возрастанию)",
   "Plugin.NavPages": "Боковая панель",
   "Plugin.NavOrder": "Порядок",
   "Plugin.NavShow": "Показывать на боковой панели",

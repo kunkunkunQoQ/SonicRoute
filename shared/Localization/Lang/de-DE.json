@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "Kurze OSD-Hinweise anzeigen",
+  "Plugin.DspOrder": "DSP-Reihenfolge (kleinste Zahl zuerst)",
   "Plugin.NavPages": "Seitenleiste",
   "Plugin.NavOrder": "Reihenfolge",
   "Plugin.NavShow": "In der Seitenleiste anzeigen",

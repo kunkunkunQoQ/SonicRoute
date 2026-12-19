@@ -55,6 +55,7 @@ internal sealed class PluginSink : IDisposable
     }
 
     internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Gain * _level.Gain);
+    internal void Write(ReadOnlySpan<float> samples) => _ring.Write(samples, Gain * _level.Gain);
     public void Dispose() => _session.Close(_stream);
 }
 

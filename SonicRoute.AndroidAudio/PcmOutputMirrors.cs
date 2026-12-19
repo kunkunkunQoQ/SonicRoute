@@ -1,11 +1,16 @@
 namespace SonicRoute.AndroidAudio;
 
+// A filter may rent a replacement packet. Null keeps the original span untouched.
+internal delegate float[]? PcmFilter(ReadOnlySpan<float> samples, string? edge);
+
 // One level per logical source, not per decoder. A host with a live group index
 // supplies a lock-free read; standalone sessions can update the shared scalar.
 internal sealed class PcmGroupLevel(Func<string?, (float Group, float? Mirror)>? read = null,
     Func<string, string?>? stableSink = null)
 {
     private volatile float _value = 1;
+    internal PcmFilter? Filter { get; init; }
+    internal Func<AndroidPcmSource, string?, IPcmPlayer?>? Player { get; init; }
     internal (float Group, float? Mirror) Read(string? sink) => read?.Invoke(sink) ?? (_value, null);
     internal string? Bind(string id) => stableSink == null ? id : stableSink(id);
     internal float Value
@@ -141,6 +146,7 @@ internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeF
                         Volume = volume,
                         GroupLevel = GroupLevel,
                         GroupSink = GroupLevel.Bind(id),
+                        OutputId = id,
                         MirrorGain = mirrorGain,
                         SmartVolume = smart,
                         HeaderGain = headerGain

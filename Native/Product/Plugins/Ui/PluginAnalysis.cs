@@ -54,8 +54,12 @@ internal sealed partial class PluginUi
             {
                 if (!sender.Tracks.TryGetValue(key, out var track) || !track.Changed && !c.InitialReading) continue;
                 string? context = key == "system" ? null : key;
-                if (c._topics.Contains("audio.meter")) c.Send(new("event", Node: "audio.meter", Value: UiData.F(track.Level), Text: context));
-                if (c._topics.Contains("audio.fft")) c.Send(new("event", Node: "audio.fft", Value: track.Spectrum, Text: context));
+                if (c._topics.Contains("audio.meter")) c.Send(c._jsonEvents
+                    ? new PluginEvent(key, Level: track.Level).Frame("audio.meter")
+                    : new("event", Node: "audio.meter", Value: UiData.F(track.Level), Text: context));
+                if (c._topics.Contains("audio.fft")) c.Send(c._jsonEvents
+                    ? new PluginEvent(key, Bins: track.Bins).Frame("audio.fft")
+                    : new("event", Node: "audio.fft", Value: track.Spectrum, Text: context));
             }
             c.InitialReading = false;
         }
@@ -87,6 +91,7 @@ internal sealed class PluginAnalysis(ApplicationHost host) : IDisposable
             for (int i = 0; i < Size; i++)
             {
                 float sample = samples[i];
+                if (!float.IsFinite(sample)) sample = 0;
                 peak = Math.Max(peak, Math.Abs(sample));
                 if (Fft) fft[i] = sample * (.5 - .5 * Math.Cos(2 * Math.PI * i / (Size - 1)));
             }

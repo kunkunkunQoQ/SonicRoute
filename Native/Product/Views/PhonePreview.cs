@@ -141,7 +141,7 @@ internal sealed partial class PhonePreview : IDisposable
                     });
             };
             session.ResolveGroupLevel = static (device, app) =>
-                AudioGroups.ExternalLevel(ExternalAudioPreference.AndroidKey(device, app.Package));
+                AudioGroups.ExternalLevel(ExternalAudioPreference.AndroidKey(device, app.Package) ?? AndroidAudioSource.SourceId(device, app));
             session.SetMirrorGainResolver((device, app, id) =>
                 ExternalAudioBridge.ResolveSavedMirrorGain(ExternalAudioPreference.AndroidKey(device, app.Package), id));
             return session;

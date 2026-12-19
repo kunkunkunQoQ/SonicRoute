@@ -437,6 +437,10 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         foreach (string? id in desired)
         {
             if (id == null || id == AndroidAudioSession.SourcePhoneOutputId) active.Add(id);
+            else if (PluginHost.IsSink(id))
+            {
+                if (PluginHost.Available(id)) active.Add(id);
+            }
             else if (AndroidOutputIdentity.IsPhoneOutput(id))
             {
                 if (PcRoutingApi.ResolvePersistentOutputId(id) is { } available) active.Add(available);
@@ -592,7 +596,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal async Task<ControlReply> ApplyExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred)
     {
-        if (PluginHost.IsSource(app) || outputs.Any(PluginHost.IsSink)) return new("error: unsupported_output");
+        if (PluginHost.IsSource(app)) return new("error: unsupported_output");
         if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
         var session = FindSession(app.ExternalSourceId);
         if (session is not IMultiOutputAudioSession multi)

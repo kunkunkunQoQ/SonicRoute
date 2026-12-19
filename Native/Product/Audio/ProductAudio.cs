@@ -187,8 +187,8 @@ internal sealed partial class ProductAudio : IDisposable
     internal Endpoint[] RenderDevicesWithPhone(AudioAppInfo? app = null, Endpoint[]? windows = null, bool includePhoneCurrent = false)
     {
         var win = windows ?? Devices(Flow.Render);
-        if (PluginHost.Current is { } host && app?.IsExternal != true) win = host.Outputs(win);
-        if (PluginHost.IsSource(app)) return PluginHost.Current?.Outputs(win) ?? win;
+        if (PluginHost.Current is { } host) win = host.Outputs(win);
+        if (PluginHost.IsSource(app)) return win;
 #if SONICROUTE_PHONE
         var phone = ExternalAudio?.GetPhoneOutputs(app, includePhoneCurrent) ?? [];
         if (phone.Length > 0) return [.. win, .. phone];
@@ -355,7 +355,7 @@ internal sealed partial class ProductAudio : IDisposable
         if (PluginHost.Find(app) is { } source)
             return source.SelectAsync(app, Groups, outputs, preferred ?? outputs.FirstOrDefault() ?? AudioService.SystemDefaultDeviceId);
 #if SONICROUTE_PHONE
-        if (!PluginHost.IsSource(app) && ExternalAudio != null && !outputs.Any(PluginHost.IsSink))
+        if (!PluginHost.IsSource(app) && ExternalAudio != null)
             return ExternalAudio.SetExternalOutputsAsync(app, outputs, preferred);
 #endif
         return Task.FromResult(new ControlReply("error: external_unavailable"));
@@ -579,7 +579,7 @@ internal sealed partial class ProductAudio : IDisposable
             var final = Devices(Flow.Capture);
             if (final.Length == 0 || !final.All(d => Volume(Flow.Capture, d.Id).Muted == target))
                 throw new InvalidOperationException("Microphone state changed during operation.");
-            if (PluginUi.Active) PluginUi.Publish("mic.mute", target ? "true" : "false");
+            if (PluginUi.Active) PluginUi.Publish("mic.mute", target ? "true" : "false", data: new(Muted: target));
             return target;
         }
     }

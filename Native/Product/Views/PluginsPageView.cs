@@ -20,6 +20,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
     private static string PermissionName(string id) => id switch
     {
         "control.read" => L10n.T("Plugin.ControlRead"),
+        "osd.show" => L10n.T("Plugin.OsdAccess"),
         "control.write" => L10n.T("Plugin.ControlWrite"),
         "ui.page" => L10n.T("Plugin.PageAccess"),
         "ui.modify_existing" => L10n.T("Plugin.ModifyAccess"),
@@ -263,7 +264,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             if (slot.Log is { Length: > 0 } log) info += "\n" + log;
             if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
-            int rows = (m.SettingsSchema?.Length ?? 0) + (native || !slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
+            int rows = (m.SettingsSchema?.Length ?? 0) + (native ? 2 : !slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
             bottom = details.Bottom + 16 + (rows + (dsp?.Fields.Length ?? 0)) * 38 + (preview != null ? 110 : 0);
             if (pages.Length > 0) bottom += 28 + pages.Length * 38;
         }
@@ -332,10 +333,30 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     Curve(g, t, hit, id + "curve", chart, preview.Value);
                 row = row.Offset(0, 110);
             }
-            var target = slot.State.Target ?? "—";
+            var target = slot.State.Target?.Replace('\n', ' ') ?? "—";
             if (slot.State.Edge != null) target += " → " + slot.State.Edge;
             UiPrimitives.DrawComboBox(g, t, hit, id + "target", row, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
             _clicks[id + "target"] = () => PickDspTarget(slot, row);
+            var order = row.Offset(0, 38);
+            var number = order with { X = order.Right - 100, Width = 100 };
+            string label = L10n.T("Plugin.DspOrder");
+            if (dsp != null && slot.State.Target is { } key)
+            {
+                var chain = slot.Host.OrderedEffects().Where(s =>
+                    string.Equals(s.State.Target, key, StringComparison.OrdinalIgnoreCase) &&
+                    string.Equals(s.State.Edge, slot.State.Edge, StringComparison.OrdinalIgnoreCase));
+                label += "  ·  " + string.Join(" → ", chain.Select(s => s.Manifest.Title));
+            }
+            g.DrawText(label, order.Deflate(0, 0, 110, 0), t.TextPrimary, 12.5f);
+            UiPrimitives.DrawComboBox(g, t, hit, id + "order", number, slot.State.DspOrder.ToString(CultureInfo.InvariantCulture), enabled: !_busy);
+            hit.DescribeControl(id + "order", number, label, UiAccessibleRole.ComboBox, null, !_busy);
+            _clicks[id + "order"] = () => actions.ShowNumericCombo(number, L10n.T("Plugin.DspOrder"),
+                new(-999, 999, 1, 1, "", [-999, 0, 999]), slot.State.DspOrder, n =>
+                {
+                    if (_busy) return slot.State.DspOrder;
+                    Work(() => slot.Host.ManageAsync(() => { slot.SetDspOrder(n); return Task.CompletedTask; }), slot);
+                    return n;
+                });
         }
         if (!slot.Host.SafeMode && m.DriverInstaller is { } installer)
         {
@@ -403,15 +424,15 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                 maxLength: field.MaxLength ?? 128);
             return;
         }
-        UiPrimitives.DrawComboBox(g, t, hit, id, box, value, enabled: !_busy);
-        hit.DescribeControl(id, box, label + " · " + value, UiAccessibleRole.ComboBox, null, !_busy);
+        string display = field.Type == "int" ? field.Range.Format(int.Parse(value, CultureInfo.InvariantCulture)) : value;
+        UiPrimitives.DrawComboBox(g, t, hit, id, box, display, enabled: !_busy);
+        hit.DescribeControl(id, box, label + " · " + display, UiAccessibleRole.ComboBox, null, !_busy);
         if (field.Type == "int")
         {
             _clicks[id] = () =>
             {
-                int min = field.Min ?? 0, max = field.Max ?? 100;
                 int current = int.Parse(value, CultureInfo.InvariantCulture);
-                actions.ShowNumericCombo(box, label, new(min, max, 1, 1, "", [min, (min + max) / 2, max]), current, n =>
+                actions.ShowNumericCombo(box, label, field.Range, current, n =>
                 {
                     if (_busy) return current;
                     string next = n.ToString(CultureInfo.InvariantCulture);
@@ -466,7 +487,11 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                 }
                 foreach (var app in audio.Apps(true))
                 {
-                    if (app.IsExternal && !PluginHost.IsSource(app) || audio.Groups.Key(app) is not { } key) continue;
+                    var key = audio.Groups.Key(app);
+#if SONICROUTE_PHONE
+                    if (key == null && app.IsExternal) key = PluginExternal.SourceKey(app);
+#endif
+                    if (key == null) continue;
                     items.Add((app.Label, key, null));
                     foreach (var output in audio.GetSelectedOutputs(app))
                         items.Add(($"{app.Label} → {output}", key, output));

@@ -33,15 +33,24 @@ internal sealed class PluginSession(PluginSlot slot)
         ring.Dispose();
     }
 
-    internal async Task<bool> ActionAsync(PluginNode node, string value, CancellationToken token)
+    internal async Task<bool> ActionAsync(PluginNode node, string value, CancellationToken token,
+        Dictionary<string, string>? saved = null)
     {
-        if (!Online || !Valid(node, value) || _pending.Count >= 32) return false;
+        if (!Online || _pending.Count >= 32) return false;
+        Dictionary<string, string>? parameters = null;
+        if (node.Parameters is { } fields)
+        {
+            parameters = node.Arguments(value, saved);
+            if (fields.Any(f => !f.Accepts(parameters[f.Key]))) return false;
+            value = parameters[fields[0].Key];
+        }
+        else if (!Valid(node, value)) return false;
         string id = Guid.NewGuid().ToString("N");
         var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = completion;
         try
         {
-            return Send(new("action", Id: id, Node: node.Id, Value: value)) &&
+            return Send(new("action", Id: id, Node: node.Id, Value: value, Parameters: parameters)) &&
                 await completion.Task.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
         }
         catch (TimeoutException) { return false; }
@@ -100,10 +109,13 @@ internal sealed class PluginSession(PluginSlot slot)
                         && Valid(trigger, msg.Value):
                         Dispatch(msg, () => slot.TriggerAsync(trigger, msg.Value, token));
                         break;
+                    case "trigger":
+                        Send(new("reply", Id: msg.Id, Text: "error: invalid_trigger"));
+                        break;
                     case "control":
                         Dispatch(msg, () => slot.Host.ControlAsync(slot.Manifest, msg, token));
                         break;
-                    case "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
+                    case "osd.show" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
                         ui ??= new PluginUi(slot, this);
                         await ui.ReceiveAsync(msg, token).ConfigureAwait(false);
@@ -163,7 +175,7 @@ internal sealed class PluginSession(PluginSlot slot)
             {
                 if (!Online) return;
                 string result = await action().ConfigureAwait(false);
-                Send(new("reply", Id: msg.Id, Text: result.Length > 5000 ? "error: overflow" : result));
+                Send(PluginHost.Reply(msg, result));
             }
             catch (Exception e) { Send(new("reply", Id: msg.Id, Text: "error: " + e.GetType().Name)); }
             finally { Volatile.Write(ref _busy, 0); }

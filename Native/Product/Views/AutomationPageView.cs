@@ -1564,7 +1564,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                     int split = key.IndexOf(':', 7);
                     step.TargetApp = split < 0 ? key : key[..split];
                     step.TargetDeviceId = split < 0 ? "" : key[(split + 1)..];
-                });
+                }, step);
         if (step.Action == AutoRuleAction.ExecuteRule)
         {
             g.DrawText(L10n.T("Auto.TargetRule"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
@@ -2333,7 +2333,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         }
         _editingRule.Name = _editingRule.Name.Trim();
         _editingRule.Hotkey = _editingRule.Hotkey.Trim();
-        _editingRule.TriggerApp = _editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit or AutoRuleTrigger.Plugin
+        _editingRule.TriggerApp = _editingRule.Trigger == AutoRuleTrigger.Plugin ? _editingRule.TriggerApp
+            : _editingRule.Trigger is AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.AppExit
             ? _editingRule.TriggerApp.Trim()
             : _editingRule.Trigger is AutoRuleTrigger.ExternalAudioConnected or AutoRuleTrigger.ExternalAudioDisconnected
                 ? (string.IsNullOrWhiteSpace(_editingRule.TriggerApp) ? ExternalAudioSelectors.Any : _editingRule.TriggerApp.Trim())
@@ -2720,12 +2721,15 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
             if (int.TryParse(p.Key, out int val))
             {
                 if (step.Action != (AutoRuleAction)val && (step.Action == AutoRuleAction.Plugin || val == 43))
+                {
                     step.TargetApp = step.TargetDeviceId = "";
+                    step.PluginParameters = null;
+                }
                 step.Action = (AutoRuleAction)val;
                 if (AutoRuleActions.GroupOnly(step.Action) && !AudioGroup.IsTarget(step.TargetApp) ||
                     !AutoRuleActions.CanTargetGroup(step.Action) && AudioGroup.IsTarget(step.TargetApp))
                     step.TargetApp = "";
-                if (!actions.Host.Audio.Groups.ValidOutputTarget(step)) step.TargetDeviceId = "";
+                if (step.Action != AutoRuleAction.Plugin && !actions.Host.Audio.Groups.ValidOutputTarget(step)) step.TargetDeviceId = "";
                 if (step.Action == AutoRuleAction.LaunchProgram && step.LaunchItems.Count == 0 && step.ProgramPaths.Count > 0)
                     step.LaunchItems = step.EffectiveLaunchItems();
                 actions.Invalidate();

@@ -38,7 +38,12 @@ internal static class SourceFixture
                         signal.Set();
                     }
                     break;
-                case "reply": Send(new("log", Text: msg.Text)); break;
+                case "reply" when msg.Id == "allowed" && msg.Text == "ok":
+                    Send(new("control", Id: "json", Verb: "default", Args: [], Format: "json"));
+                    break;
+                case "reply" when msg.Id == "json" && msg.Ok:
+                    Send(new("log", Text: msg.Payload?.GetString()));
+                    break;
                 case "shutdown": return;
             }
         }

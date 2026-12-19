@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Numerics;
@@ -57,6 +58,7 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     private bool _smartVolume;
     internal PcmGroupLevel GroupLevel { get; init; } = new();
     internal string? GroupSink { get; init; }
+    internal volatile string? OutputId;
     private float _smartAgcGain = SmartMaxAgcGain;
     private float _smartRms;
     private double _smartSilenceSec;
@@ -142,9 +144,15 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     internal volatile PcmOutputMirrors? Mirrors;
     public void Write(ReadOnlySpan<float> samples)
     {
-        var metrics = Measure(samples);
-        WriteMeasured(samples, metrics);
-        Mirrors?.Write(samples, metrics, this);
+        var source = GroupLevel.Filter?.Invoke(samples, null);
+        try
+        {
+            if (source != null) samples = source.AsSpan(0, samples.Length);
+            var metrics = Measure(samples);
+            WriteMeasured(samples, metrics);
+            Mirrors?.Write(samples, metrics, this);
+        }
+        finally { if (source != null) ArrayPool<float>.Shared.Return(source); }
     }
 
     internal static (int NonSilent, float Peak) Measure(ReadOnlySpan<float> samples)
@@ -193,6 +201,18 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     }
 
     internal void WriteMeasured(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics)
+    {
+        var edge = GroupLevel.Filter?.Invoke(samples, OutputId ?? "");
+        if (edge == null) { Enqueue(samples, metrics); return; }
+        try
+        {
+            var wet = edge.AsSpan(0, samples.Length);
+            Enqueue(wet, Measure(wet));
+        }
+        finally { ArrayPool<float>.Shared.Return(edge); }
+    }
+
+    private void Enqueue(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics)
     {
         var (nonSilent, peak) = metrics;
         Interlocked.Add(ref _written, samples.Length);

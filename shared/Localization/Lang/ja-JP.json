@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "短い OSD 通知を表示",
+  "Plugin.DspOrder": "DSP の順序（昇順）",
   "Plugin.NavPages": "サイドバーのページ",
   "Plugin.NavOrder": "順序",
   "Plugin.NavShow": "サイドバーに表示",

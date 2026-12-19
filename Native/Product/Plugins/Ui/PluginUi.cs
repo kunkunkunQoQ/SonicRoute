@@ -79,6 +79,11 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
 
     internal void Apply(PluginFrame f)
     {
+        if (f.Type == "osd.show")
+        {
+            Send(PluginHost.Reply(f, slot.Host.Notify(slot, f.Text, Environment.TickCount64)));
+            return;
+        }
         if (!_registered)
         {
             _clients = (_clients ?? []).Append(this).OrderBy(c => c.Order).ToArray();
@@ -95,7 +100,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
                 Host?.PluginViewsChanged();
                 return;
             case "events.subscribe":
-                Subscribe(f.Nodes ?? [], data.Get("targets"));
+                Subscribe(f.Nodes ?? [], data.Get("targets"), f.Format);
                 return;
             case "hotkeys.register":
                 Register(id, data);

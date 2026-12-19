@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "짧은 OSD 알림 표시",
+  "Plugin.DspOrder": "DSP 순서 (작은 값부터)",
   "Plugin.NavPages": "사이드바 페이지",
   "Plugin.NavOrder": "순서",
   "Plugin.NavShow": "사이드바에 표시",

@@ -11,7 +11,7 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class PluginWire : IDisposable
 {
     private readonly NamedPipeServerStream _pipe;
-    private const int LineLimit = 32768, CanvasLimit = 1024 * 1024;
+    private const int LineLimit = 32768, LargeLimit = 1024 * 1024;
     private byte[] _buffer = new byte[LineLimit];
     private int _start, _end;
     private string? _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -60,7 +60,7 @@ internal sealed partial class PluginWire : IDisposable
                 _end -= _start;
                 _start = 0;
             }
-            if (_end == CanvasLimit) throw new InvalidDataException();
+            if (_end == LargeLimit) throw new InvalidDataException();
             if (_end == _buffer.Length) Array.Resize(ref _buffer, _end * 2);
             int count = await _pipe.ReadAsync(_buffer.AsMemory(_end), token).ConfigureAwait(false);
             if (count == 0) throw new EndOfStreamException();
@@ -68,12 +68,16 @@ internal sealed partial class PluginWire : IDisposable
         }
     }
 
-    internal async Task WriteAsync(PluginFrame message, CancellationToken token)
+    internal static byte[] Encode(PluginFrame message)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message, PluginJson.Default.PluginFrame) + "\n");
-        if (bytes.Length > LineLimit) throw new InvalidDataException();
-        await _pipe.WriteAsync(bytes, token).ConfigureAwait(false);
+        if (bytes.Length <= (message.Payload.HasValue ? LargeLimit : LineLimit)) return bytes;
+        if (message.Type != "reply") throw new InvalidDataException();
+        return Encode(new("reply", Id: message.Id is { Length: <= 512 } ? message.Id : null, Text: "error: overflow"));
     }
+
+    internal ValueTask WriteAsync(PluginFrame message, CancellationToken token) =>
+        _pipe.WriteAsync(Encode(message), token);
 
     [LibraryImport("kernel32")]
     [return: MarshalAs(UnmanagedType.Bool)]

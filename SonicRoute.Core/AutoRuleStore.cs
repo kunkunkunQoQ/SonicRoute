@@ -462,7 +462,8 @@ namespace SonicRoute.Core
             if (parsed.Name.Length > 120) parsed.Name = parsed.Name.Substring(0, 120).Trim();
             parsed.Hotkey = "";
             parsed.LastRunKey = "";
-            parsed.TriggerApp = (parsed.TriggerApp ?? "").Trim();
+            parsed.TriggerApp ??= "";
+            if (parsed.Trigger != AutoRuleTrigger.Plugin) parsed.TriggerApp = parsed.TriggerApp.Trim();
             parsed.ScheduleMode = parsed.ScheduleMode is >= 0 and <= 2 ? parsed.ScheduleMode : 0;
             parsed.ScheduleWeekdays = (parsed.ScheduleWeekdays ?? new List<int>())
                 .Where(d => d is >= 0 and <= 6).Distinct().OrderBy(d => d).ToList();

@@ -112,7 +112,18 @@ internal sealed partial class PluginHost : IDisposable
     {
         if (_closed || !Allowed(manifest, msg)) return "error: denied";
         token.ThrowIfCancellationRequested();
-        if (msg.Verb == "group") return (await _audio.Groups.ControlAsync(msg.Args!).ConfigureAwait(false)).Text;
+        bool json = msg.Format == "json";
+        if (msg.Format is not (null or "text" or "json")) return "error: invalid_format";
+        if (msg.Verb == "group") return (await _audio.Groups.ControlAsync(msg.Args!, json).ConfigureAwait(false)).Text;
+        if (json && msg.Verb == "apps" && msg.Args is { Length: <= 1 } args)
+        {
+            int offset = 0;
+            if (args.Length != 0 && (!int.TryParse(args[0], System.Globalization.CultureInfo.InvariantCulture, out offset) || offset < 0))
+                return "error: invalid_offset";
+            return JsonSerializer.Serialize(_audio.Apps().Skip(offset).Take(40).Select(a =>
+                new PluginApp(a.ProcessId, a.ProcessName, a.Label, a.HasActiveSession, PluginCapture.Target(a))).ToArray(),
+                PluginJson.Default.PluginAppArray);
+        }
         if (msg.Verb == "run-rule")
         {
             if (msg.Args is not [var selector] || RuleCommandLine.SelectRule(selector.Trim(),
@@ -141,11 +152,14 @@ internal sealed partial class PluginHost : IDisposable
             return host.Shell != null && await host.Shell.OpenPluginPageAsync(step.TargetApp, token).ConfigureAwait(false);
         foreach (var (slot, node) in host.Nodes("automation_action"))
             if (slot.Address(node) == step.TargetApp && slot.Session is { } session)
-                return await session.ActionAsync(node, step.TargetDeviceId, token).ConfigureAwait(false);
+                return await session.ActionAsync(node, step.TargetDeviceId, token, step.PluginParameters).ConfigureAwait(false);
         return false;
     }
 
-    internal void RefreshEffects() => Effects = Slots.Select(s => s.Dsp).OfType<PluginDsp>().ToArray();
+    internal IEnumerable<PluginSlot> OrderedEffects() => Slots.Where(s => s.Dsp != null)
+        .OrderBy(s => s.State.DspOrder).ThenBy(s => s.Manifest.Id, StringComparer.Ordinal);
+
+    internal void RefreshEffects() => Effects = OrderedEffects().Select(s => s.Dsp!).ToArray();
 
     internal static bool IsSink(string? id) => id?.StartsWith("plugin:", StringComparison.Ordinal) == true;
     internal static bool Available(string id) => Current?.Nodes("audio_sink").Any(n => n.Slot.Address(n.Node) == id) == true;
@@ -173,6 +187,9 @@ internal sealed partial class PluginHost : IDisposable
                     catch (Exception ex) { slot.Log = ex.Message; }
                 }
             Sources = next.ToArray();
+#if SONICROUTE_PHONE
+            PluginExternal.Refresh();
+#endif
             foreach (var old in previous.Except(next)) old.Dispose();
             if (_closed) return;
             foreach (var source in next)

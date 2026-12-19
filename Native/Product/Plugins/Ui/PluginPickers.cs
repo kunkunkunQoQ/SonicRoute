@@ -72,7 +72,7 @@ internal sealed partial class PluginInput
                     {
                         IEnumerable<(string Label, string Key)> options = n.Type == "device_picker"
                             ? ProductAudio.Devices(Flow.Render).Concat(ProductAudio.Devices(Flow.Capture)).Select(d => (d.Name, d.Id))
-                            : host.Audio.Apps(true).Select(a => (a.Label, a.Identity));
+                            : host.Audio.Apps(true).Select(a => (a.Label, n.Data.Flag("analysisTarget") ? PluginCapture.Target(a) ?? a.Identity : a.Identity));
                         var menu = options.Take(128).Select(o => new UiMenuItem { Text = o.Label, Click = () => h.Change(o.Key) }).ToList();
                         host.TryPost(() => { if (menu.Count != 0 && h.Same(Focus) && window.IsVisible) PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip); });
                     }

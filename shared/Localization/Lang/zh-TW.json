@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "顯示簡短 OSD 提示",
+  "Plugin.DspOrder": "DSP 順序（數值小的先處理）",
   "Plugin.NavPages": "側邊欄頁面",
   "Plugin.NavOrder": "順序",
   "Plugin.NavShow": "在側邊欄顯示",

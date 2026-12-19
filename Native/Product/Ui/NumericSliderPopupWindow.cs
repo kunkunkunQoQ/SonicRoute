@@ -5,9 +5,9 @@ namespace SonicRoute.Native.Ui;
 internal readonly record struct UiNumericRange(int Minimum, int Maximum, int UnitsPerDisplay, int KeyStep,
     string Unit, IReadOnlyList<int> Presets)
 {
-    public string Format(int value) => Number(value) + " " + Unit;
+    public string Format(int value) => Unit.Length == 0 ? Number(value) : Number(value) + " " + Unit;
 
-    public string Number(int value) => (value / (double)UnitsPerDisplay).ToString("0.##", CultureInfo.InvariantCulture);
+    public string Number(int value) => (value / (double)UnitsPerDisplay).ToString(UnitsPerDisplay > 100 ? "0.####" : "0.##", CultureInfo.InvariantCulture);
 }
 
 /// <summary>Owned dropdown for continuous settings. A preview becomes a setting only when committed.</summary>

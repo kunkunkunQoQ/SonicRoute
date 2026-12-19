@@ -6,6 +6,7 @@ internal sealed partial class PluginUi
 {
     private readonly Dictionary<int, (string Id, string Page)> _keys = [];
     private volatile string[] _topics = [];
+    private volatile bool _jsonEvents;
     internal static bool Foreground => _clients?.Any(c => c._topics.Contains("foreground")) == true;
     internal static volatile bool Sessions;
 
@@ -30,9 +31,9 @@ internal sealed partial class PluginUi
         Send(new("hotkeys.result", Id: id, Ok: ok));
     }
 
-    private void Subscribe(string[] topics, JsonElement targets)
+    private void Subscribe(string[] topics, JsonElement targets, string? format)
     {
-        PluginManifest.Check(Has("events.subscribe") && topics.Length <= 8);
+        PluginManifest.Check(Has("events.subscribe") && topics.Length <= 8 && format is null or "text" or "json");
         foreach (string topic in topics)
             PluginManifest.Check(PluginCapabilities.AllowsEvent(slot.Manifest, topic));
         if (targets.ValueKind != JsonValueKind.Undefined)
@@ -42,6 +43,7 @@ internal sealed partial class PluginUi
             _targets = targets.EnumerateArray().Select(v => PluginCapture.Key(v.GetString() ?? "")).Distinct().ToArray();
         }
         else _targets = ["system"];
+        _jsonEvents = format == "json";
         _topics = topics;
         InitialReading = true;
         Host.RefreshForegroundInterest();
@@ -68,19 +70,19 @@ internal sealed partial class PluginUi
                     c.Send(new("hotkey", Id: key.Id));
                     return true;
                 }
-        if (s.Kind == ShellSignalKind.Foreground) Publish("foreground", s.Window.ToString());
-        if (s.Kind == ShellSignalKind.Device) Publish("device", s.Value.ToString());
+        if (s.Kind == ShellSignalKind.Foreground) Publish("foreground", s.Window.ToString(), data: new(Hwnd: s.Window));
+        if (s.Kind == ShellSignalKind.Device) Publish("device", s.Value.ToString(), data: new(Code: (long)s.Value));
         return false;
     }
 
     internal static void Volume(VolumeState state, string? key) =>
-        Publish("volume", state.Percent + "," + (state.Muted ? "1" : "0"), key);
+        Publish("volume", state.Percent + "," + (state.Muted ? "1" : "0"), key, new(key, state.Percent, state.Muted));
 
-    internal static void Publish(string topic, string? value = null, string? context = null)
+    internal static void Publish(string topic, string? value = null, string? context = null, PluginEvent data = default)
     {
         if (_clients is not { } clients) return;
         foreach (var c in clients)
             if (c._topics.Contains(topic))
-                c.Send(new("event", Node: topic, Value: value, Text: context));
+                c.Send(c._jsonEvents ? data.Frame(topic) : new("event", Node: topic, Value: value, Text: context));
     }
 }

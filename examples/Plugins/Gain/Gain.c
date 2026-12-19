@@ -8,8 +8,8 @@ __declspec(dllexport) int __cdecl sr_init_v1(const unsigned char *json, int byte
 // Names are for display. The array order defines the audio parameter indices.
 __declspec(dllexport) int __cdecl sr_parameters_v1(unsigned char *out, int capacity) {
     static const char schema[] =
-        "[{\"key\":\"gain\",\"name\":\"Gain (%)\",\"names\":{\"zh-CN\":\"\\u589e\\u76ca (%)\"},"
-        "\"type\":\"int\",\"min\":0,\"max\":100,\"default\":50},"
+        "[{\"key\":\"gain\",\"name\":\"Gain\",\"names\":{\"zh-CN\":\"\\u589e\\u76ca\"},"
+        "\"type\":\"int\",\"min\":0,\"max\":100,\"default\":50,\"scale\":100,\"unit\":\"x\"},"
         "{\"key\":\"bypass\",\"name\":\"Bypass\",\"names\":{\"zh-CN\":\"\\u65c1\\u8def\"},"
         "\"type\":\"bool\",\"default\":false}]";
     int bytes = (int)sizeof(schema) - 1;

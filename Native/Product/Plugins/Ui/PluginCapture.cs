@@ -1,4 +1,5 @@
 using SonicRoute.Native.Audio;
+using SonicRoute.Core.Models;
 
 namespace SonicRoute.Native.Product;
 
@@ -10,11 +11,25 @@ internal sealed class PluginCapture : IDisposable
     private readonly CancellationTokenSource? _stop;
     private long _last;
     private int _cursor;
+    internal static string? Target(AudioAppInfo app)
+    {
+        if (!app.IsExternal) return "app:" + app.ProcessId;
+        if (PluginHost.IsSource(app)) return app.ExternalSourceId;
+#if SONICROUTE_PHONE
+        return PluginExternal.AnalysisKey(PluginExternal.SourceKey(app));
+#else
+        return null;
+#endif
+    }
+
     internal static string Key(string value)
     {
         if (value == "system") return value;
         PluginManifest.Check(value.Length <= 512 && !value.Any(char.IsControl));
         if (value.StartsWith("windows:", StringComparison.Ordinal)) value = "app:" + value[8..];
+#if SONICROUTE_PHONE
+        if (value.StartsWith("ext:", StringComparison.Ordinal) && value.Length > 4) return value;
+#endif
         if (value.StartsWith("app:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(4), out int pid) && pid > 0)
             return "app:" + pid.ToString(System.Globalization.CultureInfo.InvariantCulture);
         PluginManifest.Check(value.StartsWith("device:", StringComparison.Ordinal) && value.Length > 7 ||
@@ -25,7 +40,7 @@ internal sealed class PluginCapture : IDisposable
 
     internal PluginCapture(string key)
     {
-        if (key.StartsWith("plugin:", StringComparison.Ordinal)) return;
+        if (key.StartsWith("plugin:", StringComparison.Ordinal) || key.StartsWith("ext:", StringComparison.Ordinal)) return;
         _stop = new();
         var token = _stop.Token;
         _ = Task.Factory.StartNew(() =>
@@ -47,6 +62,9 @@ internal sealed class PluginCapture : IDisposable
 
     internal static void Attach(Dictionary<string, PluginCapture>? streams)
     {
+#if SONICROUTE_PHONE
+        PluginExternal.Attach(streams);
+#endif
         if (PluginHost.Current is { } host)
             foreach (var source in host.Sources) source.Analysis = streams?.GetValueOrDefault(source.Id);
     }

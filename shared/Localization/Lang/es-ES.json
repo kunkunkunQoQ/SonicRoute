@@ -1,4 +1,6 @@
 {
+  "Plugin.OsdAccess": "Mostrar avisos breves en pantalla",
+  "Plugin.DspOrder": "Orden de DSP (menor primero)",
   "Plugin.NavPages": "Barra lateral",
   "Plugin.NavOrder": "Orden",
   "Plugin.NavShow": "Mostrar en la barra lateral",

@@ -23,6 +23,7 @@
     <Compile Include="../shared/WindowsInterop/*.cs" Link="WindowsInterop/%(Filename)%(Extension)" />
     <Compile Include="../shared/WindowsAudio/ProcessCaptureIdentity.cs" Link="WindowsAudio/ProcessCaptureIdentity.cs" />
     <InternalsVisibleTo Include="AndroidAudioChecks" />
+    <InternalsVisibleTo Include="PluginChecks" />
     <InternalsVisibleTo Include="FullProbe" />
     <InternalsVisibleTo Include="WindowsLinkChecks" />
     <InternalsVisibleTo Include="SonicRoute" />

@@ -9,7 +9,7 @@ internal sealed partial class AudioGroups
 {
     // Only the existing isolated candidate control pipe exposes these test operations.
     // Ordinary sr commands continue to enter through saved automation rules.
-    internal async Task<ControlReply> ControlAsync(string[] args)
+    internal async Task<ControlReply> ControlAsync(string[] args, bool json = false)
     {
         await Completion.ConfigureAwait(false);
         if (args is ["list"]) return new(JsonSerializer.Serialize(All, GroupJson.Default.AudioGroupArray));
@@ -25,6 +25,7 @@ internal sealed partial class AudioGroups
         {
             case ["status", _]:
                 var s = Status(id);
+                if (json) return new(JsonSerializer.Serialize(s, PluginJson.Default.GroupResult));
                 return new($"live={s.Live} failed={s.Failed} unsupported={s.Unsupported} offline={s.Offline}");
             case ["level", _, var percent] when int.TryParse(percent, out int level) && level is >= 0 and <= 100:
                 Level(id, level); break;

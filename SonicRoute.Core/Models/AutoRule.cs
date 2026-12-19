@@ -292,6 +292,9 @@ namespace SonicRoute.Core.Models
         /// <summary>目标设备短 ID；应用路由可跟随系统默认，指定麦克风静音只接受实际录音设备。</summary>
         public string TargetDeviceId { get; set; } = "";
 
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<string, string>? PluginParameters { get; set; }
+
         /// <summary>音量（SetSystemVolume / SetAppVolume，0~100）。</summary>
         public int Volume { get; set; } = 50;
 
@@ -374,6 +377,7 @@ namespace SonicRoute.Core.Models
             TargetRuleId = TargetRuleId ?? "",
             TargetApp = TargetApp ?? "",
             TargetDeviceId = TargetDeviceId ?? "",
+            PluginParameters = PluginParameters == null ? null : new(PluginParameters),
             Volume = Volume,
             VolumeDelta = VolumeDelta,
             Muted = Muted,
@@ -405,6 +409,7 @@ namespace SonicRoute.Core.Models
                 TargetRuleId = TargetRuleId ?? "",
                 TargetApp = TargetApp ?? "",
                 TargetDeviceId = TargetDeviceId ?? "",
+                PluginParameters = Action == AutoRuleAction.Plugin && PluginParameters != null ? new(PluginParameters) : null,
                 Volume = Volume,
                 VolumeDelta = Math.Max(-100, Math.Min(100, VolumeDelta)),
                 Muted = Muted,

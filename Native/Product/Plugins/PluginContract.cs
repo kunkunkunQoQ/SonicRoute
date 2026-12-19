@@ -26,7 +26,7 @@ internal sealed class PluginDefaultConverter : JsonConverter<string>
 internal sealed record PluginField(string Key, string Name, string[] Choices,
     [property: JsonConverter(typeof(PluginDefaultConverter))] string Default,
     string Type = "enum", int? Min = null, int? Max = null, int? MaxLength = null,
-    Dictionary<string, string>? Names = null)
+    Dictionary<string, string>? Names = null, int Scale = 1, string? Unit = null)
 {
     public string[] Choices { get; init; } = Choices ?? [];
     internal string Label => PluginManifest.Localize(Name, Names);
@@ -49,14 +49,31 @@ internal sealed record PluginField(string Key, string Name, string[] Choices,
                 Choices.Distinct().Count() == Choices.Length : Choices.Length == 0) &&
             (Type == "int" ? (Min ?? 0) >= -1_000_000_000 && (Max ?? 100) <= 1_000_000_000 &&
                 (Min ?? 0) < (Max ?? 100) : Min == null && Max == null) &&
-            (Type == "string" ? (MaxLength ?? 128) is >= 1 and <= 128 : MaxLength == null) && Accepts(Default));
+            (Type == "string" ? (MaxLength ?? 128) is >= 1 and <= 128 : MaxLength == null) &&
+            (Type == "int" ? Scale is >= 1 and <= 10000 && (Unit == null || Unit.Length <= 16 && PluginManifest.Label(Unit))
+                : Scale == 1 && Unit == null) && Accepts(Default));
     }
+
+    internal Ui.UiNumericRange Range => new(Min ?? 0, Max ?? 100, Scale, 1, Unit ?? "",
+        [Min ?? 0, ((Min ?? 0) + (Max ?? 100)) / 2, Max ?? 100]);
 }
 
 internal sealed record PluginNode(string Id, string Kind, string Name, PluginField? Parameter = null,
-    Dictionary<string, string>? Names = null)
+    Dictionary<string, string>? Names = null, PluginField[]? Parameters = null)
 {
     internal string Label => PluginManifest.Localize(Name, Names);
+    internal PluginField[] Fields => Parameters ?? (Parameter == null ? [] : [Parameter]);
+
+    // A pre-upgrade single value maps to the first field. Use defaults only
+    // for absent keys, never silently replace an invalid stored value.
+    internal Dictionary<string, string> Arguments(string? legacy, Dictionary<string, string>? saved)
+    {
+        var values = new Dictionary<string, string>();
+        foreach (var field in Parameters ?? [])
+            values[field.Key] = saved != null && saved.TryGetValue(field.Key, out var value) ? value :
+                saved == null && values.Count == 0 && legacy != null && (legacy.Length != 0 || field.Accepts("")) ? legacy : field.Default;
+        return values;
+    }
 }
 
 internal sealed record PluginManifest(int Api, string Id, string Name, string Version, string Runtime, string Entry,
@@ -95,16 +112,22 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             Check(n != null && Identifier(n.Id) && keys.Add(n.Id) && Label(n.Name) && (n.Names == null || n.Names.Values.All(Label)));
             Check(Runtime == "process" ? n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action"
                 : Nodes.Length == 1 && n.Kind == "audio_dsp");
-            if (n.Parameter != null)
+            if (n.Parameter != null || n.Parameters != null)
             {
-                Check(n.Kind == "automation_action" || n.Kind == "automation_trigger" && n.Parameter.Type == "enum");
-                n.Parameter.Validate();
+                Check(n.Kind is "automation_action" or "automation_trigger" &&
+                    (n.Parameters == null || n.Kind == "automation_action" && n.Parameter == null && n.Parameters.Length is >= 1 and <= 16));
+                var names = new HashSet<string>();
+                foreach (var field in n.Fields)
+                {
+                    Check(field != null && names.Add(field.Key));
+                    field.Validate();
+                }
             }
             expected.Add(n.Kind);
         }
         if (Runtime == "process")
             foreach (string p in Permissions)
-                if (p is "control" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "events.subscribe" or "audio.analysis")
+                if (p is "control" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "events.subscribe" or "audio.analysis" or "osd.show")
                     expected.Add(p);
         Check(!expected.Contains("control") || !expected.Overlaps(["control.read", "control.write"]));
         if (DriverInstaller is { } installer)
@@ -137,13 +160,15 @@ internal sealed record PluginState
     public Dictionary<string, MirrorGainState> Outputs { get; init; } = [];
     public string? Target { get; set; }
     public string? Edge { get; set; }
+    public int DspOrder { get; set; }
 }
 
 internal sealed record PluginFrame(string Type, string? Token = null, int Api = 1, string? Node = null,
     string? Stream = null, string? Map = null, string? Signal = null, string? Value = null,
     string? Id = null, bool Ok = false, string? Text = null, string? Verb = null, string[]? Args = null,
     Dictionary<string, string>? Settings = null, string? Data = null, string[]? Nodes = null, JsonElement? Ui = null,
-    PluginCapabilities? Capabilities = null);
+    PluginCapabilities? Capabilities = null, string? Format = null, JsonElement? Payload = null,
+    Dictionary<string, string>? Parameters = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
@@ -152,5 +177,9 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
 [JsonSerializable(typeof(PluginNavPatch))]
 [JsonSerializable(typeof(PluginFrame))]
 [JsonSerializable(typeof(PluginState))]
+[JsonSerializable(typeof(PluginEvent))]
+[JsonSerializable(typeof(PluginApp[]))]
+[JsonSerializable(typeof(GroupResult))]
+[JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class PluginJson : JsonSerializerContext;

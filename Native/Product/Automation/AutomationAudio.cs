@@ -196,7 +196,7 @@ internal sealed partial class ProductAutomation
                     if (Success(await audio.SetExternalOutputsAsync(ext, [target], target).ConfigureAwait(false))) succeeded++;
                 }
 #if SONICROUTE_PHONE
-                else if (!PluginHost.IsSink(target) && audio.ExternalAudio is { } bridge && Success(await bridge.SetExternalOutputAsync(ext, target).ConfigureAwait(false))) succeeded++;
+                else if (audio.ExternalAudio is { } bridge && Success(await bridge.SetExternalOutputAsync(ext, target).ConfigureAwait(false))) succeeded++;
 #endif
             }
         }

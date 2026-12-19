@@ -56,6 +56,15 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
         if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav", "ui.open_page"]);
         if (AllowsEvent(m, "audio.fft")) features.Add("audio.targets");
+        if (m.Permissions.Contains("osd.show")) features.Add("osd.show");
+        if (m.Permissions.Contains("events.subscribe")) features.Add("events.json");
+        if (m.Grants.Contains("control.read") || m.Grants.Contains("control.write")) features.Add("control.json");
+        if (m.Permissions.Contains("automation_action")) features.Add("action.parameters");
+        if (m.Permissions.Contains("automation_trigger")) features.Add("trigger.typed");
+#if SONICROUTE_PHONE
+        if (m.Permissions.Contains("audio.analysis") || m.Permissions.Contains("audio_sink") || m.Grants.Contains("control.read"))
+            features.Add("audio.external");
+#endif
         if (m.Grants.Contains("control.read")) features.Add("group.read");
         if (m.Grants.Contains("control.write")) features.AddRange(["group.write", "run-rule"]);
         // Older clients use the legacy name in their handshake.

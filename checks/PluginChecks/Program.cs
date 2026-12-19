@@ -143,6 +143,23 @@ Reject(() => host.Files.Import(archivePath), "duplicate import");
 await probe.SetAsync(true);
 await Until(() => probe.Online && probe.Log == "Peak", "live registration and settings");
 Check(PluginHost.Available(sinkId), "output node online");
+Check(!PluginCapabilities.For(m with { Permissions = ["ui.visuals"] }).Features.Contains("osd.show") && PluginCapabilities.For(uiProbe).Features.Contains("osd.show") &&
+    host.Notify(probe, "a\nb", 0) == "error: invalid_text" && host.Notify(probe, "OK", 100) == "ok" &&
+    host.Notify(probe, "spam", 800) == "error: throttled" && host.Notify(probe, "OK", 1600) == "ok", "OSD permission, validation and rate limit");
+var special = "a:雪,\n\\\"";
+var jsonRequest = new PluginFrame("control", Verb:"apps", Args:[], Format:"json");
+var large = JsonSerializer.Serialize(new[] { new PluginApp(2, special, new string('x', 40000), true, "app:2") }, PluginJson.Default.PluginAppArray);
+var encoded = PluginWire.Encode(PluginHost.Reply(jsonRequest, large));
+var payload = JsonElement.Parse(encoded).GetProperty("payload")[0];
+Check(payload.GetProperty("process").GetString() == special && payload.GetProperty("label").GetString()!.Length == 40000 &&
+    encoded.Count(b => b == 10) == 1, "large structured reply is one line and lossless");
+Check(PluginHost.Reply(jsonRequest with { Verb = "default" }, "[1]").Payload!.Value.GetString() == "[1]" &&
+    !PluginHost.Reply(jsonRequest, "error: denied").Ok &&
+    JsonElement.Parse(PluginWire.Encode(new("reply",Text:new string('x',6500)))).GetProperty("text").GetString()!.Length == 6500 &&
+    JsonElement.Parse(PluginWire.Encode(new("reply",Text:large))).GetProperty("text").GetString() == "error: overflow",
+    "opaque IDs, errors, and bounded text replies");
+Check(new PluginEvent(special, 50, true).Frame("volume").Payload!.Value.GetProperty("target").GetString() == special &&
+    new PluginEvent(Bins:[.1f,.2f]).Frame("audio.fft").Payload!.Value.GetProperty("bins").GetArrayLength() == 2, "typed event fields");
 var level = probe.Levels[sinkId];
 Check(level.Volume(50).Percent == 50 && level.Gain == .5f && level.Volume(toggle: true).Muted && level.Gain == 0, "sink level and mute");
 level.Volume(100, false);
@@ -161,7 +178,46 @@ using (var access = map.CreateViewAccessor())
     await Until(() => access.ReadInt64(128) == 2, "cross-process PCM read");
 var step = new AutoRuleStep { Action = AutoRuleAction.Plugin, TargetApp = "plugin:example.probe/report", TargetDeviceId = "Audio" };
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 2", "action ACK and plugin log");
+var keyed = step.Clone();
+keyed.PluginParameters = new() { ["prefix"] = "音:🎧,", ["scope"] = "Hello" };
+Check(await PluginHost.InvokeAsync(keyed, default) && probe.Log == "音:🎧,Hello!", "multiple typed arguments on real pipe");
+keyed.PluginParameters["notify"] = "bad";
+Check(!await PluginHost.InvokeAsync(keyed, default), "invalid secondary parameter rejected before dispatch");
 session.Close("fixture");
+#if SONICROUTE_PHONE
+var sourceKey = "device:demo\ncom.example";
+var member = new GroupMember("ext:" + sourceKey, "demo");
+var bus = new AudioGroup { Name = "bus", Members = [member] };
+using (var groups = new AudioGroups(new ProductAudio(), new AppConfig { AudioGroups = [bus] }, null!))
+{
+    PcRoutingApi.Groups = groups;
+    var target = PluginCapture.Target(new AudioAppInfo { ProcessId = 0, ExternalSourceId = "android:temp", ExternalPreferenceKey = sourceKey })!;
+    Check(target == "ext:device:demo%0Acom.example" && PluginCapture.Key(target) == target, "external key escapes Android separator");
+    Check(groups.AnalysisMembers(bus.Id) is [var input] && input == target, "group subscribes to the same external PCM tap");
+    using var tap = new PluginCapture(target);
+    PluginCapture.Attach(new() { [target] = tap });
+    var receiver = new SonicRoute.AirPlay.AirPlayAudioOutput("receiver", () => {}, () => {},
+        (_,_,_) => throw new Exception("unexpected hardware"), _ => throw new Exception("unexpected default"), default,
+        preferenceKey: sourceKey, resolveGroupLevel: AudioGroups.ExternalLevel);
+    try
+    {
+        await receiver.StartConfirmedAsync(default, sinkId);
+        receiver.Write([.6f,.4f,.8f,.2f], 48000);
+        var mixed = new float[PluginAnalysis.Size];
+        tap.Mix(mixed);
+        Check(mixed[^1] == .5f, "passive external analysis before fan-out");
+        for (int i = 0; i < 30 && probe.Log != "Frames 4"; i++)
+        {
+            await Task.Delay(15);
+            await PluginHost.InvokeAsync(step, default);
+        }
+        Check(probe.Log == "Frames 4", "Full receiver PCM to live plugin process without a renderer");
+    }
+    finally { await receiver.DisposeAsync(); PluginCapture.Attach(null); PcRoutingApi.Groups = null; }
+}
+#else
+Reject(() => PluginCapture.Key("ext:demo"), "Lite excludes external analysis");
+#endif
 await probe.SetAsync(true);
 await Until(() => probe.Session != session && probe.Online && probe.Log == "Frames", "single-plugin restart");
 Check(PluginUi.Find("osd.replace")==null,"detached session immediately loses OSD takeover");
@@ -256,9 +312,23 @@ foreach (var field in fields)
 {
     var action = new PluginNode("edit", "automation_action", "Edit", field);
     (typed with { Permissions = ["automation_action"], Nodes = [action] }).Validate();
+    (typed with { Permissions = ["automation_trigger"], Nodes = [action with { Kind = "automation_trigger" }] }).Validate();
     Check(PluginSession.Valid(action, field.Default) && !PluginSession.Valid(action, "invalid\n"), "action schema " + field.Type);
 }
 Check(fields[0].Default == "false" && fields[0].Accepts("true") && !fields[0].Accepts("0"), "boolean default and validation");
+var multi = new PluginNode("edit", "automation_action", "Edit", Parameters:fields);
+var multiManifest = typed with { Permissions = ["automation_action"], Nodes = [multi] };
+multiManifest.Validate();
+Reject(() => (multiManifest with { Nodes = [multi with { Parameter = fields[0] }] }).Validate(), "ambiguous parameter schema");
+Reject(() => (multiManifest with { Nodes = [multi with { Parameters = [fields[0],fields[0]] }] }).Validate(), "duplicate action keys");
+var arguments = multi.Arguments("true", null);
+var actionStep = new AutoRuleStep { Action = AutoRuleAction.Plugin, PluginParameters = arguments };
+var clonedStep = actionStep.Clone().ToPersisted();
+arguments["tag"] = "x:y";
+Check(clonedStep.PluginParameters!["active"] == "true" && clonedStep.PluginParameters["tag"] == "" &&
+    clonedStep.PluginParameters["level"] == "-2", "rule clone preserves keyed defaults and legacy first value");
+Check((fields[1] with { Scale = 10, Unit = "dB" }).Range.Format(-2) == "-0.2 dB", "fixed point display only");
+Reject(() => (fields[1] with { Scale = 0 }).Validate(), "invalid display scale");
 Check(fields[1].Default == "-2" && fields[1].Accepts("-10") && fields[1].Accepts("10") &&
     !fields[1].Accepts("11") && !fields[1].Accepts("0.5"), "integer range and canonical wire format");
 Check(fields[2].Accepts("标签") && !fields[2].Accepts("12345") && !fields[2].Accepts("x\n"), "text field bounds");
@@ -291,11 +361,39 @@ await host.ImportAsync(typedDir);
 Check(!host.Slots.Last().Enabled && host.Slots.Last().Settings()["level"] == "-2", "reimport disabled with defaults");
 await host.ImportAsync(At("gain"));
 var gain = host.Slots.Last();
+gain.State.Target = "ext:test";
 await gain.SetAsync(true);
 float[] audio = [.5f, -.5f];
 gain.Dsp!.Apply(audio, 5);
 Check(audio[0] == .25f && audio[1] == -.25f, "C ABI in-place processing");
 var activeDsp = gain.Dsp;
+Check(activeDsp.Fields[0].Range.Format(50) == "0.5 x", "DSP exports scale and unit");
+var otherDir = Directory.CreateDirectory(At("second-gain")).FullName;
+File.Copy(At("gain/Gain.dll"), Path.Combine(otherDir, "Gain.dll"));
+File.WriteAllText(Path.Combine(otherDir, "plugin.json"), JsonSerializer.Serialize(gain.Manifest with { Id = "second.gain" }, PluginJson.Default.PluginManifest));
+await host.ImportAsync(otherDir);
+var other = host.Slots.Last();
+other.State.Target = gain.State.Target;
+await other.SetAsync(true);
+other.SetDspOrder(-1);
+Check(host.Effects.SequenceEqual([other.Dsp!,activeDsp]) && host.Files.Load(other.Manifest.Id).DspOrder == -1, "persisted chain order");
+#if SONICROUTE_PHONE
+var external = new SonicRoute.AndroidAudio.AndroidPcmSource { GroupLevel = AudioGroups.ExternalLevel("test") };
+float[] dry = [.8f,.8f];
+external.Write(dry);
+Check(external.LastPeak == .2f && dry[0] == .8f, "external DSP chain runs once and preserves dry decoder buffer");
+other.State.Edge = "only";
+await other.SetAsync(true);
+external.OutputId = "other";
+external.Write(dry);
+Check(external.LastPeak == .4f, "DSP on one external edge cannot affect a sibling");
+external.OutputId = "only";
+external.Write(dry);
+Check(external.LastPeak == .2f, "source and selected output effects compose");
+#endif
+other.SetDspOrder(1);
+Check(host.Effects.SequenceEqual([activeDsp, other.Dsp!]) && activeDsp == gain.Dsp, "hot DSP order without reload");
+await host.RemoveAsync(other);
 Check(activeDsp.Fields is [{ Key: "gain" }, { Type: "bool" }] && activeDsp.Preview is { IsValueCreated: false },
     "DLL metadata creates native fields without sampling hidden curves");
 Check(await activeDsp.Preview!.Value is [0f, .5f], "native response curve");

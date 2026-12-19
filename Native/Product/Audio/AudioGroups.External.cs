@@ -26,7 +26,12 @@ internal sealed partial class AudioGroups
         // the Android/AirPlay players. Do not bind an old stream to a new host.
         var owner = PcRoutingApi.Groups;
         string key = "ext:" + preferenceKey;
-        return new(Read, CaptureForwardGainPreferences.PersistentOutputId);
+        string analysisKey = PluginExternal.AnalysisKey(key);
+        return new(Read, CaptureForwardGainPreferences.PersistentOutputId)
+        {
+            Player = PluginExternal.Create,
+            Filter = (samples, edge) => PluginExternal.Filter(samples, owner, key, analysisKey, edge)
+        };
 
         (float Group, float? Mirror) Read(string? sink)
         {
@@ -197,7 +202,6 @@ internal sealed partial class AudioGroups
                             .Distinct(Ids).ToArray();
                         string? Resolve(string id)
                         {
-                            if (PluginHost.IsSink(id)) throw new NotSupportedException();
                             if (AudioService.IsSystemDefault(id)) return null;
                             if (id == AndroidAudioSession.SourcePhoneOutputId) return id;
                             return Runtime(id) ?? throw new IOException(L10n.T("Ov.CurrentUnavailable"));

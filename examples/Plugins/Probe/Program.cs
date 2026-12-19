@@ -55,6 +55,11 @@ while (true)
             break;
         case "action":
             string text = Get("value") == "Hello" ? "Hello!" : mode == "Peak" ? $"Peak {peak:F4}" : $"Frames {frames}";
+            if (msg.TryGetProperty("parameters", out var argsMap))
+            {
+                text = argsMap.GetProperty("prefix").GetString() + text;
+                if (argsMap.GetProperty("notify").GetString() == "true") Send(new("osd.show", Text: text));
+            }
             Send(new("log", Text: text));
             Send(new("result", Id: Get("id"), Ok: true));
             break;
