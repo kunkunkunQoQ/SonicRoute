@@ -9,6 +9,7 @@ internal sealed partial class PluginUi
     private volatile bool _jsonEvents;
     internal static bool Foreground => _clients?.Any(c => c._topics.Contains("foreground")) == true;
     internal static volatile bool Sessions;
+    internal static bool WatchingGroups => _clients?.Any(c => c._topics.Contains("group")) == true;
 
     private void Register(string id, JsonElement data)
     {
@@ -28,12 +29,13 @@ internal sealed partial class PluginUi
         while (key < 0x9100 && _clients!.Any(c => c._keys.ContainsKey(key))) key++;
         bool ok = key < 0x9100 && Host.PluginWindow.RegisterHotkey(key, (uint)mods | 0x4000, (uint)vk);
         if (ok) _keys[key] = (id, page);
+        if (!ok && slot.Manifest.Ui != null) slot.Log = L10n.T("Plugin.HotkeyBusy");
         Send(new("hotkeys.result", Id: id, Ok: ok));
     }
 
     private void Subscribe(string[] topics, JsonElement targets, string? format)
     {
-        PluginManifest.Check(Has("events.subscribe") && topics.Length <= 8 && format is null or "text" or "json");
+        PluginManifest.Check(Has("events.subscribe") && topics.Length <= 9 && format is null or "text" or "json");
         foreach (string topic in topics)
             PluginManifest.Check(PluginCapabilities.AllowsEvent(slot.Manifest, topic));
         if (targets.ValueKind != JsonValueKind.Undefined)
@@ -67,6 +69,7 @@ internal sealed partial class PluginUi
                 if (c.Online && c._keys.TryGetValue((int)s.Value, out var key))
                 {
                     if (key.Page.Length != 0) c.OpenPage(key.Page);
+                    else if (c.Slot.Manifest.Ui != null) c.Invoke(key.Id);
                     c.Send(new("hotkey", Id: key.Id));
                     return true;
                 }

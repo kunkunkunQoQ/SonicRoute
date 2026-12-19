@@ -16,8 +16,12 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     private int _closed, _active, _bypass;
     private long _last;
     internal readonly int Latency;
-    internal readonly string? Target, Edge;
-    private readonly string? _groupId;
+    private sealed record Binding(string? Target, string? Edge, string? Group, bool Bypass);
+    private volatile Binding _binding = null!;
+    internal void Bind(PluginState state) => _binding = new(state.Target, state.Edge,
+        state.Target?.StartsWith("group:", StringComparison.Ordinal) == true ? state.Target[6..] : null, state.DspBypass);
+    private long _frames;
+    internal long Frames => Interlocked.Read(ref _frames);
     internal bool Bypassed => Volatile.Read(ref _bypass) != 0;
     internal double LastMs => Interlocked.Read(ref _last) * 1000d / Stopwatch.Frequency;
 
@@ -26,9 +30,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
         _path = Path.GetFullPath(path);
         if (_quarantined?.Contains(_path, StringComparer.OrdinalIgnoreCase) == true)
             throw new IOException(L10n.T("Plugin.Quarantined"));
-        Target = state.Target;
-        Edge = state.Edge;
-        if (Target?.StartsWith("group:", StringComparison.Ordinal) == true) _groupId = Target[6..];
+        Bind(state);
         _library = NativeLibrary.Load(_path, typeof(PluginDsp).Assembly,
             DllImportSearchPath.UseDllDirectoryForDependencies | DllImportSearchPath.System32);
         try
@@ -46,9 +48,13 @@ internal sealed unsafe partial class PluginDsp : IDisposable
         catch { Dispose(); throw; }
     }
 
-    internal bool Matches(string? key, string? group, string? edge) => !Bypassed && Target != null &&
-        (string.Equals(Target, key, StringComparison.OrdinalIgnoreCase) || group != null && (_groupId == group || Target == group)) &&
-        string.Equals(Edge, edge, StringComparison.OrdinalIgnoreCase);
+    internal bool Matches(string? key, string? group, string? edge)
+    {
+        var b = _binding;
+        return !Bypassed && !b.Bypass && b.Target != null &&
+            (string.Equals(b.Target, key, StringComparison.OrdinalIgnoreCase) || group != null && (b.Group == group || b.Target == group)) &&
+            string.Equals(b.Edge, edge, StringComparison.OrdinalIgnoreCase);
+    }
 
     private bool Enter()
     {
@@ -64,7 +70,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     [System.Runtime.CompilerServices.SkipLocalsInit]
     internal void Apply(Span<float> audio, long stream)
     {
-        if (audio.IsEmpty || (audio.Length & 1) != 0 || !Enter()) return;
+        if (audio.IsEmpty || (audio.Length & 1) != 0 || _binding.Bypass || !Enter()) return;
         try
         {
             const int maxSamples = 2048;
@@ -72,6 +78,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
             float* aligned = (float*)(((nuint)raw + 63) & ~(nuint)63);
             var values = _values;
             long start = Stopwatch.GetTimestamp();
+            int samples = audio.Length;
             while (!audio.IsEmpty)
             {
                 var block = new Span<float>(aligned, Math.Min(maxSamples, audio.Length));
@@ -92,6 +99,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                 audio = audio[block.Length..];
             }
             Interlocked.Exchange(ref _last, Stopwatch.GetTimestamp() - start);
+            Interlocked.Add(ref _frames, (samples - audio.Length) / 2);
         }
         catch (Exception) { Volatile.Write(ref _bypass, 1); }
         finally { Interlocked.Decrement(ref _active); }

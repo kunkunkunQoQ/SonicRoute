@@ -47,6 +47,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         _refresh = null;
         _preview = null;
         _scroll.EndDrag();
+        _reorder.End(false);
         _clicks.Clear();
         if (!_busy) Release();
     }
@@ -81,13 +82,24 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         actions.Invalidate();
     }
 
+    private static string RuntimeName(PluginManifest m) => L10n.T(m.Runtime switch
+    {
+        "native_dsp" => "Plugin.Native", "hybrid" => "Plugin.Hybrid",
+        "declarative" => "Plugin.Declarative", _ => "Plugin.Process"
+    });
+
+    private static string Paths(PluginSlot slot) =>
+        Path.Combine(slot.DirectoryPath, slot.Manifest.Entry ?? "plugin.json") +
+        (slot.Manifest.DspEntry is { } dll ? "\n" + Path.Combine(slot.DirectoryPath, dll) : "");
+
     private bool ConfirmEnable(PluginSlot slot)
     {
         var m = slot.Manifest;
-        bool native = m.Runtime == "native_dsp";
-        string runtime = L10n.T(native ? "Plugin.Native" : "Plugin.Process");
-        string prompt = $"{m.Id}  ·  {runtime}\n{string.Join(", ", m.Grants.Select(PermissionName))}\n{Path.Combine(slot.DirectoryPath, m.Entry)}\n\n";
-        return NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, prompt + L10n.T(native ? "Plugin.Danger" : "Plugin.Trust"));
+        string prompt = $"{m.Id}  ·  {RuntimeName(m)}\n{string.Join(", ", m.Grants.Select(PermissionName))}\n{Paths(slot)}\n\n";
+        if (m.HasProcess) prompt += L10n.T("Plugin.Trust") + "\n";
+        if (m.HasDsp) prompt += L10n.T("Plugin.Danger");
+        if (m.Ui != null) prompt += L10n.T("Plugin.DeclarationTrust");
+        return NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, prompt);
     }
 
     private static string Summary(PluginImport result) =>
@@ -207,6 +219,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             hit.DescribeText("plugins.drop", row, hint);
             y = row.Bottom + 10;
         }
+        y = Chain(g, t, hit, host, x, y, width);
         foreach (var slot in slots) y = Card(g, t, hit, slot, x, y, width) + 10;
         hit.PopClip();
         g.PopClip();
@@ -217,7 +230,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         _scroll.Draw(g, t, hit, "plugins.scroll", _viewport);
 
         // Read only live counters. Hiding the page cancels the pending one-shot.
-        if (_refresh == null && !host.SafeMode && slots.Any(s => s.Enabled))
+        if (_refresh == null && !host.SafeMode && slots.Any(s => s.Enabled && s.Manifest.Ui == null))
             _refresh = actions.Host.ScheduleOnce(TimeSpan.FromSeconds(1), () =>
             {
                 _refresh = null;
@@ -229,16 +242,16 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
     {
         var m = slot.Manifest;
         string id = "plugins/" + m.Id + "/";
-        bool expanded = _expanded == m.Id, enabled = slot.Enabled, native = m.Runtime == "native_dsp";
+        bool expanded = _expanded == m.Id, enabled = slot.Enabled, native = m.HasDsp;
         var dsp = slot.Dsp;
-        var pages = expanded && !native && slot.Online
+        var pages = expanded && slot.Online
             ? PluginUi.Pages().Where(p => p.Client.Slot == slot).OrderBy(p => p.Order).ToArray() : [];
         var preview = dsp is { Bypassed: false } ? dsp.Preview : null;
         if (preview?.IsValueCreated == true && preview.Value.IsCompletedSuccessfully && preview.Value.Result.Length == 0)
             preview = null;
         string state = L10n.T(slot.State.Tripped ? "Plugin.Fused" : !enabled ? "Plugin.Disabled" :
-            slot.Host.SafeMode ? "Plugin.Paused" : dsp?.Bypassed == true ? "Plugin.Bypass" : slot.Online ? "Plugin.Online" : "Plugin.Starting");
-        string runtime = L10n.T(native ? "Plugin.Native" : "Plugin.Process");
+            slot.Host.SafeMode ? "Plugin.Paused" : dsp?.Bypassed == true || slot.State.DspBypass && native ? "Plugin.Bypass" : slot.Online ? "Plugin.Online" : "Plugin.Starting");
+        string runtime = RuntimeName(m);
         float left = x + 16, inner = w - 32, right = left + inner;
         var title = new UiRect(left, y + 10, inner - 160, 24);
         float bottom = y + 75;
@@ -257,14 +270,14 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                 tx += width + 6;
             }
             bottom += 30;
-            info = m.Id + "  ·  " + Path.Combine(slot.DirectoryPath, m.Entry);
+            info = m.Id + "  ·  " + Paths(slot);
             if (native) info += "\n" + L10n.T("Plugin.DspHint");
             if (dsp != null) info += $"\n{L10n.T("Plugin.Time")}  {dsp.LastMs:F3} ms   ·   {L10n.T("Plugin.Latency")}  {dsp.Latency / 48d:F2} ms";
-            if (slot.Session is { } session) info += $"\n{L10n.T("Plugin.Drops")}  {session.Drops}";
+            if (slot.Session is { } session) info += "\n" + session.Diagnostics();
             if (slot.Log is { Length: > 0 } log) info += "\n" + log;
             if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
-            int rows = (m.SettingsSchema?.Length ?? 0) + (native ? 2 : !slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
+            int rows = (m.SettingsSchema?.Length ?? 0) + (native ? 2 : 0) + (!slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
             bottom = details.Bottom + 16 + (rows + (dsp?.Fields.Length ?? 0)) * 38 + (preview != null ? 110 : 0);
             if (pages.Length > 0) bottom += 28 + pages.Length * 38;
         }
@@ -333,10 +346,11 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     Curve(g, t, hit, id + "curve", chart, preview.Value);
                 row = row.Offset(0, 110);
             }
+            var targetBox = row;
             var target = slot.State.Target?.Replace('\n', ' ') ?? "—";
             if (slot.State.Edge != null) target += " → " + slot.State.Edge;
             UiPrimitives.DrawComboBox(g, t, hit, id + "target", row, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
-            _clicks[id + "target"] = () => PickDspTarget(slot, row);
+            _clicks[id + "target"] = () => PickDspTarget(slot, targetBox);
             var order = row.Offset(0, 38);
             var number = order with { X = order.Right - 100, Width = 100 };
             string label = L10n.T("Plugin.DspOrder");
@@ -357,6 +371,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     Work(() => slot.Host.ManageAsync(() => { slot.SetDspOrder(n); return Task.CompletedTask; }), slot);
                     return n;
                 });
+            row = row.Offset(0, 76);
         }
         if (!slot.Host.SafeMode && m.DriverInstaller is { } installer)
         {
@@ -447,20 +462,36 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             value, choice => Save(choice.Key));
     }
 
-    public bool OnPointerMove(float x, float y, bool leftDown) => leftDown && _scroll.DragMove(y);
-    public bool OnPointerDown(UiPointerEventArgs e, string? targetId) =>
-        e.Button == UiMouseButton.Left && targetId == "plugins.scroll" && _scroll.BeginDrag(e.Y);
+    public bool OnPointerMove(float x, float y, bool leftDown) =>
+        leftDown && (_reorder.Pressed ? _reorder.Move(y, _scroll, _viewport) : _scroll.DragMove(y));
+
+    public bool OnPointerDown(UiPointerEventArgs e, string? targetId)
+    {
+        if (e.Button != UiMouseButton.Left) return false;
+        if (!_busy && targetId?.StartsWith(Grip, StringComparison.Ordinal) == true)
+        {
+            _reorder.Begin(targetId[Grip.Length..], e.Y);
+            return true;
+        }
+        return targetId == "plugins.scroll" && _scroll.BeginDrag(e.Y);
+    }
 
     public bool OnPointerUp(UiPointerEventArgs e, string? clickId)
     {
         if (e.Button != UiMouseButton.Left) return false;
         if (_scroll.Dragging) { _scroll.EndDrag(); return true; }
+        if (_reorder.Pressed)
+        {
+            if (_reorder.End(_viewport.Contains(e.X, e.Y)) is { } change && _host is { } host)
+                EditChain(host, () => host.MoveEffect(change.Source, change.Anchor, change.After));
+            return true;
+        }
         if (_busy || clickId == null || !_clicks.TryGetValue(clickId, out var click)) return false;
         click();
         return true;
     }
 
-    public void OnCaptureLost() => _scroll.EndDrag();
+    public void OnCaptureLost() { _scroll.EndDrag(); _reorder.End(false); }
     public bool OnMouseWheel(float x, float y, float delta, bool horizontal)
     {
         if (horizontal || !_viewport.Contains(x, y)) return false;
@@ -473,31 +504,9 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
 
     private void PickDspTarget(PluginSlot slot, UiRect box)
     {
-        var audio = actions.Host.Audio;
         Work(async () =>
         {
-            var targets = await Task.Run(() =>
-            {
-                List<(string Label, string? Key, string? Edge)> items = [("—", null, null)];
-                foreach (var group in audio.Groups.All)
-                {
-                    items.Add((audio.Groups.Label(group), group.Target, null));
-                    foreach (var output in AudioGroups.OutputSet(group))
-                        items.Add(($"{audio.Groups.Label(group)} → {output}", group.Target, output));
-                }
-                foreach (var app in audio.Apps(true))
-                {
-                    var key = audio.Groups.Key(app);
-#if SONICROUTE_PHONE
-                    if (key == null && app.IsExternal) key = PluginExternal.SourceKey(app);
-#endif
-                    if (key == null) continue;
-                    items.Add((app.Label, key, null));
-                    foreach (var output in audio.GetSelectedOutputs(app))
-                        items.Add(($"{app.Label} → {output}", key, output));
-                }
-                return items;
-            }).ConfigureAwait(false);
+            var targets = await Task.Run(slot.Host.Targets).ConfigureAwait(false);
             actions.Host.TryPost(() =>
             {
                 if (_disposed || !_active) return;
@@ -506,10 +515,15 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     var item = targets[int.Parse(c.Key)];
                     Work(() => slot.Host.ManageAsync(() =>
                     {
-                        slot.State.Target = item.Key;
-                        slot.State.Edge = item.Edge;
-                        slot.Save();
-                        return slot.Dsp != null ? slot.SetAsync(true) : Task.CompletedTask;
+                        if (slot.Dsp != null)
+                            slot.SetEffect(slot.Snapshot() with { Target = item.Key, Edge = item.Edge });
+                        else
+                        {
+                            slot.State.Target = item.Key;
+                            slot.State.Edge = item.Edge;
+                            slot.Save();
+                        }
+                        return Task.CompletedTask;
                     }));
                 });
             });

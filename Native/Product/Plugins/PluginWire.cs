@@ -11,7 +11,7 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class PluginWire : IDisposable
 {
     private readonly NamedPipeServerStream _pipe;
-    private const int LineLimit = 32768, LargeLimit = 1024 * 1024;
+    internal const int LineLimit = 32768, LargeLimit = 1024 * 1024;
     private byte[] _buffer = new byte[LineLimit];
     private int _start, _end;
     private string? _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
@@ -50,7 +50,7 @@ internal sealed partial class PluginWire : IDisposable
             if (newline >= 0)
             {
                 var msg = JsonSerializer.Deserialize(_buffer.AsSpan(_start, newline - _start), PluginJson.Default.PluginFrame);
-                if (newline - _start >= LineLimit && msg?.Type != "canvas.draw_list") throw new InvalidDataException();
+                if (newline - _start >= LineLimit && msg?.Type is not ("canvas.draw_list" or "ui.register_view")) throw new InvalidDataException();
                 _start = newline + 1;
                 return msg ?? throw new InvalidDataException();
             }

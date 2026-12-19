@@ -80,7 +80,7 @@ internal sealed partial class PluginHost
                 if (SafeMode) { next.State.Approval = digest; next.Save(); }
                 else
                 {
-                    if (next.Manifest.Runtime == "process") next.Registered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    if (next.Manifest.HasProcess) next.Registered = new(TaskCreationOptions.RunContinuationsAsynchronously);
                     await next.SetAsync(true, order: old.Order).ConfigureAwait(false);
                     if (next.Registered != null) await next.Registered.Task.WaitAsync(TimeSpan.FromSeconds(7)).ConfigureAwait(false);
                 }

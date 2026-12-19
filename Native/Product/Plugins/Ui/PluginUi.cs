@@ -33,7 +33,7 @@ internal sealed partial class ApplicationHost
 
 // All mutations, including native resource disposal, are serialized on the host STA.
 // The session reader only posts bounded messages. No plugin can synchronously call the renderer.
-internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
+internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
 {
     private static volatile PluginUi[]? _clients;
     internal static bool Active => _clients != null;
@@ -47,9 +47,9 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
     internal string Title => slot.Manifest.Title;
     internal bool HasMultipleUntitledPages => _views.Values.Count(v => v.Slot == "main.sidebar" && v.Tree.PageTitle.Length == 0) > 1;
     internal string DirectoryPath => slot.DirectoryPath;
-    internal bool Online => !_failed && session.Online && slot.Session == session;
+    internal bool Online => !_failed && (session == null ? slot.Declaration == this : session.Online && slot.Session == session);
     internal bool Has(string permission) => slot.Manifest.Permissions.Contains(permission);
-    internal void Send(PluginFrame frame) { if (Online) session.Send(frame); }
+    internal void Send(PluginFrame frame) { if (Online) session?.Send(frame); }
     internal void OpenPage(string id)
     {
         if (_views.TryGetValue(id, out var v) && v.Slot == "main.sidebar" && !v.Hidden && Online)
@@ -105,6 +105,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
             case "hotkeys.register":
                 Register(id, data);
                 return;
+            case "ui.register_view":
             case "ui.set_view":
                 string target = data.Str("slot");
                 PluginManifest.Check(PluginManifest.Identifier(id) && PluginCapabilities.AllowsSlot(slot.Manifest, target) &&
@@ -193,10 +194,12 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession session)
         Disconnect();
     }
 
-    private void Detach()
+    internal void Detach()
     {
         if (!_registered) return;
         _registered = false;
+        _actions?.Cancel();
+        _lastChange = null;
         _shared = null;
         _clients = _clients!.Where(c => c != this).ToArray();
         if (_clients.Length == 0) _clients = null;

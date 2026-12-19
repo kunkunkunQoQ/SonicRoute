@@ -16,7 +16,13 @@ if (Environment.GetEnvironmentVariable("SR_PLUGIN_PIPE") is { } pipeName)
     string secret = Environment.GetEnvironmentVariable("PLUGIN_TEST_BAD") == "1" ? "bad" :
         Environment.GetEnvironmentVariable("SR_PLUGIN_TOKEN")!;
     client.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PluginFrame("hello", secret), PluginJson.Default.PluginFrame) + "\n"));
-    if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "source") await SourceFixture.RunAsync(client);
+    if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "frames")
+    {
+        string line = """{"type":"ui.register_view","id":"large","ui":{"root":{"type":"text"}}}""";
+        await client.WriteAsync(Encoding.UTF8.GetBytes(line.PadRight(1024 * 1024 - 1) + "\n" +
+            """{"type":"heartbeat"}""".PadRight(32768) + "\n"));
+    }
+    else if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "source") await SourceFixture.RunAsync(client);
     else if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") != "crash") await Task.Delay(30000);
     return;
 }
@@ -82,7 +88,8 @@ using (var ring = new PluginRing())
 {
     float[] data = new float[PluginRing.Capacity * 2];
     Array.Fill(data, 0.5f);
-    Check(ring.Write(data, 0.5f) == PluginRing.Capacity && ring.Event.WaitOne(0), "full ring signals");
+    Check(ring.Write(data, 0.5f) == PluginRing.Capacity && ring.Event.WaitOne(0) && ring.QueuedMs == PluginRing.Capacity / 48d,
+        "full ring signals and reports queued audio");
     Check(ring.Write(data) == 0 && ring.Dropped == PluginRing.Capacity, "full ring drops without blocking");
     Check(ring.Read(data.AsSpan(0, 6)) == 3 && data[5] == .25f, "gain and partial read");
     Check(ring.Write([.1f,.2f,.3f,.4f,.5f,.6f]) == 3 && ring.Read(data) == PluginRing.Capacity && data[^1] == .6f, "wrap and order");
@@ -102,6 +109,16 @@ using (var wire = new PluginWire(exe))
     try { await wire.AuthenticateAsync(default); throw new Exception("token reuse"); }
     catch (InvalidOperationException) { Check(true, "token consumed once"); }
 }
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "frames");
+using (var wire = new PluginWire(exe))
+{
+    using var limit = new CancellationTokenSource(6000);
+    await wire.AuthenticateAsync(limit.Token);
+    Check((await wire.ReadAsync(limit.Token)).Type == "ui.register_view", "1 MiB view frame including LF");
+    try { await wire.ReadAsync(limit.Token); throw new Exception("oversized heartbeat"); }
+    catch (InvalidDataException) { Check(true, "ordinary messages still limited to 32 KiB"); }
+}
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", null);
 Environment.SetEnvironmentVariable("PLUGIN_TEST_BAD", "1");
 using (var wire = new PluginWire(exe))
 {
@@ -254,7 +271,39 @@ Check(Allows(read, "volume", "render", "default") && !Allows(read, "volume", "re
     "read grants cannot change audio through mixed verbs");
 Check(Allows(read,"group","list") && !Allows(write,"group","list") && Allows(write,"group","outputs","g","d") &&
     Allows(write,"group","level","g","20") && Allows(write,"group","mute","g","true") && !Allows(read,"group","mute","g","true") &&
-    !Allows(legacy,"group","delete","g") && !Allows(legacy,"save-rule","x") && !Allows(read,"run-rule","x"), "group and rule allow lists");
+    Allows(legacy,"group","delete","g") && !Allows(read,"group","delete","g") && Allows(write,"group","create","g") &&
+    Allows(write,"group","add","g","app:1") && !Allows(write,"group","add","g") &&
+    !Allows(legacy,"save-rule","x") && !Allows(read,"run-rule","x"), "group and rule allow lists");
+var negotiated = PluginCapabilities.For(read, JsonElement.Parse("""
+    {"versions":{"ui.register_view":3,"group.members":1},"required":{"group.members":1}}
+    """));
+Check(negotiated.Versions!["ui.register_view"] == 1 && negotiated.Missing is ["group.members"] &&
+    !negotiated.Features.Contains("group.members"), "version negotiation cannot elevate permission");
+var pureDir = Directory.CreateDirectory(At("pure")).FullName;
+File.WriteAllText(Path.Combine(pureDir, "plugin.json"), """
+    {"api":1,"id":"test.pure","name":"Skin","version":"1","runtime":"declarative",
+     "permissions":["ui.page","ui.visuals","osd.show"],
+     "ui":{"theme":{"accent":"#22CC88"},"actions":{"show":{"type":"osd.show","text":"Ready"}},
+           "views":[{"id":"home","slot":"main.sidebar","root":{"type":"button","text":"Hi","onClick":"show"}}]}}
+    """);
+await host.ImportAsync(pureDir);
+var pure = host.Slots.Single(s => s.Manifest.Id == "test.pure");
+Reject(() => (pure.Manifest with { Permissions = ["ui.page","ui.visuals"] }).Validate(), "declarative action requires explicit grant");
+await pure.SetAsync(true);
+pure.Declaration!.Invoke("show");
+Check(pure.Online && pure.Dsp == null && pure.Session == null && PluginSkin.Current != null &&
+    PluginUi.Pages().Single().Id == "home" && pure.NextOsd != 0, "pure JSON page, skin and OSD without child");
+await host.RemoveAsync(pure);
+Check(PluginSkin.Current == null && !PluginUi.Active, "pure plugin detaches synchronously");
+using (var catalog = new AudioGroups(new ProductAudio(), new AppConfig(), new TestOwner()))
+{
+    string groupId = JsonElement.Parse((await catalog.ControlAsync(["create","Test"], true)).Text).GetProperty("id").GetString()!;
+    Check((await catalog.ControlAsync(["rename",groupId,"  "])).Text.StartsWith("error:") &&
+        (await catalog.ControlAsync(["rename",groupId,"New"])).Text == "ok" && catalog.Find(groupId)?.Name == "New",
+        "validated group create and rename with JSON id");
+    Check((await catalog.ControlAsync(["remove",groupId,""])).Text.StartsWith("error:") &&
+        (await catalog.ControlAsync(["delete",groupId])).Text == "ok" && catalog.Find(groupId) == null, "group member validation and delete");
+}
 var fixtureDir = Directory.CreateDirectory(At("source")).FullName;
 foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
     if (!file.EndsWith(".exe") || file == exe) File.Copy(file, Path.Combine(fixtureDir, Path.GetFileName(file)));
@@ -274,6 +323,16 @@ await Task.Delay(300);
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
 Check(source.SetGain(sinkId, 71, true, false, 100) is { VolumePercent: 71, Muted: true }, "edge volume and mute");
+var mix = new AudioGroup { Name = "mix", Output = sinkId };
+using (var groups = new AudioGroups(new ProductAudio(), new AppConfig { AudioGroups = [mix] }, new TestOwner()))
+{
+    var joined = await groups.ControlAsync(["add", mix.Id, sourceId], true);
+    Check(joined.Text.Contains("\"operation\":\"add\"") && groups.For(source.App())?.Id == mix.Id,
+        "live plugin source joins the group by public target");
+    var left = await groups.ControlAsync(["remove", mix.Id, "ext:" + sourceId], true);
+    Check(left.Text.Contains("\"operation\":\"remove\"") && groups.For(source.App()) == null,
+        "saved member key leaves the group");
+}
 await generator.SetAsync(false);
 Check(host.Sources.Length == 0, "source removed");
 Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "crash");
@@ -377,6 +436,13 @@ other.State.Target = gain.State.Target;
 await other.SetAsync(true);
 other.SetDspOrder(-1);
 Check(host.Effects.SequenceEqual([other.Dsp!,activeDsp]) && host.Files.Load(other.Manifest.Id).DspOrder == -1, "persisted chain order");
+host.SavePreset("both");
+host.MoveEffect(other.Manifest.Id, gain.Manifest.Id, true);
+other.SetEffect(other.Snapshot() with { Bypass = true });
+Check(host.Effects[0] == activeDsp && !other.Dsp!.Matches("ext:test", null, null), "drag reorder and bypass without DLL reload");
+host.RestorePreset("both");
+Check(host.Effects[0] == other.Dsp && other.Dsp!.Matches("ext:test", null, null), "preset restores order and bypass");
+host.SavePreset("both", remove: true);
 #if SONICROUTE_PHONE
 var external = new SonicRoute.AndroidAudio.AndroidPcmSource { GroupLevel = AudioGroups.ExternalLevel("test") };
 float[] dry = [.8f,.8f];
@@ -394,6 +460,25 @@ Check(external.LastPeak == .2f, "source and selected output effects compose");
 other.SetDspOrder(1);
 Check(host.Effects.SequenceEqual([activeDsp, other.Dsp!]) && activeDsp == gain.Dsp, "hot DSP order without reload");
 await host.RemoveAsync(other);
+var hybridPath = Directory.CreateDirectory(At("hybrid")).FullName;
+foreach (var item in Directory.EnumerateFiles(At("probe"))) File.Copy(item, Path.Combine(hybridPath, Path.GetFileName(item)));
+File.Copy(At("gain/Gain.dll"), Path.Combine(hybridPath,"Gain.dll"));
+var combined = m with { Id = "test.hybrid", Runtime = "hybrid", DspEntry = "Gain.dll",
+    Nodes = [.. m.Nodes, new("fx","audio_dsp","Gain")], Permissions = [.. m.Permissions, "audio_dsp"] };
+File.WriteAllText(Path.Combine(hybridPath, "plugin.json"),JsonSerializer.Serialize(combined,PluginJson.Default.PluginManifest));
+await host.ImportAsync(hybridPath);
+var hybrid = host.Slots.Single(s => s.Manifest.Id == combined.Id);
+await hybrid.SetAsync(true);
+await Until(() => hybrid.Online && host.Effects.Contains(hybrid.Dsp!), "hybrid process registers alongside own DSP");
+var patch = new PluginFrame("dsp.set", Parameters: new() { ["gain"]="25" }, Ui: JsonElement.Parse("""{"bypass":true,"order":-2}"""));
+var changed = await host.DspAsync(hybrid, hybrid.Session!, patch, default);
+Check(PluginHost.Reply(patch, changed).Ok && host.Effects.First() == hybrid.Dsp && hybrid.State.DspBypass &&
+    hybrid.Dsp!.Display(0) == "25" && host.Files.Load(combined.Id).Approval == null, "hybrid DSP patch with crash guard");
+Check(await host.DspAsync(hybrid,hybrid.Session!,patch with { Node="foreign" },default) == "error: denied" &&
+    JsonElement.Parse(await host.DspAsync(hybrid,hybrid.Session!,new("dsp.curve"),default))[1].GetSingle() == .25f,
+    "own DSP only and native curve readback");
+await host.RemoveAsync(hybrid);
+Check(host.Effects.SequenceEqual([activeDsp]) && hybrid.Session == null, "hybrid stops both halves");
 Check(activeDsp.Fields is [{ Key: "gain" }, { Type: "bool" }] && activeDsp.Preview is { IsValueCreated: false },
     "DLL metadata creates native fields without sampling hidden curves");
 Check(await activeDsp.Preview!.Value is [0f, .5f], "native response curve");
@@ -474,3 +559,10 @@ using (var safe = new PluginHost(At("safe"), new ProductAudio(), _ => throw new 
     }
 }
 Console.WriteLine($"PASS {count} offline plugin checks");
+
+sealed class TestOwner : IMainThread
+{
+    public bool TryPost(Action work) => false;
+    public bool PostContinuation(Action work) => false;
+    public IDisposable ScheduleOnce(TimeSpan delay, Action work) => throw new InvalidOperationException();
+}

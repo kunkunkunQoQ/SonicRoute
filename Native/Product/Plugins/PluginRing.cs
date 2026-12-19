@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
 
 namespace SonicRoute.Native.Product;
@@ -12,6 +13,22 @@ internal sealed unsafe class PluginRing : IDisposable
     private byte* _ptr;
     private int _users = 1, _closed, _paused;
     private long _drops;
+    internal string Node { get; init; } = "";
+    private long _lastTransfer;
+    internal double TransferMs => Interlocked.Read(ref _lastTransfer) * 1000d / Stopwatch.Frequency;
+    internal double QueuedMs
+    {
+        get
+        {
+            if (!Acquire()) return 0;
+            try
+            {
+                long written = Volatile.Read(ref *(long*)(_ptr + 64));
+                return Math.Clamp(written - Volatile.Read(ref *(long*)(_ptr + 128)), 0, Capacity) / 48d;
+            }
+            finally { Release(); }
+        }
+    }
     internal long Dropped => Interlocked.Read(ref _drops);
     internal string Name { get; } = @"Local\SonicRoute." + Guid.NewGuid().ToString("N");
     internal string Signal => Name + ".data";
@@ -43,6 +60,7 @@ internal sealed unsafe class PluginRing : IDisposable
                 Interlocked.Add(ref _drops, frames);
                 return 0;
             }
+            long start = Stopwatch.GetTimestamp();
             for (int i = 0; i < frames; i++)
             {
                 float* dst = (float*)(_ptr + Header) + (((int)w + i) & (Capacity - 1)) * 2;
@@ -51,6 +69,7 @@ internal sealed unsafe class PluginRing : IDisposable
             }
             Volatile.Write(ref cursor, w + frames);
             Event.Set();
+            Interlocked.Exchange(ref _lastTransfer, Stopwatch.GetTimestamp() - start);
             return frames;
         }
         finally { Release(); }
@@ -65,6 +84,8 @@ internal sealed unsafe class PluginRing : IDisposable
             long r = Volatile.Read(ref cursor), w = Volatile.Read(ref *(long*)(_ptr + 64));
             if ((ulong)(w - r) > Capacity) throw new InvalidDataException("Invalid ring cursor");
             int frames = Math.Min((int)(w - r), target.Length / 2);
+            if (frames == 0) return 0;
+            long start = Stopwatch.GetTimestamp();
             for (int i = 0; i < frames; i++)
             {
                 float* src = (float*)(_ptr + Header) + (((int)r + i) & (Capacity - 1)) * 2;
@@ -72,6 +93,7 @@ internal sealed unsafe class PluginRing : IDisposable
                 target[2 * i + 1] = Clean(src[1]);
             }
             Volatile.Write(ref cursor, r + frames);
+            Interlocked.Exchange(ref _lastTransfer, Stopwatch.GetTimestamp() - start);
             return frames;
         }
         finally { Release(); }

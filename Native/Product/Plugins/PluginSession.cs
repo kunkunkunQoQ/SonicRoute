@@ -12,11 +12,23 @@ internal sealed class PluginSession(PluginSlot slot)
     private volatile bool _online;
     internal bool Online => _online;
     internal long Drops => _rings.Values.Sum(r => r.Dropped);
+    internal string Diagnostics()
+    {
+        var rings = _rings.Values;
+        string text = $"{L10n.T("Plugin.Drops")}  {rings.Sum(r => r.Dropped)}";
+        foreach (var stage in rings.GroupBy(r => r.Node))
+        {
+            var node = slot.Manifest.Nodes.First(n => n.Id == stage.Key);
+            text += $"\n{node.Label}  ·  {L10n.T("Plugin.Queue")}  {stage.Max(r => r.QueuedMs):F2} ms  ·  " +
+                $"{L10n.T("Plugin.Time")}  {stage.Max(r => r.TransferMs):F3} ms  ·  {L10n.T("Plugin.Drops")}  {stage.Sum(r => r.Dropped)}";
+        }
+        return text;
+    }
     internal bool Send(PluginFrame message) => _out.Writer.TryWrite(message);
 
     internal PluginRing Open(string node, string stream)
     {
-        var ring = new PluginRing();
+        var ring = new PluginRing { Node = node };
         if (_rings.TryAdd(stream, ring))
         {
             if (Send(new("open", Node: node, Stream: stream, Map: ring.Name, Signal: ring.Signal))) return ring;
@@ -69,15 +81,17 @@ internal sealed class PluginSession(PluginSlot slot)
         await wire.WriteAsync(new("configure", Settings: slot.Settings(), Data: slot.Files.Data(slot.Manifest.Id)), token).ConfigureAwait(false);
         var register = await wire.ReadAsync(token).ConfigureAwait(false);
         PluginManifest.Check(register.Type == "register" && register.Nodes != null &&
-            slot.Manifest.Nodes.Select(n => n.Id).Order().SequenceEqual(register.Nodes.Order()));
+            (slot.Manifest.Nodes.Select(n => n.Id).Order().SequenceEqual(register.Nodes.Order()) ||
+            slot.Manifest.HasDsp && slot.Manifest.Nodes.Where(n => n.Kind != "audio_dsp").Select(n => n.Id).Order().SequenceEqual(register.Nodes.Order())));
         lifetime.CancelAfter(15000);
         var writer = WriteAsync();
         PluginUi? ui = null;
         try
         {
             _online = true;
+            if (slot.Manifest.HasDsp) slot.Host.RefreshEffects();
             slot.Registered?.TrySetResult();
-            if (register.Verb == "host.describe") Describe(register.Id);
+            if (register.Verb == "host.describe") Describe(register);
             slot.Host.Changed();
             long window = Environment.TickCount64;
             int count = 0;
@@ -90,7 +104,7 @@ internal sealed class PluginSession(PluginSlot slot)
                 switch (msg.Type)
                 {
                     case "host.describe":
-                        Describe(msg.Id);
+                        Describe(msg);
                         break;
                     case "heartbeat":
                         lifetime.CancelAfter(15000);
@@ -115,7 +129,10 @@ internal sealed class PluginSession(PluginSlot slot)
                     case "control":
                         Dispatch(msg, () => slot.Host.ControlAsync(slot.Manifest, msg, token));
                         break;
-                    case "osd.show" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
+                    case "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets":
+                        Dispatch(msg, () => slot.Host.DspAsync(slot, this, msg, token));
+                        break;
+                    case "osd.show" or "ui.register_view" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
                         ui ??= new PluginUi(slot, this);
                         await ui.ReceiveAsync(msg, token).ConfigureAwait(false);
@@ -130,6 +147,7 @@ internal sealed class PluginSession(PluginSlot slot)
         finally
         {
             _online = false;
+            if (slot.Manifest.HasDsp) slot.Host.RefreshEffects();
             ui?.Disconnect();
             _out.Writer.TryComplete();
             lifetime.Cancel();
@@ -144,10 +162,18 @@ internal sealed class PluginSession(PluginSlot slot)
             }
         }
 
-        void Describe(string? id)
+        void Describe(PluginFrame request)
         {
-            PluginManifest.Check(id == null || PluginManifest.Identifier(id));
-            Send(new("host.capabilities", Id: id, Ok: true, Capabilities: PluginCapabilities.For(slot.Manifest)));
+            PluginManifest.Check(request.Id == null || PluginManifest.Identifier(request.Id));
+            try
+            {
+                var caps = PluginCapabilities.For(slot.Manifest, request.Ui);
+                Send(new("host.capabilities", Id: request.Id, Ok: caps.Missing == null, Capabilities: caps));
+            }
+            catch (Exception e) when (e is InvalidDataException or InvalidOperationException or ArgumentException or FormatException)
+            {
+                Send(new("host.capabilities", Id: request.Id, Text: "invalid_versions"));
+            }
         }
 
         async Task WriteAsync()

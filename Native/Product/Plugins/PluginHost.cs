@@ -40,6 +40,19 @@ internal sealed partial class PluginHost : IDisposable
     internal volatile PluginSource[] Sources = [];
     internal volatile PluginDsp[] Effects = [];
     private volatile bool _closed;
+    private readonly CancellationTokenSource _closing = new();
+    internal Task OnUiAsync(Action action)
+    {
+        if (_closed) return Task.CompletedTask;
+        if (Shell == null) { action(); return Task.CompletedTask; }
+        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!Shell.TryPost(() =>
+        {
+            try { if (!_closed) action(); done.TrySetResult(); }
+            catch (Exception e) { done.TrySetException(e); }
+        })) throw new IOException(L10n.T("Plugin.ImportBusy"));
+        return done.Task.WaitAsync(_closing.Token);
+    }
     private bool _loaded;
     internal volatile string Error = "";
 
@@ -101,7 +114,8 @@ internal sealed partial class PluginHost : IDisposable
             "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
             "route" or "volume" when args.Length == 2 => "control.read",
             "group" when args is ["list"] or ["status", _] => "control.read",
-            "group" when args is ["outputs", _, _, ..] or ["level" or "mute", _, _] => "control.write",
+            "group" when args is ["outputs", _, _, ..] or ["level" or "mute" or "rename" or "add" or "remove", _, _]
+                or ["create" or "delete", _] => "control.write",
             "default-set" or "mute" or "volume" or "route" or "outputs-set" or "cycle-output" or "run-rule" => "control.write",
             _ => null
         };
@@ -159,7 +173,10 @@ internal sealed partial class PluginHost : IDisposable
     internal IEnumerable<PluginSlot> OrderedEffects() => Slots.Where(s => s.Dsp != null)
         .OrderBy(s => s.State.DspOrder).ThenBy(s => s.Manifest.Id, StringComparer.Ordinal);
 
-    internal void RefreshEffects() => Effects = OrderedEffects().Select(s => s.Dsp!).ToArray();
+    internal void RefreshEffects()
+    {
+        lock (_graph) Effects = OrderedEffects().Where(s => s.Online).Select(s => s.Dsp).OfType<PluginDsp>().ToArray();
+    }
 
     internal static bool IsSink(string? id) => id?.StartsWith("plugin:", StringComparison.Ordinal) == true;
     internal static bool Available(string id) => Current?.Nodes("audio_sink").Any(n => n.Slot.Address(n.Node) == id) == true;
@@ -225,6 +242,7 @@ internal sealed partial class PluginHost : IDisposable
     public void Dispose()
     {
         _closed = true;
+        _closing.Cancel();
         Current = null;
         Changed();
         _manage.Wait();

@@ -49,6 +49,7 @@ _attach_tmp.bin
 !/docs/LICENSING.md
 !/docs/automation-command-line.md
 !/docs/PLUGIN_PROTOCOL.md
+!/docs/AI_PLUGIN_GUIDE.md
 !/docs/release-*.md
 !/docs/readme/
 !/docs/performance/

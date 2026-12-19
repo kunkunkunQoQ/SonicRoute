@@ -309,6 +309,25 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
             if (state.Pending == pending && (ReferenceEquals(prior, next) || prior.SequenceEqual(next))) return;
             if (!config.TryPublishPlaybackRoutes(state, next, pending))
                 throw new InvalidOperationException(L10n.T("Config.SharedConflict"));
+            if (PluginUi.WatchingGroups)
+            {
+                if (id != null && !catalog)
+                    Notify(prior.FirstOrDefault(g => g.Id == id), next.FirstOrDefault(g => g.Id == id));
+                else
+                {
+                    var old = prior.ToDictionary(g => g.Id);
+                    foreach (var g in next) { old.Remove(g.Id, out var before); Notify(before, g); }
+                    foreach (var g in old.Values) Notify(g, null);
+                }
+                static void Notify(AudioGroup? before, AudioGroup? after)
+                {
+                    if (before == after) return;
+                    var key = (before ?? after!).Id;
+                    string change = before == null ? "create" : after == null ? "delete" :
+                        before.Name != after.Name ? "rename" : before.Members != after.Members ? "members" : "update";
+                    PluginUi.Publish("group", change, key, new(key, Change: change));
+                }
+            }
             if (drag != null) drag.Save = true;
             else if (!_pendingSave)
                 _pendingSave = owner.TryPost(Save);

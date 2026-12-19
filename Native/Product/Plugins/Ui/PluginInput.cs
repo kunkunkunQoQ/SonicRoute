@@ -24,6 +24,12 @@ internal sealed record PluginHit(PluginView View, UiElement Element, string Cont
     internal void Event(string name, string? value = null, float x = 0, float y = 0, string? key = null)
     {
         if (View.Disposed) return;
+        if (View.Client.Slot.Manifest.Ui != null)
+        {
+            if (name is "onClick" or "onDoubleClick" or "onRightClick" or "change")
+                View.Client.Invoke(Element.Data.Str(name == "change" ? "onChange" : name), View, value, Context, name == "change");
+            return;
+        }
         var local = Local(x, y);
         View.Client.Send(new("ui.event", Id: View.Id, Node: Id, Verb: name, Value: value, Text: Context,
             Args: [UiData.F(local.X), UiData.F(local.Y), UiData.F(Bounds.Width), UiData.F(Bounds.Height), key ?? Element.Data.Str(name)]));

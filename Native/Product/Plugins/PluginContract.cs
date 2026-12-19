@@ -78,8 +78,11 @@ internal sealed record PluginNode(string Id, string Kind, string Name, PluginFie
 
 internal sealed record PluginManifest(int Api, string Id, string Name, string Version, string Runtime, string Entry,
     string[] Permissions, PluginNode[] Nodes, PluginField[]? SettingsSchema = null, string? Installer = null,
-    Dictionary<string, string>? Names = null, string? Driver = null)
+    Dictionary<string, string>? Names = null, string? Driver = null, string? DspEntry = null, PluginDeclaration? Ui = null)
 {
+    public PluginNode[] Nodes { get; init; } = Nodes ?? (Runtime == "declarative" ? [] : null!);
+    internal bool HasProcess => Runtime is "process" or "hybrid";
+    internal bool HasDsp => Runtime is "native_dsp" or "hybrid";
     internal string? DriverInstaller => Driver ?? Installer;
     internal string[] Grants => Permissions.Contains("control")
         ? [.. Permissions.Where(p => p != "control"), "control.read", "control.write"] : Permissions;
@@ -101,17 +104,20 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
 
     internal void Validate()
     {
-        Check(Api == 1 && Identifier(Id) && Label(Name) && Label(Version) && Runtime is "process" or "native_dsp"
-            && (Names == null || Names.Values.All(Label)) && Entry != null
-            && Entry.EndsWith(Runtime == "process" ? ".exe" : ".dll", StringComparison.OrdinalIgnoreCase)
+        Check(Api == 1 && Identifier(Id) && Label(Name) && Label(Version)
+            && (Names == null || Names.Values.All(Label))
+            && (Runtime == "declarative" ? string.IsNullOrEmpty(Entry) && Ui != null :
+                (HasProcess || HasDsp) && Ui == null && Entry != null &&
+                Entry.EndsWith(HasProcess ? ".exe" : ".dll", StringComparison.OrdinalIgnoreCase))
+            && (Runtime == "hybrid" ? DspEntry?.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) == true : DspEntry == null)
             && Permissions is { Length: > 0 and <= 16 } && Nodes is { Length: <= 32 });
         var expected = new HashSet<string>();
         var keys = new HashSet<string>();
         foreach (var n in Nodes)
         {
             Check(n != null && Identifier(n.Id) && keys.Add(n.Id) && Label(n.Name) && (n.Names == null || n.Names.Values.All(Label)));
-            Check(Runtime == "process" ? n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action"
-                : Nodes.Length == 1 && n.Kind == "audio_dsp");
+            Check(n.Kind == "audio_dsp" ? HasDsp && !expected.Contains(n.Kind) :
+                HasProcess && n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action");
             if (n.Parameter != null || n.Parameters != null)
             {
                 Check(n.Kind is "automation_action" or "automation_trigger" &&
@@ -125,9 +131,11 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             }
             expected.Add(n.Kind);
         }
-        if (Runtime == "process")
+        Check(HasDsp == expected.Contains("audio_dsp"));
+        if (HasProcess || Ui != null)
             foreach (string p in Permissions)
-                if (p is "control" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "events.subscribe" or "audio.analysis" or "osd.show")
+                if (p is "control" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "audio.analysis" or "osd.show" ||
+                    p == "events.subscribe" && HasProcess)
                     expected.Add(p);
         Check(!expected.Contains("control") || !expected.Overlaps(["control.read", "control.write"]));
         if (DriverInstaller is { } installer)
@@ -137,6 +145,7 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             expected.Add("driver_installer");
         }
         Check(Permissions.Length == expected.Count && expected.SetEquals(Permissions));
+        Ui?.Validate(this);
         keys.Clear();
         Check(SettingsSchema == null || SettingsSchema.Length <= 32);
         foreach (var field in SettingsSchema ?? [])
@@ -161,6 +170,7 @@ internal sealed record PluginState
     public string? Target { get; set; }
     public string? Edge { get; set; }
     public int DspOrder { get; set; }
+    public bool DspBypass { get; set; }
 }
 
 internal sealed record PluginFrame(string Type, string? Token = null, int Api = 1, string? Node = null,
@@ -180,6 +190,11 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
 [JsonSerializable(typeof(PluginEvent))]
 [JsonSerializable(typeof(PluginApp[]))]
 [JsonSerializable(typeof(GroupResult))]
+[JsonSerializable(typeof(PluginGroupResult))]
+[JsonSerializable(typeof(PluginDspInfo))]
+[JsonSerializable(typeof(PluginTarget[]))]
+[JsonSerializable(typeof(PluginPreset[]))]
+[JsonSerializable(typeof(float[]))]
 [JsonSerializable(typeof(string))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
 internal sealed partial class PluginJson : JsonSerializerContext;

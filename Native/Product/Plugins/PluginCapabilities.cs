@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace SonicRoute.Native.Product;
 
 // Discovery and authorization share the same catalog. Never infer access from a client request.
@@ -5,6 +7,9 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
     bool MultiPage, int MaxViews, int MaxNodes, int MaxCommands, int MaxFps, string[] Widgets, string[] Features)
 {
     internal const int ViewLimit = 16, CommandLimit = 4096;
+    public Dictionary<string, int>? Versions { get; init; }
+    public string[]? Missing { get; init; }
+    public int MaxViewBytes => PluginWire.LargeLimit;
 
     private static readonly Dictionary<string, string> SlotsByName = new()
     {
@@ -26,7 +31,7 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         ["osd.replace"] = "ui.visuals"
     };
 
-    private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute"];
+    private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute", "group"];
     private static readonly string[] Analysis = ["audio.meter", "audio.fft"];
     private static readonly string[] Elements = [
         "row", "column", "grid", "stack", "split", "scroll", "box", "text", "icon", "image", "divider", "spacer",
@@ -46,12 +51,17 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         m.Permissions.Contains("events.subscribe") &&
         (Topics.Contains(topic) || (m.Permissions.Contains("audio.analysis") && Analysis.Contains(topic)));
 
-    internal static PluginCapabilities For(PluginManifest m)
+    internal static PluginCapabilities For(PluginManifest m, JsonElement? request = null)
     {
         var slots = SlotsByName.Keys.Where(s => AllowsSlot(m, s)).ToArray();
-        List<string> features = [];
+        List<string> features = ["host.negotiate", "runtime.declarative", "runtime.hybrid"];
+        if (m.Runtime == "hybrid")
+        {
+            features.AddRange(["dsp.get", "dsp.set", "dsp.curve"]);
+            if (m.Grants.Contains("control.read")) features.Add("dsp.targets");
+        }
         if (slots.Length != 0)
-            features.AddRange(["ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots"]);
+            features.AddRange(["ui.register_view", "ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots"]);
         if (m.Permissions.Contains("ui.visuals")) features.AddRange(["canvas.surface", "theme.override"]);
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
         if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav", "ui.open_page"]);
@@ -66,12 +76,39 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
             features.Add("audio.external");
 #endif
         if (m.Grants.Contains("control.read")) features.Add("group.read");
-        if (m.Grants.Contains("control.write")) features.AddRange(["group.write", "run-rule"]);
+        if (m.Grants.Contains("control.write")) features.AddRange(["group.write", "group.manage", "group.members", "run-rule"]);
+        var versions = features.ToDictionary(f => f, _ => 1);
+        List<string>? missing = null;
+        if (request?.Get("versions") is { ValueKind: not JsonValueKind.Undefined } requested)
+        {
+            PluginManifest.Check(requested.ValueKind == JsonValueKind.Object);
+            var selected = new Dictionary<string, int>();
+            int count = 0;
+            foreach (var pair in requested.EnumerateObject())
+            {
+                PluginManifest.Check(++count <= 96 && PluginManifest.Identifier(pair.Name));
+                int max = pair.Value.GetInt32();
+                PluginManifest.Check(max > 0);
+                if (versions.TryGetValue(pair.Name, out int supported)) selected.Add(pair.Name, Math.Min(supported, max));
+            }
+            versions = selected;
+        }
+        if (request?.Get("required") is { ValueKind: not JsonValueKind.Undefined } required)
+        {
+            PluginManifest.Check(required.ValueKind == JsonValueKind.Object);
+            int count = 0;
+            foreach (var pair in required.EnumerateObject())
+            {
+                int min = pair.Value.GetInt32();
+                PluginManifest.Check(++count <= 96 && PluginManifest.Identifier(pair.Name) && min > 0);
+                if (versions.GetValueOrDefault(pair.Name) < min) (missing ??= []).Add(pair.Name);
+            }
+        }
         // Older clients use the legacy name in their handshake.
         return new(m.Permissions.Contains("control") ? [.. m.Grants, "control"] : m.Permissions,
             slots, Topics.Concat(Analysis).Where(t => AllowsEvent(m, t)).ToArray(),
             AllowsSlot(m, "main.sidebar"), ViewLimit, PluginUiTree.MaxNodes, CommandLimit, 0,
             slots.Length == 0 ? [] : Elements.Where(w => AllowsWidget(w, m.Permissions.Contains("audio.analysis"))).ToArray(),
-            features.ToArray());
+            features.ToArray()) { Versions = versions, Missing = missing?.ToArray() };
     }
 }

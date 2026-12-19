@@ -10,6 +10,7 @@ namespace SonicRoute.Native.Product;
 internal sealed class PluginFiles(string root)
 {
     internal string Enabled => Path.Combine(root, "enabled");
+    internal string Presets => Path.Combine(root, "dsp-presets.json");
     internal string Packages => Path.Combine(root, "packages");
     internal string Package(string id) => Path.Combine(Packages, id);
     internal string Data(string id) => Path.Combine(root, "data", id);
@@ -162,11 +163,13 @@ internal sealed class PluginFiles(string root)
     internal static PluginManifest Read(string directory)
     {
         var file = Resolve(directory, "plugin.json");
-        PluginManifest.Check(new FileInfo(file).Length <= 65536);
+        long bytes = new FileInfo(file).Length;
+        PluginManifest.Check(bytes <= 1024 * 1024);
         var m = JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginManifest)
             ?? throw new InvalidDataException();
         m.Validate();
-        PluginManifest.Check(File.Exists(Resolve(directory, m.Entry)) &&
+        PluginManifest.Check((m.Ui != null || bytes <= 65536 && File.Exists(Resolve(directory, m.Entry))) &&
+            (m.DspEntry == null || File.Exists(Resolve(directory, m.DspEntry))) &&
             (m.DriverInstaller == null || File.Exists(Resolve(directory, m.DriverInstaller))));
         return m;
     }
