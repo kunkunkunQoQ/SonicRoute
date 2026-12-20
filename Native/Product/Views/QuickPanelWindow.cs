@@ -884,8 +884,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #else
         g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme), _theme);
         if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
-        g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
         RenderPanelUi(g, _theme, surfaceW, heightDip);
+        g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
 #endif
         UpdatePeakTargets();
     }

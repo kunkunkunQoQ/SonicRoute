@@ -1383,7 +1383,7 @@
   "Hol.NewYear": "Neujahr",
   "Hol.Halloween": "Halloween",
   "Hol.Christmas": "Weihnachten",
-  "Exp.PageHint": "Erweiterte Laufzeitoptionen, Ausführungsdiagnose, Feiertags-Easter-Egg-Auswahl und Konfigurationssicherung.",
+  "Exp.PageHint": "Erweiterte Laufzeitoptionen, Ausführungsdiagnose und Konfigurationssicherung.",
   "Exp.SectionRuntime": "Laufzeit & Diagnose",
   "Exp.BackupSubhead": "Sicherung & Migration",
   "Exp.ResetSubhead": "Zurücksetzen",

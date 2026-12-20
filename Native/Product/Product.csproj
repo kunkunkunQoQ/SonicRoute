@@ -9,7 +9,7 @@
     <Product>SonicRoute</Product>
     <Description>SonicRoute .NET 10 Native AOT</Description>
     <DefineConstants Condition="'$(SonicRouteReleaseChannel)' == 'Beta'">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
-    <SonicRouteIncludeHolidays Condition="'$(SonicRouteIncludeHolidays)' == ''">true</SonicRouteIncludeHolidays>
+    <SonicRouteIncludeHolidays Condition="'$(SonicRouteIncludeHolidays)' == ''">false</SonicRouteIncludeHolidays>
     <DefineConstants Condition="'$(SonicRouteIncludeHolidays)' == 'true'">$(DefineConstants);SONICROUTE_HOLIDAYS</DefineConstants>
     <!-- The Win32/WIC helpers also compile into AndroidAudio under its own namespace. -->
     <DefineConstants>$(DefineConstants);SONICROUTE_NATIVE</DefineConstants>

@@ -1383,7 +1383,7 @@
   "Hol.NewYear": "Nouvel An",
   "Hol.Halloween": "Halloween",
   "Hol.Christmas": "Noël",
-  "Exp.PageHint": "Options d'exécution avancées, journaux de diagnostic, sélecteur d'Easter Eggs festifs et sauvegardes.",
+  "Exp.PageHint": "Options d'exécution avancées, journaux de diagnostic et sauvegardes.",
   "Exp.SectionRuntime": "Exécution et diagnostics",
   "Exp.BackupSubhead": "Sauvegarde et migration",
   "Exp.ResetSubhead": "Réinitialisation",

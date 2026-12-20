@@ -23,7 +23,7 @@ function Check([bool]$Success,[string]$Message) {
 # Evaluate the actual SDK globs and imported targets in both editions.
 foreach ($edition in 'Full','Lite') {
     $json = & $DotnetPath msbuild $project -nologo "-p:SonicRouteEdition=$edition" -p:Configuration=Release `
-        -getProperty:ApplicationIcon,UseWPF,PublishAot -getItem:Compile,EmbeddedResource,BuiltinLanguage,ProjectReference
+        -getProperty:ApplicationIcon,UseWPF,PublishAot,SonicRouteIncludeHolidays,DefineConstants -getItem:Compile,EmbeddedResource,BuiltinLanguage,ProjectReference
     if ($LASTEXITCODE) { throw "Cannot evaluate the $edition project." }
     $graph = ($json -join "`n") | ConvertFrom-Json
     $paths = @($graph.Items.PSObject.Properties | ForEach-Object { $_.Value.FullPath })
@@ -38,6 +38,9 @@ foreach ($edition in 'Full','Lite') {
     $phone = @($paths | Where-Object { $_ -match '\\SonicRoute\.AndroidAudio\\' })
     Check (($phone.Count -gt 0) -eq ($edition -eq 'Full')) "$edition phone dependency matches the selected edition"
     Check ($graph.Items.BuiltinLanguage.Count -eq 9) "$edition selects all nine language tables"
+    Check ($graph.Properties.SonicRouteIncludeHolidays -eq 'false' -and
+        ($graph.Properties.DefineConstants -split ';') -notcontains 'SONICROUTE_HOLIDAYS' -and
+        !($graph.Items.Compile.FullPath -match '\\Ui\\Holidays\\')) "$edition excludes holiday code by default"
 }
 
 $log = Join-Path $output 'invalid-edition.log'

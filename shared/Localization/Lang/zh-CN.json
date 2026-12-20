@@ -1383,7 +1383,7 @@
   "Hol.NewYear": "元旦 / 跨年",
   "Hol.Halloween": "万圣节",
   "Hol.Christmas": "圣诞节",
-  "Exp.PageHint": "进阶运行选项、诊断记录、节日彩蛋切换与配置备份管理。",
+  "Exp.PageHint": "进阶运行选项、诊断记录与配置备份管理。",
   "Exp.SectionRuntime": "运行与诊断",
   "Exp.BackupSubhead": "备份与迁移",
   "Exp.ResetSubhead": "重置与恢复",

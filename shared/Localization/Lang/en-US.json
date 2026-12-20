@@ -1383,7 +1383,7 @@
   "Hol.NewYear": "New Year",
   "Hol.Halloween": "Halloween",
   "Hol.Christmas": "Christmas",
-  "Exp.PageHint": "Advanced runtime options, execution diagnostics, holiday Easter egg switcher, and config backups.",
+  "Exp.PageHint": "Advanced runtime options, execution diagnostics, and config backups.",
   "Exp.SectionRuntime": "Runtime & Diagnostics",
   "Exp.BackupSubhead": "Backup & Migration",
   "Exp.ResetSubhead": "Reset & Restore",

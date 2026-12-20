@@ -1383,7 +1383,7 @@
   "Hol.NewYear": "お正月 / 年越し",
   "Hol.Halloween": "ハロウィン",
   "Hol.Christmas": "クリスマス",
-  "Exp.PageHint": "高度な動作オプション、実行履歴、祝祭日イースターエッグ切替、設定バックアップを管理します。",
+  "Exp.PageHint": "高度な動作オプション、実行履歴、設定バックアップを管理します。",
   "Exp.SectionRuntime": "動作と診断",
   "Exp.BackupSubhead": "バックアップと移行",
   "Exp.ResetSubhead": "リセットと初期化",
