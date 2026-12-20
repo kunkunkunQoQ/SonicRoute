@@ -15,17 +15,22 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     private readonly delegate* unmanaged[Cdecl]<float*, int, long, int*, int, int> _processV2;
     private int _closed, _active, _bypass;
     private long _last;
+    private readonly long _instance;
+    internal volatile string? FaultReason;
+    internal int FaultLogged;
+    internal int Order => _binding.Order;
     internal readonly int Latency;
-    private sealed record Binding(string? Target, string? Edge, string? Group, bool Bypass);
+    private sealed record Binding(string? Target, string? Edge, string? Group, bool Bypass, int Order, string? Device);
     private volatile Binding _binding = null!;
     internal void Bind(PluginState state) => _binding = new(state.Target, state.Edge,
-        state.Target?.StartsWith("group:", StringComparison.Ordinal) == true ? state.Target[6..] : null, state.DspBypass);
+        state.Target?.StartsWith("group:", StringComparison.Ordinal) == true ? state.Target[6..] : null, state.DspBypass, state.DspOrder,
+        state.Target?.StartsWith("device:", StringComparison.Ordinal) == true ? state.Target[7..] : null);
     private long _frames;
     internal long Frames => Interlocked.Read(ref _frames);
     internal bool Bypassed => Volatile.Read(ref _bypass) != 0;
     internal double LastMs => Interlocked.Read(ref _last) * 1000d / Stopwatch.Frequency;
 
-    internal PluginDsp(string path, PluginState state)
+    internal PluginDsp(string path, PluginState state, PluginDsp? parent = null, string? instance = null)
     {
         _path = Path.GetFullPath(path);
         if (_quarantined?.Contains(_path, StringComparer.OrdinalIgnoreCase) == true)
@@ -39,6 +44,15 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                 _processV2 = (delegate* unmanaged[Cdecl]<float*, int, long, int*, int, int>)process;
             else
                 _process = (delegate* unmanaged[Cdecl]<float*, int, long, int>)NativeLibrary.GetExport(_library, "sr_process_v1");
+            if (parent != null)
+            {
+                _instance = (long)StringComparer.Ordinal.GetHashCode(instance!) << 32;
+                Latency = parent.Latency;
+                Fields = parent.Fields;
+                _curve = parent._curve;
+                Publish(state.Parameters);
+                return;
+            }
             var init = (delegate* unmanaged[Cdecl]<byte*, int, int>)NativeLibrary.GetExport(_library, "sr_init_v1");
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state.Settings, PluginJson.Default.DictionaryStringString);
             fixed (byte* settings = bytes) Latency = init(settings, bytes.Length);
@@ -52,8 +66,9 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     {
         var b = _binding;
         return !Bypassed && !b.Bypass && b.Target != null &&
+            (b.Device != null && edge != null && string.Equals(b.Device, edge, StringComparison.OrdinalIgnoreCase) ||
             (string.Equals(b.Target, key, StringComparison.OrdinalIgnoreCase) || group != null && (b.Group == group || b.Target == group)) &&
-            string.Equals(b.Edge, edge, StringComparison.OrdinalIgnoreCase);
+            string.Equals(b.Edge, edge, StringComparison.OrdinalIgnoreCase));
     }
 
     private bool Enter()
@@ -76,7 +91,11 @@ internal sealed unsafe partial class PluginDsp : IDisposable
             const int maxSamples = 2048;
             float* raw = stackalloc float[Math.Min(audio.Length, maxSamples) + 15];
             float* aligned = (float*)(((nuint)raw + 63) & ~(nuint)63);
-            var values = _values;
+            stream ^= _instance;
+            var baseline = _values;
+            var envelopes = _envelopes;
+            Span<int> values = envelopes.Length == 0 ? baseline : stackalloc int[baseline.Length];
+            if (envelopes.Length != 0) baseline.CopyTo(values);
             long start = Stopwatch.GetTimestamp();
             int samples = audio.Length;
             while (!audio.IsEmpty)
@@ -84,14 +103,16 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                 var block = new Span<float>(aligned, Math.Min(maxSamples, audio.Length));
                 audio[..block.Length].CopyTo(block);
                 long before = Stopwatch.GetTimestamp();
+                foreach (var lane in envelopes) values[lane.Index] = lane.Evaluate(before);
                 int result;
                 fixed (int* parameters = values)
                     result = _processV2 == null ? _process(aligned, block.Length / 2, stream)
                         : _processV2(aligned, block.Length / 2, stream, parameters, values.Length);
                 long elapsed = Stopwatch.GetTimestamp() - before;
-                if (result != 0 || elapsed > Math.Max(Stopwatch.Frequency / 1000, block.Length * Stopwatch.Frequency / 192000)
-                    || block.ContainsAnyExceptInRange(float.MinValue, float.MaxValue))
+                bool invalid = block.ContainsAnyExceptInRange(float.MinValue, float.MaxValue);
+                if (result != 0 || invalid || elapsed > Math.Max(Stopwatch.Frequency / 1000, block.Length * Stopwatch.Frequency / 192000))
                 {
+                    FaultReason = result != 0 ? "process_error" : invalid ? "non_finite" : "deadline";
                     Volatile.Write(ref _bypass, 1);
                     break;
                 }
@@ -101,7 +122,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
             Interlocked.Exchange(ref _last, Stopwatch.GetTimestamp() - start);
             Interlocked.Add(ref _frames, (samples - audio.Length) / 2);
         }
-        catch (Exception) { Volatile.Write(ref _bypass, 1); }
+        catch (Exception) { FaultReason = "exception"; Volatile.Write(ref _bypass, 1); }
         finally { Interlocked.Decrement(ref _active); }
     }
 
@@ -113,6 +134,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
         {
             // Also prevent clean shutdown from reauthorizing a stalled DLL.
             Volatile.Write(ref _bypass, 1);
+            FaultReason = "drain_timeout";
             _quarantined = [.. _quarantined ?? [], _path];
             return;
         }

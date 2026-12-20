@@ -13,8 +13,7 @@ internal sealed class PluginExternal : IPcmPlayer
 {
     private static volatile Dictionary<string, PluginCapture>? _analysis;
     internal static string SourceKey(AudioAppInfo app) => "ext:" +
-        (app.ExternalPreferenceKey?.StartsWith(ExternalAudioPreference.AirPlayPrefix + "name:", StringComparison.Ordinal) == true
-            ? app.ExternalSourceId : app.Identity);
+        (app.ExternalPreferenceKey ?? app.Identity);
     internal static string AnalysisKey(string key) => key.Replace("%", "%25").Replace("\n", "%0A");
 
     internal static void Attach(Dictionary<string, PluginCapture>? streams)
@@ -80,10 +79,18 @@ internal sealed class PluginExternal : IPcmPlayer
         }
     }
 
+    private bool WriteDry(ReadOnlySpan<float> samples)
+    {
+        if (_sink is not { Dry: true } dry) return false;
+        dry.Write(samples);
+        return true;
+    }
+
     public void Play()
     {
         if (_playing) return;
         _playing = true;
+        _source.DryOutput = WriteDry;
         _source.DataAvailable += Drain;
     }
 
@@ -91,6 +98,7 @@ internal sealed class PluginExternal : IPcmPlayer
     {
         if (!_playing) return;
         _playing = false;
+        if (_source.DryOutput == WriteDry) _source.DryOutput = null;
         _source.DataAvailable -= Drain;
     }
 

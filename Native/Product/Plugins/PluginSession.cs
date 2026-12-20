@@ -3,14 +3,15 @@ using System.Threading.Channels;
 
 namespace SonicRoute.Native.Product;
 
-internal sealed class PluginSession(PluginSlot slot)
+internal sealed partial class PluginSession(PluginSlot slot)
 {
     private readonly Channel<PluginFrame> _out = Channel.CreateBounded<PluginFrame>(64);
-    private readonly ConcurrentDictionary<string, TaskCompletionSource<bool>> _pending = new();
+    private readonly ConcurrentDictionary<string, TaskCompletionSource<PluginFrame>> _pending = new();
     private readonly ConcurrentDictionary<string, PluginRing> _rings = new();
-    private int _busy;
+    private readonly int[] _active = new int[4];
     private volatile bool _online;
     internal bool Online => _online;
+    internal bool Congested => _out.Reader.Count >= 32;
     internal long Drops => _rings.Values.Sum(r => r.Dropped);
     internal string Diagnostics()
     {
@@ -45,27 +46,28 @@ internal sealed class PluginSession(PluginSlot slot)
         ring.Dispose();
     }
 
-    internal async Task<bool> ActionAsync(PluginNode node, string value, CancellationToken token,
-        Dictionary<string, string>? saved = null)
+    internal async Task<PluginFrame> CallAsync(PluginNode node, string value, CancellationToken token,
+        Dictionary<string, string>? saved = null, System.Text.Json.JsonElement? payload = null, string? sender = null)
     {
-        if (!Online || _pending.Count >= 32) return false;
+        if (!Online || _pending.Count >= 64) return new("result", Text:"busy");
         Dictionary<string, string>? parameters = null;
         if (node.Parameters is { } fields)
         {
             parameters = node.Arguments(value, saved);
-            if (fields.Any(f => !f.Accepts(parameters[f.Key]))) return false;
+            if (fields.Any(f => !f.Accepts(parameters[f.Key]))) return new("result", Text:"invalid_arguments");
             value = parameters[fields[0].Key];
         }
-        else if (!Valid(node, value)) return false;
+        else if (!Valid(node, value)) return new("result", Text:"invalid_arguments");
         string id = Guid.NewGuid().ToString("N");
-        var completion = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var completion = new TaskCompletionSource<PluginFrame>(TaskCreationOptions.RunContinuationsAsynchronously);
         _pending[id] = completion;
         try
         {
-            return Send(new("action", Id: id, Node: node.Id, Value: value, Parameters: parameters)) &&
-                await completion.Task.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
+            if (!Send(new("action", Id: id, Node: node.Id, Value: value, Parameters: parameters, Payload: payload, Verb: sender)))
+                return new("result", Text: "busy");
+            return await completion.Task.WaitAsync(TimeSpan.FromSeconds(5), token).ConfigureAwait(false);
         }
-        catch (TimeoutException) { return false; }
+        catch (TimeoutException) { return new("result", Text: "timeout"); }
         finally { _pending.TryRemove(id, out _); }
     }
 
@@ -73,12 +75,12 @@ internal sealed class PluginSession(PluginSlot slot)
 
     internal async Task RunAsync(string path, CancellationToken stop)
     {
-        using var wire = new PluginWire(path);
+        using var wire = new PluginWire(path, line => slot.Log = line);
         await wire.AuthenticateAsync(stop).ConfigureAwait(false);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var token = lifetime.Token;
         lifetime.CancelAfter(5000);
-        await wire.WriteAsync(new("configure", Settings: slot.Settings(), Data: slot.Files.Data(slot.Manifest.Id)), token).ConfigureAwait(false);
+        await wire.WriteAsync(slot.Configuration(), token).ConfigureAwait(false);
         var register = await wire.ReadAsync(token).ConfigureAwait(false);
         PluginManifest.Check(register.Type == "register" && register.Nodes != null &&
             (slot.Manifest.Nodes.Select(n => n.Id).Order().SequenceEqual(register.Nodes.Order()) ||
@@ -89,6 +91,7 @@ internal sealed class PluginSession(PluginSlot slot)
         try
         {
             _online = true;
+            PluginUi.Changed("plugin", "online", slot.Manifest.Id);
             if (slot.Manifest.HasDsp) slot.Host.RefreshEffects();
             slot.Registered?.TrySetResult();
             if (register.Verb == "host.describe") Describe(register);
@@ -114,14 +117,20 @@ internal sealed class PluginSession(PluginSlot slot)
                         slot.Log = msg.Text;
                         break;
                     case "result" when msg.Id != null:
-                        if (_pending.TryGetValue(msg.Id, out var reply)) reply.TrySetResult(msg.Ok);
+                        if (_pending.TryGetValue(msg.Id, out var reply)) reply.TrySetResult(msg);
                         break;
                     case "flow" when msg.Stream != null && msg.Value is "pause" or "resume":
                         if (_rings.TryGetValue(msg.Stream, out var ring)) ring.Paused = msg.Value == "pause";
                         break;
+                    case "condition" or "choices":
+                        UpdateNode(msg);
+                        break;
+                    case "peer.publish" or "peer.get" or "peer.send" or "peer.call":
+                        Dispatch(msg, () => PeerAsync(msg, token));
+                        break;
                     case "trigger" when slot.Manifest.Nodes.FirstOrDefault(n => n.Kind == "automation_trigger" && n.Id == msg.Node) is { } trigger
                         && Valid(trigger, msg.Value):
-                        Dispatch(msg, () => slot.TriggerAsync(trigger, msg.Value, token));
+                        Dispatch(msg, () => slot.TriggerAsync(trigger, msg.Value, token, msg.Payload, msg.Format == "json"));
                         break;
                     case "trigger":
                         Send(new("reply", Id: msg.Id, Text: "error: invalid_trigger"));
@@ -129,10 +138,10 @@ internal sealed class PluginSession(PluginSlot slot)
                     case "control":
                         Dispatch(msg, () => slot.Host.ControlAsync(slot.Manifest, msg, token));
                         break;
-                    case "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets":
+                    case "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets" or "dsp.telemetry" or "dsp.automate" or "dsp.instances" or "dsp.remove":
                         Dispatch(msg, () => slot.Host.DspAsync(slot, this, msg, token));
                         break;
-                    case "osd.show" or "ui.register_view" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
+                    case "audio.tap" or "ui.scroll" or "ui.confirm" or "shell.open" or "ui.image_dirty" or "osd.show" or "ui.register_view" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
                         ui ??= new PluginUi(slot, this);
                         await ui.ReceiveAsync(msg, token).ConfigureAwait(false);
@@ -147,11 +156,12 @@ internal sealed class PluginSession(PluginSlot slot)
         finally
         {
             _online = false;
+            PluginUi.Changed("plugin", "offline", slot.Manifest.Id);
             if (slot.Manifest.HasDsp) slot.Host.RefreshEffects();
             ui?.Disconnect();
             _out.Writer.TryComplete();
             lifetime.Cancel();
-            foreach (var call in _pending.Values) call.TrySetResult(false);
+            foreach (var call in _pending.Values) call.TrySetResult(new("result", Text:"offline"));
             slot.Host.Changed();
             await writer.ConfigureAwait(false);
             if (stop.IsCancellationRequested)
@@ -190,8 +200,10 @@ internal sealed class PluginSession(PluginSlot slot)
     // Reading must keep running while a triggered rule waits for its own action result.
     private void Dispatch(PluginFrame msg, Func<Task<string>> action)
     {
-        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0)
+        int lane = msg.Type switch { "trigger" => 0, "control" => 1, "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets" or "dsp.telemetry" or "dsp.automate" or "dsp.instances" or "dsp.remove" => 2, _ => 3 };
+        if (Interlocked.Increment(ref _active[lane]) > (lane == 2 ? 1 : 4))
         {
+            Interlocked.Decrement(ref _active[lane]);
             Send(new("reply", Id: msg.Id, Text: "error: busy"));
             return;
         }
@@ -204,7 +216,7 @@ internal sealed class PluginSession(PluginSlot slot)
                 Send(PluginHost.Reply(msg, result));
             }
             catch (Exception e) { Send(new("reply", Id: msg.Id, Text: "error: " + e.GetType().Name)); }
-            finally { Volatile.Write(ref _busy, 0); }
+            finally { Interlocked.Decrement(ref _active[lane]); }
         });
     }
 }

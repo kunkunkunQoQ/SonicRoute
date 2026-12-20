@@ -20,8 +20,7 @@ internal sealed partial class AudioGroups
     // reads the published immutable index, never a config file, lock or UI object.
     internal static PcmGroupLevel ExternalLevel(string? preferenceKey)
     {
-        if (string.IsNullOrWhiteSpace(preferenceKey) ||
-            preferenceKey.StartsWith(ExternalAudioBridge.AirPlaySourcePrefix + "name:", StringComparison.Ordinal)) return new();
+        if (string.IsNullOrWhiteSpace(preferenceKey)) return new();
         // The Full host starts groups before receivers, but retires them before
         // the Android/AirPlay players. Do not bind an old stream to a new host.
         var owner = PcRoutingApi.Groups;

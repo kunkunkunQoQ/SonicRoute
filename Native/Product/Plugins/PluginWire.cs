@@ -18,13 +18,13 @@ internal sealed partial class PluginWire : IDisposable
     internal readonly string Name;
     internal readonly PluginJob Job;
 
-    internal PluginWire(string exe)
+    internal PluginWire(string exe, Action<string>? log = null)
     {
         using var identity = WindowsIdentity.GetCurrent();
         Name = $"SonicRoute.Plugin.{identity.User!.Value}.{Guid.NewGuid():N}";
         _pipe = new(Name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        try { Job = new(exe, Name, _token!); }
+        try { Job = new(exe, Name, _token!, log); }
         catch { _pipe.Dispose(); throw; }
     }
 
@@ -71,7 +71,7 @@ internal sealed partial class PluginWire : IDisposable
     internal static byte[] Encode(PluginFrame message)
     {
         byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message, PluginJson.Default.PluginFrame) + "\n");
-        if (bytes.Length <= (message.Payload.HasValue ? LargeLimit : LineLimit)) return bytes;
+        if (bytes.Length <= (message.Payload.HasValue || message.Type is "ui.event" or "configure" or "action" or "peer.message" ? LargeLimit : LineLimit)) return bytes;
         if (message.Type != "reply") throw new InvalidDataException();
         return Encode(new("reply", Id: message.Id is { Length: <= 512 } ? message.Id : null, Text: "error: overflow"));
     }

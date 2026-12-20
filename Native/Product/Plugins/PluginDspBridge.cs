@@ -1,4 +1,5 @@
 using System.Text.Json;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.Native.Product;
 
@@ -6,7 +7,7 @@ internal sealed record PluginTarget(string Label, string? Key, string? Edge);
 internal sealed record PluginEffect(string Id, string? Target, string? Edge, int Order, bool Bypass,
     Dictionary<string, string> Parameters);
 internal sealed record PluginDspInfo(PluginEffect State, PluginField[] Fields, bool Fault, bool Curve,
-    int LatencyFrames, long Frames, double LastMs);
+    int LatencyFrames, long Frames, double LastMs, string? Reason = null);
 
 internal sealed partial class PluginSlot
 {
@@ -23,6 +24,7 @@ internal sealed partial class PluginSlot
         {
             var dsp = Dsp;
             PluginManifest.Check(next.Id == Manifest.Id && dsp != null && next.Order is >= -999 and <= 999 &&
+                (next.Target?.StartsWith("capture:", StringComparison.Ordinal) != true || Manifest.Grants.Contains("audio.capture")) &&
                 next.Parameters != null && next.Parameters.Count == dsp.Fields.Length &&
                 next.Parameters.All(p => dsp.Fields.Any(f => f.Key == p.Key && f.Accepts(p.Value))));
             bool parametersChanged = false;
@@ -46,9 +48,13 @@ internal sealed partial class PluginSlot
 
 internal sealed partial class PluginHost
 {
-    internal List<PluginTarget> Targets()
+    internal List<PluginTarget> Targets(bool microphone = false)
     {
         List<PluginTarget> items = [new("—", null, null)];
+        foreach (var flow in new[] { Flow.Render, Flow.Capture })
+            if (flow == Flow.Render || microphone)
+                foreach (var endpoint in ProductAudio.Devices(flow))
+                    items.Add(new(endpoint.Name, (flow == Flow.Render ? "device:" : "capture:") + endpoint.Id, null));
         foreach (var group in _audio.Groups.All)
         {
             items.Add(new(_audio.Groups.Label(group), group.Target, null));
@@ -74,12 +80,23 @@ internal sealed partial class PluginHost
         bool CurrentSession() => !token.IsCancellationRequested && slot.Session == session && session.Online;
         if (slot.Manifest.Runtime != "hybrid" || !CurrentSession() || request.Node != null &&
             !slot.Manifest.Nodes.Any(n => n.Kind == "audio_dsp" && n.Id == request.Node)) return "error: denied";
+        bool mic = slot.Manifest.Grants.Contains("audio.capture");
+        string? instance = request.Stream;
+        if (instance != null && (!PluginManifest.Identifier(instance) || instance == slot.Manifest.Id)) return "error: invalid_instance";
+        if (request.Type == "dsp.instances")
+            return JsonSerializer.Serialize(slot.State.Instances ?? [], PluginJson.Default.PluginEffectArray);
         if (request.Type == "dsp.targets")
             return slot.Manifest.Grants.Contains("control.read")
-                ? JsonSerializer.Serialize(Targets().ToArray(), PluginJson.Default.PluginTargetArray) : "error: denied";
+                ? JsonSerializer.Serialize(Targets(mic).ToArray(), PluginJson.Default.PluginTargetArray) : "error: denied";
+        if (request.Type == "dsp.telemetry" || request.Type == "dsp.curve" && request.Ui != null)
+        {
+            if (slot.Instance(instance) is not { } source) return "error: unavailable";
+            return await Task.Run(() => source.Readback(request.Type == "dsp.curve", request.Ui?.Int("count", 128) ?? 128), token)
+                .WaitAsync(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
+        }
         if (request.Type == "dsp.curve")
         {
-            var preview = slot.Dsp?.Preview;
+            var preview = slot.Instance(instance)?.Preview;
             if (preview == null) return "error: unavailable";
             var samples = await preview.Value.WaitAsync(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
             return JsonSerializer.Serialize(samples, PluginJson.Default.SingleArray);
@@ -88,7 +105,24 @@ internal sealed partial class PluginHost
         await ManageAsync(() =>
         {
             if (!CurrentSession() || slot.Dsp is not { } dsp) return Task.CompletedTask;
+            if (request.Type == "dsp.remove")
+            {
+                PluginManifest.Check(instance != null && slot.Instance(instance) != null);
+                slot.UpdateInstance(instance, null);
+                result = "true";
+                return Task.CompletedTask;
+            }
+            var prior = slot.Instance(instance);
+            PluginManifest.Check(prior != null || request.Type == "dsp.set");
             var state = slot.Snapshot();
+            if (instance != null)
+            {
+                var stored = slot.State.Instances?.FirstOrDefault(x => x.Id == instance);
+                state = stored == null ? state with { Id = instance, Target = null, Edge = null } :
+                    stored with { Parameters = dsp.Fields.Select((f,i) => (f.Key, V: prior!.Display(i))).ToDictionary(x => x.Key, x => x.V) };
+            }
+            if (request.Type == "dsp.automate")
+                prior!.Automate(request.Ui?.Deserialize(PluginJson.Default.PluginEnvelopeArray) ?? throw new InvalidDataException());
             if (request.Type == "dsp.set")
             {
                 var next = state;
@@ -107,17 +141,27 @@ internal sealed partial class PluginHost
                         next = next with { Edge = null };
                     if (next.Target != state.Target || next.Edge != state.Edge)
                         PluginManifest.Check(next.Target == null ? next.Edge == null :
-                            Targets().Any(t => t.Key == next.Target && t.Edge == next.Edge));
+                            Targets(mic).Any(t => t.Key == next.Target && t.Edge == next.Edge));
                 }
                 if (request.Parameters != null)
                     foreach (var p in request.Parameters) next.Parameters[p.Key] = p.Value;
                 token.ThrowIfCancellationRequested();
-                slot.SetEffect(next);
-                if (state.Order != next.Order) RefreshEffects();
+                if (instance != null)
+                {
+                    PluginManifest.Check(next.Parameters.Count == dsp.Fields.Length &&
+                        next.Parameters.All(p => dsp.Fields.Any(f => f.Key == p.Key && f.Accepts(p.Value))));
+                    slot.UpdateInstance(instance, next);
+                }
+                else
+                {
+                    slot.SetEffect(next);
+                    if (state.Order != next.Order) RefreshEffects();
+                }
                 state = next;
             }
+            dsp = slot.Instance(instance)!;
             result = JsonSerializer.Serialize(new PluginDspInfo(state, dsp.Fields, dsp.Bypassed,
-                dsp.Preview != null, dsp.Latency, dsp.Frames, dsp.LastMs), PluginJson.Default.PluginDspInfo);
+                dsp.Preview != null, dsp.Latency, dsp.Frames, dsp.LastMs, dsp.FaultReason), PluginJson.Default.PluginDspInfo);
             return Task.CompletedTask;
         }).ConfigureAwait(false);
         return result;

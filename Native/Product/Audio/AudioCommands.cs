@@ -47,8 +47,8 @@ internal sealed partial class ProductAudio
                 Flow defaultFlow = args.Length == 0 ? Flow.Render : ParseFlow(args[0]);
                 Role defaultRole = args.Length < 2 ? Role.Multimedia : ParseRole(args[1]);
                 return DefaultId(defaultFlow, defaultRole);
-            case "default-set" when args is [var setFlow, var id]:
-                SetDefault(ParseFlow(setFlow), id);
+            case "default-set" when args.Length is 2 or 3:
+                SetDefault(ParseFlow(args[0]), args[1], args.Length == 3 ? ParseRole(args[2]) : null);
                 return "ok";
             case "route" when args is [var pid, var routeFlow]:
                 return ReadRoute(Pid(pid), ParseFlow(routeFlow)) ?? "default";

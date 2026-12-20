@@ -4,7 +4,7 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class ApplicationHost
 {
-    internal async Task ExportConfigurationAsync(string path)
+    internal async Task ExportConfigurationAsync(string path, bool plugins = false)
     {
         FlushVolumeWrites();
         var groupWrites = Task.WhenAll(_groupVolumeWriter.Completion, _volumeWriter.Completion,
@@ -32,6 +32,7 @@ internal sealed partial class ApplicationHost
             if (phones != null || File.Exists(existingPath) || File.Exists(existingPath + ".bak"))
                 sections.Add("AndroidPhones", (phones ?? new(existingPath)).CaptureTransfer());
 #endif
+            if (plugins) sections.Add("Plugins", PluginPreferences.Export());
             ConfigurationTransfer.Export(path, resolveSettings(), sections);
         }).ConfigureAwait(false);
     }

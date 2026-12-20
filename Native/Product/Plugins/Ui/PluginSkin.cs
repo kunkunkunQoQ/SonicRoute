@@ -7,7 +7,15 @@ internal sealed class PluginSkin
 {
     internal static PluginSkin? Current;
     internal readonly Dictionary<string, UiColor> Colors = [];
-    internal string? Font;
+    internal string? Font, MonoFont;
+    internal NativeAppIconService.IconBitmap? Background;
+    internal static void Backdrop(D2dTarget g, UiRect area, float radius)
+    {
+        if (Current?.Background is not { } image) return;
+        nint layer = g.PushRoundedLayer(area, radius);
+        try { g.DrawBgraBitmap(image.BgraPixels, image.BgraPixels, image.Width, image.Height, area); }
+        finally { if (layer != 0) g.PopRoundedLayer(layer); }
+    }
     internal int? Opacity;
     internal float? Radius;
     internal UiColor Color(string key, UiColor fallback) => Colors.GetValueOrDefault(key, fallback);
@@ -20,7 +28,10 @@ internal sealed class PluginSkin
             var value = p.Value.ToString();
             PluginManifest.Check(p.Name switch
             {
-                "font" => PluginManifest.Label(value) && value.Length <= 64,
+                "priority" => int.TryParse(value, out _),
+                "enabled" => bool.TryParse(value, out _),
+                "background" => value.Length is > 0 and <= 512,
+                "font" or "monoFont" => PluginManifest.Label(value) && value.Length <= 64,
                 "radius" => UiData.Number(value, -1) is >= 0 and <= 24,
                 "opacity" => int.TryParse(value, out int n) && n is >= 20 and <= 100,
                 "accent" or "surface.window" or "surface.bg" or "surface.card" or "surface.alt" or "text.primary"
@@ -38,6 +49,7 @@ internal sealed class PluginSkin
         foreach (var (key, value) in set)
             switch (key)
             {
+                case "monoFont": MonoFont = value; break;
                 case "font": Font = value; break;
                 case "radius": Radius = UiData.Number(value); break;
                 case "opacity": Opacity = int.Parse(value); break;
@@ -73,13 +85,40 @@ internal sealed class PluginSkin
 internal sealed partial class PluginUi
 {
     private Dictionary<string, string>? _tokens;
+    private NativeAppIconService.IconBitmap? _backgroundImage;
+    private void SetTokens(Dictionary<string,string> tokens)
+    {
+        _tokens = tokens;
+        _backgroundImage = null;
+        if (!tokens.TryGetValue("background", out var source) || string.Equals(tokens.GetValueOrDefault("enabled"),"false",StringComparison.OrdinalIgnoreCase)) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var image = ReadImage(source, 2048);
+                Host.TryPost(() =>
+                {
+                    if (!Online || _tokens != tokens) return;
+                    _backgroundImage = image;
+                    RebuildTheme();
+                    Host.PluginViewsChanged();
+                });
+            }
+            catch (Exception ex) { slot.Log = ex.Message; }
+        });
+    }
     internal bool CanMap => _views.Values.Count(v => v.Surface != null) < 2;
     private static void RebuildTheme()
     {
         PluginSkin? skin = null;
         if (_clients != null)
-            foreach (var ui in _clients)
-                if (ui.Online && ui._tokens is { Count: > 0 } tokens) (skin ??= new()).Merge(tokens);
+            foreach (var ui in _clients.OrderBy(c => int.TryParse(c._tokens?.GetValueOrDefault("priority"), out int p) ? p : 0))
+                if (ui.Online && ui._tokens is { Count: > 0 } tokens &&
+                    !string.Equals(tokens.GetValueOrDefault("enabled"), "false", StringComparison.OrdinalIgnoreCase))
+                {
+                    (skin ??= new()).Merge(tokens);
+                    if (ui._backgroundImage != null) skin.Background = ui._backgroundImage;
+                }
         PluginSkin.Current = skin;
     }
 }

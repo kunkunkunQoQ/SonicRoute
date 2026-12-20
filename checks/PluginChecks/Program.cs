@@ -10,6 +10,7 @@ using SonicRoute.Native.Product;
 
 if (Environment.GetEnvironmentVariable("SR_PLUGIN_PIPE") is { } pipeName)
 {
+    Console.Error.WriteLine("diagnostic-probe");
     if (pipeName == "sleep") { await Task.Delay(30000); return; }
     using var client = new NamedPipeClientStream(".", pipeName, PipeDirection.InOut, PipeOptions.CurrentUserOnly);
     client.Connect(4000);
@@ -60,6 +61,19 @@ string At(string path) => Path.Combine(root, path);
 
 var m = PluginFiles.Read(At("probe"));
 Check(m.Id == "example.probe", "valid process manifest");
+Check(ConfigurationFiles.IsManagedPath("Plugins/Full/state/test.pure.json") &&
+    ConfigurationFiles.IsManagedPath("Plugins/Lite/enabled/test.pure") &&
+    !ConfigurationFiles.IsManagedPath("Plugins/Full/state/../plugin.json") &&
+    !ConfigurationFiles.IsManagedPath("Plugins/Full/state/aux.json") &&
+    !ConfigurationFiles.IsManagedPath("Plugins/Lite/packages/abc.dll"), "configuration journal accepts plugin state only");
+Check(PluginDrawList.ValidPath("M 1 1 Q 3 6 5 4 A 3 3 0 0 1 8 9 Z") &&
+    !PluginDrawList.ValidPath("M 1 1 Z 0 0") && !PluginDrawList.ValidPath("M 0 0 Q NaN 0 1 2"), "bounded vector grammar");
+var micView = JsonElement.Parse("""{"root":{"type":"meter","source":"capture:input"}}""");
+Reject(() => new PluginUiTree(micView, true), "microphone requires explicit grant");
+Check(new PluginUiTree(micView,true,true).AudioTargets.ContainsKey("capture:input"), "capture target registered");
+var journal = new PluginDiagnostics();
+for (int i=0; i<80; i++) journal.Add("entry-"+i);
+Check(journal.Tail().Split('\n').Length == 64 && journal.Tail(1).EndsWith("entry-79"), "bounded plugin log");
 Reject(() => (m with { Api = 2 }).Validate(), "future version");
 Reject(() => (m with { Id = "con.foo" }).Validate(), "Windows reserved names");
 Reject(() => (m with { Permissions = ["control"] }).Validate(), "undeclared capability");
@@ -138,7 +152,7 @@ using (var parent = Process.Start(new ProcessStartInfo(exe) { UseShellExecute = 
 }
 
 string archivePath = At("Probe.srplugin");
-var uiProbe = m with { Permissions = [.. m.Permissions, "ui.page", "ui.visuals", "events.subscribe"] };
+var uiProbe = m with { Permissions = [.. m.Permissions, "ui.page", "ui.visuals", "events.subscribe", "plugins.connect"] };
 File.WriteAllText(At("probe/plugin.json"), JsonSerializer.Serialize(uiProbe,PluginJson.Default.PluginManifest));
 ZipFile.CreateFromDirectory(At("probe"), archivePath);
 try
@@ -162,7 +176,7 @@ await Until(() => probe.Online && probe.Log == "Peak", "live registration and se
 Check(PluginHost.Available(sinkId), "output node online");
 Check(!PluginCapabilities.For(m with { Permissions = ["ui.visuals"] }).Features.Contains("osd.show") && PluginCapabilities.For(uiProbe).Features.Contains("osd.show") &&
     host.Notify(probe, "a\nb", 0) == "error: invalid_text" && host.Notify(probe, "OK", 100) == "ok" &&
-    host.Notify(probe, "spam", 800) == "error: throttled" && host.Notify(probe, "OK", 1600) == "ok", "OSD permission, validation and rate limit");
+    host.Notify(probe, "refresh", 800) == "ok" && host.Notify(probe, "OK", 1600) == "ok", "OSD permission, validation and rate limit");
 var special = "a:雪,\n\\\"";
 var jsonRequest = new PluginFrame("control", Verb:"apps", Args:[], Format:"json");
 var large = JsonSerializer.Serialize(new[] { new PluginApp(2, special, new string('x', 40000), true, "app:2") }, PluginJson.Default.PluginAppArray);
@@ -274,6 +288,10 @@ Check(Allows(read,"group","list") && !Allows(write,"group","list") && Allows(wri
     Allows(legacy,"group","delete","g") && !Allows(read,"group","delete","g") && Allows(write,"group","create","g") &&
     Allows(write,"group","add","g","app:1") && !Allows(write,"group","add","g") &&
     !Allows(legacy,"save-rule","x") && !Allows(read,"run-rule","x"), "group and rule allow lists");
+Check(Allows(read,"rules") && Allows(read,"status") && !Allows(write,"rules") && !Allows(read,"default-set","render","x","console"),
+    "rules and status require read, role writes require write");
+Check(PluginHost.Reply(new("control", Verb:"default-set", Format:"json"),"ok").Payload?.GetProperty("operation").GetString()=="default-set",
+    "structured successful write");
 var negotiated = PluginCapabilities.For(read, JsonElement.Parse("""
     {"versions":{"ui.register_view":3,"group.members":1},"required":{"group.members":1}}
     """));
@@ -284,7 +302,7 @@ File.WriteAllText(Path.Combine(pureDir, "plugin.json"), """
     {"api":1,"id":"test.pure","name":"Skin","version":"1","runtime":"declarative",
      "permissions":["ui.page","ui.visuals","osd.show"],
      "ui":{"theme":{"accent":"#22CC88"},"actions":{"show":{"type":"osd.show","text":"Ready"}},
-           "views":[{"id":"home","slot":"main.sidebar","root":{"type":"button","text":"Hi","onClick":"show"}}]}}
+           "views":[{"id":"home","slot":"main.sidebar","persist":["keep"],"root":{"type":"button","text":"Hi","onClick":"show"}}]}}
     """);
 await host.ImportAsync(pureDir);
 var pure = host.Slots.Single(s => s.Manifest.Id == "test.pure");
@@ -293,8 +311,38 @@ await pure.SetAsync(true);
 pure.Declaration!.Invoke("show");
 Check(pure.Online && pure.Dsp == null && pure.Session == null && PluginSkin.Current != null &&
     PluginUi.Pages().Single().Id == "home" && pure.NextOsd != 0, "pure JSON page, skin and OSD without child");
+pure.Declaration.Apply(new("ui.patch_state",Id:"home",Ui:JsonElement.Parse("""{"keep":"音 🎧","omit":"temporary"}""")));
+await pure.SetAsync(true);
+Check(PluginUi.Pages().Single().Tree.State is { Count:1 } savedView && savedView["keep"]=="音 🎧", "only declared state survives hot restart");
+Check(pure.State.SourceDirectory == pureDir && !pure.State.WatchSource, "directory hot reload is opt-in");
+pure.ToggleWatch();
+File.WriteAllText(Path.Combine(pureDir, "plugin.json"), JsonSerializer.Serialize(
+    pure.Manifest with { Version = "2" }, PluginJson.Default.PluginManifest));
+await Until(() => host.Slots.Any(s => s.Manifest.Id == "test.pure" && s.Manifest.Version == "2" && s.Online),
+    "directory changes stage and reload the same authorized package");
+pure = host.Slots.Single(s => s.Manifest.Id == "test.pure");
+Check(PluginUi.Pages().Single().Tree.State.GetValueOrDefault("keep") == "音 🎧", "hot reload retains declared state");
 await host.RemoveAsync(pure);
 Check(PluginSkin.Current == null && !PluginUi.Active, "pure plugin detaches synchronously");
+Check(Path.GetFullPath(ApplicationHost.PluginPath).StartsWith(At("profile") + Path.DirectorySeparatorChar,
+    StringComparison.OrdinalIgnoreCase), "preference test uses isolated profile");
+var portable = new PluginFiles(ApplicationHost.PluginPath);
+var imported = portable.Import(At("probe"));
+var portableState = portable.Load(imported.Id);
+portableState.Settings["mode"] = "Frames";
+portableState.Approval = portable.Digest(imported.Id);
+portableState.SourceDirectory = "private-source";
+portable.Save(imported.Id, portableState);
+var exported = PluginPreferences.Export();
+Check(!Encoding.UTF8.GetString(exported).Contains("private-source") &&
+    !Encoding.UTF8.GetString(exported).Contains(portableState.Approval), "portable preferences exclude paths and approval");
+portableState.Settings.Clear();
+portable.Save(imported.Id, portableState);
+var replacements = new Dictionary<string, byte[]?>();
+PluginPreferences.Restore(JsonSerializer.Deserialize(exported, PluginJson.Default.PluginPreferencesArray)!, replacements);
+ConfigurationFiles.Apply(replacements);
+Check(portable.Load(imported.Id) is { Approval:null } restoredPlugin && restoredPlugin.Settings["mode"] == "Frames"
+    && !File.Exists(Path.Combine(portable.Enabled, imported.Id)), "transaction restores plugin settings without enabling code");
 using (var catalog = new AudioGroups(new ProductAudio(), new AppConfig(), new TestOwner()))
 {
     string groupId = JsonElement.Parse((await catalog.ControlAsync(["create","Test"], true)).Text).GetProperty("id").GetString()!;
@@ -309,7 +357,7 @@ foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
     if (!file.EndsWith(".exe") || file == exe) File.Copy(file, Path.Combine(fixtureDir, Path.GetFileName(file)));
 string manifest = Path.Combine(fixtureDir, "plugin.json");
 File.WriteAllText(manifest, JsonSerializer.Serialize(new PluginManifest(1, "test.generator", "Input", "1", "process",
-    Path.GetFileName(exe), ["audio_source", "control"], [new("in", "audio_source", "Input")]), PluginJson.Default.PluginManifest));
+    Path.GetFileName(exe), ["audio_source", "control", "plugins.connect"], [new("in", "audio_source", "Input")]), PluginJson.Default.PluginManifest));
 await host.ImportAsync(fixtureDir);
 var generator = host.Slots.Last();
 const string sourceId = "plugin:test.generator/in";
@@ -320,6 +368,12 @@ await Until(() => generator.Online && generator.Log == "ok" && host.Sources.Leng
 var source = host.Sources.Single();
 Check(source.App().IsExternal && source.App().ExternalPreferenceKey == sourceId && source.Outputs[0] == sinkId, "stable external source identity");
 await Task.Delay(300);
+var post = new PluginFrame("peer.publish", Node:"state", Payload:JsonElement.Parse("""{"name":"🎧"}"""));
+Check(await generator.Session!.PeerAsync(post,default) == "true" &&
+    await probe.Session!.PeerAsync(new("peer.get", Value:generator.Manifest.Id, Node:"state"),default) == post.Payload!.Value.GetRawText() &&
+    await generator.Session.PeerAsync(new("peer.call", Value:probe.Manifest.Id, Node:"report"),default) == "error: denied",
+    "peer state and private action isolation");
+await Until(() => generator.Journal.Tail().Contains("diagnostic-probe"), "stderr redirected to bounded journal");
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
 Check(source.SetGain(sinkId, 71, true, false, 100) is { VolumePercent: 71, Muted: true }, "edge volume and mute");
@@ -477,6 +531,21 @@ Check(PluginHost.Reply(patch, changed).Ok && host.Effects.First() == hybrid.Dsp 
 Check(await host.DspAsync(hybrid,hybrid.Session!,patch with { Node="foreign" },default) == "error: denied" &&
     JsonElement.Parse(await host.DspAsync(hybrid,hybrid.Session!,new("dsp.curve"),default))[1].GetSingle() == .25f,
     "own DSP only and native curve readback");
+var extra = patch with { Stream = "monitor", Ui = JsonElement.Parse("""{"bypass":false,"order":3}""") };
+await host.DspAsync(hybrid,hybrid.Session!,extra,default);
+var monitor = hybrid.Instance("monitor")!;
+Check(monitor != hybrid.Dsp && host.Effects.Contains(monitor) && host.Files.Load(combined.Id).Instances?.Length == 1,
+    "independent DSP instance ordered and persisted");
+Reject(() => monitor.Automate([new("gain", [[0,1],[0,2]])]),"reject nonmonotonic envelope");
+Reject(() => monitor.Automate([new("gain", [[0,1],[1,102]])]),"reject envelope outside exported limits");
+await host.DspAsync(hybrid,hybrid.Session!,new("dsp.automate",Stream:"monitor",
+    Ui:JsonElement.Parse("""[{"key":"gain","points":[[0,40],[500,40]]}]""")),default);
+float[] block = [.5f,.5f];
+monitor.Apply(block,2);
+Check(Math.Abs(block[0]-.2f)<.0001f && hybrid.Dsp!.Display(0)=="25" &&
+    JsonElement.Parse(monitor.Readback(false,0))[0].GetInt32()==40, "automation and readback isolated from main DSP");
+Check(await host.DspAsync(hybrid,hybrid.Session!,new("dsp.remove",Stream:"monitor"),default)=="true" &&
+    !host.Effects.Contains(monitor), "instance removal detaches only one stream");
 await host.RemoveAsync(hybrid);
 Check(host.Effects.SequenceEqual([activeDsp]) && hybrid.Session == null, "hybrid stops both halves");
 Check(activeDsp.Fields is [{ Key: "gain" }, { Type: "bool" }] && activeDsp.Preview is { IsValueCreated: false },

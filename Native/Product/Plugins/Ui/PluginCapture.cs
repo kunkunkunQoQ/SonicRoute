@@ -9,6 +9,7 @@ internal sealed class PluginCapture : IDisposable
     private const int Size = PluginAnalysis.Size;
     private readonly float[] _mono = new float[Size];
     private readonly CancellationTokenSource? _stop;
+    internal volatile PluginSink[] Taps = [];
     private long _last;
     private int _cursor;
     internal static string? Target(AudioAppInfo app)
@@ -32,7 +33,8 @@ internal sealed class PluginCapture : IDisposable
 #endif
         if (value.StartsWith("app:", StringComparison.Ordinal) && int.TryParse(value.AsSpan(4), out int pid) && pid > 0)
             return "app:" + pid.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        PluginManifest.Check(value.StartsWith("device:", StringComparison.Ordinal) && value.Length > 7 ||
+        PluginManifest.Check(value.StartsWith("capture:", StringComparison.Ordinal) && value.Length > 8 ||
+            value.StartsWith("device:", StringComparison.Ordinal) && value.Length > 7 ||
             value.StartsWith("group:", StringComparison.Ordinal) && value.Length > 6 ||
             value.StartsWith("plugin:", StringComparison.Ordinal) && value.Length > 7);
         return value;
@@ -45,10 +47,20 @@ internal sealed class PluginCapture : IDisposable
         var token = _stop.Token;
         _ = Task.Factory.StartNew(() =>
         {
-            void Packet(CapturedPcm p) { if (!p.Silent) Write(p.Span); }
+            void Packet(CapturedPcm p)
+            {
+                if (p.Silent) return;
+                if (PluginHost.Current?.Effects is { Length: > 0 } effects)
+                    foreach (var dsp in effects)
+                        if (dsp.Matches(key, null, null)) dsp.Apply(p.Samples.AsSpan(0, p.SampleCount), key.GetHashCode());
+                foreach (var sink in Taps) if (sink.Online) sink.Write(p);
+                Write(p.Span);
+            }
             try
             {
-                if (key.StartsWith("device:", StringComparison.Ordinal))
+                if (key.StartsWith("capture:", StringComparison.Ordinal))
+                    ProcessCapture.RunEndpoint(key[8..], token, Packet, Flow.Capture);
+                else if (key.StartsWith("device:", StringComparison.Ordinal))
                     ProcessCapture.RunEndpoint(key[7..], token, Packet);
                 else
                     ProcessCapture.Run(key == "system" ? (uint)Environment.ProcessId : uint.Parse(key.AsSpan(4)),

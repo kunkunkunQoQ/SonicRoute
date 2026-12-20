@@ -110,7 +110,7 @@ internal sealed partial class MainWindowShell
         }
         float width = Math.Min(54, UiPrimitives.MeasureTextWidth(nav.Badge, 10, 600) + 12);
         var badge = new UiRect(row.Right - 8 - width, row.CenterY - 8, width, 16);
-        g.FillRoundedRect(badge, 8, ink);
+        g.FillRoundedRect(badge, UiMetrics.ControlRadius(8), ink);
         g.DrawText(nav.Badge, badge, UiThemePalette.Luminance(ink) > .179 ? UiColor.Black : UiColor.White,
             10, 600, UiTextAlign.Center);
         return width + 12;

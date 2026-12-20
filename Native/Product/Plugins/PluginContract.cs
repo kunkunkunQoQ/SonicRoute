@@ -26,7 +26,7 @@ internal sealed class PluginDefaultConverter : JsonConverter<string>
 internal sealed record PluginField(string Key, string Name, string[] Choices,
     [property: JsonConverter(typeof(PluginDefaultConverter))] string Default,
     string Type = "enum", int? Min = null, int? Max = null, int? MaxLength = null,
-    Dictionary<string, string>? Names = null, int Scale = 1, string? Unit = null)
+    Dictionary<string, string>? Names = null, int Scale = 1, string? Unit = null, string? Picker = null)
 {
     public string[] Choices { get; init; } = Choices ?? [];
     internal string Label => PluginManifest.Localize(Name, Names);
@@ -43,13 +43,14 @@ internal sealed record PluginField(string Key, string Name, string[] Choices,
 
     internal void Validate()
     {
+        PluginManifest.Check(Picker == null || Type == "string" && Picker is "app" or "device" or "capture" or "group" or "file" or "folder");
         PluginManifest.Check(PluginManifest.Identifier(Key) && PluginManifest.Label(Name) &&
             (Names == null || Names.Values.All(PluginManifest.Label)) &&
-            (Type == "enum" ? Choices.Length is >= 2 and <= 64 && Choices.All(PluginManifest.Label) &&
+            (Type == "enum" ? Choices.Length is >= 2 and <= 512 && Choices.All(PluginManifest.Label) &&
                 Choices.Distinct().Count() == Choices.Length : Choices.Length == 0) &&
             (Type == "int" ? (Min ?? 0) >= -1_000_000_000 && (Max ?? 100) <= 1_000_000_000 &&
                 (Min ?? 0) < (Max ?? 100) : Min == null && Max == null) &&
-            (Type == "string" ? (MaxLength ?? 128) is >= 1 and <= 128 : MaxLength == null) &&
+            (Type == "string" ? (MaxLength ?? 128) is >= 1 and <= 4096 : MaxLength == null) &&
             (Type == "int" ? Scale is >= 1 and <= 10000 && (Unit == null || Unit.Length <= 16 && PluginManifest.Label(Unit))
                 : Scale == 1 && Unit == null) && Accepts(Default));
     }
@@ -59,7 +60,7 @@ internal sealed record PluginField(string Key, string Name, string[] Choices,
 }
 
 internal sealed record PluginNode(string Id, string Kind, string Name, PluginField? Parameter = null,
-    Dictionary<string, string>? Names = null, PluginField[]? Parameters = null)
+    Dictionary<string, string>? Names = null, PluginField[]? Parameters = null, bool PreFader = false, bool Public = false, PluginEnvelope[]? Automation = null)
 {
     internal string Label => PluginManifest.Localize(Name, Names);
     internal PluginField[] Fields => Parameters ?? (Parameter == null ? [] : [Parameter]);
@@ -110,14 +111,17 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
                 (HasProcess || HasDsp) && Ui == null && Entry != null &&
                 Entry.EndsWith(HasProcess ? ".exe" : ".dll", StringComparison.OrdinalIgnoreCase))
             && (Runtime == "hybrid" ? DspEntry?.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) == true : DspEntry == null)
-            && Permissions is { Length: > 0 and <= 16 } && Nodes is { Length: <= 32 });
+            && Permissions is { Length: > 0 and <= 64 } && Nodes is { Length: <= 256 });
         var expected = new HashSet<string>();
         var keys = new HashSet<string>();
         foreach (var n in Nodes)
         {
             Check(n != null && Identifier(n.Id) && keys.Add(n.Id) && Label(n.Name) && (n.Names == null || n.Names.Values.All(Label)));
             Check(n.Kind == "audio_dsp" ? HasDsp && !expected.Contains(n.Kind) :
-                HasProcess && n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action");
+                HasProcess && n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action" or "automation_condition");
+            Check(n.Automation == null || n.Kind == "audio_dsp" && n.Automation.Length <= 256 && n.Automation.All(a => a != null && a.Valid()));
+            Check((!n.Public || n.Kind == "automation_action" && Permissions.Contains("plugins.connect")) &&
+                (!n.PreFader || n.Kind == "audio_sink"));
             if (n.Parameter != null || n.Parameters != null)
             {
                 Check(n.Kind is "automation_action" or "automation_trigger" &&
@@ -132,10 +136,11 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             expected.Add(n.Kind);
         }
         Check(HasDsp == expected.Contains("audio_dsp"));
+        if (HasDsp && Permissions.Contains("audio.capture")) expected.Add("audio.capture");
         if (HasProcess || Ui != null)
             foreach (string p in Permissions)
-                if (p is "control" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "audio.analysis" or "osd.show" ||
-                    p == "events.subscribe" && HasProcess)
+                if (p is "control" or "audio.capture" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "audio.analysis" or "osd.show" ||
+                    HasProcess && p is "events.subscribe" or "audio.background" or "plugins.connect" or "ui.shell")
                     expected.Add(p);
         Check(!expected.Contains("control") || !expected.Overlaps(["control.read", "control.write"]));
         if (DriverInstaller is { } installer)
@@ -147,7 +152,7 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
         Check(Permissions.Length == expected.Count && expected.SetEquals(Permissions));
         Ui?.Validate(this);
         keys.Clear();
-        Check(SettingsSchema == null || SettingsSchema.Length <= 32);
+        Check(SettingsSchema == null || SettingsSchema.Length <= 256);
         foreach (var field in SettingsSchema ?? [])
         {
             Check(field != null && keys.Add(field.Key));
@@ -160,6 +165,8 @@ internal sealed record PluginRoute(string[] Outputs, int Volume, bool Muted, Dic
 internal sealed record PluginState
 {
     public string? Approval { get; set; }
+    public string? SourceDirectory { get; set; }
+    public bool WatchSource { get; set; }
     public bool Tripped { get; set; }
     public string? LastError { get; set; }
     public Dictionary<string, string> Settings { get; init; } = [];
@@ -170,7 +177,9 @@ internal sealed record PluginState
     public string? Target { get; set; }
     public string? Edge { get; set; }
     public int DspOrder { get; set; }
+    public PluginEffect[]? Instances { get; set; }
     public bool DspBypass { get; set; }
+    public Dictionary<string, Dictionary<string,string>>? ViewState { get; set; }
 }
 
 internal sealed record PluginFrame(string Type, string? Token = null, int Api = 1, string? Node = null,
@@ -178,7 +187,7 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
     string? Id = null, bool Ok = false, string? Text = null, string? Verb = null, string[]? Args = null,
     Dictionary<string, string>? Settings = null, string? Data = null, string[]? Nodes = null, JsonElement? Ui = null,
     PluginCapabilities? Capabilities = null, string? Format = null, JsonElement? Payload = null,
-    Dictionary<string, string>? Parameters = null);
+    Dictionary<string, string>? Parameters = null, string? Language = null, string? Edition = null, string? Version = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]
@@ -187,10 +196,17 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
 [JsonSerializable(typeof(PluginNavPatch))]
 [JsonSerializable(typeof(PluginFrame))]
 [JsonSerializable(typeof(PluginState))]
+[JsonSerializable(typeof(PluginPreferences[]))]
 [JsonSerializable(typeof(PluginEvent))]
+[JsonSerializable(typeof(PluginWrite))]
+[JsonSerializable(typeof(PluginStatus))]
+[JsonSerializable(typeof(PluginRule[]))]
 [JsonSerializable(typeof(PluginApp[]))]
 [JsonSerializable(typeof(GroupResult))]
 [JsonSerializable(typeof(PluginGroupResult))]
+[JsonSerializable(typeof(int[]))]
+[JsonSerializable(typeof(PluginEnvelope[]))]
+[JsonSerializable(typeof(PluginEffect[]))]
 [JsonSerializable(typeof(PluginDspInfo))]
 [JsonSerializable(typeof(PluginTarget[]))]
 [JsonSerializable(typeof(PluginPreset[]))]

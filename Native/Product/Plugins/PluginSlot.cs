@@ -22,7 +22,8 @@ internal sealed partial class PluginSlot
     internal volatile PluginUi? Declaration;
     internal TaskCompletionSource? Registered;
     internal volatile PluginDsp? Dsp;
-    internal volatile string Log = "";
+    internal readonly PluginDiagnostics Journal = new();
+    internal string Log { get => Journal.Latest; set => Journal.Add(value); }
     internal bool Enabled => State.Approval != null;
     internal bool Online => Manifest.HasProcess ? Session?.Online == true : Dsp != null || Declaration?.Online == true;
     internal string Address(PluginNode node) => "plugin:" + Manifest.Id + "/" + node.Id;
@@ -57,6 +58,7 @@ internal sealed partial class PluginSlot
         State.DspOrder = order;
         try { Save(); }
         catch { State.DspOrder = previous; throw; }
+        Dsp?.Bind(State);
         Host.RefreshEffects();
     }
 
@@ -98,10 +100,13 @@ internal sealed partial class PluginSlot
             try { Save(); }
             catch { State.Settings[field.Key] = previous; throw; }
         }
-        if (Session is { Online: true } session && !session.Send(new("configure", Settings: Settings(), Data: Files.Data(Manifest.Id))))
+        if (Session is { Online: true } session && !session.Send(Configuration()))
             throw new IOException("Plugin busy");
         return Dsp != null;
     }
+
+    internal PluginFrame Configuration() => new("configure", Settings: Settings(), Data: Files.Data(Manifest.Id),
+        Edition: BuildIdentity.Edition, Version: BuildIdentity.ProductVersion, Language: L10n.CurrentLanguage);
 
     internal void Verify(string expected)
     {
@@ -130,6 +135,8 @@ internal sealed partial class PluginSlot
     internal async Task SetAsync(bool enable, bool shutdown = false, long order = 0)
     {
         if (enable && Host.SafeMode) throw new InvalidOperationException(L10n.T("Plugin.SafeMode"));
+        if (!Manifest.HasProcess && Online) PluginUi.Changed("plugin", "offline", Manifest.Id);
+        StopWatching();
         if (Declaration is { } ui)
         {
             await Host.OnUiAsync(ui.Detach).ConfigureAwait(false);
@@ -142,12 +149,15 @@ internal sealed partial class PluginSlot
             _stop.Dispose();
             _stop = null;
         }
+        FlushView();
         if (Dsp is { } prior)
         {
             Dsp = null;
             Host.RefreshEffects();
+            bool clean = ReleaseInstances();
             prior.Dispose();
-            if (shutdown && !prior.Bypassed && !State.Tripped) { State.Approval = _digest; Save(); }
+            LogFault(prior, Manifest.Id);
+            if (shutdown && clean && !prior.Bypassed && !State.Tripped) { State.Approval = _digest; Save(); }
         }
         if (shutdown) return;
         State.Tripped = false;
@@ -163,9 +173,20 @@ internal sealed partial class PluginSlot
         {
             // Keep approval off disk while untrusted native code is loaded:
             // after a host crash this DLL cannot create a restart loop.
+            if (!Manifest.Grants.Contains("audio.capture"))
+            {
+                if (State.Target?.StartsWith("capture:", StringComparison.Ordinal) == true) State.Target = State.Edge = null;
+                State.Instances = State.Instances?.Where(i => i.Target?.StartsWith("capture:", StringComparison.Ordinal) != true).ToArray();
+            }
             Dsp = new(PluginFiles.Resolve(DirectoryPath, Manifest.DspEntry ?? Manifest.Entry), State);
+            try
+            {
+                Dsp.Automate(Automation);
+                foreach (var effect in State.Instances ?? []) UpdateInstance(effect.Id, effect, false);
+            }
+            catch { ReleaseInstances(); Dsp.Dispose(); Dsp = null; throw; }
             State.Approval = _digest;
-            if (!Manifest.HasProcess) { Host.RefreshEffects(); return; }
+            if (!Manifest.HasProcess) { Watch(); Host.RefreshEffects(); PluginUi.Changed("plugin", "online", Manifest.Id); return; }
         }
         else
         {
@@ -178,7 +199,7 @@ internal sealed partial class PluginSlot
                     await Host.OnUiAsync(() => Declaration.Attach(declaration)).ConfigureAwait(false);
                 }
                 Save();
-                if (Manifest.Ui != null) return;
+                if (Manifest.Ui != null) { Watch(); PluginUi.Changed("plugin", "online", Manifest.Id); return; }
             }
             catch
             {
@@ -190,6 +211,7 @@ internal sealed partial class PluginSlot
         string path = PluginFiles.Resolve(DirectoryPath, Manifest.Entry);
         _stop = new();
         _worker = SuperviseAsync(path, _stop.Token);
+        Watch();
     }
 
     private async Task SuperviseAsync(string path, CancellationToken token)
@@ -204,7 +226,7 @@ internal sealed partial class PluginSlot
                 Session = new(this);
                 await Session.RunAsync(path, token).ConfigureAwait(false);
             }
-            catch (Exception ex) { if (!token.IsCancellationRequested) State.LastError = ex.GetType().Name + " " + ex.Message; }
+            catch (Exception ex) { if (!token.IsCancellationRequested) Log = State.LastError = ex.GetType().Name + " " + ex.Message; }
             finally { Session = null; Registered?.TrySetCanceled(); }
             if (token.IsCancellationRequested) return;
             if (Environment.TickCount64 - start >= 60000) failures = 0;
@@ -212,11 +234,14 @@ internal sealed partial class PluginSlot
             {
                 State.Approval = null;
                 State.Tripped = true;
+                StopWatching();
                 if (Dsp is { } effect)
                 {
                     Dsp = null;
                     Host.RefreshEffects();
+                    ReleaseInstances();
                     effect.Dispose();
+                    LogFault(effect, Manifest.Id);
                 }
                 try { Save(); } catch (Exception ex) { ExceptionDiagnostics.Record("Plugins.Trip", ex); }
                 return;
@@ -226,15 +251,20 @@ internal sealed partial class PluginSlot
         }
     }
 
-    internal async Task<string> TriggerAsync(PluginNode node, string? value, CancellationToken token)
+    internal async Task<string> TriggerAsync(PluginNode node, string? value, CancellationToken token, System.Text.Json.JsonElement? payload = null, bool json = false)
     {
         string key = PluginHost.Option(Address(node), value);
+        var run = PluginRun.Current.Value = new(payload);
         foreach (var rule in AutoRuleStore.ReadSnapshot().Rules ?? [])
         {
             token.ThrowIfCancellationRequested();
             if (rule.Enabled && rule.Trigger == AutoRuleTrigger.Plugin && rule.TriggerApp == key)
-                await AutoRuleService.ExecutePluginAsync(rule, token).ConfigureAwait(false);
+            {
+                var outcome = await AutoRuleService.ExecutePluginAsync(rule, token).ConfigureAwait(false);
+                if (json && (outcome.Busy || outcome.Canceled || outcome.Failed > 0))
+                    return "error: " + (run.Reason ?? (outcome.Busy ? "busy" : outcome.Canceled ? "canceled" : "failed"));
+            }
         }
-        return "ok";
+        return json ? run.Payload?.GetRawText() ?? "null" : "ok";
     }
 }

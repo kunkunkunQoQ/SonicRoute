@@ -352,10 +352,12 @@ internal static partial class LocalAppOutputMirrors
                 string? group = effects is { Length: > 0 } ? PcRoutingApi.Groups?.EffectGroup(_dspKey) : null;
                 if (plugins != null)
                 {
+                    foreach (var output in outputs)
+                        if (output.Player is PluginSink { Dry: true } direct) direct.Write(pcm);
                     PluginEffects.Apply(effects, _dspKey, group, null, ProcessId, pcm, ref branch);
                     foreach (var output in outputs)
                     {
-                        if (output.Player is not PluginSink target) continue;
+                        if (output.Player is not PluginSink { Dry: false } target) continue;
                         var packet = PluginEffects.Apply(effects, _dspKey, group, output.Id, ProcessId, pcm, ref branch);
                         target.Write(packet);
                         if (packet != pcm) packet.Release();
@@ -363,7 +365,7 @@ internal static partial class LocalAppOutputMirrors
                 }
                 PushDesktop(outputs, pcm, effects, group);
 #if SONICROUTE_PHONE
-                PushToPhones(outputs, pcm);
+                PushToPhones(outputs, pcm, effects, group, ref branch);
                 PushWindows(pcm);
 #endif
                 if (measure)
@@ -394,14 +396,24 @@ internal static partial class LocalAppOutputMirrors
         }, _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
 #if SONICROUTE_PHONE
-        private static void PushToPhones(Sink[] outputs, CapturedPcm pcm)
+        private void PushToPhones(Sink[] outputs, CapturedPcm pcm, PluginDsp[]? effects, string? group, ref CapturedPcmPool? branch)
         {
             int first = 0;
             while (first < outputs.Length && outputs[first].Pcm == null) first++;
             if (first == outputs.Length) return;
             var floats = pcm.Span;
             var metrics = pcm.Silent ? (0, 0f) : AndroidPcmSource.Measure(floats);
-            for (int i = first; i < outputs.Length; i++) outputs[i].Pcm?.WriteMeasured(floats, metrics);
+            for (int i = first; i < outputs.Length; i++)
+            {
+                if (outputs[i].Pcm is not { } phone) continue;
+                var audio = PluginEffects.Apply(effects, _dspKey, group, outputs[i].Id, ProcessId, pcm, ref branch);
+                if (audio == pcm) phone.WriteMeasured(floats, metrics);
+                else
+                {
+                    try { phone.WriteMeasured(audio.Span, AndroidPcmSource.Measure(audio.Span)); }
+                    finally { audio.Release(); }
+                }
+            }
         }
 #endif
     }

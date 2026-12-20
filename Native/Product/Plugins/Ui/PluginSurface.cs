@@ -20,7 +20,7 @@ internal sealed class PluginSurface : IDisposable
 
     internal PluginSurface(int width, int height)
     {
-        PluginManifest.Check(width is > 0 and <= 2048 && height is > 0 and <= 2048 && width * height <= 2_097_152);
+        PluginManifest.Check(width is > 0 and <= 16384 && height is > 0 and <= 16384 && width * height <= 33_554_432);
         Width = width;
         Height = height;
         _pixels = new byte[width * height * 4];

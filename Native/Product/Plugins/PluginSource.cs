@@ -13,14 +13,42 @@ internal sealed class PluginSource : IDisposable
         internal readonly string Id = id;
         internal int DspStream;
         internal readonly PluginSink? Plugin = PluginHost.IsSink(id) ? new(id) : null;
-        internal readonly DesktopMirrorPlayer? Player = PluginHost.IsSink(id) ? null :
+        internal readonly DesktopMirrorPlayer? Player = PluginHost.IsSink(id) || PcRoutingApi.IsPhoneOutputDevice(id) ? null :
             new(AudioService.IsSystemDefault(id) ? null : id, new MirrorMeasurement());
+#if SONICROUTE_PHONE
+        private AndroidPhonePcmPlayer? _phone;
+        internal AndroidPcmSource? Pcm;
+        internal void Connect()
+        {
+            if (!PcRoutingApi.IsPhoneOutputDevice(Id)) return;
+            Pcm = new();
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(7));
+            _phone = PcRoutingApi.CreatePhonePcmPlayer(Pcm, Id, timeout.Token);
+            try
+            {
+                _phone.VerifyBeforePlaybackAsync(timeout.Token).GetAwaiter().GetResult();
+                _phone.Play();
+            }
+            catch { Dispose(); throw; }
+        }
+        internal bool Healthy => _phone?.Failure == null;
+#endif
         internal void Gain(float level)
         {
+#if SONICROUTE_PHONE
+            if (Pcm != null) Pcm.HeaderGain = level;
+#endif
             if (Plugin != null) Plugin.Gain = level;
             Player?.SetGain((int)MathF.Round(100 * level), level == 0);
         }
-        public void Dispose() { Plugin?.Dispose(); Player?.Dispose(); }
+        public void Dispose()
+        {
+#if SONICROUTE_PHONE
+            _phone?.Dispose();
+#endif
+            Plugin?.Dispose();
+            Player?.Dispose();
+        }
     }
 
     internal readonly PluginSession Session;
@@ -83,8 +111,10 @@ internal sealed class PluginSource : IDisposable
                         Analysis?.Write(packet.Span);
                         var effects = _slot.Host.Effects;
                         var group = _group;
-                        PluginEffects.Apply(effects, _key, group, null, Id.GetHashCode(), packet, ref wet);
                         var outputs = _outputs;
+                        foreach (var output in outputs)
+                            if (output.Plugin is { Dry: true } dry) dry.Write(packet);
+                        PluginEffects.Apply(effects, _key, group, null, Id.GetHashCode(), packet, ref wet);
                         for (int i = 0; i < outputs.Length; i++)
                         {
                             var lead = outputs[i].Player?.DeviceLeadAt(now) ?? 0;
@@ -94,11 +124,15 @@ internal sealed class PluginSource : IDisposable
                         for (int i = 0; i < outputs.Length; i++)
                         {
                             var output = outputs[i];
+                            if (output.Plugin?.Dry == true) continue;
                             var delivered = PluginEffects.Apply(effects, _key, group, output.Id,
                                 output.DspStream, packet, ref wet);
                             int target = MirrorSyncPlanner.TargetLeadFor(leads[..outputs.Length], i);
                             output.Player?.Write(delivered, Math.Max(0, target - delays[i]));
                             output.Plugin?.Write(delivered);
+#if SONICROUTE_PHONE
+                            output.Pcm?.Write(delivered.Span);
+#endif
                             if (delivered != packet) delivered.Release();
                         }
                     }
@@ -151,7 +185,7 @@ internal sealed class PluginSource : IDisposable
     private void Apply(string[] ids)
     {
         if (_closed) throw new ObjectDisposedException(Id);
-        PluginManifest.Check(ids.Length is > 0 and <= 32 && !ids.Any(id => AudioGroup.IsTarget(id) || PcRoutingApi.IsPhoneOutputDevice(id)));
+        PluginManifest.Check(ids.Length is > 0 and <= 32 && !ids.Any(AudioGroup.IsTarget));
         var previous = _outputs;
         List<Output> next = [];
         try
@@ -159,7 +193,12 @@ internal sealed class PluginSource : IDisposable
             foreach (var id in ids.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var existing = previous.FirstOrDefault(o => o.Id == id && o.Plugin?.Online != false && o.Player?.Failure == null);
-                next.Add(existing ?? new Output(id) { DspStream = HashCode.Combine(Id, id) });
+                var output = existing ?? new Output(id) { DspStream = HashCode.Combine(Id, id) };
+#if SONICROUTE_PHONE
+                if (!output.Healthy) output = new Output(id) { DspStream = HashCode.Combine(Id, id) };
+                if (output != existing) output.Connect();
+#endif
+                next.Add(output);
             }
         }
         catch { foreach (var item in next.Except(previous)) item.Dispose(); throw; }

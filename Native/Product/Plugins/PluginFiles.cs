@@ -168,7 +168,7 @@ internal sealed class PluginFiles(string root)
         var m = JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginManifest)
             ?? throw new InvalidDataException();
         m.Validate();
-        PluginManifest.Check((m.Ui != null || bytes <= 65536 && File.Exists(Resolve(directory, m.Entry))) &&
+        PluginManifest.Check((m.Ui != null || File.Exists(Resolve(directory, m.Entry))) &&
             (m.DspEntry == null || File.Exists(Resolve(directory, m.DspEntry))) &&
             (m.DriverInstaller == null || File.Exists(Resolve(directory, m.DriverInstaller))));
         return m;
@@ -192,7 +192,7 @@ internal sealed class PluginFiles(string root)
         string file = StatePath(id);
         Safe(file);
         if (!File.Exists(file)) return new();
-        PluginManifest.Check(new FileInfo(file).Length <= 1024 * 1024);
+        PluginManifest.Check(new FileInfo(file).Length <= 8 * 1024 * 1024);
         return JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginState) ?? throw new InvalidDataException();
     }
 

@@ -23,7 +23,7 @@ internal sealed unsafe partial class PluginDsp
             PluginManifest.Check(size > 0 && size <= bytes.Length);
             Fields = JsonSerializer.Deserialize(bytes.AsSpan(0, size), PluginJson.Default.PluginFieldArray)
                 ?? throw new InvalidDataException();
-            PluginManifest.Check(Fields.Length <= 32);
+            PluginManifest.Check(Fields.Length <= 256);
             var keys = new HashSet<string>(state.Settings.Keys);
             foreach (var field in Fields)
             {
@@ -68,7 +68,7 @@ internal sealed unsafe partial class PluginDsp
         };
     }
 
-    private float[] SampleCurve(int[] values)
+    private float[] SampleCurve(int[] values, int length = 128, bool normalized = true)
     {
         if (!Enter()) return [];
         // A stuck or slow visual callback must not accumulate thread-pool work.
@@ -79,13 +79,13 @@ internal sealed unsafe partial class PluginDsp
         }
         try
         {
-            var samples = new float[128];
+            var samples = new float[length];
             int count;
             fixed (int* p = values)
             fixed (float* y = samples) count = _curve(p, values.Length, y, samples.Length);
             if (count < 2 || count > samples.Length) return [];
             for (int i = 0; i < count; i++)
-                if (!float.IsFinite(samples[i]) || samples[i] is < 0 or > 1) return [];
+                if (!float.IsFinite(samples[i]) || normalized && samples[i] is < 0 or > 1) return [];
             return count == samples.Length ? samples : samples[..count];
         }
         finally

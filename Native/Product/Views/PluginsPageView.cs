@@ -26,6 +26,11 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         "ui.modify_existing" => L10n.T("Plugin.ModifyAccess"),
         "ui.visuals" => L10n.T("Plugin.VisualAccess"),
         "events.subscribe" => L10n.T("Plugin.EventsAccess"),
+        "audio.capture" => L10n.T("Plugin.CaptureAccess"),
+        "audio.background" => L10n.T("Plugin.BackgroundAccess"),
+        "plugins.connect" => L10n.T("Plugin.Peers"),
+        "ui.shell" => L10n.T("Plugin.Shell"),
+        "automation_condition" => L10n.T("Plugin.Condition"),
         "audio.analysis" => L10n.T("Plugin.AudioAccess"),
         _ => id
     };
@@ -274,10 +279,11 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             if (native) info += "\n" + L10n.T("Plugin.DspHint");
             if (dsp != null) info += $"\n{L10n.T("Plugin.Time")}  {dsp.LastMs:F3} ms   ·   {L10n.T("Plugin.Latency")}  {dsp.Latency / 48d:F2} ms";
             if (slot.Session is { } session) info += "\n" + session.Diagnostics();
-            if (slot.Log is { Length: > 0 } log) info += "\n" + log;
+            slot.RecordFaults();
+            if (slot.Journal.Tail(4) is { Length: > 0 } log) info += "\n" + log;
             if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
-            int rows = (m.SettingsSchema?.Length ?? 0) + (native ? 2 : 0) + (!slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
+            int rows = 1 + (m.SettingsSchema?.Length ?? 0) + (native ? 2 + (slot.State.Instances?.Length ?? 0) : 0) + (!slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
             bottom = details.Bottom + 16 + (rows + (dsp?.Fields.Length ?? 0)) * 38 + (preview != null ? 110 : 0);
             if (pages.Length > 0) bottom += 28 + pages.Length * 38;
         }
@@ -321,6 +327,22 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         g.DrawText(info, details, t.TextSecondary, 12, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
         hit.DescribeText(id + "info", details, info);
         var row = new UiRect(left, details.Bottom + 10, inner, 30);
+        var copy = row with { Width = Math.Min(146, inner * .4f) };
+        UiPrimitives.DrawSecondaryButton(g, t, hit, id + "logs", copy, L10n.T("History.CopyDetail"), !_busy, 12, icon: UiIcon.Copy);
+        _clicks[id + "logs"] = () => actions.ShowNotice(L10n.T(NativeTextClipboard.TryWrite(actions.OwnerWindow.Handle,
+            m.Id + Environment.NewLine + Paths(slot) + Environment.NewLine + slot.Session?.Diagnostics() + Environment.NewLine + slot.Journal.Tail()) ? "History.Copied" : "History.CopyFailed"));
+        if (slot.State.SourceDirectory is { } source && !slot.Host.SafeMode)
+        {
+            var box = new UiRect(right - 44, row.Y, 44, row.Height);
+            string label = L10n.T("Plugin.Watch");
+            g.DrawText(label, new(copy.Right + 10, row.Y, Math.Max(0,box.X - copy.Right - 16), row.Height), t.TextSecondary, 12);
+            Switch(g,t,hit,id + "watch",box,slot.State.WatchSource,label,() =>
+            {
+                if (slot.State.WatchSource || NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, L10n.T("Plugin.WatchConfirm") + "\n" + source))
+                    Work(() => slot.Host.ManageAsync(() => { slot.ToggleWatch(); return Task.CompletedTask; }),slot);
+            });
+        }
+        row = row.Offset(0, 38);
         if (pages.Length > 0) row = NavigationSettings(g, t, hit, pages, row);
         if (m.SettingsSchema is { Length: > 0 } schema)
         {
@@ -346,10 +368,24 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     Curve(g, t, hit, id + "curve", chart, preview.Value);
                 row = row.Offset(0, 110);
             }
-            var targetBox = row;
+            foreach (var instance in slot.State.Instances ?? [])
+            {
+                string tag = id + "instance/" + instance.Id;
+                g.DrawText(instance.Id + "  ·  " + instance.Target?.Replace('\n', ' ') +
+                    (instance.Edge == null ? "" : " → " + instance.Edge), row.Deflate(0,0,42,0),t.TextSecondary,12);
+                UiPrimitives.DrawGhostIconButton(g,t,hit,tag,new(row.Right - 32,row.Y,32,30),UiIcon.Delete,
+                    enabled: dsp != null && !_busy, tooltip: L10n.T("Plugin.Remove"));
+                if (dsp != null) _clicks[tag] = () => Work(() => slot.Host.ManageAsync(() =>
+                    { slot.UpdateInstance(instance.Id, null); return Task.CompletedTask; }), slot);
+                row = row.Offset(0,38);
+            }
+            var targetBox = row.Deflate(0,0,40,0);
+            UiPrimitives.DrawGhostIconButton(g,t,hit,id+"addDsp",new(row.Right-32,row.Y,32,30),UiIcon.Plus,
+                enabled: dsp != null && !_busy, tooltip: L10n.T("Plugin.AddInstance"));
+            if (dsp != null) _clicks[id+"addDsp"] = () => PickDspTarget(slot, targetBox, true);
             var target = slot.State.Target?.Replace('\n', ' ') ?? "—";
             if (slot.State.Edge != null) target += " → " + slot.State.Edge;
-            UiPrimitives.DrawComboBox(g, t, hit, id + "target", row, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
+            UiPrimitives.DrawComboBox(g, t, hit, id + "target", targetBox, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
             _clicks[id + "target"] = () => PickDspTarget(slot, targetBox);
             var order = row.Offset(0, 38);
             var number = order with { X = order.Right - 100, Width = 100 };
@@ -502,11 +538,11 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
     public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt) => false;
     public void Dispose() { _disposed = true; OnDeactivated(); }
 
-    private void PickDspTarget(PluginSlot slot, UiRect box)
+    private void PickDspTarget(PluginSlot slot, UiRect box, bool add = false)
     {
         Work(async () =>
         {
-            var targets = await Task.Run(slot.Host.Targets).ConfigureAwait(false);
+            var targets = await Task.Run(() => slot.Host.Targets(slot.Manifest.Grants.Contains("audio.capture"))).ConfigureAwait(false);
             actions.Host.TryPost(() =>
             {
                 if (_disposed || !_active) return;
@@ -515,7 +551,13 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     var item = targets[int.Parse(c.Key)];
                     Work(() => slot.Host.ManageAsync(() =>
                     {
-                        if (slot.Dsp != null)
+                        if (add)
+                        {
+                            if (slot.Dsp == null || item.Key == null) return Task.CompletedTask;
+                            string name = "fx-" + Guid.NewGuid().ToString("N")[..8];
+                            slot.UpdateInstance(name, slot.Snapshot() with { Id = name, Target = item.Key, Edge = item.Edge });
+                        }
+                        else if (slot.Dsp != null)
                             slot.SetEffect(slot.Snapshot() with { Target = item.Key, Edge = item.Edge });
                         else
                         {

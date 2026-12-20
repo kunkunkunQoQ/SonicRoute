@@ -483,7 +483,10 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     protected override void OnFilesDropped(string[] paths, float xDip, float yDip)
     {
         if (paths.Length == 0 || !IsVisible) return;
-        _activePage?.OnFilesDropped(paths, _hit.HitTest(xDip, yDip)?.Id);
+        bool sent = false;
+        foreach (var path in paths) sent |= DropOnExtension(xDip, yDip, "file", path);
+        var id = _hit.HitTest(xDip, yDip)?.Id;
+        if (!sent && _extension == null && ExtensionAt(id) == null) _activePage?.OnFilesDropped(paths, id);
         Invalidate();
     }
 
@@ -668,6 +671,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (radius > 0f) layer = g.PushRoundedLayer(windowRect, radius);
 
         DrawMainBackdrop(g, windowRect, radius, alreadyClipped: layer != 0);
+        if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, windowRect, radius);
         PluginPainter.Shared(this, g, _theme, windowRect, "main.backdrop", overlay: true);
 #if SONICROUTE_HOLIDAYS
         holiday?.RenderBackdrop(g, _theme, windowRect, HolidaySurfaceKind.MainWindow);
@@ -846,7 +850,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _hit.Add("shell.titleToggle", pillRect, UiCursorKind.Hand, toggleTip + "\n" + L10n.T("Window.DragToMove"));
 
         bool pillHot = _hit.IsHover("shell.titleToggle");
-        if (pillHot) g.FillRoundedRect(pillRect, 7f, _theme.NavHover);
+        if (pillHot) g.FillRoundedRect(pillRect, UiMetrics.ControlRadius(7f), _theme.NavHover);
         UiColor titleFg = _titleTextPressed ? _theme.TextPrimary.WithAlphaFraction(0.7f) : _theme.TextPrimary;
         g.DrawText(WindowTitle, pillRect, titleFg, 13.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
 #if SONICROUTE_HOLIDAYS
@@ -896,7 +900,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         {
             UiColor bg = isClose ? UiColor.FromRgb(0xE8, 0x11, 0x23) : _theme.NavHover;
             if (down) bg = bg.WithAlphaFraction(0.75f);
-            g.FillRoundedRect(rect, 7f, bg);
+            g.FillRoundedRect(rect, UiMetrics.ControlRadius(7f), bg);
         }
 
         UiColor fg = (hot && isClose)

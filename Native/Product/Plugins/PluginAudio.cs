@@ -40,6 +40,7 @@ internal sealed class PluginLevel
 internal sealed class PluginSink : IDisposable
 {
     private readonly PluginSession _session;
+    internal readonly bool Dry;
     private readonly PluginLevel _level;
     private readonly string _stream = Guid.NewGuid().ToString("N");
     private readonly PluginRing _ring;
@@ -48,14 +49,15 @@ internal sealed class PluginSink : IDisposable
     internal PluginSink(string id)
     {
         var (slot, node) = PluginHost.Current!.Nodes("audio_sink").First(n => n.Slot.Address(n.Node) == id);
+        Dry = node.PreFader;
         _level = slot.Levels[id];
         _session = slot.Session ?? throw new IOException();
         _ring = _session.Open(node.Id, _stream);
         if (!Online) { Dispose(); throw new IOException(); }
     }
 
-    internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Gain * _level.Gain);
-    internal void Write(ReadOnlySpan<float> samples) => _ring.Write(samples, Gain * _level.Gain);
+    internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Dry ? 1 : Gain * _level.Gain);
+    internal void Write(ReadOnlySpan<float> samples) => _ring.Write(samples, Dry ? 1 : Gain * _level.Gain);
     public void Dispose() => _session.Close(_stream);
 }
 

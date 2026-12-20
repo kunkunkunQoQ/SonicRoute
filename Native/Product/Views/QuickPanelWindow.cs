@@ -818,6 +818,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             try
             {
                 g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: fastLayer != 0), _theme);
+                if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
                 holiday!.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
                 g.DrawUiCache(surface);
                 _hit.TruncateItems(_staticHitCount);
@@ -846,6 +847,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         try
         {
             g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: roundedLayer != 0), _theme);
+            if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
             holiday?.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
 
             D2dTarget uiTarget = g;
@@ -881,6 +883,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
 #else
         g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme), _theme);
+        if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
         g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
         RenderPanelUi(g, _theme, surfaceW, heightDip);
 #endif
@@ -908,7 +911,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var titleRect = new UiRect(padX, y, titleWidth + 4f, 28f);
         _hit.Add("qp.title", titleRect, UiCursorKind.Hand, L10n.T(_pinned ? "Qp.UnpinPanel" : "Qp.PinPanel"), animateColor: true);
         var titleFill = _hit.InteractionColor("qp.title", theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
-        if (titleFill.A != 0) g.FillRoundedRect(titleRect, 4f, titleFill);
+        if (titleFill.A != 0) g.FillRoundedRect(titleRect, UiMetrics.ControlRadius(4f), titleFill);
         g.DrawText(BuildIdentity.DisplayName, titleRect, _pinned ? theme.Accent : theme.TextPrimary,
             14f, 700, UiTextAlign.Leading, UiVertAlign.Top);
 #if SONICROUTE_HOLIDAYS
@@ -941,9 +944,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         bool outPopOpen = _outputVolumesPopup is { IsPanelOpen: true };
         _hit.Add("qp.outputs", outputsToggleRect, UiCursorKind.Hand,
             L10n.T(outPopOpen ? "Qp.CollapseOutputVolumes" : "Qp.ExpandOutputVolumes"), animateColor: !outPopOpen);
-        g.FillRoundedRect(outputsToggleRect, 8f, outPopOpen ? theme.NavSelected :
+        g.FillRoundedRect(outputsToggleRect, UiMetrics.ControlRadius(8f), outPopOpen ? theme.NavSelected :
             _hit.InteractionColor("qp.outputs", theme.SurfaceBg, theme.NavHover, theme.NavSelected));
-        g.DrawRoundedRect(outputsToggleRect, 8f, outPopOpen ? theme.Accent :
+        g.DrawRoundedRect(outputsToggleRect, UiMetrics.ControlRadius(8f), outPopOpen ? theme.Accent :
             _hit.InteractionColor("qp.outputs", theme.Border, theme.Accent, theme.Accent), 1f);
         g.DrawIcon(UiIcon.ChevronUp, new UiRect(outputsToggleRect.CenterX - 5f, outputsToggleRect.CenterY - 5f, 10f, 10f),
             outPopOpen ? theme.Accent : theme.TextSecondary, 1.8f, outPopOpen ? 180f : 0f);
@@ -954,8 +957,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             _hit.Describe("qp.masterdev", L10n.T("St.Output") + " · " + devName, UiAccessibleRole.ComboBox);
         bool comboHot = _hit.IsHover("qp.masterdev");
         bool comboOpen = _comboPopup is { IsDisposed: false, IsVisible: true };
-        g.FillRoundedRect(masterComboRect, 8f, theme.SurfaceBg);
-        g.DrawRoundedRect(masterComboRect, 8f, comboOpen || comboHot ? theme.Accent : theme.Border, 1f);
+        g.FillRoundedRect(masterComboRect, UiMetrics.ControlRadius(8f), theme.SurfaceBg);
+        g.DrawRoundedRect(masterComboRect, UiMetrics.ControlRadius(8f), comboOpen || comboHot ? theme.Accent : theme.Border, 1f);
         g.DrawIcon(UiIcon.Headphones, new UiRect(masterComboRect.X + 10f, masterComboRect.CenterY - 7f, 14f, 14f), theme.TextPrimary, 1.7f);
         g.DrawText(devName, new UiRect(masterComboRect.X + 30f, masterComboRect.Y, MathF.Max(20f, masterComboRect.Width - 52f), masterComboRect.Height),
             theme.TextPrimary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
@@ -1113,14 +1116,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private void DrawPhoneDropArea(D2dTarget g, UiThemePalette theme, UiRect bounds)
     {
-        g.FillRoundedRect(bounds, 8f, theme.SurfaceBg);
+        g.FillRoundedRect(bounds, UiMetrics.ControlRadius(8f), theme.SurfaceBg);
         int count = _airPlayDrop || _sharedOnlyDrop ? 1 : 2;
         for (int i = 0; i < count; i++)
         {
             bool shared = _sharedOnlyDrop || i == 1;
             var zone = new UiRect(bounds.X + 2f, (i == 1 ? bounds.CenterY : bounds.Y) + 2f,
                 bounds.Width - 4f, bounds.Height / count - 4f);
-            if (_sharedDrop == shared) g.FillRoundedRect(zone, 6f, theme.Overlay);
+            if (_sharedDrop == shared) g.FillRoundedRect(zone, UiMetrics.ControlRadius(6f), theme.Overlay);
             g.PushClip(zone);
             string title = L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropShared" : "WindowsLink.DropExclusive")
                 : _airPlayDrop ? "Dev.SystemDefaultOut" : shared ? "Phone.DropBothPlayTitle" : "Phone.DropComputerOnlyTitle");
@@ -1134,7 +1137,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             g.PopClip();
         }
         if (count == 2) g.DrawLine(bounds.X + 2f, bounds.CenterY, bounds.Right - 2f, bounds.CenterY, theme.Accent, 1f);
-        g.DrawRoundedRect(bounds, 8f, theme.Accent, 2f);
+        g.DrawRoundedRect(bounds, UiMetrics.ControlRadius(8f), theme.Accent, 2f);
     }
 #endif
 
@@ -1389,19 +1392,19 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             if (UiColor.TryParseHex((logical ?? row.MemberOf)?.Color, out var tint))
             {
-                if (logical != null) g.FillRoundedRect(headerRect, 8, tint.WithAlpha(24));
+                if (logical != null) g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8), tint.WithAlpha(24));
                 g.FillRoundedRect(new UiRect(headerRect.X + 1, headerRect.Y + 5, 2.5f, headerH - 10), 1, tint);
             }
         }
 
         if (isCurrent)
         {
-            g.FillRoundedRect(headerRect, 8f, theme.Overlay);
+            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), theme.Overlay);
             g.FillRoundedRect(new UiRect(headerRect.X + 1f, headerRect.Y + 6f, 2.5f, MathF.Max(8f, headerRect.Height - 12f)), 1.25f, theme.Accent);
         }
         else if (row.Expanded)
         {
-            g.FillRoundedRect(headerRect, 8f, theme.SurfaceAlt.WithAlphaFraction(0.55f));
+            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), theme.SurfaceAlt.WithAlphaFraction(0.55f));
         }
 
         // 30x30 Icon button on left + 18x18 real icon + 8x8 AccentInverse mute dot
@@ -1413,7 +1416,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 UiAccessibleRole.CheckBox, row.Muted, row.Available);
         if (row.Available && _hit.IsHover(iconHitId))
         {
-            g.FillRoundedRect(iconBtnRect, 6f, theme.NavHover);
+            g.FillRoundedRect(iconBtnRect, UiMetrics.ControlRadius(6f), theme.NavHover);
         }
 
         var iconBox = new UiRect(iconBtnRect.CenterX - 9f, iconBtnRect.CenterY - 9f, 18f, 18f);
@@ -1479,11 +1482,11 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         _hit.Add(expandId, expandRect, UiCursorKind.Hand, animateColor: !row.Expanded);
         if (_hit.AccessibilityEnabled)
             _hit.Describe(expandId, L10n.T("Exp.MoreOptions") + " · " + row.DisplayName);
-        if (row.Expanded) g.FillRoundedRect(expandRect, 6f, theme.NavSelected);
+        if (row.Expanded) g.FillRoundedRect(expandRect, UiMetrics.ControlRadius(6f), theme.NavSelected);
         else
         {
             UiColor fill = _hit.InteractionColor(expandId, theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
-            if (fill.A != 0) g.FillRoundedRect(expandRect, 6f, fill);
+            if (fill.A != 0) g.FillRoundedRect(expandRect, UiMetrics.ControlRadius(6f), fill);
         }
 
         if (showCompactOutName)
@@ -1584,8 +1587,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 string exitId = $"qp.appexit:{row.HitKey}";
                 _hit.Add(exitId, btnRect, UiCursorKind.Hand, label);
                 bool exitHot = _hit.IsHover(exitId);
-                g.FillRoundedRect(btnRect, 7f, theme.SurfaceBg);
-                g.DrawRoundedRect(btnRect, 7f, exitHot ? theme.Fail : theme.Border, 1f);
+                g.FillRoundedRect(btnRect, UiMetrics.ControlRadius(7f), theme.SurfaceBg);
+                g.DrawRoundedRect(btnRect, UiMetrics.ControlRadius(7f), exitHot ? theme.Fail : theme.Border, 1f);
                 g.DrawText(label, btnRect.Deflate(6f, 0f), exitHot ? theme.Fail : theme.TextPrimary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
                 continue;
             }
@@ -1609,8 +1612,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
 
             if (row.Available && !isNative) bg = _hit.InteractionColor(hitId, bg, theme.SurfaceAlt, theme.NavHover);
-            g.FillRoundedRect(btnRect, 7f, bg);
-            g.DrawRoundedRect(btnRect, 7f, brd, 1f);
+            g.FillRoundedRect(btnRect, UiMetrics.ControlRadius(7f), bg);
+            g.DrawRoundedRect(btnRect, UiMetrics.ControlRadius(7f), brd, 1f);
             DrawDeviceLabel(g, devId, label, btnRect, fg, isNative);
         }
 
@@ -1636,8 +1639,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 UiColor fg = isNativeIn ? theme.DeviceNativeFg : theme.TextPrimary;
                 UiColor brd = isNativeIn ? theme.Accent : hot ? theme.Accent : theme.Border;
 
-                g.FillRoundedRect(btnRect, 7f, bg);
-                g.DrawRoundedRect(btnRect, 7f, brd, 1f);
+                g.FillRoundedRect(btnRect, UiMetrics.ControlRadius(7f), bg);
+                g.DrawRoundedRect(btnRect, UiMetrics.ControlRadius(7f), brd, 1f);
                 DrawDeviceLabel(g, devId, label, btnRect, fg, isNativeIn);
             }
         }
@@ -1693,11 +1696,11 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (enabled)
         {
             UiColor fill = _hit.InteractionColor(id, theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
-            if (fill.A != 0) g.FillRoundedRect(rect, 8f, fill);
+            if (fill.A != 0) g.FillRoundedRect(rect, UiMetrics.ControlRadius(8f), fill);
         }
         var ink = active ? theme.Accent : theme.TextSecondary;
         if (!enabled) ink = ink.WithAlphaFraction(0.5f);
-        g.DrawRoundedRect(rect, 8f, theme.Border, 1);
+        g.DrawRoundedRect(rect, UiMetrics.ControlRadius(8f), theme.Border, 1);
         g.DrawText(label, rect.Deflate(3, 0), ink, 12, 400, UiTextAlign.Center, UiVertAlign.Center);
     }
 

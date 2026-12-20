@@ -8,7 +8,7 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class ApplicationHost
 {
     internal bool PluginSafeMode { get; init; }
-    private static string PluginPath => Path.Combine(AppDataRoot.DirectoryPath, "Plugins", BuildIdentity.Edition);
+    internal static string PluginPath => Path.Combine(AppDataRoot.DirectoryPath, "Plugins", BuildIdentity.Edition);
     internal PluginHost Plugins => PluginHost.Current ?? new PluginHost(PluginPath, _audio, ExecuteControlAsync, this, PluginSafeMode);
     private void StartPlugins()
     {
@@ -111,7 +111,7 @@ internal sealed partial class PluginHost : IDisposable
         if (msg.Args is not { Length: <= 32 } args || args.Contains(null)) return false;
         string? permission = msg.Verb switch
         {
-            "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
+            "rules" or "status" or "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
             "route" or "volume" when args.Length == 2 => "control.read",
             "group" when args is ["list"] or ["status", _] => "control.read",
             "group" when args is ["outputs", _, _, ..] or ["level" or "mute" or "rename" or "add" or "remove", _, _]
@@ -128,15 +128,23 @@ internal sealed partial class PluginHost : IDisposable
         token.ThrowIfCancellationRequested();
         bool json = msg.Format == "json";
         if (msg.Format is not (null or "text" or "json")) return "error: invalid_format";
+        if (msg.Verb == "rules" && msg.Args is [])
+            return JsonSerializer.Serialize((AutoRuleStore.ReadSnapshot().Rules ?? []).Select(r =>
+                new PluginRule(r.Id, r.Name, r.Enabled)).ToArray(), PluginJson.Default.PluginRuleArray);
+        if (msg.Verb == "status" && msg.Args is [])
+            return JsonSerializer.Serialize(new PluginStatus(BuildIdentity.ProductVersion, BuildIdentity.Edition,
+                L10n.CurrentLanguage, ProductAudio.DefaultId(Flow.Render), ProductAudio.DefaultId(Flow.Capture),
+                Slots.Where(s => s.Online).Select(s => s.Manifest.Id).ToArray()), PluginJson.Default.PluginStatus);
         if (msg.Verb == "group") return (await _audio.Groups.ControlAsync(msg.Args!, json).ConfigureAwait(false)).Text;
-        if (json && msg.Verb == "apps" && msg.Args is { Length: <= 1 } args)
+        if (msg.Verb == "apps" && msg.Args is { Length: <= 1 } args)
         {
             int offset = 0;
             if (args.Length != 0 && (!int.TryParse(args[0], System.Globalization.CultureInfo.InvariantCulture, out offset) || offset < 0))
                 return "error: invalid_offset";
-            return JsonSerializer.Serialize(_audio.Apps().Skip(offset).Take(40).Select(a =>
-                new PluginApp(a.ProcessId, a.ProcessName, a.Label, a.HasActiveSession, PluginCapture.Target(a))).ToArray(),
-                PluginJson.Default.PluginAppArray);
+            var apps = _audio.Apps().Skip(offset);
+            return json ? JsonSerializer.Serialize(apps.Select(DescribeApp).ToArray(), PluginJson.Default.PluginAppArray) :
+                JsonSerializer.Serialize(apps.Select(a => new AppSession(a.ProcessId, a.ProcessName, a.Label, a.HasActiveSession)).ToArray(),
+                    AudioJson.Default.AppSessionArray);
         }
         if (msg.Verb == "run-rule")
         {
@@ -144,7 +152,8 @@ internal sealed partial class PluginHost : IDisposable
                 AutoRuleStore.ReadSnapshot().Rules ?? [], out _) is not { Enabled: true } rule) return "error: unavailable";
             var result = await AutoRuleService.ExecutePluginAsync(rule, token).ConfigureAwait(false);
             return result.Busy ? "error: busy" : result.Canceled ? "error: canceled" :
-                result.Failed > 0 || result.Succeeded == 0 ? "error: failed" : "ok";
+                result.Failed > 0 || result.Succeeded == 0 ? "error: failed" : json ?
+                    JsonSerializer.Serialize(new PluginWrite("run-rule", rule.Id, result.Succeeded), PluginJson.Default.PluginWrite) : "ok";
         }
         var request = new ControlRequest(msg.Verb!, msg.Args!);
         return (await _control(JsonSerializer.Serialize(request, HostJson.Default.ControlRequest)).ConfigureAwait(false)).Text;
@@ -162,11 +171,21 @@ internal sealed partial class PluginHost : IDisposable
     internal static async Task<bool> InvokeAsync(AutoRuleStep step, CancellationToken token)
     {
         if (Current is not { } host) return false;
+        if (PluginRun.Current.Value is { } context) context.Reason = null;
         if (step.TargetApp?.Contains("/@page/", StringComparison.Ordinal) == true)
             return host.Shell != null && await host.Shell.OpenPluginPageAsync(step.TargetApp, token).ConfigureAwait(false);
         foreach (var (slot, node) in host.Nodes("automation_action"))
             if (slot.Address(node) == step.TargetApp && slot.Session is { } session)
-                return await session.ActionAsync(node, step.TargetDeviceId, token, step.PluginParameters).ConfigureAwait(false);
+                {
+                    var run = PluginRun.Current.Value;
+                    var result = await session.CallAsync(node, step.TargetDeviceId, token, step.PluginParameters, run?.Payload).ConfigureAwait(false);
+                    if (run != null)
+                    {
+                        run.Reason = result.Ok ? null : result.Text?[..Math.Min(result.Text.Length, 512)];
+                        if (result.Payload != null) run.Payload = result.Payload;
+                    }
+                    return result.Ok;
+                }
         return false;
     }
 
@@ -175,7 +194,7 @@ internal sealed partial class PluginHost : IDisposable
 
     internal void RefreshEffects()
     {
-        lock (_graph) Effects = OrderedEffects().Where(s => s.Online).Select(s => s.Dsp).OfType<PluginDsp>().ToArray();
+        lock (_graph) Effects = OrderedEffects().Where(s => s.Online).SelectMany(s => s.AllEffects()).OrderBy(d => d.Order).ToArray();
     }
 
     internal static bool IsSink(string? id) => id?.StartsWith("plugin:", StringComparison.Ordinal) == true;

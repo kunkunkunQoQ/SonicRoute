@@ -5,14 +5,14 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PluginPainter
 {
-    private static readonly float[] EqualWeights = new float[32];
+    private static readonly float[] EqualWeights = new float[512];
     private static bool NativeControl(UiElement n) => n.Type switch
     {
         "card" or "section_header" or "badge" or "progress" or "accent_button" or "secondary_button" or
         "icon_button" or "checkbox" or "radio" or "settings_switch" or "volume_slider" or "value_slider" or
         "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs" => true,
         "button" or "select" or "text_input" or "app_picker" or "device_picker" or "file_picker" or
-        "slider" or "toggle" or "segmented" => !n.Data.Flag("vertical") && n.Style.ValueKind == JsonValueKind.Undefined,
+        "slider" or "toggle" or "segmented" => !n.Data.Flag("vertical") && !n.Data.Flag("multiline") && n.Style.ValueKind == JsonValueKind.Undefined,
         _ => false
     };
 

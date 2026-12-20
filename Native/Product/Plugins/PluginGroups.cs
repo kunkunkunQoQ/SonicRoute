@@ -14,7 +14,7 @@ internal sealed partial class AudioGroups
                     members.TryGetValue(s.Key, out var m) && m.Group.Id == group)
                 .Select(s => "app:" + s.Pid)
                 .Concat(members.Where(m => m.Value.Group.Id == group)
-                    .Select(m => ExternalTarget(m.Key)).OfType<string>()).Distinct().Take(32).ToArray();
+                    .Select(m => ExternalTarget(m.Key)).OfType<string>()).Distinct().ToArray();
         }
         finally { Monitor.Exit(_levels); }
 

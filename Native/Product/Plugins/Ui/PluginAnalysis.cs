@@ -10,10 +10,38 @@ internal sealed partial class PluginUi
     internal bool InitialReading;
     internal static PluginAnalysis.Track? Analysis(string key) => _analysis?.Tracks.GetValueOrDefault(key);
 
+    private readonly Dictionary<string,(string Key, PluginSink Sink, bool Background)> _taps = [];
+    internal static PluginSink[] Taps(string key) => (_clients ?? []).Where(c => c.Online).SelectMany(c => c._taps.Values
+        .Where(t => t.Key == key && (t.Background || c._views.Values.Any(v => v.Visible))).Select(t => t.Sink)).ToArray();
+
+    private void Tap(PluginFrame f)
+    {
+        PluginManifest.Check(Has("audio.analysis") && f.Node != null &&
+            slot.Manifest.Nodes.Any(n => n.Id == f.Node && n.Kind == "audio_sink"));
+        if (string.IsNullOrEmpty(f.Value))
+        {
+            if (_taps.Remove(f.Node, out var old)) old.Sink.Dispose();
+        }
+        else
+        {
+            var key = PluginCapture.Key(f.Value);
+            bool background = f.Ui?.Flag("background") == true;
+            PluginManifest.Check((key.StartsWith("device:", StringComparison.Ordinal) ||
+                key.StartsWith("capture:", StringComparison.Ordinal) && Has("audio.capture")) &&
+                (!background || Has("audio.background")));
+            var sink = new PluginSink(slot.Address(slot.Manifest.Nodes.First(n => n.Id == f.Node)));
+            if (_taps.Remove(f.Node, out var old)) old.Sink.Dispose();
+            _taps[f.Node] = (key, sink, background);
+        }
+        RefreshAnalysis();
+        Send(new("reply", Id: f.Id, Ok: true));
+    }
+
     internal static void RefreshAnalysis()
     {
         AnalysisDirty = false;
         Dictionary<string, bool>? demand = null;
+        int hz = 1;
         void Add(string key, bool fft)
         {
             demand ??= [];
@@ -29,9 +57,14 @@ internal sealed partial class PluginUi
                     visible = true;
                     foreach (var (key, fft) in view.Tree.AudioTargets) Add(key, fft);
                 }
+            foreach (var tap in client._taps.Values) if (visible || tap.Background) Add(tap.Key, false);
             bool spectrum = client._topics.Contains("audio.fft");
-            if (visible && (spectrum || client._topics.Contains("audio.meter")))
+            if (visible && client._views.Values.Any(v => v.Visible && v.Tree.Audio)) hz = Math.Max(hz, 60);
+            if ((visible || client._background) && (spectrum || client._topics.Contains("audio.meter")))
+            {
+                hz = Math.Max(hz, client._hz);
                 foreach (string key in client._targets) Add(key, spectrum);
+            }
         }
         if (demand == null)
         {
@@ -39,20 +72,28 @@ internal sealed partial class PluginUi
             _analysis = null;
             return;
         }
-        (_analysis ??= new PluginAnalysis(_clients![0].Host)).Update(demand);
+        (_analysis ??= new PluginAnalysis(_clients![0].Host)).Update(demand, hz);
     }
 
     internal static void PublishAnalysis(PluginAnalysis sender)
     {
         foreach (var c in _clients ?? [])
         {
-            if (!c.Online || !c._views.Values.Any(v => v.Visible)) continue;
+            if (!c.Online || !c._background && !c._views.Values.Any(v => v.Visible)) continue;
             foreach (var v in c._views.Values)
                 if (v.Visible && v.Tree.AudioTargets.Any(pair => sender.Tracks.GetValueOrDefault(pair.Key)?.Changed == true))
                     v.Invalidate();
-            foreach (string key in c._targets)
+            if (c._targets.Length == 0 || c.Slot.Session is not { } channel) continue;
+            long now = Environment.TickCount64;
+            if (now < c._due) continue;
+            c._due = now + Math.Max(1, 1000 / c._hz);
+            int n = c._targets.Length;
+            for (int i = 0; i < n && !channel.Congested; i++)
             {
-                if (!sender.Tracks.TryGetValue(key, out var track) || !track.Changed && !c.InitialReading) continue;
+                string key = c._targets[(int)(c._cursor++ % (uint)n)];
+                if (!sender.Tracks.TryGetValue(key, out var track) || !c._background && !c.InitialReading &&
+                    c._sent.GetValueOrDefault(key) == track.Version) continue;
+                c._sent[key] = track.Version;
                 string? context = key == "system" ? null : key;
                 if (c._topics.Contains("audio.meter")) c.Send(c._jsonEvents
                     ? new PluginEvent(key, Level: track.Level).Frame("audio.meter")
@@ -75,11 +116,13 @@ internal sealed class PluginAnalysis(ApplicationHost host) : IDisposable
     private readonly Dictionary<string, PluginCapture> _streams = [];
     private readonly Complex[] _fft = new Complex[Size];
     private IDisposable? _timer;
-    private int _ticks;
+    private int _period;
+    private long _reconcile;
     internal sealed class Track(string key)
     {
         internal string[] Inputs = [key];
         internal bool Fft, Changed;
+        internal long Version;
         internal readonly float[] Bins = new float[32];
         internal float Level = -1;
         private string? _spectrum;
@@ -107,7 +150,7 @@ internal sealed class PluginAnalysis(ApplicationHost host) : IDisposable
         }
     }
 
-    internal void Update(Dictionary<string, bool> demand)
+    internal void Update(Dictionary<string, bool> demand, int hz)
     {
         foreach (string old in Tracks.Keys.Except(demand.Keys).ToArray()) Tracks.Remove(old);
         foreach (var (key, fft) in demand)
@@ -116,7 +159,9 @@ internal sealed class PluginAnalysis(ApplicationHost host) : IDisposable
             track.Fft = fft;
         }
         Reconcile();
-        _timer ??= host.ScheduleOnce(TimeSpan.FromMilliseconds(50), Tick);
+        _period = Math.Max(1, 1000 / hz);
+        _timer?.Dispose();
+        _timer = host.ScheduleOnce(TimeSpan.FromMilliseconds(_period), Tick);
     }
 
     private void Reconcile()
@@ -127,29 +172,34 @@ internal sealed class PluginAnalysis(ApplicationHost host) : IDisposable
             if (key.StartsWith("group:", StringComparison.Ordinal))
                 track.Inputs = host.Audio.Groups.AnalysisMembers(key[6..]) ?? track.Inputs;
             foreach (string source in track.Inputs)
-                if (requested.Count < 32 && !source.StartsWith("group:", StringComparison.Ordinal)) requested.Add(source);
+                if (!source.StartsWith("group:", StringComparison.Ordinal)) requested.Add(source);
         }
         foreach (string key in _streams.Keys.Except(requested).ToArray())
             if (_streams.Remove(key, out var stream)) stream.Dispose();
         foreach (string key in requested)
             if (!_streams.ContainsKey(key)) _streams.Add(key, new(key));
+        foreach (var (key, stream) in _streams) stream.Taps = PluginUi.Taps(key);
         PluginCapture.Attach(_streams);
     }
 
     private void Tick()
     {
         if (_timer == null) return;
-        if (++_ticks % 10 == 0 && Tracks.Keys.Any(k => k.StartsWith("group:", StringComparison.Ordinal) ||
-            k.StartsWith("plugin:", StringComparison.Ordinal))) Reconcile();
+        if (Environment.TickCount64 >= _reconcile)
+        {
+            _reconcile = Environment.TickCount64 + 500;
+            if (Tracks.Keys.Any(k => k.StartsWith("group:", StringComparison.Ordinal) || k.StartsWith("plugin:", StringComparison.Ordinal))) Reconcile();
+        }
         Span<float> samples = stackalloc float[Size];
         foreach (var track in Tracks.Values)
         {
             samples.Clear();
             foreach (string key in track.Inputs) _streams.GetValueOrDefault(key)?.Mix(samples);
             track.Read(samples, _fft);
+            if (track.Changed) track.Version++;
         }
         PluginUi.PublishAnalysis(this);
-        _timer = host.ScheduleOnce(TimeSpan.FromMilliseconds(50), Tick);
+        _timer = host.ScheduleOnce(TimeSpan.FromMilliseconds(_period), Tick);
     }
 
     internal static void Analyze(Complex[] data, float[] bins)

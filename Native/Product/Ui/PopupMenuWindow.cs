@@ -27,6 +27,7 @@ internal sealed class UiMenuItem
     public bool Checked { get => _checked == true; init => _checked = value; }
     public bool Enabled { get; init; } = true;
     public UiIcon? Icon { get; init; }
+    internal string[]? IconPath { get; init; }
     public ComboAppIcon? AppIcon { get; init; }
     public string? Tooltip { get; set; }
     public List<UiMenuItem>? SubItems { get; init; }
@@ -325,7 +326,9 @@ internal sealed class PopupMenuWindow : LayeredWindow
             {
                 UiColor icCol = !item.Enabled ? _theme.TextSecondary.WithAlphaFraction(0.55f)
                     : highlighted ? _theme.Accent : _theme.TextSecondary;
-                g.DrawIcon(ic, new UiRect(r.X + 7f, r.CenterY - 7f, 14f, 14f), icCol, 1.8f);
+                var glyph = new UiRect(r.X + 7f, r.CenterY - 7f, 14f, 14f);
+                if (item.IconPath is { } path) Product.PluginPainter.DrawVector(g, path, glyph, icCol, 1.1f);
+                else g.DrawIcon(ic, glyph, icCol, 1.8f);
             }
             UiColor fg = !item.Enabled
                 ? _theme.TextSecondary.WithAlphaFraction(0.55f)

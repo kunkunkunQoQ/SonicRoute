@@ -6,7 +6,7 @@ namespace SonicRoute.Native.Product;
 internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, string[] Events,
     bool MultiPage, int MaxViews, int MaxNodes, int MaxCommands, int MaxFps, string[] Widgets, string[] Features)
 {
-    internal const int ViewLimit = 16, CommandLimit = 4096;
+    internal const int ViewLimit = 64, CommandLimit = 16384;
     public Dictionary<string, int>? Versions { get; init; }
     public string[]? Missing { get; init; }
     public int MaxViewBytes => PluginWire.LargeLimit;
@@ -31,7 +31,7 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         ["osd.replace"] = "ui.visuals"
     };
 
-    private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute", "group"];
+    private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute", "group", "rule", "theme", "language", "main", "quickpanel", "plugin", "external"];
     private static readonly string[] Analysis = ["audio.meter", "audio.fft"];
     private static readonly string[] Elements = [
         "row", "column", "grid", "stack", "split", "scroll", "box", "text", "icon", "image", "divider", "spacer",
@@ -57,17 +57,25 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         List<string> features = ["host.negotiate", "runtime.declarative", "runtime.hybrid"];
         if (m.Runtime == "hybrid")
         {
-            features.AddRange(["dsp.get", "dsp.set", "dsp.curve"]);
+            features.AddRange(["dsp.get", "dsp.set", "dsp.curve", "dsp.telemetry", "dsp.automate", "dsp.instances", "dsp.remove"]);
             if (m.Grants.Contains("control.read")) features.Add("dsp.targets");
         }
         if (slots.Length != 0)
-            features.AddRange(["ui.register_view", "ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots"]);
+            features.AddRange(["ui.register_view", "ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots", "ui.scroll", "ui.frame", "ui.persist", "ui.keyboard", "canvas.image", "ui.confirm"]);
         if (m.Permissions.Contains("ui.visuals")) features.AddRange(["canvas.surface", "theme.override"]);
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
         if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav", "ui.open_page"]);
         if (AllowsEvent(m, "audio.fft")) features.Add("audio.targets");
         if (m.Permissions.Contains("osd.show")) features.Add("osd.show");
-        if (m.Permissions.Contains("events.subscribe")) features.Add("events.json");
+        if (m.Permissions.Contains("events.subscribe")) features.AddRange(["events.json", "events.incremental"]);
+        if (m.Grants.Contains("ui.shell")) features.Add("shell.open");
+        if (m.Grants.Contains("plugins.connect")) features.AddRange(["peer.publish","peer.get","peer.send","peer.call"]);
+        if (m.Grants.Contains("audio.background")) features.Add("audio.background");
+        if (m.Grants.Contains("audio_sink") && m.Grants.Contains("audio.analysis")) features.Add("audio.tap");
+        if (m.Grants.Contains("audio.capture")) features.Add("audio.capture");
+        if (m.Grants.Contains("automation_condition")) features.Add("condition");
+        if (m.Grants.Contains("automation_action")) features.AddRange(["choices","action.payload"]);
+        if (m.Grants.Contains("control.read")) features.AddRange(["status","rules"]);
         if (m.Grants.Contains("control.read") || m.Grants.Contains("control.write")) features.Add("control.json");
         if (m.Permissions.Contains("automation_action")) features.Add("action.parameters");
         if (m.Permissions.Contains("automation_trigger")) features.Add("trigger.typed");

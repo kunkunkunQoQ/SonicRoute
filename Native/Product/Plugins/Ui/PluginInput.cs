@@ -9,6 +9,7 @@ namespace SonicRoute.Native.Product;
 internal sealed record PluginHit(PluginView View, UiElement Element, string Context, UiRect Clip,
     Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "")
 {
+    internal PluginView[]? Overflow { get; init; }
     internal string Id => Region.Length > 0 ? Region : Element.Id;
     internal static string ControlKey(PluginView view, string context, string id) =>
         $"{view.Client.Slot.Manifest.Id}/{view.Id}/{context}/{id}";
@@ -36,10 +37,10 @@ internal sealed record PluginHit(PluginView View, UiElement Element, string Cont
     }
     internal void Change(string value)
     {
-        if (View.Disposed || !View.Visible || value.Length > 2048) return;
+        if (View.Disposed || !View.Visible || value.Length > 32768) return;
         if (Element.Bind != "")
         {
-            try { View.Tree.Set(Element.Bind, value); }
+            try { View.Tree.Set(Element.Bind, value); View.Client.Slot.Persist(View); }
             catch (InvalidDataException) { return; }
         }
         Event("change", value, key: Element.Bind);
@@ -77,6 +78,11 @@ internal sealed partial class PluginInput(LayeredWindow window)
     {
         if (!_frame.Add(view)) return;
         view.Show(window);
+        if (view.Frames && view.Client.Online && window.IsVisible && !window.IsMinimized)
+        {
+            Animating = true;
+            view.Tick();
+        }
     }
     internal void Remove(PluginView v)
     {
@@ -108,6 +114,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
     private void Blur()
     {
         if (Focus?.Element.Type == "hotkey_recorder") Focus.View.Client.Host.HoldHotkeys(false);
+        _surrogate = default;
         Focus = null;
         _edit?.Close(commit: true, viaEnter: false);
         _edit?.Dispose();
@@ -115,19 +122,19 @@ internal sealed partial class PluginInput(LayeredWindow window)
     }
     internal bool LayoutEditor(PluginHit hit, InlineEditHost? editor)
     {
-        editor ??= _edit;
+        if (_edit?.IsOpen == true) editor = _edit;
         if (editor?.ActiveTag != "plugin." + hit.ControlId || !hit.Same(Focus)) return false;
         editor.SetLayout(hit.Clip, hit.Clip.Deflate(6, 2), hit.Clip, 13, false, "");
         return true;
     }
-    internal void Add(PluginHit h) { if (!h.Clip.IsEmpty && _hits.Count < 512) _hits.Add(h); }
+    internal void Add(PluginHit h) { if (!h.Clip.IsEmpty && _hits.Count < 8192) _hits.Add(h); }
     private PluginHit? Pick(float x, float y, string? gesture = null)
     {
         for (int i = _hits.Count - 1; i >= 0; i--)
         {
             var h = _hits[i];
             if (!h.View.Client.Online || !h.Contains(x, y)) continue;
-            if (gesture == null && (h.Element.Type != "scroll" || h.Element.Data.Str("onClick") != "") ||
+            if (gesture == null && (h.Element.Type != "scroll" || h.Region == "@scroll" || h.Overflow != null || h.Element.Data.Str("onClick") != "") ||
                 gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas" or "dock_rail" or "reorder_list")) return h;
         }
         return null;
@@ -161,6 +168,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         Focus = Press = hit;
         _point = -1;
         if (hit == null) return false;
+        if (hit.Overflow != null) { Focus = null; return true; }
         if (e.Button == UiMouseButton.Left && hit.Element.Type == "reorder_list")
             hit.Element.MotionFor(hit.Context).List?.Begin(hit.Local(e.X, e.Y).Y);
         if (hit.Element.Type == "canvas") hit.Event("down", e.Button.ToString(), e.X, e.Y);
@@ -173,6 +181,12 @@ internal sealed partial class PluginInput(LayeredWindow window)
         if (Press is not { } h) return false;
         Press = null;
         window.Invalidate();
+        if (h.Overflow is { } pages)
+        {
+            if (h.Contains(e.X,e.Y)) PopupMenuWindow.ShowAtRect(h.Theme, pages.Where(v => v.Client.Online && !v.Disposed)
+                .Select(v => new UiMenuItem { Text = v.Client.Title, PluginView = v, PluginContext = h.Context }).ToList(), window, h.Clip);
+            return true;
+        }
         if (h.Element.Type == "canvas") h.Event("up", e.Button.ToString(), e.X, e.Y);
         if (h.Element.Type == "reorder_list" && h.Element.MotionFor(h.Context).List?.End(h.Contains(e.X, e.Y)) is { } order)
         {
@@ -210,24 +224,48 @@ internal sealed partial class PluginInput(LayeredWindow window)
         h.Event("onDrop", kind + ":" + value, x, y);
         return true;
     }
+    internal UiHitItem? Tooltip => Hover is { } hit && hit.Element.Data.Str("tooltip") is { Length: > 0 } tip ?
+        new UiHitItem(hit.ControlId, hit.Clip, Tooltip: tip) : null;
+    private char _surrogate;
+    internal bool Character(char c)
+    {
+        if (Focus is not { } h || h.Element.Type != "canvas" && !h.Element.Data.Flag("keyboard")) return false;
+        if (char.IsHighSurrogate(c)) { _surrogate = c; return true; }
+        if (!char.IsSurrogate(c) || _surrogate != 0) h.Event("char", char.IsLowSurrogate(c) ? new string([_surrogate,c]) : c.ToString());
+        _surrogate = default;
+        return true;
+    }
     internal bool Key(int code, bool ctrl, bool shift, bool alt, bool down)
     {
         if (Focus is not { } h) return false;
-        if (code == 27) { Blur(); window.Invalidate(); return true; }
+        if (code == 27 && !h.Element.Data.Flag("consumeEscape")) { Blur(); window.Invalidate(); return true; }
         if (h.Element.Type == "hotkey_recorder")
         {
             if (down && HotkeyBinding.Keyboard(code, ctrl, alt, shift) is { } combo) { h.Change(combo); Blur(); }
             return true;
         }
-        if (h.Element.Type != "canvas") return false;
+        if (h.Element.Type != "canvas" && !h.Element.Data.Flag("keyboard"))
+        {
+            if (!down || code is not (13 or 32) || h.Overflow != null || h.Region == "@scroll") return false;
+            h.Event("onClick", "keyboard", h.Clip.CenterX, h.Clip.CenterY);
+            Activate(h,h.Clip.CenterX,h.Clip.CenterY);
+            return true;
+        }
         h.Event(down ? "keyDown" : "keyUp", code.ToString(), key: $"{(ctrl ? 1 : 0)}{(shift ? 1 : 0)}{(alt ? 1 : 0)}");
         return true;
     }
     private void Drag(PluginHit h, float x, float y)
     {
         var n = h.Element;
+        if (h.Overflow != null) return;
         if (n.Type == "canvas" || n.Data.Str("onDrag") != "") h.Event("onDrag", x: x, y: y);
         var p = h.Local(x, y);
+        if (h.Region == "@scroll")
+        {
+            float thumb = Thumb(n, h.Bounds.Height);
+            n.Scroll = n.Overflow * Math.Clamp((p.Y - thumb / 2) / Math.Max(1, h.Bounds.Height - thumb), 0, 1);
+            window.Invalidate();
+        }
         if (n.Type == "reorder_list" && n.MotionFor(h.Context).List?.Move(p.Y) == true) window.Invalidate();
         float u = Math.Clamp(p.X / h.Bounds.Width, 0, 1), v = Math.Clamp(1 - p.Y / h.Bounds.Height, 0, 1);
         if (n.Type is "knob" or "slider" or "volume_slider" or "value_slider")
@@ -246,9 +284,10 @@ internal sealed partial class PluginInput(LayeredWindow window)
             h.Change(string.Join(",", points.Select(UiData.F)));
         }
     }
+    internal static float Thumb(UiElement n, float height) => Math.Min(height, Math.Max(16, height * height / (height + n.Overflow)));
     internal static float[] Curve(string value)
     {
         var points = value.Split(',');
-        return points.Length is >= 2 and <= 64 ? points.Select(p => Math.Clamp(UiData.Number(p), 0, 1)).ToArray() : [.3f, .5f, .7f];
+        return points.Length is >= 2 and <= 2048 ? points.Select(p => Math.Clamp(UiData.Number(p), 0, 1)).ToArray() : [.3f, .5f, .7f];
     }
 }

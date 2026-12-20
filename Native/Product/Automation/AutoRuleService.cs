@@ -785,6 +785,7 @@ namespace SonicRoute
                     return new ExecutionResult(0, 0, skipped: 1);
                 }
             }
+            if (PluginHost.Current != null) PluginRun.Current.Value ??= new(null);
             var history = BeginHistory(rule, source, parentRunId);
             ExecutionResult outcome = new(0, 1);
             ExecutionResult Finish(ExecutionResult value) { outcome = value; return value; }
@@ -871,6 +872,8 @@ namespace SonicRoute
             }
             finally
             {
+                if (PluginUi.Active) PluginUi.Publish("rule", DescribeResult(outcome), rule.Id,
+                    new(rule.Id, Change: outcome.Canceled ? "canceled" : outcome.Failed > 0 ? "failed" : outcome.Busy ? "busy" : outcome.Skipped > 0 ? "skipped" : "completed"));
                 // Never insert diagnostic disk latency between parent/child rule steps.
                 if (history != null)
                     try { _ = history.CompleteAsync(outcome); } catch { }
@@ -900,7 +903,7 @@ namespace SonicRoute
                 {
                     case AutoRuleAction.Plugin:
                         bool ok = await PluginHost.InvokeAsync(step, token).ConfigureAwait(false);
-                        if (!ok && detail != null) detail.Reason = "plugin_unavailable";
+                        if (!ok && detail != null) detail.Reason = PluginRun.Current.Value?.Reason ?? "plugin_unavailable";
                         return ok;
                     case AutoRuleAction.ExecuteRule:
                         {

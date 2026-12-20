@@ -52,6 +52,9 @@ internal static class AutoRuleConditionEvaluator
             if (cond == null) continue;
             switch (cond.Kind)
             {
+                case AutoRuleConditionKind.Plugin:
+                    if (!PluginHost.Condition(cond.Target)) return false;
+                    break;
                 case AutoRuleConditionKind.TimeWindow:
                     cachedNow ??= DateTime.Now.TimeOfDay;
                     if (!EvaluateTimeWindow(cond.StartTime, cond.EndTime, cachedNow.Value))

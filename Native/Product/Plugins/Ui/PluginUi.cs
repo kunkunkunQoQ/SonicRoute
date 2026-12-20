@@ -26,7 +26,7 @@ internal sealed partial class ApplicationHost
     {
         if (_disposed) return;
         mainView?.CheckExtension();
-        RefreshViewThemes();
+        RefreshViewThemes(notify: false);
         LayeredWindow.InvalidatePluginWindows();
     }
 }
@@ -93,14 +93,24 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         string id = f.Id ?? "";
         switch (f.Type)
         {
+            case "audio.tap":
+                Tap(f);
+                return;
+            case "ui.confirm":
+            case "shell.open":
+                Prompt(f);
+                return;
             case "theme.override":
                 PluginManifest.Check(Has("ui.visuals"));
-                _tokens = PluginSkin.Parse(data);
+                var tokens = PluginSkin.Parse(data);
+                if (!tokens.ContainsKey("background") && _tokens != null && tokens.Count == _tokens.Count && tokens.All(p => _tokens.GetValueOrDefault(p.Key) == p.Value)) return;
+                SetTokens(tokens);
                 RebuildTheme();
+                Changed("theme", "override", slot.Manifest.Id);
                 Host?.PluginViewsChanged();
                 return;
             case "events.subscribe":
-                Subscribe(f.Nodes ?? [], data.Get("targets"), f.Format);
+                Subscribe(f, data);
                 return;
             case "hotkeys.register":
                 Register(id, data);
@@ -111,8 +121,25 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 PluginManifest.Check(PluginManifest.Identifier(id) && PluginCapabilities.AllowsSlot(slot.Manifest, target) &&
                     (_views.ContainsKey(id) || _views.Count < PluginCapabilities.ViewLimit) &&
                     (target == "main.sidebar" || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
-                var tree = new PluginUiTree(data, Has("audio.analysis"));
+                var tree = new PluginUiTree(data, Has("audio.analysis"), Has("audio.capture"));
                 var next = new PluginView(this, id, target, tree);
+                if (data.Get("persist") is { ValueKind: JsonValueKind.Array } fields)
+                {
+                    next.Persist = fields.EnumerateArray().Select(p => p.GetString() ?? "").Distinct().ToArray();
+                    PluginManifest.Check(next.Persist.All(PluginManifest.Identifier));
+                    lock (slot.State)
+                        if (slot.State.ViewState?.GetValueOrDefault(id) is { } saved)
+                        {
+                            try
+                            {
+                                tree.Patch(JsonSerializer.SerializeToElement(saved.Where(p => next.Persist.Contains(p.Key)).ToDictionary(),
+                                    PluginJson.Default.DictionaryStringString));
+                            }
+                            catch (InvalidDataException) { slot.State.ViewState.Remove(id); }
+                        }
+                }
+                next.Frames = session != null && data.Flag("frames");
+                next.MinWidth = data.Num("minWidth", 24, 1, 4096);
                 next.TrayShortcut = target == "main.sidebar" && Has("ui.modify_existing") && data.Flag("tray");
                 if (data.Get("nav") is { ValueKind: not JsonValueKind.Undefined } nav)
                     next.PatchNavigation(nav, initial: true);
@@ -133,7 +160,23 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 Host?.PluginViewsChanged();
                 return;
             case "ui.patch_state":
+                var prior = view.Tree.Root;
                 if (!view.Tree.Patch(data)) return;
+                if (prior != view.Tree.Root) view.ClearImages();
+                slot.Persist(view);
+                break;
+            case "ui.scroll":
+                var scroll = view.Tree.Root.Find(f.Node ?? "");
+                PluginManifest.Check(scroll?.Type == "scroll");
+                scroll.Scroll = data.Num("offset", 0, 0, 1e7f);
+                break;
+            case "ui.image_dirty":
+                var image = view.Tree.Root.Find(f.Node ?? "") ?? view.Textures.GetValueOrDefault(f.Node ?? "");
+                PluginManifest.Check(image?.Type == "image");
+                image.Revision++;
+                image.Image = null;
+                if (image.Loading) view.ReleaseImage();
+                image.Loading = false;
                 break;
             case "ui.patch_nav":
                 view.PatchNavigation(data);
@@ -205,9 +248,12 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         if (_clients.Length == 0) _clients = null;
         foreach (var view in _views.Values) view.Dispose();
         _views.Clear();
+        foreach (var tap in _taps.Values) tap.Sink.Dispose();
+        _taps.Clear();
         foreach (int key in _keys.Keys) Host.PluginWindow.UnregisterHotkey(key);
         Host?.RefreshForegroundInterest();
         RebuildTheme();
+        if (_tokens?.Count > 0) Changed("theme", "removed", slot.Manifest.Id);
         RefreshSessions();
         RefreshAnalysis();
         Host?.PluginViewsChanged();

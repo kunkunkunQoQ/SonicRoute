@@ -104,12 +104,12 @@ internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeF
         Volatile.Write(ref _audible, audible);
     }
     internal void ClearBuffers() { foreach (var o in Volatile.Read(ref _outputs)) o.Pcm.Clear(); }
-    internal void Write(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics, AndroidPcmSource primary)
+    internal void Write(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics, AndroidPcmSource primary, ReadOnlySpan<float> raw = default)
     {
         foreach (var output in Volatile.Read(ref _audible))
         {
             output.Pcm.HeaderGain = primary.HeaderGain;
-            output.Pcm.WriteMeasured(samples, metrics);
+            output.Pcm.WriteMeasured(samples, metrics, raw);
         }
     }
     internal async Task ApplyAsync(string[] desired, Func<AndroidPcmSource, string, CancellationToken, IPcmPlayer> create,

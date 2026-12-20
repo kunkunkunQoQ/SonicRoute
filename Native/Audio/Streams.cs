@@ -524,7 +524,7 @@ internal sealed unsafe class ProcessCapture : AudioStream
     }
     // Shared render-endpoint loopback uses the same packet reader and pool as
     // process loopback. Never activate a recording device for UI analysis.
-    private ProcessCapture(Com endpoint, CancellationToken token)
+    private ProcessCapture(Com endpoint, CancellationToken token, Flow flow)
     {
         try
         {
@@ -532,20 +532,20 @@ internal sealed unsafe class ProcessCapture : AudioStream
             _waits = [token.WaitHandle, BufferEvent];
             _floatSamples = EventDriven = _verified = true;
             Client = Endpoints.Activate(endpoint, Endpoints.AudioClient);
-            Com.Check(SharedAudioBuffers.Initialize(Client, PcmFormat.Stereo48Float(), 0x00020000, 0, null, BufferEvent),
+            Com.Check(SharedAudioBuffers.Initialize(Client, PcmFormat.Stereo48Float(), flow == Flow.Render ? 0x00020000u : 0u, 0, null, BufferEvent),
                 "IAudioClient.Initialize render loopback");
             Service = Client.Service(14, new("C8ADBD64-E71E-48a0-A4DE-185C395CD317"));
         }
         catch { Dispose(); throw; }
     }
 
-    internal static void RunEndpoint(string id, CancellationToken token, Action<CapturedPcm> packet)
+    internal static void RunEndpoint(string id, CancellationToken token, Action<CapturedPcm> packet, Flow flow = Flow.Render)
     {
         using var mta = new MtaScope();
         using var devices = new Endpoints();
-        if (!devices.Active(Flow.Render).Any(d => d.Id == id)) throw new InvalidDataException();
+        if (!devices.Active(flow).Any(d => d.Id == id)) throw new InvalidDataException();
         using var endpoint = devices.Open(id);
-        using var capture = new ProcessCapture(endpoint, token);
+        using var capture = new ProcessCapture(endpoint, token, flow);
         capture.Start();
         while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
     }

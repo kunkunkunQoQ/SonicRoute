@@ -119,6 +119,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         string locale = language is "zh-CN" or "zh-TW" or "en-US" or "ja-JP" or "ko-KR" or
             "de-DE" or "fr-FR" or "es-ES" or "ru-RU" ? language : "zh-CN";
         if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
+        else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
         var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
         if (_formats.TryGetValue(key, out nint fmt)) return fmt;
 
@@ -170,6 +171,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     {
         if (string.IsNullOrEmpty(text)) return new UiTextSize(0f, fontSize * 1.3f, 1);
         if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
+        else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
         var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap);
         bool cache = text.Length <= 160;
         if (cache && _measurements.TryGetValue(key, out var measured)) return measured;
@@ -241,21 +243,22 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         _customGeometries ??= new Dictionary<string, nint>(StringComparer.Ordinal);
         if (_customGeometries.TryGetValue(key, out nint geom)) return geom;
 
-        nint path = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_d2d, 10))(_d2d, &path), "CreatePathGeometry");
-        nint sink = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(path, 17))(path, &sink), "PathGeometry.Open");
+        return _customGeometries[key] = CreatePath(pathData);
+    }
+
+    internal nint CreatePath(string pathData)
+    {
+        EnsureInit();
+        nint path = 0, sink = 0;
         try
         {
+            Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_d2d, 10))(_d2d, &path), "CreatePathGeometry");
+            Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(path, 17))(path, &sink), "PathGeometry.Open");
             BuildPathGeometry(sink, pathData);
             Check(((delegate* unmanaged[Stdcall]<nint, int>)Slot(sink, 9))(sink), "GeometrySink.Close");
         }
-        finally
-        {
-            Release(ref sink);
-        }
-
-        _customGeometries[key] = path;
+        catch { Release(ref path); throw; }
+        finally { Release(ref sink); }
         return path;
     }
 
@@ -396,6 +399,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         char lastCmd = '\0';
         D2dPoint lastQuadCtrl = default;
 
+        D2dPoint* points = stackalloc D2dPoint[3];
         while (p.TryReadCommand(out char cmd))
         {
             bool rel = char.IsLower(cmd);
@@ -461,6 +465,22 @@ internal sealed unsafe class D2dSharedContext : IDisposable
                         if (rel) y += cur.Y;
                         cur = new D2dPoint(cur.X, y);
                         ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)Slot(sink, 10))(sink, cur);
+                        break;
+                    }
+                    case 'C':
+                    {
+                        var c1 = new D2dPoint(p.ReadFloat(), p.ReadFloat());
+                        var c2 = new D2dPoint(p.ReadFloat(), p.ReadFloat());
+                        var end = new D2dPoint(p.ReadFloat(), p.ReadFloat());
+                        if (rel)
+                        {
+                            c1 = new(c1.X + cur.X, c1.Y + cur.Y);
+                            c2 = new(c2.X + cur.X, c2.Y + cur.Y);
+                            end = new(end.X + cur.X, end.Y + cur.Y);
+                        }
+                        points[0] = c1; points[1] = c2; points[2] = end;
+                        ((delegate* unmanaged[Stdcall]<nint, D2dPoint*, void>)Slot(sink, 11))(sink, points);
+                        cur = end;
                         break;
                     }
                     case 'Q':
@@ -800,6 +820,21 @@ internal sealed unsafe class D2dTarget : IDisposable
         if (color.A == 0) return;
         ((delegate* unmanaged[Stdcall]<nint, D2dPoint, D2dPoint, nint, float, nint, void>)D2dSharedContext.Slot(_target, 15))
             (_target, new D2dPoint(x1, y1), new D2dPoint(x2, y2), SetBrushColor(color), strokeWidth, roundCaps ? _shared.RoundStrokeStyle : _shared.FlatStrokeStyle);
+    }
+
+    internal void DrawVector(string path, UiRect r, UiColor color, float stroke, bool fill, bool dashed)
+    {
+        if (r.IsEmpty) return;
+        nint geometry = _shared.CreatePath(path);
+        float sx = r.Width / 24, sy = r.Height / 24;
+        PushTransform(new(sx, 0, 0, sy, r.X, r.Y));
+        try
+        {
+            if (fill) ((delegate* unmanaged[Stdcall]<nint,nint,nint,nint,void>)D2dSharedContext.Slot(_target,23))
+                (_target, geometry, SetBrushColor(color), 0);
+            else DrawGeometry(geometry, color, stroke / Math.Max(.001f, Math.Min(sx,sy)), dashed);
+        }
+        finally { PopTransform(); D2dSharedContext.ReleaseGeometry(ref geometry); }
     }
 
     public void DrawGeometry(nint geometry, UiColor color, float strokeWidth = 2f, bool dashed = false)

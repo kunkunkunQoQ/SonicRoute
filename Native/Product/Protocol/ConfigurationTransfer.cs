@@ -25,6 +25,7 @@ internal static partial class ConfigurationTransfer
         Dictionary<string, SavedPlaybackSelection>? Playback, Dictionary<string, byte[]>? Languages,
         Dictionary<string, byte[]> Icons, Dictionary<Guid, byte[]> Backgrounds, bool HasUnsupportedSection)
     {
+        internal PluginPreferences[]? Plugins { get; init; }
 #if SONICROUTE_PHONE
         internal byte[]? AndroidAudio { get; init; }
         internal AndroidPhoneStore.TransferLibrary? AndroidPhones { get; init; }
@@ -142,6 +143,8 @@ internal static partial class ConfigurationTransfer
         if (portable && root.TryGetProperty("AndroidPhones", out var androidPhones))
             result = result with { AndroidPhones = AndroidPhoneStore.ReadTransfer(androidPhones) };
 #endif
+        if (portable && root.TryGetProperty("Plugins", out var plugins))
+            result = result with { Plugins = plugins.Deserialize(PluginJson.Default.PluginPreferencesArray) ?? throw new JsonException() };
         if (portable) ValidateEditionSections(root);
         return result;
     }
@@ -164,7 +167,16 @@ internal static partial class ConfigurationTransfer
     {
         string path = StagedPath(id);
         Directory.CreateDirectory(ConfigurationFiles.BackupDirectory);
-        ConfigurationFiles.WriteAtomic(path, output => output.Write(source.Source));
+        ConfigurationFiles.WriteAtomic(path, output =>
+        {
+            if (source.Plugins != null) { output.Write(source.Source); return; }
+            using var json = JsonDocument.Parse(WithoutBom(source.Source));
+            if (!json.RootElement.TryGetProperty("Plugins", out _)) { output.Write(source.Source); return; }
+            using var writer = new Utf8JsonWriter(output);
+            writer.WriteStartObject();
+            foreach (var field in json.RootElement.EnumerateObject()) if (field.Name != "Plugins") field.WriteTo(writer);
+            writer.WriteEndObject();
+        });
     }
 
     internal static void Discard(string id)
@@ -244,6 +256,7 @@ internal static partial class ConfigurationTransfer
                 if (unsafeIds?.Contains(rule.Id) == true) rule.Enabled = false;
             ReplaceJsonDirectory(replacements, "Automation", AutoRuleStore.SerializeTransfer(restored));
         }
+        if (source.Plugins != null) PluginPreferences.Restore(source.Plugins, replacements);
         if (source.Playback != null) replacements.Add(PlaybackFile, SavedPlaybackStore.SerializeTransfer(source.Playback));
         if (source.Languages != null) ReplaceJsonDirectory(replacements, "Lang", source.Languages);
 #if SONICROUTE_PHONE

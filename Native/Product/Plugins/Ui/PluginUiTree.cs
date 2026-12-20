@@ -13,7 +13,7 @@ internal static class UiData
     internal static string Str(this JsonElement e, string key, string fallback = "") =>
         e.Get(key) is { ValueKind: JsonValueKind.String } v ? v.GetString()! : fallback;
     internal static bool Flag(this JsonElement e, string key) => e.Get(key).ValueKind == JsonValueKind.True;
-    internal static float Num(this JsonElement e, string key, float fallback = 0, float min = 0, float max = 4096) =>
+    internal static float Num(this JsonElement e, string key, float fallback = 0, float min = 0, float max = 16384) =>
         e.Get(key) is { ValueKind: JsonValueKind.Number } n && n.TryGetSingle(out float v) && float.IsFinite(v)
             ? Math.Clamp(v, min, max) : fallback;
     internal static int Int(this JsonElement e, string key, int fallback = -1) =>
@@ -36,7 +36,7 @@ internal static class UiData
 
 internal sealed class PluginUiTree
 {
-    internal const int MaxNodes = 256;
+    internal const int MaxNodes = 4096;
     private readonly JsonElement _view;
     internal Dictionary<string, string> State { get; private set; } = [];
     internal UiElement Root { get; private set; } = null!;
@@ -47,12 +47,13 @@ internal sealed class PluginUiTree
     internal bool Spectrum { get; private set; }
     internal Dictionary<string, bool> AudioTargets { get; private set; } = [];
     private readonly HashSet<string> _structural = [];
-    private readonly bool _analysis;
+    private readonly bool _analysis, _capture;
 
-    internal PluginUiTree(JsonElement view, bool analysis)
+    internal PluginUiTree(JsonElement view, bool analysis, bool capture = false)
     {
         _view = view;
         _analysis = analysis;
+        _capture = capture;
         _title = view.Str("title");
         PluginManifest.Check(view.Get("title").ValueKind == JsonValueKind.Undefined || PluginManifest.Label(_title));
         if (view.Get("titles") is { ValueKind: not JsonValueKind.Undefined } names)
@@ -87,7 +88,7 @@ internal sealed class PluginUiTree
 
     private void Commit(Dictionary<string, string> next)
     {
-        PluginManifest.Check(next.Count <= 256 && next.Values.All(s => s.Length <= 2048) && next.Values.Sum(s => s.Length) <= 16384);
+        PluginManifest.Check(next.Count <= 4096 && next.Values.All(s => s.Length <= 32768) && next.Values.Sum(s => s.Length) <= 524288);
         if (Root == null || _structural.Any(k => next.GetValueOrDefault(k) != State.GetValueOrDefault(k)))
         {
             int budget = MaxNodes;
@@ -108,7 +109,7 @@ internal sealed class PluginUiTree
             void Expand(JsonElement e, List<UiElement> into, int depth, int index, string prefix,
                 Dictionary<string, string>? args = null)
             {
-                PluginManifest.Check(--budget >= 0 && depth <= 16 && e.ValueKind == JsonValueKind.Object);
+                PluginManifest.Check(--budget >= 0 && depth <= 32 && e.ValueKind == JsonValueKind.Object);
                 string Resolve(string s)
                 {
                     if (s.StartsWith("$arg.", StringComparison.Ordinal))
@@ -127,7 +128,7 @@ internal sealed class PluginUiTree
                 if (repeat != "")
                 {
                     dependencies.Add(repeat);
-                    int count = (int)Math.Clamp(UiData.Number(next.GetValueOrDefault(repeat, "0")), 0, 64);
+                    int count = (int)Math.Clamp(UiData.Number(next.GetValueOrDefault(repeat, "0")), 0, 1024);
                     for (int i = 0; i < count; i++)
                         Expand(e.Get("template"), into, depth + 1, i, prefix + i + ".", args);
                     return;
@@ -166,15 +167,15 @@ internal sealed class PluginUiTree
                     {
                         dependencies.Add(source[1..]);
                         source = next.GetValueOrDefault(source[1..], "");
-                        if (source.Length > 0 && e.Str("scope") is "device" or "group")
+                        if (source.Length > 0 && e.Str("scope") is "device" or "capture" or "group")
                             source = e.Str("scope") + ":" + source;
                     }
                     item.AudioSource = source == "" ? "" : PluginCapture.Key(source);
+                    PluginManifest.Check(_capture || !item.AudioSource.StartsWith("capture:", StringComparison.Ordinal));
                     if (item.AudioSource != "") sources[item.AudioSource] = type == "spectrum" || sources.GetValueOrDefault(item.AudioSource);
-                    PluginManifest.Check(sources.Count <= 8);
                 }
                 if (type is "segmented" or "tabs" or "dock_rail" or "reorder_list" && e.Get("options") is { ValueKind: JsonValueKind.Array } options &&
-                    options.GetArrayLength() is > 0 and <= 32)
+                    options.GetArrayLength() is > 0 and <= 512)
                     item.Segments = options.EnumerateArray().Select((o, i) => new UiTextSegment(key + "." + i, o.ToString())).ToArray();
                 into.Add(item);
                 if (e.Get("children") is { ValueKind: JsonValueKind.Array } children)
@@ -205,12 +206,20 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
     }
     internal NativeAppIconService.IconBitmap? Image;
     internal bool Loading;
+    internal int Revision;
+    internal float Measured;
+    internal UiElement? Find(string id)
+    {
+        if (Id == id) return this;
+        foreach (var child in Children) if (child.Find(id) is { } found) return found;
+        return null;
+    }
     internal float Scroll, Overflow;
     internal float Size(string name, float fallback = 0) => Style.Num(name, Data.Num(name, fallback));
     internal float Margin => Size("margin");
     internal float Weight => Size("weight", Type == "spacer" ? 1 : 0);
     internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type is "dock_rail" or "reorder_list" ? 160 : Type == "divider" ? 1 : 32;
-    internal float Height => Size("height", Natural) + 2 * Margin;
+    internal float Height => Size("height", Measured > 0 ? Measured : Natural) + 2 * Margin;
     internal string Value(PluginUiTree tree, string context) => Bind != "" && tree.State.TryGetValue(Bind, out var value)
         ? value : Text.Length > 0 ? UiData.Substitute(Text, context) : Data.Str("value");
 }

@@ -437,7 +437,8 @@ namespace SonicRoute.Core.Models
         ProcessRunning = 1,
 
         /// <summary>本地时间处于指定时间段内（HH:mm ~ HH:mm，支持跨午夜）。</summary>
-        TimeWindow = 2
+        TimeWindow = 2,
+        Plugin = 3
     }
 
     /// <summary>自动化规则前置条件条目。</summary>

@@ -51,7 +51,7 @@ internal sealed partial class PluginPainter
                 g.DrawLine(r.CenterX, r.CenterY, r.CenterX + MathF.Sin(angle) * rad, r.CenterY - MathF.Cos(angle) * rad, ink, 3);
                 break;
             case "segmented":
-                if (d.Get("options") is { ValueKind: JsonValueKind.Array } options && options.GetArrayLength() is > 0 and <= 32)
+                if (d.Get("options") is { ValueKind: JsonValueKind.Array } options && options.GetArrayLength() is > 0 and <= 512)
                 {
                     float width = r.Width / options.GetArrayLength();
                     int active = Array.FindIndex(n.Segments!, s => s.Label == value);
@@ -83,8 +83,8 @@ internal sealed partial class PluginPainter
                 if (n.Type == "color_picker") g.FillRoundedRect(inner, 4, Color(value, ink));
                 if (focused && n.Type == "hotkey_recorder") value = "…";
                 g.DrawText(value, n.Type == "text" ? r : inner, fg, n.Style.Num("fontSize", 13, 6, 128),
-                    (int)n.Style.Num("fontWeight", 400, 100, 900), n.Type == "button" ? UiTextAlign.Center : UiTextAlign.Leading,
-                    wrap: d.Flag("wrap"), fontFamily: d.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
+                    (int)n.Style.Num("fontWeight", 400, 100, 900), n.Type == "button" ? UiTextAlign.Center : Align(d), Vertical(d), ellipsis: d.Get("ellipsis").ValueKind != JsonValueKind.False,
+                    wrap: d.Flag("multiline") || d.Flag("wrap"), fontFamily: d.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
                 break;
             default: return;
         }
@@ -106,23 +106,27 @@ internal sealed partial class PluginPainter
         if (pid > 0 && NativeAppIconService.GetAppIcon(pid, null, null, view.IconReady) is { } icon)
             g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, r);
     }
+    private static UiTextAlign Align(JsonElement d) => d.Str("align") switch
+    {
+        "center" => UiTextAlign.Center, "right" or "end" => UiTextAlign.Trailing, _ => UiTextAlign.Leading
+    };
+    private static UiVertAlign Vertical(JsonElement d) => d.Str("valign") switch
+    {
+        "top" => UiVertAlign.Top, "bottom" => UiVertAlign.Bottom, _ => UiVertAlign.Center
+    };
+
     private void Image(UiElement n, UiRect r)
     {
         if (n.Image is { } icon) { g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, r); return; }
         if (n.Loading || !view.TryLoadImage()) return;
+        int revision = n.Revision;
         n.Loading = true;
         _ = Task.Run(() =>
         {
             try
             {
-                string path = PluginFiles.Resolve(view.Client.DirectoryPath, n.Data.Str("src"));
-                if (!path.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return;
-                using var file = File.OpenRead(path);
-                if (file.Length is < 1 or > 1048576) return;
-                var bytes = new byte[file.Length];
-                file.ReadExactly(bytes);
-                if (UiBitmap.TryDecodePng(bytes, 256, out var bgra, out int w, out int h))
-                    view.Client.Host.TryPost(() => { if (!view.Disposed) { n.Image = new(bgra, w, h); view.Invalidate(); } });
+                if (view.Client.ReadImage(n.Data.Str("src"), 512) is { } bitmap)
+                    view.Client.Host.TryPost(() => { if (!view.Disposed && n.Revision == revision) { n.Image = bitmap; view.Invalidate(); } });
             }
             catch (Exception e) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Image", e); }
         });

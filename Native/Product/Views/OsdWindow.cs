@@ -302,7 +302,7 @@ internal sealed class OsdWindow : LayeredWindow
         if (alphaFrac <= 0.005f) return;
 
         float s = Math.Clamp((float)_config.OsdFontScale, 0.7f, 2f);
-        float radius = 10f * s;
+        float radius = UiMetrics.ControlRadius(10f) * s;
         float padX = 16f * s + 1f;
         float padY = 10f * s + 1f;
 
@@ -336,7 +336,7 @@ internal sealed class OsdWindow : LayeredWindow
         if (!hasVol)
         {
             var textRect = new UiRect(padX, titleRect.Bottom + 3f * s, contentW, 27f * s);
-            g.DrawText(_text, textRect, _theme.Accent.WithAlphaFraction(alphaFrac),
+            g.DrawText(_text, textRect, _theme.OsdAccent.WithAlphaFraction(alphaFrac),
                 18f * s, 600, UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
             return;
         }

@@ -46,7 +46,7 @@ internal static class PluginUiChecks
         reject(() => new PluginUiTree(Json("""{"root":{"type":"text","$bind":"$arg.missing"}}"""), false), "missing template argument");
         reject(()=>new PluginUiTree(Json("""{"root":{"use":"a"},"components":{"a":{"use":"a"}}}"""),false),"recursive template depth");
         reject(()=>new PluginUiTree(Json("""{"root":{"type":"meter"}}"""),false),"audio requires explicit permission");
-        reject(()=>new PluginUiTree(Json("""{"state":{"n":64},"root":{"type":"column","children":[{"for":"n","template":{"type":"box","children":[{"type":"box"},{"type":"box"},{"type":"box"}]}}]}}"""),false),"expanded node limit");
+        reject(()=>new PluginUiTree(Json("""{"state":{"n":1024},"root":{"type":"column","children":[{"for":"n","template":{"type":"box","children":[{"type":"box"},{"type":"box"},{"type":"box"}]}}]}}"""),false),"expanded node limit");
         foreach (var type in new[]{"grid","stack","split","scroll","column"})
         {
             var layout=new PluginUiTree(Json("""{"root":{"type":"TYPE","gap":0,"minWidth":100,"children":[{"type":"box"},{"type":"box"}]}}""".Replace("TYPE",type)),false);
@@ -58,8 +58,8 @@ internal static class PluginUiChecks
         check(PluginDrawList.Validate(Json("""[{"op":"clip"},{"op":"transform","m":[2,0,0,2,5,5]},{"op":"hit","id":"a"},{"op":"pop"},{"op":"pop"}]""")).Length==5,"balanced D2D clip and matrix");
         foreach (var bad in new[]{"""[{"op":"pop"}]""","""[{"op":"clip"}]""","""[{"op":"transform","m":[0,0,0,0,1,1]},{"op":"pop"}]""","""[{"op":"polyline","p":[0,0,1]}]""","""[{"op":"dll"}]"""})
             reject(()=>PluginDrawList.Validate(Json(bad)),"unsafe drawing sequence");
-        reject(()=>PluginDrawList.Validate(Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",4097))+"]")),"draw command ceiling");
-        reject(()=>new PluginSurface(2048,2048),"surface allocation limit");
+        reject(()=>PluginDrawList.Validate(Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",16385))+"]")),"draw command ceiling");
+        reject(()=>new PluginSurface(16384,16384),"surface allocation limit");
         using (var surface=new PluginSurface(4,3))
         using (var map=MemoryMappedFile.OpenExisting(surface.Name))
         using (var writer=map.CreateViewAccessor())
@@ -90,10 +90,10 @@ internal static class PluginUiChecks
         client.Apply(new("ui.set_view",Id:"first",Ui:Json("""{"slot":"main.sidebar","root":{"type":"text"}}""")));
         client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"Meters","titles":{"en-US":"Levels"},"root":{"type":"box"}}""")));
         var pages = PluginUi.Pages().ToArray();
-        check(pages[0].PageAddress == "plugin:example.probe/@page/first" && caps.MaxFps == 0 && caps.MaxCommands == 4096,
+        check(pages[0].PageAddress == "plugin:example.probe/@page/first" && caps.MaxFps == 0 && caps.MaxCommands == 16384,
             "page address and refresh capability");
-        var draw = Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",4096))+"]");
-        check(pages[0].SetCommands("art",draw) && !pages[0].SetCommands("art",draw),"4096 commands accepted and duplicate frame stays clean");
+        var draw = Json("["+string.Join(',',Enumerable.Repeat("""{"op":"rect"}""",16384))+"]");
+        check(pages[0].SetCommands("art",draw) && !pages[0].SetCommands("art",draw),"16384 commands accepted and duplicate frame stays clean");
         reject(()=>pages[0].SetCommands("second",Json("""[{"op":"rect"}]""")),"combined drawing limit");
         for (int i=0;i<144;i++) pages[1].SetCommands("art",Json("[{\"op\":\"rect\",\"x\":"+i+"}]"));
         check(pages[1].Lists["art"][0].GetProperty("x").GetInt32()==143, "high refresh burst retains latest frame");
@@ -137,6 +137,11 @@ internal static class PluginUiChecks
         client.Apply(new("theme.override",Ui:Json("""{"radius":16,"accent":"#112233"}""")));
         check(PluginSkin.Current?.Radius==16,"theme applied");
         var sibling = new PluginUi(slot,session);
+        sibling.Apply(new("theme.override",Ui:Json("""{"priority":-1,"radius":5,"monoFont":"Consolas"}""")));
+        check(PluginSkin.Current is { Radius:16, MonoFont:"Consolas" },"theme priority composes individual tokens");
+        sibling.Apply(new("theme.override",Ui:Json("""{"enabled":false,"radius":1}""")));
+        check(PluginSkin.Current is { Radius:16, MonoFont:null },"disabling an override restores lower layers");
+        reject(()=>client.Apply(new("events.subscribe",Nodes:["volume"],Ui:Json("""{"background":true}"""))),"background requires additional grant");
         var decoration = Json("""{"slot":"main.overlay","root":{"type":"text","text":"Decoration"}}""");
         client.Apply(new("ui.set_view",Id:"bottom",Ui:decoration));
         sibling.Apply(new("ui.set_view",Id:"top",Ui:decoration));

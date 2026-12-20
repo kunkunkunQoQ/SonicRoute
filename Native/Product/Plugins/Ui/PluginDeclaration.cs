@@ -9,7 +9,7 @@ internal sealed record PluginDeclaration(JsonElement? Theme = null, JsonElement[
     internal void Validate(PluginManifest m)
     {
         PluginManifest.Check((Views?.Length ?? 0) <= PluginCapabilities.ViewLimit &&
-            (Hotkeys?.Length ?? 0) <= 8 && (Actions?.Count ?? 0) <= 128 &&
+            (Hotkeys?.Length ?? 0) <= 128 && (Actions?.Count ?? 0) <= 128 &&
             (Theme != null || Views?.Length > 0 || Hotkeys?.Length > 0));
         if (Theme is { } theme)
         {
@@ -22,7 +22,7 @@ internal sealed record PluginDeclaration(JsonElement? Theme = null, JsonElement[
             string id = view.Str("id"), target = view.Str("slot");
             PluginManifest.Check(PluginManifest.Identifier(id) && ids.Add(id) && PluginCapabilities.AllowsSlot(m, target) &&
                 (target == "main.sidebar" ? pages.Add(id) : slots.Add(target)));
-            _ = new PluginUiTree(view, m.Permissions.Contains("audio.analysis"));
+            _ = new PluginUiTree(view, m.Permissions.Contains("audio.analysis"), m.Permissions.Contains("audio.capture"));
             if (view.Get("nav") is { ValueKind: not JsonValueKind.Undefined } nav) _ = new PluginNavigation().Patch(nav);
         }
         foreach (var (key, action) in Actions ?? [])
@@ -91,7 +91,7 @@ internal sealed partial class PluginUi
                         if (result.StartsWith("error:", StringComparison.Ordinal)) slot.Log = result;
                         else if (view is { Disposed: false } && msg.Node != null)
                         {
-                            try { view.Tree.Set(msg.Node, result); view.Invalidate(); }
+                            try { view.Tree.Set(msg.Node, result); slot.Persist(view); view.Invalidate(); }
                             catch (InvalidDataException e) { slot.Log = e.Message; }
                         }
                         var latest = _lastChange;

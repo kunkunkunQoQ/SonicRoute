@@ -81,13 +81,14 @@ internal sealed partial class ProductAudio : IDisposable
         return Endpoints.Id(endpoint);
     }
 
-    internal bool SetDefault(Flow flow, string endpoint)
+    internal bool SetDefault(Flow flow, string endpoint, Role? role = null)
     {
         string id = AudioPolicyConfig.UnpackDeviceId(endpoint);
         if (!Devices(flow).Any(e => Same(e.Id, id))) throw new ArgumentException("Unknown endpoint for requested flow.");
         using var apartment = new MtaScope();
         lock (_volumeGate)
         {
+            if (role.HasValue) { Endpoints.SetDefault(id, role.Value); return true; }
             string console = DefaultId(flow, Role.Console);
             Endpoints.SetDefault(id, Role.Console);
             try { Endpoints.SetDefault(id, Role.Multimedia); }
@@ -188,7 +189,6 @@ internal sealed partial class ProductAudio : IDisposable
     {
         var win = windows ?? Devices(Flow.Render);
         if (PluginHost.Current is { } host) win = host.Outputs(win);
-        if (PluginHost.IsSource(app)) return win;
 #if SONICROUTE_PHONE
         var phone = ExternalAudio?.GetPhoneOutputs(app, includePhoneCurrent) ?? [];
         if (phone.Length > 0) return [.. win, .. phone];

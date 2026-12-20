@@ -18,6 +18,7 @@ internal sealed unsafe class InlineEditHost : IDisposable
     private const uint WsVisible = 0x10000000;
     private const uint WsExToolWindow = 0x00000080;
     private const uint WsExAcceptFiles = 0x00000010;
+    private bool _multiline;
     private const uint EsAutoHScroll = 0x0080;
     private const uint EsPassword = 0x0020;
     private const uint EsLeft = 0x0000;
@@ -85,7 +86,8 @@ internal sealed unsafe class InlineEditHost : IDisposable
         bool acceptFileDrop = false,
         bool centered = false,
         int minWidthPx = 0,
-        int minHeightPx = 0)
+        int minHeightPx = 0,
+        bool multiline = false)
     {
         if (_disposed) return;
         var (screenXPx, screenYPx) = owner.DipToScreenPx(bounds.X, bounds.Y);
@@ -122,7 +124,8 @@ internal sealed unsafe class InlineEditHost : IDisposable
             throw new Win32Exception(Marshal.GetLastWin32Error());
         Hosts[_hostHwnd] = this;
 
-        uint editStyle = WsChild | WsVisible | (centered ? 1u /* ES_CENTER */ : EsLeft) | EsAutoHScroll | (password ? EsPassword : 0u);
+        _multiline = multiline;
+        uint editStyle = WsChild | WsVisible | (centered ? 1u /* ES_CENTER */ : EsLeft) | (multiline ? 0x00201044u : EsAutoHScroll) | (password ? EsPassword : 0u);
         int editH = Math.Max(16, (int)MathF.Round(fontSizeDip * 1.45f * (dpi / 96f)));
         int editY = 0;
         _suppressChange = true;
@@ -423,7 +426,7 @@ internal sealed unsafe class InlineEditHost : IDisposable
         if (msg == WmKeyDown && !host._composing && !IsImeComposing(hwnd))
         {
             int vk = (int)wParam;
-            if (vk is 9 or 13 or 27)
+            if (vk is 9 or 27 || vk == 13 && !host._multiline)
             {
                 bool reverse = GetKeyState(0x10) < 0;
                 nint owner = host._ownerHwnd;

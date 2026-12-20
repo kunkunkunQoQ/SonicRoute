@@ -89,7 +89,11 @@ __declspec(dllexport) int __cdecl sr_process_v1(float *p, int frames, long long 
 
 ## 常用积木和排错
 
+- 视图用 `persist:["gain"]` 保存指定状态。多行编辑加 `multiline:true`，动态 PNG 用 `data:cover.png` 和 `ui.image_dirty`。用 `onDrop` 接收文件路径，`frames:true` 仅在确实需要逐帧绘制时开启。
+- 插件互通需双方声明 `plugins.connect`。只公开需要共享的键（peer.publish/get）和标为 `public:true` 的动作（peer.call）。用 peer.send 发消息。自动化用 trigger.payload 传数据，result.payload 返回数据，失败填 text。条件用 automation_condition。
+- 同包 `dsp.set` 加 stream 可建独立实例。`dsp.automate` 的 ui 是由 key、points 和 loop 组成的数组，点为 [毫秒,原始整数]。用 dsp.telemetry 读数。麦克风目标为 `capture:端点ID`，另需 audio.capture。后台分析要授权 audio.background 并显式设 ui.background，普通仪表保持前台即可。
+
 - `row / column / grid / stack / scroll` 组合 `text / icon / button / toggle / slider / knob / select / curve`。用 `"$bind":"gain"` 绑定视图的 `state.gain`。`meter / spectrum` 另需 `audio.analysis`。进程只发 `ui.patch_state` 更新数值，收到 `ui.suspend` 停止推帧，保留心跳。
-- 动作可写 `{"type":"openPage","value":"home"}`、`{"type":"run-rule","value":"直播模式"}` 或 `{"type":"control","verb":"group","args":["level","分组ID","65"]}`。后两项需要 `control.write`。`control.read` 可用 `apps`、`devices` 或 `group ["list"]`，进程加 `"format":"json"` 取结构化结果。`args` 一律为字符串数组。
+- 动作可写 `{"type":"openPage","value":"home"}`、`{"type":"run-rule","value":"直播模式"}` 或 `{"type":"control","verb":"group","args":["level","分组ID","65"]}`。后两项需要 `control.write`。`control.read` 可用 `status`、`rules`、`apps`、`devices` 或 `group ["list"]`，进程加 `"format":"json"` 取结构化结果。`args` 一律为字符串数组。
 - `settingsSchema` 支持 `enum / bool / int / string`。权限须覆盖节点类型。不要用网页、反射、宿主绘制指针或任意命令。实时回调只处理 48 kHz 立体声交错 float，禁止阻塞。DLL 有宿主进程权限，仅加载可信代码。
-- 将文件夹或根目录直接含清单的 ZIP（改后缀为 `.srplugin`）拖入插件页。首次导入默认停用。同 ID 会覆盖，先核对来源。无法启动时用 `SonicRoute.exe --safe-mode --main` 恢复。
+- 将文件夹或根目录直接含清单的 ZIP（改后缀为 `.srplugin`）拖入插件页。首次导入默认停用。目录开发可在详情开启热重载、复制诊断。同 ID 会覆盖，先核对来源。无法启动时用 `SonicRoute.exe --safe-mode --main` 恢复。

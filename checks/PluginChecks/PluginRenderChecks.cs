@@ -46,6 +46,11 @@ internal static class PluginRenderChecks
             check(Draw() && Read(16,10) == unchecked((int)0xff0088ff) && Read(18,10)==0, "bound D2D extent");
             view.Tree.Set("peak","0.8");
             check(Draw() && Read(42,10) == unchecked((int)0xff0088ff), "state patch redraws retained commands");
+            view.SetCommands(view.Tree.Root.Id,System.Text.Json.JsonElement.Parse("""
+                [{"op":"path","fill":true,"color":"#22DD88","path":"M 1 1 H 20 Q 23 1 23 4 V 20 A 3 3 0 0 1 20 23 H 1 Z"},
+                 {"op":"path","stroke":1,"dashed":true,"path":"M 1 1 C 2 1 2 3 3 4","color":"#FF0000"}]
+                """));
+            check(Draw() && Read(32,32)==unchecked((int)0xff22dd88), "D2D filled arc and quadratic plus dashed cubic path");
             view.Lists.Clear();
             view.SurfaceId=view.Tree.Root.Id;
             view.Surface=new(64,64);

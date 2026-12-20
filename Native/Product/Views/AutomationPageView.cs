@@ -1116,6 +1116,16 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 UiPrimitives.DrawComboBox(g, t, hit, $"edit.cond.dev.{idx}", devRect, devLabel, fontSize: 11.5f);
                 RegisterBtn($"edit.cond.dev.{idx}", devRect, _editorViewport, hit, () => OpenConditionDeviceCombo(devRect, cond));
             }
+            else if (cond.Kind == AutoRuleConditionKind.Plugin)
+            {
+                var box = new UiRect(paramX, cy, paramW, rowH);
+                var choices = PluginHost.Current?.Nodes("automation_condition")
+                    .Select(p => new ComboChoice(p.Slot.Address(p.Node), p.Slot.Manifest.Title + " · " + p.Node.Label)).ToArray() ?? [];
+                string tag = "edit.cond.plugin." + idx;
+                UiPrimitives.DrawComboBox(g, t, hit, tag, box, choices.FirstOrDefault(c => c.Key == cond.Target).Label ?? cond.Target, fontSize: 11.5f);
+                RegisterBtn(tag, box, _editorViewport, hit, () => actions.ShowCombo(box, choices, cond.Target,
+                    c => { cond.Target = c.Key; actions.Invalidate(); }));
+            }
             else if (cond.Kind == AutoRuleConditionKind.ProcessRunning)
             {
                 var procRect = new UiRect(paramX, cy, paramW, rowH);
@@ -1172,6 +1182,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         AutoRuleConditionKind.DeviceOnline => L10n.T("Auto.ConditionDevice"),
         AutoRuleConditionKind.ProcessRunning => L10n.T("Auto.ConditionProcess"),
         AutoRuleConditionKind.TimeWindow => L10n.T("Auto.ConditionTime"),
+        AutoRuleConditionKind.Plugin => L10n.T("Plugin.Condition"),
         _ => L10n.T("Auto.ConditionDevice")
     };
 
@@ -1193,6 +1204,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
             new ComboChoice("0", L10n.T("Auto.ConditionDevice")),
             new ComboChoice("1", L10n.T("Auto.ConditionProcess")),
             new ComboChoice("2", L10n.T("Auto.ConditionTime")),
+            new ComboChoice("3", L10n.T("Plugin.Condition")),
         };
         actions.ShowCombo(anchor, choices, ((int)cond.Kind).ToString(CultureInfo.InvariantCulture), p =>
         {

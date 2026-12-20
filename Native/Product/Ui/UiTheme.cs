@@ -198,9 +198,11 @@ internal sealed class UiThemePalette
             sliderBg = skin.Color("slider.bg", sliderBg);
             overlay = skin.Color("overlay", overlay);
         }
-        UiColor osdBg = dark ? UiColor.FromRgb(0x2B, 0x2B, 0x2B) : UiColor.White;
+        UiColor osdBg = surfaceBg;
+        bool osdDark = Luminance(osdBg) < .179;
         UiColor osdTitle = UiColor.Blend(textPrimary, osdBg, 0.18);
-        UiColor osdAccent = ComputeOsdAccent(accentColor, osdBg, dark);
+        if (ContrastRatio(osdTitle, osdBg) < 4.5) osdTitle = osdDark ? UiColor.White : UiColor.Black;
+        UiColor osdAccent = ComputeOsdAccent(accentColor, osdBg, osdDark);
 
         UiColor deviceNativeBg = dark
             ? UiColor.Blend(accentColor, UiColor.Black, 0.54)
@@ -246,7 +248,7 @@ internal sealed class UiThemePalette
             DeviceNativeBg = deviceNativeBg,
             DeviceNativeFg = deviceNativeFg,
             DeviceMirrorBorder = deviceMirrorBorder,
-            OsdTitleText = UiColor.Blend(accentColor, dark ? UiColor.White : UiColor.Black, 0.30),
+            OsdTitleText = UiColor.Blend(osdAccent, osdDark ? UiColor.White : UiColor.Black, 0.30),
             OsdTitle = osdTitle,
             OsdAccent = osdAccent,
         };

@@ -15,14 +15,30 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
     {
         if (!PluginUi.Active) return false;
         var views = PluginUi.Shared(slot);
-        int count = views.Count();
-        if (count == 0) return false;
-        float width = area.Width / count;
-        bool painted = false;
-        int i = 0;
-        foreach (var page in views)
+        var pages = views.ToArray();
+        if (pages.Length == 0 || area.IsEmpty) return false;
+        int count = pages.Length;
+        float required = pages.Sum(v => v.MinWidth);
+        if (!overlay && required > area.Width)
         {
-            var cell = overlay ? area : new UiRect(area.X + width * i++, area.Y, width, area.Height);
+            var more = area with { Width = Math.Min(28,area.Width), X = Math.Max(area.X,area.Right - 28) };
+            area = area with { Width = area.Width - more.Width };
+            while (count > 0 && required > area.Width) required -= pages[--count].MinWidth;
+            var input = owner.PluginInput ??= new(owner);
+            var first = pages[count];
+            var painter = new PluginPainter(first, input, g, theme, context);
+            if (painter.Hit(first.Tree.Root, more, viewport ?? Screen(more, Matrix(g.Transform)), "@more") is { } hit)
+                input.Add(hit with { Overflow = pages[count..] });
+            g.DrawText("…", more, theme.TextPrimary, 15, 600, UiTextAlign.Center);
+        }
+        bool painted = count < pages.Length;
+        float x = area.X;
+        for (int i = 0; i < count; i++)
+        {
+            var page = pages[i];
+            float width = page.MinWidth + Math.Max(0, area.Width - required) / count;
+            var cell = overlay ? area : new UiRect(x, area.Y, width, area.Height);
+            x += width;
             painted |= Paint(owner, g, theme, cell, page, context, viewport);
         }
         return painted;
@@ -79,7 +95,7 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
             "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
             "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or
             "volume_slider" or "value_slider" or "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs";
-        bool gestures = data.Str("openPage") != "" || data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
+        bool gestures = data.Flag("keyboard") || data.Str("tooltip") != "" || data.Str("openPage") != "" || data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
             data.Str("onDrop") != "" || data.Str("onDrag") != "" || data.Str("onWheel") != "" ||
             data.Get("menu").ValueKind == JsonValueKind.Array || style.Get("hover").ValueKind == JsonValueKind.Object ||
             style.Get("active").ValueKind == JsonValueKind.Object;
@@ -133,7 +149,24 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
                     else Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
                 }
             }
+            foreach (var child in n.Children)
+                if (child.Type == "text" && (child.Data.Flag("autoHeight") || child.Style.Str("height") == "auto"))
+                {
+                    float width = child.Size("width", r.Width - 2 * n.Size("padding"));
+                    if (n.Type == "grid") width /= Math.Clamp(n.Data.Int("columns", 12), 1, 32);
+                    child.Measured = MathF.Ceiling(g.Shared.MeasureText(child.Value(view.Tree, context),
+                        child.Data.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily,
+                        child.Style.Num("fontSize",13,6,128), (int)child.Style.Num("fontWeight",400,100,900),
+                        Math.Max(1, width - 2 * child.Margin), 16384, child.Data.Flag("wrap")).Height);
+                }
             PluginUiLayout.Arrange(n, r, (child, rect) => PaintNode(child, rect, clip, enabled));
+            if (n.Type == "scroll" && n.Overflow > 0 && hit != null)
+            {
+                var track = new UiRect(r.Right - 10, r.Y, 10, r.Height);
+                float thumb = PluginInput.Thumb(n, r.Height);
+                g.FillRoundedRect(new(r.Right - 6, r.Y + (r.Height - thumb) * n.Scroll / n.Overflow, 4, thumb), 2, t.TextSecondary);
+                if (Hit(n, track, clip, "@scroll") is { } bar) input.Add(bar);
+            }
         }
         finally
         {

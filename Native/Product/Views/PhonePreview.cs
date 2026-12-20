@@ -1396,12 +1396,14 @@ internal sealed partial class ApplicationHost
     private void OnExternalSourcesChanged()
     {
         _audio.Groups?.ExternalChanged();
+        PluginUi.Snapshot("external");
         NotifyAudioVisualChanged();
     }
 
     private void NotifyExternalAudioChanged()
     {
         _audio.Groups?.ExternalChanged();
+        PluginUi.Snapshot("external");
         NotifyAudioVisualChanged();
         AutoRuleService.ExternalSessionsChanged();
     }

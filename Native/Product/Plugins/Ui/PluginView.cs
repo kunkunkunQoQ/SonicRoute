@@ -10,6 +10,17 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal readonly PluginUiTree Tree = tree;
     internal readonly string NavigationId = slot == "main.sidebar" ? $"nav.plugin/{client.Slot.Manifest.Id}/{id}" : "";
     internal string PageAddress => $"plugin:{Client.Slot.Manifest.Id}/@page/{Id}";
+    internal string[] Persist = [];
+    internal bool Frames;
+    internal float MinWidth;
+    private long _lastTick;
+    internal void Tick()
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp();
+        if (now - _lastTick < System.Diagnostics.Stopwatch.Frequency / 1000) return;
+        _lastTick = now;
+        if (Client.Slot.Session?.Congested == false) Client.Send(new("ui.frame", Id: Id, Value: System.Diagnostics.Stopwatch.GetElapsedTime(0, now).TotalMilliseconds.ToString("F3", System.Globalization.CultureInfo.InvariantCulture)));
+    }
     internal bool TrayShortcut;
     internal PluginNavigation Nav { get; private set; } = new();
     internal PluginNavPreference? Preference => Client.Slot.State.Navigation?.GetValueOrDefault(Id) is { Valid: true } p ? p : null;
@@ -33,10 +44,22 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     }
     internal string PageLabel => Tree.PageTitle is { Length: > 0 } title ? $"{title} · {Client.Title}" :
         Client.HasMultipleUntitledPages ? $"{Client.Title} · {Id}" : Client.Title;
+    internal readonly Dictionary<string, UiElement> Textures = [];
     internal readonly Dictionary<string, JsonElement[]> Lists = [];
     internal PluginSurface? Surface;
     private int _images;
-    internal bool TryLoadImage() => _images++ < 16;
+    internal void ClearImages()
+    {
+        Textures.Clear();
+        _images = 0;
+    }
+    internal bool TryLoadImage()
+    {
+        if (_images >= 128) return false;
+        _images++;
+        return true;
+    }
+    internal void ReleaseImage() { if (_images > 0) _images--; }
     internal string SurfaceId = "";
     internal bool Disposed { get; private set; }
     internal bool Visible => _windows.Count != 0 && !Disposed;
@@ -47,7 +70,7 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal bool SetCommands(string key, JsonElement data)
     {
         var items = PluginDrawList.Validate(data);
-        RequireLimit(key.Length <= 128 && (Lists.Count < 8 || Lists.ContainsKey(key)) &&
+        RequireLimit(key.Length <= 128 && (Lists.Count < 64 || Lists.ContainsKey(key)) &&
             Lists.Where(p => p.Key != key).Sum(p => p.Value.Length) + items.Length <= PluginCapabilities.CommandLimit);
         if (Lists.TryGetValue(key, out var previous) && items.Length == previous.Length &&
             items.Zip(previous).All(pair => JsonElement.DeepEquals(pair.First, pair.Second))) return false;

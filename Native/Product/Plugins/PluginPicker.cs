@@ -1,6 +1,7 @@
 using System.Globalization;
 using SonicRoute.Core.Models;
 using SonicRoute.Native.Ui;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.Native.Product.Views;
 
@@ -61,11 +62,45 @@ internal sealed partial class AutomationPageView
                 else select(PluginHost.Option(address, next));
                 actions.Invalidate();
             }
+            var candidates = PluginHost.Candidates(address, parameter.Key);
             Action click;
             if (parameter.Type == "bool")
             {
                 UiPrimitives.DrawSwitch(g, t, hit, tag, box, value == "true", tooltip: parameter.Label);
                 click = () => Change(value == "true" ? "false" : "true");
+            }
+            else if (parameter.Type == "string" && (parameter.Picker != null || candidates != null))
+            {
+                UiPrimitives.DrawComboBox(g, t, hit, tag, box, value);
+                click = () =>
+                {
+                    var host = actions.Host;
+                    if (parameter.Picker is "file" or "folder")
+                    {
+                        var handle = actions.OwnerWindow.Handle;
+                        var path = parameter.Picker == "file" ? NativeDialogs.Open(handle, "*.*|*.*", parameter.Label) :
+                            NativeDialogs.BrowseFolder(handle, parameter.Label);
+                        if (path != null) Change(path);
+                        return;
+                    }
+                    _ = Task.Run(() =>
+                    {
+                        try
+                        {
+                            var items = parameter.Picker switch
+                            {
+                                "group" => host.Audio.Groups.All.Select(g => new ComboChoice(g.Id, g.Name)),
+                                "app" => host.Audio.Apps(true).Select(a => new ComboChoice(a.Identity, a.Label)),
+                                "device" or "capture" => ProductAudio.Devices(parameter.Picker == "device" ? Flow.Render : Flow.Capture)
+                                    .Select(d => new ComboChoice(d.Id, d.Name)),
+                                _ => (candidates ?? []).Select(v => new ComboChoice(v,v))
+                            };
+                            var list = items.ToList();
+                            host.TryPost(() => { if (list.Count != 0) actions.ShowCombo(box, list, value, c => Change(c.Key)); });
+                        }
+                        catch (Exception e) { Core.ExceptionDiagnostics.Record("Plugins.Options", e); }
+                    });
+                };
             }
             else if (parameter.Type == "string")
             {

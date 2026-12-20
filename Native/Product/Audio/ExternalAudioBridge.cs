@@ -692,7 +692,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         var phone = _tryGetPhone();
         if (phone == null) return [];
         var source = menuTarget?.ExternalSourceId is { } sourceId ? phone.Sources.FindSource(sourceId) : null;
-        if (menuTarget is { IsExternal: true } && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
+        if (menuTarget is { IsExternal: true } && !PluginHost.IsSource(menuTarget) && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
         var devices = phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
             .OfType<AndroidDevice>().Where(d => source == null || !d.IsApp).ToArray();
         var list = new List<Endpoint>();

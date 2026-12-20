@@ -377,6 +377,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     {
         if (_disposed) return;
         EnsureCreated(GetWindowTitle());
+        if (!_visible) Product.PluginUi.Window(this, true);
         _visible = true;
         if (maximized)
         {
@@ -411,6 +412,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (!_visible || Handle == 0) return;
         PluginInput?.Clear();
         PluginInput = null;
+        if (_visible) Product.PluginUi.Window(this, false);
         _visible = false;
         _paintPending = false;
         CancelAnimationFrame();
@@ -1145,6 +1147,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
+                        Product.PluginUi.Window(win, false);
                         win.PluginInput?.Clear();
                         win.PluginInput = null;
                         win._paintPending = false;
@@ -1156,6 +1159,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 }
                 bool wasMin = win.IsMinimized;
                 win.IsMinimized = false;
+                if (wasMin) Product.PluginUi.Window(win, true);
                 if (GetWindowRect(hwnd, out var swr))
                 {
                     win._leftPx = swr.Left - win._frameX;
@@ -1208,7 +1212,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win.PluginInput?.Move(x, y) == true) return 0;
                 win.OnPointerMove(x, y, ((uint)wParam & 0x0001) != 0);
                 if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
-                    win.InputMap?.HitTest(x, y - win.InputOffsetY) is { Tooltip.Length: > 0 } hovered)
+                    (win.PluginInput?.Tooltip ?? win.InputMap?.HitTest(x, y - win.InputOffsetY)) is { Tooltip.Length: > 0 } hovered)
                 {
                     win._tooltip ??= new WindowTooltip(hwnd);
                     win._tooltip.Move(hovered, wParam, lParam);
@@ -1416,7 +1420,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 break;
 
             case WmChar:
-                win.OnChar((char)(wParam & 0xFFFF));
+                if (win.PluginInput?.Character((char)wParam) != true) win.OnChar((char)(wParam & 0xFFFF));
                 return 0;
 
             case WmActivate:
@@ -1439,6 +1443,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 Instances.Remove(hwnd);
                 win.PluginInput?.Clear();
                 win.PluginInput = null;
+                if (win._visible) Product.PluginUi.Window(win, false);
                 win._visible = false;
                 win.IsInSizeMove = false;
                 if (win._panelPresentation) win.ResetPanelPresentation();

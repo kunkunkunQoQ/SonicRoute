@@ -288,7 +288,7 @@ internal sealed partial class ApplicationHost
 
     internal void NotifyAudioVisualChanged()
     {
-        if (PluginUi.Active) PluginUi.Publish("route");
+        if (PluginUi.Active) PluginUi.Snapshot("route");
         if (_disposed) return;
         _window.TryPost(() =>
         {
@@ -334,8 +334,16 @@ internal sealed partial class ApplicationHost
             });
     }
 
+    private string? _pluginLanguage;
     private void RefreshLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
+        if (PluginHost.Current is { } plugins && _pluginLanguage != L10n.CurrentLanguage)
+        {
+            _pluginLanguage = L10n.CurrentLanguage;
+            foreach (var slot in plugins.Slots)
+                if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
+            PluginUi.Changed("language", _pluginLanguage);
+        }
         mainView?.ExternalRefresh();
         if (panelView is { IsPanelOpen: true })
         {
@@ -396,7 +404,11 @@ internal sealed partial class ApplicationHost
 
     internal void ExitForUpdate() => _window.TryPost(() => _window.RequestExit());
 
-    internal void RefreshViewThemes() => Ui.LayeredWindow.RefreshVisibleThemes(() => Ui.UiThemePalette.Resolve(_config));
+    internal void RefreshViewThemes(bool notify = true)
+    {
+        Ui.LayeredWindow.RefreshVisibleThemes(() => Ui.UiThemePalette.Resolve(_config));
+        if (notify && PluginUi.Active) PluginUi.Changed("theme", _config.ThemeMode ?? "system");
+    }
 
     internal void ViewSettingsChanged()
     {

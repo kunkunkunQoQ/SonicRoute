@@ -24,7 +24,7 @@ internal sealed partial class PluginUi
             _keys.Remove(old.Key);
         }
         if (vk == 0) return;
-        PluginManifest.Check(_keys.Count < 8);
+        PluginManifest.Check(_keys.Count < 128);
         int key = 0x9000;
         while (key < 0x9100 && _clients!.Any(c => c._keys.ContainsKey(key))) key++;
         bool ok = key < 0x9100 && Host.PluginWindow.RegisterHotkey(key, (uint)mods | 0x4000, (uint)vk);
@@ -33,23 +33,39 @@ internal sealed partial class PluginUi
         Send(new("hotkeys.result", Id: id, Ok: ok));
     }
 
-    private void Subscribe(string[] topics, JsonElement targets, string? format)
+    private bool _background;
+    private int _hz = 20;
+    private uint _cursor;
+    private long _due;
+    private readonly Dictionary<string, long> _sent = [];
+
+    private void Subscribe(PluginFrame f, JsonElement data)
     {
-        PluginManifest.Check(Has("events.subscribe") && topics.Length <= 9 && format is null or "text" or "json");
-        foreach (string topic in topics)
-            PluginManifest.Check(PluginCapabilities.AllowsEvent(slot.Manifest, topic));
+        var topics = f.Nodes ?? [];
+        bool incremental = f.Verb is "add" or "remove";
+        PluginManifest.Check(Has("events.subscribe") && f.Format is null or "text" or "json" &&
+            f.Verb is null or "add" or "remove" or "replace" && topics.All(t => PluginCapabilities.AllowsEvent(slot.Manifest, t)));
+        var targets = data.Get("targets");
+        var inputs = incremental ? _targets : ["system"];
         if (targets.ValueKind != JsonValueKind.Undefined)
         {
-            PluginManifest.Check(Has("audio.analysis") && targets.ValueKind == JsonValueKind.Array &&
-                targets.GetArrayLength() is > 0 and <= 8);
-            _targets = targets.EnumerateArray().Select(v => PluginCapture.Key(v.GetString() ?? "")).Distinct().ToArray();
+            PluginManifest.Check(Has("audio.analysis") && targets.ValueKind == JsonValueKind.Array && targets.GetArrayLength() > 0);
+            inputs = targets.EnumerateArray().Select(v => PluginCapture.Key(v.GetString() ?? "")).Distinct().ToArray();
+            PluginManifest.Check(Has("audio.capture") || !inputs.Any(k => k.StartsWith("capture:", StringComparison.Ordinal)));
         }
-        else _targets = ["system"];
-        _jsonEvents = format == "json";
-        _topics = topics;
+        bool background = incremental && data.Get("background").ValueKind == JsonValueKind.Undefined ? _background : data.Flag("background");
+        PluginManifest.Check(!background || Has("audio.background") && Has("audio.analysis"));
+        _background = background;
+        _hz = Math.Clamp(data.Int("hz", incremental ? _hz : 20), 1, 240);
+        _targets = inputs;
+        _sent.Clear();
+        _due = 0;
+        if (!incremental || f.Format != null) _jsonEvents = f.Format == "json";
+        _topics = (f.Verb switch { "add" => _topics.Union(topics), "remove" => _topics.Except(topics), _ => topics.Distinct() }).ToArray();
         InitialReading = true;
-        Host.RefreshForegroundInterest();
+        Host?.RefreshForegroundInterest();
         RefreshSessions();
+        if (topics.Contains("external")) Snapshot("external");
         RefreshAnalysis();
     }
 
@@ -74,7 +90,7 @@ internal sealed partial class PluginUi
                     return true;
                 }
         if (s.Kind == ShellSignalKind.Foreground) Publish("foreground", s.Window.ToString(), data: new(Hwnd: s.Window));
-        if (s.Kind == ShellSignalKind.Device) Publish("device", s.Value.ToString(), data: new(Code: (long)s.Value));
+        if (s.Kind == ShellSignalKind.Device) Snapshot("device", (long)s.Value);
         return false;
     }
 
@@ -85,7 +101,7 @@ internal sealed partial class PluginUi
     {
         if (_clients is not { } clients) return;
         foreach (var c in clients)
-            if (c._topics.Contains(topic))
+            if (c._topics.Contains(topic) && !((topic is "theme" or "plugin") && data.Target == c.Slot.Manifest.Id))
                 c.Send(c._jsonEvents ? data.Frame(topic) : new("event", Node: topic, Value: value, Text: context));
     }
 }

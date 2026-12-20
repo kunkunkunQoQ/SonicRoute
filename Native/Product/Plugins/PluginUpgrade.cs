@@ -26,17 +26,20 @@ internal sealed partial class PluginHost
                     try
                     {
                         string id = manifest.Id;
+                        string? source = Directory.Exists(path) ? Path.GetFullPath(path) : null;
                         if (!seen.Add(id)) throw new IOException(L10n.T("Plugin.Duplicate"));
                         if (Directory.Exists(PluginFiles.Resolve(Files.Packages, id)))
                         {
                             var old = Slots.FirstOrDefault(s => s.Manifest.Id == id) ?? new PluginSlot(this, id);
-                            var next = await UpgradeAsync(old, stage).ConfigureAwait(false);
+                            var next = await UpgradeAsync(old, stage, source).ConfigureAwait(false);
                             if (!SafeMode && next.Manifest.NeedsConsent(old.Manifest)) consent.Add(next);
                         }
                         else
                         {
                             Files.Install(stage, id);
-                            Slots = [.. Slots, new PluginSlot(this, id)];
+                            var slot = new PluginSlot(this, id);
+                            if (source != null) { slot.State.SourceDirectory = source; slot.Save(); }
+                            Slots = [.. Slots, slot];
                         }
                         count++;
                     }
@@ -55,7 +58,22 @@ internal sealed partial class PluginHost
 
     // Stage and validate before interrupting audio. Never transfer the approval
     // digest to an unverified file or to a package with broader permissions.
-    private async Task<PluginSlot> UpgradeAsync(PluginSlot old, string stage)
+    internal Task ReloadAsync(PluginSlot slot, string path) => ManageAsync(async () =>
+    {
+        if (!slot.Enabled || !slot.State.WatchSource || !Slots.Contains(slot) || path != slot.State.SourceDirectory) return;
+        var manifest = Files.Stage(path, out var stage);
+        try
+        {
+            PluginManifest.Check(manifest.Id == slot.Manifest.Id);
+            if (Files.Digest(manifest.Id) == PluginFiles.HashPackage(stage)) return;
+            var next = await UpgradeAsync(slot, stage, path).ConfigureAwait(false);
+            if (!next.Enabled) next.Log = L10n.T("Plugin.Changed");
+            Shell?.TryPost(() => Shell.PluginViewsChanged());
+        }
+        finally { PluginFiles.Discard(stage); }
+    });
+
+    private async Task<PluginSlot> UpgradeAsync(PluginSlot old, string stage, string? source)
     {
         string id = old.Manifest.Id, path = old.DirectoryPath;
         string digest = PluginFiles.HashPackage(stage), backup = stage + ".old";
@@ -74,6 +92,8 @@ internal sealed partial class PluginHost
             installed = true;
             next = new PluginSlot(this, id);
             next.Verify(digest);
+            next.State.WatchSource &= source != null && source == old.State.SourceDirectory && !next.Manifest.NeedsConsent(old.Manifest);
+            next.State.SourceDirectory = source;
             Slots = Slots.Contains(old) ? Slots.Select(s => s == old ? next : s).ToArray() : [.. Slots, next];
             if (enabled && !next.Manifest.NeedsConsent(old.Manifest))
             {
