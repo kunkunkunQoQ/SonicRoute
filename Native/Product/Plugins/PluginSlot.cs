@@ -167,7 +167,7 @@ internal sealed partial class PluginSlot
         Save();
         if (!enable) return;
         Verify();
-        var launch = Manifest.HasProcess ? PluginLaunch.For(PluginFiles.Resolve(DirectoryPath, Manifest.Entry)) : default;
+        var launch = Manifest.HasProcess ? PluginLaunch.For(PluginFiles.Resolve(DirectoryPath, Manifest.Entry), Manifest.Interpreter) : default;
         Files.Prepare(Manifest.Id);
         Log = "";
         Order = order != 0 ? order : Interlocked.Increment(ref _nextOrder);
@@ -250,6 +250,11 @@ internal sealed partial class PluginSlot
                     LogFault(effect, Manifest.Id);
                 }
                 try { Save(); } catch (Exception ex) { ExceptionDiagnostics.Record("Plugins.Trip", ex); }
+                Host.Shell?.TryPost(() =>
+                {
+                    Host.Shell.PublishOsd(Manifest.Title, L10n.T("Plugin.FusedNotice"), success: false);
+                    Host.Shell.PluginViewsChanged();
+                });
                 return;
             }
             try { await Task.Delay(failures * 500, token).ConfigureAwait(false); }

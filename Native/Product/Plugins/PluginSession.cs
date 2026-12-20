@@ -8,7 +8,7 @@ internal sealed partial class PluginSession(PluginSlot slot)
     private readonly Channel<(PluginFrame? Frame, byte[]? Data)> _out = Channel.CreateBounded<(PluginFrame?, byte[]?)>(64);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<PluginFrame>> _pending = new();
     private readonly ConcurrentDictionary<string, PluginRing> _rings = new();
-    private readonly int[] _active = new int[3];
+    private readonly int[] _active = new int[4];
     private volatile bool _online;
     internal bool Online => _online;
     internal bool Congested => _out.Reader.Count >= 32;
@@ -40,12 +40,14 @@ internal sealed partial class PluginSession(PluginSlot slot)
         return false;
     }
 
-    internal PluginRing Open(string node, string stream)
+    internal PluginRing Open(string node, string stream, PluginStreamMeta? meta = null, bool allowDryToggle = false)
     {
-        var ring = new PluginRing { Node = node };
+        var ring = new PluginRing { Node = node, AllowDryToggle = allowDryToggle, Dry = meta?.Dry ?? false };
         if (_rings.TryAdd(stream, ring))
         {
-            if (Send(new("open", Node: node, Stream: stream, Map: ring.Name, Signal: ring.Signal))) return ring;
+            var payload = meta == null ? (System.Text.Json.JsonElement?)null :
+                System.Text.Json.JsonSerializer.SerializeToElement(meta, PluginJson.Default.PluginStreamMeta);
+            if (Send(new("open", Node: node, Stream: stream, Map: ring.Name, Signal: ring.Signal, Payload: payload))) return ring;
             _rings.TryRemove(stream, out _);
         }
         ring.Dispose();
@@ -117,8 +119,8 @@ internal sealed partial class PluginSession(PluginSlot slot)
                 var msg = await wire.ReadAsync(token).ConfigureAwait(false);
                 if (Environment.TickCount64 - window > 1000) { window = Environment.TickCount64; count = 0; }
                 if (msg.Api != 1) throw new InvalidDataException();
-                if (msg.Type is "dsp.set" or "dsp.get" or "dsp.telemetry" or "dsp.curve" or "osd.show" or
-                    "peer.send" or "peer.publish" or "peer.get" or "result" or "trigger")
+                if (msg.Type is "dsp.set" or "dsp.get" or "dsp.telemetry" or "dsp.curve" or "dsp.reset" or "osd.show" or
+                    "peer.send" or "peer.publish" or "peer.get" or "peer.list" or "peer.describe" or "result" or "trigger")
                 {
                     // Pace bursts at the pipe, without a timer while idle or an unbounded work queue.
                     if (msg.Id != null && Congested) await _out.Writer.WaitToWriteAsync(token).ConfigureAwait(false);
@@ -147,13 +149,28 @@ internal sealed partial class PluginSession(PluginSlot slot)
                     case "result" when msg.Id != null:
                         if (_pending.TryGetValue(msg.Id, out var reply)) reply.TrySetResult(msg);
                         break;
-                    case "flow" when msg.Stream != null && msg.Value is "pause" or "resume":
-                        if (_rings.TryGetValue(msg.Stream, out var ring)) ring.Paused = msg.Value == "pause";
+                    case "flow" when msg.Stream != null && msg.Value is "pause" or "resume" or "dry" or "wet":
+                        if (_rings.TryGetValue(msg.Stream, out var ring))
+                        {
+                            if (msg.Value is "pause" or "resume")
+                            {
+                                ring.Paused = msg.Value == "pause";
+                                if (msg.Id != null) Send(new("reply", Id: msg.Id, Ok: true, Text: "ok"));
+                            }
+                            else if (msg.Value == "wet" || ring.AllowDryToggle)
+                            {
+                                ring.Dry = msg.Value == "dry";
+                                if (msg.Id != null) Send(new("reply", Id: msg.Id, Ok: true, Text: "ok"));
+                            }
+                            else if (msg.Id != null)
+                                Send(new("reply", Id: msg.Id, Text: "error: denied"));
+                        }
+                        else if (msg.Id != null) Send(new("reply", Id: msg.Id, Text: "error: unavailable"));
                         break;
                     case "condition" or "choices":
                         UpdateNode(msg);
                         break;
-                    case "peer.publish" or "peer.get" or "peer.send":
+                    case "peer.publish" or "peer.get" or "peer.send" or "peer.list" or "peer.describe":
                         await RespondAsync(msg, () => PeerAsync(msg, token)).ConfigureAwait(false);
                         break;
                     case "peer.call":
@@ -169,11 +186,14 @@ internal sealed partial class PluginSession(PluginSlot slot)
                     case "control":
                         Dispatch(msg, () => slot.Host.ControlAsync(slot.Manifest, msg, token));
                         break;
-                    case "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets" or "dsp.telemetry" or "dsp.automate" or "dsp.instances" or "dsp.remove":
+                    case "dsp.get" or "dsp.curve" or "dsp.targets" or "dsp.telemetry" or "dsp.instances" or "dsp.presets":
+                        Dispatch(msg, () => slot.Host.DspAsync(slot, this, msg, token));
+                        break;
+                    case "dsp.set" or "dsp.automate" or "dsp.remove" or "dsp.reset" or "dsp.preset.save" or "dsp.preset.load" or "dsp.preset.delete":
                         // Preserve the final fader value and ordering. Stop must not wait for the management lock.
                         await RespondAsync(msg, () => slot.Host.DspAsync(slot, this, msg, token)).WaitAsync(token).ConfigureAwait(false);
                         break;
-                    case "audio.tap" or "ui.scroll" or "ui.confirm" or "shell.open" or "ui.image_dirty" or "osd.show" or "ui.register_view" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
+                    case "audio.tap" or "ui.scroll" or "ui.confirm" or "ui.prompt" or "shell.open" or "ui.image_dirty" or "osd.show" or "ui.register_view" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
                         ui ??= new PluginUi(slot, this);
                         await ui.ReceiveAsync(msg, token).ConfigureAwait(false);
@@ -239,7 +259,7 @@ internal sealed partial class PluginSession(PluginSlot slot)
     // Reading must keep running while a triggered rule waits for its own action result.
     private void Dispatch(PluginFrame msg, Func<Task<string>> action)
     {
-        int lane = msg.Type switch { "trigger" => 0, "control" => 1, _ => 2 };
+        int lane = msg.Type switch { "trigger" => 0, "control" => 1, string t when t.StartsWith("dsp.", StringComparison.Ordinal) => 3, _ => 2 };
         if (Interlocked.Increment(ref _active[lane]) > 4)
         {
             Interlocked.Decrement(ref _active[lane]);

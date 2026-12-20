@@ -49,11 +49,12 @@ internal sealed class PluginUiTree
     private readonly HashSet<string> _structural = [];
     private readonly bool _analysis, _capture;
 
-    internal PluginUiTree(JsonElement view, bool analysis, bool capture = false)
+    internal PluginUiTree(JsonElement view, bool analysis, bool capture = false, bool allowMenuOnly = false)
     {
         _view = view;
         _analysis = analysis;
         _capture = capture;
+        _allowMenuOnly = allowMenuOnly;
         _title = view.Str("title");
         PluginManifest.Check(view.Get("title").ValueKind == JsonValueKind.Undefined || PluginManifest.Label(_title));
         if (view.Get("titles") is { ValueKind: not JsonValueKind.Undefined } names)
@@ -64,6 +65,7 @@ internal sealed class PluginUiTree
         }
         Patch(view.Get("state"));
     }
+    private readonly bool _allowMenuOnly;
 
     internal bool Patch(JsonElement patch)
     {
@@ -96,7 +98,11 @@ internal sealed class PluginUiTree
             Dictionary<AnalysisTarget, bool> sources = [];
             HashSet<string> keys = [], dependencies = [];
             var root = new List<UiElement>();
-            Expand(_view.Get("root"), root, 0, -1, "");
+            var rootData = _view.Get("root");
+            if (rootData.ValueKind == JsonValueKind.Undefined && _allowMenuOnly && _view.Get("menu").ValueKind == JsonValueKind.Array)
+                root.Add(new(default, default, "box", "root", "", ""));
+            else
+                Expand(rootData, root, 0, -1, "");
             PluginManifest.Check(root.Count == 1);
             Root = root[0];
             if (audio || Audio) PluginUi.AnalysisDirty = true;
@@ -215,11 +221,14 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
         foreach (var child in Children) if (child.Find(id) is { } found) return found;
         return null;
     }
+    internal bool Expanded = data.Flag("expanded");
+    internal bool IsExpanded(PluginUiTree tree, string context) =>
+        Bind != "" ? Value(tree, context) is "true" or "True" or "1" : Expanded;
     internal float Scroll, Overflow;
     internal float Size(string name, float fallback = 0) => Style.Num(name, Data.Num(name, fallback));
     internal float Margin => Size("margin");
     internal float Weight => Size("weight", Type == "spacer" ? 1 : 0);
-    internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type is "dock_rail" or "reorder_list" ? 160 : Type == "divider" ? 1 : 32;
+    internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type is "dock_rail" or "reorder_list" ? 160 : Type == "divider" ? 1 : Type == "collapsible" ? 34 : 32;
     internal float Height => Size("height", Measured > 0 ? Measured : Natural) + 2 * Margin;
     internal string Value(PluginUiTree tree, string context) => Bind != "" && tree.State.TryGetValue(Bind, out var value)
         ? value : Text.Length > 0 ? UiData.Substitute(Text, context) : Data.Str("value");

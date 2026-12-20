@@ -11,6 +11,7 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class PluginWire : IDisposable
 {
     private readonly NamedPipeServerStream _pipe;
+    private NamedPipeServerStream? _writePipe;
     internal const int LineLimit = 32768, LargeLimit = 10 * 1024 * 1024;
     private byte[] _buffer = new byte[LineLimit];
     private int _start, _end;
@@ -40,6 +41,21 @@ internal sealed partial class PluginWire : IDisposable
         if (hello.Type != "hello" || hello.Api != 1 || hello.Token == null ||
             !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(hello.Token)))
             throw new UnauthorizedAccessException();
+        if (hello.Verb == "split")
+        {
+            string rxName = Name + ".rx";
+            var rx = new NamedPipeServerStream(rxName, PipeDirection.Out, 1, PipeTransmissionMode.Byte,
+                PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            try
+            {
+                await _pipe.WriteAsync(Encode(new("split", Map: rxName)), timeout.Token).ConfigureAwait(false);
+                await rx.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
+                if (!GetNamedPipeClientProcessId(rx.SafePipeHandle, out uint rxPid) || rxPid != Job.Pid)
+                    throw new UnauthorizedAccessException();
+                _writePipe = rx;
+            }
+            catch { rx.Dispose(); throw; }
+        }
     }
 
     private static bool LargeFrame(string type) => type is "canvas.draw_list" or "ui.register_view" or "ui.set_view"
@@ -94,11 +110,11 @@ internal sealed partial class PluginWire : IDisposable
 
     internal ValueTask WriteAsync(PluginFrame message, CancellationToken token) =>
         WriteBytesAsync(Encode(message), token);
-    internal ValueTask WriteBytesAsync(byte[] data, CancellationToken token) => _pipe.WriteAsync(data, token);
+    internal ValueTask WriteBytesAsync(byte[] data, CancellationToken token) => (_writePipe ?? _pipe).WriteAsync(data, token);
 
     [LibraryImport("kernel32")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool GetNamedPipeClientProcessId(SafePipeHandle pipe, out uint pid);
 
-    public void Dispose() { Job.Dispose(); _pipe.Dispose(); }
+    public void Dispose() { Job.Dispose(); _writePipe?.Dispose(); _pipe.Dispose(); }
 }

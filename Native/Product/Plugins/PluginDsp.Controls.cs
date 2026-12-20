@@ -8,7 +8,7 @@ internal sealed unsafe partial class PluginDsp
 {
     private delegate* unmanaged[Cdecl]<int*, int, float*, int, int> _curve;
     private volatile int[] _values = [];
-    private int _sampling;
+    private int _samplingCurve, _samplingTelemetry;
     internal PluginField[] Fields { get; private set; } = [];
     internal volatile Lazy<Task<float[]>>? Preview;
 
@@ -72,7 +72,7 @@ internal sealed unsafe partial class PluginDsp
     {
         if (!Enter()) return [];
         // A stuck or slow visual callback must not accumulate thread-pool work.
-        if (Interlocked.Exchange(ref _sampling, 1) != 0)
+        if (Interlocked.Exchange(ref _samplingCurve, 1) != 0)
         {
             Interlocked.Decrement(ref _active);
             return [];
@@ -90,7 +90,7 @@ internal sealed unsafe partial class PluginDsp
         }
         finally
         {
-            Volatile.Write(ref _sampling, 0);
+            Volatile.Write(ref _samplingCurve, 0);
             Interlocked.Decrement(ref _active);
         }
     }

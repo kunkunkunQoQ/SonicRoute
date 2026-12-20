@@ -34,6 +34,21 @@ internal sealed partial class PluginPainter
                 if (!fill.IsEmpty) g.FillRoundedRect(fill, 2, ink);
                 if (slider) g.FillEllipse(vertical ? bar.CenterX : fill.Right, vertical ? fill.Y : bar.CenterY, 5, 5, ink);
                 break;
+            case "range_slider":
+            {
+                var (lo, hi) = PluginInput.ParseRange(value, min, max);
+                float span = Math.Max(.001f, max - min);
+                float r0 = Math.Clamp((lo - min) / span, 0, 1), r1 = Math.Clamp((hi - min) / span, 0, 1);
+                var trackR = new UiRect(r.X + 10, r.CenterY - 2, Math.Max(1, r.Width - 20), 4);
+                g.FillRoundedRect(trackR, 2, t.SliderBg);
+                float x0 = trackR.X + trackR.Width * r0, x1 = trackR.X + trackR.Width * r1;
+                if (x1 > x0) g.FillRoundedRect(new(x0, trackR.Y, x1 - x0, trackR.Height), 2, ink);
+                g.FillEllipse(x0, trackR.CenterY, 6, 6, t.SurfaceBg);
+                g.DrawEllipse(x0, trackR.CenterY, 6, 6, ink, 2);
+                g.FillEllipse(x1, trackR.CenterY, 6, 6, t.SurfaceBg);
+                g.DrawEllipse(x1, trackR.CenterY, 6, 6, ink, 2);
+                break;
+            }
             case "spectrum":
                 ReadOnlySpan<float> bins = PluginUi.Analysis(n.AudioSource)?.Bins;
                 for (int i = 0; i < bins.Length; i++)
@@ -84,7 +99,7 @@ internal sealed partial class PluginPainter
                 if (focused && n.Type == "hotkey_recorder") value = "…";
                 g.DrawText(value, n.Type == "text" ? r : inner, fg, n.Style.Num("fontSize", 13, 6, 128),
                     (int)n.Style.Num("fontWeight", 400, 100, 900), n.Type == "button" ? UiTextAlign.Center : Align(d), Vertical(d), ellipsis: d.Get("ellipsis").ValueKind != JsonValueKind.False,
-                    wrap: d.Flag("multiline") || d.Flag("wrap"), fontFamily: d.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
+                    wrap: d.Flag("multiline") || d.Flag("wrap"), fontFamily: FontFamily(d, n.Style), italic: IsItalic(d, n.Style));
                 break;
             default: return;
         }
@@ -116,20 +131,56 @@ internal sealed partial class PluginPainter
         "top" => UiVertAlign.Top, "bottom" => UiVertAlign.Bottom, _ => UiVertAlign.Center
     };
 
-    private void Image(UiElement n, UiRect r)
+    private static string FontFamily(JsonElement d, JsonElement style)
     {
-        if (n.Image is { } icon) { g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, r); return; }
+        if (d.Flag("tabular-nums") || style.Flag("tabular-nums")) return UiMetrics.MonoFontFamily;
+        string f = style.Str("fontFamily", d.Str("fontFamily"));
+        return f.Length is > 0 and <= 64 && !f.Any(char.IsControl) ? f : UiMetrics.FontFamily;
+    }
+    private static bool IsItalic(JsonElement d, JsonElement style) =>
+        d.Flag("italic") || style.Flag("italic") || style.Str("fontStyle") == "italic";
+
+    private void Image(UiElement n, UiRect r, string? fitOverride = null)
+    {
+        if (n.Image is { } icon) { DrawFittedBitmap(g, icon, r, fitOverride ?? n.Data.Str("fit", n.Style.Str("fit"))); return; }
         if (n.Loading || !view.TryLoadImage()) return;
         int revision = n.Revision;
         n.Loading = true;
         _ = Task.Run(() =>
         {
-            try
-            {
-                if (view.Client.ReadImage(n.Data.Str("src"), 512) is { } bitmap)
-                    view.Client.Host.TryPost(() => { if (!view.Disposed && n.Revision == revision) { n.Image = bitmap; view.Invalidate(); } });
-            }
+            NativeAppIconService.IconBitmap? bitmap = null;
+            try { bitmap = view.Client.ReadImage(n.Data.Str("src"), 512); }
             catch (Exception e) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Image", e); }
+            view.Client.Host.TryPost(() =>
+            {
+                if (view.Disposed || n.Revision != revision) return;
+                if (bitmap != null) { n.Image = bitmap; view.Invalidate(); }
+                else { n.Loading = false; view.ReleaseImage(); }
+            });
         });
+    }
+
+    private static void DrawFittedBitmap(D2dTarget g, NativeAppIconService.IconBitmap icon, UiRect r, string fit)
+    {
+        if (icon.Width <= 0 || icon.Height <= 0 || r.IsEmpty) return;
+        if (fit == "contain")
+        {
+            float scale = MathF.Min(r.Width / icon.Width, r.Height / icon.Height);
+            float w = icon.Width * scale, h = icon.Height * scale;
+            var dst = new UiRect(r.X + (r.Width - w) * 0.5f, r.Y + (r.Height - h) * 0.5f, w, h);
+            g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, dst);
+            return;
+        }
+        if (fit == "cover")
+        {
+            float dstAspect = r.Width / r.Height;
+            float srcAspect = (float)icon.Width / icon.Height;
+            UiRect src = srcAspect > dstAspect
+                ? new((icon.Width - icon.Height * dstAspect) * 0.5f, 0, icon.Height * dstAspect, icon.Height)
+                : new(0, (icon.Height - icon.Width / dstAspect) * 0.5f, icon.Width, icon.Width / dstAspect);
+            g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, r, srcRect: src);
+            return;
+        }
+        g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, r);
     }
 }

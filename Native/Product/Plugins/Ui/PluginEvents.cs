@@ -37,6 +37,11 @@ internal sealed partial class PluginUi
     private int _hz = 20;
     private uint _cursor;
     private long _due;
+    private long _telemetryDue;
+    private int _telemetryReading;
+    private string? _telemetryStream;
+    private string? _lastTelemetry;
+    internal void ResetTelemetryCache() => _lastTelemetry = null;
     private readonly Dictionary<string, long> _sent = [];
 
     private void Subscribe(PluginFrame f, JsonElement data)
@@ -56,11 +61,19 @@ internal sealed partial class PluginUi
         bool background = incremental && data.Get("background").ValueKind == JsonValueKind.Undefined ? _background : data.Flag("background");
         PluginManifest.Check(!background || Has("audio.background") && Has("audio.analysis"));
         _profile = AnalysisTarget.Parse("", data, incremental ? _profile : null);
+        if (data.Get("stream") is { ValueKind: not JsonValueKind.Undefined } streamEl)
+        {
+            string? stream = streamEl.ValueKind == JsonValueKind.Null ? null : streamEl.GetString();
+            PluginManifest.Check(stream == null || PluginManifest.Identifier(stream));
+            _telemetryStream = stream;
+        }
+        else if (!incremental) _telemetryStream = null;
         _background = background;
         _hz = Math.Clamp(data.Int("hz", incremental ? _hz : 20), 1, 240);
         _targets = inputs;
         _sent.Clear();
-        _due = 0;
+        _due = _telemetryDue = 0;
+        _lastTelemetry = null;
         if (!incremental || f.Format != null) _jsonEvents = f.Format == "json";
         _topics = (f.Verb switch { "add" => _topics.Union(topics), "remove" => _topics.Except(topics), _ => topics.Distinct() }).ToArray();
         InitialReading = true;
@@ -90,7 +103,7 @@ internal sealed partial class PluginUi
                     c.Send(new("hotkey", Id: key.Id));
                     return true;
                 }
-        if (s.Kind == ShellSignalKind.Foreground) Publish("foreground", s.Window.ToString(), data: new(Hwnd: s.Window));
+        if (s.Kind == ShellSignalKind.Foreground) PublishForeground(s.Window);
         if (s.Kind == ShellSignalKind.Device) Snapshot("device", (long)s.Value);
         return false;
     }
@@ -102,7 +115,17 @@ internal sealed partial class PluginUi
     {
         if (_clients is not { } clients) return;
         foreach (var c in clients)
-            if (c._topics.Contains(topic) && !((topic is "theme" or "plugin") && data.Target == c.Slot.Manifest.Id))
-                c.Send(c._jsonEvents ? data.Frame(topic) : new("event", Node: topic, Value: value, Text: context));
+        {
+            if (!c.Online || !c._topics.Contains(topic)) continue;
+            if ((topic is "theme" or "plugin" or "peer") && data.Target == c.Slot.Manifest.Id) continue;
+            if (topic == "peer" && !c.Has("plugins.connect")) continue;
+            if (c.Slot.Manifest.Ui?.Events is { } bindings && bindings.TryGetValue(topic, out var actionKey))
+            {
+                var client = c;
+                client.Host?.PostContinuation(() => client.Invoke(actionKey, value: value, context: context ?? data.Target));
+                continue;
+            }
+            c.Send(c._jsonEvents ? data.Frame(topic) : new("event", Node: topic, Value: value, Text: context));
+        }
     }
 }

@@ -11,7 +11,10 @@ internal sealed record DeviceEntry(
     string Id,
     string Name,
     [property: JsonPropertyName("rawName")] string RawName,
-    [property: JsonPropertyName("hidden")] bool Hidden);
+    [property: JsonPropertyName("hidden")] bool Hidden,
+    [property: JsonPropertyName("sampleRate"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SampleRate = null,
+    [property: JsonPropertyName("channels"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Channels = null,
+    [property: JsonPropertyName("bitsPerSample"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? BitsPerSample = null);
 
 [JsonSerializable(typeof(Endpoint[]))]
 [JsonSerializable(typeof(DeviceEntry[]))]
@@ -32,7 +35,8 @@ internal sealed partial class ProductAudio
 
     internal static DeviceEntry DescribeDevice(Endpoint device, Flow flow, AppConfig config) =>
         new(device.Id, DeviceName(config, device.Id, device.Name), device.Name,
-            !config.IsDeviceShown((EDataFlow)flow, device.PreferenceId));
+            !config.IsDeviceShown((EDataFlow)flow, device.PreferenceId),
+            device.SampleRate, device.Channels, device.BitsPerSample);
 
     internal static DeviceEntry[] DescribeDevices(Endpoint[] devices, Flow flow, AppConfig config) =>
         devices.Select(d => DescribeDevice(d, flow, config)).ToArray();

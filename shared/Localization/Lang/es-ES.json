@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "No se encontró Windows PowerShell. Es necesario para los complementos .ps1.",
   "Plugin.PythonMissing": "No se encontró Python 3. Instala Python 3, añádelo a PATH y reinicia SonicRoute antes de activar el complemento.",
+  "Plugin.PwshMissing": "No se encontró PowerShell 7 (pwsh). Instala PowerShell 7, añádelo a PATH y reinicia SonicRoute antes de activar el complemento.",
+  "Plugin.NodeMissing": "No se encontró Node.js. Instala Node.js, añádelo a PATH y reinicia SonicRoute antes de activar el complemento.",
+  "Plugin.FusedNotice": "Complemento detenido tras fallos repetidos. Consulta el registro en la página de complementos.",
+  "Plugin.RenderFailedNotice": "Vista del complemento desconectada por un error de renderizado. Consulta el registro en la página de complementos.",
+  "Plugin.AudioSink": "Receptor de salida de audio (grabación / reenvío)",
+  "Plugin.AudioSource": "Fuente de audio virtual",
+  "Plugin.AudioDsp": "Procesamiento DSP de audio nativo",
   "Plugin.Hybrid": "Proceso + DSP nativo",
   "Plugin.Declarative": "Declarativo",
   "Plugin.DeclarationTrust": "Este complemento usa vistas y acciones integradas. Revisa los permisos antes de activarlo.",

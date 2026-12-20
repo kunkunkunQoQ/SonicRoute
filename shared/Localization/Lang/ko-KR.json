@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "Windows PowerShell을 찾을 수 없어 .ps1 플러그인을 실행할 수 없습니다.",
   "Plugin.PythonMissing": "Python 3을 찾을 수 없습니다. Python 3을 설치하고 PATH에 추가한 후 SonicRoute를 다시 시작하고 플러그인을 활성화하세요.",
+  "Plugin.PwshMissing": "PowerShell 7(pwsh)을 찾을 수 없습니다. PowerShell 7을 설치하고 PATH에 추가한 후 SonicRoute를 다시 시작하고 플러그인을 활성화하세요.",
+  "Plugin.NodeMissing": "Node.js를 찾을 수 없습니다. Node.js를 설치하고 PATH에 추가한 후 SonicRoute를 다시 시작하고 플러그인을 활성화하세요.",
+  "Plugin.FusedNotice": "반복된 충돌로 플러그인이 자동 중지되었습니다. 플러그인 페이지에서 로그를 확인하세요.",
+  "Plugin.RenderFailedNotice": "렌더링 오류로 플러그인 화면 연결이 끊어졌습니다. 플러그인 페이지에서 로그를 확인하세요.",
+  "Plugin.AudioSink": "오디오 출력 수신 (녹음 / 전달)",
+  "Plugin.AudioSource": "가상 오디오 소스",
+  "Plugin.AudioDsp": "네이티브 오디오 DSP 처리",
   "Plugin.Hybrid": "프로세스 + 네이티브 DSP",
   "Plugin.Declarative": "선언형",
   "Plugin.DeclarationTrust": "이 플러그인은 내장 화면 및 동작을 사용합니다. 사용하기 전에 위 권한을 확인하세요.",

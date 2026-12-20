@@ -71,7 +71,7 @@ internal sealed unsafe partial class PluginJob : IDisposable
             if (_errors != null)
             {
                 _errors.DisposeLocalCopyOfClientHandle();
-                _ = Task.Run(() => PluginDiagnostics.ReadAsync(_errors, log!));
+                _ = Task.Run(() => PluginDiagnostics.ReadAsync(_errors, log!, launch.FallbackAnsi));
             }
             GC.KeepAlive(_job);
         }

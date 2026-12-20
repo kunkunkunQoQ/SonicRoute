@@ -16,6 +16,21 @@ if (Environment.GetEnvironmentVariable("SR_PLUGIN_PIPE") is { } pipeName)
     client.Connect(4000);
     string secret = Environment.GetEnvironmentVariable("PLUGIN_TEST_BAD") == "1" ? "bad" :
         Environment.GetEnvironmentVariable("SR_PLUGIN_TOKEN")!;
+    if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "split")
+    {
+        client.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PluginFrame("hello", secret, Verb: "split"), PluginJson.Default.PluginFrame) + "\n"));
+        using var initReader = new StreamReader(client, Encoding.UTF8, leaveOpen: true);
+        var ack = await initReader.ReadLineAsync();
+        if (ack == null || !ack.Contains("\"type\":\"split\"")) throw new IOException("missing split ack: " + ack);
+        using var rx = new NamedPipeClientStream(".", pipeName + ".rx", PipeDirection.In, PipeOptions.CurrentUserOnly);
+        rx.Connect(4000);
+        using var reader = new StreamReader(rx, Encoding.UTF8);
+        var hostFrame = await reader.ReadLineAsync();
+        if (hostFrame != null && hostFrame.Contains("pong"))
+            client.Write(Encoding.UTF8.GetBytes("""{"type":"heartbeat"}""" + "\n"));
+        await Task.Delay(5000);
+        return;
+    }
     client.Write(Encoding.UTF8.GetBytes(JsonSerializer.Serialize(new PluginFrame("hello", secret), PluginJson.Default.PluginFrame) + "\n"));
     if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "frames")
     {
@@ -120,9 +135,32 @@ using (var ring = new PluginRing())
     ring.Paused = false;
     using var peer = MemoryMappedFile.OpenExisting(ring.Name);
     using var view = peer.CreateViewAccessor();
+    ring.Write([.2f, .2f]);
+    Check(view.ReadInt32(8) == 1 && view.ReadInt64(72) == ring.Dropped && view.ReadInt64(80) > 0 && view.ReadInt32(88) == 0,
+        "ring extended header flags, drops, timestamp and state");
+    ring.Paused = true;
+    ring.Dry = true;
+    ring.Write([.2f, .2f], gain: 0, silent: true);
+    Check(view.ReadInt32(88) == 7, "ring state flags publish silent, paused and dry bits");
+    ring.Paused = false;
+    ring.Dry = false;
     view.Write(64, long.MaxValue);
     Reject(() => ring.Read(data), "untrusted cursor bound");
 }
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "split");
+using (var wire = new PluginWire(PluginLaunch.For(exe)))
+{
+    using var timeout = new CancellationTokenSource(6000);
+    await wire.AuthenticateAsync(timeout.Token);
+    await wire.WriteAsync(new("pong"), timeout.Token);
+    Check((await wire.ReadAsync(timeout.Token)).Type == "heartbeat", "split-pipe bidirectional handshake");
+}
+Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", null);
+(m with { Entry = "run.ps1", Interpreter = "pwsh" }).Validate();
+(m with { Entry = "run.mjs" }).Validate();
+Reject(() => (m with { Entry = "run.py", Interpreter = "pwsh" }).Validate(), "interpreter restricted to .ps1");
+Check((m with { Entry = "run.ps1", Interpreter = "pwsh" }).NeedsConsent(m with { Entry = "run.ps1" }), "interpreter change requires consent");
+Check(PluginLaunch.For(At("demo.ps1")) is { FallbackAnsi: true } psLaunch && psLaunch.Arguments.Contains("Bypass"), "PS5.1 bypasses policy and decodes ANSI fallback");
 using (var wire = new PluginWire(PluginLaunch.For(exe)))
 {
     await wire.AuthenticateAsync(default);
@@ -329,6 +367,49 @@ Check(Allows(read,"group","list") && !Allows(write,"group","list") && Allows(wri
     !Allows(legacy,"save-rule","x") && !Allows(read,"run-rule","x"), "group and rule allow lists");
 Check(Allows(read,"rules") && Allows(read,"status") && !Allows(write,"rules") && !Allows(read,"default-set","render","x","console"),
     "rules and status require read, role writes require write");
+Check(Allows(read,"rules","get","r1") && Allows(read,"rules","history") && Allows(write,"rules","enable","r1") && !Allows(read,"rules","enable","r1") &&
+    Allows(read,"mirror-status","app:1") && !Allows(read,"mirror-status") &&
+    Allows(read,"mirror-gain","a","b") && Allows(write,"mirror-gain","a","b","level","50") && Allows(write,"mirror-gain","a","b","toggle") && !Allows(read,"mirror-gain","a","b","toggle") &&
+    Allows(read,"volume-links") && Allows(write,"volume-links","set","a","b","c") && Allows(write,"volume-links","clear","a") && !Allows(read,"volume-links","clear","a") &&
+    Allows(read,"mic-mute") && Allows(write,"mic-mute","toggle") && Allows(write,"mic-mute","true") && !Allows(read,"mic-mute","toggle") &&
+    Allows(read,"auto-restore") && Allows(write,"auto-restore","release","r1") && !Allows(read,"auto-restore","release","r1") &&
+    Allows(read,"diagnostics") && Allows(read,"hotkeys") &&
+    Allows(write,"group","input","g","d") && Allows(write,"group","mirror","g","d","level","50"),
+    "P2 read/write control allow lists");
+#if SONICROUTE_PHONE
+Check(Allows(read,"bluetooth") && Allows(write,"bluetooth","connect","00:11") && Allows(write,"bluetooth","auto-reconnect","00:11","true") && !Allows(read,"bluetooth","connect","00:11") &&
+    Allows(read,"airplay") && Allows(write,"airplay","enable") &&
+    Allows(read,"windows-link") && Allows(write,"windows-link","enable") && Allows(write,"windows-link","connect","peer1") &&
+    Allows(read,"phone","outputs") && Allows(write,"phone","stop-all"), "Full cross-device allow lists");
+var wlJson = await host.ControlAsync(read, new("control", Verb:"windows-link", Args:[]));
+var apJson = await host.ControlAsync(read, new("control", Verb:"airplay", Args:[]));
+Check(!wlJson.Contains("relayToken", StringComparison.OrdinalIgnoreCase) && !wlJson.Contains("relayCertFingerprint", StringComparison.OrdinalIgnoreCase) &&
+    !wlJson.Contains("sharedFolders", StringComparison.OrdinalIgnoreCase) && !wlJson.Contains("relayEndpoint", StringComparison.OrdinalIgnoreCase) &&
+    !apJson.Contains("\"code\"", StringComparison.OrdinalIgnoreCase) && !apJson.Contains("artwork", StringComparison.OrdinalIgnoreCase),
+    "cross-device snapshots redact secrets and pairing codes");
+#else
+Check(!Allows(read,"bluetooth") && !Allows(read,"airplay") && !Allows(read,"windows-link") && !Allows(read,"phone","outputs"),
+    "Lite excludes cross-device controls");
+#endif
+var psRule = new AutoRule { Name = "Exec Script", Enabled = false, Trigger = AutoRuleTrigger.Hotkey };
+psRule.SetSteps([new AutoRuleStep { Action = AutoRuleAction.RunPowerShell, ProgramPaths = ["Write-Host secret"] }]);
+AutoRuleStore.Save(psRule);
+var callerRule = new AutoRule { Name = "Calls Script", Enabled = false, Trigger = AutoRuleTrigger.Hotkey };
+callerRule.SetSteps([new AutoRuleStep { Action = AutoRuleAction.ExecuteRule, TargetRuleId = psRule.Id }]);
+AutoRuleStore.Save(callerRule);
+var benignRule = new AutoRule { Name = "Benign", Enabled = false, Trigger = AutoRuleTrigger.Hotkey };
+benignRule.SetSteps([new AutoRuleStep { Action = AutoRuleAction.ToggleSystemMute }]);
+AutoRuleStore.Save(benignRule);
+var psDetail = await host.ControlAsync(read, new("control", Verb:"rules", Args:["get", psRule.Id]));
+Check(!psDetail.Contains("Write-Host secret") && psDetail.Contains("\"hasScript\":true"), "rules get omits PowerShell script body");
+Check(await host.ControlAsync(write, new("control", Verb:"rules", Args:["enable", psRule.Id])) == "error: denied_executable_rule" &&
+    await host.ControlAsync(write, new("control", Verb:"rules", Args:["enable", callerRule.Id])) == "error: denied_executable_rule" &&
+    await host.ControlAsync(write, new("control", Verb:"rules", Args:["enable", benignRule.Id])) == "ok" &&
+    await host.ControlAsync(write, new("control", Verb:"rules", Args:["disable", benignRule.Id])) == "ok",
+    "rules enable blocks executable and transitive executable rules");
+AutoRuleStore.Delete(callerRule.Id);
+AutoRuleStore.Delete(psRule.Id);
+AutoRuleStore.Delete(benignRule.Id);
 Check(PluginHost.Reply(new("control", Verb:"default-set", Format:"json"),"ok").Payload?.GetProperty("operation").GetString()=="default-set",
     "structured successful write");
 var negotiated = PluginCapabilities.For(read, JsonElement.Parse("""
@@ -350,6 +431,19 @@ await pure.SetAsync(true);
 pure.Declaration!.Invoke("show");
 Check(pure.Online && pure.Dsp == null && pure.Session == null && PluginSkin.Current != null &&
     PluginUi.Pages().Single().Id == "home" && pure.NextOsd != 0, "pure JSON page, skin and OSD without child");
+Check(PluginUi.ExpandTemplate("Vol:$value|$context|$state.keep", PluginUi.Pages().Single(), "80", "app:1") == "Vol:80|app:1|" &&
+    PluginUi.ExtractJsonPath("""{"a":{"b":["x","ok"]}}""", "a.b.1") == "ok", "declarative interpolation and JSON path extraction");
+var cyclicDecl = new PluginDeclaration(Actions: new() {
+    ["a"] = new("sequence", Args: ["b"]),
+    ["b"] = new("sequence", Args: ["a"])
+});
+Reject(() => cyclicDecl.Validate(pure.Manifest), "declarative rejects cyclic sequence");
+Reject(() => new PluginDeclaration(Actions: new() { ["s"] = new("osd.show", Text: "x") }, Events: new() { ["audio.fft"] = "s" })
+    .Validate(pure.Manifest with { Permissions = ["ui.page", "ui.visuals", "osd.show", "events.subscribe", "audio.analysis"] }),
+    "declarative events disallow high-frequency audio.fft");
+new PluginDeclaration(Actions: new() { ["s"] = new("osd.show", Text: "x") }, Events: new() { ["volume"] = "s" })
+    .Validate(pure.Manifest with { Permissions = ["ui.page", "ui.visuals", "osd.show", "events.subscribe"] });
+Check(true, "declarative events allow low-frequency volume");
 pure.Declaration.Apply(new("ui.patch_state",Id:"home",Ui:JsonElement.Parse("""{"keep":"音 🎧","omit":"temporary"}""")));
 await pure.SetAsync(true);
 Check(PluginUi.Pages().Single().Tree.State is { Count:1 } savedView && savedView["keep"]=="音 🎧", "only declared state survives hot restart");
@@ -369,6 +463,8 @@ var portable = new PluginFiles(ApplicationHost.PluginPath);
 var imported = portable.Import(At("probe"));
 var portableState = portable.Load(imported.Id);
 portableState.Settings["mode"] = "Frames";
+portableState.DspBypass = true;
+portableState.ViewState = new() { ["home"] = new() { ["tab"] = "eq" } };
 portableState.Approval = portable.Digest(imported.Id);
 portableState.SourceDirectory = "private-source";
 portable.Save(imported.Id, portableState);
@@ -376,12 +472,18 @@ var exported = PluginPreferences.Export();
 Check(!Encoding.UTF8.GetString(exported).Contains("private-source") &&
     !Encoding.UTF8.GetString(exported).Contains(portableState.Approval), "portable preferences exclude paths and approval");
 portableState.Settings.Clear();
+portableState.DspBypass = false;
+portableState.ViewState = null;
 portable.Save(imported.Id, portableState);
 var replacements = new Dictionary<string, byte[]?>();
 PluginPreferences.Restore(JsonSerializer.Deserialize(exported, PluginJson.Default.PluginPreferencesArray)!, replacements);
 ConfigurationFiles.Apply(replacements);
-Check(portable.Load(imported.Id) is { Approval:null } restoredPlugin && restoredPlugin.Settings["mode"] == "Frames"
-    && !File.Exists(Path.Combine(portable.Enabled, imported.Id)), "transaction restores plugin settings without enabling code");
+Check(portable.Load(imported.Id) is { Approval:null, DspBypass:true } restoredPlugin && restoredPlugin.Settings["mode"] == "Frames" &&
+    restoredPlugin.ViewState?["home"]["tab"] == "eq" && !File.Exists(Path.Combine(portable.Enabled, imported.Id)),
+    "transaction restores plugin settings, DspBypass and ViewState without enabling code");
+var overflowPrefs = new[] { new PluginPreferences(imported.Id, [], null, 0, null,
+    ViewState: new() { ["v"] = new() { ["big"] = new string('z', 530000) } }) };
+Reject(() => PluginPreferences.Restore(overflowPrefs, new Dictionary<string, byte[]?>()), "oversized ViewState rejected on restore");
 using (var catalog = new AudioGroups(new ProductAudio(), new AppConfig(), new TestOwner()))
 {
     string groupId = JsonElement.Parse((await catalog.ControlAsync(["create","Test"], true)).Text).GetProperty("id").GetString()!;
@@ -414,6 +516,9 @@ Check(await generator.Session!.PeerAsync(post,default) == "true" &&
     await probe.Session!.PeerAsync(new("peer.get", Value:generator.Manifest.Id, Node:"state"),default) == post.Payload!.Value.GetRawText() &&
     await generator.Session.PeerAsync(new("peer.call", Value:probe.Manifest.Id, Node:"report"),default) == "error: denied",
     "peer state and private action isolation");
+var peerListJson = await probe.Session!.PeerAsync(new("peer.list"), default);
+var peerDescJson = await probe.Session!.PeerAsync(new("peer.describe", Value: generator.Manifest.Id), default);
+Check(peerListJson.Contains(generator.Manifest.Id) && peerDescJson.Contains("\"state\""), "peer.list and peer.describe discovery");
 await Until(() => generator.Journal.Tail().Contains("diagnostic-probe"), "stderr redirected to bounded journal");
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
@@ -571,8 +676,12 @@ var changed = await host.DspAsync(hybrid, hybrid.Session!, patch, default);
 Check(PluginHost.Reply(patch, changed).Ok && host.Effects.First() == hybrid.Dsp && hybrid.State.DspBypass &&
     hybrid.Dsp!.Display(0) == "25" && host.Files.Load(combined.Id).Approval == null, "hybrid DSP patch with crash guard");
 Check(await host.DspAsync(hybrid,hybrid.Session!,patch with { Node="foreign" },default) == "error: denied" &&
-    JsonElement.Parse(await host.DspAsync(hybrid,hybrid.Session!,new("dsp.curve"),default))[1].GetSingle() == .25f,
-    "own DSP only and native curve readback");
+    JsonElement.Parse(await host.DspAsync(hybrid,hybrid.Session!,new("dsp.curve"),default))[1].GetSingle() == .25f &&
+    await host.DspAsync(hybrid,hybrid.Session!,new("dsp.reset"),default) == "true",
+    "own DSP only, native curve readback and dsp.reset");
+var hybridPresetRead = hybrid.Manifest with { Permissions = [.. hybrid.Manifest.Permissions, "control.read", "control.write"] };
+var hybridPresetSlot = hybrid;
+Check(await host.DspAsync(hybridPresetSlot, hybrid.Session!, new("dsp.presets"), default) == "error: denied", "dsp.presets requires control.read");
 var extra = patch with { Stream = "monitor", Ui = JsonElement.Parse("""{"bypass":false,"order":3}""") };
 await host.DspAsync(hybrid,hybrid.Session!,extra,default);
 var monitor = hybrid.Instance("monitor")!;

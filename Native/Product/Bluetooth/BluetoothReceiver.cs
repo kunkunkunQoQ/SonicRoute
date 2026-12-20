@@ -226,12 +226,29 @@ internal sealed class BluetoothReceiver : IDisposable
         lock (_gate)
         {
             if (_disposed || !Enabled || Find(key) is not { } entry) return;
-            var saved = Preference(entry);
-            Remember(entry, auto: !saved.AutoReconnect);
-            if (entry.Available && saved.Resume && !saved.AutoReconnect && entry.Stop == null) Start(entry);
-            else if (saved.AutoReconnect && entry.State == BluetoothReceiveState.Waiting) Cancel(entry);
+            SetAutoReconnectLocked(entry, !Preference(entry).AutoReconnect);
         }
         NotifyChanged();
+    }
+
+    internal bool SetAutoReconnect(string key, bool autoReconnect)
+    {
+        lock (_gate)
+        {
+            if (_disposed || !Enabled || Find(key) is not { } entry) return false;
+            SetAutoReconnectLocked(entry, autoReconnect);
+        }
+        NotifyChanged();
+        return true;
+    }
+
+    private void SetAutoReconnectLocked(Entry entry, bool autoReconnect)
+    {
+        var saved = Preference(entry);
+        if (saved.AutoReconnect == autoReconnect) return;
+        Remember(entry, auto: autoReconnect);
+        if (entry.Available && saved.Resume && autoReconnect && entry.Stop == null) Start(entry);
+        else if (!autoReconnect && entry.State == BluetoothReceiveState.Waiting) Cancel(entry);
     }
 
     internal void Connect(string key)

@@ -195,6 +195,8 @@ internal static partial class LocalAppOutputMirrors
             lock (CaptureForwardGainPreferences.Gate) LiveMirrorGains.Remove(ProcessId);
             lock (_drmGate) _drmDetector.Reset();
             AudioDiagnostics.ClearRouteDiagnostics(ProcessId);
+            PluginHost.ReleaseDspStream((uint)ProcessId);
+            foreach (var sink in Sinks) PluginHost.ReleaseDspStream((uint)HashCode.Combine(ProcessId, sink.Id));
         }
 
         internal void ObserveExternalSessionPeak(float peak)
@@ -280,7 +282,7 @@ internal static partial class LocalAppOutputMirrors
                     if (outputs.Length == 1 &&
                         outputs[0].DesktopPlayer is { EndpointId.Length: > 0, DeliveryGain: >= 0 } only)
                     {
-                        var packet = PluginEffects.Apply(effects, _dspKey, group, outputs[0].Id, ProcessId, pcm, ref branch);
+                        var packet = PluginEffects.Apply(effects, _dspKey, group, outputs[0].Id, (uint)HashCode.Combine(ProcessId, outputs[0].Id), pcm, ref branch);
                         only.Write(packet);
                         if (packet != pcm) packet.Release();
                     }
@@ -333,7 +335,7 @@ internal static partial class LocalAppOutputMirrors
                         var sharedForSink = sharedPkt != null && sink.OutputSampleRate == sharedRate && sink.AcceptsSharedResample
                             ? sharedPkt : null;
                         string id = outputs[desktopIndices[i]].Id;
-                        var packet = PluginEffects.Apply(effects, _dspKey, group, id, ProcessId, pcm, ref branch);
+                        var packet = PluginEffects.Apply(effects, _dspKey, group, id, (uint)HashCode.Combine(ProcessId, id), pcm, ref branch);
                         sink.Write(packet, Math.Max(0, targetLead - PluginEffects.Delay(effects, _dspKey, group, id)), sharedForSink);
                         if (packet != pcm) packet.Release();
                     }
@@ -352,13 +354,19 @@ internal static partial class LocalAppOutputMirrors
                 string? group = effects is { Length: > 0 } ? PcRoutingApi.Groups?.EffectGroup(_dspKey) : null;
                 if (plugins != null)
                 {
-                    foreach (var output in outputs)
-                        if (output.Player is PluginSink { Dry: true } direct) direct.Write(pcm);
-                    PluginEffects.Apply(effects, _dspKey, group, null, ProcessId, pcm, ref branch);
-                    foreach (var output in outputs)
+                    ulong dryMask = 0;
+                    for (int i = 0; i < outputs.Length; i++)
+                        if (outputs[i].Player is PluginSink { Dry: true } direct)
+                        {
+                            if (i < 64) dryMask |= 1UL << i;
+                            direct.Write(pcm);
+                        }
+                    PluginEffects.Apply(effects, _dspKey, group, null, (uint)ProcessId, pcm, ref branch);
+                    for (int i = 0; i < outputs.Length; i++)
                     {
-                        if (output.Player is not PluginSink { Dry: false } target) continue;
-                        var packet = PluginEffects.Apply(effects, _dspKey, group, output.Id, ProcessId, pcm, ref branch);
+                        if (i < 64 && (dryMask & (1UL << i)) != 0) continue;
+                        if (outputs[i].Player is not PluginSink target) continue;
+                        var packet = PluginEffects.Apply(effects, _dspKey, group, outputs[i].Id, (uint)HashCode.Combine(ProcessId, outputs[i].Id), pcm, ref branch);
                         target.Write(packet);
                         if (packet != pcm) packet.Release();
                     }
@@ -406,7 +414,7 @@ internal static partial class LocalAppOutputMirrors
             for (int i = first; i < outputs.Length; i++)
             {
                 if (outputs[i].Pcm is not { } phone) continue;
-                var audio = PluginEffects.Apply(effects, _dspKey, group, outputs[i].Id, ProcessId, pcm, ref branch);
+                var audio = PluginEffects.Apply(effects, _dspKey, group, outputs[i].Id, (uint)HashCode.Combine(ProcessId, outputs[i].Id), pcm, ref branch);
                 if (audio == pcm) phone.WriteMeasured(floats, metrics);
                 else
                 {

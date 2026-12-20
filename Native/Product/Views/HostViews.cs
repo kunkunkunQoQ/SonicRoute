@@ -462,10 +462,10 @@ internal sealed partial class ApplicationHost
         string theme = palette.IsDark ? "dark" : "light";
         string accent = palette.Accent.ToHexRgb();
         Ui.LayeredWindow.RefreshVisibleThemes(() => palette);
-        if (!notify) return;
         bool changed = _pluginTheme != null && (_pluginTheme != theme || _pluginAccent != accent);
         _pluginTheme = theme;
         _pluginAccent = accent;
+        if (!notify) return;
         if (changed && PluginHost.Current is { } plugins)
             foreach (var slot in plugins.Slots)
                 if (slot.Session is { Online: true } session) session.Send(slot.Configuration());

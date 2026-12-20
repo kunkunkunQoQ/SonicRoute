@@ -357,6 +357,55 @@ internal static class AudioDiagnostics
         return sb.ToString();
     }
 
+    internal sealed record SinkSnapshot(string EndpointId, string[] Flags, int PeriodStep, int LastHResult);
+    internal sealed record ProcessSnapshot(int Pid, string[] Flags, int LastHResult, SinkSnapshot[] Sinks);
+    internal sealed record EndpointSnapshot(string EndpointId, string[] Flags, int LastHResult);
+    internal sealed record DiagnosticsSnapshot(ProcessSnapshot[] Processes, EndpointSnapshot[] Endpoints);
+
+    internal static DiagnosticsSnapshot Snapshot()
+    {
+        static string[] FlagNames(AudioDiagnosticFlags flags)
+        {
+            List<string> list = [];
+            if ((flags & AudioDiagnosticFlags.DeviceInExclusiveUse) != 0) list.Add("device_exclusive");
+            if ((flags & AudioDiagnosticFlags.ProtectedProcessFallback) != 0) list.Add("protected_process");
+            if ((flags & AudioDiagnosticFlags.LoopbackSilentOrDrm) != 0) list.Add("loopback_silent_or_drm");
+            if ((flags & AudioDiagnosticFlags.ShortPeriodDegraded) != 0) list.Add("short_period_degraded");
+            return list.ToArray();
+        }
+        long now = Stopwatch.GetTimestamp();
+        long ttl = ExclusiveFlagTtlSeconds * Stopwatch.Frequency;
+        List<ProcessSnapshot> procs = [];
+        foreach (var pair in Processes)
+        {
+            var state = pair.Value;
+            lock (state.Sync)
+            {
+                List<SinkSnapshot> sinks = [];
+                foreach (var s in state.Sinks)
+                {
+                    var sf = s.Value.Flags;
+                    if ((sf & AudioDiagnosticFlags.DeviceInExclusiveUse) != 0 && now - s.Value.UpdatedTick > ttl)
+                        sf &= ~AudioDiagnosticFlags.DeviceInExclusiveUse;
+                    if (sf != AudioDiagnosticFlags.None)
+                        sinks.Add(new(s.Key, FlagNames(sf), s.Value.PeriodStep, s.Value.LastHResult));
+                }
+                if (state.ProcessFlags != AudioDiagnosticFlags.None || sinks.Count > 0)
+                    procs.Add(new(pair.Key, FlagNames(state.ProcessFlags), state.LastHResult, sinks.ToArray()));
+            }
+        }
+        List<EndpointSnapshot> eps = [];
+        foreach (var ep in EndpointExclusive)
+        {
+            lock (ep.Value)
+            {
+                if (ep.Value.Flags != AudioDiagnosticFlags.None && now - ep.Value.UpdatedTick <= ttl)
+                    eps.Add(new(ep.Key, FlagNames(ep.Value.Flags), ep.Value.LastHResult));
+            }
+        }
+        return new(procs.ToArray(), eps.ToArray());
+    }
+
     internal static string FormatRuntimeSummary()
     {
         var sb = new StringBuilder();

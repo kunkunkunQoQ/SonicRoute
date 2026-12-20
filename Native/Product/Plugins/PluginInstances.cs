@@ -64,6 +64,6 @@ internal sealed partial class PluginSlot
             if (save) Host.RefreshEffects();
         }
         catch { if (existing == null) next?.Dispose(); throw; }
-        if (next == null && existing != null) { existing.Dispose(); LogFault(existing, id); }
+        if (next == null && existing != null) { existing.Reset(); existing.Dispose(); LogFault(existing, id); }
     }
 }

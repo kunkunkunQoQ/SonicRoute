@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+using SonicRoute.Core;
 using SonicRoute.Core.Interop;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Ui;
@@ -6,6 +8,48 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PluginUi
 {
+    private static nint _fgPending;
+    private static int _fgDirty, _fgReading;
+
+    internal static void PublishForeground(nint hwnd)
+    {
+        if (_clients?.Any(c => c._topics.Contains("foreground")) != true) return;
+        Volatile.Write(ref _fgPending, hwnd);
+        Volatile.Write(ref _fgDirty, 1);
+        if (Interlocked.Exchange(ref _fgReading, 1) == 0) _ = Task.Run(DrainForeground);
+    }
+
+    private static unsafe void DrainForeground()
+    {
+        char* buf = stackalloc char[256];
+        do
+        {
+            Volatile.Write(ref _fgDirty, 0);
+            nint hwnd = Volatile.Read(ref _fgPending);
+            try
+            {
+                uint pid = 0;
+                if (hwnd != 0) _ = GetWindowThreadProcessId(hwnd, out pid);
+                string? process = pid > 0 ? ForegroundAppService.GetProcessNameSafe((int)pid) : null;
+                string? title = null;
+                if (hwnd != 0)
+                {
+                    int len = InternalGetWindowText(hwnd, buf, 256);
+                    if (len > 0) title = new string(buf, 0, Math.Min(len, 255));
+                }
+                Publish("foreground", hwnd.ToString(), data: new(Pid: pid > 0 ? pid : null, Hwnd: hwnd, Process: process, WindowTitle: title));
+            }
+            catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("Plugins.Foreground", ex); }
+            Volatile.Write(ref _fgReading, 0);
+        } while (Volatile.Read(ref _fgDirty) != 0 && Interlocked.Exchange(ref _fgReading, 1) == 0);
+    }
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint hWnd, out uint processId);
+
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int InternalGetWindowText(nint hWnd, char* lpString, int nMaxCount);
+
     internal static void Changed(string topic, string change, string? target = null) =>
         Publish(topic, change, target, new(target, Change: change));
 
@@ -61,7 +105,8 @@ internal sealed partial class PluginUi
                         PluginDisplay.RememberDevices(render, capture);
                         PluginEndpoint Describe(Flow f, Endpoint d) => new(
                             d.Id, ProductAudio.DeviceName(config, d.Id, d.Name), f.ToString().ToLowerInvariant(),
-                            d.Name, !config.IsDeviceShown((EDataFlow)f, d.PreferenceId));
+                            d.Name, !config.IsDeviceShown((EDataFlow)f, d.PreferenceId),
+                            d.SampleRate, d.Channels, d.BitsPerSample);
                         var endpoints = render.Select(d => Describe(Flow.Render, d))
                             .Concat(capture.Select(d => Describe(Flow.Capture, d))).ToArray();
                         Publish("device", code.ToString(), change, new(Code: code, Change: change, Devices: endpoints));

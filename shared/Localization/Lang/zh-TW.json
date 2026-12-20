@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "找不到系統內建的 Windows PowerShell，無法執行 .ps1 外掛程式。",
   "Plugin.PythonMissing": "找不到 Python 3。請安裝 Python 3 並加入 PATH，重新啟動 SonicRoute 後再啟用外掛程式。",
+  "Plugin.PwshMissing": "找不到 PowerShell 7（pwsh）。請安裝 PowerShell 7 並加入 PATH，重新啟動 SonicRoute 後再啟用外掛程式。",
+  "Plugin.NodeMissing": "找不到 Node.js。請安裝 Node.js 並加入 PATH，重新啟動 SonicRoute 後再啟用外掛程式。",
+  "Plugin.FusedNotice": "外掛連續當機已自動熔斷停用，可在外掛頁面檢視錯誤記錄。",
+  "Plugin.RenderFailedNotice": "外掛介面繪製異常已中斷連線，可在外掛頁面檢視錯誤記錄。",
+  "Plugin.AudioSink": "音訊輸出接收（錄音/轉發）",
+  "Plugin.AudioSource": "虛擬音訊輸入來源",
+  "Plugin.AudioDsp": "原生音訊 DSP 效果處理",
   "Plugin.Hybrid": "程序 + 原生 DSP",
   "Plugin.Declarative": "純宣告式",
   "Plugin.DeclarationTrust": "此外掛僅使用主程式提供的介面和操作。請確認以上權限後再啟用。",

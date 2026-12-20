@@ -37,26 +37,28 @@ internal sealed class PluginLevel
     }
 }
 
+internal sealed record PluginStreamMeta(string Source, string Kind, string? Label = null, string? Group = null, bool Dry = false);
+
 internal sealed class PluginSink : IDisposable
 {
     private readonly PluginSession _session;
-    internal readonly bool Dry;
     private readonly PluginLevel _level;
     private readonly string _stream = Guid.NewGuid().ToString("N");
     private readonly PluginRing _ring;
     internal volatile float Gain = 1;
+    internal bool Dry => _ring.Dry;
     internal bool Online => _session.Online;
-    internal PluginSink(string id)
+    internal PluginSink(string id, PluginStreamMeta? meta = null)
     {
         var (slot, node) = PluginHost.Current!.Nodes("audio_sink").First(n => n.Slot.Address(n.Node) == id);
-        Dry = node.PreFader;
         _level = slot.Levels[id];
         _session = slot.Session ?? throw new IOException();
-        _ring = _session.Open(node.Id, _stream);
+        var effectiveMeta = (meta ?? new PluginStreamMeta(id, "unknown")) with { Dry = node.PreFader };
+        _ring = _session.Open(node.Id, _stream, effectiveMeta, allowDryToggle: node.PreFader);
         if (!Online) { Dispose(); throw new IOException(); }
     }
 
-    internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Dry ? 1 : Gain * _level.Gain);
+    internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Dry ? 1 : Gain * _level.Gain, samples.Silent);
     internal void Write(ReadOnlySpan<float> samples) => _ring.Write(samples, Dry ? 1 : Gain * _level.Gain);
     public void Dispose() => _session.Close(_stream);
 }

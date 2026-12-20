@@ -10,6 +10,20 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
     private bool _painted;
     private UiColor Color(string name, UiColor fallback) => PluginSkin.Resolve(t, name, fallback);
 
+    internal static float MeasureSharedWidth(string slot, float maxWidth)
+    {
+        if (!PluginUi.Active || maxWidth <= 0) return 0;
+        var pages = PluginUi.Shared(slot).Where(v => !v.Disposed && v.Client.Online).ToArray();
+        if (pages.Length == 0) return 0;
+        float total = 0;
+        foreach (var page in pages)
+        {
+            float preferred = page.Tree.Root.Size("width", 0);
+            total += MathF.Max(page.MinWidth, preferred > 0 ? preferred + 2 * page.Tree.Root.Margin : page.MinWidth);
+        }
+        return MathF.Min(maxWidth, total);
+    }
+
     internal static bool Shared(LayeredWindow owner, D2dTarget g, UiThemePalette theme, UiRect area, string slot,
         string context = "", UiRect? viewport = null, bool overlay = false)
     {
@@ -52,6 +66,7 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         if (clip.IsEmpty) return false;
         var input = owner.PluginInput ??= new(owner);
         input.Include(view);
+        view.ObserveBounds(bounds.Width, bounds.Height, owner.DpiScale);
         if (input.Budget <= 0) return false;
         var painter = new PluginPainter(view, input, g, t, context);
         g.PushClip(bounds);
@@ -69,12 +84,13 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         finally { g.PopClip(); }
     }
 
-    private PluginHit? Hit(UiElement n, UiRect r, UiRect clip, string region = "")
+    private PluginHit? Hit(UiElement n, UiRect r, UiRect clip, string region = "", string? cursorOverride = null)
     {
         var matrix = Matrix(g.Transform);
         clip = UiData.Intersect(clip, Screen(r, matrix));
-        return clip.IsEmpty || !Matrix3x2.Invert(matrix, out var inverse) ? null :
-            new(view, n, context, clip, inverse, r, t, region);
+        if (clip.IsEmpty || !Matrix3x2.Invert(matrix, out var inverse)) return null;
+        string cursor = cursorOverride ?? n.Style.Str("cursor", n.Data.Str("cursor"));
+        return new(view, n, context, clip, inverse, r, t, region, PluginInput.ParseCursor(cursor, n, region));
     }
 
     private void PaintNode(UiElement n, UiRect area, UiRect clip, bool enabled)
@@ -91,12 +107,14 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         string value = n.Value(view.Tree, context);
         bool Flag(string name) => data.Flag(name) || view.Tree.State.GetValueOrDefault(data.Str(name)) is "true" or "1" or "True";
         enabled &= !Flag("disabled");
-        bool interactive = n.Type is "button" or "toggle" or "slider" or "knob" or "segmented" or "select" or
+        bool interactive = n.Type is "button" or "toggle" or "slider" or "range_slider" or "knob" or "segmented" or "select" or
             "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
             "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or
             "volume_slider" or "value_slider" or "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs";
         bool gestures = data.Flag("keyboard") || data.Str("tooltip") != "" || data.Str("openPage") != "" || data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
             data.Str("onDrop") != "" || data.Str("onDrag") != "" || data.Str("onWheel") != "" ||
+            data.Str("onEnter") != "" || data.Str("onLeave") != "" || data.Str("onScroll") != "" ||
+            data.Str("cursor") != "" || style.Str("cursor") != "" ||
             data.Get("menu").ValueKind == JsonValueKind.Array || style.Get("hover").ValueKind == JsonValueKind.Object ||
             style.Get("active").ValueKind == JsonValueKind.Object;
         var hit = enabled && (gestures || interactive || n.Type is "curve" or "scroll" or "canvas") ? Hit(n, r, clip) : null;
@@ -140,6 +158,8 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
             }
             else if (n.Type is "dock_rail" or "reorder_list")
                 DrawListControl(n, r, value, clip, enabled);
+            else if (n.Type == "collapsible")
+                DrawCollapsible(n, r, paint, clip, enabled);
             else
             {
                 if (hit != null) input.Add(hit);
@@ -161,17 +181,11 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
                     else Atom(n, r, display, paint.Fg, selected, hit?.Same(input.Focus) == true);
                 }
             }
-            foreach (var child in n.Children)
-                if (child.Type == "text" && (child.Data.Flag("autoHeight") || child.Style.Str("height") == "auto"))
-                {
-                    float width = child.Size("width", r.Width - 2 * n.Size("padding"));
-                    if (n.Type == "grid") width /= Math.Clamp(n.Data.Int("columns", 12), 1, 32);
-                    child.Measured = MathF.Ceiling(g.Shared.MeasureText(child.Value(view.Tree, context),
-                        child.Data.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily,
-                        child.Style.Num("fontSize",13,6,128), (int)child.Style.Num("fontWeight",400,100,900),
-                        Math.Max(1, width - 2 * child.Margin), 16384, child.Data.Flag("wrap")).Height);
-                }
-            PluginUiLayout.Arrange(n, r, (child, rect) => PaintNode(child, rect, clip, enabled));
+            if (n.Type is not ("collapsible" or "reorder_list"))
+            {
+                MeasureChildren(n, r.Width);
+                PluginUiLayout.Arrange(n, r, (child, rect) => PaintNode(child, rect, clip, enabled));
+            }
             if (n.Type == "scroll" && n.Overflow > 0 && hit != null)
             {
                 var track = new UiRect(r.Right - 10, r.Y, 10, r.Height);
@@ -186,6 +200,73 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
             if (layer != 0) g.PopRoundedLayer(layer);
             if (crop) g.PopClip();
         }
+    }
+
+    private void MeasureChildren(UiElement parent, float parentWidth)
+    {
+        float pad = parent.Size("padding", parent.Type == "collapsible" ? 8 : 0);
+        float innerW = Math.Max(1, parentWidth - 2 * pad);
+        float gap = parent.Size("gap", 6);
+        float gridColW = parent.Type == "grid" ? PluginUiLayout.GridMetrics(parent, innerW, gap).ColumnWidth : innerW;
+        foreach (var child in parent.Children)
+        {
+            float avail = child.Size("width", parent.Type == "grid" ? gridColW : innerW);
+            MeasureAuto(child, avail);
+        }
+    }
+
+    private void MeasureAuto(UiElement child, float availWidth)
+    {
+        if (child.Type == "text" && (child.Data.Flag("autoHeight") || child.Style.Str("height") == "auto"))
+        {
+            child.Measured = MathF.Ceiling(g.Shared.MeasureText(child.Value(view.Tree, context),
+                FontFamily(child.Data, child.Style),
+                child.Style.Num("fontSize", 13, 6, 128), (int)child.Style.Num("fontWeight", 400, 100, 900),
+                Math.Max(1, availWidth - 2 * child.Margin), 16384, child.Data.Flag("wrap"),
+                IsItalic(child.Data, child.Style)).Height);
+        }
+        else if (child.Type == "collapsible")
+        {
+            float headerH = child.Size("headerHeight", 34);
+            if (!child.IsExpanded(view.Tree, context)) { child.Measured = headerH; return; }
+            float pad = child.Size("padding", 8), gap = child.Size("gap", 6);
+            MeasureChildren(child, Math.Max(1, availWidth - 2 * child.Margin));
+            float sum = 0;
+            for (int i = 0; i < child.Children.Count; i++)
+                sum += (i > 0 ? gap : 0) + child.Children[i].Height;
+            child.Measured = headerH + (child.Children.Count > 0 ? sum + 2 * pad : 0);
+        }
+    }
+
+    private void DrawCollapsible(UiElement n, UiRect r, PluginStyle paint, UiRect clip, bool enabled)
+    {
+        float headerH = n.Size("headerHeight", 34);
+        bool expanded = n.IsExpanded(view.Tree, context);
+        if (paint.Bg.A == 0 && paint.Border.A == 0)
+            UiPrimitives.DrawCard(g, t, r, paint.Radius > 0 ? paint.Radius : UiMetrics.CardCornerRadius, n.Data.Flag("alt"), false);
+        var header = new UiRect(r.X, r.Y, r.Width, MathF.Min(headerH, r.Height));
+        var collapseHit = enabled ? Hit(n, header, clip, "@collapse") : null;
+        if (collapseHit != null) input.Add(collapseHit);
+        if (collapseHit?.Same(input.Hover) == true)
+            g.FillRoundedRect(header.Deflate(2), UiMetrics.ControlRadius(6), t.NavHover);
+        g.DrawIcon(expanded ? UiIcon.ChevronDown : UiIcon.ChevronRight, new(header.X + 10, header.CenterY - 6, 12, 12), t.TextSecondary, 1.8f);
+        float textX = header.X + 28;
+        if (Enum.TryParse<UiIcon>(n.Data.Str("icon"), true, out var icon) && Enum.IsDefined(icon))
+        {
+            g.DrawIcon(icon, new(textX, header.CenterY - 7, 14, 14), paint.Fg, 1.8f);
+            textX += 20;
+        }
+        string title = n.Text.Length > 0 ? UiData.Substitute(n.Text, context) : UiData.Substitute(n.Data.Str("title"), context);
+        g.DrawText(title, new(textX, header.Y, Math.Max(1, header.Right - textX - 10), header.Height), paint.Fg,
+            n.Style.Num("fontSize", 13, 6, 128), (int)n.Style.Num("fontWeight", 600, 100, 900),
+            fontFamily: FontFamily(n.Data, n.Style), italic: IsItalic(n.Data, n.Style));
+        _painted = true;
+        if (!expanded || n.Children.Count == 0) return;
+        var body = new UiRect(r.X, r.Y + headerH, r.Width, MathF.Max(0, r.Height - headerH));
+        if (body.IsEmpty) return;
+        g.DrawLine(r.X + 8, r.Y + headerH, r.Right - 8, r.Y + headerH, t.Border, 1f, false);
+        MeasureChildren(n, body.Width);
+        PluginUiLayout.Arrange(n, body, (child, rect) => PaintNode(child, rect, clip, enabled));
     }
 }
 

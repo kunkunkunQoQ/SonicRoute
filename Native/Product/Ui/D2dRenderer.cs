@@ -41,7 +41,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     private readonly Dictionary<MeasureKey, UiTextSize> _measurements = new();
     private readonly Queue<MeasureKey> _measureOrder = new();
     private readonly record struct MeasureKey(string Text, string Family, string Language, float Size,
-        int Weight, float Width, float Height, bool Wrap);
+        int Weight, float Width, float Height, bool Wrap, bool Italic);
 
     private D2dSharedContext() { }
 
@@ -110,7 +110,8 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         UiTextAlign hAlign,
         UiVertAlign vAlign,
         bool wrap,
-        bool ellipsis)
+        bool ellipsis,
+        bool italic = false)
     {
         EnsureInit();
         float roundedSize = MathF.Round(fontSize * 4f) * 0.25f;
@@ -120,7 +121,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
             "de-DE" or "fr-FR" or "es-ES" or "ru-RU" ? language : "zh-CN";
         if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
         else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
-        var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
+        var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis, italic);
         if (_formats.TryGetValue(key, out nint fmt)) return fmt;
 
         if (_formats.Count >= MaxFormats && _formatOrder.Count > 0)
@@ -137,7 +138,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         fixed (char* pLoc = locale)
         {
             Check(((delegate* unmanaged[Stdcall]<nint, char*, nint, uint, uint, uint, float, char*, nint*, int>)Slot(_write, 15))
-                (_write, pFam, 0, (uint)fontWeight, 0, 5 /*NORMAL*/, roundedSize, pLoc, &fmt), "CreateTextFormat");
+                (_write, pFam, 0, (uint)fontWeight, italic ? 2u : 0u, 5 /*NORMAL*/, roundedSize, pLoc, &fmt), "CreateTextFormat");
         }
 
         ((delegate* unmanaged[Stdcall]<nint, uint, int>)Slot(fmt, 3))(fmt, (uint)hAlign);
@@ -167,15 +168,16 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         int fontWeight,
         float maxWidth,
         float maxHeight,
-        bool wrap)
+        bool wrap,
+        bool italic = false)
     {
         if (string.IsNullOrEmpty(text)) return new UiTextSize(0f, fontSize * 1.3f, 1);
         if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
         else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
-        var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap);
+        var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap, italic);
         bool cache = text.Length <= 160;
         if (cache && _measurements.TryGetValue(key, out var measured)) return measured;
-        nint fmt = GetTextFormat(fontFamily, fontSize, fontWeight, UiTextAlign.Leading, UiVertAlign.Top, wrap, false);
+        nint fmt = GetTextFormat(fontFamily, fontSize, fontWeight, UiTextAlign.Leading, UiVertAlign.Top, wrap, false, italic);
         nint layout = CreateTextLayout(text, fmt, maxWidth, maxHeight);
         if (layout == 0) return new UiTextSize(0f, fontSize * 1.3f, 1);
         try
@@ -578,7 +580,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     [DllImport("d2d1.dll")] private static extern int D2D1CreateFactory(int type, ref Guid iid, nint options, out nint factory);
     [DllImport("dwrite.dll")] private static extern int DWriteCreateFactory(int type, ref Guid iid, out nint factory);
 
-    private readonly record struct TextFormatKey(string Family, string Locale, float Size, int Weight, UiTextAlign H, UiVertAlign V, bool Wrap, bool Ellipsis);
+    private readonly record struct TextFormatKey(string Family, string Locale, float Size, int Weight, UiTextAlign H, UiVertAlign V, bool Wrap, bool Ellipsis, bool Italic);
 
     private ref struct SvgPathParser
     {
@@ -1058,11 +1060,12 @@ internal sealed unsafe class D2dTarget : IDisposable
         UiVertAlign vAlign = UiVertAlign.Center,
         bool wrap = false,
         bool ellipsis = true,
-        string fontFamily = UiMetrics.FontFamily)
+        string fontFamily = UiMetrics.FontFamily,
+        bool italic = false)
     {
         if (string.IsNullOrEmpty(text) || color.A == 0 || rect.IsEmpty) return;
         if (HasCustomBackdrop && color == _secondaryInk) color = _backdropSecondaryInk;
-        nint fmt = _shared.GetTextFormat(fontFamily, fontSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
+        nint fmt = _shared.GetTextFormat(fontFamily, fontSize, fontWeight, hAlign, vAlign, wrap, ellipsis, italic);
         var box = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
         const uint options = 2u; // D2D1_DRAW_TEXT_OPTIONS_CLIP also bounds wrapped text.
         fixed (char* pText = text)
@@ -1110,7 +1113,7 @@ internal sealed unsafe class D2dTarget : IDisposable
         }
     }
 
-    public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false, UiRect dirty = default)
+    public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false, UiRect dirty = default, UiRect srcRect = default)
     {
         if (widthPx <= 0 || heightPx <= 0 || bgraPixels.Length < widthPx * heightPx * 4 || dstRect.IsEmpty) return;
         if (!dirty.IsEmpty && _bitmaps.TryGetValue(cacheKey, out var oldEntry) && oldEntry.W == widthPx &&
@@ -1152,7 +1155,7 @@ internal sealed unsafe class D2dTarget : IDisposable
             _bitmaps[cacheKey] = entry;
         }
 
-        DrawBitmap(entry.Bitmap, widthPx, heightPx, dstRect, opacity, nearestNeighbor);
+        DrawBitmap(entry.Bitmap, widthPx, heightPx, dstRect, opacity, nearestNeighbor, srcRect);
     }
 
     internal bool DrawBackgroundImage(WicBackgroundImage image, UiRect destination, UiRect viewport)
@@ -1228,13 +1231,13 @@ internal sealed unsafe class D2dTarget : IDisposable
         return hr < 0 ? 0 : bitmap;
     }
 
-    internal void DrawBitmap(nint bitmap, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, bool nearestNeighbor = false)
-        => DrawBitmap(bitmap, new D2dSizeF(widthPx, heightPx), dstRect, opacity, nearestNeighbor);
+    internal void DrawBitmap(nint bitmap, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, bool nearestNeighbor = false, UiRect srcRect = default)
+        => DrawBitmap(bitmap, new D2dSizeF(widthPx, heightPx), dstRect, opacity, nearestNeighbor, srcRect);
 
-    private void DrawBitmap(nint bitmap, D2dSizeF size, UiRect dstRect, float opacity, bool nearestNeighbor)
+    private void DrawBitmap(nint bitmap, D2dSizeF size, UiRect dstRect, float opacity, bool nearestNeighbor, UiRect srcRect = default)
     {
         var dst = new D2dRectF(dstRect.X, dstRect.Y, dstRect.Right, dstRect.Bottom);
-        var src = new D2dRectF(0f, 0f, size.W, size.H);
+        var src = srcRect.IsEmpty ? new D2dRectF(0f, 0f, size.W, size.H) : new D2dRectF(srcRect.X, srcRect.Y, srcRect.Right, srcRect.Bottom);
         ((delegate* unmanaged[Stdcall]<nint, nint, D2dRectF*, float, uint, D2dRectF*, void>)D2dSharedContext.Slot(_target, 26))
             (_target, bitmap, &dst, opacity, nearestNeighbor ? 0u : 1u, &src);
     }

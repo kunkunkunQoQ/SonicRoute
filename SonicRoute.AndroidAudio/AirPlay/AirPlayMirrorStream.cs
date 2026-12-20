@@ -28,6 +28,7 @@ internal sealed class AirPlayMirrorStream : IAsyncDisposable
     private int _frames;
     private int _nalLength = 4;
     private uint _codec;
+    internal string? VideoCodec => _codec == ScrcpyVideoStreamHeader.CodecH265 ? "H.265" : _codec == ScrcpyVideoStreamHeader.CodecH264 ? "H.264" : null;
 
     internal AirPlayMirrorStream(AirPlayListenerPorts ports, IPAddress local, IPAddress peer, ulong id, byte[] key, string name, bool showWindow, bool allowHevc,
         Action started, Action<bool, bool> modeChanged, Action<bool> ended, CancellationToken token)

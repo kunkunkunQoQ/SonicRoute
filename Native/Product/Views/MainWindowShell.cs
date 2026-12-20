@@ -888,10 +888,15 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }
 
         float dragLeft = pillRect.Right + 4f;
+        float actionsWidth = PluginPainter.MeasureSharedWidth("main.header.actions", MathF.Max(0f, dragRight - dragLeft - 88f));
+        if (actionsWidth > 0f)
+        {
+            var actionsRect = new UiRect(dragRight - actionsWidth - 4f, btnY, actionsWidth, btnH);
+            PluginPainter.Shared(this, g, _theme, actionsRect, "main.header.actions");
+            dragRight = actionsRect.X - 4f;
+        }
         if (dragRight > dragLeft)
             _hit.Add("shell.titleDrag", new UiRect(dragLeft, 0f, dragRight - dragLeft, rect.Height), UiCursorKind.Arrow);
-
-        PluginPainter.Shared(this, g, _theme, new(dragLeft, btnY, dragRight-dragLeft-4, btnH), "main.header.actions");
         DrawCaptionButton(g, "shell.min", new UiRect(minX, btnY, btnW, btnH), UiIcon.Minimize, false, L10n.T("Window.Minimize"));
         DrawCaptionButton(g, "shell.max", new UiRect(maxX, btnY, btnW, btnH), IsMaximized ? UiIcon.Restore : UiIcon.Maximize, false,
             L10n.T(IsMaximized ? "Window.Restore" : "Window.Maximize"));

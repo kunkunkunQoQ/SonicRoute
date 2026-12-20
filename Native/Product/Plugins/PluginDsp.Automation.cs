@@ -63,19 +63,18 @@ internal sealed unsafe partial class PluginDsp
         if (!Enter()) return "error: bypassed";
         try
         {
-            if (Interlocked.Exchange(ref _sampling, 1) != 0) return "error: busy";
+            if (Interlocked.Exchange(ref _samplingTelemetry, 1) != 0) return "error: busy";
             try
             {
-                if (!NativeLibrary.TryGetExport(_library, "sr_telemetry_v1", out var address))
+                if (_telemetry == null)
                     return JsonSerializer.Serialize(values, PluginJson.Default.Int32Array);
-                var read = (delegate* unmanaged[Cdecl]<long, byte*, int, int>)address;
                 byte[] bytes = new byte[65536];
                 int size;
-                fixed (byte* buffer = bytes) size = read(_instance, buffer, bytes.Length);
+                fixed (byte* buffer = bytes) size = _telemetry(_instance, buffer, bytes.Length);
                 PluginManifest.Check(size > 0 && size <= bytes.Length);
                 return JsonElement.Parse(bytes.AsSpan(0, size)).GetRawText();
             }
-            finally { Volatile.Write(ref _sampling, 0); }
+            finally { Volatile.Write(ref _samplingTelemetry, 0); }
         }
         finally { Interlocked.Decrement(ref _active); }
     }

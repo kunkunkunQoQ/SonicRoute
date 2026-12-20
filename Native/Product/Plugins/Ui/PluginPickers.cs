@@ -260,6 +260,10 @@ internal sealed partial class PluginInput
         var value = n.Value(h.View.Tree, h.Context);
         switch (n.Type)
         {
+            case "collapsible" when h.Region == "@collapse":
+                if (n.Bind != "") h.Change(n.IsExpanded(h.View.Tree, h.Context) ? "false" : "true");
+                else { n.Expanded = !n.Expanded; h.Event("change", n.Expanded ? "true" : "false"); window.Invalidate(); }
+                break;
             case "dock_rail":
                 if (n.Segments?.FirstOrDefault(s => s.Id == h.Region).Label is { } choice) h.Change(choice);
                 break;

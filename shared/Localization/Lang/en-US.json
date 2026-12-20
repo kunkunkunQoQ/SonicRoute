@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "Windows PowerShell was not found. It is required for .ps1 plugins.",
   "Plugin.PythonMissing": "Python 3 was not found. Install Python 3, add it to PATH and restart SonicRoute before enabling the plugin.",
+  "Plugin.PwshMissing": "PowerShell 7 (pwsh) was not found. Install PowerShell 7, add it to PATH and restart SonicRoute before enabling the plugin.",
+  "Plugin.NodeMissing": "Node.js was not found. Install Node.js, add it to PATH and restart SonicRoute before enabling the plugin.",
+  "Plugin.FusedNotice": "Plugin stopped after repeated crashes. Check logs on the Plugins page.",
+  "Plugin.RenderFailedNotice": "Plugin view disconnected after a render error. Check logs on the Plugins page.",
+  "Plugin.AudioSink": "Audio output receiver (recording / forwarding)",
+  "Plugin.AudioSource": "Virtual audio source",
+  "Plugin.AudioDsp": "Native audio DSP processing",
   "Plugin.Hybrid": "Process + native DSP",
   "Plugin.Declarative": "Declarative",
   "Plugin.DeclarationTrust": "This plugin uses built-in views and actions. Review the permissions above before enabling it.",

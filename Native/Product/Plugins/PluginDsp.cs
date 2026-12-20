@@ -9,10 +9,15 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     // Serialized host management owns module changes. Keep this list only
     // when a callback failed to drain, even if the settings page is closed.
     private static volatile string[]? _quarantined;
+    private static int _nextInstance;
     private readonly string _path;
     private nint _library;
     private readonly delegate* unmanaged[Cdecl]<float*, int, long, int> _process;
     private readonly delegate* unmanaged[Cdecl]<float*, int, long, int*, int, int> _processV2;
+    private delegate* unmanaged[Cdecl]<long, void> _reset;
+    private delegate* unmanaged[Cdecl]<long, void> _releaseStream;
+    private delegate* unmanaged[Cdecl]<long, byte*, int, int> _telemetry;
+    internal bool HasTelemetry => _telemetry != null;
     private int _closed, _active, _bypass;
     private long _last;
     private readonly long _instance;
@@ -22,9 +27,16 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     internal readonly int Latency;
     private sealed record Binding(string? Target, string? Edge, string? Group, bool Bypass, int Order, string? Device);
     private volatile Binding _binding = null!;
-    internal void Bind(PluginState state) => _binding = new(state.Target, state.Edge,
-        state.Target?.StartsWith("group:", StringComparison.Ordinal) == true ? state.Target[6..] : null, state.DspBypass, state.DspOrder,
-        state.Target?.StartsWith("device:", StringComparison.Ordinal) == true ? state.Target[7..] : null);
+    internal void Bind(PluginState state)
+    {
+        var prior = _binding;
+        var next = new Binding(state.Target, state.Edge,
+            state.Target?.StartsWith("group:", StringComparison.Ordinal) == true ? state.Target[6..] : null, state.DspBypass, state.DspOrder,
+            state.Target?.StartsWith("device:", StringComparison.Ordinal) == true ? state.Target[7..] : null);
+        _binding = next;
+        if (prior != null && (prior.Target != next.Target || prior.Edge != next.Edge || !prior.Bypass && next.Bypass))
+            Reset();
+    }
     private long _frames;
     internal long Frames => Interlocked.Read(ref _frames);
     internal bool Bypassed => Volatile.Read(ref _bypass) != 0;
@@ -46,10 +58,15 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                 _process = (delegate* unmanaged[Cdecl]<float*, int, long, int>)NativeLibrary.GetExport(_library, "sr_process_v1");
             if (parent != null)
             {
-                _instance = (long)StringComparer.Ordinal.GetHashCode(instance!) << 32;
+                uint seq = (uint)Interlocked.Increment(ref _nextInstance);
+                if (seq == 0) seq = (uint)Interlocked.Increment(ref _nextInstance);
+                _instance = (long)seq << 32;
                 Latency = parent.Latency;
                 Fields = parent.Fields;
                 _curve = parent._curve;
+                _reset = parent._reset;
+                _releaseStream = parent._releaseStream;
+                _telemetry = parent._telemetry;
                 Publish(state.Parameters);
                 return;
             }
@@ -57,6 +74,12 @@ internal sealed unsafe partial class PluginDsp : IDisposable
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state.Settings, PluginJson.Default.DictionaryStringString);
             fixed (byte* settings = bytes) Latency = init(settings, bytes.Length);
             PluginManifest.Check(Latency is >= 0 and <= 48000);
+            if (NativeLibrary.TryGetExport(_library, "sr_reset_v1", out var reset))
+                _reset = (delegate* unmanaged[Cdecl]<long, void>)reset;
+            if (NativeLibrary.TryGetExport(_library, "sr_release_stream_v1", out var releaseStream))
+                _releaseStream = (delegate* unmanaged[Cdecl]<long, void>)releaseStream;
+            if (NativeLibrary.TryGetExport(_library, "sr_telemetry_v1", out var telemetry))
+                _telemetry = (delegate* unmanaged[Cdecl]<long, byte*, int, int>)telemetry;
             InitializeControls(state);
         }
         catch { Dispose(); throw; }
@@ -91,7 +114,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
             const int maxSamples = 2048;
             float* raw = stackalloc float[Math.Min(audio.Length, maxSamples) + 15];
             float* aligned = (float*)(((nuint)raw + 63) & ~(nuint)63);
-            stream ^= _instance;
+            stream = (stream & 0xFFFF_FFFFL) ^ _instance;
             var baseline = _values;
             var envelopes = _envelopes;
             Span<int> values = envelopes.Length == 0 ? baseline : stackalloc int[baseline.Length];
@@ -122,6 +145,22 @@ internal sealed unsafe partial class PluginDsp : IDisposable
             Interlocked.Exchange(ref _last, Stopwatch.GetTimestamp() - start);
             Interlocked.Add(ref _frames, (samples - audio.Length) / 2);
         }
+        catch (Exception) { FaultReason = "exception"; Volatile.Write(ref _bypass, 1); }
+        finally { Interlocked.Decrement(ref _active); }
+    }
+
+    internal void Reset()
+    {
+        if (_reset == null || !Enter()) return;
+        try { _reset(_instance); }
+        catch (Exception) { FaultReason = "exception"; Volatile.Write(ref _bypass, 1); }
+        finally { Interlocked.Decrement(ref _active); }
+    }
+
+    internal void ReleaseStream(long stream)
+    {
+        if (_releaseStream == null || !Enter()) return;
+        try { _releaseStream((stream & 0xFFFF_FFFFL) ^ _instance); }
         catch (Exception) { FaultReason = "exception"; Volatile.Write(ref _bypass, 1); }
         finally { Interlocked.Decrement(ref _active); }
     }

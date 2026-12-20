@@ -4,6 +4,10 @@ using SonicRoute.Core.Models;
 
 namespace SonicRoute.Native.Product;
 
+internal sealed record PluginPeerInfo(string Id, string Name, string Version, string[] Keys, string[] Actions);
+internal sealed record PluginPeerAction(string Id, string Name, PluginField[] Fields);
+internal sealed record PluginPeerDetail(string Id, string Name, string Version, string[] Keys, PluginPeerAction[] Actions);
+
 internal sealed partial class PluginSession
 {
     internal readonly ConcurrentDictionary<string, bool> Conditions = new();
@@ -25,17 +29,42 @@ internal sealed partial class PluginSession
 
     internal async Task<string> PeerAsync(PluginFrame msg, CancellationToken token)
     {
-        if (!slot.Manifest.Grants.Contains("plugins.connect") || !PluginManifest.Identifier(msg.Node)) return "error: denied";
+        if (!slot.Manifest.Grants.Contains("plugins.connect")) return "error: denied";
+        if (msg.Type == "peer.list")
+        {
+            var peers = slot.Host.Slots
+                .Where(s => s != slot && s.Session is { Online: true } && s.Manifest.Grants.Contains("plugins.connect"))
+                .Select(s => new PluginPeerInfo(s.Manifest.Id, s.Manifest.Title, s.Manifest.Version,
+                    s.Session!._published.Keys.Order(StringComparer.Ordinal).ToArray(),
+                    s.Manifest.Nodes.Where(n => n.Kind == "automation_action" && n.Public).Select(n => n.Id).ToArray()))
+                .ToArray();
+            return JsonSerializer.Serialize(peers, PluginJson.Default.PluginPeerInfoArray);
+        }
+        if (msg.Type == "peer.describe")
+        {
+            var target = slot.Host.Slots.FirstOrDefault(s => s.Manifest.Id == msg.Value);
+            if (target == null || target == slot || target.Session is not { Online: true } targetSession ||
+                !target.Manifest.Grants.Contains("plugins.connect")) return "error: unavailable";
+            var detail = new PluginPeerDetail(target.Manifest.Id, target.Manifest.Title, target.Manifest.Version,
+                targetSession._published.Keys.Order(StringComparer.Ordinal).ToArray(),
+                target.Manifest.Nodes.Where(n => n.Kind == "automation_action" && n.Public)
+                    .Select(n => new PluginPeerAction(n.Id, n.Label, n.Fields)).ToArray());
+            return JsonSerializer.Serialize(detail, PluginJson.Default.PluginPeerDetail);
+        }
+        if (!PluginManifest.Identifier(msg.Node)) return "error: denied";
         if (msg.Type == "peer.publish")
         {
             // Only the pipe reader publishes. Other sessions may read concurrently.
             int bytes = _publishedBytes + PayloadBytes(msg);
             if (_published.TryGetValue(msg.Node!, out var previous))
                 bytes -= System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(previous).Length;
-            if (msg.Payload is not { } payload) _published.TryRemove(msg.Node!, out _);
+            bool removed = !msg.Payload.HasValue;
+            if (removed) _published.TryRemove(msg.Node!, out _);
             else if (bytes > 32 * 1024 * 1024 || _published.Count >= 128 && !_published.ContainsKey(msg.Node!)) return "error: overflow";
-            else _published[msg.Node!] = payload;
+            else _published[msg.Node!] = msg.Payload!.Value;
             _publishedBytes = bytes;
+            string change = removed ? "remove" : "set";
+            PluginUi.Publish("peer", change, slot.Manifest.Id + "/" + msg.Node, new(Target: slot.Manifest.Id, Change: change, Key: msg.Node));
             return "true";
         }
         var peer = slot.Host.Slots.FirstOrDefault(s => s.Manifest.Id == msg.Value);

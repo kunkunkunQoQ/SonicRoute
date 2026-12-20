@@ -1440,7 +1440,7 @@ internal sealed partial class ApplicationHost
 
     private PhonePreview? phone;
     private AndroidAudioSettingsStore? externalAudioSettings;
-    private AndroidAudioSettingsStore ExternalAudioSettings => externalAudioSettings ??=
+    internal AndroidAudioSettingsStore ExternalAudioSettings => externalAudioSettings ??=
         new(Path.Combine(_environment.DataDirectory, "android-audio.json"));
     internal bool HasPhone => phone != null;
     internal bool HasAirPlay => airPlay != null;

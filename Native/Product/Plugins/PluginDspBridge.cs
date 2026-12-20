@@ -90,7 +90,29 @@ internal sealed partial class PluginHost
     internal async Task<string> DspAsync(PluginSlot slot, PluginSession session, PluginFrame request, CancellationToken token)
     {
         bool CurrentSession() => !token.IsCancellationRequested && slot.Session == session && session.Online;
-        if (slot.Manifest.Runtime != "hybrid" || !CurrentSession() || request.Node != null &&
+        if (!CurrentSession()) return "error: denied";
+        if (request.Type is "dsp.presets" or "dsp.preset.save" or "dsp.preset.load" or "dsp.preset.delete")
+        {
+            bool read = request.Type == "dsp.presets";
+            if (!slot.Manifest.Grants.Contains(read ? "control.read" : "control.write")) return "error: denied";
+            string presetResult = "error: unavailable";
+            await ManageAsync(() =>
+            {
+                if (!CurrentSession()) return Task.CompletedTask;
+                if (read) presetResult = JsonSerializer.Serialize(Presets(), PluginJson.Default.PluginPresetArray);
+                else
+                {
+                    PluginManifest.Check(PluginManifest.Label(request.Value));
+                    if (request.Type == "dsp.preset.save") SavePreset(request.Value!);
+                    else if (request.Type == "dsp.preset.delete") SavePreset(request.Value!, remove: true);
+                    else RestorePreset(request.Value!);
+                    presetResult = "true";
+                }
+                return Task.CompletedTask;
+            }).ConfigureAwait(false);
+            return presetResult;
+        }
+        if (slot.Manifest.Runtime != "hybrid" || request.Node != null &&
             !slot.Manifest.Nodes.Any(n => n.Kind == "audio_dsp" && n.Id == request.Node)) return "error: denied";
         bool mic = slot.Manifest.Grants.Contains("audio.capture");
         string? instance = request.Stream;
@@ -100,6 +122,12 @@ internal sealed partial class PluginHost
         if (request.Type == "dsp.targets")
             return slot.Manifest.Grants.Contains("control.read")
                 ? JsonSerializer.Serialize(Targets(mic).ToArray(), PluginJson.Default.PluginTargetArray) : "error: denied";
+        if (request.Type == "dsp.reset")
+        {
+            if (slot.Instance(instance) is not { } target) return "error: unavailable";
+            target.Reset();
+            return "true";
+        }
         if (request.Type == "dsp.telemetry" || request.Type == "dsp.curve" && request.Ui != null)
         {
             if (slot.Instance(instance) is not { } source) return "error: unavailable";

@@ -7,7 +7,7 @@ using SonicRoute.Native.Audio;
 namespace SonicRoute.Native.Product;
 
 internal sealed record PluginHit(PluginView View, UiElement Element, string Context, UiRect Clip,
-    Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "")
+    Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "", UiCursorKind Cursor = UiCursorKind.Arrow)
 {
     internal PluginView[]? Overflow { get; init; }
     internal string Id => Region.Length > 0 ? Region : Element.Id;
@@ -53,7 +53,29 @@ internal sealed partial class PluginInput(LayeredWindow window)
     private readonly HashSet<PluginView> _shown = [], _frame = [];
     private readonly List<PluginHit> _hits = [];
     internal PluginHit? Hover, Press, Focus;
+    internal UiCursorKind? ActiveCursor => (Press ?? Hover)?.Cursor;
     internal bool Animating;
+    internal static UiCursorKind ParseCursor(string? name, UiElement n, string region = "") => name switch
+    {
+        "arrow" or "default" => UiCursorKind.Arrow,
+        "hand" or "pointer" => UiCursorKind.Hand,
+        "text" or "ibeam" => UiCursorKind.IBeam,
+        "crosshair" => UiCursorKind.Crosshair,
+        "move" or "grab" or "grabbing" => UiCursorKind.SizeAll,
+        "ew" or "ew-resize" or "col-resize" => UiCursorKind.SizeWE,
+        "ns" or "ns-resize" or "row-resize" => UiCursorKind.SizeNS,
+        "nwse" or "nwse-resize" => UiCursorKind.SizeNWSE,
+        "nesw" or "nesw-resize" => UiCursorKind.SizeNESW,
+        _ => region == "@grip" ? UiCursorKind.SizeNS :
+             n.Type is "text_input" or "search" ? UiCursorKind.IBeam :
+             region is "@collapse" or "@more" || n.Type is "button" or "accent_button" or "secondary_button" or "icon_button"
+                 or "menu_button" or "toggle" or "checkbox" or "radio" or "settings_switch" or "segmented" or "tabs"
+                 or "select" or "slider" or "range_slider" or "volume_slider" or "value_slider" or "knob" or "numeric"
+                 or "color_picker" or "device_picker" or "app_picker" or "file_picker" or "folder_picker" or "group_picker"
+                 or "hotkey_recorder" or "dock_rail"
+                 || n.Data.Str("openPage") != "" || n.Data.Str("onClick") != ""
+                 ? UiCursorKind.Hand : UiCursorKind.Arrow
+    };
     private int _point = -1;
     private InlineEditHost? _edit;
     internal readonly UiHitMap Controls = new();
@@ -98,6 +120,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         foreach (var view in _shown) if (!_frame.Contains(view)) view.Hide(window);
         _shown.Clear();
         _shown.UnionWith(_frame);
+        foreach (var view in _frame) view.FlushResize();
         if (Focus != null && !_hits.Any(Focus.Same)) Blur();
         if (Press != null && !_hits.Any(Press.Same)) Press = null;
         if (Hover != null && !_hits.Any(Hover.Same)) Hover = null;
@@ -132,7 +155,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         {
             var h = _hits[i];
             if (!h.View.Client.Online || !h.Contains(x, y)) continue;
-            if (gesture == null && (h.Element.Type != "scroll" || h.Region == "@scroll" || h.Overflow != null || h.Element.Data.Str("onClick") != "") ||
+            if (gesture == null && h.Region != "@list" && (h.Element.Type != "scroll" || h.Region == "@scroll" || h.Overflow != null || h.Element.Data.Str("onClick") != "") ||
                 gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas" or "dock_rail" or "reorder_list")) return h;
         }
         return null;
@@ -142,13 +165,27 @@ internal sealed partial class PluginInput(LayeredWindow window)
     {
         if (Focus?.Element.Type == "hotkey_recorder") Blur();
     }
-    internal void Leave() { if (Hover != null) { Hover = null; window.Invalidate(); } }
+    internal void Leave()
+    {
+        if (Hover is { } prev)
+        {
+            Hover = null;
+            if (prev.Element.Type == "canvas" || prev.Element.Data.Str("onLeave") != "")
+                prev.Event("leave");
+            window.Invalidate();
+        }
+    }
     internal bool Move(float x, float y)
     {
         var next = Pick(x, y);
         if (next?.Same(Hover) != true && (next != null || Hover != null))
         {
+            var prev = Hover;
             Hover = next;
+            if (prev != null && (prev.Element.Type == "canvas" || prev.Element.Data.Str("onLeave") != ""))
+                prev.Event("leave", x: x, y: y);
+            if (next != null && (next.Element.Type == "canvas" || next.Element.Data.Str("onEnter") != ""))
+                next.Event("enter", x: x, y: y);
             window.Invalidate();
         }
         if (Press is { } active)
@@ -167,7 +204,8 @@ internal sealed partial class PluginInput(LayeredWindow window)
         _point = -1;
         if (hit == null) return false;
         if (hit.Overflow != null) { Focus = null; return true; }
-        if (e.Button == UiMouseButton.Left && hit.Element.Type == "reorder_list")
+        if (e.Button == UiMouseButton.Left && hit.Element.Type == "reorder_list" &&
+            (hit.Element.Children.Count == 0 || hit.Region == "@grip"))
             hit.Element.MotionFor(hit.Context).List?.Begin(hit.Local(e.X, e.Y).Y);
         if (hit.Element.Type == "canvas") hit.Event("down", e.Button.ToString(), e.X, e.Y);
         if (e.Button == UiMouseButton.Left) Drag(hit, e.X, e.Y);
@@ -186,9 +224,11 @@ internal sealed partial class PluginInput(LayeredWindow window)
             return true;
         }
         if (h.Element.Type == "canvas") h.Event("up", e.Button.ToString(), e.X, e.Y);
-        if (h.Element.Type == "reorder_list" && h.Element.MotionFor(h.Context).List?.End(h.Contains(e.X, e.Y)) is { } order)
+        if (h.Element.Type == "reorder_list" && (h.Element.Children.Count == 0 || h.Region == "@grip"))
         {
-            h.Change(order);
+            var pt = h.Local(e.X, e.Y);
+            bool inside = pt.X >= 0 && pt.Y >= 0 && pt.X < h.Bounds.Width && pt.Y < h.Bounds.Height;
+            if (h.Element.MotionFor(h.Context).List?.End(inside) is { } order) h.Change(order);
             return true;
         }
         if (!h.Contains(e.X, e.Y)) return true;
@@ -203,7 +243,10 @@ internal sealed partial class PluginInput(LayeredWindow window)
         if (Pick(x, y, "onWheel") is not { } h) return false;
         if (h.Element.Type == "scroll")
         {
+            float prev = h.Element.Scroll;
             h.Element.Scroll = Math.Clamp(h.Element.Scroll - 36 * delta, 0, h.Element.Overflow);
+            if (MathF.Abs(h.Element.Scroll - prev) > 0.01f && h.Element.Data.Str("onScroll") != "")
+                h.Event("onScroll", UiData.F(h.Element.Scroll), x, y);
             window.Invalidate();
         }
         if (h.Element.Type is "dock_rail" or "reorder_list")
@@ -260,11 +303,15 @@ internal sealed partial class PluginInput(LayeredWindow window)
         var p = h.Local(x, y);
         if (h.Region == "@scroll")
         {
+            float prev = n.Scroll;
             float thumb = Thumb(n, h.Bounds.Height);
             n.Scroll = n.Overflow * Math.Clamp((p.Y - thumb / 2) / Math.Max(1, h.Bounds.Height - thumb), 0, 1);
+            if (MathF.Abs(n.Scroll - prev) > 0.01f && n.Data.Str("onScroll") != "")
+                h.Event("onScroll", UiData.F(n.Scroll), x, y);
             window.Invalidate();
         }
-        if (n.Type == "reorder_list" && n.MotionFor(h.Context).List?.Move(p.Y) == true) window.Invalidate();
+        if (n.Type == "reorder_list" && (n.Children.Count == 0 || h.Region == "@grip") &&
+            n.MotionFor(h.Context).List?.Move(p.Y) == true) window.Invalidate();
         float u = Math.Clamp(p.X / h.Bounds.Width, 0, 1), v = Math.Clamp(1 - p.Y / h.Bounds.Height, 0, 1);
         if (n.Type is "knob" or "slider" or "volume_slider" or "value_slider")
         {
@@ -273,6 +320,20 @@ internal sealed partial class PluginInput(LayeredWindow window)
             float ratio = n.Type == "knob" || n.Data.Flag("vertical") ? v : u;
             float min = n.Data.Num("min", 0, -10000, 10000), max = n.Data.Num("max", 100, -10000, 10000);
             h.Change(UiData.F(float.Lerp(min, max, ratio)));
+        }
+        if (n.Type == "range_slider")
+        {
+            float min = n.Data.Num("min", 0, -10000, 10000), max = n.Data.Num("max", 100, -10000, 10000);
+            if (max > min)
+            {
+                var (lo, hi) = ParseRange(n.Value(h.View.Tree, h.Context), min, max);
+                float trackU = Math.Clamp((p.X - 10) / Math.Max(1, h.Bounds.Width - 20), 0, 1);
+                float val = float.Lerp(min, max, trackU);
+                if (_point < 0) _point = MathF.Abs(val - lo) <= MathF.Abs(val - hi) ? 0 : 1;
+                if (_point == 0) lo = Math.Clamp(val, min, hi);
+                else hi = Math.Clamp(val, lo, max);
+                h.Change($"{UiData.F(lo)},{UiData.F(hi)}");
+            }
         }
         if (n.Type == "curve")
         {
@@ -283,6 +344,15 @@ internal sealed partial class PluginInput(LayeredWindow window)
         }
     }
     internal static float Thumb(UiElement n, float height) => Math.Min(height, Math.Max(16, height * height / (height + n.Overflow)));
+    internal static (float Low, float High) ParseRange(string value, float min, float max)
+    {
+        var parts = value.Split(',');
+        float a = parts.Length >= 1 ? UiData.Number(parts[0], min) : min;
+        float b = parts.Length >= 2 ? UiData.Number(parts[1], max) : max;
+        a = Math.Clamp(a, min, max);
+        b = Math.Clamp(b, min, max);
+        return a <= b ? (a, b) : (b, a);
+    }
     internal static float[] Curve(string value)
     {
         var points = value.Split(',');

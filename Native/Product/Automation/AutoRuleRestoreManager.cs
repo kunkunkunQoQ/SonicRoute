@@ -135,6 +135,7 @@ internal sealed class RuleRestoreStack
     internal bool HasActiveRule(string ruleId) => _ruleFields.ContainsKey(ruleId);
     internal bool IsEmpty => _stacks.Count == 0;
     internal string[] ActiveRuleIds() => _ruleFields.Keys.ToArray();
+    internal string[] FieldsFor(string ruleId) => _ruleFields.TryGetValue(ruleId, out var set) ? set.ToArray() : [];
 
     internal void Capture(string ruleId, string fieldKey, RestoreFieldValue baseline)
     {
@@ -225,6 +226,14 @@ internal static class AutoRuleRestoreManager
     internal static string[] ActiveRuleIds()
     {
         lock (Gate) return Stack.ActiveRuleIds();
+    }
+
+    internal static (string RuleId, string[] Fields)[] ActiveSnapshot()
+    {
+        lock (Gate)
+        {
+            return Stack.ActiveRuleIds().Select(id => (id, Stack.FieldsFor(id))).ToArray();
+        }
     }
 
     internal static void RegisterActiveRule(AutoRule rule)

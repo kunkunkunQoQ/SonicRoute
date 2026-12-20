@@ -8,11 +8,11 @@ namespace SonicRoute.Native.Product;
 
 internal sealed class PluginSource : IDisposable
 {
-    private sealed class Output(string id) : IDisposable
+    private sealed class Output(string id, PluginStreamMeta? meta = null) : IDisposable
     {
         internal readonly string Id = id;
         internal int DspStream;
-        internal readonly PluginSink? Plugin = PluginHost.IsSink(id) ? new(id) : null;
+        internal readonly PluginSink? Plugin = PluginHost.IsSink(id) ? new(id, meta) : null;
         internal readonly DesktopMirrorPlayer? Player = PluginHost.IsSink(id) || PcRoutingApi.IsPhoneOutputDevice(id) ? null :
             new(AudioService.IsSystemDefault(id) ? null : id, new MirrorMeasurement());
 #if SONICROUTE_PHONE
@@ -112,9 +112,14 @@ internal sealed class PluginSource : IDisposable
                         var effects = _slot.Host.Effects;
                         var group = _group;
                         var outputs = _outputs;
-                        foreach (var output in outputs)
-                            if (output.Plugin is { Dry: true } dry) dry.Write(packet);
-                        PluginEffects.Apply(effects, _key, group, null, Id.GetHashCode(), packet, ref wet);
+                        ulong dryMask = 0;
+                        for (int i = 0; i < outputs.Length; i++)
+                            if (outputs[i].Plugin is { Dry: true } dry)
+                            {
+                                if (i < 64) dryMask |= 1UL << i;
+                                dry.Write(packet);
+                            }
+                        PluginEffects.Apply(effects, _key, group, null, (uint)Id.GetHashCode(), packet, ref wet);
                         for (int i = 0; i < outputs.Length; i++)
                         {
                             var lead = outputs[i].Player?.DeviceLeadAt(now) ?? 0;
@@ -124,9 +129,9 @@ internal sealed class PluginSource : IDisposable
                         for (int i = 0; i < outputs.Length; i++)
                         {
                             var output = outputs[i];
-                            if (output.Plugin?.Dry == true) continue;
+                            if (i < 64 && (dryMask & (1UL << i)) != 0) continue;
                             var delivered = PluginEffects.Apply(effects, _key, group, output.Id,
-                                output.DspStream, packet, ref wet);
+                                (uint)output.DspStream, packet, ref wet);
                             int target = MirrorSyncPlanner.TargetLeadFor(leads[..outputs.Length], i);
                             output.Player?.Write(delivered, Math.Max(0, target - delays[i]));
                             output.Plugin?.Write(delivered);
@@ -193,9 +198,10 @@ internal sealed class PluginSource : IDisposable
             foreach (var id in ids.Distinct(StringComparer.OrdinalIgnoreCase))
             {
                 var existing = previous.FirstOrDefault(o => o.Id == id && o.Plugin?.Online != false && o.Player?.Failure == null);
-                var output = existing ?? new Output(id) { DspStream = HashCode.Combine(Id, id) };
+                var meta = PluginHost.IsSink(id) ? new PluginStreamMeta(Id, "plugin", _node.Label, _group) : null;
+                var output = existing ?? new Output(id, meta) { DspStream = HashCode.Combine(Id, id) };
 #if SONICROUTE_PHONE
-                if (!output.Healthy) output = new Output(id) { DspStream = HashCode.Combine(Id, id) };
+                if (!output.Healthy) output = new Output(id, meta) { DspStream = HashCode.Combine(Id, id) };
                 if (output != existing) output.Connect();
 #endif
                 next.Add(output);
@@ -205,7 +211,11 @@ internal sealed class PluginSource : IDisposable
         _outputs = next.ToArray();
         ApplyLevels();
         _pump ??= Task.Factory.StartNew(Pump, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
-        foreach (var item in previous.Except(next)) item.Dispose();
+        foreach (var item in previous.Except(next))
+        {
+            PluginHost.ReleaseDspStream((uint)item.DspStream);
+            item.Dispose();
+        }
     }
 
     private void ApplyLevels()
@@ -257,7 +267,12 @@ internal sealed class PluginSource : IDisposable
         lock (_gate) { _closed = true; _ring.Event.Set(); }
         _ = (_pump ?? Task.CompletedTask).ContinueWith(_ =>
         {
-            foreach (var output in _outputs) output.Dispose();
+            PluginHost.ReleaseDspStream((uint)Id.GetHashCode());
+            foreach (var output in _outputs)
+            {
+                PluginHost.ReleaseDspStream((uint)output.DspStream);
+                output.Dispose();
+            }
             Session.Close(_stream);
         }, TaskScheduler.Default);
     }

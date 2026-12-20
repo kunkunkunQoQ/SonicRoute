@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "Windows PowerShell が見つからないため、.ps1 プラグインを実行できません。",
   "Plugin.PythonMissing": "Python 3 が見つかりません。Python 3 をインストールして PATH に追加し、SonicRoute を再起動してからプラグインを有効にしてください。",
+  "Plugin.PwshMissing": "PowerShell 7 (pwsh) が見つかりません。PowerShell 7 をインストールして PATH に追加し、SonicRoute を再起動してからプラグインを有効にしてください。",
+  "Plugin.NodeMissing": "Node.js が見つかりません。Node.js をインストールして PATH に追加し、SonicRoute を再起動してからプラグインを有効にしてください。",
+  "Plugin.FusedNotice": "連続クラッシュによりプラグインを自動停止しました。プラグイン画面でログを確認してください。",
+  "Plugin.RenderFailedNotice": "描画エラーによりプラグイン画面を切断しました。プラグイン画面でログを確認してください。",
+  "Plugin.AudioSink": "音声出力の受信（録音・転送）",
+  "Plugin.AudioSource": "仮想音声ソース",
+  "Plugin.AudioDsp": "ネイティブ音声 DSP 処理",
   "Plugin.Hybrid": "プロセス + ネイティブ DSP",
   "Plugin.Declarative": "宣言型",
   "Plugin.DeclarationTrust": "このプラグインは組み込みの画面と操作を使用します。有効にする前に上記の権限をご確認ください。",

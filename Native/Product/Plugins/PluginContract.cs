@@ -79,7 +79,8 @@ internal sealed record PluginNode(string Id, string Kind, string Name, PluginFie
 
 internal sealed record PluginManifest(int Api, string Id, string Name, string Version, string Runtime, string Entry,
     string[] Permissions, PluginNode[] Nodes, PluginField[]? SettingsSchema = null, string? Installer = null,
-    Dictionary<string, string>? Names = null, string? Driver = null, string? DspEntry = null, PluginDeclaration? Ui = null)
+    Dictionary<string, string>? Names = null, string? Driver = null, string? DspEntry = null, PluginDeclaration? Ui = null,
+    string? Interpreter = null)
 {
     public PluginNode[] Nodes { get; init; } = Nodes ?? (Runtime == "declarative" ? [] : null!);
     internal bool HasProcess => Runtime is "process" or "hybrid";
@@ -87,7 +88,7 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
     internal string? DriverInstaller => Driver ?? Installer;
     internal string[] Grants => Permissions.Contains("control")
         ? [.. Permissions.Where(p => p != "control"), "control.read", "control.write"] : Permissions;
-    internal bool NeedsConsent(PluginManifest old) => Runtime != old.Runtime || Grants.Except(old.Grants).Any();
+    internal bool NeedsConsent(PluginManifest old) => Runtime != old.Runtime || Interpreter != old.Interpreter || Grants.Except(old.Grants).Any();
     internal string Title => Localize(Name, Names);
     internal static string Localize(string fallback, Dictionary<string, string>? names) =>
         names?.GetValueOrDefault(L10n.CurrentLanguage) ?? names?.GetValueOrDefault("en-US") ?? fallback;
@@ -109,8 +110,10 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             && (Names == null || Names.Values.All(Label))
             && (Runtime == "declarative" ? string.IsNullOrEmpty(Entry) && Ui != null :
                 (HasProcess || HasDsp) && Ui == null && Entry != null &&
-                (HasProcess ? Path.GetExtension(Entry).ToLowerInvariant() is ".exe" or ".ps1" or ".py" :
+                (HasProcess ? Path.GetExtension(Entry).ToLowerInvariant() is ".exe" or ".ps1" or ".py" or ".js" or ".mjs" :
                     Entry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
+            && (Interpreter == null || HasProcess && Entry!.EndsWith(".ps1", StringComparison.OrdinalIgnoreCase) &&
+                Interpreter is "powershell" or "pwsh")
             && (Runtime == "hybrid" ? DspEntry?.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) == true : DspEntry == null)
             && Permissions is { Length: > 0 and <= 64 } && Nodes is { Length: <= 256 });
         var expected = new HashSet<string>();
@@ -140,8 +143,8 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
         if (HasDsp && Permissions.Contains("audio.capture")) expected.Add("audio.capture");
         if (HasProcess || Ui != null)
             foreach (string p in Permissions)
-                if (p is "control" or "audio.capture" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "audio.analysis" or "osd.show" ||
-                    HasProcess && p is "events.subscribe" or "audio.background" or "plugins.connect" or "ui.shell")
+                if (p is "control" or "audio.capture" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "audio.analysis" or "osd.show" or "events.subscribe" ||
+                    HasProcess && p is "audio.background" or "plugins.connect" or "ui.shell")
                     expected.Add(p);
         Check(!expected.Contains("control") || !expected.Overlaps(["control.read", "control.write"]));
         if (DriverInstaller is { } installer)
@@ -213,5 +216,24 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
 [JsonSerializable(typeof(PluginPreset[]))]
 [JsonSerializable(typeof(float[]))]
 [JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(string[]))]
 [JsonSerializable(typeof(Dictionary<string, string>))]
+[JsonSerializable(typeof(Dictionary<string, string[]>))]
+[JsonSerializable(typeof(MirrorGainState))]
+[JsonSerializable(typeof(PluginMicMute))]
+[JsonSerializable(typeof(PluginRuleDetail))]
+[JsonSerializable(typeof(SonicRoute.Core.ExecutionHistoryEntry[]))]
+[JsonSerializable(typeof(PluginAutoRestoreEntry[]))]
+[JsonSerializable(typeof(AudioDiagnostics.DiagnosticsSnapshot))]
+[JsonSerializable(typeof(PluginHotkeyInfo[]))]
+[JsonSerializable(typeof(PluginStreamMeta))]
+[JsonSerializable(typeof(PluginPeerInfo[]))]
+[JsonSerializable(typeof(PluginPeerDetail))]
+[JsonSerializable(typeof(PluginViewport))]
+#if SONICROUTE_PHONE
+[JsonSerializable(typeof(PluginBluetoothStatus))]
+[JsonSerializable(typeof(PluginAirPlayStatus))]
+[JsonSerializable(typeof(PluginWindowsLinkStatus))]
+[JsonSerializable(typeof(PluginPhoneOutput[]))]
+#endif
 internal sealed partial class PluginJson : JsonSerializerContext;

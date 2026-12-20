@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "找不到系统自带的 Windows PowerShell，无法运行 .ps1 插件。",
   "Plugin.PythonMissing": "找不到 Python 3。请安装 Python 3 并将其加入 PATH，重启 SonicRoute 后再启用插件。",
+  "Plugin.PwshMissing": "找不到 PowerShell 7（pwsh）。请安装 PowerShell 7 并将其加入 PATH，重启 SonicRoute 后再启用插件。",
+  "Plugin.NodeMissing": "找不到 Node.js。请安装 Node.js 并将其加入 PATH，重启 SonicRoute 后再启用插件。",
+  "Plugin.FusedNotice": "插件连续崩溃已自动熔断停用，可在插件页查看错误日志。",
+  "Plugin.RenderFailedNotice": "插件界面渲染异常已断开，可在插件页查看错误日志。",
+  "Plugin.AudioSink": "音频输出接收（录音/转发）",
+  "Plugin.AudioSource": "虚拟音频输入源",
+  "Plugin.AudioDsp": "原生音频 DSP 效果处理",
   "Plugin.Hybrid": "进程 + 原生 DSP",
   "Plugin.Declarative": "纯声明式",
   "Plugin.DeclarationTrust": "此插件只使用宿主提供的界面和操作。请核对以上权限后再启用。",

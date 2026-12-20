@@ -1,8 +1,12 @@
+using System.Runtime.InteropServices;
+using System.Text;
+
 namespace SonicRoute.Native.Product;
 
-internal sealed class PluginDiagnostics
+internal sealed partial class PluginDiagnostics
 {
     private const int Capacity = 256, LineChars = 65536;
+    private static readonly UTF8Encoding StrictUtf8 = new(false, throwOnInvalidBytes: true);
     private readonly Queue<string> _entries = new();
     private int _chars;
     internal volatile string Latest = "";
@@ -25,27 +29,61 @@ internal sealed class PluginDiagnostics
             .Select(line => line.Length > preview ? line[..preview] + "…" : line));
     }
 
-    internal static async Task ReadAsync(Stream errors, Action<string> log)
+    internal static async Task ReadAsync(Stream errors, Action<string> log, bool fallbackAnsi = false)
     {
         try
         {
-            using var reader = new StreamReader(errors);
-            char[] buffer = new char[4096];
-            var line = new System.Text.StringBuilder();
+            byte[] buffer = new byte[4096];
+            using var line = new MemoryStream(256);
             void Flush()
             {
-                if (line.Length > 0) log("stderr  " + line);
-                line.Clear();
+                if (line.Length == 0) return;
+                var span = line.GetBuffer().AsSpan(0, (int)line.Length);
+                if (span.StartsWith((ReadOnlySpan<byte>)[0xEF, 0xBB, 0xBF])) span = span[3..];
+                string text = DecodeLine(span, fallbackAnsi);
+                if (text.Length > 0) log("stderr  " + text);
+                line.SetLength(0);
             }
-            while (await reader.ReadAsync(buffer).ConfigureAwait(false) is > 0 and var n)
+            while (await errors.ReadAsync(buffer).ConfigureAwait(false) is > 0 and var n)
                 for (int i = 0; i < n; i++)
-                    if (buffer[i] is '\r' or '\n') Flush();
-                    else if (line.Append(buffer[i]).Length >= LineChars - 8) Flush();
+                {
+                    byte b = buffer[i];
+                    if (b is (byte)'\r' or (byte)'\n') Flush();
+                    else
+                    {
+                        line.WriteByte(b);
+                        if (line.Length >= LineChars * 2) Flush();
+                    }
+                }
             Flush();
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }
     }
+
+    private static string DecodeLine(ReadOnlySpan<byte> bytes, bool fallbackAnsi)
+    {
+        if (bytes.IsEmpty) return "";
+        if (!fallbackAnsi) return Encoding.UTF8.GetString(bytes);
+        try { return StrictUtf8.GetString(bytes); }
+        catch (DecoderFallbackException) { return DecodeAnsi(bytes); }
+    }
+
+    private static unsafe string DecodeAnsi(ReadOnlySpan<byte> bytes)
+    {
+        fixed (byte* src = bytes)
+        {
+            int chars = MultiByteToWideChar(0 /*CP_ACP*/, 0, src, bytes.Length, null, 0);
+            if (chars <= 0) return Encoding.UTF8.GetString(bytes);
+            char[] dst = new char[chars];
+            fixed (char* pDst = dst)
+                MultiByteToWideChar(0, 0, src, bytes.Length, pDst, chars);
+            return new string(dst);
+        }
+    }
+
+    [LibraryImport("kernel32")]
+    private static unsafe partial int MultiByteToWideChar(uint codePage, uint flags, byte* src, int srcBytes, char* dst, int dstChars);
 }
 
 internal sealed partial class PluginSlot

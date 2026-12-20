@@ -36,7 +36,7 @@ internal sealed class PluginSkin
                 "opacity" => int.TryParse(value, out int n) && n is >= 20 and <= 100,
                 "accent" or "surface.window" or "surface.bg" or "surface.card" or "surface.alt" or "text.primary"
                     or "text.secondary" or "border" or "accent.hover" or "accent.pressed" or "accent.disabled"
-                    or "accent.peak" or "nav.hover" or "nav.selected" or "slider.bg" or "overlay"
+                    or "accent.peak" or "accent.iconInk" or "nav.hover" or "nav.selected" or "slider.bg" or "overlay"
                     or "text.onAccent" or "success" or "fail" => UiColor.TryParseHex(value, out _),
                 _ => false
             });
@@ -52,7 +52,7 @@ internal sealed class PluginSkin
                 case "monoFont": MonoFont = value; break;
                 case "font": Font = value; break;
                 case "radius": Radius = UiData.Number(value); break;
-                case "opacity": Opacity = int.Parse(value); break;
+                case "opacity": Opacity = int.Parse(value, System.Globalization.CultureInfo.InvariantCulture); break;
                 default: if (UiColor.TryParseHex(value, out var color)) Colors[key] = color; break;
             }
     }
@@ -64,6 +64,7 @@ internal sealed class PluginSkin
         "@accent.pressed" => t.AccentPressed,
         "@accent.disabled" => t.AccentDisabled,
         "@accent.peak" => t.AccentPeak,
+        "@accent.iconInk" => t.AccentIconInk,
         "@nav.hover" => t.NavHover,
         "@nav.selected" => t.NavSelected,
         "@slider.bg" => t.SliderBg,

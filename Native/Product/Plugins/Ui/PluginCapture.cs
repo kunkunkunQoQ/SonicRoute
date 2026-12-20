@@ -7,6 +7,7 @@ namespace SonicRoute.Native.Product;
 internal sealed class PluginCapture : IDisposable
 {
     private const int Size = PluginAnalysis.MaxSize;
+    private readonly string _key;
     private readonly float[] _mono = new float[Size];
     private readonly CancellationTokenSource? _stop;
     internal volatile PluginSink[] Taps = [];
@@ -42,6 +43,7 @@ internal sealed class PluginCapture : IDisposable
 
     internal PluginCapture(string key)
     {
+        _key = key;
         if (key.StartsWith("plugin:", StringComparison.Ordinal) || key.StartsWith("ext:", StringComparison.Ordinal)) return;
         _stop = new();
         var token = _stop.Token;
@@ -52,7 +54,7 @@ internal sealed class PluginCapture : IDisposable
                 if (p.Silent) return;
                 if (PluginHost.Current?.Effects is { Length: > 0 } effects)
                     foreach (var dsp in effects)
-                        if (dsp.Matches(key, null, null)) dsp.Apply(p.Samples.AsSpan(0, p.SampleCount), key.GetHashCode());
+                        if (dsp.Matches(key, null, null)) dsp.Apply(p.Samples.AsSpan(0, p.SampleCount), (uint)key.GetHashCode());
                 foreach (var sink in Taps) if (sink.Online) sink.Write(p);
                 Write(p.Span);
             }
@@ -101,6 +103,7 @@ internal sealed class PluginCapture : IDisposable
 
     public void Dispose()
     {
+        PluginHost.ReleaseDspStream((uint)_key.GetHashCode());
         try { _stop?.Cancel(); } catch (ObjectDisposedException) { }
     }
 }

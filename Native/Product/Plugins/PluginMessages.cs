@@ -3,17 +3,20 @@ using System.Text.Json;
 namespace SonicRoute.Native.Product;
 
 internal sealed record PluginApp(uint Pid, string? Process, string Label, bool Active, string? Target,
-    string? Path = null, string? WindowTitle = null, string? Group = null);
+    string? Path = null, string? WindowTitle = null, string? Group = null, int? Volume = null, bool? Muted = null);
 internal sealed record PluginStatus(string Version, string Edition, string Language, string? Render, string? Capture, string[] Online, string Theme, string Accent);
-internal sealed record PluginRule(string Id, string Name, bool Enabled);
+internal sealed record PluginRule(string Id, string Name, bool Enabled, int? Trigger = null, int? StepCount = null, bool? AutoRestore = null, bool? ActiveRestore = null);
 internal sealed record PluginWrite(string Operation, string Result, int? Succeeded = null);
-internal sealed record PluginEndpoint(string Id, string Name, string Flow, string? RawName = null, bool Hidden = false);
+internal sealed record PluginEndpoint(string Id, string Name, string Flow, string? RawName = null, bool Hidden = false,
+    int? SampleRate = null, int? Channels = null, int? BitsPerSample = null);
 internal sealed record PluginRouteInfo(string Target, string[] Outputs, string? Group);
 internal sealed record PluginGroupResult(string Id, string Operation);
+internal sealed record PluginViewport(float Width, float Height, float DpiScale, int WidthPx, int HeightPx);
 
 internal readonly record struct PluginEvent(string? Target = null, int? Percent = null, bool? Muted = null,
     long? Pid = null, long? Hwnd = null, long? Code = null, float? Level = null, float[]? Bins = null, string? Change = null,
-    PluginEndpoint[]? Devices = null, PluginRouteInfo[]? Routes = null, string? Accent = null)
+    PluginEndpoint[]? Devices = null, PluginRouteInfo[]? Routes = null, string? Accent = null,
+    string? Process = null, string? WindowTitle = null, string? Key = null)
 {
     internal PluginFrame Frame(string topic) => new("event", Node: topic,
         Payload: JsonSerializer.SerializeToElement(this, PluginJson.Default.PluginEvent));
@@ -21,11 +24,20 @@ internal readonly record struct PluginEvent(string? Target = null, int? Percent 
 
 internal sealed partial class PluginHost
 {
-    internal PluginApp DescribeApp(Core.Models.AudioAppInfo a, Core.AppConfig config)
+    internal PluginApp DescribeApp(Core.Models.AudioAppInfo a, Core.AppConfig config,
+        Dictionary<int, (int Percent, bool Muted)>? volumes = null)
     {
         string? path = a.AppIdentityKey?.StartsWith("exe:", StringComparison.OrdinalIgnoreCase) == true ? a.AppIdentityKey[4..] : null;
         string? title = null;
+        int? volume = null;
+        bool? muted = null;
         if (!a.IsExternal && a.ProcessId > 0)
+        {
+            if (volumes != null && volumes.TryGetValue((int)a.ProcessId, out var v))
+            {
+                volume = v.Percent;
+                muted = v.Muted;
+            }
             try
             {
                 using var p = System.Diagnostics.Process.GetProcessById((int)a.ProcessId);
@@ -33,7 +45,17 @@ internal sealed partial class PluginHost
                 path ??= p.MainModule?.FileName;
             }
             catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
-        return new(a.ProcessId, a.ProcessName, Core.AppDisplayName.Get(a, config), a.HasActiveSession, PluginCapture.Target(a), path, title, _audio.Groups?.For(a)?.Id);
+        }
+        else if (a.IsExternal && volumes != null)
+        {
+            try
+            {
+                var st = _audio.Volume(a);
+                if (st.Count > 0) { volume = st.Percent; muted = st.Muted; }
+            }
+            catch { }
+        }
+        return new(a.ProcessId, a.ProcessName, Core.AppDisplayName.Get(a, config), a.HasActiveSession, PluginCapture.Target(a), path, title, _audio.Groups?.For(a)?.Id, volume, muted);
     }
 
     private long _nextOsd;
@@ -76,7 +98,9 @@ internal sealed partial class PluginHost
         if (!ok || request.Type != "control" || request.Format != "json")
             return new("reply", Id: request.Id, Text: result, Ok: ok && request.Type == "osd.show");
         // Parse only known JSON results. Endpoint IDs are opaque, even if they look like JSON.
-        bool structured = request.Verb is "rules" or "status" or "run-rule" or "devices" or "apps" or "current" or "outputs-get" or "volume" or "mute" ||
+        bool structured = request.Verb is "rules" or "status" or "run-rule" or "devices" or "apps" or "current" or "outputs-get"
+            or "volume" or "mute" or "mirror-status" or "mirror-gain" or "volume-links" or "mic-mute" or "auto-restore"
+            or "diagnostics" or "hotkeys" or "bluetooth" or "airplay" or "windows-link" or "phone" ||
             request.Verb == "group" && request.Args is ["list" or "status" or "create" or "delete" or "rename" or "add" or "remove", ..];
         bool write = request.Verb is "default-set" or "outputs-set" or "cycle-output" ||
             request.Verb == "route" && request.Args?.Length > 2 || request.Verb == "group" && !structured;

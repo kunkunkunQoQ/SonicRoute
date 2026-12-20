@@ -242,7 +242,8 @@ internal sealed class UiThemePalette
             AccentPeak = peak,
             AccentInverse = UiColor.FromRgb((byte)(255 - accentColor.R), (byte)(255 - accentColor.G), (byte)(255 - accentColor.B)),
             OnAccent = skin?.Color("text.onAccent", Luminance(accentColor) > .179 ? UiColor.Black : UiColor.White) ?? UiColor.White,
-            AccentIconInk = Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White,
+            AccentIconInk = skin?.Color("accent.iconInk", skin.Color("text.onAccent", Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White))
+                ?? (Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White),
             Success = skin?.Colors.TryGetValue("success", out var success) == true ? success : UiColor.FromRgb(0x16, 0xA3, 0x4A),
             Fail = skin?.Colors.TryGetValue("fail", out var fail) == true ? fail : UiColor.FromRgb(0xDC, 0x26, 0x26),
             DeviceNativeBg = deviceNativeBg,
@@ -365,6 +366,6 @@ internal static class UiMetrics
     public static float MenuCornerRadius => ControlRadius(6f);
     public const float MenuItemHeight = 32f;
     public static float ComboCornerRadius => ControlRadius(8f);
-    public const float CardCornerRadius = 10f;
-    public const float ButtonCornerRadius = 6f;
+    public static float CardCornerRadius => ControlRadius(10f);
+    public static float ButtonCornerRadius => ControlRadius(6f);
 }

@@ -11,9 +11,15 @@ internal sealed unsafe class PluginRing : IDisposable
     private readonly MemoryMappedFile _map;
     private readonly MemoryMappedViewAccessor _view;
     private byte* _ptr;
-    private int _users = 1, _closed, _paused;
+    private int _users = 1, _closed, _paused, _dry;
     private long _drops;
     internal string Node { get; init; } = "";
+    internal bool AllowDryToggle { get; init; }
+    internal bool Dry
+    {
+        get => Volatile.Read(ref _dry) != 0;
+        set { Volatile.Write(ref _dry, value ? 1 : 0); PublishState(false); }
+    }
     private long _lastTransfer;
     internal double TransferMs => Interlocked.Read(ref _lastTransfer) * 1000d / Stopwatch.Frequency;
     internal double QueuedMs
@@ -33,7 +39,18 @@ internal sealed unsafe class PluginRing : IDisposable
     internal string Name { get; } = @"Local\SonicRoute." + Guid.NewGuid().ToString("N");
     internal string Signal => Name + ".data";
     internal EventWaitHandle Event { get; }
-    internal bool Paused { set => Volatile.Write(ref _paused, value ? 1 : 0); }
+    internal bool Paused
+    {
+        set { Volatile.Write(ref _paused, value ? 1 : 0); PublishState(false); }
+    }
+    private void PublishState(bool silent)
+    {
+        if (!Acquire()) return;
+        try { Volatile.Write(ref *(uint*)(_ptr + 88), StateBits(silent)); }
+        finally { Release(); }
+    }
+    private uint StateBits(bool silent) =>
+        (silent ? 1u : 0u) | (Volatile.Read(ref _paused) != 0 ? 2u : 0u) | (Volatile.Read(ref _dry) != 0 ? 4u : 0u);
 
     internal PluginRing()
     {
@@ -45,9 +62,10 @@ internal sealed unsafe class PluginRing : IDisposable
         _view.SafeMemoryMappedViewHandle.AcquirePointer(ref _ptr);
         *(int*)_ptr = 0x31525253; // SRR1
         *(int*)(_ptr + 4) = Capacity;
+        *(uint*)(_ptr + 8) = 1u; // Extended header flags: offsets 72=drops(i64), 80=timestampUs(i64), 88=stateFlags(u32)
     }
 
-    internal int Write(ReadOnlySpan<float> samples, float gain = 1)
+    internal int Write(ReadOnlySpan<float> samples, float gain = 1, bool silent = false)
     {
         if (!Acquire()) return 0;
         try
@@ -55,9 +73,12 @@ internal sealed unsafe class PluginRing : IDisposable
             int frames = samples.Length / 2;
             ref long cursor = ref *(long*)(_ptr + 64);
             long w = Volatile.Read(ref cursor), r = Volatile.Read(ref *(long*)(_ptr + 128));
-            if (Volatile.Read(ref _paused) != 0 || frames > Capacity || (ulong)(w - r) > (ulong)(Capacity - frames))
+            bool paused = Volatile.Read(ref _paused) != 0;
+            if (paused || frames > Capacity || (ulong)(w - r) > (ulong)(Capacity - frames))
             {
-                Interlocked.Add(ref _drops, frames);
+                long totalDrops = Interlocked.Add(ref _drops, frames);
+                Volatile.Write(ref *(long*)(_ptr + 72), totalDrops);
+                Volatile.Write(ref *(uint*)(_ptr + 88), StateBits(silent || gain == 0));
                 return 0;
             }
             long start = Stopwatch.GetTimestamp();
@@ -67,6 +88,8 @@ internal sealed unsafe class PluginRing : IDisposable
                 dst[0] = gain == 0 ? 0 : samples[2 * i] * gain;
                 dst[1] = gain == 0 ? 0 : samples[2 * i + 1] * gain;
             }
+            Volatile.Write(ref *(long*)(_ptr + 80), Stopwatch.GetElapsedTime(0, start).Ticks / 10);
+            Volatile.Write(ref *(uint*)(_ptr + 88), StateBits(silent || gain == 0));
             Volatile.Write(ref cursor, w + frames);
             Event.Set();
             Interlocked.Exchange(ref _lastTransfer, Stopwatch.GetTimestamp() - start);

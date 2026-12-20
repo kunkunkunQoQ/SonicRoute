@@ -380,7 +380,11 @@ internal static partial class LocalAppOutputMirrors
                     if (existing != null) { next.Add(existing); continue; }
                     if (PluginHost.IsSink(id))
                     {
-                        var plugin = new Sink(id, new PluginSink(id));
+                        string? label = null;
+                        try { label = _process.ProcessName; } catch { }
+                        var key = GainAppKey ?? PlaybackAppIdentity.Read(ProcessId)?.Key;
+                        var group = PcRoutingApi.Groups?.EffectGroup(SonicRoute.Core.Models.AudioGroup.StableKey(key));
+                        var plugin = new Sink(id, new PluginSink(id, new("app:" + ProcessId, "app", label, group)));
                         staged.Add(plugin);
                         next.Add(plugin);
                         continue;
@@ -596,7 +600,12 @@ internal static partial class LocalAppOutputMirrors
             CancellationToken token = default)
         {
             var previous = PublishSinks(next, register, authorized, token);
-            foreach (var sink in previous) if (!next.Contains(sink)) sink.Dispose();
+            foreach (var sink in previous)
+                if (!next.Contains(sink))
+                {
+                    PluginHost.ReleaseDspStream((uint)HashCode.Combine(ProcessId, sink.Id));
+                    sink.Dispose();
+                }
         }
 
 

@@ -40,7 +40,7 @@ internal sealed class PluginExternal : IPcmPlayer
                 wet = ArrayPool<float>.Shared.Rent(samples.Length);
                 samples.CopyTo(wet);
             }
-            effect.Apply(wet.AsSpan(0, samples.Length), HashCode.Combine(key, edge));
+            effect.Apply(wet.AsSpan(0, samples.Length), (uint)HashCode.Combine(key, edge));
         }
         return wet;
     }
@@ -60,7 +60,7 @@ internal sealed class PluginExternal : IPcmPlayer
     {
         _source = source;
         _id = id;
-        _sink = new(id);
+        _sink = new(id, new PluginStreamMeta("external", "external"));
         Changed += Reconnect;
         if (_sink?.Online != true) Reconnect();
     }
@@ -74,7 +74,7 @@ internal sealed class PluginExternal : IPcmPlayer
             _sink?.Dispose();
             _sink = null;
             if (!PluginHost.Available(_id)) return;
-            try { _sink = new(_id); }
+            try { _sink = new(_id, new PluginStreamMeta("external", "external")); }
             catch (Exception e) { ExceptionDiagnostics.RecordRateLimited("Plugins.External", e); }
         }
     }

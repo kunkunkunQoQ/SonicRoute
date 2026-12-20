@@ -45,7 +45,10 @@ internal sealed partial class PluginUi
             PluginManifest.Check((key.StartsWith("device:", StringComparison.Ordinal) ||
                 key.StartsWith("capture:", StringComparison.Ordinal) && Has("audio.capture")) &&
                 (!background || Has("audio.background")));
-            var sink = new PluginSink(slot.Address(slot.Manifest.Nodes.First(n => n.Id == f.Node)));
+            string kind = key.StartsWith("capture:", StringComparison.Ordinal) ? "capture" : "device";
+            string rawId = key[(kind.Length + 1)..];
+            string label = PluginDisplay.ResolveDevice(rawId, slot.Host.Config, refresh: false);
+            var sink = new PluginSink(slot.Address(slot.Manifest.Nodes.First(n => n.Id == f.Node)), new(key, kind, label));
             if (_taps.Remove(f.Node, out var old)) old.Sink.Dispose();
             _taps[f.Node] = (key, sink, background);
         }
@@ -57,6 +60,7 @@ internal sealed partial class PluginUi
     {
         AnalysisDirty = false;
         Dictionary<AnalysisTarget, bool>? demand = null;
+        bool telemetryDemand = false;
         int hz = 1;
         void Add(AnalysisTarget key, bool fft)
         {
@@ -81,24 +85,56 @@ internal sealed partial class PluginUi
                 hz = Math.Max(hz, client._hz);
                 foreach (string key in client._targets) Add(client.Target(key), spectrum);
             }
+            if (visible && client._topics.Contains("dsp.telemetry") &&
+                client.Slot.Instance(client._telemetryStream) is { HasTelemetry: true, Bypassed: false })
+            {
+                telemetryDemand = true;
+                hz = Math.Max(hz, Math.Clamp(client._hz, 1, 60));
+            }
         }
-        if (demand == null)
+        if (demand == null && !telemetryDemand)
         {
             _analysis?.Dispose();
             _analysis = null;
             return;
         }
-        (_analysis ??= new PluginAnalysis(_clients![0].Host)).Update(demand, hz);
+        (_analysis ??= new PluginAnalysis(_clients![0].Host)).Update(demand ?? [], hz);
     }
 
     internal static void PublishAnalysis(PluginAnalysis sender)
     {
         foreach (var c in _clients ?? [])
         {
-            if (!c.Online || !c._background && !c._views.Values.Any(v => v.Visible)) continue;
+            bool visible = c._views.Values.Any(v => v.Visible);
+            if (!c.Online || !c._background && !visible) continue;
             foreach (var v in c._views.Values)
                 if (v.Visible && v.Tree.AudioTargets.Any(pair => sender.Tracks.GetValueOrDefault(pair.Key)?.Changed == true))
                     v.Invalidate();
+            if (visible && c._topics.Contains("dsp.telemetry") && c.Slot.Session is { Congested: false } &&
+                c.Slot.Instance(c._telemetryStream) is { HasTelemetry: true, Bypassed: false } dsp)
+            {
+                long nowTel = Environment.TickCount64;
+                if (nowTel >= c._telemetryDue && Interlocked.CompareExchange(ref c._telemetryReading, 1, 0) == 0)
+                {
+                    c._telemetryDue = nowTel + Math.Max(16, 1000 / Math.Clamp(c._hz, 1, 60));
+                    string? stream = c._telemetryStream;
+                    bool force = c._lastTelemetry == null;
+                    _ = Task.Run(() =>
+                    {
+                        try
+                        {
+                            string raw = dsp.Readback(false, 0);
+                            if (c.Online && !raw.StartsWith("error:", StringComparison.Ordinal) && (force || raw != c._lastTelemetry))
+                            {
+                                c._lastTelemetry = raw;
+                                c.Send(new("event", Node: "dsp.telemetry", Stream: stream, Payload: JsonElement.Parse(raw)));
+                            }
+                        }
+                        catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Telemetry", ex); }
+                        finally { Volatile.Write(ref c._telemetryReading, 0); }
+                    });
+                }
+            }
             if (!c._topics.Contains("audio.meter") && !c._topics.Contains("audio.fft") || c._targets.Length == 0 || c.Slot.Session is not { } channel) continue;
             long now = Environment.TickCount64;
             if (now < c._due) continue;

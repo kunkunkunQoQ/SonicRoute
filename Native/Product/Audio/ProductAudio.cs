@@ -208,6 +208,27 @@ internal sealed partial class ProductAudio : IDisposable
         return targets.Length == 0 ? devices : [.. devices, .. targets.Select(g => new Endpoint(g.Target, Groups.Label(g)))];
     }
 
+    internal Dictionary<int, (int Percent, bool Muted)> SnapshotSessionVolumes()
+    {
+        var result = new Dictionary<int, (int Percent, bool Muted)>();
+        using var apartment = new MtaScope();
+        using var devices = new Endpoints();
+        VisitAll(devices, Flow.Render, (pid, state, control) =>
+        {
+            if (state == 2 || pid == 0 || pid > int.MaxValue) return;
+            int id = (int)pid;
+            if (result.ContainsKey(id)) return;
+            try
+            {
+                using var vol = control.Query(Endpoints.SimpleVolume);
+                var (level, muted) = Endpoints.ReadVolume(vol, false);
+                result[id] = ((int)Math.Round(level * 100), muted);
+            }
+            catch (COMException) { }
+        });
+        return result;
+    }
+
     internal static void VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
     {
         foreach (var item in devices.Active(flow))

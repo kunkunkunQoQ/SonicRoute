@@ -8,18 +8,42 @@ internal sealed partial class PluginPainter
 {
     private void DrawListControl(UiElement n, UiRect rect, string value, UiRect clip, bool enabled)
     {
-        if (n.Segments is not { } items) return;
         var motion = n.MotionFor(context);
-        _painted = true;
         if (n.Type == "reorder_list")
         {
-            var list = motion.List ??= new(items);
-            var hit = enabled ? Hit(n, rect, clip) : null;
-            if (hit != null) input.Add(hit);
-            input.Animating |= list.Draw(g, t, input.Controls, rect, value, hit?.Same(input.Press) == true);
+            bool custom = n.Children.Count > 0;
+            int count = custom ? n.Children.Count : (n.Segments?.Length ?? 0);
+            if (count == 0) return;
+            _painted = true;
+            int itemH = n.Data.Int("itemHeight", custom ? 38 : 34);
+            var list = motion.List ??= new();
+            if (!custom)
+            {
+                var hit = enabled ? Hit(n, rect, clip) : null;
+                if (hit != null) input.Add(hit);
+                input.Animating |= list.Draw(g, t, input.Controls, rect, count, itemH, value, hit?.Same(input.Press) == true,
+                    (k, row) => g.DrawText(n.Segments![k].Label, row.Deflate(28, 0, 4, 0), t.TextPrimary, 12.5f));
+                return;
+            }
+            if (enabled && Hit(n, rect, clip, "@list", "arrow") is { } listHit) input.Add(listHit);
+            bool held = input.Press is { } p && p.View == view && p.Element == n && p.Context == context && p.Region == "@grip";
+            var mat = Matrix(g.Transform);
+            input.Animating |= list.Draw(g, t, input.Controls, rect, count, itemH, value, held, (k, row) =>
+            {
+                if (enabled)
+                {
+                    var gripRect = new UiRect(row.X, row.Y, MathF.Min(28, row.Width), row.Height);
+                    var gripClip = UiData.Intersect(clip, Screen(gripRect, mat));
+                    if (Hit(n, rect, gripClip, "@grip", "ns-resize") is { } gripHit) input.Add(gripHit);
+                }
+                var body = row.Deflate(28, 0, 4, 0);
+                if (!body.IsEmpty) PaintNode(n.Children[k], body, UiData.Intersect(clip, Screen(row, mat)), enabled);
+            });
             return;
         }
 
+        if (n.Segments is not { } items) return;
+        _painted = true;
         var rail = motion.Rail ??= new(n.Id + ".", view.Invalidate);
         rail.UpdateHover(input.Hover is { } hover && hover.View == view && hover.Element == n && hover.Context == context ? hover.Region : null);
         rail.TickAnimation(Stopwatch.GetTimestamp());
@@ -40,18 +64,18 @@ internal sealed partial class PluginPainter
     }
 }
 
-internal sealed class PluginReorder(UiTextSegment[] items)
+internal sealed class PluginReorder
 {
-    private const int Height = 34;
+    private int _height = 34;
     internal readonly UiScrollState Scroll = new();
     private readonly UiVerticalReorder<int> _drag = new();
-    private readonly List<int> _order = Enumerable.Range(0, items.Length).ToList();
+    private readonly List<int> _order = [];
     private string? _value;
     private long _last;
     private UiRect _area;
     internal void Begin(float y)
     {
-        int index = (int)((y + Scroll.Offset) / Height);
+        int index = (int)((y + Scroll.Offset) / _height);
         if ((uint)index < _order.Count) _drag.Begin(_order[index], y);
     }
     internal bool Move(float y) => _drag.Move(y, Scroll, _area);
@@ -63,33 +87,42 @@ internal sealed class PluginReorder(UiTextSegment[] items)
         return string.Join(",", _order);
     }
 
-    internal bool Draw(D2dTarget g, UiThemePalette t, UiHitMap map, UiRect r, string value, bool held)
+    internal bool Draw(D2dTarget g, UiThemePalette t, UiHitMap map, UiRect r, int count, int itemHeight, string value, bool held,
+        Action<int, UiRect> drawRow)
     {
+        _height = Math.Clamp(itemHeight, 24, 200);
         if (!held && _drag.Pressed) _drag.End(false);
+        if (_order.Count != count)
+        {
+            _drag.End(false);
+            _order.Clear();
+            for (int i = 0; i < count; i++) _order.Add(i);
+            _value = null;
+        }
         if (!_drag.Pressed && _value != value)
         {
             _value = value;
             var order = value.Split(',').Select(s => int.TryParse(s, out int i) ? i : -1).ToArray();
-            if (order.Length == items.Length && order.All(i => (uint)i < items.Length) && order.Distinct().Count() == items.Length)
+            if (order.Length == count && order.All(i => (uint)i < count) && order.Distinct().Count() == count)
             { _order.Clear(); _order.AddRange(order); }
         }
         _area = new(0, 0, r.Width, r.Height);
-        Scroll.ContentHeight = items.Length * Height;
+        Scroll.ContentHeight = count * _height;
         Scroll.ViewportHeight = r.Height;
         long now = Stopwatch.GetTimestamp();
         _drag.TickScroll(Scroll, _area, (float)Math.Min(.04, Stopwatch.GetElapsedTime(_last, now).TotalSeconds));
         _last = now;
         Scroll.Clamp();
         _drag.ClearRows();
-        for (int i = 0; i < items.Length; i++)
+        for (int i = 0; i < count; i++)
         {
             int k = _order[i];
-            var row = new UiRect(r.X, r.Y + i * Height - Scroll.Offset, r.Width - 12, Height - 2);
+            var row = new UiRect(r.X, r.Y + i * _height - Scroll.Offset, r.Width - 12, _height - 2);
             _drag.AddRow(k, row.Offset(0, -r.Y), Scroll.Offset);
             if (row.Y > r.Bottom || row.Bottom < r.Y) continue;
             if (_drag.IsSource(k)) g.FillRoundedRect(row, UiMetrics.ControlRadius(6), t.NavSelected);
             g.DrawIcon(UiIcon.Grip, new(row.X + 6, row.CenterY - 7, 14, 14), t.TextSecondary);
-            g.DrawText(items[k].Label, row.Deflate(28, 0, 4, 0), t.TextPrimary, 12.5f);
+            drawRow(k, row);
             _drag.DrawInsertionLine(g, t, k, row, 1);
         }
         Scroll.Draw(g, t, map, "order", r, 10);

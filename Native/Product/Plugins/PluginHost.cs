@@ -115,12 +115,34 @@ internal sealed partial class PluginHost : IDisposable
         if (msg.Args is not { Length: <= 256 } args || args.Contains(null)) return false;
         string? permission = msg.Verb switch
         {
-            "rules" or "status" or "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
+            "status" or "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
+            "diagnostics" or "hotkeys" when args.Length == 0 => "control.read",
+            "mirror-status" when args.Length == 1 => "control.read",
+            "rules" when args is [] or ["get", _] or ["history"] or ["history", _] => "control.read",
+            "rules" when args is ["enable" or "disable", _] => "control.write",
+            "auto-restore" when args is [] or ["list"] => "control.read",
+            "auto-restore" when args is ["release", _] => "control.write",
+            "mic-mute" when args.Length == 0 => "control.read",
+            "mic-mute" when args is ["true" or "false" or "toggle"] => "control.write",
+            "mirror-gain" when args.Length == 2 => "control.read",
+            "mirror-gain" when args.Length == 4 || args is [_, _, "toggle"] => "control.write",
+            "volume-links" when args is [] or ["list"] => "control.read",
+            "volume-links" when args is ["clear", _] or ["set", _, _, _, ..] => "control.write",
             "route" or "volume" when args.Length == 2 => "control.read",
             "group" when args is ["list"] or ["status", _] => "control.read",
-            "group" when args is ["outputs", _, _, ..] or ["level" or "mute" or "rename" or "add" or "remove", _, _]
-                or ["create" or "delete", _] => "control.write",
+            "group" when args is ["outputs", _, _, ..] or ["level" or "mute" or "rename" or "add" or "remove" or "input", _, _]
+                or ["mirror", _, _, _, _] or ["create" or "delete", _] => "control.write",
             "default-set" or "mute" or "volume" or "route" or "outputs-set" or "cycle-output" or "run-rule" => "control.write",
+#if SONICROUTE_PHONE
+            "bluetooth" when args is [] or ["status"] => "control.read",
+            "bluetooth" when args is ["enable" or "disable" or "refresh"] or ["connect" or "disconnect", _] or ["auto-reconnect", _, "true" or "false"] => "control.write",
+            "airplay" when args is [] or ["status"] => "control.read",
+            "airplay" when args is ["enable" or "disable" or "disconnect"] => "control.write",
+            "windows-link" when args is [] or ["status"] => "control.read",
+            "windows-link" when args is ["enable" or "disable"] or ["connect" or "disconnect", _] => "control.write",
+            "phone" when args is ["outputs"] => "control.read",
+            "phone" when args is ["stop-all"] => "control.write",
+#endif
             _ => null
         };
         return permission != null && manifest.Grants.Contains(permission);
@@ -132,9 +154,7 @@ internal sealed partial class PluginHost : IDisposable
         token.ThrowIfCancellationRequested();
         bool json = msg.Format == "json";
         if (msg.Format is not (null or "text" or "json")) return "error: invalid_format";
-        if (msg.Verb == "rules" && msg.Args is [])
-            return JsonSerializer.Serialize((AutoRuleStore.ReadSnapshot().Rules ?? []).Select(r =>
-                new PluginRule(r.Id, r.Name, r.Enabled)).ToArray(), PluginJson.Default.PluginRuleArray);
+        if (await TryExtendedControlAsync(msg, json, token).ConfigureAwait(false) is { } extended) return extended;
         if (msg.Verb == "status" && msg.Args is [])
             return JsonSerializer.Serialize(new PluginStatus(BuildIdentity.ProductVersion, BuildIdentity.Edition,
                 L10n.CurrentLanguage, ProductAudio.DefaultEndpoint(Flow.Render)?.Id, ProductAudio.DefaultEndpoint(Flow.Capture)?.Id,
@@ -147,7 +167,8 @@ internal sealed partial class PluginHost : IDisposable
                 return "error: invalid_offset";
             var apps = _audio.Apps().Skip(offset);
             var config = Config;
-            return json ? JsonSerializer.Serialize(apps.Select(a => DescribeApp(a, config)).ToArray(), PluginJson.Default.PluginAppArray) :
+            var volumes = json ? _audio.SnapshotSessionVolumes() : null;
+            return json ? JsonSerializer.Serialize(apps.Select(a => DescribeApp(a, config, volumes)).ToArray(), PluginJson.Default.PluginAppArray) :
                 JsonSerializer.Serialize(apps.Select(a => new AppSession(a.ProcessId, a.ProcessName, AppDisplayName.Get(a, config), a.HasActiveSession)).ToArray(),
                     AudioJson.Default.AppSessionArray);
         }
@@ -200,6 +221,12 @@ internal sealed partial class PluginHost : IDisposable
     internal void RefreshEffects()
     {
         lock (_graph) Effects = OrderedEffects().Where(s => s.Online).SelectMany(s => s.AllEffects()).OrderBy(d => d.Order).ToArray();
+    }
+
+    internal static void ReleaseDspStream(long stream)
+    {
+        if (Current?.Effects is not { Length: > 0 } effects) return;
+        foreach (var effect in effects) effect.ReleaseStream(stream);
     }
 
     internal static bool IsSink(string? id) => id?.StartsWith("plugin:", StringComparison.Ordinal) == true;

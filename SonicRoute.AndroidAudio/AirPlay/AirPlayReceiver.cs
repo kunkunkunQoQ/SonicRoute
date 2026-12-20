@@ -10,7 +10,8 @@ namespace SonicRoute.AirPlay;
 internal enum AirPlayStage { Off, Starting, Waiting, Connected, Failed, Stopping }
 internal sealed record AirPlayStatus(AirPlayStage Stage, string? Name = null, string? Sender = null, string? ErrorKey = null,
     int? NetworkError = null, bool Mirroring = false, bool MirrorAudioUnavailable = false,
-    bool Topmost = false, bool Fullscreen = false, string? Code = null, AirPlayMetadata? Metadata = null, string? SenderId = null);
+    bool Topmost = false, bool Fullscreen = false, string? Code = null, AirPlayMetadata? Metadata = null, string? SenderId = null,
+    string? AudioCodec = null, int? AudioSampleRate = null, int? AudioBits = null, string? VideoCodec = null);
 internal sealed class AirPlayNoNetworkException() : InvalidOperationException("No active IPv4 LAN interface.");
 
 /// <summary>An on-demand AirPlay receiver for audio and screen mirroring.</summary>
@@ -178,9 +179,14 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
             _stop.CancelAfter(Timeout.InfiniteTimeSpan);
             var status = _status;
             bool audioUnavailable = mirroring && session.MirrorAudioUnavailable;
-            if (status.Stage == AirPlayStage.Connected && (!mirroring || status.Mirroring && status.MirrorAudioUnavailable == audioUnavailable)) return;
+            string? audioCodec = session.AudioCodec, videoCodec = session.VideoCodec;
+            int? audioRate = session.AudioSampleRate, audioBits = session.AudioBits;
+            if (status.Stage == AirPlayStage.Connected && (!mirroring || status.Mirroring && status.MirrorAudioUnavailable == audioUnavailable) &&
+                status.AudioCodec == audioCodec && status.AudioSampleRate == audioRate && status.VideoCodec == videoCodec) return;
             Volatile.Write(ref _status, status with { Stage = AirPlayStage.Connected, Sender = name, SenderId = session.SenderId, ErrorKey = null,
-                Mirroring = mirroring, MirrorAudioUnavailable = audioUnavailable });
+                Mirroring = mirroring, MirrorAudioUnavailable = audioUnavailable,
+                AudioCodec = audioCodec ?? status.AudioCodec, AudioSampleRate = audioRate ?? status.AudioSampleRate,
+                AudioBits = audioBits ?? status.AudioBits, VideoCodec = videoCodec ?? status.VideoCodec });
         }
         NotifyChanged();
     }
@@ -275,6 +281,10 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
         private string? _errorKey;
         private string _sender = "AirPlay";
         internal string? SenderId { get; private set; }
+        internal string? AudioCodec { get; private set; }
+        internal int? AudioSampleRate { get; private set; }
+        internal int? AudioBits { get; private set; }
+        internal string? VideoCodec => Volatile.Read(ref _mirror)?.VideoCodec;
 
         internal AirPlayAudioOutput? Receiving => Volatile.Read(ref _output) is { Pcm: not null } output ? output : null;
         internal int MirrorFrames => Volatile.Read(ref _mirror)?.PresentedFrames ?? 0;
@@ -660,6 +670,9 @@ internal sealed class AirPlayReceiver : IAsyncDisposable
                             ExternalAudioPreference.AirPlayKey(SenderId, _sender), receiver._resolveOutputs, receiver._resolveMirrorGain, receiver._resolveGroupLevel);
                         _media = new AirPlayMediaStream(receiver._ports, audioType, format, audioKey!, local, peer, _output,
                             failed => StreamEnded(failed, "Phone.AirPlayAudioError"), token, audioIv);
+                        AudioCodec = format.Codec switch { AirPlayFormat.Pcm => "PCM", AirPlayFormat.Alac => "ALAC", AirPlayFormat.Aac => "AAC-LC", AirPlayFormat.Eld => "AAC-ELD", _ => null };
+                        AudioSampleRate = format.SampleRate > 0 ? format.SampleRate : null;
+                        AudioBits = format.Bits > 0 ? format.Bits : null;
                         if (_recording) _media.Record();
                         controlPort = _media.ControlPort; dataPort = _media.DataPort;
                     }

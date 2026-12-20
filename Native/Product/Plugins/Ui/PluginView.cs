@@ -11,9 +11,34 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal readonly string NavigationId = slot == "main.sidebar" ? $"nav.plugin/{client.Slot.Manifest.Id}/{id}" : "";
     internal string PageAddress => $"plugin:{Client.Slot.Manifest.Id}/@page/{Id}";
     internal string[] Persist = [];
+    internal JsonElement? MenuSpec;
     internal bool Frames;
     internal float MinWidth;
+    private float _frameW = -1, _frameH = -1, _frameDpi = -1;
+    private float _sentW = -1, _sentH = -1, _sentDpi = -1;
     private long _lastTick;
+    internal void ObserveBounds(float width, float height, float dpiScale)
+    {
+        if (Client.Slot.Manifest.Ui != null || width <= 0 || height <= 0 || dpiScale <= 0) return;
+        if (_frameW < 0 || width * height > _frameW * _frameH)
+        {
+            _frameW = width;
+            _frameH = height;
+            _frameDpi = dpiScale;
+        }
+    }
+    internal void FlushResize()
+    {
+        if (_frameW < 0) return;
+        float w = _frameW, h = _frameH, dpi = _frameDpi;
+        _frameW = _frameH = _frameDpi = -1;
+        if (!Visible || !Client.Online) return;
+        if (_sentW >= 0 && MathF.Abs(w - _sentW) < 0.5f && MathF.Abs(h - _sentH) < 0.5f && MathF.Abs(dpi - _sentDpi) < 0.005f)
+            return;
+        _sentW = w; _sentH = h; _sentDpi = dpi;
+        var vp = new PluginViewport(w, h, dpi, Math.Max(1, (int)MathF.Round(w * dpi)), Math.Max(1, (int)MathF.Round(h * dpi)));
+        Client.Send(new("ui.resize", Id: Id, Payload: JsonSerializer.SerializeToElement(vp, PluginJson.Default.PluginViewport)));
+    }
     internal void Tick()
     {
         long now = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -104,11 +129,13 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
         if (!_windows.Add(window) || _windows.Count != 1) return;
         PluginUi.AnalysisDirty = true;
         Client.InitialReading = true;
+        Client.ResetTelemetryCache();
         Client.Send(new("ui.resume", Id: Id));
     }
     internal void Hide(LayeredWindow window)
     {
         if (!_windows.Remove(window) || _windows.Count != 0) return;
+        _frameW = _frameH = _frameDpi = _sentW = _sentH = _sentDpi = -1;
         PluginUi.AnalysisDirty = true;
         Surface?.ReleaseBitmaps();
         Client.Send(new("ui.suspend", Id: Id));

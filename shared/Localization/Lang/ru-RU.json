@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "Windows PowerShell не найден. Он необходим для запуска плагинов .ps1.",
   "Plugin.PythonMissing": "Python 3 не найден. Установите Python 3, добавьте его в PATH и перезапустите SonicRoute перед включением плагина.",
+  "Plugin.PwshMissing": "PowerShell 7 (pwsh) не найден. Установите PowerShell 7, добавьте его в PATH и перезапустите SonicRoute перед включением плагина.",
+  "Plugin.NodeMissing": "Node.js не найден. Установите Node.js, добавьте его в PATH и перезапустите SonicRoute перед включением плагина.",
+  "Plugin.FusedNotice": "Плагин отключён после повторных сбоев. Проверьте журнал на странице плагинов.",
+  "Plugin.RenderFailedNotice": "Экран плагина отключён из-за ошибки отрисовки. Проверьте журнал на странице плагинов.",
+  "Plugin.AudioSink": "Приём аудиовыхода (запись / передача)",
+  "Plugin.AudioSource": "Виртуальный источник звука",
+  "Plugin.AudioDsp": "Нативная DSP-обработка звука",
   "Plugin.Hybrid": "Процесс + нативный DSP",
   "Plugin.Declarative": "Декларативный",
   "Plugin.DeclarationTrust": "Плагин использует встроенные экраны и действия. Перед включением проверьте разрешения.",

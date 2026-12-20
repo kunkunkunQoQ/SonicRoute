@@ -231,8 +231,10 @@ internal static class PluginUiChecks
         client.Apply(new("ui.remove_view",Id:"first"));
         reject(()=>client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"tray.menu","root":{"type":"box"}}"""))),"slot permission denied");
         reject(()=>client.Apply(new("events.subscribe",Nodes:["audio.fft"])),"subscription alone cannot access audio");
-        client.Apply(new("theme.override",Ui:Json("""{"radius":16,"accent":"#112233"}""")));
-        check(PluginSkin.Current?.Radius==16,"theme applied");
+        client.Apply(new("theme.override",Ui:Json("""{"radius":16,"accent":"#112233","accent.iconInk":"#FF00AA"}""")));
+        var skinTheme = UiThemePalette.Resolve(new AppConfig());
+        check(PluginSkin.Current?.Radius==16 && UiMetrics.CardCornerRadius==16 && UiMetrics.ButtonCornerRadius==16 &&
+            skinTheme.AccentIconInk == UiColor.FromRgb(0xFF, 0x00, 0xAA), "theme radius constants and AccentIconInk override");
         var sibling = new PluginUi(slot,session);
         sibling.Apply(new("theme.override",Ui:Json("""{"priority":-1,"radius":5,"monoFont":"Consolas"}""")));
         check(PluginSkin.Current is { Radius:16, MonoFont:"Consolas" },"theme priority composes individual tokens");
@@ -246,6 +248,26 @@ internal static class PluginUiChecks
         sibling.Apply(new("ui.remove_view",Id:"top"));
         check(PluginUi.Shared("main.overlay").Single().Id=="bottom", "removing one shared provider preserves peers");
         client.Apply(new("ui.remove_view",Id:"bottom"));
+        check(PluginUi.ValidNavigationTarget("host:apps") && PluginUi.ValidNavigationTarget("plugin:foo.bar/main") &&
+            !PluginUi.ValidNavigationTarget("host:unknown") && !PluginUi.ValidNavigationTarget("plugin:bad"),
+            "navigation target validation");
+#if SONICROUTE_PHONE
+        check(PluginUi.ValidNavigationTarget("host:devices"), "Full allows host:devices navigation");
+#else
+        check(!PluginUi.ValidNavigationTarget("host:devices"), "Lite blocks host:devices navigation");
+#endif
+        var modSlot = new PluginSlot(slot.Host, slot.Manifest.Id);
+        var modManifest = slot.Manifest with { Permissions = [.. slot.Manifest.Permissions, "ui.modify_existing"] };
+        var menuOnlyTree = new PluginUiTree(Json("""{"menu":[{"label":"One","icon":"Speaker","checked":true},{"separator":true},{"label":"Sub","items":[{"label":"Child"}]}]}"""),
+            false, false, allowMenuOnly: true);
+        check(menuOnlyTree.Root.Type == "box", "menu-only view synthesizes root");
+        var menuView = new PluginView(client, "tray_one", "tray.menu", menuOnlyTree) { MenuSpec = Json("""[{"label":"One","icon":"Speaker","checked":true},{"separator":true},{"label":"Sub","items":[{"label":"Child"}]}]""") };
+        var gridElem = new PluginUiTree(Json("""{"root":{"type":"grid","gap":10,"minWidth":80,"columns":4,"children":[{"type":"text"},{"type":"text"}]}}"""), false).Root;
+        var (gCols, gW) = PluginUiLayout.GridMetrics(gridElem, 200, 10);
+        check(gCols == 2 && MathF.Abs(gW - 95f) < 0.01f, "GridMetrics matches wrapped column width");
+        var (rLo, rHi) = PluginInput.ParseRange("70,20", 0, 100);
+        check(rLo == 20 && rHi == 70, "range_slider orders and clamps range");
+        menuView.Dispose();
         client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"osd.replace","root":{"type":"canvas"}}""")));
         reject(()=>Nav("test", """{"badge":"X"}"""), "only sidebar views accept navigation patches");
         reject(()=>client.Apply(new("ui.set_view",Id:"other",Ui:Json("""{"slot":"osd.replace","root":{"type":"box"}}"""))),

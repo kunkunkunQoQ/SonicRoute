@@ -16,6 +16,7 @@ internal sealed partial class ApplicationHost
     private readonly ProductAudio _audio = new();
     internal ProductCurrentApp CurrentApp { get; private set; } = null!;
     private ProductAutomation _automation = null!;
+    internal ProductAutomation? Automation => _automation;
     private CoalescedVolumeWriter<string> _groupVolumeWriter = null!;
     private CoalescedVolumeWriter _volumeWriter = null!;
     private CoalescedVolumeWriter<EndpointVolumeKey> _endpointVolumeWriter = null!;

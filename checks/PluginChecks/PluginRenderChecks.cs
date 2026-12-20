@@ -70,11 +70,11 @@ internal static class PluginRenderChecks
             input.Begin();
             check(motion.Position(1, 0, input) == 1 && !input.Animating, "instant or reduced motion finishes without idle ticks");
             foreach (var type in new[]{"settings_switch","checkbox","radio","accent_button","secondary_button","icon_button",
-                "value_slider","volume_slider","progress","tabs","numeric","badge","section_header","card","search","dock_rail","reorder_list",
-                "device_picker","app_picker","group_picker"})
+                "value_slider","volume_slider","range_slider","progress","tabs","numeric","badge","section_header","card","search","dock_rail","reorder_list",
+                "collapsible","device_picker","app_picker","group_picker"})
             {
                 using var data = System.Text.Json.JsonDocument.Parse("""
-                    {"root":{"type":"TYPE","options":["A","B"],"text":"A","icon":"Speaker"}}
+                    {"root":{"type":"TYPE","options":["A","B"],"text":"A","icon":"Speaker","value":"20,80","expanded":true,"children":[{"type":"text","text":"Item","italic":true,"fontFamily":"Consolas"}]}}
                     """.Replace("TYPE", type));
                 using var native = new PluginView(view.Client, "control", "main.sidebar", new PluginUiTree(data.RootElement,false));
                 input.Begin();

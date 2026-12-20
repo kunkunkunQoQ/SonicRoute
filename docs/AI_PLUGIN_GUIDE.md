@@ -23,7 +23,7 @@
 }
 ~~~
 
-加 `ui.visuals` 后可以只用 `"ui":{"theme":{"accent":"#20C997","radius":10}}` 做皮肤。加 `ui.modify_existing` 后可给侧栏视图加 `"tray":true`，或在 `ui` 内加 `"hotkeys":[{"id":"hello","vk":75,"modifiers":3}]`，按 Ctrl+Alt+K 执行同名动作。请避开已有快捷键。
+加 `ui.visuals` 后可以只用 `"ui":{"theme":{"accent":"#20C997","accent.iconInk":"#FFFFFF","radius":10}}` 做皮肤。加 `ui.modify_existing` 后可给侧栏视图加 `"tray":true`，在 `tray.menu`/`*_context_menu` 用 `"menu":[...]` 挂原生图标/勾选/子菜单，或在 `ui` 内加 `"hotkeys":[{"id":"hello","vk":75,"modifiers":3}]`；动作支持 `osd.show`、`openPage`（含 `host:apps`、`plugin:id/view`）、`control`（`value` 支持点分 JSON 路径提取）、`run-rule`、`setState`、`sequence` 宏步骤与 `"音量: $value% ($state.name)"` 字符串插值，另可用 `"events":{"volume":"sync"}` 绑定低频总线事件。请避开已有快捷键。
 
 ## 2 · 独立进程
 
@@ -31,7 +31,7 @@
 {"api":1,"id":"my.panel","name":"Panel","version":"1","runtime":"process","entry":"Panel.exe","permissions":["ui.page"],"nodes":[]}
 ~~~
 
-**免编译**  将 `entry` 改为 `main.ps1` 或 `main.py`，混合包也适用。将脚本和 `plugin.json` 放在同一目录拖入插件页。Windows PowerShell 遵循本机执行策略，Python 需已安装并能找到真实解释器。脚本本身连接 `\\.\pipe\` 加环境变量 `SR_PLUGIN_PIPE`，照下文发送 hello、注册、挂载页面和心跳。用无 BOM 的 UTF-8，每行立即刷新。不要用标准输出或另启子进程通信。运行数据写在 `configure.data`，错误写到 stderr。
+**免编译**  将 `entry` 改为 `main.ps1`（可选 `"interpreter":"pwsh"` 选 PowerShell 7，默认 PS 5.1 已自动 `-ExecutionPolicy Bypass` 并兼容中文 stderr）、`main.py` 或 `main.js`/`main.mjs`（Node.js），混合包也适用。将脚本和 `plugin.json` 放在同一目录拖入插件页。脚本连接 `\\.\pipe\` 加环境变量 `SR_PLUGIN_PIPE`；Python / PowerShell 同步句柄推荐在 `hello` 中附加 `"verb":"split"`，再连 `\\.\pipe\<SR_PLUGIN_PIPE>.rx` 专收宿主下行消息以避免读写互锁。用无 BOM 的 UTF-8，每行立即刷新。不要用标准输出或另启子进程通信。运行数据写在 `configure.data`，错误写到 stderr。
 
 用 .NET 10 SDK 运行 `dotnet new console -n Panel`，将 `Panel/Program.cs` 换成下文。运行 `dotnet publish Panel -c Release -r win-x64 --self-contained false -o bundle`，把清单放入 `bundle`。目标机需有 .NET 10 运行时，也可把 `false` 改成 `true` 并注意包大小。进程可换任意语言，启动的 EXE 本身要连接管道。
 
@@ -91,12 +91,11 @@ __declspec(dllexport) int __cdecl sr_process_v1(float *p, int frames, long long 
 
 ## 常用积木和排错
 
-- 视图用 `persist:["gain"]` 保存指定状态。多行编辑加 `multiline:true`，动态 PNG 用 `data:cover.png` 和 `ui.image_dirty`。用 `onDrop` 接收文件路径，`frames:true` 仅在确实需要逐帧绘制时开启。
-- 插件互通需双方声明 `plugins.connect`。只公开需要共享的键（peer.publish/get）和标为 `public:true` 的动作（peer.call）。用 peer.send 发消息。先探测 `wire.large_frames`，视图、状态增量、绘制、自动化曲线和跨包消息等大帧可达 10 MiB，普通帧仍限 32 KiB（含换行）。自动化用 trigger.payload 传数据，result.payload 返回数据，失败填 text。条件用 automation_condition。
-- 同包 `dsp.set` 加 stream 可建独立实例。`dsp.automate` 的 ui 是由 key、points 和 loop 组成的数组，点为 [毫秒,原始整数]。用 dsp.telemetry 读数。麦克风目标为 `capture:端点ID`，另需 audio.capture。后台分析要授权 audio.background 并显式设 ui.background，普通仪表保持前台即可。
-
-- `row / column / grid / stack / scroll` 组合 `text / icon / button / toggle / slider / knob / select / curve`。用 `"$bind":"gain"` 绑定视图的 `state.gain`。`meter / spectrum` 另需 `audio.analysis`。频谱控件或订阅的 `ui` 可加 `"fftSize":2048,"bands":128`，默认 512 点、32 频段。进程只发 `ui.patch_state` 更新数值，收到 `ui.suspend` 停止推帧，保留心跳。
-- 动作可写 `{"type":"openPage","value":"home"}`、`{"type":"run-rule","value":"直播模式"}` 或 `{"type":"control","verb":"group","args":["level","分组ID","65"]}`。后两项需要 `control.write`。`control.read` 可用 `status`（含 `theme:"dark"|"light"` 与 `accent:"#RRGGBB"`）、`rules`、`apps`（同步应用别名）、`devices`（`Name` 为自定义名，另含 `rawName`、`hidden`）或 `group ["list"]`，进程加 `"format":"json"` 取结构化结果。`args` 一律为字符串数组。
+- 视图用 `persist:["gain"]` 保存指定状态（随 `.srconfig` 导出/恢复）。收到 `ui.resize` 后可按 `payload.widthPx/heightPx` 适配响应式布局与 `canvas.surface` 分辨率。多行编辑加 `multiline:true`，`ui.prompt` 可弹原生文本输入框，动态 PNG 用 `data:cover.png`（支持 `fit:"contain"|"cover"`）和 `ui.image_dirty`。用 `onDrop` 接收文件路径，画布支持 `enter`/`leave` 和 `cursor` 光标，`scroll` 支持 `onScroll`，`frames:true` 仅在确实需要逐帧绘制时开启。
+- 插件互通需双方声明 `plugins.connect`。用 `peer.list`/`peer.describe` 发现其他插件能力，只公开需要共享的键（`peer.publish`/`get`，订阅 `peer` 事件可收轻量变更通知）和标为 `public:true` 的动作（`peer.call`），用 `peer.send` 发消息。先探测 `wire.large_frames`，大帧可达 10 MiB，普通帧仍限 32 KiB（含换行）。多轨录音 `open.payload` 附带音源元数据，共享环头带丢帧与时间戳，`flow` 支持按流切换 `dry`/`wet`（`dry` 需 `preFader:true`）。
+- 同包 `dsp.set` 加 `stream` 可建独立实例（单调实例号无哈希碰撞）。`dsp.automate` 的 `ui` 是由 `key`/`points`/`loop` 组成的数组。`dsp.curve` 与 `dsp.telemetry` 互不阻塞；支持 `dsp.reset`（DLL 可导出 `sr_reset_v1`/`sr_release_stream_v1`）、`dsp.presets`/`dsp.preset.save|load|delete` 预设桥接，以及可见时自动推数的 `dsp.telemetry` 事件订阅。麦克风目标为 `capture:端点ID`，另需 `audio.capture`。
+- `row / column / grid / stack / scroll / collapsible` 组合 `text`（支持 `fontFamily`/`italic`）`/ icon / image / button / toggle / slider / range_slider / knob / select / reorder_list`（支持自定义 `children` 行）`/ curve`。用 `"$bind":"gain"` 绑定视图的 `state.gain`。`meter / spectrum` 另需 `audio.analysis`。频谱控件或订阅的 `ui` 可加 `"fftSize":2048,"bands":128`。进程只发 `ui.patch_state` 更新数值，收到 `ui.suspend` 停止推帧，保留心跳。
+- `control.read` 可用 `status`、`rules`（含 `get`/`history`）、`apps`（含自定义别名与会话 `volume`/`muted`）、`devices`（含自定义名、`rawName`、`hidden` 与 `sampleRate`/`channels`/`bitsPerSample`）、`group ["list"]`、`mirror-status`、`mirror-gain`、`volume-links`、`mic-mute`、`auto-restore`、`diagnostics`、`hotkeys`（Full 另含 `bluetooth`/`airplay`/`windows-link`/`phone outputs`）。`control.write` 支持 `group`（含 `input`/`mirror`）、`mirror-gain`、`volume-links`（`set`/`clear`）、`mic-mute`（`true`/`false`/`toggle`）、`rules enable|disable`（禁止启用可执行脚本规则）、`auto-restore release`、`run-rule` 等（Full 另含 `bluetooth`/`airplay`/`windows-link`/`phone stop-all`）。进程加 `"format":"json"` 取结构化结果，`args` 一律为字符串数组。
 - `device_picker` 默认过滤设置中隐藏的设备并显示自定义设备名，可选 `flow:"render"|"capture"`、`includeHidden:true`、`includeDefault:true`；`device_picker / app_picker / group_picker` 选中后自动显示可读名称，`icon.pid` 自动优先显示应用自定义图标。`configure` 含 `theme` 与 `accent`（深浅色或主强调色变更自动重发），订阅 `theme`（JSON 含 `accent`）、`device`、`preferences` 可接收主题和别名/显隐变更通知。
 - `settingsSchema` 支持 `enum / bool / int / string`。权限须覆盖节点类型。不要用网页、反射、宿主绘制指针或任意命令。实时回调只处理 48 kHz 立体声交错 float，禁止阻塞。DLL 有宿主进程权限，仅加载可信代码。
 - 将文件夹或根目录直接含清单的 ZIP（改后缀为 `.srplugin`）拖入插件页。首次导入默认停用。目录开发可在详情开启热重载、复制诊断。同 ID 会覆盖，先核对来源。无法启动时用 `SonicRoute.exe --safe-mode --main` 恢复。

@@ -1,6 +1,13 @@
 {
   "Plugin.PowerShellMissing": "Windows PowerShell est introuvable. Il est nécessaire pour les extensions .ps1.",
   "Plugin.PythonMissing": "Python 3 est introuvable. Installez Python 3, ajoutez-le au PATH et redémarrez SonicRoute avant d’activer l’extension.",
+  "Plugin.PwshMissing": "PowerShell 7 (pwsh) est introuvable. Installez PowerShell 7, ajoutez-le au PATH et redémarrez SonicRoute avant d’activer l’extension.",
+  "Plugin.NodeMissing": "Node.js est introuvable. Installez Node.js, ajoutez-le au PATH et redémarrez SonicRoute avant d’activer l’extension.",
+  "Plugin.FusedNotice": "Extension désactivée après des plantages répétés. Consultez les journaux dans la page Extensions.",
+  "Plugin.RenderFailedNotice": "Vue de l’extension déconnectée après une erreur d’affichage. Consultez les journaux dans la page Extensions.",
+  "Plugin.AudioSink": "Récepteur de sortie audio (enregistrement / transfert)",
+  "Plugin.AudioSource": "Source audio virtuelle",
+  "Plugin.AudioDsp": "Traitement audio DSP natif",
   "Plugin.Hybrid": "Processus + DSP natif",
   "Plugin.Declarative": "Déclaratif",
   "Plugin.DeclarationTrust": "Cette extension utilise les vues et actions intégrées. Vérifiez les autorisations avant de l’activer.",

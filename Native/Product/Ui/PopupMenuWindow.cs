@@ -12,12 +12,84 @@ internal sealed class UiMenuItem
     internal bool MatchesAccessibleId(string id) => _accessibleId == id;
     internal bool? CheckedState => _checked;
     internal Product.PluginView? PluginView { get; init; }
+    internal Product.PluginView? PluginSource { get; init; }
     internal string PluginContext { get; init; } = "";
-    internal static void AddPlugin(List<UiMenuItem> menu,string slot,string context="")
+    internal static void AddPlugin(List<UiMenuItem> menu, string slot, string context = "")
     {
         foreach (var view in Product.PluginUi.Shared(slot))
-            if (!view.Disposed && view.Client.Online)
+        {
+            if (view.Disposed || !view.Client.Online) continue;
+            if (view.MenuSpec is { ValueKind: System.Text.Json.JsonValueKind.Array } spec)
+            {
+                int budget = 1024;
+                menu.AddRange(BuildPluginMenu(view, spec, context, 0, ref budget));
+            }
+            else
                 menu.Add(new() { Text = view.Client.Title, PluginView = view, PluginContext = context });
+        }
+    }
+    private static List<UiMenuItem> BuildPluginMenu(Product.PluginView view, System.Text.Json.JsonElement items,
+        string context, int depth, ref int budget)
+    {
+        var list = new List<UiMenuItem>();
+        foreach (var item in items.EnumerateArray())
+        {
+            if (--budget < 0) break;
+            if (item.ValueKind == System.Text.Json.JsonValueKind.Object && item.TryGetProperty("separator", out var sep) && sep.ValueKind == System.Text.Json.JsonValueKind.True)
+            {
+                list.Add(new() { IsSeparator = true, PluginSource = view });
+                continue;
+            }
+            string rawLabel = item.ValueKind == System.Text.Json.JsonValueKind.String ? item.GetString() ?? "" :
+                item.ValueKind == System.Text.Json.JsonValueKind.Object && item.TryGetProperty("label", out var lbl) && lbl.ValueKind == System.Text.Json.JsonValueKind.String ? lbl.GetString()! : "";
+            string label = Product.PluginUi.ExpandTemplate(rawLabel, view, null, context);
+            if (!Product.PluginManifest.Label(label)) continue;
+
+            bool ResolveFlag(string prop)
+            {
+                if (item.ValueKind != System.Text.Json.JsonValueKind.Object || !item.TryGetProperty(prop, out var v)) return false;
+                if (v.ValueKind == System.Text.Json.JsonValueKind.True) return true;
+                if (v.ValueKind == System.Text.Json.JsonValueKind.String && v.GetString() is { Length: > 0 } key)
+                    return view.Tree.State.GetValueOrDefault(key) is "true" or "True" or "1";
+                return false;
+            }
+            string StrProp(string prop, string fallback = "") =>
+                item.ValueKind == System.Text.Json.JsonValueKind.Object && item.TryGetProperty(prop, out var v) && v.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? v.GetString()! : fallback;
+
+            string val = Product.PluginUi.ExpandTemplate(StrProp("value", label), view, null, context);
+            string nodeId = StrProp("id", view.Id);
+            string openPage = StrProp("openPage");
+            string actionKey = StrProp("action", val);
+            UiIcon? icon = Enum.TryParse<UiIcon>(StrProp("icon"), true, out var parsed) && Enum.IsDefined(parsed) ? parsed : null;
+            List<UiMenuItem>? sub = depth < 6 && item.ValueKind == System.Text.Json.JsonValueKind.Object &&
+                item.TryGetProperty("items", out var children) && children.ValueKind == System.Text.Json.JsonValueKind.Array
+                ? BuildPluginMenu(view, children, context, depth + 1, ref budget) : null;
+
+            list.Add(new()
+            {
+                Text = label,
+                PluginSource = view,
+                Enabled = !ResolveFlag("disabled"),
+                Checked = ResolveFlag("checked"),
+                Icon = icon,
+                SubItems = sub,
+                Click = () =>
+                {
+                    if (view.Disposed || !view.Client.Online) return;
+                    if (openPage.Length > 0) view.Client.OpenPage(openPage);
+                    if (view.Client.Slot.Manifest.Ui != null)
+                    {
+                        if (actionKey.Length > 0) view.Client.Invoke(actionKey, view, val, context);
+                    }
+                    else
+                    {
+                        view.Client.Send(new("ui.event", Id: view.Id, Node: nodeId, Verb: "menu", Value: val, Text: context, Args: [val]));
+                    }
+                }
+            });
+        }
+        return list;
     }
     public string Text { get; set; } = "";
     public Action? Click { get; init; }
@@ -125,7 +197,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     internal void RemoveExpiredPluginItems()
     {
-        if (_items.RemoveAll(item => item.PluginView is { } page && (page.Disposed || !page.Client.Online)) > 0)
+        if (_items.RemoveAll(item => (item.PluginView ?? item.PluginSource) is { } page && (page.Disposed || !page.Client.Online)) > 0)
         {
             CloseSubMenu();
             _hoverIndex=_focusedIndex=-1;
@@ -196,7 +268,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         bool anyLeftCol = false;
         foreach (var item in _items)
         {
-            if (item.Icon is not null || item.AppIcon != null)
+            if (item.Icon is not null || item.IconPath != null || item.AppIcon != null)
                 anyLeftCol = true;
         }
 
@@ -220,7 +292,8 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 // WPF ItemBorder has 8 DIP horizontal padding and 10 DIP before its mark.
                 float mark = item.Checked || item.HasSubmenu
                     ? 10f + ctx.MeasureText(item.Checked ? "✓" : "›", UiMetrics.FontFamily, 12.5f, 400, 40f, 32f, false).Width : 0f;
-                rowW = PadX * 2f + 16f + textW + mark + (item.AppIcon != null ? 20f : 0f);
+                bool hasIcon = item.AppIcon != null || item.Icon is not null || item.IconPath != null;
+                rowW = PadX * 2f + 16f + textW + mark + (hasIcon ? 20f : 0f);
             }
             if (rowW > maxW) maxW = rowW;
             _itemRects.Add(new UiRect(PadX, y, 0f, h));
@@ -255,7 +328,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
         bool anyLeftCol = false;
         foreach (var it in _items)
         {
-            if (it.Icon is not null || it.AppIcon != null) { anyLeftCol = true; break; }
+            if (it.Icon is not null || it.IconPath != null || it.AppIcon != null) { anyLeftCol = true; break; }
         }
 
         var view = new UiRect(PadX, PadY, widthDip - PadX * 2f, heightDip - PadY * 2f);
@@ -309,6 +382,13 @@ internal sealed class PopupMenuWindow : LayeredWindow
                     trayIcon.Draw(g, new(label.X, r.CenterY - 7f, 14f, 14f), color, Invalidate);
                     label = new(label.X + 20f, label.Y, MathF.Max(1f, label.Width - 20f), label.Height);
                 }
+                else if (item.IconPath != null || item.Icon is UiIcon)
+                {
+                    var glyphBox = new UiRect(label.X, r.CenterY - 7f, 14f, 14f);
+                    if (item.IconPath is { } trayPath) Product.PluginPainter.DrawVector(g, trayPath, glyphBox, color, 1.1f);
+                    else if (item.Icon is UiIcon trayGlyph) g.DrawIcon(trayGlyph, glyphBox, color, 1.8f);
+                    label = new(label.X + 20f, label.Y, MathF.Max(1f, label.Width - 20f), label.Height);
+                }
                 if (mark != null)
                 {
                     g.DrawText(mark, label, color, 12.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
@@ -322,13 +402,13 @@ internal sealed class PopupMenuWindow : LayeredWindow
             float textLeft = r.X + (anyLeftCol ? 28f : 10f);
             if (item.AppIcon is { } appIcon)
                 appIcon.Draw(g, new(r.X + 6f, r.CenterY - 8f, 16f, 16f), _theme.TextSecondary, Invalidate);
-            else if (item.Icon is UiIcon ic)
+            else if (item.Icon is UiIcon || item.IconPath != null)
             {
                 UiColor icCol = !item.Enabled ? _theme.TextSecondary.WithAlphaFraction(0.55f)
                     : highlighted ? _theme.Accent : _theme.TextSecondary;
                 var glyph = new UiRect(r.X + 7f, r.CenterY - 7f, 14f, 14f);
                 if (item.IconPath is { } path) Product.PluginPainter.DrawVector(g, path, glyph, icCol, 1.1f);
-                else g.DrawIcon(ic, glyph, icCol, 1.8f);
+                else if (item.Icon is UiIcon ic) g.DrawIcon(ic, glyph, icCol, 1.8f);
             }
             UiColor fg = !item.Enabled
                 ? _theme.TextSecondary.WithAlphaFraction(0.55f)

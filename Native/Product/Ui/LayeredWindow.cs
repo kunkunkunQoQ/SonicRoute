@@ -8,7 +8,7 @@ namespace SonicRoute.Native.Ui;
 
 internal enum UiMouseButton { Left, Right, Middle, XButton1, XButton2 }
 
-internal enum UiCursorKind { Arrow, Hand, IBeam, SizeNS, SizeWE, SizeNWSE, SizeNESW }
+internal enum UiCursorKind { Arrow, Hand, IBeam, SizeNS, SizeWE, SizeNWSE, SizeNESW, Crosshair, SizeAll }
 
 internal sealed class UiPointerEventArgs
 {
@@ -1208,8 +1208,13 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 (float x, float y) = ExtractPoint(lParam, win.DpiScale);
                 (win._pointerX, win._pointerY) = (x, y);
                 win.UpdateScrollRepeat(false);
-                if (win.PluginInput?.Move(x, y) == true) return 0;
+                if (win.PluginInput?.Move(x, y) == true)
+                {
+                    if (win.PluginInput?.ActiveCursor is { } dragCursor) win.SetCursorKind(dragCursor);
+                    return 0;
+                }
                 win.OnPointerMove(x, y, ((uint)wParam & 0x0001) != 0);
+                if (win.PluginInput?.ActiveCursor is { } pluginCursor) win.SetCursorKind(pluginCursor);
                 if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
                     (win.PluginInput?.Tooltip ?? win.InputMap?.HitTest(x, y - win.InputOffsetY)) is { Tooltip.Length: > 0 } hovered)
                 {
@@ -1484,6 +1489,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             UiCursorKind.SizeWE => 32644,
             UiCursorKind.SizeNWSE => 32642,
             UiCursorKind.SizeNESW => 32643,
+            UiCursorKind.Crosshair => 32515,
+            UiCursorKind.SizeAll => 32646,
             _ => 32512,
         };
         SetCursor(LoadCursorW(0, new nint(id)));

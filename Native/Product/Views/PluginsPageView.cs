@@ -32,6 +32,12 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         "ui.shell" => L10n.T("Plugin.Shell"),
         "automation_condition" => L10n.T("Plugin.Condition"),
         "audio.analysis" => L10n.T("Plugin.AudioAccess"),
+        "audio_sink" => L10n.T("Plugin.AudioSink"),
+        "audio_source" => L10n.T("Plugin.AudioSource"),
+        "audio_dsp" => L10n.T("Plugin.AudioDsp"),
+        "automation_action" => L10n.T("Plugin.Action"),
+        "automation_trigger" => L10n.T("Plugin.Trigger"),
+        "driver_installer" => L10n.T("Plugin.Driver"),
         _ => id
     };
 

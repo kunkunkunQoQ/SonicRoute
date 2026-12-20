@@ -16,6 +16,31 @@ internal sealed partial class ApplicationHost
         EnsureMainShell().OpenExtension(page);
         return true;
     });
+    internal Task<bool> OpenNativePageAsync(string tabName, CancellationToken token = default) => OnOwner(() =>
+    {
+        if (_disposed || token.IsCancellationRequested) return false;
+        Views.MainNavTab? tab = tabName switch
+        {
+            "apps" => Views.MainNavTab.Apps,
+#if SONICROUTE_PHONE
+            "devices" => Views.MainNavTab.Devices,
+#endif
+            "hotkeys" => Views.MainNavTab.Hotkeys,
+            "theme" => Views.MainNavTab.Theme,
+            "settings" => Views.MainNavTab.Settings,
+            "automation" => Views.MainNavTab.Automation,
+            "plugins" => Views.MainNavTab.Plugins,
+            "experimental" when _config.ExperimentalUnlocked && _config.ExperimentalMode => Views.MainNavTab.Experimental,
+            _ => null
+        };
+        if (tab == null) return false;
+        panelView?.Hide();
+        Views.TrayMenuController.Shared.CloseActive();
+        var shell = EnsureMainShell();
+        shell.NavigateTo(tab.Value);
+        shell.ShowMain(0);
+        return true;
+    });
     internal void PluginNavigationChanged(bool layout = true)
     {
         if (_disposed || mainView == null) return;
@@ -50,9 +75,38 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
     internal bool Online => !_failed && (session == null ? slot.Declaration == this : session.Online && slot.Session == session);
     internal bool Has(string permission) => slot.Manifest.Permissions.Contains(permission);
     internal void Send(PluginFrame frame) { if (Online) session?.Send(frame); }
+    internal static bool ValidNavigationTarget(string? target)
+    {
+        if (string.IsNullOrEmpty(target)) return false;
+        if (target.StartsWith("host:", StringComparison.Ordinal))
+            return target[5..] is "apps" or "hotkeys" or "theme" or "settings" or "automation" or "plugins" or "experimental"
+#if SONICROUTE_PHONE
+                or "devices"
+#endif
+                ;
+        if (target.StartsWith("plugin:", StringComparison.Ordinal))
+        {
+            int slash = target.IndexOf('/', 7);
+            return slash > 7 && PluginManifest.Identifier(target[7..slash]) && PluginManifest.Identifier(target[(slash + 1)..]);
+        }
+        return false;
+    }
+
     internal void OpenPage(string id)
     {
-        if (_views.TryGetValue(id, out var v) && v.Slot == "main.sidebar" && !v.Hidden && Online)
+        if (!Online || string.IsNullOrEmpty(id)) return;
+        if (id.StartsWith("host:", StringComparison.Ordinal))
+        {
+            _ = Host.OpenNativePageAsync(id[5..]);
+            return;
+        }
+        if (id.StartsWith("plugin:", StringComparison.Ordinal))
+        {
+            int slash = id.IndexOf('/', 7);
+            if (slash > 7) _ = Host.OpenPluginPageAsync($"plugin:{id[7..slash]}/@page/{id[(slash + 1)..]}");
+            return;
+        }
+        if (_views.TryGetValue(id, out var v) && v.Slot == "main.sidebar" && !v.Hidden)
             _ = Host.OpenPluginPageAsync(v.PageAddress);
     }
 
@@ -97,6 +151,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 Tap(f);
                 return;
             case "ui.confirm":
+            case "ui.prompt":
             case "shell.open":
                 Prompt(f);
                 return;
@@ -120,9 +175,15 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 string target = data.Str("slot");
                 PluginManifest.Check(PluginManifest.Identifier(id) && PluginCapabilities.AllowsSlot(slot.Manifest, target) &&
                     (_views.ContainsKey(id) || _views.Count < PluginCapabilities.ViewLimit) &&
-                    (target == "main.sidebar" || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
-                var tree = new PluginUiTree(data, Has("audio.analysis"), Has("audio.capture"));
+                    (PluginDeclaration.MultiViewSlot(target) || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
+                bool menuSlot = target is "tray.menu" or "canvas.context_menu" or "group.context_menu" or "device.context_menu";
+                var tree = new PluginUiTree(data, Has("audio.analysis"), Has("audio.capture"), allowMenuOnly: menuSlot);
                 var next = new PluginView(this, id, target, tree);
+                if (data.Get("menu") is { ValueKind: JsonValueKind.Array } menuSpec)
+                {
+                    PluginManifest.Check(menuSpec.GetArrayLength() <= 512);
+                    next.MenuSpec = menuSpec;
+                }
                 if (data.Get("persist") is { ValueKind: JsonValueKind.Array } fields)
                 {
                     next.Persist = fields.EnumerateArray().Select(p => p.GetString() ?? "").Distinct().ToArray();
@@ -233,6 +294,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         slot.Log = error.Message;
         Send(new("ui.error", Text: "render_failed"));
         _failed = true;
+        Host?.PublishOsd(slot.Manifest.Title, L10n.T("Plugin.RenderFailedNotice"), success: false);
         // Remove input, theme and hotkeys after the active D2D frame unwinds.
         Disconnect();
     }
@@ -241,8 +303,11 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
     {
         if (!_registered) return;
         _registered = false;
+        CloseActivePrompt();
         _actions?.Cancel();
-        _lastChange = null;
+        _actionQueue.Clear();
+        _pendingChanges.Clear();
+        _draining = false;
         _shared = null;
         _clients = _clients!.Where(c => c != this).ToArray();
         if (_clients.Length == 0) _clients = null;

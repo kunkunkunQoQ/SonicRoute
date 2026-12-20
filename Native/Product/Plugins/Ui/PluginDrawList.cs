@@ -149,7 +149,7 @@ internal sealed partial class PluginPainter
                         continue;
                     case "pop": Pop(); continue;
                     case "hit":
-                        if (enabled && Hit(n, rect, clip, cmd.Str("id")) is { } hit) input.Add(hit);
+                        if (enabled && Hit(n, rect, clip, cmd.Str("id"), cmd.Str("cursor") is { Length: > 0 } cur ? cur : null) is { } hit) input.Add(hit);
                         region = true;
                         continue;
                     case "rect":
@@ -192,13 +192,14 @@ internal sealed partial class PluginPainter
                         string src = cmd.Str("src");
                         if (!view.Textures.TryGetValue(src, out var texture) && view.Textures.Count < 64)
                             view.Textures[src] = texture = new(cmd, default, "image", src, "", "");
-                        if (texture != null) Image(texture, rect);
+                        if (texture != null) Image(texture, rect, cmd.Str("fit") is { Length: > 0 } fit ? fit : null);
                         break;
                     case "app_icon": AppIcon(cmd.Int("pid"), rect); break;
                     case "text":
                         string text = UiData.Substitute(view.Tree.State.GetValueOrDefault(cmd.Str("$bind"), cmd.Str("text")), context);
                         g.DrawText(text, rect, color, Metric("size", 13, 6, 128), (int)Metric("weight", 400, 100, 900),
-                            Align(cmd), Vertical(cmd), cmd.Flag("wrap"), cmd.Get("ellipsis").ValueKind != JsonValueKind.False, fontFamily: cmd.Flag("tabular-nums") ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
+                            Align(cmd), Vertical(cmd), cmd.Flag("wrap"), cmd.Get("ellipsis").ValueKind != JsonValueKind.False,
+                            fontFamily: FontFamily(cmd, cmd), italic: IsItalic(cmd, cmd));
                         break;
                 }
                 _painted = true;

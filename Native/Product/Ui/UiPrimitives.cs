@@ -440,22 +440,22 @@ internal static class UiPrimitives
         return rect.Bottom;
     }
 
-    public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float radius = UiMetrics.CardCornerRadius, bool alt = false, bool highlightBorder = false)
+    public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float? radius = null, bool alt = false, bool highlightBorder = false)
     {
-        radius = Product.PluginSkin.Current?.Radius ?? radius;
-        g.FillRoundedRect(rect, radius, BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
-        g.DrawRoundedRect(rect, radius, highlightBorder ? t.Accent : t.Border, 1f);
+        float r = Product.PluginSkin.Current?.Radius ?? radius ?? UiMetrics.CardCornerRadius;
+        g.FillRoundedRect(rect, r, BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
+        g.DrawRoundedRect(rect, r, highlightBorder ? t.Accent : t.Border, 1f);
     }
 
     public static void DrawAccentButton(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
-        bool enabled = true, float fontSize = 12.5f, float radius = UiMetrics.ButtonCornerRadius, UiIcon? icon = null, string? tooltip = null)
+        bool enabled = true, float fontSize = 12.5f, float? radius = null, UiIcon? icon = null, string? tooltip = null)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: true);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, null, enabled);
         UiColor bg = enabled ? hit.InteractionColor(id, t.Accent, t.AccentHover, t.AccentPressed) : t.AccentDisabled;
-        radius = UiMetrics.ControlRadius(radius);
-        g.FillRoundedRect(rect, radius, bg);
+        float r = UiMetrics.ControlRadius(radius ?? UiMetrics.ButtonCornerRadius);
+        g.FillRoundedRect(rect, r, bg);
         if (icon is UiIcon ic)
         {
             float iconSize = MathF.Min(15f, rect.Height - 10f);
@@ -477,21 +477,21 @@ internal static class UiPrimitives
 
     public static void DrawSecondaryButton(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
-        bool enabled = true, float fontSize = 12.5f, float radius = UiMetrics.ButtonCornerRadius,
+        bool enabled = true, float fontSize = 12.5f, float? radius = null,
         UiIcon? icon = null, bool active = false, bool danger = false, string? tooltip = null, bool translucent = false)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, active ? true : null, enabled);
         UiColor Surface(UiColor c) => translucent ? BackgroundPainter.CardSurface(g, c.WithAlpha(t.SurfaceBgAlpha.A)) : c;
-        radius = UiMetrics.ControlRadius(radius);
+        float r = UiMetrics.ControlRadius(radius ?? UiMetrics.ButtonCornerRadius);
         UiColor bg = active ? t.NavSelected : enabled
             ? hit.InteractionColor(id, Surface(t.SurfaceBg), Surface(t.SurfaceAlt), Surface(t.NavHover), keepInstantHover: true) : Surface(t.SurfaceBg);
         UiColor hoverBorder = danger ? t.Fail : t.Accent;
         UiColor border = active ? t.Accent : enabled
             ? hit.InteractionColor(id, t.Border, hoverBorder, hoverBorder) : t.Border;
         UiColor fg = !enabled ? t.TextSecondary.WithAlphaFraction(0.5f) : danger ? t.Fail : active ? t.Accent : t.TextPrimary;
-        g.FillRoundedRect(rect, radius, bg);
-        g.DrawRoundedRect(rect, radius, border, 1f);
+        g.FillRoundedRect(rect, r, bg);
+        g.DrawRoundedRect(rect, r, border, 1f);
         if (icon is UiIcon ic)
         {
             float iconSize = MathF.Min(15f, rect.Height - 10f);

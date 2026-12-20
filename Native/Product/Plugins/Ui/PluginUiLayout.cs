@@ -4,11 +4,18 @@ namespace SonicRoute.Native.Product;
 
 internal static class PluginUiLayout
 {
+    internal static (int Columns, float ColumnWidth) GridMetrics(UiElement grid, float areaWidth, float gap)
+    {
+        int columns = Math.Clamp(grid.Data.Int("columns", 12), 1, 32);
+        columns = Math.Clamp((int)((areaWidth + gap) / Math.Max(1, grid.Size("minWidth", 120) + gap)), 1, columns);
+        return (columns, Math.Max(0, (areaWidth + gap) / columns - gap));
+    }
+
     internal static void Arrange(UiElement parent, UiRect bounds, Action<UiElement, UiRect> place)
     {
         var items = parent.Children;
         if (items.Count == 0) return;
-        UiRect area = bounds.Deflate(parent.Size("padding"));
+        UiRect area = bounds.Deflate(parent.Size("padding", parent.Type == "collapsible" ? 8 : 0));
         float gap = parent.Size("gap", 6);
         string align = parent.Data.Str("align", "stretch");
         float Offset(float spare, string a) => a is "end" or "right" or "bottom" ? spare : a == "center" ? spare / 2 : 0;
@@ -26,9 +33,8 @@ internal static class PluginUiLayout
         }
         if (parent.Type == "grid")
         {
-            int columns = Math.Clamp(parent.Data.Int("columns", 12), 1, 32);
-            columns = Math.Clamp((int)((area.Width + gap) / Math.Max(1, parent.Size("minWidth", 120) + gap)), 1, columns);
-            float w = Math.Max(0, (area.Width + gap) / columns - gap), y = area.Y;
+            var (columns, w) = GridMetrics(parent, area.Width, gap);
+            float y = area.Y;
             for (int i = 0; i < items.Count; i += columns)
             {
                 float height = 0;
@@ -72,7 +78,8 @@ internal static class PluginUiLayout
             {
                 var n = items[i];
                 float length = Weight(n) > 0 ? extra * Weight(n) / weights : Fixed(n);
-                float width = n.Size(row ? "height" : "width", align == "stretch" ? breadth : row ? n.Height : 100);
+                float explicitCross = n.Size(row ? "height" : "width", -1);
+                float width = explicitCross >= 0 ? explicitCross + 2 * n.Margin : align == "stretch" ? breadth : row ? n.Height : 100 + 2 * n.Margin;
                 float at = secondary + Offset(breadth - width, align);
                 place(n, row ? new(area.X + along, area.Y + at, length, width) : new(area.X + at, area.Y + along, width, length));
                 along += length + gap;
