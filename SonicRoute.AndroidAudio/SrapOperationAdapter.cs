@@ -37,7 +37,8 @@ internal sealed class SrapOperationAdapter(AdbOperationAdapter adb, SrapPhoneTra
     public bool CanViewSharedScreen(AndroidDevice device) => device.IsApp && Selected(device)?.ScreenGrant != null;
     public bool NeedsScreenConsent(AndroidDevice device) => device.IsApp && Selected(device)?.Capabilities.Entries
         .GetValueOrDefault("display.mirror") is { Scope: "one_projection", State: "needs_authorization" };
-    public Task ViewSharedScreenAsync(AndroidDevice device, string title, CancellationToken token) => Require(device).ViewScreenAsync(title, token, device);
+    public Task ViewSharedScreenAsync(AndroidDevice device, string title, CancellationToken token, MirrorControlLabels? labels = null) =>
+        Require(device).ViewScreenAsync(title, token, device, labels);
     public bool CanControlVolume(AndroidDevice device) => device.IsApp ? Allows(device, "volume.device") : HasAdbAttachment(device) &&
         adb.CanReadVolume(device, attachmentToken?.Invoke(device) ?? default);
     public bool CanAdjustVolume(AndroidDevice device) => device.IsApp ? CanControlVolume(device) : HasAdbAttachment(device) &&

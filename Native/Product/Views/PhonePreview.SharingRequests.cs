@@ -95,7 +95,33 @@ internal sealed partial class PhonePreview
                 else if (selected.IsApp)
                 {
                     if (!Connections.IsCurrent(selected) || session == null) throw new SrapException("stale_session");
-                    await session.ViewScreenAsync(Store.GetDisplayName(selected), cancel, selected).ConfigureAwait(false);
+                    SrapScreenViewer.DiagnosticSink ??= static (category, error) => ExceptionDiagnostics.RecordRateLimited(category, error);
+                    var labels = new MirrorControlLabels(
+                        ControllingNative: L10n.T("Phone.Mirror.ControllingNative"),
+                        ControllingA11y: L10n.T("Phone.Mirror.ControllingA11y"),
+                        ViewOnly: L10n.T("Phone.Mirror.ViewOnly"),
+                        PausedLocal: L10n.T("Phone.Mirror.PausedLocal"),
+                        PausedLocked: L10n.T("Phone.Mirror.PausedLocked"),
+                        EnableControl: L10n.T("Phone.Mirror.EnableControl"),
+                        PromptSent: L10n.T("Phone.Mirror.PromptSent"),
+                        ResumeControl: L10n.T("Phone.Mirror.ResumeControl"),
+                        PauseControl: L10n.T("Phone.Mirror.PauseControl"),
+                        Back: L10n.T("Phone.Mirror.Back"),
+                        Home: L10n.T("Phone.Mirror.Home"),
+                        Recents: L10n.T("Phone.Mirror.Recents"),
+                        Notifications: L10n.T("Phone.Mirror.Notifications"),
+                        VolumeDown: L10n.T("Phone.Mirror.VolumeDown"),
+                        VolumeUp: L10n.T("Phone.Mirror.VolumeUp"),
+                        LockScreen: L10n.T("Phone.Mirror.LockScreen"),
+                        WakeScreen: L10n.T("Phone.Mirror.WakeScreen"),
+                        Topmost: L10n.T("Phone.Mirror.Topmost"),
+                        Fullscreen: L10n.T("Phone.Mirror.Fullscreen"),
+                        A11yKeyNotice: L10n.T("Phone.Mirror.A11yKeyNotice"),
+                        DegradedMiuiNotice: L10n.T("Phone.Mirror.DegradedMiuiNotice"),
+                        StoppedOnPhoneNotice: L10n.T("Phone.Mirror.StoppedOnPhoneNotice"),
+                        RawKeyMode: L10n.T("Phone.Mirror.RawKeyMode"),
+                        MouseMode: L10n.T("Phone.Mirror.MouseMode"));
+                    await session.ViewScreenAsync(Store.GetDisplayName(selected), cancel, selected, labels, Settings.TryGetStreaming(selected)).ConfigureAwait(false);
                 }
                 else await OpenAdbDisplayAsync(selected, AndroidApp.DeviceAudio, x, y, cancel).ConfigureAwait(false);
                 opening.TrySetResult();
@@ -454,7 +480,11 @@ internal sealed partial class PhonePreview
             async Task PresentSharedScreenAsync()
             {
                 try { await OpenMirrorAsync(device, 0, 0, session.Token, (session, grant)).ConfigureAwait(false); }
-                catch (OperationCanceledException) { }
+                catch (OperationCanceledException error)
+                {
+                    if (!session.Token.IsCancellationRequested)
+                        ExceptionDiagnostics.RecordRateLimited("NativePhone.OpenSharedScreenCanceled", error);
+                }
                 catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.OpenSharedScreen", error); }
             }
         }

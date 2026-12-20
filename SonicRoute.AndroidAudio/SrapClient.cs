@@ -85,7 +85,8 @@ internal sealed partial class SrapClient(SrapIdentity identity, SslProtocols ver
             if (Text(initial, "type") != "capabilities" || Text(initial, "session") is not { Length: 32 } session
                 || session.Any(c => !char.IsAsciiDigit(c) && c is not (>= 'a' and <= 'f')))
                 throw new SrapException("invalid_argument");
-            return new(tls, session, SrapProtocol.ReadCapabilities(Body(initial)), minor);
+            return new(tls, session, SrapProtocol.ReadCapabilities(Body(initial)), minor,
+                attachMediaChannel: (mediaToken, streamId, ct) => AttachMediaChannelAsync(endpoint, fingerprint, mediaToken, streamId, ct));
         }
         catch (InvalidDataException)
         {
@@ -145,17 +146,52 @@ internal sealed partial class SrapClient(SrapIdentity identity, SslProtocols ver
     internal Task<SslStream> OpenAliasAsync(SrapAdbForward forward, string pin, CancellationToken token) =>
         OpenAsync(forward.Endpoint, pin, true, token, forward.Client);
 
-    private Task<SslStream> OpenAsync(IPEndPoint endpoint, string pin, bool mutual, CancellationToken token, Socket? connected = null)
+    internal async Task<SslStream> AttachMediaChannelAsync(IPEndPoint endpoint, string fingerprint, string mediaToken, uint expectedStreamId, CancellationToken token)
+    {
+        using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+        deadline.CancelAfter(TimeSpan.FromSeconds(5));
+        var tls = await OpenAsync(endpoint, fingerprint, mutual: true, deadline.Token, receiveBufferSize: 512 * 1024).ConfigureAwait(false);
+        try
+        {
+            string id = RequestId();
+            await WriteAsync(tls, "media.attach", new()
+            {
+                ["protocol"] = SrapProtocol.Name,
+                ["major"] = 1,
+                ["token"] = mediaToken
+            }, deadline.Token, id, sensitive: true).ConfigureAwait(false);
+            var reply = await ReadAsync(tls, deadline.Token).ConfigureAwait(false);
+            Match(reply, id);
+            if (Text(reply, "type") != "media.attached") throw new SrapException("invalid_argument");
+            var body = Body(reply);
+            if (Text(body, "status") == "error") throw Error(body);
+            if (Text(body, "status") != "done"
+                || !body.TryGetProperty("streamId", out var sidEl) || !sidEl.TryGetUInt32(out uint sid) || sid != expectedStreamId)
+                throw new SrapException("invalid_argument");
+            return tls;
+        }
+        catch
+        {
+            tls.Dispose();
+            throw;
+        }
+    }
+
+    private Task<SslStream> OpenAsync(IPEndPoint endpoint, string pin, bool mutual, CancellationToken token, Socket? connected = null, int receiveBufferSize = 0)
     {
         if (!SrapInvite.IsFingerprint(pin)) throw new SrapException("identity_conflict");
         byte[] expected = Convert.FromHexString(pin);
-        return OpenTlsAsync(endpoint, mutual, fp => CryptographicOperations.FixedTimeEquals(expected, fp), token, connected);
+        return OpenTlsAsync(endpoint, mutual, fp => CryptographicOperations.FixedTimeEquals(expected, fp), token, connected, receiveBufferSize);
     }
 
     private async Task<SslStream> OpenTlsAsync(IPEndPoint endpoint, bool mutual, Func<byte[], bool> acceptFingerprint,
-        CancellationToken token, Socket? connected = null)
+        CancellationToken token, Socket? connected = null, int receiveBufferSize = 0)
     {
         var tcp = connected ?? new Socket(endpoint.AddressFamily, SocketType.Stream, ProtocolType.Tcp) { NoDelay = true };
+        if (receiveBufferSize > 0)
+        {
+            try { tcp.ReceiveBufferSize = receiveBufferSize; } catch { }
+        }
         SslStream? tls = null;
         try
         {
