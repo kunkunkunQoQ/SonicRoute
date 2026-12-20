@@ -71,7 +71,7 @@ internal sealed partial class AutomationPageView
             }
             else if (parameter.Type == "string" && (parameter.Picker != null || candidates != null))
             {
-                UiPrimitives.DrawComboBox(g, t, hit, tag, box, value);
+                UiPrimitives.DrawComboBox(g, t, hit, tag, box, Display(parameter, value));
                 click = () =>
                 {
                     var host = actions.Host;
@@ -87,14 +87,26 @@ internal sealed partial class AutomationPageView
                     {
                         try
                         {
-                            var items = parameter.Picker switch
+                            IEnumerable<ComboChoice> items;
+                            if (parameter.Picker is "device" or "capture")
                             {
-                                "group" => host.Audio.Groups.All.Select(g => new ComboChoice(g.Id, g.Name)),
-                                "app" => host.Audio.Apps(true).Select(a => new ComboChoice(a.Identity, a.Label)),
-                                "device" or "capture" => ProductAudio.Devices(parameter.Picker == "device" ? Flow.Render : Flow.Capture)
-                                    .Select(d => new ComboChoice(d.Id, d.Name)),
-                                _ => (candidates ?? []).Select(v => new ComboChoice(v,v))
-                            };
+                                var flow = parameter.Picker == "device" ? Flow.Render : Flow.Capture;
+                                var devices = ProductAudio.Devices(flow);
+                                PluginDisplay.RememberDevices(flow == Flow.Render ? devices : null, flow == Flow.Capture ? devices : null);
+                                items = PluginDisplay.DeviceOptions(host.Config,
+                                        flow == Flow.Render ? devices : [], flow == Flow.Capture ? devices : [],
+                                        flow == Flow.Render ? "render" : "capture")
+                                    .Select(o => new ComboChoice(o.Key, o.Label));
+                            }
+                            else
+                            {
+                                items = parameter.Picker switch
+                                {
+                                    "group" => host.Audio.Groups.All.Select(g => new ComboChoice(g.Id, g.Name)),
+                                    "app" => host.Audio.Apps(true).Select(a => new ComboChoice(a.Identity, Core.AppDisplayName.Get(a, host.Config))),
+                                    _ => (candidates ?? []).Select(v => new ComboChoice(v, v))
+                                };
+                            }
                             var list = items.ToList();
                             host.TryPost(() => { if (list.Count != 0) actions.ShowCombo(box, list, value, c => Change(c.Key)); });
                         }
@@ -138,7 +150,10 @@ internal sealed partial class AutomationPageView
             });
         });
 
-        static string Display(PluginField field, string text) => field.Type == "int" && field.Accepts(text)
-            ? field.Range.Format(int.Parse(text, CultureInfo.InvariantCulture)) : text;
+        string Display(PluginField field, string text) => field.Type == "int" && field.Accepts(text)
+            ? field.Range.Format(int.Parse(text, CultureInfo.InvariantCulture))
+            : field.Picker != null
+                ? PluginDisplay.ResolvePicker(field.Picker, text, actions.Config, actions.Host.Audio, actions.Host)
+                : text;
     }
 }

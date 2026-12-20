@@ -14,6 +14,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
     private readonly FeedbackState _feedback = new();
     private readonly UpdateService _updates;
     private readonly AppConfig _config;
+    internal AppConfig Config => _config;
     private long _events, _generation;
     private string _lastSignal = "";
     private bool _disposed;

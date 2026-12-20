@@ -1,17 +1,41 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using SonicRoute.Core;
+using SonicRoute.Core.Interop;
 using SonicRoute.Native.Audio;
 
 namespace SonicRoute.Native.Product;
 
+internal sealed record DeviceEntry(
+    string Id,
+    string Name,
+    [property: JsonPropertyName("rawName")] string RawName,
+    [property: JsonPropertyName("hidden")] bool Hidden);
+
 [JsonSerializable(typeof(Endpoint[]))]
+[JsonSerializable(typeof(DeviceEntry[]))]
 [JsonSerializable(typeof(AppSession[]))]
 [JsonSerializable(typeof(VolumeState))]
 internal partial class AudioJson : JsonSerializerContext { }
 
 internal sealed partial class ProductAudio
 {
+    internal static string DeviceName(AppConfig config, string id, string rawName) =>
+        config.DeviceNames.TryGetValue(id, out var custom) && !string.IsNullOrWhiteSpace(custom) ? custom : rawName;
+
+    internal static string SystemDefaultName(AppConfig config, Flow flow)
+    {
+        string id = flow == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
+        return DeviceName(config, id, L10n.T(flow == Flow.Capture ? "Dev.SystemDefaultIn" : "Dev.SystemDefaultOut"));
+    }
+
+    internal static DeviceEntry DescribeDevice(Endpoint device, Flow flow, AppConfig config) =>
+        new(device.Id, DeviceName(config, device.Id, device.Name), device.Name,
+            !config.IsDeviceShown((EDataFlow)flow, device.PreferenceId));
+
+    internal static DeviceEntry[] DescribeDevices(Endpoint[] devices, Flow flow, AppConfig config) =>
+        devices.Select(d => DescribeDevice(d, flow, config)).ToArray();
     private static Flow ParseFlow(string value) => value switch
     {
         "render" => Flow.Render, "capture" => Flow.Capture, _ => throw new ArgumentException("Expected render or capture.")
@@ -37,12 +61,14 @@ internal sealed partial class ProductAudio
         switch (command.Verb)
         {
             case "devices" when args.Length <= 1:
-                return JsonSerializer.Serialize(Devices(args.Length == 0 ? Flow.Render : ParseFlow(args[0])), AudioJson.Default.EndpointArray);
+                var deviceFlow = args.Length == 0 ? Flow.Render : ParseFlow(args[0]);
+                return JsonSerializer.Serialize(DescribeDevices(Devices(deviceFlow), deviceFlow, Config), AudioJson.Default.DeviceEntryArray);
             case "apps" when args.Length <= 1:
                 int offset = args.Length == 0 ? 0 : int.Parse(args[0], CultureInfo.InvariantCulture);
                 if (offset < 0) throw new ArgumentOutOfRangeException(nameof(offset));
+                var appConfig = Config;
                 return JsonSerializer.Serialize(Apps().Skip(offset).Take(40).Select(a =>
-                    new AppSession(a.ProcessId, a.ProcessName, a.Label, a.HasActiveSession)).ToArray(), AudioJson.Default.AppSessionArray);
+                    new AppSession(a.ProcessId, a.ProcessName, AppDisplayName.Get(a, appConfig), a.HasActiveSession)).ToArray(), AudioJson.Default.AppSessionArray);
             case "default" when args.Length <= 2:
                 Flow defaultFlow = args.Length == 0 ? Flow.Render : ParseFlow(args[0]);
                 Role defaultRole = args.Length < 2 ? Role.Multimedia : ParseRole(args[1]);

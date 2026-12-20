@@ -31,7 +31,7 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         ["osd.replace"] = "ui.visuals"
     };
 
-    private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute", "group", "rule", "theme", "language", "main", "quickpanel", "plugin", "external"];
+    private static readonly string[] Topics = ["app.session", "foreground", "device", "route", "volume", "mic.mute", "group", "rule", "theme", "language", "preferences", "main", "quickpanel", "plugin", "external"];
     private static readonly string[] Analysis = ["audio.meter", "audio.fft"];
     private static readonly string[] Elements = [
         "row", "column", "grid", "stack", "split", "scroll", "box", "text", "icon", "image", "divider", "spacer",

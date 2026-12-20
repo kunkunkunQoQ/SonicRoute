@@ -1,3 +1,4 @@
+using SonicRoute.Core.Interop;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Ui;
 
@@ -18,15 +19,20 @@ internal sealed partial class PluginUi
     private static int _pendingSignals;
     private static int _reading;
     private static long _deviceCode;
+    private static string? _deviceChange;
 #if SONICROUTE_PHONE
     private static HashSet<string>? _external;
 #endif
 
     // Collapse bursts of endpoint and route notifications. No timer or polling.
-    internal static void Snapshot(string topic, long code = 0)
+    internal static void Snapshot(string topic, long code = 0, string? change = null)
     {
         if (_clients?.Any(c => c.Host != null && c._topics.Contains(topic)) != true) return;
-        if (topic == "device") Interlocked.Exchange(ref _deviceCode, code);
+        if (topic == "device")
+        {
+            Interlocked.Exchange(ref _deviceCode, code);
+            Volatile.Write(ref _deviceChange, change);
+        }
         Interlocked.Or(ref _pendingSignals, topic == "device" ? 1 : topic == "route" ? 2 : 4);
         if (Interlocked.Exchange(ref _reading, 1) == 0) _ = Task.Run(Drain);
     }
@@ -45,9 +51,17 @@ internal sealed partial class PluginUi
                     if ((flags & 1) != 0)
                     {
                         long code = Interlocked.Read(ref _deviceCode);
-                        var endpoints = new[] { Flow.Render, Flow.Capture }.SelectMany(f =>
-                            ProductAudio.Devices(f).Select(d => new PluginEndpoint(d.Id, d.Name, f.ToString().ToLowerInvariant())));
-                        Publish("device", code.ToString(), data: new(Code: code, Devices: endpoints.ToArray()));
+                        string? change = Interlocked.Exchange(ref _deviceChange, null);
+                        var config = host.Config;
+                        var render = ProductAudio.Devices(Flow.Render);
+                        var capture = ProductAudio.Devices(Flow.Capture);
+                        PluginDisplay.RememberDevices(render, capture);
+                        PluginEndpoint Describe(Flow f, Endpoint d) => new(
+                            d.Id, ProductAudio.DeviceName(config, d.Id, d.Name), f.ToString().ToLowerInvariant(),
+                            d.Name, !config.IsDeviceShown((EDataFlow)f, d.PreferenceId));
+                        var endpoints = render.Select(d => Describe(Flow.Render, d))
+                            .Concat(capture.Select(d => Describe(Flow.Capture, d))).ToArray();
+                        Publish("device", code.ToString(), change, new(Code: code, Change: change, Devices: endpoints));
                     }
                     if ((flags & 6) != 0)
                     {

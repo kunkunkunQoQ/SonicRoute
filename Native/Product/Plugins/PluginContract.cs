@@ -188,7 +188,7 @@ internal sealed record PluginFrame(string Type, string? Token = null, int Api = 
     string? Id = null, bool Ok = false, string? Text = null, string? Verb = null, string[]? Args = null,
     Dictionary<string, string>? Settings = null, string? Data = null, string[]? Nodes = null, JsonElement? Ui = null,
     PluginCapabilities? Capabilities = null, string? Format = null, JsonElement? Payload = null,
-    Dictionary<string, string>? Parameters = null, string? Language = null, string? Edition = null, string? Version = null);
+    Dictionary<string, string>? Parameters = null, string? Language = null, string? Edition = null, string? Version = null, string? Theme = null);
 
 [JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull, UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow)]

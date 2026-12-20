@@ -152,8 +152,14 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
                         Math.Clamp(font * matrix.M22, 6, 128), !native && data.Flag("tabular-nums"), data.Str("placeholder"));
                     _painted = true;
                 }
-                else if (native) DrawControl(n, r, value, paint, selected, state);
-                else Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
+                else
+                {
+                    string display = n.Type is "device_picker" or "app_picker" or "group_picker"
+                        ? PluginDisplay.ResolvePicker(n.Type, value, view.Client.Slot.Host.Config, view.Client.Slot.Host.Audio, view.Client.Slot.Host.Shell)
+                        : value;
+                    if (native) DrawControl(n, r, display, paint, selected, state);
+                    else Atom(n, r, display, paint.Fg, selected, hit?.Same(input.Focus) == true);
+                }
             }
             foreach (var child in n.Children)
                 if (child.Type == "text" && (child.Data.Flag("autoHeight") || child.Style.Str("height") == "auto"))

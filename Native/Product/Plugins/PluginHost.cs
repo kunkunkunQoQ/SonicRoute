@@ -33,6 +33,9 @@ internal sealed partial class PluginHost : IDisposable
     internal readonly ApplicationHost? Shell;
     internal readonly bool SafeMode;
     private readonly ProductAudio _audio;
+    internal ProductAudio Audio => _audio;
+    internal AppConfig Config => Shell?.Config ?? _audio.Config;
+    internal string CurrentTheme => Ui.UiThemePalette.IsDarkTheme(Config.ThemeMode) ? "dark" : "light";
     private readonly Func<string, Task<ControlReply>> _control;
     private readonly SemaphoreSlim _manage = new(1);
     private readonly object _graph = new();
@@ -133,8 +136,8 @@ internal sealed partial class PluginHost : IDisposable
                 new PluginRule(r.Id, r.Name, r.Enabled)).ToArray(), PluginJson.Default.PluginRuleArray);
         if (msg.Verb == "status" && msg.Args is [])
             return JsonSerializer.Serialize(new PluginStatus(BuildIdentity.ProductVersion, BuildIdentity.Edition,
-                L10n.CurrentLanguage, ProductAudio.DefaultId(Flow.Render), ProductAudio.DefaultId(Flow.Capture),
-                Slots.Where(s => s.Online).Select(s => s.Manifest.Id).ToArray()), PluginJson.Default.PluginStatus);
+                L10n.CurrentLanguage, ProductAudio.DefaultEndpoint(Flow.Render)?.Id, ProductAudio.DefaultEndpoint(Flow.Capture)?.Id,
+                Slots.Where(s => s.Online).Select(s => s.Manifest.Id).ToArray(), CurrentTheme), PluginJson.Default.PluginStatus);
         if (msg.Verb == "group") return (await _audio.Groups.ControlAsync(msg.Args!, json).ConfigureAwait(false)).Text;
         if (msg.Verb == "apps" && msg.Args is { Length: <= 1 } args)
         {
@@ -142,8 +145,9 @@ internal sealed partial class PluginHost : IDisposable
             if (args.Length != 0 && (!int.TryParse(args[0], System.Globalization.CultureInfo.InvariantCulture, out offset) || offset < 0))
                 return "error: invalid_offset";
             var apps = _audio.Apps().Skip(offset);
-            return json ? JsonSerializer.Serialize(apps.Select(DescribeApp).ToArray(), PluginJson.Default.PluginAppArray) :
-                JsonSerializer.Serialize(apps.Select(a => new AppSession(a.ProcessId, a.ProcessName, a.Label, a.HasActiveSession)).ToArray(),
+            var config = Config;
+            return json ? JsonSerializer.Serialize(apps.Select(a => DescribeApp(a, config)).ToArray(), PluginJson.Default.PluginAppArray) :
+                JsonSerializer.Serialize(apps.Select(a => new AppSession(a.ProcessId, a.ProcessName, AppDisplayName.Get(a, config), a.HasActiveSession)).ToArray(),
                     AudioJson.Default.AppSessionArray);
         }
         if (msg.Verb == "run-rule")

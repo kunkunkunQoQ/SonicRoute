@@ -70,7 +70,8 @@ internal static class PluginRenderChecks
             input.Begin();
             check(motion.Position(1, 0, input) == 1 && !input.Animating, "instant or reduced motion finishes without idle ticks");
             foreach (var type in new[]{"settings_switch","checkbox","radio","accent_button","secondary_button","icon_button",
-                "value_slider","volume_slider","progress","tabs","numeric","badge","section_header","card","search","dock_rail","reorder_list"})
+                "value_slider","volume_slider","progress","tabs","numeric","badge","section_header","card","search","dock_rail","reorder_list",
+                "device_picker","app_picker","group_picker"})
             {
                 using var data = System.Text.Json.JsonDocument.Parse("""
                     {"root":{"type":"TYPE","options":["A","B"],"text":"A","icon":"Speaker"}}

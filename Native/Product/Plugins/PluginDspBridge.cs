@@ -50,16 +50,27 @@ internal sealed partial class PluginHost
 {
     internal List<PluginTarget> Targets(bool microphone = false)
     {
+        var config = Config;
+        var render = ProductAudio.Devices(Flow.Render);
+        var capture = microphone ? ProductAudio.Devices(Flow.Capture) : [];
+        PluginDisplay.RememberDevices(render, microphone ? capture : null);
+        var outputNames = render.ToDictionary(d => d.Id, d => ProductAudio.DeviceName(config, d.Id, d.Name), StringComparer.OrdinalIgnoreCase);
+        string EdgeLabel(string output) => Core.AudioService.IsSystemDefault(output)
+            ? ProductAudio.SystemDefaultName(config, Flow.Render)
+            : outputNames.GetValueOrDefault(output) ?? ProductAudio.DeviceName(config, output,
+                IsSink(output) && Nodes("audio_sink").FirstOrDefault(n => n.Slot.Address(n.Node) == output) is { Node: not null } sink
+                    ? sink.Node.Label : output);
+
         List<PluginTarget> items = [new("—", null, null)];
-        foreach (var flow in new[] { Flow.Render, Flow.Capture })
-            if (flow == Flow.Render || microphone)
-                foreach (var endpoint in ProductAudio.Devices(flow))
-                    items.Add(new(endpoint.Name, (flow == Flow.Render ? "device:" : "capture:") + endpoint.Id, null));
+        foreach (var endpoint in render)
+            items.Add(new(ProductAudio.DeviceName(config, endpoint.Id, endpoint.Name), "device:" + endpoint.Id, null));
+        foreach (var endpoint in capture)
+            items.Add(new(ProductAudio.DeviceName(config, endpoint.Id, endpoint.Name), "capture:" + endpoint.Id, null));
         foreach (var group in _audio.Groups.All)
         {
             items.Add(new(_audio.Groups.Label(group), group.Target, null));
             foreach (var output in AudioGroups.OutputSet(group))
-                items.Add(new($"{_audio.Groups.Label(group)} → {output}", group.Target, output));
+                items.Add(new($"{_audio.Groups.Label(group)} → {EdgeLabel(output)}", group.Target, output));
         }
         foreach (var app in _audio.Apps(true))
         {
@@ -68,9 +79,10 @@ internal sealed partial class PluginHost
             if (key == null && app.IsExternal) key = PluginExternal.SourceKey(app);
 #endif
             if (key == null) continue;
-            items.Add(new(app.Label, key, null));
+            string appLabel = Core.AppDisplayName.Get(app, config);
+            items.Add(new(appLabel, key, null));
             foreach (var output in _audio.GetSelectedOutputs(app))
-                items.Add(new($"{app.Label} → {output}", key, output));
+                items.Add(new($"{appLabel} → {EdgeLabel(output)}", key, output));
         }
         return items;
     }

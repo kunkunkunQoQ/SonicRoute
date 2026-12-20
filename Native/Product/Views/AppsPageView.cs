@@ -1659,7 +1659,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         return true;
     }
 
-    private static byte[] EncodePng64(byte[] bgra, int w, int h)
+    internal static byte[] EncodePng64(byte[] bgra, int w, int h)
     {
         int stride = w * 4;
         byte[] raw = new byte[(stride + 1) * h];

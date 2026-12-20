@@ -133,7 +133,7 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 
 1. 从环境读取 `SR_PLUGIN_PIPE`（管道短名称）和 `SR_PLUGIN_TOKEN`（32 随机字节的十六进制表示）。连接本机命名管道，使用 UTF-8、每行一个 JSON 对象、LF 结束。普通帧和握手上限 32 KiB。上行 `ui.register_view`、`ui.set_view`、`ui.patch_state`、`canvas.draw_list`、`dsp.automate`、`peer.publish`、`peer.send`、`peer.call`、`trigger`、`result`、`log`、`choices`、`events.subscribe`、`control` 可达 10 MiB。下行 `configure`、`action`、`peer.message`、`ui.event` 与带 `payload` 的帧同为 10 MiB。大小按 UTF-8 编码后含 LF 计算。单个字段和节点仍须通过下文的业务校验。不要把令牌写入参数、日志、配置或传给子进程。
 2. 启动后 5 秒内发送 `{"type":"hello","api":1,"token":"..."}`。服务器限制当前 SID，检查发起连接的 PID，恒时比较令牌并一次性消费。重新连接需由宿主重启进程。
-3. 收到 `{"type":"configure","settings":{"color":"red"},"data":"..."}` 后在 5 秒内回复 `{"type":"register","nodes":["mark"]}`。必须一次注册清单中的全部进程节点，顺序任意。混合包的 DSP 节点可以省略或一起列出。只有 control 时传空数组。`configure` 同时含 `language`、`edition`、`version`（宿主版本）。切换语言或配置时重发，无需重复注册。
+3. 收到 `{"type":"configure","settings":{"color":"red"},"data":"..."}` 后在 5 秒内回复 `{"type":"register","nodes":["mark"]}`。必须一次注册清单中的全部进程节点，顺序任意。混合包的 DSP 节点可以省略或一起列出。只有 control 时传空数组。`configure` 同时含 `language`、`edition`、`version`（宿主版本）与 `theme`（当前生效深浅色：`"dark"` 或 `"light"`）。切换语言、生效深浅色或配置时重发，无需重复注册。
 4. 建议每 4 秒发 `{"type":"heartbeat"}`，服务器回复 pong。15 秒未收到心跳、管道中断、非法消息、普通消息超过每秒 128 条会终止本次会话。`canvas.draw_list`、`canvas.surface`、`ui.patch_state` 单独受 UI 队列和绘制预算限制。`dsp.set/get/telemetry/curve`、`osd.show`、`peer.send/publish/get`、`trigger`、`result` 不计入普通消息限速，批量消息按每 64 条约 16 ms 的节奏施加背压。DSP 请求按序执行。高频请求需要回包时请带 `id`，队列拥堵时无 ID 的回包可被省略。失败后延迟 0.5、1 秒重试，连续三次停用并保存。运行满 60 秒后的故障重新计数。手动重启只替换选定实例。
 5. 停用时宿主尝试发送 shutdown，给子进程 500 毫秒退出。收到后立即停止工作并关闭映射、事件和管道。对端关闭也应退出。控制写队列最多 64 项，排队的超 32 KiB JSON 负载帧共用 32 MiB，动作等待上限 64 个，插件应持续读管道。
 
@@ -201,15 +201,16 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 
 | 控制命令 | `payload` |
 |---|---|
-| `apps` | 数组，小驼峰字段见上例。支持可选偏移量，返回后续全部会话，仍受帧大小限制。新增可选 `path`、`windowTitle`、`group`。无法读取的进程信息会省略。分析目标请取 `target`，外部源的 PID 可以为 0 |
-| `devices`、`current`、`volume`、`mute`、`outputs-get`、`group list` | 保留原查询的 JSON 结构和字段大小写，如 `Id`、`Name`、`Percent` 和 `Muted`。`current` 可为 null |
+| `apps` | 数组，小驼峰字段见上例，`label` 同步宿主设置中的应用自定义别名。支持可选偏移量，返回后续全部会话，仍受帧大小限制。新增可选 `path`、`windowTitle`、`group`。无法读取的进程信息会省略。分析目标请取 `target`，外部源的 PID 可以为 0 |
+| `devices` | 保留 `Id`、`Name` 大小写，其中 `Name` 优先返回宿主设置中的设备自定义名称；另含 `rawName`（原始系统名称）与 `hidden`（布尔，是否在设置中隐藏） |
+| `current`、`volume`、`mute`、`outputs-get`、`group list` | 保留原查询的 JSON 结构和字段大小写，如 `Id`、`Name`、`Percent` 和 `Muted`。`current` 可为 null |
 | `group status` | 含数值 `live`、`failed`、`unsupported`、`offline` 的对象 |
 | `group create / rename / delete / add / remove` | `{"id":"分组ID","operation":"add"}`，操作名与请求一致 |
-| `status`、`rules` | 版本、版型、语言、默认播放与录音端点和在线插件 ID，或规则 `id/name/enabled` 数组 |
+| `status`、`rules` | 版本、版型、语言、默认播放与录音端点、在线插件 ID 及 `theme`（`"dark"` / `"light"`），或规则 `id/name/enabled` 数组 |
 | `run-rule` 和普通写操作 | 成功返回 `operation/result`，规则额外含 `succeeded`。音量、静音和分组管理保持各自的结构化结果 |
 | 其余 | 字符串，如端点 ID、`"default"`、`"ok"` 或操作反馈。ID 即使形似 JSON 也保持字符串 |
 
-结构化事件保留 `node` 主题，`payload` 替代 `value` 和 `text`。`app.session`、`foreground`、`device` 分别提供数字 `pid`、`hwnd`、`code`。`device.devices` 含 `id/name/flow`，`route.routes` 含 `target/outputs/group`。同一批变化会合并。`mic.mute` 提供布尔值 `muted`。`volume` 含 `percent`、`muted` 和可选宿主标识 `target`。分析事件提供 `target` 和数字 `level` 或频谱数组 `bins`（默认 32 个数）。重新订阅时省略 `format` 或传 `"text"` 恢复旧格式。
+结构化事件保留 `node` 主题，`payload` 替代 `value` 和 `text`。`app.session`、`foreground`、`device` 分别提供数字 `pid`、`hwnd`、`code`。`device.devices` 含 `id/name/flow/rawName/hidden`（`name` 同步自定义设备名；修改设备别名或显隐触发时另带 `change:"preferences"`），`route.routes` 含 `target/outputs/group`。同一批变化会合并。`mic.mute` 提供布尔值 `muted`。`volume` 含 `percent`、`muted` 和可选宿主标识 `target`。分析事件提供 `target` 和数字 `level` 或频谱数组 `bins`（默认 32 个数）。重新订阅时省略 `format` 或传 `"text"` 恢复旧格式。
 
 ## 音频数据面
 
@@ -398,16 +399,16 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 | 控件 | 字段 |
 | --- | --- |
 | `box`, `text`, `divider`, `spacer` | 文本用 `text` 或 `$bind`，`tabular-nums:true` 使用等宽数字字体，`wrap:true` 允许换行，`autoHeight:true` 按可用宽度测高，`align` 选 left/center/right，`valign` 选 top/center/bottom，`ellipsis:false` 关闭省略 |
-| `icon`, `image` | `icon` 填内置 UiIcon 名称，如 Speaker，或指定数字 `pid`、矢量 `path`。`image.src` 为包内相对 PNG 路径或 `data:子目录/封面.png`，上限 16 MiB，异步解码。替换图片后发 `ui.image_dirty`，`id` 为视图，`node` 为图片节点 ID 或画布贴图路径 |
+| `icon`, `image` | `icon` 填内置 UiIcon 名称，如 Speaker，或指定数字 `pid`（优先显示用户在设置中替换的应用自定义图标）、矢量 `path`。`image.src` 为包内相对 PNG 路径或 `data:子目录/封面.png`，上限 16 MiB，异步解码。替换图片后发 `ui.image_dirty`，`id` 为视图，`node` 为图片节点 ID 或画布贴图路径 |
 | `button`, `toggle`, `slider`, `knob` | 开关为布尔值，滑块与旋钮使用数值 `min`、`max`，默认 0–100。滑块支持 `vertical:true`，旋钮上下拖动 |
 | `segmented`, `select` | `options` 为字符串数组，最多 512 项 |
 | `text_input`, `hotkey_recorder`, `color_picker` | 文本默认 4096 字符，`maxLength` 最多 32768，`multiline:true` 支持多行编辑、键盘组合录制和宿主颜色选择器。录制只产生值，不自动占用快捷键 |
-| `device_picker`, `app_picker`, `file_picker` | 用户选择后返回端点 ID、应用 identity 或本机路径 |
+| `device_picker`, `app_picker`, `file_picker` | 用户选择后返回端点 ID、应用 identity 或本机路径。`device_picker` 与 `app_picker` 同步宿主自定义别名并在选中后自动显示可读名称；`device_picker` 默认过滤设置中隐藏的设备，支持 `includeHidden:true` 显示全部、`includeDefault:true` 按需包含“系统输出 / 系统输入”默认项（遵循隐藏勾选与自定义别名）、`flow:"render"|"capture"` 按方向筛选 |
 | `card`, `section_header`, `badge`, `progress` | 原生卡片、带 `icon` 的节标题、徽标和进度。进度使用 `min`、`max`，默认 0–100 |
 | `accent_button`, `secondary_button`, `icon_button`, `menu_button` | 主按钮、次按钮、图标按钮及菜单，可设 `icon`。菜单用 `options`，最多 512 项 |
 | `checkbox`, `radio`, `settings_switch` | 复选、单选（共用绑定键，每项设置 `option`）、设置开关行（可带 `hint`、`icon`、`divider`） |
 | `volume_slider`, `value_slider`, `numeric` | 音量滑块、普通滑块和数值弹窗。音量滑块支持 `muted` 与 `peak`（0–1 数值或状态键） |
-| `search`, `folder_picker`, `group_picker` | 原生搜索输入、文件夹和分组选择。返回文本、目录路径或分组 ID |
+| `search`, `folder_picker`, `group_picker` | 原生搜索输入、文件夹和分组选择。返回文本、目录路径或分组 ID，`group_picker` 选中后自动显示分组名 |
 | `tabs`, `dock_rail`, `reorder_list` | 使用最多 512 个字符串的 `options`。前两者按选项文本绑定，停靠栏可指定 `icons` 数组。拖动排序后 `change` 返回从 0 开始的索引序列，如 `"2,0,1"` |
 | `meter`, `spectrum`, `curve` | 前两者直接读取宿主共享分析结果。曲线值为 2–2048 个逗号分隔的 0–1 纵坐标，横向等距，拖动最近控制点。它提供编辑数据，DSP 参数由插件自行解释 |
 | `canvas` | 使用节点 ID 或 `canvas` 字符串关联图层，先贴像素面后绘制指令。可在任何插槽独立作为根或嵌入布局 |
@@ -438,7 +439,7 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 - 菜单数组也接受对象，`label/value/icon/checked/disabled/items` 表示标题、返回值、图标、勾选、禁用和子项。`separator:true` 插入分隔线。最多 6 层子菜单，合计 1024 项。
 - 进程可发 `ui.confirm`，以 `text` 给出单行提示，需要 ui.page 或 ui.modify_existing。另有 `ui.shell` 权限的进程可发 `shell.open`，`value` 必须为 HTTPS 地址，或配合 `verb:"folder"` 给出插件私有数据目录下的相对目录（根目录用 `.`）。宿主显示真实目标，确认后才打开。结果见 reply.ok。每次关闭后等待一秒。
 - 视图的 `frames:true` 启用可见时的 `ui.frame`，value 为单调时钟毫秒数字符串，跟随宿主帧调度，拥堵跳帧。静态视图请省略。
-- `events.subscribe` 默认替换，`verb:"add"` 或 `"remove"` 增量修改主题，保留未指定的参数。新增 `rule`（规则 ID 和执行结果）、`external`（Full 音频源连接/断开）、`theme`、`language`、`main`、`quickpanel`、`plugin`（上下线）。JSON 用 target 和 change，文本用 text 和 value。语言切换也会主动发送 configure。
+- `events.subscribe` 默认替换，`verb:"add"` 或 `"remove"` 增量修改主题，保留未指定的参数。新增 `rule`（规则 ID 和执行结果）、`external`（Full 音频源连接/断开）、`theme`（当前生效 `"dark"` / `"light"`，或插件覆写的 `override` / `removed`）、`language`、`preferences`（`devices` / `apps`，用户修改设备或应用别名、设备显隐勾选或应用自定义图标时通知；设备侧变更同时触发 `device` 事件）、`main`、`quickpanel`、`plugin`（上下线）。JSON 用 target 和 change，文本用 text 和 value。切换语言或生效深浅色也会主动重发 configure。
 
 ### 主题
 

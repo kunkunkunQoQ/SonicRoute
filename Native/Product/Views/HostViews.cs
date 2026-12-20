@@ -304,6 +304,9 @@ internal sealed partial class ApplicationHost
 
     private void StartViews()
     {
+        _pluginLanguage = L10n.CurrentLanguage;
+        _pluginTheme = Ui.UiThemePalette.IsDarkTheme(_config.ThemeMode) ? "dark" : "light";
+        _pluginPrefs = CapturePluginPreferences();
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
         ConfigService.SaveCompleted += OnQueuedConfigSaved;
@@ -334,7 +337,52 @@ internal sealed partial class ApplicationHost
             });
     }
 
+    private readonly record struct PluginPreferenceSnapshot(
+        KeyValuePair<string, string>[] DeviceNames,
+        string[] HiddenOutputs,
+        string[] HiddenInputs,
+        KeyValuePair<string, string>[] AppNames,
+        KeyValuePair<string, string>[] AppIcons);
+
     private string? _pluginLanguage;
+    private string? _pluginTheme;
+    private PluginPreferenceSnapshot? _pluginPrefs;
+
+    private PluginPreferenceSnapshot CapturePluginPreferences() => new(
+        _config.DeviceNames.ToArray(),
+        _config.HiddenOutputDevices.ToArray(),
+        _config.HiddenInputDevices.ToArray(),
+        _config.AppNames.ToArray(),
+        _config.AppIcons.ToArray());
+
+    private static bool SameMap(Dictionary<string, string> current, KeyValuePair<string, string>[] previous) =>
+        current.Count == previous.Length && previous.All(p => current.TryGetValue(p.Key, out var value) && value == p.Value);
+
+    private static bool SameList(List<string> current, string[] previous) =>
+        current.Count == previous.Length && current.SequenceEqual(previous, StringComparer.OrdinalIgnoreCase);
+
+    private void NotifyPluginPreferencesChanged()
+    {
+        var previous = _pluginPrefs;
+        bool deviceChanged = previous == null
+            || !SameMap(_config.DeviceNames, previous.Value.DeviceNames)
+            || !SameList(_config.HiddenOutputDevices, previous.Value.HiddenOutputs)
+            || !SameList(_config.HiddenInputDevices, previous.Value.HiddenInputs);
+        bool appChanged = previous == null
+            || !SameMap(_config.AppNames, previous.Value.AppNames)
+            || !SameMap(_config.AppIcons, previous.Value.AppIcons);
+        if (!deviceChanged && !appChanged) return;
+        _pluginPrefs = CapturePluginPreferences();
+        if (!PluginUi.Active) return;
+        if (deviceChanged)
+        {
+            PluginUi.Snapshot("device", change: "preferences");
+            PluginUi.Changed("preferences", "devices");
+        }
+        if (appChanged) PluginUi.Changed("preferences", "apps");
+        Ui.LayeredWindow.InvalidatePluginWindows();
+    }
+
     private void RefreshLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
         if (PluginHost.Current is { } plugins && _pluginLanguage != L10n.CurrentLanguage)
@@ -343,6 +391,7 @@ internal sealed partial class ApplicationHost
             foreach (var slot in plugins.Slots)
                 if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
             PluginUi.Changed("language", _pluginLanguage);
+            if (PluginUi.Active) Ui.LayeredWindow.InvalidatePluginWindows();
         }
         mainView?.ExternalRefresh();
         if (panelView is { IsPanelOpen: true })
@@ -406,8 +455,15 @@ internal sealed partial class ApplicationHost
 
     internal void RefreshViewThemes(bool notify = true)
     {
+        string theme = Ui.UiThemePalette.IsDarkTheme(_config.ThemeMode) ? "dark" : "light";
         Ui.LayeredWindow.RefreshVisibleThemes(() => Ui.UiThemePalette.Resolve(_config));
-        if (notify && PluginUi.Active) PluginUi.Changed("theme", _config.ThemeMode ?? "system");
+        if (!notify) return;
+        bool switched = _pluginTheme != null && _pluginTheme != theme;
+        _pluginTheme = theme;
+        if (switched && PluginHost.Current is { } plugins)
+            foreach (var slot in plugins.Slots)
+                if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
+        if (PluginUi.Active) PluginUi.Changed("theme", theme);
     }
 
     internal void ViewSettingsChanged()
@@ -417,6 +473,7 @@ internal sealed partial class ApplicationHost
         Windows?.Catalog.SettingsChanged();
 #endif
         _automation?.ReloadSettings();
+        NotifyPluginPreferencesChanged();
         mainView?.ApplySettings();
         panelView?.ApplyThemeAndSettings();
     }

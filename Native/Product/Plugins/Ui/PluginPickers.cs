@@ -1,9 +1,255 @@
 using System.Text.Json;
+using SonicRoute.Core;
+using SonicRoute.Core.Interop;
+using SonicRoute.Core.Models;
 using SonicRoute.Native.Ui;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product.Views;
 
 namespace SonicRoute.Native.Product;
+
+internal static class PluginDisplay
+{
+    private static readonly object Gate = new();
+    private static readonly Dictionary<string, string> _deviceNames = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<int, (string? IconKey, string? ProcessName)> _pidMeta = [];
+    private static readonly HashSet<int> _pidLoading = [];
+    private static int _deviceGeneration, _deviceSyncedGeneration = -1, _deviceLoading;
+    private static int _appGeneration, _appSyncedGeneration = -1, _appLoading;
+
+    internal static void DevicesChanged() => Interlocked.Increment(ref _deviceGeneration);
+
+    internal static void AppsChanged()
+    {
+        Interlocked.Increment(ref _appGeneration);
+        lock (Gate) _pidMeta.Clear();
+    }
+
+    internal static void RememberDevices(IEnumerable<Endpoint>? render, IEnumerable<Endpoint>? capture = null)
+    {
+        int generation = Volatile.Read(ref _deviceGeneration);
+        lock (Gate)
+        {
+            if (render != null)
+                foreach (var d in render) _deviceNames[d.Id] = d.Name;
+            if (capture != null)
+                foreach (var d in capture) _deviceNames[d.Id] = d.Name;
+        }
+        if (render != null && capture != null)
+            Volatile.Write(ref _deviceSyncedGeneration, generation);
+    }
+
+    internal static List<(string Label, string Key)> DeviceOptions(
+        AppConfig config, Endpoint[] render, Endpoint[] capture,
+        string flow = "", bool includeHidden = false, bool includeDefault = false)
+    {
+        var list = new List<(string Label, string Key)>();
+        bool wantRender = flow is "" or "all" or "render";
+        bool wantCapture = flow is "" or "all" or "capture";
+        void AddFlow(Flow kind, Endpoint[] devices)
+        {
+            var dataFlow = (EDataFlow)kind;
+            if (includeDefault)
+            {
+                string defaultId = kind == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
+                if (includeHidden || config.IsDeviceShown(dataFlow, defaultId))
+                    list.Add((ProductAudio.SystemDefaultName(config, kind), defaultId));
+            }
+            foreach (var d in devices)
+                if (includeHidden || config.IsDeviceShown(dataFlow, d.PreferenceId))
+                    list.Add((ProductAudio.DeviceName(config, d.Id, d.Name), d.Id));
+        }
+        if (wantRender) AddFlow(Flow.Render, render);
+        if (wantCapture) AddFlow(Flow.Capture, capture);
+        return list;
+    }
+
+    internal static string ResolvePicker(string type, string value, AppConfig config, ProductAudio? audio, ApplicationHost? host = null, bool refresh = true) =>
+        type switch
+        {
+            "device_picker" or "device" or "capture" => ResolveDevice(value, config, host, refresh),
+            "app_picker" or "app" => ResolveApp(value, config, audio, host, refresh),
+            "group_picker" or "group" => ResolveGroup(value, audio?.Groups),
+            _ => value
+        };
+
+    internal static string ResolveDevice(string value, AppConfig config, ApplicationHost? host = null, bool refresh = true)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        if (string.Equals(value, AudioService.SystemDefaultDeviceId, StringComparison.OrdinalIgnoreCase))
+            return ProductAudio.SystemDefaultName(config, Flow.Render);
+        if (string.Equals(value, AudioService.SystemDefaultInputDeviceId, StringComparison.OrdinalIgnoreCase))
+            return ProductAudio.SystemDefaultName(config, Flow.Capture);
+        if (config.DeviceNames.TryGetValue(value, out var custom) && !string.IsNullOrWhiteSpace(custom))
+            return custom;
+        string unpacked = AudioPolicyConfig.UnpackDeviceId(value);
+        if (!string.Equals(unpacked, value, StringComparison.OrdinalIgnoreCase) &&
+            config.DeviceNames.TryGetValue(unpacked, out var unpackedAlias) && !string.IsNullOrWhiteSpace(unpackedAlias))
+            return unpackedAlias;
+        if (PluginHost.IsSink(value) && PluginHost.Current is { } plugins &&
+            plugins.Nodes("audio_sink").FirstOrDefault(n => n.Slot.Address(n.Node) == value) is { Node: not null } sink)
+            return sink.Node.Label;
+        lock (Gate)
+            if (_deviceNames.TryGetValue(unpacked, out var cached) && !string.IsNullOrWhiteSpace(cached))
+                return cached;
+        if (refresh && host != null && (unpacked.StartsWith('{') || unpacked.StartsWith(@"\\?\", StringComparison.Ordinal)) &&
+            Volatile.Read(ref _deviceSyncedGeneration) != Volatile.Read(ref _deviceGeneration) &&
+            Interlocked.CompareExchange(ref _deviceLoading, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var render = ProductAudio.Devices(Flow.Render);
+                    var capture = ProductAudio.Devices(Flow.Capture);
+                    RememberDevices(render, capture);
+                    if (render.Length > 0 || capture.Length > 0)
+                        host.TryPost(LayeredWindow.InvalidatePluginWindows);
+                }
+                catch (Exception e) { ExceptionDiagnostics.RecordRateLimited("Plugins.DeviceNames", e); }
+                finally { Volatile.Write(ref _deviceLoading, 0); }
+            });
+        }
+        return value;
+    }
+
+    internal static string ResolveApp(string value, AppConfig config, ProductAudio? audio, ApplicationHost? host = null, bool refresh = true)
+    {
+        if (string.IsNullOrEmpty(value)) return value;
+        if (TryResolveApp(value, config, audio?.CachedApps() ?? [], audio?.Groups, out var resolved))
+            return resolved;
+        if (refresh && audio != null && host != null &&
+            (value.StartsWith("windows:", StringComparison.Ordinal) || value.StartsWith("app:", StringComparison.Ordinal) ||
+             value.StartsWith("ext:", StringComparison.Ordinal) || value.StartsWith("exe:", StringComparison.OrdinalIgnoreCase)) &&
+            Volatile.Read(ref _appSyncedGeneration) != Volatile.Read(ref _appGeneration) &&
+            Interlocked.CompareExchange(ref _appLoading, 1, 0) == 0)
+        {
+            _ = Task.Run(() =>
+            {
+                int generation = Volatile.Read(ref _appGeneration);
+                try
+                {
+                    var apps = audio.Apps(false);
+                    Volatile.Write(ref _appSyncedGeneration, generation);
+                    if (apps.Count > 0) host.TryPost(LayeredWindow.InvalidatePluginWindows);
+                }
+                catch (Exception e) { ExceptionDiagnostics.RecordRateLimited("Plugins.AppNames", e); }
+                finally { Volatile.Write(ref _appLoading, 0); }
+            });
+        }
+        return value;
+    }
+
+    internal static bool TryResolveApp(string value, AppConfig config, IReadOnlyList<AudioAppInfo> apps, AudioGroups? groups, out string label)
+    {
+        if (config.AppNames.TryGetValue(value, out var alias) && !string.IsNullOrWhiteSpace(alias))
+        {
+            label = alias;
+            return true;
+        }
+        if (AudioGroup.IsTarget(value) && groups?.Target(value) is { } group)
+        {
+            label = group.Name;
+            return true;
+        }
+        uint pid = value.StartsWith("windows:", StringComparison.Ordinal) && uint.TryParse(value.AsSpan(8), out uint w) ? w
+            : value.StartsWith("app:", StringComparison.Ordinal) && uint.TryParse(value.AsSpan(4), out uint a) ? a : 0;
+        for (int i = 0; i < apps.Count; i++)
+        {
+            var app = apps[i];
+            if (string.Equals(app.Identity, value, StringComparison.Ordinal) ||
+                string.Equals(PluginCapture.Target(app), value, StringComparison.Ordinal) ||
+                string.Equals(app.AppIdentityKey, value, StringComparison.OrdinalIgnoreCase) ||
+                string.Equals(app.ExternalPreferenceKey, value, StringComparison.Ordinal) ||
+                string.Equals(app.ExternalSourceId, value, StringComparison.Ordinal) ||
+                pid > 0 && !app.IsExternal && app.ProcessId == pid)
+            {
+                label = AppDisplayName.Get(app, config);
+                return true;
+            }
+        }
+        if (value.StartsWith("plugin:", StringComparison.Ordinal) && PluginHost.Current is { } plugins &&
+            plugins.Sources.FirstOrDefault(s => s.Id == value) is { } source)
+        {
+            label = AppDisplayName.Get(source.App(), config);
+            return true;
+        }
+        if (value.StartsWith("ext:", StringComparison.Ordinal))
+        {
+            string raw = value[4..].Replace("%0A", "\n", StringComparison.OrdinalIgnoreCase)
+                .Replace("%25", "%", StringComparison.OrdinalIgnoreCase);
+            if (raw.StartsWith("plugin:", StringComparison.Ordinal) && PluginHost.Current is { } p &&
+                p.Sources.FirstOrDefault(s => s.Id == raw) is { } extSource)
+            {
+                label = AppDisplayName.Get(extSource.App(), config);
+                return true;
+            }
+            string extName = AppDisplayName.Get(raw, "", config);
+            if (extName.Length > 0)
+            {
+                label = extName;
+                return true;
+            }
+        }
+        string direct = AppDisplayName.Get(value, "", config);
+        if (direct.Length > 0)
+        {
+            label = direct;
+            return true;
+        }
+        label = value;
+        return false;
+    }
+
+    internal static string ResolveGroup(string value, AudioGroups? groups)
+    {
+        if (string.IsNullOrEmpty(value) || groups == null) return value;
+        return (AudioGroup.IsTarget(value) ? groups.Target(value) : groups.Find(value))?.Name ?? value;
+    }
+
+    internal static NativeAppIconService.IconBitmap? GetAppIcon(int pid, AppConfig config, ProductAudio? audio, Action onReady)
+    {
+        if (pid <= 0) return null;
+        string? iconPath = null, processName = null, iconKey = null;
+        if (audio?.CachedApps().FirstOrDefault(a => !a.IsExternal && a.ProcessId == (uint)pid) is { } app)
+        {
+            iconPath = app.IconPath;
+            processName = app.ProcessName;
+            iconKey = app.IconKey ?? app.PersistenceKey;
+        }
+        else if (config.AppIcons.Count > 0)
+        {
+            bool resolve = false;
+            lock (Gate)
+            {
+                if (_pidMeta.TryGetValue(pid, out var meta)) (iconKey, processName) = meta;
+                else if (_pidLoading.Add(pid)) resolve = true;
+            }
+            if (resolve)
+            {
+                _ = Task.Run(() =>
+                {
+                    string? key = null, proc = null;
+                    try
+                    {
+                        key = PlaybackAppIdentity.Read(pid)?.Key;
+                        if (NativeAppIconService.TryResolveProcessPath(pid) is { Length: > 0 } exe)
+                            proc = Path.GetFileNameWithoutExtension(exe);
+                    }
+                    catch { }
+                    lock (Gate)
+                    {
+                        _pidLoading.Remove(pid);
+                        if (_pidMeta.Count >= 64) _pidMeta.Clear();
+                        _pidMeta[pid] = (key, proc);
+                    }
+                    if (AppIconFiles.GetFileName(config, key, proc) != null) onReady();
+                });
+            }
+        }
+        return NativeAppIconService.GetAppIcon(config, pid, iconPath, processName, onReady, iconKey);
+    }
+}
 
 internal sealed partial class PluginInput
 {
@@ -56,7 +302,7 @@ internal sealed partial class PluginInput
             case "hotkey_recorder": h.View.Client.Host.HoldHotkeys(true); break;
             case "group_picker":
                 var groups = h.View.Client.Host.Audio.Groups.All.Select(group => new UiMenuItem
-                    { Text = group.Name, Click = () => h.Change(group.Id) }).ToList();
+                    { Text = group.Name, Checked = group.Id == value, Click = () => h.Change(group.Id) }).ToList();
                 if (groups.Count > 0) PopupMenuWindow.ShowAtRect(h.Theme, groups, window, h.Clip);
                 break;
             case "folder_picker":
@@ -68,17 +314,49 @@ internal sealed partial class PluginInput
             case "device_picker":
             case "app_picker":
                 var host = h.View.Client.Host;
+                var config = host.Config;
+                string flow = n.Data.Str("flow");
+                bool includeHidden = n.Data.Flag("includeHidden");
+                bool includeDefault = n.Data.Flag("includeDefault");
+                bool analysisTarget = n.Data.Flag("analysisTarget");
                 _ = Task.Run(() =>
                 {
                     try
                     {
-                        IEnumerable<(string Label, string Key)> options = n.Type == "device_picker"
-                            ? ProductAudio.Devices(Flow.Render).Concat(ProductAudio.Devices(Flow.Capture)).Select(d => (d.Name, d.Id))
-                            : host.Audio.Apps(true).Select(a => (a.Label, n.Data.Flag("analysisTarget") ? PluginCapture.Target(a) ?? a.Identity : a.Identity));
-                        var menu = options.Take(1024).Select(o => new UiMenuItem { Text = o.Label, Click = () => h.Change(o.Key) }).ToList();
+                        List<UiMenuItem> menu;
+                        if (n.Type == "device_picker")
+                        {
+                            bool wantRender = flow is "" or "all" or "render";
+                            bool wantCapture = flow is "" or "all" or "capture";
+                            var render = wantRender ? ProductAudio.Devices(Flow.Render) : [];
+                            var capture = wantCapture ? ProductAudio.Devices(Flow.Capture) : [];
+                            PluginDisplay.RememberDevices(wantRender ? render : null, wantCapture ? capture : null);
+                            var renderItems = wantRender ? PluginDisplay.DeviceOptions(config, render, [], "render", includeHidden, includeDefault) : [];
+                            var captureItems = wantCapture ? PluginDisplay.DeviceOptions(config, [], capture, "capture", includeHidden, includeDefault) : [];
+                            menu = new(renderItems.Count + captureItems.Count + 1);
+                            foreach (var o in renderItems.Take(1024))
+                                menu.Add(new() { Text = o.Label, Checked = string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase), Click = () => h.Change(o.Key) });
+                            if (renderItems.Count > 0 && captureItems.Count > 0 && menu.Count < 1024)
+                                menu.Add(UiMenuItem.Separator());
+                            foreach (var o in captureItems.Take(Math.Max(0, 1024 - menu.Count)))
+                                menu.Add(new() { Text = o.Label, Checked = string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase), Click = () => h.Change(o.Key) });
+                        }
+                        else
+                        {
+                            menu = host.Audio.Apps(true).Take(1024).Select(a =>
+                            {
+                                string key = analysisTarget ? PluginCapture.Target(a) ?? a.Identity : a.Identity;
+                                return new UiMenuItem
+                                {
+                                    Text = AppDisplayName.Get(a, config),
+                                    Checked = string.Equals(key, value, StringComparison.OrdinalIgnoreCase),
+                                    Click = () => h.Change(key)
+                                };
+                            }).ToList();
+                        }
                         host.TryPost(() => { if (menu.Count != 0 && h.Same(Focus) && window.IsVisible) PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip); });
                     }
-                    catch (Exception error) { Core.ExceptionDiagnostics.Record("Plugins.Picker", error); }
+                    catch (Exception error) { ExceptionDiagnostics.Record("Plugins.Picker", error); }
                 });
                 break;
         }

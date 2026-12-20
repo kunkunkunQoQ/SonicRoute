@@ -83,6 +83,7 @@ internal sealed partial class ApplicationHost
     internal void HandleDeviceSignal()
     {
         Interlocked.Increment(ref _outputTopologyRevision);
+        PluginDisplay.DevicesChanged();
         lock (_deviceRefreshGate)
         {
             _deviceRefreshPending = true;

@@ -113,7 +113,7 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
         Surface?.ReleaseBitmaps();
         Client.Send(new("ui.suspend", Id: Id));
     }
-    internal void IconReady() => Client.Host.TryPost(Invalidate);
+    internal void IconReady() => Client.Host?.TryPost(Invalidate);
     internal void Invalidate()
     {
         foreach (var window in _windows) window.PluginFrame();

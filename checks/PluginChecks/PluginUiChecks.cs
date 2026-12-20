@@ -1,6 +1,10 @@
 using System.IO.MemoryMappedFiles;
 using System.Numerics;
 using System.Text.Json;
+using SonicRoute.Core;
+using SonicRoute.Core.Interop;
+using SonicRoute.Core.Models;
+using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product;
 using SonicRoute.Native.Ui;
 
@@ -104,7 +108,72 @@ internal static class PluginUiChecks
         check(caps.Widgets.Contains("slider") && !caps.Widgets.Contains("meter") && caps.Features.Contains("canvas.bind") &&
             caps.Features.Contains("canvas.surface") && !caps.Features.Contains("hotkeys.register"), "permission-aware widget discovery");
         check(caps.MultiPage && caps.Slots.Contains("main.sidebar") && !caps.Slots.Contains("tray.menu") &&
-            caps.Events.Contains("volume") && !caps.Events.Contains("audio.fft"), "discovery respects UI and audio permissions");
+            caps.Events.Contains("volume") && caps.Events.Contains("preferences") && !caps.Events.Contains("audio.fft"), "discovery respects UI and audio permissions");
+        // Settings alignment: custom names, hidden devices, system defaults, picker labels, custom icons, theme.
+        var prefCfg = new AppConfig
+        {
+            ThemeMode = "dark",
+            DeviceNames = new() { ["{dev-out}"] = "Desk Speakers", [AudioService.SystemDefaultDeviceId] = "Main Out", [AudioService.SystemDefaultInputDeviceId] = "Main Mic" },
+            HiddenOutputDevices = ["{dev-hidden}"],
+            HiddenInputDevices = [AudioService.SystemDefaultInputDeviceId],
+            AppNames = new() { ["player"] = "Music Box" },
+        };
+        Endpoint[] renderEps = [new("{dev-out}", "Realtek Speakers"), new("{dev-hidden}", "Monitor HDMI")];
+        Endpoint[] captureEps = [new("{dev-in}", "USB Mic")];
+        var devJson = JsonSerializer.Serialize(ProductAudio.DescribeDevices(renderEps, Flow.Render, prefCfg), AudioJson.Default.DeviceEntryArray);
+        var devArr = JsonElement.Parse(devJson);
+        check(devArr[0].GetProperty("Name").GetString() == "Desk Speakers" && devArr[0].GetProperty("rawName").GetString() == "Realtek Speakers" &&
+            !devArr[0].GetProperty("hidden").GetBoolean() && devArr[1].GetProperty("hidden").GetBoolean() &&
+            JsonSerializer.Deserialize(devJson, AudioJson.Default.EndpointArray)![0].Name == "Desk Speakers", "devices JSON custom name, rawName, hidden and CLI compat");
+        var defOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps);
+        var allOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps, includeHidden: true, includeDefault: true);
+        var renderDefOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps, flow: "render", includeDefault: true);
+        var captureDefOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps, flow: "capture", includeDefault: true);
+        check(defOpts.Select(o => o.Key).SequenceEqual(["{dev-out}", "{dev-in}"]) && defOpts[0].Label == "Desk Speakers" &&
+            renderDefOpts.Select(o => (o.Key, o.Label)).SequenceEqual([(AudioService.SystemDefaultDeviceId, "Main Out"), ("{dev-out}", "Desk Speakers")]) &&
+            captureDefOpts.Select(o => o.Key).SequenceEqual(["{dev-in}"]) &&
+            allOpts.Any(o => o.Key == "{dev-hidden}") && allOpts.Any(o => o.Key == AudioService.SystemDefaultInputDeviceId && o.Label == "Main Mic"),
+            "device_picker filtering, includeHidden, includeDefault, flow and aliases");
+        PluginDisplay.RememberDevices(renderEps, captureEps);
+        var demoApp = new AudioAppInfo { ProcessId = 4242, ProcessName = "player", DisplayName = "Raw Player", HasActiveSession = true };
+        var demoGroup = new AudioGroup { Name = "Voice Group" };
+        using (var groups = new AudioGroups(new ProductAudio(), new AppConfig { AudioGroups = [demoGroup] }, new TestOwner()))
+        {
+            check(PluginDisplay.ResolveDevice("{dev-out}", prefCfg, refresh: false) == "Desk Speakers" &&
+                PluginDisplay.ResolveDevice("{dev-in}", prefCfg, refresh: false) == "USB Mic" &&
+                PluginDisplay.ResolveDevice(AudioService.SystemDefaultDeviceId, prefCfg, refresh: false) == "Main Out" &&
+                PluginDisplay.TryResolveApp("windows:4242", prefCfg, [demoApp], groups, out var appName) && appName == "Music Box" &&
+                PluginDisplay.TryResolveApp("app:4242", prefCfg, [demoApp], groups, out var targetName) && targetName == "Music Box" &&
+                PluginDisplay.ResolveGroup(demoGroup.Id, groups) == "Voice Group" &&
+                slot.Host.DescribeApp(demoApp, prefCfg).Label == "Music Box",
+                "picker surface reverse lookup and app alias alignment");
+        }
+        var customPixels = new byte[64 * 64 * 4];
+        for (int i = 0; i < customPixels.Length; i += 4) { customPixels[i + 2] = 0xEE; customPixels[i + 3] = 0xFF; }
+        var customIcon = AppIconFiles.SavePngIfChanged(SonicRoute.Native.Product.Views.AppsPageView.EncodePng64(customPixels, 64, 64), out _);
+        prefCfg.AppIcons[Path.GetFileNameWithoutExtension(Environment.ProcessPath!)!] = customIcon;
+        NativeAppIconService.IconBitmap? loadedIcon = null;
+        using (var iconReady = new ManualResetEventSlim(false))
+        {
+            for (int attempt = 0; attempt < 3 && !(loadedIcon is { Width: 64, Height: 64 } bmp && bmp.BgraPixels[2] == 0xEE); attempt++)
+            {
+                iconReady.Reset();
+                loadedIcon = PluginDisplay.GetAppIcon(Environment.ProcessId, prefCfg, null, iconReady.Set);
+                if (!(loadedIcon is { Width: 64, Height: 64 } ready && ready.BgraPixels[2] == 0xEE)) iconReady.Wait(2000);
+            }
+        }
+        check(loadedIcon is { Width: 64, Height: 64 } iconBmp && iconBmp.BgraPixels[2] == 0xEE, "PluginDisplay.GetAppIcon prefers AppConfig.AppIcons");
+        slot.Host.Config.ThemeMode = "dark";
+        var cfgDark = slot.Configuration().Theme;
+        var readCaps = slot.Manifest with { Permissions = [.. slot.Manifest.Permissions, "control.read"] };
+        var statusDark = JsonElement.Parse(slot.Host.ControlAsync(readCaps, new("control", Verb: "status", Args: [])).GetAwaiter().GetResult());
+        slot.Host.Config.ThemeMode = "light";
+        var cfgLight = slot.Configuration().Theme;
+        check(cfgDark == "dark" && statusDark.GetProperty("theme").GetString() == "dark" && cfgLight == "light" &&
+            new PluginEvent(Change: "preferences", Devices: [new("{dev-out}", "Desk Speakers", "render", "Realtek Speakers", true)])
+                .Frame("device").Payload!.Value.GetProperty("devices")[0] is var evDev &&
+            evDev.GetProperty("rawName").GetString() == "Realtek Speakers" && evDev.GetProperty("hidden").GetBoolean(),
+            "configure/status theme and device event rawName/hidden");
         var client=new PluginUi(slot,session);
         client.Apply(new("ui.set_view",Id:"first",Ui:Json("""{"slot":"main.sidebar","root":{"type":"text"}}""")));
         client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"Meters","titles":{"en-US":"Levels"},"root":{"type":"box"}}""")));

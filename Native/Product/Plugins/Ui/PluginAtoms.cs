@@ -103,7 +103,8 @@ internal sealed partial class PluginPainter
     }
     private void AppIcon(int pid, UiRect r)
     {
-        if (pid > 0 && NativeAppIconService.GetAppIcon(pid, null, null, view.IconReady) is { } icon)
+        var pluginHost = view.Client.Slot.Host;
+        if (PluginDisplay.GetAppIcon(pid, pluginHost.Config, pluginHost.Audio, view.IconReady) is { } icon)
             g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, r);
     }
     private static UiTextAlign Align(JsonElement d) => d.Str("align") switch

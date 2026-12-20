@@ -18,6 +18,7 @@ internal sealed partial class ProductAudio : IDisposable
     private readonly ProductRouting _routing = new();
     private readonly object _catalogGate = new(), _volumeGate = new();
     private IReadOnlyCollection<AudioAppInfo>? _apps;
+    private volatile AudioAppInfo[] _lastApps = [];
     private bool _appsSorted;
     private long _appsAt, _appsStartedUtc;
     private bool _disposed;
@@ -32,6 +33,8 @@ internal sealed partial class ProductAudio : IDisposable
         set => _routing.ExternalAudio = value;
     }
 #endif
+    internal AppConfig Config => _config ?? ConfigService.Load();
+    internal AudioAppInfo[] CachedApps() => _lastApps;
     internal AudioGroups Groups { get; private set; } = null!;
     internal void Start(bool resident, AppConfig config, IMainThread owner)
     {
@@ -41,7 +44,7 @@ internal sealed partial class ProductAudio : IDisposable
         if (resident) _routing.Start();
     }
     internal void NotifyAudioChanged() => AudioChanged?.Invoke();
-    internal void InvalidateAppsCache() { lock (_catalogGate) { _apps = null; _appsAt = 0; } }
+    internal void InvalidateAppsCache() { lock (_catalogGate) { _apps = null; _appsAt = 0; } PluginDisplay.AppsChanged(); }
     internal void InvalidateVolumeCache()
     {
         using var apartment = new MtaScope();
@@ -114,6 +117,7 @@ internal sealed partial class ProductAudio : IDisposable
 #endif
         if (includeExternal && PluginHost.Current is { } host)
             foreach (var source in host.Sources) list.Add(source.App());
+        if (includeExternal && !includeOfflineExternal) _lastApps = list.ToArray();
         return list;
     }
 

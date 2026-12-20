@@ -1389,11 +1389,11 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var choices = new List<(string Id, string Name)>(_inputs.Length + 1);
         const string defaultId = AudioService.SystemDefaultInputDeviceId;
         if (_config.IsDeviceShown(EDataFlow.eCapture, defaultId))
-            choices.Add((defaultId, L10n.T("Dev.SystemDefaultIn")));
+            choices.Add((defaultId, ProductAudio.SystemDefaultName(_config, Flow.Capture)));
         foreach (var d in _inputs)
         {
             if (!_config.IsDeviceShown(EDataFlow.eCapture, d.PreferenceId)) continue;
-            choices.Add((d.Id, _config.DeviceNames.GetValueOrDefault(d.Id, d.Name)));
+            choices.Add((d.Id, ProductAudio.DeviceName(_config, d.Id, d.Name)));
         }
         return choices;
     }
