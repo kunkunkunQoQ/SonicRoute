@@ -7,7 +7,8 @@ using SonicRoute.Native.Audio;
 namespace SonicRoute.Native.Product;
 
 internal sealed record PluginHit(PluginView View, UiElement Element, string Context, UiRect Clip,
-    Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "", UiCursorKind Cursor = UiCursorKind.Arrow)
+    Matrix3x2 Inverse, UiRect Bounds, UiThemePalette Theme, string Region = "", UiCursorKind Cursor = UiCursorKind.Arrow,
+    JsonElement RegionData = default)
 {
     internal PluginView[]? Overflow { get; init; }
     internal string Id => Region.Length > 0 ? Region : Element.Id;
@@ -21,7 +22,15 @@ internal sealed record PluginHit(PluginView View, UiElement Element, string Cont
         var point = Local(x, y);
         return point.X >= 0 && point.Y >= 0 && point.X < Bounds.Width && point.Y < Bounds.Height;
     }
-    internal bool Same(PluginHit? hit) => hit != null && hit.View == View && hit.Id == Id && hit.Context == Context;
+    internal bool Same(PluginHit? hit) => hit != null && hit.View == View && hit.Element.Id == Element.Id &&
+        hit.Region == Region && hit.Context == Context;
+    internal void HoverEvent(bool entering, Vector2 point)
+    {
+        string field = entering ? "onEnter" : "onLeave";
+        string action = RegionData.Str(field, Element.Data.Str(field));
+        if (Element.Type == "canvas" || action.Length != 0)
+            Event(entering ? "enter" : "leave", x: point.X, y: point.Y, key: action.Length == 0 ? null : action);
+    }
     internal void Event(string name, string? value = null, float x = 0, float y = 0, string? key = null)
     {
         if (View.Disposed) return;
@@ -53,6 +62,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
     private readonly HashSet<PluginView> _shown = [], _frame = [];
     private readonly List<PluginHit> _hits = [];
     internal PluginHit? Hover, Press, Focus;
+    private Vector2 _pointer;
     internal UiCursorKind? ActiveCursor => (Press ?? Hover)?.Cursor;
     internal bool Animating;
     internal static UiCursorKind ParseCursor(string? name, UiElement n, string region = "") => name switch
@@ -123,7 +133,11 @@ internal sealed partial class PluginInput(LayeredWindow window)
         foreach (var view in _frame) view.FlushResize();
         if (Focus != null && !_hits.Any(Focus.Same)) Blur();
         if (Press != null && !_hits.Any(Press.Same)) Press = null;
-        if (Hover != null && !_hits.Any(Hover.Same)) Hover = null;
+        if (Hover is { } prior)
+        {
+            Hover = _hits.FindLast(prior.Same);
+            if (Hover == null && _frame.Contains(prior.View)) prior.HoverEvent(false, _pointer);
+        }
         if (_edit?.IsOpen == true) _edit.FinishLayout(window);
         if (Animating) window.PluginFrame();
         if (PluginUi.AnalysisDirty) PluginUi.RefreshAnalysis();
@@ -149,14 +163,21 @@ internal sealed partial class PluginInput(LayeredWindow window)
         return editor?.ActiveTag == "plugin." + hit.ControlId && hit.Same(Focus) ? editor : null;
     }
     internal void Add(PluginHit h) { if (!h.Clip.IsEmpty && _hits.Count < 8192) _hits.Add(h); }
-    private PluginHit? Pick(float x, float y, string? gesture = null)
+    private PluginHit? Pick(float x, float y, string? gesture = null, bool hover = false)
     {
         for (int i = _hits.Count - 1; i >= 0; i--)
         {
             var h = _hits[i];
             if (!h.View.Client.Online || !h.Contains(x, y)) continue;
-            if (gesture == null && h.Region != "@list" && (h.Element.Type != "scroll" || h.Region == "@scroll" || h.Overflow != null || h.Element.Data.Str("onClick") != "") ||
-                gesture != null && (h.Element.Data.Str(gesture) != "" || gesture == "onWheel" && h.Element.Type is "scroll" or "canvas" or "dock_rail" or "reorder_list")) return h;
+            var n = h.Element;
+            if (gesture != null)
+            {
+                if (n.Data.Str(gesture) != "" || gesture == "onWheel" && n.Type is "scroll" or "canvas" or "dock_rail" or "reorder_list") return h;
+                continue;
+            }
+            if (h.Region == "@list") continue;
+            if (n.Type != "scroll" || h.Region == "@scroll" || h.Overflow != null || n.Data.Str("onClick") != "" ||
+                hover && (n.Data.Str("onEnter") != "" || n.Data.Str("onLeave") != "")) return h;
         }
         return null;
     }
@@ -165,29 +186,22 @@ internal sealed partial class PluginInput(LayeredWindow window)
     {
         if (Focus?.Element.Type == "hotkey_recorder") Blur();
     }
-    internal void Leave()
+    private void SetHover(PluginHit? next)
     {
-        if (Hover is { } prev)
-        {
-            Hover = null;
-            if (prev.Element.Type == "canvas" || prev.Element.Data.Str("onLeave") != "")
-                prev.Event("leave");
-            window.Invalidate();
-        }
+        var prev = Hover;
+        Hover = next;
+        if (prev == null ? next == null : prev.Same(next)) return;
+        prev?.HoverEvent(false, _pointer);
+        next?.HoverEvent(true, _pointer);
+        window.Invalidate();
     }
+    // WM_MOUSELEAVE has no coordinates. Keep the last pointer position in window DIPs.
+    internal void Leave() => SetHover(null);
     internal bool Move(float x, float y)
     {
-        var next = Pick(x, y);
-        if (next?.Same(Hover) != true && (next != null || Hover != null))
-        {
-            var prev = Hover;
-            Hover = next;
-            if (prev != null && (prev.Element.Type == "canvas" || prev.Element.Data.Str("onLeave") != ""))
-                prev.Event("leave", x: x, y: y);
-            if (next != null && (next.Element.Type == "canvas" || next.Element.Data.Str("onEnter") != ""))
-                next.Event("enter", x: x, y: y);
-            window.Invalidate();
-        }
+        _pointer = new(x, y);
+        var next = Pick(x, y, hover: true);
+        SetHover(next);
         if (Press is { } active)
         {
             Drag(active, x, y);

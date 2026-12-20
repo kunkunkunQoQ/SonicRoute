@@ -22,6 +22,45 @@ internal static class PluginUiChecks
         }
     }
     private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    internal static void Hover(PluginSlot slot)
+    {
+        using var window = new Window();
+        var client = new PluginUi(slot, slot.Session);
+        using var view = new PluginView(client, "hover", "main.sidebar", new PluginUiTree(Json("""
+            {"root":{"type":"row","gap":0,"children":[
+                {"type":"canvas","width":32,"id":"a","onEnter":"enterA","onLeave":"leaveA"},
+                {"type":"canvas","width":24,"id":"b","onEnter":"enterB","onLeave":"leaveB"},
+                {"type":"scroll","width":8,"id":"rail","onEnter":"peek","onLeave":"done"}]}}
+            """), false));
+        var input = window.PluginInput = new PluginInput(window);
+        view.SetCommands("a", Json("""[{"op":"hit","id":"zone","x":4,"y":4,"w":20,"h":20}]"""));
+        view.SetCommands("b", Json("""[{"op":"hit","id":"zone","x":4,"y":4,"w":20,"h":20,"onEnter":"zoneIn","onLeave":"zoneOut"}]"""));
+        void Draw() => PluginRenderChecks.WithDib((dc, _, target) =>
+        {
+            target.BeginDraw(dc,64,64,96);
+            input.Begin();
+            PluginPainter.Paint(window, target, new UiThemePalette(), new(0,0,64,64), view);
+            input.End();
+            if (!target.EndDraw()) throw new Exception("Hover render failed");
+        });
+        Draw();
+        input.Move(8, 9);
+        input.Move(9, 10);
+        input.Move(40, 9); // Same region ID, different canvas.
+        input.Leave();
+        input.Leave();
+        input.Move(8, 9);
+        input.Move(26, 9);
+        input.Move(10, 11);
+        view.Lists.Clear();
+        Draw(); // Removing a hovered region must release it exactly once before suspend.
+        input.Leave();
+        input.Move(59, 9);
+        if (input.Down(new() { X = 59, Y = 9 })) throw new Exception("Hover-only scroll consumed a click");
+        input.Leave();
+        input.Clear();
+    }
+
     internal static void Run(PluginSlot slot,PluginSession session,Action<bool,string> check,Action<Action,string> reject)
     {
         var tree=new PluginUiTree(Json("""

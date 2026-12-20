@@ -6,7 +6,7 @@ internal static class PluginRenderChecks
 {
     // A private DIB exercises the actual D2D DC target and ID2D1Bitmap dirty upload
     // without a visible HWND or a GPU-specific screenshot baseline.
-    internal static void Run(PluginView view, LayeredWindow window,Action<bool,string> check)
+    internal static void WithDib(Action<nint, nint, D2dTarget> draw)
     {
         nint dc=CreateCompatibleDC(0);
         nint dib=CreateDIBSection(dc,[40,64,-64,1 | (32<<16),0,0,0,0,0,0],0,out var bits,0,0);
@@ -14,6 +14,19 @@ internal static class PluginRenderChecks
         try
         {
             using var target=new D2dTarget(D2dSharedContext.Instance);
+            draw(dc, bits, target);
+        }
+        finally
+        {
+            SelectObject(dc,old);
+            DeleteObject(dib);
+            DeleteDC(dc);
+        }
+    }
+
+    internal static void Run(PluginView view, LayeredWindow window,Action<bool,string> check) =>
+        WithDib((dc,bits,target) =>
+        {
             var theme=new UiThemePalette();
             var input=window.PluginInput=new PluginInput(window);
             bool Draw()
@@ -85,14 +98,7 @@ internal static class PluginRenderChecks
             }
             input.Clear();
             window.PluginInput=null;
-        }
-        finally
-        {
-            SelectObject(dc,old);
-            DeleteObject(dib);
-            DeleteDC(dc);
-        }
-    }
+        });
     [DllImport("gdi32")] private static extern nint CreateCompatibleDC(nint dc);
     [DllImport("gdi32")] private static extern nint CreateDIBSection(nint dc,int[] header,uint usage,out nint bits,nint section,uint offset);
     [DllImport("gdi32")] private static extern nint SelectObject(nint dc,nint obj);

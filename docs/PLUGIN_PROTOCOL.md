@@ -437,6 +437,8 @@ __declspec(dllexport) void __cdecl sr_release_stream_v1(long long stream);
 
 `text` 是上下文，`args` 前四项是相对命中区的 X、Y、宽、高（不受 DPI 影响），最后一项是动作名、change 的绑定键或键盘 Ctrl/Shift/Alt 的三位标志。非定位事件忽略坐标。`value` 可为修改值、指针按钮、滚轮刻度、虚拟键码或投放对象。输入输出沿用 v1 的字符串约定。
 
+鼠标进入与离开时，`verb` 分别为 `enter` 和 `leave`，`args[4]` 返回 `onEnter` 或 `onLeave` 声明的动作名。画布的 `hit` 指令可单独覆写这两个动作，未指定的动作沿用画布节点的声明。`node` 仍为命中区 ID。鼠标离开整个窗口时使用最后记录的指针位置计算相对坐标。
+
 每个视图初始收到 `ui.suspend`，首次实际可见发 `ui.resume`，随后以及每次视口宽高或 DPI 变化时宿主主动推送 `ui.resize`（`id` 为视图 ID，`payload` 含 `width`、`height`、`dpiScale`、`widthPx`、`heightPx`，便于响应式布局与按物理像素重建 `canvas.surface`）。最后一个承载窗口隐藏、最小化、菜单关闭或切出页面时再次发 `ui.suspend`，均带视图 `id`。挂起时插件必须停止该视图的高频更新并保持原协议心跳。宿主保留最后状态，取消绘制调度。每视图共用 16384 条指令、最多 64 份指令表。相同指令、未改变的脏区和无变化的状态补丁无需持续重绘。脏帧交由宿主窗口的 UiFrameClock 合并，随显示器刷新，不设固定 60 Hz 提交上限。每个窗口每帧最多处理 81920 个节点和指令、8192 个命中区。每个进程最多排队 16 条 UI 消息，满时通过管道施加背压。
 
 - 发送 `{"type":"events.subscribe","nodes":["foreground","volume","audio.meter"]}` 替换订阅，空数组取消。`event` 的 `node` 为主题。`app.session` 报告新播放会话 PID，`foreground` 报告前台 HWND，`device` 报告设备广播代码，`route` 是重新查询路由的通知，`volume` 返回宿主写入的百分比和静音位（逗号分隔，`text` 是相关标识），`mic.mute` 为全局麦克风静音操作结果。需要查询或改变状态时另行声明 `control.read` 或 `control.write`。

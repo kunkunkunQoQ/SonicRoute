@@ -149,7 +149,8 @@ internal sealed partial class PluginPainter
                         continue;
                     case "pop": Pop(); continue;
                     case "hit":
-                        if (enabled && Hit(n, rect, clip, cmd.Str("id"), cmd.Str("cursor") is { Length: > 0 } cur ? cur : null) is { } hit) input.Add(hit);
+                        if (enabled && Hit(n, rect, clip, cmd.Str("id"),
+                            cmd.Str("cursor") is { Length: > 0 } cur ? cur : null, cmd) is { } hit) input.Add(hit);
                         region = true;
                         continue;
                     case "rect":

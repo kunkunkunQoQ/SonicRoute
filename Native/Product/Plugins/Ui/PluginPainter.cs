@@ -84,13 +84,14 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         finally { g.PopClip(); }
     }
 
-    private PluginHit? Hit(UiElement n, UiRect r, UiRect clip, string region = "", string? cursorOverride = null)
+    private PluginHit? Hit(UiElement n, UiRect r, UiRect clip, string region = "", string? cursorOverride = null,
+        JsonElement regionData = default)
     {
         var matrix = Matrix(g.Transform);
         clip = UiData.Intersect(clip, Screen(r, matrix));
         if (clip.IsEmpty || !Matrix3x2.Invert(matrix, out var inverse)) return null;
         string cursor = cursorOverride ?? n.Style.Str("cursor", n.Data.Str("cursor"));
-        return new(view, n, context, clip, inverse, r, t, region, PluginInput.ParseCursor(cursor, n, region));
+        return new(view, n, context, clip, inverse, r, t, region, PluginInput.ParseCursor(cursor, n, region), regionData);
     }
 
     private void PaintNode(UiElement n, UiRect area, UiRect clip, bool enabled)

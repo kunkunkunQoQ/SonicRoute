@@ -498,7 +498,7 @@ foreach (var file in Directory.EnumerateFiles(AppContext.BaseDirectory))
     if (!file.EndsWith(".exe") || file == exe) File.Copy(file, Path.Combine(fixtureDir, Path.GetFileName(file)));
 string manifest = Path.Combine(fixtureDir, "plugin.json");
 File.WriteAllText(manifest, JsonSerializer.Serialize(new PluginManifest(1, "test.generator", "Input", "1", "process",
-    Path.GetFileName(exe), ["audio_source", "control", "plugins.connect"], [new("in", "audio_source", "Input")]), PluginJson.Default.PluginManifest));
+    Path.GetFileName(exe), ["audio_source", "control", "plugins.connect", "ui.page"], [new("in", "audio_source", "Input")]), PluginJson.Default.PluginManifest));
 await host.ImportAsync(fixtureDir);
 var generator = host.Slots.Last();
 const string sourceId = "plugin:test.generator/in";
@@ -508,6 +508,13 @@ await generator.SetAsync(true);
 try { await Until(() => generator.Online && generator.Log == "ok" && host.Sources.Length == 1, "source and control after high-rate peer traffic"); }
 catch { Console.WriteLine(generator.Journal.Tail(6, 180)); throw; }
 Check(generator.Journal.Tail().Contains(new string('L',40000)), "long log frame delivered intact");
+PluginUiChecks.Hover(generator);
+await Until(() => generator.Log.StartsWith("hover "), "hover frames received through the plugin pipe");
+Check(generator.Log == "hover enter/zone/4,5,20,20,enterA|leave/zone/36,5,20,20,leaveA|" +
+    "enter/zone/4,5,20,20,zoneIn|leave/zone/4,5,20,20,zoneOut|" +
+    "enter/zone/4,5,20,20,enterA|leave/zone/22,5,20,20,leaveA|" +
+    "enter/zone/6,7,20,20,enterA|leave/zone/6,7,20,20,leaveA|" +
+    "enter/rail/3,9,8,64,peek|leave/rail/3,9,8,64,done", "hover transitions: " + generator.Log);
 var source = host.Sources.Single();
 Check(source.App().IsExternal && source.App().ExternalPreferenceKey == sourceId && source.Outputs[0] == sinkId, "stable external source identity");
 await Task.Delay(300);
