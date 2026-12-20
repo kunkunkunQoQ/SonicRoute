@@ -106,7 +106,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 if (!tokens.ContainsKey("background") && _tokens != null && tokens.Count == _tokens.Count && tokens.All(p => _tokens.GetValueOrDefault(p.Key) == p.Value)) return;
                 SetTokens(tokens);
                 RebuildTheme();
-                Changed("theme", "override", slot.Manifest.Id);
+                ThemeChanged("override", slot.Host.CurrentAccent, slot.Manifest.Id);
                 Host?.PluginViewsChanged();
                 return;
             case "events.subscribe":
@@ -253,7 +253,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         foreach (int key in _keys.Keys) Host.PluginWindow.UnregisterHotkey(key);
         Host?.RefreshForegroundInterest();
         RebuildTheme();
-        if (_tokens?.Count > 0) Changed("theme", "removed", slot.Manifest.Id);
+        if (_tokens?.Count > 0) ThemeChanged("removed", slot.Host.CurrentAccent, slot.Manifest.Id);
         RefreshSessions();
         RefreshAnalysis();
         Host?.PluginViewsChanged();

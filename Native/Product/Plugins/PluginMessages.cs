@@ -4,7 +4,7 @@ namespace SonicRoute.Native.Product;
 
 internal sealed record PluginApp(uint Pid, string? Process, string Label, bool Active, string? Target,
     string? Path = null, string? WindowTitle = null, string? Group = null);
-internal sealed record PluginStatus(string Version, string Edition, string Language, string? Render, string? Capture, string[] Online, string Theme);
+internal sealed record PluginStatus(string Version, string Edition, string Language, string? Render, string? Capture, string[] Online, string Theme, string Accent);
 internal sealed record PluginRule(string Id, string Name, bool Enabled);
 internal sealed record PluginWrite(string Operation, string Result, int? Succeeded = null);
 internal sealed record PluginEndpoint(string Id, string Name, string Flow, string? RawName = null, bool Hidden = false);
@@ -13,7 +13,7 @@ internal sealed record PluginGroupResult(string Id, string Operation);
 
 internal readonly record struct PluginEvent(string? Target = null, int? Percent = null, bool? Muted = null,
     long? Pid = null, long? Hwnd = null, long? Code = null, float? Level = null, float[]? Bins = null, string? Change = null,
-    PluginEndpoint[]? Devices = null, PluginRouteInfo[]? Routes = null)
+    PluginEndpoint[]? Devices = null, PluginRouteInfo[]? Routes = null, string? Accent = null)
 {
     internal PluginFrame Frame(string topic) => new("event", Node: topic,
         Payload: JsonSerializer.SerializeToElement(this, PluginJson.Default.PluginEvent));

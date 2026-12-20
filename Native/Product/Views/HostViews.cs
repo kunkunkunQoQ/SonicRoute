@@ -304,8 +304,10 @@ internal sealed partial class ApplicationHost
 
     private void StartViews()
     {
+        var palette = Ui.UiThemePalette.Resolve(_config);
         _pluginLanguage = L10n.CurrentLanguage;
-        _pluginTheme = Ui.UiThemePalette.IsDarkTheme(_config.ThemeMode) ? "dark" : "light";
+        _pluginTheme = palette.IsDark ? "dark" : "light";
+        _pluginAccent = palette.Accent.ToHexRgb();
         _pluginPrefs = CapturePluginPreferences();
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
@@ -346,6 +348,7 @@ internal sealed partial class ApplicationHost
 
     private string? _pluginLanguage;
     private string? _pluginTheme;
+    private string? _pluginAccent;
     private PluginPreferenceSnapshot? _pluginPrefs;
 
     private PluginPreferenceSnapshot CapturePluginPreferences() => new(
@@ -455,15 +458,18 @@ internal sealed partial class ApplicationHost
 
     internal void RefreshViewThemes(bool notify = true)
     {
-        string theme = Ui.UiThemePalette.IsDarkTheme(_config.ThemeMode) ? "dark" : "light";
-        Ui.LayeredWindow.RefreshVisibleThemes(() => Ui.UiThemePalette.Resolve(_config));
+        var palette = Ui.UiThemePalette.Resolve(_config);
+        string theme = palette.IsDark ? "dark" : "light";
+        string accent = palette.Accent.ToHexRgb();
+        Ui.LayeredWindow.RefreshVisibleThemes(() => palette);
         if (!notify) return;
-        bool switched = _pluginTheme != null && _pluginTheme != theme;
+        bool changed = _pluginTheme != null && (_pluginTheme != theme || _pluginAccent != accent);
         _pluginTheme = theme;
-        if (switched && PluginHost.Current is { } plugins)
+        _pluginAccent = accent;
+        if (changed && PluginHost.Current is { } plugins)
             foreach (var slot in plugins.Slots)
                 if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
-        if (PluginUi.Active) PluginUi.Changed("theme", theme);
+        if (PluginUi.Active) PluginUi.ThemeChanged(theme, accent);
     }
 
     internal void ViewSettingsChanged()

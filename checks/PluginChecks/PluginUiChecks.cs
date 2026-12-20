@@ -164,16 +164,22 @@ internal static class PluginUiChecks
         }
         check(loadedIcon is { Width: 64, Height: 64 } iconBmp && iconBmp.BgraPixels[2] == 0xEE, "PluginDisplay.GetAppIcon prefers AppConfig.AppIcons");
         slot.Host.Config.ThemeMode = "dark";
-        var cfgDark = slot.Configuration().Theme;
+        slot.Host.Config.Accent = "#108C86";
+        var cfgDark = slot.Configuration();
         var readCaps = slot.Manifest with { Permissions = [.. slot.Manifest.Permissions, "control.read"] };
         var statusDark = JsonElement.Parse(slot.Host.ControlAsync(readCaps, new("control", Verb: "status", Args: [])).GetAwaiter().GetResult());
         slot.Host.Config.ThemeMode = "light";
-        var cfgLight = slot.Configuration().Theme;
-        check(cfgDark == "dark" && statusDark.GetProperty("theme").GetString() == "dark" && cfgLight == "light" &&
+        slot.Host.Config.Accent = "green";
+        var cfgLight = slot.Configuration();
+        var themeEv = new PluginEvent(Change: "dark", Accent: "#108C86").Frame("theme").Payload!.Value;
+        check(cfgDark.Theme == "dark" && cfgDark.Accent == "#108C86" &&
+            statusDark.GetProperty("theme").GetString() == "dark" && statusDark.GetProperty("accent").GetString() == "#108C86" &&
+            cfgLight.Theme == "light" && cfgLight.Accent == "#22C55E" &&
+            themeEv.GetProperty("change").GetString() == "dark" && themeEv.GetProperty("accent").GetString() == "#108C86" &&
             new PluginEvent(Change: "preferences", Devices: [new("{dev-out}", "Desk Speakers", "render", "Realtek Speakers", true)])
                 .Frame("device").Payload!.Value.GetProperty("devices")[0] is var evDev &&
             evDev.GetProperty("rawName").GetString() == "Realtek Speakers" && evDev.GetProperty("hidden").GetBoolean(),
-            "configure/status theme and device event rawName/hidden");
+            "configure/status/event theme+accent and device event rawName/hidden");
         var client=new PluginUi(slot,session);
         client.Apply(new("ui.set_view",Id:"first",Ui:Json("""{"slot":"main.sidebar","root":{"type":"text"}}""")));
         client.Apply(new("ui.set_view",Id:"second",Ui:Json("""{"slot":"main.sidebar","title":"Meters","titles":{"en-US":"Levels"},"root":{"type":"box"}}""")));

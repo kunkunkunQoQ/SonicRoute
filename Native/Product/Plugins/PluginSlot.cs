@@ -107,7 +107,7 @@ internal sealed partial class PluginSlot
 
     internal PluginFrame Configuration() => new("configure", Settings: Settings(), Data: Files.Data(Manifest.Id),
         Edition: BuildIdentity.Edition, Version: BuildIdentity.ProductVersion, Language: L10n.CurrentLanguage,
-        Theme: Host.CurrentTheme);
+        Theme: Host.CurrentTheme, Accent: Host.CurrentAccent);
 
     internal void Verify(string expected)
     {

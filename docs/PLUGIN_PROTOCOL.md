@@ -133,7 +133,7 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 
 1. 从环境读取 `SR_PLUGIN_PIPE`（管道短名称）和 `SR_PLUGIN_TOKEN`（32 随机字节的十六进制表示）。连接本机命名管道，使用 UTF-8、每行一个 JSON 对象、LF 结束。普通帧和握手上限 32 KiB。上行 `ui.register_view`、`ui.set_view`、`ui.patch_state`、`canvas.draw_list`、`dsp.automate`、`peer.publish`、`peer.send`、`peer.call`、`trigger`、`result`、`log`、`choices`、`events.subscribe`、`control` 可达 10 MiB。下行 `configure`、`action`、`peer.message`、`ui.event` 与带 `payload` 的帧同为 10 MiB。大小按 UTF-8 编码后含 LF 计算。单个字段和节点仍须通过下文的业务校验。不要把令牌写入参数、日志、配置或传给子进程。
 2. 启动后 5 秒内发送 `{"type":"hello","api":1,"token":"..."}`。服务器限制当前 SID，检查发起连接的 PID，恒时比较令牌并一次性消费。重新连接需由宿主重启进程。
-3. 收到 `{"type":"configure","settings":{"color":"red"},"data":"..."}` 后在 5 秒内回复 `{"type":"register","nodes":["mark"]}`。必须一次注册清单中的全部进程节点，顺序任意。混合包的 DSP 节点可以省略或一起列出。只有 control 时传空数组。`configure` 同时含 `language`、`edition`、`version`（宿主版本）与 `theme`（当前生效深浅色：`"dark"` 或 `"light"`）。切换语言、生效深浅色或配置时重发，无需重复注册。
+3. 收到 `{"type":"configure","settings":{"color":"red"},"data":"..."}` 后在 5 秒内回复 `{"type":"register","nodes":["mark"]}`。必须一次注册清单中的全部进程节点，顺序任意。混合包的 DSP 节点可以省略或一起列出。只有 control 时传空数组。`configure` 同时含 `language`、`edition`、`version`（宿主版本）、`theme`（当前生效深浅色：`"dark"` 或 `"light"`）与 `accent`（当前解析后的主强调色，如 `"#2F80ED"`）。切换语言、生效深浅色、主强调色或配置时重发，无需重复注册。
 4. 建议每 4 秒发 `{"type":"heartbeat"}`，服务器回复 pong。15 秒未收到心跳、管道中断、非法消息、普通消息超过每秒 128 条会终止本次会话。`canvas.draw_list`、`canvas.surface`、`ui.patch_state` 单独受 UI 队列和绘制预算限制。`dsp.set/get/telemetry/curve`、`osd.show`、`peer.send/publish/get`、`trigger`、`result` 不计入普通消息限速，批量消息按每 64 条约 16 ms 的节奏施加背压。DSP 请求按序执行。高频请求需要回包时请带 `id`，队列拥堵时无 ID 的回包可被省略。失败后延迟 0.5、1 秒重试，连续三次停用并保存。运行满 60 秒后的故障重新计数。手动重启只替换选定实例。
 5. 停用时宿主尝试发送 shutdown，给子进程 500 毫秒退出。收到后立即停止工作并关闭映射、事件和管道。对端关闭也应退出。控制写队列最多 64 项，排队的超 32 KiB JSON 负载帧共用 32 MiB，动作等待上限 64 个，插件应持续读管道。
 
@@ -206,7 +206,7 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 | `current`、`volume`、`mute`、`outputs-get`、`group list` | 保留原查询的 JSON 结构和字段大小写，如 `Id`、`Name`、`Percent` 和 `Muted`。`current` 可为 null |
 | `group status` | 含数值 `live`、`failed`、`unsupported`、`offline` 的对象 |
 | `group create / rename / delete / add / remove` | `{"id":"分组ID","operation":"add"}`，操作名与请求一致 |
-| `status`、`rules` | 版本、版型、语言、默认播放与录音端点、在线插件 ID 及 `theme`（`"dark"` / `"light"`），或规则 `id/name/enabled` 数组 |
+| `status`、`rules` | 版本、版型、语言、默认播放与录音端点、在线插件 ID、`theme`（`"dark"` / `"light"`）与 `accent`（解析后的 `#RRGGBB` 强调色），或规则 `id/name/enabled` 数组 |
 | `run-rule` 和普通写操作 | 成功返回 `operation/result`，规则额外含 `succeeded`。音量、静音和分组管理保持各自的结构化结果 |
 | 其余 | 字符串，如端点 ID、`"default"`、`"ok"` 或操作反馈。ID 即使形似 JSON 也保持字符串 |
 
@@ -439,7 +439,7 @@ __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, floa
 - 菜单数组也接受对象，`label/value/icon/checked/disabled/items` 表示标题、返回值、图标、勾选、禁用和子项。`separator:true` 插入分隔线。最多 6 层子菜单，合计 1024 项。
 - 进程可发 `ui.confirm`，以 `text` 给出单行提示，需要 ui.page 或 ui.modify_existing。另有 `ui.shell` 权限的进程可发 `shell.open`，`value` 必须为 HTTPS 地址，或配合 `verb:"folder"` 给出插件私有数据目录下的相对目录（根目录用 `.`）。宿主显示真实目标，确认后才打开。结果见 reply.ok。每次关闭后等待一秒。
 - 视图的 `frames:true` 启用可见时的 `ui.frame`，value 为单调时钟毫秒数字符串，跟随宿主帧调度，拥堵跳帧。静态视图请省略。
-- `events.subscribe` 默认替换，`verb:"add"` 或 `"remove"` 增量修改主题，保留未指定的参数。新增 `rule`（规则 ID 和执行结果）、`external`（Full 音频源连接/断开）、`theme`（当前生效 `"dark"` / `"light"`，或插件覆写的 `override` / `removed`）、`language`、`preferences`（`devices` / `apps`，用户修改设备或应用别名、设备显隐勾选或应用自定义图标时通知；设备侧变更同时触发 `device` 事件）、`main`、`quickpanel`、`plugin`（上下线）。JSON 用 target 和 change，文本用 text 和 value。切换语言或生效深浅色也会主动重发 configure。
+- `events.subscribe` 默认替换，`verb:"add"` 或 `"remove"` 增量修改主题，保留未指定的参数。新增 `rule`（规则 ID 和执行结果）、`external`（Full 音频源连接/断开）、`theme`（当前生效 `"dark"` / `"light"`，或插件覆写的 `override` / `removed`，JSON 负载另附当前解析后的 `accent` 十六进制色值）、`language`、`preferences`（`devices` / `apps`，用户修改设备或应用别名、设备显隐勾选或应用自定义图标时通知；设备侧变更同时触发 `device` 事件）、`main`、`quickpanel`、`plugin`（上下线）。JSON 用 target 和 change，文本用 text 和 value。切换语言、生效深浅色或主强调色也会主动重发 configure。
 
 ### 主题
 

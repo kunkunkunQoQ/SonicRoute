@@ -9,6 +9,9 @@ internal sealed partial class PluginUi
     internal static void Changed(string topic, string change, string? target = null) =>
         Publish(topic, change, target, new(target, Change: change));
 
+    internal static void ThemeChanged(string change, string? accent = null, string? target = null) =>
+        Publish("theme", change, target, new(target, Change: change, Accent: accent));
+
     internal static void Window(LayeredWindow window, bool visible)
     {
         if (!Active) return;

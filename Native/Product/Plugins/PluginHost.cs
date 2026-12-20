@@ -36,6 +36,7 @@ internal sealed partial class PluginHost : IDisposable
     internal ProductAudio Audio => _audio;
     internal AppConfig Config => Shell?.Config ?? _audio.Config;
     internal string CurrentTheme => Ui.UiThemePalette.IsDarkTheme(Config.ThemeMode) ? "dark" : "light";
+    internal string CurrentAccent => Ui.UiThemePalette.Resolve(Config).Accent.ToHexRgb();
     private readonly Func<string, Task<ControlReply>> _control;
     private readonly SemaphoreSlim _manage = new(1);
     private readonly object _graph = new();
@@ -137,7 +138,7 @@ internal sealed partial class PluginHost : IDisposable
         if (msg.Verb == "status" && msg.Args is [])
             return JsonSerializer.Serialize(new PluginStatus(BuildIdentity.ProductVersion, BuildIdentity.Edition,
                 L10n.CurrentLanguage, ProductAudio.DefaultEndpoint(Flow.Render)?.Id, ProductAudio.DefaultEndpoint(Flow.Capture)?.Id,
-                Slots.Where(s => s.Online).Select(s => s.Manifest.Id).ToArray(), CurrentTheme), PluginJson.Default.PluginStatus);
+                Slots.Where(s => s.Online).Select(s => s.Manifest.Id).ToArray(), CurrentTheme, CurrentAccent), PluginJson.Default.PluginStatus);
         if (msg.Verb == "group") return (await _audio.Groups.ControlAsync(msg.Args!, json).ConfigureAwait(false)).Text;
         if (msg.Verb == "apps" && msg.Args is { Length: <= 1 } args)
         {
