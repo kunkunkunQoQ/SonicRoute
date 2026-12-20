@@ -167,6 +167,14 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         NavigateTo(MainNavTab.Devices);
         ShowMain(0);
     }
+
+    internal void OpenPhoneRepair(string? profileId)
+    {
+        var devices = (PhoneDevicePageView)GetPage(MainNavTab.Devices);
+        devices.ShowAdbRepairPage(profileId);
+        NavigateTo(MainNavTab.Devices);
+        ShowMain(0);
+    }
 #endif
 
     internal void UpdateGroupScalars()

@@ -44,6 +44,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private readonly HashSet<string> pendingRecovery = new(StringComparer.Ordinal);
     internal bool IsDialing(string id) { lock (gate) return attempts.ContainsKey(id); }
     internal event Action? Changed;
+    internal event Action<string, SrapSession, string, string, string?>? SharingRequestStateChanged;
 
     internal SrapPhoneTransport(AndroidPhoneStore store, string directory,
         Func<CancellationToken, IAsyncEnumerable<bool>>? watchServices = null, Func<bool>? hasDiscoveryInterface = null,
@@ -286,6 +287,9 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             BoundAdbKey = current.LastDevice.IsApp ? null : AndroidDeviceIdentity.Key(current.LastDevice)
         };
         var attachment = new Attachment(device, current.AppPublicKeySha256!, session);
+        string profileId = current.Id;
+        void OnSharingState(string kind, string state, string? reason) =>
+            SharingRequestStateChanged?.Invoke(profileId, session, kind, state, reason);
         Attachment? prior;
         lock (gate)
         {
@@ -296,8 +300,9 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             online.Add(current.Id, attachment);
             session.CapabilitiesChanged += OnCapabilities;
             session.CaptureTargetsChanged += OnCapabilities;
+            session.SharingRequestStateChanged += OnSharingState;
             monitors.RemoveWhere(t => t.IsCompleted);
-            monitors.Add(Task.Run(() => MonitorAsync(current.Id, attachment)));
+            monitors.Add(Task.Run(() => MonitorAsync(current.Id, attachment, OnSharingState)));
         }
         prior?.Session.Dispose();
         // An operation racing admission can only use the attachment if the current
@@ -314,7 +319,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
 
     private void OnCapabilities() => Changed?.Invoke();
 
-    private async Task MonitorAsync(string id, Attachment attachment)
+    private async Task MonitorAsync(string id, Attachment attachment, Action<string, string, string?> onSharingState)
     {
         try
         {
@@ -340,6 +345,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         {
             attachment.Session.CapabilitiesChanged -= OnCapabilities;
             attachment.Session.CaptureTargetsChanged -= OnCapabilities;
+            attachment.Session.SharingRequestStateChanged -= onSharingState;
         }
     }
 

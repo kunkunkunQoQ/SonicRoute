@@ -15,7 +15,7 @@ internal sealed record SrapAdvertisement(string Instance, bool Pairing);
 /// <summary>Short-lived DNS-SD queries for an explicit connect operation, independent of the shared ADB cache.</summary>
 public static partial class AndroidMdnsDiscovery
 {
-    private const string PairingType = "_adb-tls-pairing._tcp";
+    internal const string PairingType = "_adb-tls-pairing._tcp";
     private const string ConnectType = AndroidWirelessConnection.ConnectType;
     private static readonly string[] AdbTypes = [PairingType, ConnectType];
     internal const string AppType = "_sonicroute._tcp";
@@ -49,6 +49,15 @@ public static partial class AndroidMdnsDiscovery
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverConnectionsAsync(CancellationToken token) =>
         CollectAsync([ConnectType], TimeSpan.FromMilliseconds(1800), settleOnFirst: false, token);
 
+    internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverPairingAsync(CancellationToken token) =>
+        CollectAsync([PairingType], TimeSpan.FromMilliseconds(1500), settleOnFirst: false, token);
+
+    internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAdbServicesAsync(TimeSpan duration, CancellationToken token) =>
+        CollectAsync(AdbTypes, duration, settleOnFirst: false, token);
+
+    internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverConnectionsQuickAsync(CancellationToken token) =>
+        CollectAsync([ConnectType], TimeSpan.FromMilliseconds(650), settleOnFirst: false, token);
+
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAllAsync(TimeSpan duration, CancellationToken token) =>
         CollectAsync(AdbTypes, duration, settleOnFirst: true, token);
 
@@ -74,6 +83,9 @@ public static partial class AndroidMdnsDiscovery
             }
         }
     }
+
+    internal static IAsyncEnumerable<bool> WatchPairingEventsAsync(CancellationToken token) =>
+        WindowsServiceBrowse.WatchAsync(PairingType + ".local", token);
 
     private static class WindowsServiceBrowse
     {
@@ -341,8 +353,8 @@ public static partial class AndroidMdnsDiscovery
                 // Use the existing bounded probe window to retry only the missing records.
                 foreach (var instance in requestedInstances)
                 {
-                    if (instance.Type == ConnectType && !resolvedConnections.Contains(instance))
-                        await socket.SendToAsync(BuildQuery(ConnectType, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
+                    if (instance.Type is ConnectType or PairingType && !resolvedConnections.Contains(instance))
+                        await socket.SendToAsync(BuildQuery(instance.Type, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
                     if (instance.Type != AppType) continue;
                     if (!appRecords.ContainsKey(instance))
                         await socket.SendToAsync(BuildQuery(AppType, instance.Name), SocketFlags.None, endpoint, token).ConfigureAwait(false);
@@ -383,7 +395,7 @@ public static partial class AndroidMdnsDiscovery
                                 await socket.SendToAsync(BuildQuery(AppType, record.Instance.Name, txt: true), SocketFlags.None, endpoint, token).ConfigureAwait(false);
                             continue;
                         }
-                        if (record.Instance.Type == ConnectType && resolvedConnections.Count < 32)
+                        if (record.Instance.Type is ConnectType or PairingType && resolvedConnections.Count < 32)
                             resolvedConnections.Add(record.Instance);
                         if (onService(record.ToService(address), address)) return;
                     }

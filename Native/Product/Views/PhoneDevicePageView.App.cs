@@ -425,8 +425,16 @@ internal sealed partial class PhoneDevicePageView
     private void RefreshSharingStatus(AndroidDevice? device)
     {
         if (_requestedSharing is not { } request) return;
-        var operations = _actions.Host.Phone.Operations;
-        if (_actions.Host.Phone.Connections.IsCurrentAudioAttachment(request.Device)
+        var phone = _actions.Host.Phone;
+        var operations = phone.Operations;
+        var liveState = phone.GetSharingState(phone.Store.Profile.Id);
+        if (liveState is { Phase: PhoneSharingPhase.Rejected or PhoneSharingPhase.Canceled or PhoneSharingPhase.Expired or PhoneSharingPhase.Failed })
+        {
+            _requestedSharing = null;
+            SetStatus(liveState.Message ?? L10n.T("Phone.SharingExpired"), error: true);
+            return;
+        }
+        if (phone.Connections.IsCurrentAudioAttachment(request.Device)
             && (ReferenceEquals(request.Device, device) || AndroidDeviceIdentity.Matches(request.Device, device))
             && !(request.Screen ? operations.CanViewSharedScreen(request.Device) :
             operations.AppCapture(request.Device)?.LocalSourceKey != null)) return;

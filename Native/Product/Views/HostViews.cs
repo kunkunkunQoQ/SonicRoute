@@ -430,6 +430,7 @@ internal sealed partial class ApplicationHost
     internal void OpenProductMain() => _feedback.Publish(FeedbackKind.OpenMain);
 #if SONICROUTE_PHONE
     internal void OpenPhoneManagement(string? profileId, bool airPlay) => EnsureMainShell().OpenPhoneDevice(profileId, airPlay);
+    internal void OpenPhoneRepair(string? profileId) => EnsureMainShell().OpenPhoneRepair(profileId);
 #endif
     internal void PreviewOsd() => _feedback.Publish(FeedbackKind.Osd, "📍", L10n.T("Exp.OsdPreview"));
     internal void PublishOsd(string title, string text, int? volume = null, bool? muted = null, bool? success = null) =>

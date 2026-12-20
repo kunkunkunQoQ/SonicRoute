@@ -174,6 +174,9 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
                 var session = AppSession?.Invoke(device) ?? throw new SrapException("unsupported");
                 AppCapturePermission.Require(session.Capabilities.Capture, app, keepPhoneAudio);
                 _appCapture = new SrapPcmCapture(session, app, _appTargetPackages);
+                _appCapture.CaptureSilencingChanged += silenced => Update(s =>
+                    generation == Volatile.Read(ref _generation) && s.State is (CaptureState.Starting or CaptureState.Receiving)
+                        ? s with { ErrorCode = silenced ? AndroidErrorCode.AudioCaptureSilenced : null } : s);
                 Log($"Start {app.Package}, playback capture, {SrapSession.PcmEncoding}, latency {streaming.AudioLatencyMode}");
             }
             else

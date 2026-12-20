@@ -4,11 +4,31 @@ using SonicRoute.Core;
 
 namespace SonicRoute.Native.Product;
 
+internal enum PhoneSharingPhase { Waiting, Reviewing, Granted, Rejected, Canceled, Expired, Failed }
+
+internal sealed record PhoneSharingRequestState(
+    string ProfileId,
+    SrapSession Session,
+    bool Screen,
+    SrapCaptureTargets? Targets,
+    string TargetLabel,
+    PhoneSharingPhase Phase,
+    long StartedTickMs,
+    long ExpiresTickMs,
+    string? Message = null)
+{
+    internal bool IsPending => Phase is PhoneSharingPhase.Waiting or PhoneSharingPhase.Reviewing;
+    internal int RemainingSeconds(long nowTickMs) =>
+        !IsPending ? 0 : (int)Math.Ceiling(Math.Max(0L, ExpiresTickMs - nowTickMs) / 1000.0);
+}
+
 internal sealed partial class PhonePreview
 {
+    private const long SharingRequestTtlMs = 60_000L;
     private readonly Dictionary<string, (SrapSession Session, string Grant)> screenRequests = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TaskCompletionSource> openingMirrors = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (SrapSession Session, SrapCaptureTargets Targets)> pendingAudioTargets = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, PhoneSharingRequestState> sharingStates = new(StringComparer.Ordinal);
 
     private (AndroidDevice Device, Task<IVirtualDisplayClient> Ready)? ExistingAdbDisplay(AndroidManagedConnection channels, bool mirror)
     {
@@ -90,6 +110,170 @@ internal sealed partial class PhonePreview
         && appTransport.Session(device)?.Capabilities.Entries.GetValueOrDefault("sharing.prompt") is
             { State: "available", Scope: "local_confirmation" };
 
+    internal bool CanCancelPhoneSharing(AndroidDevice? device) => device is { IsApp: true } && Connections.IsCurrent(device)
+        && appTransport.Session(device)?.SupportsSharingCancel == true;
+
+    internal bool HasReusableAppProjection(AndroidDevice? device) => device is { IsApp: true } && Connections.IsCurrent(device)
+        && Operations.AppCapture(device) is { Reusable: true, LocalSourceKey: not null };
+
+    internal bool NeedsMediaPermissionHint(AndroidDevice? device) => device is { IsApp: true } && Connections.IsCurrent(device)
+        && appTransport.Session(device)?.Capabilities.Entries.GetValueOrDefault("media.control") is { State: "needs_authorization" };
+
+    internal PhoneSharingRequestState? GetSharingState(string? profileId)
+    {
+        if (string.IsNullOrEmpty(profileId)) return null;
+        long now = Environment.TickCount64;
+        PhoneSharingRequestState? current;
+        bool expiredNow = false;
+        lock (sharingStates)
+        {
+            if (!sharingStates.TryGetValue(profileId, out current)) return null;
+            if (current.Session.Token.IsCancellationRequested)
+            {
+                sharingStates.Remove(profileId);
+                return null;
+            }
+            if (current.IsPending && now >= current.ExpiresTickMs)
+            {
+                current = current with { Phase = PhoneSharingPhase.Expired, Message = L10n.T("Phone.SharingExpired") };
+                sharingStates[profileId] = current;
+                expiredNow = true;
+            }
+        }
+        if (expiredNow) Notify();
+        return current;
+    }
+
+    internal void DismissSharingState(string? profileId)
+    {
+        if (string.IsNullOrEmpty(profileId)) return;
+        bool removed;
+        lock (sharingStates) removed = sharingStates.Remove(profileId);
+        if (removed) Notify();
+    }
+
+    internal void RecordSharingError(string? profileId, AndroidDevice device, bool screen, SrapCaptureTargets? targets, string message)
+    {
+        if (string.IsNullOrEmpty(profileId) || appTransport.Session(device) is not { } session) return;
+        long now = Environment.TickCount64;
+        string label = ResolveSharingTargetLabel(device, screen, targets);
+        lock (sharingStates)
+        {
+            sharingStates[profileId] = new PhoneSharingRequestState(
+                profileId, session, screen, targets, label, PhoneSharingPhase.Failed, now, now, message);
+        }
+        Notify();
+    }
+
+    internal async Task CancelSharingRequestAsync(AndroidDevice device, CancellationToken cancel)
+    {
+        var channels = Connections.Get(device);
+        var appDevice = channels.App;
+        string? profileId = channels.Profile?.Id;
+        if (appDevice == null || profileId == null || appTransport.Session(appDevice) is not { } session)
+        {
+            DismissSharingState(profileId);
+            return;
+        }
+        PhoneSharingRequestState? active;
+        lock (sharingStates) sharingStates.TryGetValue(profileId, out active);
+        lock (pendingAudioTargets)
+        {
+            if (pendingAudioTargets.TryGetValue(profileId, out var pending) && ReferenceEquals(pending.Session, session))
+                pendingAudioTargets.Remove(profileId);
+        }
+        DismissSharingState(profileId);
+        if (active == null || !session.SupportsSharingCancel) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancel, session.Token);
+        try { await session.CancelSharingAsync(active.Screen ? "screen" : "audio", linked.Token).ConfigureAwait(false); }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException) { }
+    }
+
+    private string ResolveSharingTargetLabel(AndroidDevice device, bool screen, SrapCaptureTargets? targets)
+    {
+        if (screen) return L10n.T("Phone.SrapScreenSharing");
+        if (targets == null || targets.DeviceMedia || targets.AppKeys.Count == 0)
+            return Store.GetDisplayName(device);
+        return FormatAppCaptureTargetDisplay(device, targets).DisplayName;
+    }
+
+    private void RecordSharingWaiting(string? profileId, AndroidDevice device, SrapSession session, bool screen, SrapCaptureTargets? targets)
+    {
+        if (string.IsNullOrEmpty(profileId)) return;
+        long now = Environment.TickCount64;
+        string label = ResolveSharingTargetLabel(device, screen, targets);
+        lock (sharingStates)
+        {
+            sharingStates[profileId] = new PhoneSharingRequestState(
+                profileId, session, screen, targets, label, PhoneSharingPhase.Waiting, now, now + SharingRequestTtlMs);
+        }
+        Notify();
+    }
+
+    private void OnSharingRequestStateChanged(string profileId, SrapSession session, string kind, string state, string? reason)
+    {
+        bool isScreen = kind == "screen";
+        bool changed = false;
+        lock (sharingStates)
+        {
+            if (!sharingStates.TryGetValue(profileId, out var current)
+                || !ReferenceEquals(current.Session, session)
+                || current.Screen != isScreen)
+                return;
+            long now = Environment.TickCount64;
+            PhoneSharingRequestState? next = state switch
+            {
+                "reviewing" => current with { Phase = PhoneSharingPhase.Reviewing, ExpiresTickMs = Math.Max(current.ExpiresTickMs, now + 30_000L) },
+                "granted" => null,
+                "rejected" => current with { Phase = PhoneSharingPhase.Rejected, Message = string.Format(L10n.T("Phone.SharingRejectedFormat"), current.TargetLabel) },
+                "canceled" => current with { Phase = PhoneSharingPhase.Canceled, Message = string.Format(L10n.T("Phone.SharingCanceledFormat"), current.TargetLabel) },
+                "expired" => current with { Phase = PhoneSharingPhase.Expired, Message = L10n.T("Phone.SharingExpired") },
+                _ => current
+            };
+            if (next == null)
+            {
+                sharingStates.Remove(profileId);
+                changed = true;
+            }
+            else if (!Equals(next, current))
+            {
+                sharingStates[profileId] = next;
+                changed = true;
+            }
+        }
+        if (state is "rejected" or "canceled" or "expired")
+        {
+            lock (pendingAudioTargets)
+            {
+                if (pendingAudioTargets.TryGetValue(profileId, out var pending) && ReferenceEquals(pending.Session, session))
+                    pendingAudioTargets.Remove(profileId);
+            }
+        }
+        if (changed) Notify();
+    }
+
+    private void ReconcileSharingStates()
+    {
+        lock (sharingStates)
+        {
+            foreach (var (profileId, current) in sharingStates.ToArray())
+            {
+                if (current.Session.Token.IsCancellationRequested)
+                {
+                    sharingStates.Remove(profileId);
+                    continue;
+                }
+                if (current.IsPending)
+                {
+                    bool satisfied = current.Screen
+                        ? current.Session.ScreenGrant != null
+                        : current.Session.Capabilities.Capture is { LocalSourceKey: not null };
+                    if (satisfied) sharingStates.Remove(profileId);
+                }
+            }
+        }
+    }
+
     internal bool CanRequestCooperativeAppAudio(AndroidDevice device)
     {
         var target = device.IsApp ? (Connections.IsCurrent(device) ? device : null) : Connections.BoundAppForAudio(device);
@@ -104,13 +288,15 @@ internal sealed partial class PhonePreview
     {
         if (!CanRequestPhoneSharing(device) || appTransport.Session(device) is not { } session)
             throw new SrapException("permission_required");
-        if (!screen && targets != null && Store.FindProfile(device) is { Id: var profileId })
+        string? profileId = Store.FindProfile(device)?.Id;
+        if (!screen && targets != null && profileId != null)
         {
             lock (pendingAudioTargets) pendingAudioTargets[profileId] = (session, targets);
         }
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel, session.Token, Connections.OperationToken(device));
         string kind = screen ? "screen" : "audio";
         await session.RequestSharingAsync(kind, screen ? null : targets, request.Token).ConfigureAwait(false);
+        RecordSharingWaiting(profileId, device, session, screen, screen ? null : targets);
     }
 
     internal Task RequestCooperativeAppAudioAsync(AndroidDevice device, CancellationToken cancel) =>
@@ -121,13 +307,15 @@ internal sealed partial class PhonePreview
         var target = device.IsApp ? (Connections.IsCurrent(device) ? device : null) : Connections.BoundAppForAudio(device);
         if (target == null || appTransport.Session(target) is not { } session || !CanRequestCooperativeAppAudio(device))
             throw new SrapException("permission_required");
-        if (targets != null && Store.FindProfile(target) is { Id: var profileId })
+        string? profileId = Store.FindProfile(target)?.Id;
+        if (targets != null && profileId != null)
         {
             lock (pendingAudioTargets) pendingAudioTargets[profileId] = (session, targets);
         }
         using var request = CancellationTokenSource.CreateLinkedTokenSource(cancel, session.Token,
             device.IsApp ? Connections.OperationToken(device) : token);
         await session.RequestSharingAsync("audio", targets, request.Token).ConfigureAwait(false);
+        RecordSharingWaiting(profileId, target, session, screen: false, targets);
     }
 
     internal AndroidAudioSource? FindActiveAppCapture(AndroidDevice device) =>

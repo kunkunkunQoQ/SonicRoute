@@ -193,6 +193,7 @@ internal static partial class Program
             if (args.Length > 0 && args[0] == "--default-output") { await DefaultOutputAsync(args[1]); return 0; }
             if (args.Length > 0 && args[0] == "--self-impl-fixes") { await SelfImplementationFixesAsync(args[1]); return 0; }
             if (args is ["--direct-adb"]) { await CheckDirectAndArbitratedTransportAsync(); return 0; }
+            if (args is ["--adb-wire"]) { await CheckAdbSocketClientAsync(); await CheckDirectAdbAsync(); return 0; }
             if (args is ["--socket-generation"]) { await CheckSocketGenerationAsync(); return 0; }
             if (args is ["--socket-generation-server", var port, var hardware]) { await RunSocketGenerationServerAsync(int.Parse(port), hardware); return 0; }
             if (args.Length > 0 && args[0] == "--stream-settings") { await StreamSettingsAsync(args[1]); return 0; }

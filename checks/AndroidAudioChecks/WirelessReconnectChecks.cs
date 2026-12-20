@@ -11,7 +11,8 @@ internal static partial class Program
         const BindingFlags fields = BindingFlags.Instance | BindingFlags.NonPublic;
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         foreach (var mode in new[] { "late listener", "first handshake fails", "late service", "incoming hint", "no service",
-            "offline port", "handshake rejected", "wrong identity", "wrong user", "timeout", "cancel" })
+            "offline port", "handshake rejected", "tls explicit rejected", "tls post-stls closed", "tls port closed after first",
+            "external failed to authenticate", "wrong identity", "wrong user", "timeout", "cancel" })
         {
             using var listener = new TcpListener(IPAddress.Loopback, 0);
             listener.Server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
@@ -30,6 +31,14 @@ internal static partial class Program
                 if (args[0] != "connect" || args[1] != address) throw new InvalidOperationException("Unexpected command");
                 ++dials;
                 if ((mode == "first handshake fails" && dials == 1) || mode == "handshake rejected") throw new IOException("Transient");
+                if (mode == "tls explicit rejected") throw new AdbTlsAuthenticationException("TLS alert", isExplicitAlert: true);
+                if (mode == "tls post-stls closed") throw new AdbTlsAuthenticationException("TLS closed", isExplicitAlert: false);
+                if (mode == "tls port closed after first")
+                {
+                    if (dials == 1) listener.Stop();
+                    throw new AdbTlsAuthenticationException("TLS closed", isExplicitAlert: false);
+                }
+                if (mode == "external failed to authenticate") return Task.FromResult("failed to authenticate to " + address);
                 if (mode != "timeout") list = [saved with { Serial = address, State = "device", HardwareId = mode == "wrong identity" ? "other" : saved.HardwareId,
                     AndroidUserId = mode == "wrong user" ? 10 : 0 }];
                 return Task.FromResult("connected to " + address);
@@ -51,7 +60,7 @@ internal static partial class Program
             };
             typeof(AndroidWirelessConnection).GetField("_devices", fields)!.SetValue(wireless, read);
             typeof(AndroidWirelessConnection).GetField("_browseConnections", fields)!.SetValue(wireless, browse);
-            if (mode is "late service" or "incoming hint" or "no service" or "cancel")
+            if (mode is "late service" or "incoming hint" or "no service" or "cancel" or "tls explicit rejected" or "tls post-stls closed" or "tls port closed after first" or "external failed to authenticate")
                 saved = saved with { Serial = "adb-test-phone-old." + type };
             try
             {
@@ -67,6 +76,9 @@ internal static partial class Program
                     "no service" => code == AndroidErrorCode.WifiServiceMissing && browses == 3 && dials == 0,
                     "offline port" => code == AndroidErrorCode.WifiEndpointUnreachable && dials == 0,
                     "handshake rejected" => code == AndroidErrorCode.WifiHandshakeFailed && dials == 3,
+                    "tls explicit rejected" or "external failed to authenticate" => code == AndroidErrorCode.WifiTlsRejected && AndroidError.IsTrustConfirmed(ex) && dials == 1 && waits == 0,
+                    "tls post-stls closed" => code == AndroidErrorCode.WifiTlsRejected && AndroidError.IsTrustConfirmed(ex) && dials == 2 && waits == 1,
+                    "tls port closed after first" => code != AndroidErrorCode.WifiTlsRejected && !AndroidError.IsTrustConfirmed(ex),
                     "wrong identity" or "wrong user" => code == AndroidErrorCode.WifiIdentityConflict && dials == 1 && waits == 0,
                     "timeout" => code == AndroidErrorCode.WifiTransportTimeout && dials == 1,
                     _ => false

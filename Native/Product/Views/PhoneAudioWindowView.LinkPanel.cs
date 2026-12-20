@@ -18,7 +18,7 @@ internal sealed partial class PhoneAudioWindowView
     private UiTransition _linkBluetoothSwitch, _linkWindowsSwitch, _linkAirPlaySwitch;
 
     private static UiRect LinkPanelBounds(float width, float height) =>
-        new(PanelPaddingX, PanelPaddingY, width - 2 * PanelPaddingX, MathF.Max(1f, height - 2 * PanelPaddingY - 42f));
+        new(PanelPaddingX, PanelPaddingY, width - 2 * PanelPaddingX, MathF.Max(1f, height - 2 * PanelPaddingY - 46f));
 
     private void RefreshLinkSubscriptions()
     {

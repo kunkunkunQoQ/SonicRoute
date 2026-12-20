@@ -444,17 +444,50 @@ public enum AndroidErrorCode
     WifiEndpointUnreachable,
     WifiHandshakeFailed,
     WifiIdentityConflict,
-    WifiTransportTimeout
+    WifiTransportTimeout,
+    PairAddressIsConnectPort,
+    PairWrongPassword,
+    PairClientStartFailed,
+    ConnectAddressIsPairingPort,
+    WifiTlsRejected
 }
 
 public static class AndroidError
 {
     private const string CodeKey = "AndroidErrorCode";
+    private const string TrustConfirmedKey = "AndroidTrustConfirmed";
+    private const string PairHandshakeClosedKey = "AndroidPairHandshakeClosed";
 
     public static T WithCode<T>(T exception, AndroidErrorCode code) where T : Exception
     {
         exception.Data[CodeKey] = (int)code;
         return exception;
+    }
+
+    internal static T WithTrustConfirmed<T>(T exception) where T : Exception
+    {
+        exception.Data[TrustConfirmedKey] = true;
+        return exception;
+    }
+
+    internal static bool IsTrustConfirmed(Exception? exception)
+    {
+        for (var cur = exception; cur != null; cur = cur.InnerException)
+            if (cur.Data[TrustConfirmedKey] is true) return true;
+        return false;
+    }
+
+    internal static T WithPairHandshakeClosed<T>(T exception) where T : Exception
+    {
+        exception.Data[PairHandshakeClosedKey] = true;
+        return exception;
+    }
+
+    internal static bool IsPairHandshakeClosed(Exception? exception)
+    {
+        for (var cur = exception; cur != null; cur = cur.InnerException)
+            if (cur.Data[PairHandshakeClosedKey] is true) return true;
+        return false;
     }
 
     public static bool TryGetCode(Exception? exception, out AndroidErrorCode code)

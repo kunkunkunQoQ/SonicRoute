@@ -7,6 +7,8 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
+internal enum PhoneDropAction { ComputerOnly, SharedPlay, AppReplace, AppAdd, RequestConsent }
+
 /// <summary>
 /// Screen-space cross-device drag coordinator between QuickPanelWindow (PC apps) and PhoneAudioWindowView drop zones.
 /// Pure managed state with zero idle timers, reflection, or unsafe code.
@@ -41,13 +43,22 @@ internal static class CrossDeviceDragHost
         return localX >= 0 && localX < window.WidthDip && localY >= 0 && localY < window.HeightDip;
     }
 
-    internal static async Task FinishAndroidDropAsync(ApplicationHost host, AndroidDevice device, AndroidApp app, bool? shared, int x, int y, bool returnToPhone = false)
+    internal static async Task FinishAndroidDropAsync(
+        ApplicationHost host,
+        AndroidDevice device,
+        AndroidApp app,
+        bool? shared,
+        int x,
+        int y,
+        bool returnToPhone = false,
+        PhoneDropAction? appDropAction = null,
+        bool fromQuickPanel = false)
     {
         try
         {
             if (returnToPhone)
             {
-                if (device.IsApp && !app.IsDeviceAudio
+                if (device.IsApp && !fromQuickPanel && !app.IsDeviceAudio
                     && host.Phone.FindActiveAppCapture(device) is { CaptureTargets: { DeviceMedia: false, AppKeys.Count: > 1 } multi }
                     && multi.ContainsApp(app.Package))
                 {
@@ -75,8 +86,13 @@ internal static class CrossDeviceDragHost
                         bool busy = false;
                         try { await host.Phone.RequestPhoneSharingAsync(sharer, screen: false, host.Phone.Lifetime, requestedTargets).ConfigureAwait(false); }
                         catch (SrapException srap) when (srap.Code == "busy") { busy = true; }
-                        string notice = L10n.T(busy ? "Phone.SharingBusy" : "Phone.WaitPhoneSharing");
-                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: true));
+                        string targetLabel = app.IsDeviceAudio ? host.Phone.Store.GetDisplayName(sharer) : app.Name;
+                        string notice = busy
+                            ? L10n.T("Phone.SharingBusy")
+                            : string.Format(L10n.T("Phone.WaitPhoneSharingFormat"), targetLabel);
+                        if (busy && host.Phone.Store.FindProfile(sharer)?.Id is { } busyProfile)
+                            host.Phone.RecordSharingError(busyProfile, sharer, screen: false, requestedTargets, notice);
+                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: !busy));
                         return;
                     }
                     throw new SrapException("permission_required");
@@ -95,9 +111,13 @@ internal static class CrossDeviceDragHost
                         {
                             await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.WholeDevice, "replace", host.Phone.Lifetime).ConfigureAwait(false);
                         }
-                        else if (currentTargets is { DeviceMedia: false } currentApps)
+                        else if (appDropAction == PhoneDropAction.AppReplace)
                         {
-                            if (!currentApps.ContainsApp(app.Package))
+                            await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.ForApps([app.Package]), "replace", host.Phone.Lifetime).ConfigureAwait(false);
+                        }
+                        else if (appDropAction == PhoneDropAction.AppAdd || currentTargets is { DeviceMedia: false })
+                        {
+                            if (currentTargets?.ContainsApp(app.Package) != true)
                                 await host.Phone.SetAppCaptureTargetsAsync(device, SrapCaptureTargets.ForApps([app.Package]), "add", host.Phone.Lifetime).ConfigureAwait(false);
                         }
                         else
@@ -124,7 +144,7 @@ internal static class CrossDeviceDragHost
                         try { await host.Phone.RequestCooperativeAppAudioAsync(device, host.Phone.Lifetime, requestedTargets).ConfigureAwait(false); }
                         catch (SrapException srap) when (srap.Code == "busy") { busy = true; }
                         string notice = L10n.T(busy ? "Phone.SharingBusy" : "Phone.CooperativeAppAudioRequested");
-                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: true));
+                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: !busy));
                         return;
                     }
                     throw;
@@ -134,11 +154,41 @@ internal static class CrossDeviceDragHost
             {
                 if (!host.Phone.Connections.IsCurrent(device)) throw new SrapException("stale_session");
                 if (app.IsDeviceAudio)
-                    await host.Phone.ShowMirrorAsync(device, x, y, host.Phone.Lifetime).ConfigureAwait(false);
+                {
+                    if (host.Phone.Connections.ForFeature(device, PhoneFeature.SharedScreen) != null)
+                    {
+                        await host.Phone.ShowMirrorAsync(device, x, y, host.Phone.Lifetime).ConfigureAwait(false);
+                    }
+                    else if (host.Phone.Connections.ForFeature(device, PhoneFeature.SharingRequest) is { } sharer)
+                    {
+                        bool busy = false;
+                        try { await host.Phone.RequestPhoneSharingAsync(sharer, screen: true, host.Phone.Lifetime).ConfigureAwait(false); }
+                        catch (SrapException srap) when (srap.Code == "busy") { busy = true; }
+                        string notice = L10n.T(busy ? "Phone.SharingBusy" : "Phone.WaitPhoneScreenSharing");
+                        if (busy && host.Phone.Store.FindProfile(sharer)?.Id is { } busyProfile)
+                            host.Phone.RecordSharingError(busyProfile, sharer, screen: true, null, notice);
+                        host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), notice, success: !busy));
+                    }
+                    else
+                    {
+                        throw new SrapException("unsupported");
+                    }
+                }
                 else
                 {
-                    var display = host.Phone.Connections.ForFeature(device, PhoneFeature.VirtualDisplay)
-                        ?? throw new SrapException("unsupported");
+                    var display = host.Phone.Connections.ForFeature(device, PhoneFeature.VirtualDisplay);
+                    if (display == null)
+                    {
+                        if (device.IsApp)
+                        {
+                            string hint = L10n.T("Phone.AppVirtualDisplayRequiresAdb");
+                            if (host.Phone.Store.FindProfile(device)?.Id is { } pid)
+                                host.Phone.RecordSharingError(pid, device, screen: true, null, hint);
+                            host.TryPost(() => host.PublishOsd(L10n.T("Phone.AudioWindowTitle"), hint, success: false));
+                            return;
+                        }
+                        throw new SrapException("unsupported");
+                    }
                     await host.Phone.OpenDisplayAsync(display, app, x, y).ConfigureAwait(false);
                 }
             }

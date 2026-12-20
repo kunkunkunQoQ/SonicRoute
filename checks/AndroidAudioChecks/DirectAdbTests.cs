@@ -162,19 +162,19 @@ internal static partial class Program
                         accepted.GetStream(), serverCert, "482913", "adb-loopback-guid", default).ConfigureAwait(false);
                 });
 
-                bool clientFailed = false;
+                bool clientWrongPassword = false;
                 try
                 {
                     await SspiPairingTls.PairAsync("127.0.0.1", port, "999999", clientKeyStore, default).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is CryptographicException or IOException)
                 {
-                    clientFailed = true;
+                    clientWrongPassword = AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.PairWrongPassword;
                 }
                 bool serverFailed = false;
                 try { await rejectAccept.ConfigureAwait(false); }
                 catch (Exception ex) when (ex is CryptographicException or IOException) { serverFailed = true; }
-                Check(clientFailed && serverFailed, "SspiPairingTls rejects mismatched 6-digit pairing code");
+                Check(clientWrongPassword && serverFailed, "SspiPairingTls rejects mismatched 6-digit pairing code with PairWrongPassword");
             }
             finally
             {
@@ -267,6 +267,52 @@ internal static partial class Program
                     && !string.IsNullOrEmpty(mux.PeerCertificateSha256)
                     && tlsShell.Output == "tls_ok\n",
                     "AdbMuxConnection upgrades STLS to TLS 1.3 mTLS and runs encrypted shell commands");
+            }
+
+            // 3) STLS -> TLS 1.3 peer closes immediately after client cert check fails -> classified as AdbTlsAuthenticationException / WifiTlsRejected
+            using (var rejectListener = new TcpListener(IPAddress.Loopback, 0))
+            {
+                rejectListener.Start();
+                int rejectPort = ((IPEndPoint)rejectListener.LocalEndpoint).Port;
+                var rejectServer = Task.Run(async () =>
+                {
+                    using var accepted = await rejectListener.AcceptTcpClientAsync().ConfigureAwait(false);
+                    var raw = accepted.GetStream();
+                    byte[] hdr = new byte[24];
+                    await raw.ReadExactlyAsync(hdr).ConfigureAwait(false);
+                    AdbPacketHeader.TryParse(hdr, out var cnxn);
+                    if (cnxn.DataLength > 0) await raw.ReadExactlyAsync(new byte[cnxn.DataLength]).ConfigureAwait(false);
+                    byte[] stls = new byte[24];
+                    AdbPacketHeader.Create(AdbCommands.Stls, AdbMuxConnection.StlsVersion, 0, ReadOnlySpan<byte>.Empty, computeChecksum: true).WriteTo(stls);
+                    await raw.WriteAsync(stls).ConfigureAwait(false);
+                    await raw.FlushAsync().ConfigureAwait(false);
+                    await raw.ReadExactlyAsync(hdr).ConfigureAwait(false);
+                    using var ssl = new SslStream(raw, leaveInnerStreamOpen: false, (_, _, _, _) => false);
+                    try
+                    {
+                        await ssl.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+                        {
+                            ServerCertificate = serverCert,
+                            ClientCertificateRequired = true,
+                            EnabledSslProtocols = SslProtocols.Tls13,
+                            CertificateRevocationCheckMode = X509RevocationMode.NoCheck
+                        }).ConfigureAwait(false);
+                    }
+                    catch { }
+                });
+                var rejectLink = await OpenClientLinkAsync(rejectPort, supportsTlsUpgrade: true).ConfigureAwait(false);
+                bool gotTlsReject = false;
+                try
+                {
+                    await using var _ = await AdbMuxConnection.ConnectAsync(rejectLink, keyStore).ConfigureAwait(false);
+                }
+                catch (AdbTlsAuthenticationException ex)
+                {
+                    gotTlsReject = AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.WifiTlsRejected;
+                }
+                finally { await rejectLink.DisposeAsync().ConfigureAwait(false); }
+                await rejectServer.ConfigureAwait(false);
+                Check(gotTlsReject, "AdbMuxConnection classifies post-STLS client certificate rejection as WifiTlsRejected");
             }
         }
         finally

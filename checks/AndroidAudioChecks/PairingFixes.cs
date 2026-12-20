@@ -174,6 +174,7 @@ internal static partial class Program
             "an unverified external identity is rejected before stopping audio, pushing helpers or changing pairing");
 
         await CheckSharedReconnectAsync(runtime).WaitAsync(safety.Token);
+        await CheckPairingErrorClassificationAndGuardsAsync(output).WaitAsync(safety.Token);
         await CheckConnectionRegressionsAsync().WaitAsync(safety.Token);
         await CheckDeviceDiscoveryAsync().WaitAsync(safety.Token);
         await CheckSspiPairingLoopbackAsync().WaitAsync(safety.Token);
@@ -183,6 +184,87 @@ internal static partial class Program
             SharedAdbAccess = false, VirtualDeadlineClock = true, TlsLoopback = true, SyntheticKeyFilesRemoved = true
         }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"PASS {_checks} pairing fix assertions; no real phone, user keys or shared ADB access.");
+    }
+
+    private static async Task CheckPairingErrorClassificationAndGuardsAsync(string output)
+    {
+        // External ADB error classification: Wrong password vs Unable to start pairing client vs Connect port guard
+        var wrongPw = new AndroidWirelessConnection((_, _) => Task.FromResult("Failed: Wrong password or connection was dropped."));
+        AndroidErrorCode? code = null;
+        try { await wrongPw.PairCodeAsync("192.0.2.10:37000", "123456", default); }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out var c)) { code = c; }
+        Check(code == AndroidErrorCode.PairWrongPassword, "external ADB Wrong password maps to PairWrongPassword");
+
+        var startFailed = new AndroidWirelessConnection((_, _) => Task.FromResult("Failed: Unable to start pairing client."));
+        code = null;
+        try { await startFailed.PairCodeAsync("192.0.2.10:37000", "123456", default); }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out var c)) { code = c; }
+        Check(code == AndroidErrorCode.PairClientStartFailed, "external ADB Unable to start pairing client maps to PairClientStartFailed");
+
+        int pairCalls = 0;
+        var guarded = new AndroidWirelessConnection((_, _) => { pairCalls++; return Task.FromResult("Successfully paired"); });
+        code = null;
+        try
+        {
+            await guarded.PairCodeAsync("192.0.2.10:41234", "123456", default,
+                knownConnectAddresses: new HashSet<string>(StringComparer.Ordinal) { "192.0.2.10:41234" }, skipConnectGuard: false);
+        }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out var c)) { code = c; }
+        Check(code == AndroidErrorCode.PairAddressIsConnectPort && pairCalls == 0,
+            "L1 connect-port guard blocks pairing against a known _adb-tls-connect endpoint without dialing");
+
+        // L2 protocol probe: fake STLS responder identifies a connect port even without mDNS
+        using var stlsListener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        stlsListener.Start();
+        string stlsAddr = stlsListener.LocalEndpoint.ToString()!;
+        var serveStls = Task.Run(async () =>
+        {
+            using var accepted = await stlsListener.AcceptTcpClientAsync();
+            var stream = accepted.GetStream();
+            byte[] rx = new byte[24];
+            await stream.ReadExactlyAsync(rx);
+            byte[] tx = new byte[24];
+            AdbPacketHeader.Create(AdbCommands.Stls, AdbMuxConnection.StlsVersion, 0, ReadOnlySpan<byte>.Empty, computeChecksum: true).WriteTo(tx);
+            await stream.WriteAsync(tx);
+            await stream.FlushAsync();
+        });
+        bool isConnectPort = await AndroidWirelessConnection.ProbeIsAdbConnectPortAsync(stlsAddr, default);
+        await serveStls;
+        Check(isConnectPort, "L2 protocol probe detects an ADB connect port replying STLS");
+
+        // Reverse guard: ConnectAsync blocks a known pairing port and maps external failed to authenticate
+        var connectTest = new AndroidWirelessConnection((_, _) => Task.FromResult("failed to authenticate to 192.0.2.10:41234"));
+        code = null;
+        try
+        {
+            await connectTest.ConnectAsync("192.0.2.10:37000", default,
+                knownPairingAddresses: new HashSet<string>(StringComparer.Ordinal) { "192.0.2.10:37000" });
+        }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out var c)) { code = c; }
+        Check(code == AndroidErrorCode.ConnectAddressIsPairingPort, "ConnectAsync rejects a known pairing port with ConnectAddressIsPairingPort");
+
+        code = null;
+        try { await connectTest.ConnectAsync("192.0.2.10:41234", default); }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out var c)) { code = c; }
+        Check(code == AndroidErrorCode.WifiTlsRejected, "ConnectAsync classifies external failed-to-authenticate as WifiTlsRejected");
+
+        // Persistent AdbWirelessPairingRequired: survives reload, preserved by USB, cleared by live Wi-Fi
+        string storePath = Path.Combine(output, "pairing-required-store.json");
+        var store = new AndroidPhoneStore(storePath);
+        var wifiDev = new AndroidDevice("192.0.2.10:41234", "Pixel", "device", true, HardwareId: "hw-pair-flag") { IdentityFingerprint = new string('a', 64) };
+        store.RememberDevice(wifiDev);
+        string id = store.Profile.Id;
+        store.SetAdbWirelessPairingRequired(id, true);
+        await store.FlushAsync();
+        var reloaded = new AndroidPhoneStore(storePath);
+        Check(reloaded.Profile.AdbWirelessPairingRequired, "AdbWirelessPairingRequired persists across store reload");
+
+        var usbDev = new AndroidDevice("hw-pair-flag", "Pixel", "device", false, HardwareId: "hw-pair-flag") { IdentityFingerprint = new string('a', 64) };
+        reloaded.RememberDevice(usbDev);
+        Check(reloaded.Profile.AdbWirelessPairingRequired, "USB connection does not clear AdbWirelessPairingRequired");
+
+        reloaded.RememberDevice(wifiDev with { Serial = "192.0.2.10:45678" });
+        Check(!reloaded.Profile.AdbWirelessPairingRequired, "verified live Wi-Fi ADB connection clears AdbWirelessPairingRequired");
     }
 
     private sealed class PairingTestClock : TimeProvider

@@ -31,15 +31,23 @@ internal sealed partial class SrapSession : IDisposable
     private int disposed;
     private SrapCapabilitySnapshot capabilities;
     private SrapCaptureTargets? captureTargets;
+    private bool captureSilenced;
     internal SrapCapabilitySnapshot Capabilities => Volatile.Read(ref capabilities);
     internal SrapCaptureTargets? CaptureTargets => Volatile.Read(ref captureTargets);
+    internal bool CaptureSilenced => Volatile.Read(ref captureSilenced);
     internal bool SupportsDynamicCaptureTargets => Capabilities.Capture?.SupportsDynamicTargets == true;
     internal bool SupportsSharingTargets => Capabilities.Entries.TryGetValue("sharing.prompt", out var cap)
         && cap is { State: "available", Scope: "local_confirmation" } && cap.Limits?.GetValueOrDefault("targets") == "1";
+    internal bool SupportsSharingStatus => Capabilities.Entries.TryGetValue("sharing.prompt", out var cap)
+        && cap is { State: "available", Scope: "local_confirmation" } && cap.Limits?.GetValueOrDefault("status") == "1";
+    internal bool SupportsSharingCancel => Capabilities.Entries.TryGetValue("sharing.prompt", out var cap)
+        && cap is { State: "available", Scope: "local_confirmation" } && cap.Limits?.GetValueOrDefault("cancel") == "1";
     internal long CatalogEpoch => Capabilities.CatalogEpoch;
     internal Task<string?> Completion { get; }
     internal event Action? CapabilitiesChanged;
     internal event Action? CaptureTargetsChanged;
+    internal event Action<string, string, string?>? SharingRequestStateChanged;
+    internal event Action<bool>? CaptureSilencedChanged;
     internal event Action? MediaChanged;
     internal event Action<JsonElement>? StreamEvent;
     internal event Action<string, long?>? RequestSent;
@@ -240,7 +248,15 @@ internal sealed partial class SrapSession : IDisposable
                                 update.Capabilities.GetValueOrDefault("catalog.apps"));
                             Volatile.Write(ref capabilities, new SrapCapabilitySnapshot(update.Revision, update.Capabilities,
                                 previous.CatalogEpoch + (sameCatalog ? 0 : 1)));
-                            if (Capabilities.Capture == null) Volatile.Write(ref captureTargets, null);
+                            if (Capabilities.Capture == null)
+                            {
+                                Volatile.Write(ref captureTargets, null);
+                                if (Volatile.Read(ref captureSilenced))
+                                {
+                                    Volatile.Write(ref captureSilenced, false);
+                                    CaptureSilencedChanged?.Invoke(false);
+                                }
+                            }
                             Volatile.Read(ref aliasExchange)?.Fail(Capabilities.Allows(AliasCapability) ? "stale_session" : "permission_lost");
                             CapabilitiesChanged?.Invoke();
                         }
@@ -263,6 +279,21 @@ internal sealed partial class SrapSession : IDisposable
                         {
                             Volatile.Write(ref captureTargets, parsedTargets);
                             CaptureTargetsChanged?.Invoke();
+                        }
+                        if (name == "sharing.request.state" && Text(body, "kind") is ("audio" or "screen")
+                            && Text(body, "state") is { Length: > 0 } sharingState)
+                        {
+                            SharingRequestStateChanged?.Invoke(Text(body, "kind")!, sharingState, Text(body, "reason"));
+                        }
+                        if (name == "audio.capture.silenced" && body.TryGetProperty("silenced", out var silencedField)
+                            && silencedField.ValueKind is JsonValueKind.True or JsonValueKind.False)
+                        {
+                            bool nowSilenced = silencedField.ValueKind == JsonValueKind.True;
+                            if (Volatile.Read(ref captureSilenced) != nowSilenced)
+                            {
+                                Volatile.Write(ref captureSilenced, nowSilenced);
+                                CaptureSilencedChanged?.Invoke(nowSilenced);
+                            }
                         }
                         if (name == "alias.bind.proof") Volatile.Read(ref aliasExchange)?.Proof(body);
                         break;

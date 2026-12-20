@@ -112,6 +112,7 @@ internal static partial class Program
             "a verified live connection takes precedence over the saved port and does not open another ADB connection");
 
         await CheckReconnectRetriesAsync();
+        await CheckPairingMdnsDiscoveryAsync();
         await CheckSrapMdnsRecordsAsync();
 
         if (lan)
@@ -124,6 +125,61 @@ internal static partial class Program
             Console.WriteLine($"LAN announcements={services.Count} identities={services.Select(s => s.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count()}");
         }
         Console.WriteLine($"PASS {_checks} targeted mDNS checks");
+    }
+
+    private static async Task CheckPairingMdnsDiscoveryAsync()
+    {
+        const string pairType = AndroidMdnsDiscovery.PairingType;
+        const string name = "adb-hw123-XYZ987";
+        const string target = "phone-pair.local";
+        const string browseName = pairType + ".local";
+        const string instance = name + "." + browseName;
+        const ushort port = 43215;
+
+        // Verify split PTR + lost SRV retry works for _adb-tls-pairing._tcp as well as _adb-tls-connect._tcp.
+        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(4));
+        using var server = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        using var client = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
+        server.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        var browse = AndroidMdnsDiscovery.BuildQuery(pairType, null);
+        AndroidMdnsService? discovered = null;
+        var reply = Task.Run(async () =>
+        {
+            byte[] buffer = new byte[512];
+            var remote = new IPEndPoint(IPAddress.Any, 0);
+            var q1 = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+            await server.SendToAsync(DnsReply((browseName, 12, DnsName(instance))), SocketFlags.None, q1.RemoteEndPoint, deadline.Token);
+            // Drop the first SRV reply to ensure the pairing SRV retry fires inside the probe window.
+            _ = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+            _ = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+            var qRetry = await server.ReceiveFromAsync(buffer, SocketFlags.None, remote, deadline.Token);
+            Check(buffer.AsSpan(0, qRetry.ReceivedBytes).SequenceEqual(AndroidMdnsDiscovery.BuildQuery(pairType, name)),
+                "a lost pairing SRV reply is retried without a second PTR notification");
+            await server.SendToAsync(DnsReply((instance, 33, DnsServiceTarget(target, port)), (target, 1, [192, 0, 2, 44])),
+                SocketFlags.None, qRetry.RemoteEndPoint, deadline.Token);
+        });
+        await Task.WhenAll(reply, AndroidMdnsDiscovery.QueryServicesAsync(client, (IPEndPoint)server.LocalEndPoint!,
+            [browse], [pairType], (service, _) => { discovered = service; return true; }, deadline.Token));
+        Check(discovered == new AndroidMdnsService(name, pairType, "192.0.2.44:43215")
+            && AndroidWirelessConnection.PairingServiceHardwareId(discovered!) == "hw123",
+            "pairing mDNS resolves split PTR/SRV and extracts device hardware id");
+
+        using var livePair = new TcpListener(IPAddress.Loopback, 0);
+        livePair.Start();
+        using var deadPair = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);
+        deadPair.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+        string liveAddr = livePair.LocalEndpoint.ToString()!;
+        string deadAddr = deadPair.LocalEndPoint!.ToString()!;
+        var verified = await AndroidWirelessConnection.VerifyPairingServicesAsync([
+            new("studio-abcdef123456", pairType, liveAddr),
+            new("ADB_WIFI_ephemeral", pairType, liveAddr),
+            new("adb-hw123-DEAD01", pairType, deadAddr),
+            new("adb-hw123-LIVE01", pairType, liveAddr),
+            new("adb-hw123-CONN01", AndroidWirelessConnection.ConnectType, liveAddr)
+        ], deadline.Token);
+        Check(verified.Count == 1 && verified[0].Name == "adb-hw123-LIVE01" && verified[0].Address == liveAddr,
+            "pairing service verification excludes QR studio names, connect services, and dead ports");
     }
 
     private static async Task CheckSrapMdnsRecordsAsync()

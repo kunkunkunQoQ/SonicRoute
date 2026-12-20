@@ -13,7 +13,8 @@ internal sealed class AdbTransportDiscovery(AdbClient adb) : IPhoneTransportDisc
 
     public Task<IReadOnlyList<AndroidDevice>> ReadAsync(CancellationToken token) => adb.DevicesAsync(token, deduplicate: false);
     public Task TrackAsync(Action<IReadOnlyList<AndroidDevice>> changed, CancellationToken token) => adb.TrackDevicesAsync(changed, token);
-    internal Task<AndroidConnectionResult> ConnectAsync(string address, CancellationToken token) => _wireless.ConnectAsync(address, token);
+    internal Task<AndroidConnectionResult> ConnectAsync(string address, CancellationToken token, IReadOnlySet<string>? knownPairingAddresses = null) =>
+        _wireless.ConnectAsync(address, token, knownPairingAddresses);
     private sealed class PendingReconnect
     {
         internal readonly CancellationTokenSource Stop = new();
@@ -104,7 +105,9 @@ internal sealed class AdbTransportDiscovery(AdbClient adb) : IPhoneTransportDisc
             }
         }
     }
-    internal Task<AndroidPairingResult> PairCodeAsync(string address, string code, CancellationToken token) => _wireless.PairCodeAsync(address, code, token);
+    internal Task<AndroidPairingResult> PairCodeAsync(string address, string code, CancellationToken token,
+        IReadOnlySet<string>? knownConnectAddresses = null, bool skipConnectGuard = false) =>
+        _wireless.PairCodeAsync(address, code, token, knownConnectAddresses, skipConnectGuard);
     internal Task<AndroidPairingResult> PairQrAsync(AndroidQrPairing qr, CancellationToken token) => _wireless.PairQrAsync(qr, token);
     internal Task<AndroidConnectionResult> FinishPairingAsync(AndroidPairingResult pairing, CancellationToken token) =>
         _wireless.FinishPairingAsync(pairing, token);
@@ -116,6 +119,43 @@ internal sealed class AdbTransportDiscovery(AdbClient adb) : IPhoneTransportDisc
         AndroidMdnsDiscovery.DiscoverConnectionsAsync(token);
     internal Task WatchSavedAsync(Func<AndroidMdnsService, Task> discovered, CancellationToken token) =>
         AndroidMdnsDiscovery.WatchConnectionsAsync(discovered, token);
+    internal async Task<(IReadOnlyList<AndroidMdnsService> Pairing, IReadOnlySet<string> ConnectAddresses)> DiscoverPairingSnapshotAsync(CancellationToken token)
+    {
+        var nativeTask = AndroidMdnsDiscovery.DiscoverAdbServicesAsync(TimeSpan.FromMilliseconds(1500), token);
+        Task<IReadOnlyList<AndroidMdnsService>> backendTask = ReadExternalMdnsAsync(token);
+        await Task.WhenAll(nativeTask, backendTask).ConfigureAwait(false);
+        var combined = nativeTask.Result.Concat(backendTask.Result).ToArray();
+        var pairing = await AndroidWirelessConnection.VerifyPairingServicesAsync(combined, token).ConfigureAwait(false);
+        var connectAddresses = combined
+            .Where(s => s.Type.Equals(AndroidWirelessConnection.ConnectType, StringComparison.OrdinalIgnoreCase))
+            .Select(s => { try { return AndroidWirelessConnection.ValidateAddress(s.Address); } catch (ArgumentException) { return null; } })
+            .OfType<string>()
+            .ToHashSet(StringComparer.Ordinal);
+        return (pairing, connectAddresses);
+    }
+
+    private async Task<IReadOnlyList<AndroidMdnsService>> ReadExternalMdnsAsync(CancellationToken token)
+    {
+        try
+        {
+            if (!await AdbSocketClient.IsServerReachableAsync(token: token).ConfigureAwait(false)) return [];
+            using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            budget.CancelAfter(TimeSpan.FromMilliseconds(900));
+            return AndroidWirelessConnection.ParseServices(await adb.RunAsync(budget.Token, "mdns", "services").ConfigureAwait(false));
+        }
+        catch (Exception ex) when (ex is IOException or System.Net.Sockets.SocketException or NotSupportedException) { return []; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return []; }
+    }
+
+    internal async Task WatchPairingAsync(Func<IReadOnlyList<AndroidMdnsService>, IReadOnlySet<string>, Task> discovered, CancellationToken token)
+    {
+        await foreach (var _ in AndroidMdnsDiscovery.WatchPairingEventsAsync(token).ConfigureAwait(false))
+        {
+            var (pairing, connects) = await DiscoverPairingSnapshotAsync(token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            await discovered(pairing, connects).ConfigureAwait(false);
+        }
+    }
 }
 
 /// <summary>Product operations consume an attachment resolved by the connection manager.</summary>

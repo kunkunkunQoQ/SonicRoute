@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
 
@@ -28,48 +29,87 @@ internal static class SspiPairingTls
 
         using var tcp = new TcpClient();
         using var reg = cancellationToken.Register(static s => { try { ((TcpClient)s!).Dispose(); } catch { } }, tcp);
-        await tcp.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await tcp.ConnectAsync(host, port, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is SocketException or IOException or ObjectDisposedException)
+        {
+            throw AndroidError.WithCode(new IOException("Unable to start pairing client.", ex), AndroidErrorCode.PairClientStartFailed);
+        }
         tcp.NoDelay = true;
 
         var clientCert = keyStore.GetTlsClientCertificate();
-        using var tls = await SspiTlsStream.AuthenticateAsClientAsync(
-            tcp.GetStream(),
-            clientCert,
-            targetHost: host,
-            cancellationToken).ConfigureAwait(false);
+        SspiTlsStream tls;
+        byte[] ekm;
+        try
+        {
+            tls = await SspiTlsStream.AuthenticateAsClientAsync(
+                tcp.GetStream(),
+                clientCert,
+                targetHost: host,
+                cancellationToken).ConfigureAwait(false);
+            ekm = tls.ExportKeyingMaterial(KeyingMaterialLabel, KeyingMaterialSize);
+        }
+        catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is IOException or SocketException or ObjectDisposedException)
+        {
+            throw AndroidError.WithPairHandshakeClosed(
+                AndroidError.WithCode(new IOException("Unable to start pairing client.", ex), AndroidErrorCode.PairClientStartFailed));
+        }
 
-        byte[] ekm = tls.ExportKeyingMaterial(KeyingMaterialLabel, KeyingMaterialSize);
-        byte[] pwBytes = Encoding.UTF8.GetBytes(pairingPassword);
-        byte[] fullPassword = new byte[pwBytes.Length + ekm.Length];
-        pwBytes.CopyTo(fullPassword, 0);
-        ekm.CopyTo(fullPassword, pwBytes.Length);
+        using (tls)
+        {
+            byte[] pwBytes = Encoding.UTF8.GetBytes(pairingPassword);
+            byte[] fullPassword = new byte[pwBytes.Length + ekm.Length];
+            pwBytes.CopyTo(fullPassword, 0);
+            ekm.CopyTo(fullPassword, pwBytes.Length);
 
-        var spake = new Spake25519.HandshakeSession(isAlice: true, fullPassword);
-        await WritePacketAsync(tls, Spake25519.PacketTypeSpake2Msg, spake.MyMessage, cancellationToken).ConfigureAwait(false);
+            byte[] outKey;
+            try
+            {
+                var spake = new Spake25519.HandshakeSession(isAlice: true, fullPassword);
+                await WritePacketAsync(tls, Spake25519.PacketTypeSpake2Msg, spake.MyMessage, cancellationToken).ConfigureAwait(false);
 
-        var (msgType, peerSpakeMsg) = await ReadPacketAsync(tls, maxPayloadBytes: 256, cancellationToken).ConfigureAwait(false);
-        if (msgType != Spake25519.PacketTypeSpake2Msg)
-            throw new IOException($"Unexpected pairing packet type {msgType}; expected SPAKE2_MSG.");
+                var (msgType, peerSpakeMsg) = await ReadPacketAsync(tls, maxPayloadBytes: 256, cancellationToken).ConfigureAwait(false);
+                if (msgType != Spake25519.PacketTypeSpake2Msg)
+                    throw new IOException($"Unexpected pairing packet type {msgType}; expected SPAKE2_MSG.");
 
-        byte[] outKey = spake.ProcessPeerMessage(peerSpakeMsg);
-        using var cipher = new Spake25519.PairingAesCipher(outKey);
+                outKey = spake.ProcessPeerMessage(peerSpakeMsg);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is IOException or SocketException or CryptographicException or ObjectDisposedException)
+            {
+                throw AndroidError.WithCode(new IOException("Unable to start pairing client.", ex), AndroidErrorCode.PairClientStartFailed);
+            }
 
-        byte[] myPeerInfo = Spake25519.EncodePeerInfo(Spake25519.PeerInfoRsaPubKey, keyStore.GetPublicKeyLine());
-        byte[] encryptedMyInfo = cipher.Encrypt(myPeerInfo);
-        await WritePacketAsync(tls, Spake25519.PacketTypePeerInfo, encryptedMyInfo, cancellationToken).ConfigureAwait(false);
+            string guid;
+            try
+            {
+                using var cipher = new Spake25519.PairingAesCipher(outKey);
 
-        var (infoType, encryptedPeerInfo) = await ReadPacketAsync(tls, maxPayloadBytes: 16384, cancellationToken).ConfigureAwait(false);
-        if (infoType != Spake25519.PacketTypePeerInfo)
-            throw new IOException($"Unexpected pairing packet type {infoType}; expected PEER_INFO.");
+                byte[] myPeerInfo = Spake25519.EncodePeerInfo(Spake25519.PeerInfoRsaPubKey, keyStore.GetPublicKeyLine());
+                byte[] encryptedMyInfo = cipher.Encrypt(myPeerInfo);
+                await WritePacketAsync(tls, Spake25519.PacketTypePeerInfo, encryptedMyInfo, cancellationToken).ConfigureAwait(false);
 
-        byte[] peerPlain = cipher.Decrypt(encryptedPeerInfo);
-        var (_, guid) = Spake25519.DecodePeerInfo(peerPlain);
-        string endpoint = host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[')
-            ? $"[{host}]:{port}"
-            : $"{host}:{port}";
-        return string.IsNullOrWhiteSpace(guid)
-            ? $"Successfully paired to {endpoint}"
-            : $"Successfully paired to {endpoint} [guid={guid}]";
+                var (infoType, encryptedPeerInfo) = await ReadPacketAsync(tls, maxPayloadBytes: 16384, cancellationToken).ConfigureAwait(false);
+                if (infoType != Spake25519.PacketTypePeerInfo)
+                    throw new IOException($"Unexpected pairing packet type {infoType}; expected PEER_INFO.");
+
+                byte[] peerPlain = cipher.Decrypt(encryptedPeerInfo);
+                (_, guid) = Spake25519.DecodePeerInfo(peerPlain);
+            }
+            catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is CryptographicException or EndOfStreamException or IOException or SocketException)
+            {
+                // After TLS + SPAKE2 exchange, AEAD tag mismatch or immediate peer teardown during PeerInfo means the pairing code did not match.
+                throw AndroidError.WithCode(new IOException("Wrong password.", ex), AndroidErrorCode.PairWrongPassword);
+            }
+
+            string endpoint = host.Contains(':', StringComparison.Ordinal) && !host.StartsWith('[')
+                ? $"[{host}]:{port}"
+                : $"{host}:{port}";
+            return string.IsNullOrWhiteSpace(guid)
+                ? $"Successfully paired to {endpoint}"
+                : $"Successfully paired to {endpoint} [guid={guid}]";
+        }
     }
 
     internal static async Task<string> AcceptPairingServerAsync(

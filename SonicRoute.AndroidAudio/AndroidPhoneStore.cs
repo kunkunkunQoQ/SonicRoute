@@ -24,6 +24,7 @@ public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice,
     internal bool PreferAppTransport => ConnectionPolicy is AndroidConnectionPolicy.PreferApp or AndroidConnectionPolicy.AppOnly;
     internal bool? DefaultSmartVolume { get; init; }
     public bool AdbBindingRevoked { get; init; }
+    public bool AdbWirelessPairingRequired { get; init; }
     public bool CompatibilityReporting { get; init; }
 
     internal static string? WirelessAddress(string? serial) =>
@@ -33,7 +34,8 @@ public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice,
     {
         LastDevice = device,
         LastWirelessAddress = (device.IsWifi ? WirelessAddress(device.Serial) ?? WirelessAddress(wirelessAddress) : null)
-            ?? LastWirelessAddress ?? (LastDevice is { IsWifi: true } prior ? WirelessAddress(prior.Serial) : null)
+            ?? LastWirelessAddress ?? (LastDevice is { IsWifi: true } prior ? WirelessAddress(prior.Serial) : null),
+        AdbWirelessPairingRequired = !(device.IsWifi && device.State == "device") && AdbWirelessPairingRequired
     };
 
     // An address is only a hint. Keep the selected phone's identity for the
@@ -194,6 +196,7 @@ public sealed partial class AndroidPhoneStore
             DefaultSmartVolume = saved.DefaultSmartVolume ?? (appFingerprint != null ? legacyAppSmartVolume : null),
             CompatibilityReporting = saved.CompatibilityReporting,
             AdbBindingRevoked = saved.AdbBindingRevoked,
+            AdbWirelessPairingRequired = saved.AdbWirelessPairingRequired,
             ManuallyDisconnected = saved.ManuallyDisconnected,
             LastWirelessAddress = AndroidPhoneProfile.WirelessAddress(saved.LastWirelessAddress)
                 ?? (saved.Device is { IsWifi: true } wifi ? AndroidPhoneProfile.WirelessAddress(wifi.Serial) : null),
@@ -433,7 +436,15 @@ public sealed partial class AndroidPhoneStore
     }
 
     internal void SetAdbBindingRevoked(string id, bool revoked) =>
-        ChangeManagementProfile(id, p => p with { AdbBindingRevoked = revoked });
+        ChangeManagementProfile(id, p => p with { AdbBindingRevoked = revoked, AdbWirelessPairingRequired = !revoked && p.AdbWirelessPairingRequired });
+
+    internal void SetAdbWirelessPairingRequired(string id, bool required) => Change(state =>
+    {
+        var previous = state.Profiles.FirstOrDefault(p => p.Id == id);
+        if (previous == null || previous.AdbWirelessPairingRequired == required) return state;
+        var next = previous with { AdbWirelessPairingRequired = required };
+        return state with { Profiles = Array.AsReadOnly(state.Profiles.Select(p => p.Id == id ? next : p).ToArray()) };
+    }, durable: true, management: true);
 
     private void ChangeManagementProfile(string id, Func<AndroidPhoneProfile, AndroidPhoneProfile> update) =>
         Change(state =>
@@ -559,6 +570,7 @@ public sealed partial class AndroidPhoneStore
             var connected = primary.WithDevice(device, wirelessAddress);
             var merged = WithQuickPanelApps(connected with {
                 AdbBindingRevoked = !restoreAdbBinding && connected.AdbBindingRevoked,
+                AdbWirelessPairingRequired = !device.IsWifi && connected.AdbWirelessPairingRequired,
                 AppPublicKeySha256 = appAliases.FirstOrDefault(),
                 AppTrustRevoked = appRevoked, LastAppAddress = appRevoked ? null : appOwner?.LastAppAddress,
                 Name = primary.Name.Length != 0 ? primary.Name : combined.FirstOrDefault(p => p.Name.Length != 0)?.Name ?? "",
@@ -871,7 +883,7 @@ public sealed partial class AndroidPhoneStore
         {
             AdditionalFields = profile.AdditionalFields, AppPublicKeySha256 = profile.AppPublicKeySha256,
             LastAppAddress = profile.LastAppAddress, AppTrustRevoked = profile.AppTrustRevoked, PreferAppTransport = profile.PreferAppTransport,
-            CompatibilityReporting = profile.CompatibilityReporting, ConnectionPolicy = profile.ConnectionPolicy, DefaultSmartVolume = profile.DefaultSmartVolume, AdbBindingRevoked = profile.AdbBindingRevoked
+            CompatibilityReporting = profile.CompatibilityReporting, ConnectionPolicy = profile.ConnectionPolicy, DefaultSmartVolume = profile.DefaultSmartVolume, AdbBindingRevoked = profile.AdbBindingRevoked, AdbWirelessPairingRequired = profile.AdbWirelessPairingRequired
         };
     internal sealed record LegacyFile(int Version, string Name, AndroidDevice? Device, AndroidApp[] Apps, string[]? DisabledSmartVolumePackages = null)
     {
@@ -894,6 +906,8 @@ public sealed partial class AndroidPhoneStore
         public bool? DefaultSmartVolume { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool AdbBindingRevoked { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AdbWirelessPairingRequired { get; set; }
         [System.Text.Json.Serialization.JsonExtensionData]
         public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
     }

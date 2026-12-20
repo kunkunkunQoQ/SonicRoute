@@ -31,7 +31,7 @@ internal sealed partial class PhonePreview
         openingDevice = null;
         if (Volatile.Read(ref closed) != 0) return;
         QueueSourceReconciliation();
-        if (profileId == null || Store.Profile is not { ManuallyDisconnected: false, AdbBindingRevoked: false,
+        if (profileId == null || Store.Profile is not { ManuallyDisconnected: false, AdbBindingRevoked: false, AdbWirelessPairingRequired: false,
             ConnectionPolicy: not AndroidConnectionPolicy.AppOnly, LastDevice: { IsApp: false } saved }
             || Connections.Get(saved).Adb != null) return;
         openingDevice = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -114,7 +114,7 @@ internal sealed partial class PhonePreview
         var keys = saved.Where(p => p.App != null && p.Resume).Select(p => p.DeviceKey!).Concat(legacy.Select(p => p.DeviceKey))
             .ToHashSet(StringComparer.Ordinal);
         var visible = Volatile.Read(ref visibleAdbProfile);
-        UpdateWirelessWatch(Store.Profiles.Where(p => !p.ManuallyDisconnected && !p.AdbBindingRevoked
+        UpdateWirelessWatch(Store.Profiles.Where(p => !p.ManuallyDisconnected && !p.AdbBindingRevoked && !p.AdbWirelessPairingRequired
             && p.ConnectionPolicy != AndroidConnectionPolicy.AppOnly
             && p.WirelessReconnectTarget(discoverFromUsb: p.Id == visible) != null
             && AndroidDeviceIdentity.StableKey(p.LastDevice) is { } key && (keys.Contains(key) || p.Id == visible)

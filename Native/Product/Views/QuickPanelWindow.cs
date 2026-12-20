@@ -1086,21 +1086,40 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
 #if SONICROUTE_PHONE
     private bool _windowsDrop;
+    private bool _requestConsentDrop;
+    private bool _appDynamicDualDrop;
+    private bool _appAuthorizedDrop;
+    internal PhoneDropAction? ActivePhoneDropAction { get; private set; }
 
-    internal bool? UpdatePhoneDrop(int xPx, int yPx, bool airPlay = false, bool sharedOnly = false, bool windows = false, bool windowsSystem = false)
+    internal bool? UpdatePhoneDrop(int xPx, int yPx, bool airPlay = false, bool sharedOnly = false, bool windows = false,
+        bool windowsSystem = false, bool requestConsent = false, bool appDynamicDual = false, bool appAuthorized = false)
     {
         if (!IsPanelOpen) return null;
         var (x, y) = ScreenToDip(xPx, yPx);
         sharedOnly |= windows && !windowsSystem || _androidDrag?.Device.IsApp == true;
-        bool? shared = _phoneDropBounds.Contains(x, y) ? sharedOnly || !airPlay && y >= _phoneDropBounds.CenterY : null;
+        bool inBounds = _phoneDropBounds.Contains(x, y);
+        bool bottomHalf = y >= _phoneDropBounds.CenterY;
+        bool? shared = !inBounds ? null
+            : appDynamicDual ? true
+            : sharedOnly || (!airPlay && bottomHalf);
+        PhoneDropAction? action = !inBounds ? null
+            : requestConsent ? PhoneDropAction.RequestConsent
+            : appDynamicDual ? (bottomHalf ? PhoneDropAction.AppAdd : PhoneDropAction.AppReplace)
+            : shared == true ? PhoneDropAction.SharedPlay
+            : PhoneDropAction.ComputerOnly;
         if (!_showPhoneDrop || shared != _sharedDrop || _airPlayDrop != airPlay || _sharedOnlyDrop != sharedOnly ||
-            _windowsDrop != windows)
+            _windowsDrop != windows || _requestConsentDrop != requestConsent || _appDynamicDualDrop != appDynamicDual ||
+            _appAuthorizedDrop != appAuthorized || ActivePhoneDropAction != action)
         {
             _showPhoneDrop = true;
             _airPlayDrop = airPlay;
             _sharedOnlyDrop = sharedOnly;
             _windowsDrop = windows;
+            _requestConsentDrop = requestConsent;
+            _appDynamicDualDrop = appDynamicDual;
+            _appAuthorizedDrop = appAuthorized;
             _sharedDrop = shared;
+            ActivePhoneDropAction = action;
             Invalidate();
         }
         return shared;
@@ -1111,28 +1130,55 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (!_showPhoneDrop) return;
         _showPhoneDrop = false;
         _sharedDrop = null;
+        _requestConsentDrop = false;
+        _appDynamicDualDrop = false;
+        _appAuthorizedDrop = false;
+        ActivePhoneDropAction = null;
         if (IsVisible) Invalidate();
     }
 
     private void DrawPhoneDropArea(D2dTarget g, UiThemePalette theme, UiRect bounds)
     {
         g.FillRoundedRect(bounds, UiMetrics.ControlRadius(8f), theme.SurfaceBg);
-        int count = _airPlayDrop || _sharedOnlyDrop ? 1 : 2;
+        int count = _appDynamicDualDrop ? 2 : (_airPlayDrop || _sharedOnlyDrop || _requestConsentDrop ? 1 : 2);
         for (int i = 0; i < count; i++)
         {
-            bool shared = _sharedOnlyDrop || i == 1;
             var zone = new UiRect(bounds.X + 2f, (i == 1 ? bounds.CenterY : bounds.Y) + 2f,
                 bounds.Width - 4f, bounds.Height / count - 4f);
-            if (_sharedDrop == shared) g.FillRoundedRect(zone, UiMetrics.ControlRadius(6f), theme.Overlay);
+            bool hovered;
+            string title;
+            string desc;
+            if (_appDynamicDualDrop)
+            {
+                bool isAdd = i == 1;
+                hovered = ActivePhoneDropAction == (isAdd ? PhoneDropAction.AppAdd : PhoneDropAction.AppReplace);
+                title = L10n.T(isAdd ? "Phone.DropAppAddTitle" : "Phone.DropAppReplaceTitle");
+                desc = L10n.T(isAdd ? "Phone.DropAppAddDesc" : "Phone.DropAppReplaceDesc");
+            }
+            else if (_requestConsentDrop)
+            {
+                hovered = ActivePhoneDropAction == PhoneDropAction.RequestConsent;
+                title = L10n.T("Phone.DropRequestConsentTitle");
+                desc = L10n.T("Phone.DropRequestConsentDesc");
+            }
+            else
+            {
+                bool shared = _sharedOnlyDrop || i == 1;
+                hovered = _sharedDrop == shared;
+                title = L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropShared" : "WindowsLink.DropExclusive")
+                    : _airPlayDrop ? "Dev.SystemDefaultOut" : shared ? "Phone.DropBothPlayTitle" : "Phone.DropComputerOnlyTitle");
+                desc = L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropSharedDesc" : "WindowsLink.SystemExclusiveDesc")
+                    : _airPlayDrop ? "Phone.AirPlayDropWindowsDesc"
+                    : shared ? (_appAuthorizedDrop ? "Phone.DropAuthorizedPlayDesc" : "Phone.DropBothPlayDesc")
+                    : "Phone.DropComputerOnlyDesc");
+            }
+            if (hovered) g.FillRoundedRect(zone, UiMetrics.ControlRadius(6f), theme.Overlay);
             g.PushClip(zone);
-            string title = L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropShared" : "WindowsLink.DropExclusive")
-                : _airPlayDrop ? "Dev.SystemDefaultOut" : shared ? "Phone.DropBothPlayTitle" : "Phone.DropComputerOnlyTitle");
             _hit.DescribeText("companion.drop.target." + i, zone, title);
             g.DrawText(title,
                 new UiRect(zone.X + 8f, zone.CenterY - 20f, zone.Width - 16f, 20f), theme.TextPrimary, 13f, 600, UiTextAlign.Center);
-            g.DrawText(L10n.T(_windowsDrop ? (shared ? "WindowsLink.DropSharedDesc" : "WindowsLink.SystemExclusiveDesc")
-                : _airPlayDrop ? "Phone.AirPlayDropWindowsDesc" : shared ? "Phone.DropBothPlayDesc" : "Phone.DropComputerOnlyDesc"),
-                new UiRect(zone.X + 8f, zone.CenterY + 4f, zone.Width - 16f, 30f), theme.TextSecondary, 11f, 400,
+            g.DrawText(desc,
+                new UiRect(zone.X + 8f, zone.CenterY + 4f, zone.Width - 16f, 34f), theme.TextSecondary, 11f, 400,
                 UiTextAlign.Center, UiVertAlign.Top, wrap: true);
             g.PopClip();
         }

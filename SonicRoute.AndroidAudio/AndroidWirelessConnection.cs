@@ -28,6 +28,7 @@ public sealed class AndroidWirelessConnection
 {
     private readonly AdbClient? _adb;
     internal const string ConnectType = "_adb-tls-connect._tcp";
+    internal const string PairingType = AndroidMdnsDiscovery.PairingType;
     private const int MaxAddressesPerDevice = 4;
     private static readonly TimeSpan EndpointProbeTimeout = TimeSpan.FromMilliseconds(550);
     private readonly Func<CancellationToken, string[], Task<string>> _run;
@@ -36,12 +37,18 @@ public sealed class AndroidWirelessConnection
     private readonly Func<CancellationToken, Task<IReadOnlyList<AndroidDevice>>>? _devices;
     private readonly Func<string, string?, string?, string?, TimeSpan, CancellationToken, Task<AndroidMdnsService?>>? _discover;
     private readonly Func<CancellationToken, Task<IReadOnlyList<AndroidMdnsService>>>? _browseConnections;
+    private readonly Func<CancellationToken, Task<IReadOnlyList<AndroidMdnsService>>>? _quickBrowseConnections;
+    private readonly Func<string, CancellationToken, Task<bool>>? _probeConnectPort;
+    private readonly Func<string, CancellationToken, Task<bool>>? _probeReachable;
     public AndroidWirelessConnection(AdbClient adb) : this((token, args) => adb.RunAsync(token, args))
     {
         _adb = adb;
         _devices = token => adb.DevicesAsync(token, deduplicate: false);
         _discover = AndroidMdnsDiscovery.FindAsync;
         _browseConnections = AndroidMdnsDiscovery.DiscoverConnectionsAsync;
+        _quickBrowseConnections = AndroidMdnsDiscovery.DiscoverConnectionsQuickAsync;
+        _probeConnectPort = ProbeIsAdbConnectPortAsync;
+        _probeReachable = IsEndpointReachableAsync;
     }
     public AndroidWirelessConnection(Func<CancellationToken, string[], Task<string>> run,
         Func<TimeSpan, CancellationToken, Task>? delay = null,
@@ -162,13 +169,110 @@ public sealed class AndroidWirelessConnection
         catch (Exception ex) when (ex is SocketException or OperationCanceledException) { return false; }
     }
 
-    public async Task<AndroidPairingResult> PairCodeAsync(string address, string code, CancellationToken token)
+    internal static bool IsPairingCodeService(AndroidMdnsService service) =>
+        service.Type.Equals(PairingType, StringComparison.OrdinalIgnoreCase)
+        && !service.Name.StartsWith("studio-", StringComparison.OrdinalIgnoreCase)
+        && !service.Name.StartsWith("ADB_WIFI_", StringComparison.OrdinalIgnoreCase);
+
+    internal static string? PairingServiceHardwareId(AndroidMdnsService service)
+    {
+        if (!service.Name.StartsWith("adb-", StringComparison.OrdinalIgnoreCase)) return null;
+        int dash = service.Name.LastIndexOf('-');
+        return dash > 4 ? service.Name[4..dash] : null;
+    }
+
+    internal static async Task<IReadOnlyList<AndroidMdnsService>> VerifyPairingServicesAsync(
+        IReadOnlyList<AndroidMdnsService> services, CancellationToken token)
+    {
+        token.ThrowIfCancellationRequested();
+        var filtered = new List<AndroidMdnsService>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var service in services)
+        {
+            if (!IsPairingCodeService(service)) continue;
+            if (NormalizeEndpoint(service.Address) is not { } normalized || !seen.Add(normalized)) continue;
+            filtered.Add(service with { Address = normalized });
+        }
+        if (filtered.Count == 0) return [];
+        var reachable = await ProbeEndpointsAsync(filtered.Select(s => s.Address), token).ConfigureAwait(false);
+        return filtered.Where(s => reachable.Contains(s.Address))
+            .OrderBy(s => s.Address.StartsWith('['))
+            .ThenBy(s => s.Name, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+    }
+
+    internal static async Task<bool> ProbeIsAdbConnectPortAsync(string address, CancellationToken token)
+    {
+        if (!IPEndPoint.TryParse(address, out var endpoint) || endpoint.Port == 0) return false;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(EndpointProbeTimeout);
+        using var tcp = new TcpClient { NoDelay = true };
+        using var abort = budget.Token.Register(static state => { try { ((TcpClient)state!).Dispose(); } catch { } }, tcp);
+        try
+        {
+            await tcp.ConnectAsync(endpoint, budget.Token).ConfigureAwait(false);
+            var stream = tcp.GetStream();
+            byte[] banner = "host::\0"u8.ToArray();
+            byte[] packet = new byte[AdbPacketHeader.WireSize + banner.Length];
+            AdbPacketHeader.Create(AdbCommands.Cnxn, AdbMuxConnection.VersionSkipChecksum, AdbMuxConnection.LocalMaxPayload, banner, computeChecksum: true)
+                .WriteTo(packet.AsSpan(0, AdbPacketHeader.WireSize));
+            banner.CopyTo(packet.AsSpan(AdbPacketHeader.WireSize));
+            await stream.WriteAsync(packet, budget.Token).ConfigureAwait(false);
+            await stream.FlushAsync(budget.Token).ConfigureAwait(false);
+
+            byte[] reply = new byte[AdbPacketHeader.WireSize];
+            int offset = 0;
+            while (offset < reply.Length)
+            {
+                int read = await stream.ReadAsync(reply.AsMemory(offset), budget.Token).ConfigureAwait(false);
+                if (read <= 0) return false;
+                offset += read;
+            }
+            return AdbPacketHeader.TryParse(reply, out var header)
+                && header.Command is AdbCommands.Stls or AdbCommands.Auth or AdbCommands.Cnxn;
+        }
+        catch (Exception ex) when (ex is SocketException or IOException or ObjectDisposedException or OperationCanceledException)
+        {
+            return false;
+        }
+    }
+
+    private async Task<bool> IsKnownConnectAddressAsync(string normalizedAddress, IReadOnlySet<string>? knownConnectAddresses,
+        CancellationToken token)
+    {
+        if (knownConnectAddresses?.Contains(normalizedAddress) == true) return true;
+        if (_quickBrowseConnections == null) return false;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(token);
+        budget.CancelAfter(TimeSpan.FromMilliseconds(800));
+        try
+        {
+            var services = await _quickBrowseConnections(budget.Token).ConfigureAwait(false);
+            if (services.Any(s => s.Type == ConnectType && string.Equals(NormalizeEndpoint(s.Address), normalizedAddress, StringComparison.Ordinal)))
+                return true;
+            var backend = await ReadConnectionServicesAsync(budget.Token).ConfigureAwait(false);
+            return backend.Any(s => s.Type == ConnectType && string.Equals(NormalizeEndpoint(s.Address), normalizedAddress, StringComparison.Ordinal))
+                && !backend.Any(s => s.Type == PairingType && string.Equals(NormalizeEndpoint(s.Address), normalizedAddress, StringComparison.Ordinal));
+        }
+        catch (Exception ex) when (ex is IOException or SocketException or NetworkInformationException) { return false; }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return false; }
+    }
+
+    public Task<AndroidPairingResult> PairCodeAsync(string address, string code, CancellationToken token) =>
+        PairCodeAsync(address, code, token, knownConnectAddresses: null, skipConnectGuard: false);
+
+    internal async Task<AndroidPairingResult> PairCodeAsync(string address, string code, CancellationToken token,
+        IReadOnlySet<string>? knownConnectAddresses, bool skipConnectGuard)
     {
         if (!Regex.IsMatch(code, "\\A[0-9]{6}\\z")) throw AndroidError.WithCode(new ArgumentException("请输入手机显示的 6 位配对码。"), AndroidErrorCode.InvalidPairCode);
         address = ValidateAddress(address);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30), _timeProvider);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
-        try { return await PairAsync(address, code, deadline.Token).ConfigureAwait(false); }
+        try
+        {
+            if (!skipConnectGuard && await IsKnownConnectAddressAsync(address, knownConnectAddresses, deadline.Token).ConfigureAwait(false))
+                throw AndroidError.WithCode(new IOException("这是连接端口，请用配对弹窗里的地址。"), AndroidErrorCode.PairAddressIsConnectPort);
+            return await PairAsync(address, code, deadline.Token, checkConnectPortOnFailure: !skipConnectGuard).ConfigureAwait(false);
+        }
         catch (Exception ex) when (deadline.IsCancellationRequested
             && ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
         {
@@ -176,11 +280,51 @@ public sealed class AndroidWirelessConnection
             throw AndroidError.WithCode(new TimeoutException("配对超时，请重新打开手机上的配对码窗口后重试。", ex), AndroidErrorCode.PairTimedOut);
         }
     }
-    private async Task<AndroidPairingResult> PairAsync(string address, string password, CancellationToken token)
+
+    private static IOException ClassifyPairFailure(string? message, Exception? inner)
     {
-        string result = await RunAsync(token, "pair", address, password).ConfigureAwait(false);
+        string text = message ?? inner?.Message ?? "";
+        if (text.Contains("wrong password", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("wrong pairing code", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("incorrect password", StringComparison.OrdinalIgnoreCase))
+            return AndroidError.WithCode(new IOException("Wrong password.", inner), AndroidErrorCode.PairWrongPassword);
+        if (text.Contains("unable to start pairing client", StringComparison.OrdinalIgnoreCase))
+            return AndroidError.WithPairHandshakeClosed(
+                AndroidError.WithCode(new IOException("Unable to start pairing client.", inner), AndroidErrorCode.PairClientStartFailed));
+        if (inner is SocketException
+            || text.Contains("unable to connect", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("cannot connect", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("connection refused", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("failed to connect", StringComparison.OrdinalIgnoreCase)
+            || text.Contains("no route to host", StringComparison.OrdinalIgnoreCase))
+            return AndroidError.WithCode(new IOException("Unable to start pairing client.", inner), AndroidErrorCode.PairClientStartFailed);
+        return AndroidError.WithCode(new IOException("配对未完成，请检查地址、配对码和手机上的配对窗口。", inner), AndroidErrorCode.PairFailed);
+    }
+
+    private async Task<AndroidPairingResult> PairAsync(string address, string password, CancellationToken token, bool checkConnectPortOnFailure = false)
+    {
+        string result;
+        try
+        {
+            result = await RunAsync(token, "pair", address, password).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (!token.IsCancellationRequested && ex is IOException or SocketException)
+        {
+            var classified = AndroidError.TryGetCode(ex, out _) ? ex : ClassifyPairFailure(ex.Message, ex);
+            if (checkConnectPortOnFailure && _probeConnectPort != null && AndroidError.IsPairHandshakeClosed(classified)
+                && await _probeConnectPort(address, token).ConfigureAwait(false))
+                throw AndroidError.WithCode(new IOException("这是连接端口，请用配对弹窗里的地址。", ex), AndroidErrorCode.PairAddressIsConnectPort);
+            if (ReferenceEquals(classified, ex)) throw;
+            throw classified;
+        }
         if (!result.Contains("Successfully paired", StringComparison.OrdinalIgnoreCase))
-            throw AndroidError.WithCode(new IOException("配对未完成，请检查地址、配对码和手机上的配对窗口。"), AndroidErrorCode.PairFailed);
+        {
+            var classified = ClassifyPairFailure(result, inner: null);
+            if (checkConnectPortOnFailure && _probeConnectPort != null && AndroidError.IsPairHandshakeClosed(classified)
+                && await _probeConnectPort(address, token).ConfigureAwait(false))
+                throw AndroidError.WithCode(new IOException("这是连接端口，请用配对弹窗里的地址。"), AndroidErrorCode.PairAddressIsConnectPort);
+            throw classified;
+        }
         var guid = Regex.Match(result, @"\[guid=([^\]\s]+)\]", RegexOptions.IgnoreCase);
         return new(address, guid.Success ? guid.Groups[1].Value : null);
     }
@@ -214,20 +358,74 @@ public sealed class AndroidWirelessConnection
     public static bool MatchesPairingName(string actual, string expected) => actual.Equals(expected, StringComparison.OrdinalIgnoreCase)
         || actual.StartsWith(expected + " (", StringComparison.OrdinalIgnoreCase) && actual.EndsWith(')')
             && int.TryParse(actual.AsSpan(expected.Length + 2, actual.Length - expected.Length - 3), out int suffix) && suffix >= 2;
+    private static bool LooksLikeExternalTlsRejection(string text) =>
+        text.Contains("failed to authenticate", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("bad certificate", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("certificate_unknown", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("unknown_ca", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("tls handshake", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("unauthorized", StringComparison.OrdinalIgnoreCase);
+
+    private static bool LooksLikeConnectUnreachable(string text) =>
+        text.Contains("cannot connect", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("unable to connect", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("connection refused", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("no route to host", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("timed out", StringComparison.OrdinalIgnoreCase)
+        || text.Contains("10061", StringComparison.Ordinal)
+        || text.Contains("10060", StringComparison.Ordinal);
+
     private async Task SendConnectAsync(string address, CancellationToken token)
     {
-        string result = await RunAsync(token, "connect", address).ConfigureAwait(false);
+        string result;
+        try
+        {
+            result = await RunAsync(token, "connect", address).ConfigureAwait(false);
+        }
+        catch (AdbTlsAuthenticationException) { throw; }
+        catch (System.Security.Authentication.AuthenticationException ex)
+        {
+            throw new AdbTlsAuthenticationException("ADB TLS client authentication was rejected by the phone.", isExplicitAlert: true, ex);
+        }
+        catch (SocketException ex) when (!token.IsCancellationRequested)
+        {
+            throw AndroidError.WithCode(new IOException("Unable to reach the ADB connect endpoint.", ex), AndroidErrorCode.WifiEndpointUnreachable);
+        }
+        catch (IOException ex) when (!token.IsCancellationRequested && !AndroidError.TryGetCode(ex, out _) && LooksLikeExternalTlsRejection(ex.Message))
+        {
+            throw new AdbTlsAuthenticationException(ex.Message, isExplicitAlert: true, ex);
+        }
         if (!result.Contains("connected to", StringComparison.OrdinalIgnoreCase))
+        {
+            if (LooksLikeExternalTlsRejection(result))
+                throw new AdbTlsAuthenticationException(result, isExplicitAlert: true);
+            if (LooksLikeConnectUnreachable(result))
+                throw AndroidError.WithCode(new IOException(result), AndroidErrorCode.WifiEndpointUnreachable);
             throw AndroidError.WithCode(new IOException("连接未完成，请填写无线调试首页的连接地址，配对端口不能用于连接。"), AndroidErrorCode.ConnectFailed);
+        }
     }
-    public async Task<AndroidConnectionResult> ConnectAsync(string address, CancellationToken token)
+
+    public Task<AndroidConnectionResult> ConnectAsync(string address, CancellationToken token) =>
+        ConnectAsync(address, token, knownPairingAddresses: null);
+
+    internal async Task<AndroidConnectionResult> ConnectAsync(string address, CancellationToken token, IReadOnlySet<string>? knownPairingAddresses)
     {
         address = ValidateAddress(address);
+        if (knownPairingAddresses?.Contains(address) == true)
+            throw AndroidError.WithCode(new IOException("这是配对端口，请改填无线调试首页的连接地址。"), AndroidErrorCode.ConnectAddressIsPairingPort);
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(20), _timeProvider);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token, timeout.Token);
         try
         {
-            await SendConnectAsync(address, deadline.Token).ConfigureAwait(false);
+            try { await SendConnectAsync(address, deadline.Token).ConfigureAwait(false); }
+            catch (InvalidDataException ex) when (!token.IsCancellationRequested)
+            {
+                throw AndroidError.WithCode(new IOException("这是配对端口，请改填无线调试首页的连接地址。", ex), AndroidErrorCode.ConnectAddressIsPairingPort);
+            }
+            catch (IOException ex) when (!token.IsCancellationRequested && !AndroidError.TryGetCode(ex, out _))
+            {
+                throw AndroidError.WithCode(new IOException("ADB handshake failed.", ex), AndroidErrorCode.WifiHandshakeFailed);
+            }
             return await WaitForDeviceAsync(Host(address), address, null, null, deadline.Token, connectedToAddress: true).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (!token.IsCancellationRequested)
@@ -352,7 +550,9 @@ public sealed class AndroidWirelessConnection
         var sentConnections = new HashSet<string>(StringComparer.Ordinal);
         var rejected = new HashSet<string>(StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
-        bool conflicting = false, unauthorized = false;
+        bool conflicting = false, unauthorized = false, confirmedTlsRejected = false;
+        string? unverifiedTlsAddress = null;
+        bool unverifiedTlsExplicit = false;
 
         bool Matches(AndroidDevice device) => device.IsWifi && device.State == "device"
             && !AndroidDeviceIdentity.ConflictingEvidence(saved, device)
@@ -424,6 +624,36 @@ public sealed class AndroidWirelessConnection
             return result;
         }
 
+        async Task<(bool Confirmed, bool ConnectedNow)> VerifyTlsRejectionAsync(string address, bool explicitAlert)
+        {
+            Func<string, CancellationToken, Task<bool>> probe = _probeReachable ?? IsEndpointReachableAsync;
+            if (explicitAlert)
+            {
+                bool stillOpen = await probe(address, token).ConfigureAwait(false);
+                return (stillOpen, false);
+            }
+            // TLS 1.3 post-handshake rejection may arrive as EOF/reset. Re-dial once after a short delay
+            // to rule out the user turning off Wireless Debugging or a momentary Wi-Fi drop.
+            await _delay(TimeSpan.FromMilliseconds(300), token).ConfigureAwait(false);
+            if (!await probe(address, token).ConfigureAwait(false)) return (false, false);
+            using var verifyBudget = CancellationTokenSource.CreateLinkedTokenSource(token);
+            verifyBudget.CancelAfter(TimeSpan.FromSeconds(2));
+            ++progress.Dials;
+            try
+            {
+                await SendConnectAsync(address, verifyBudget.Token).ConfigureAwait(false);
+                sentConnections.Add(address);
+                return (false, true);
+            }
+            catch (AdbTlsAuthenticationException)
+            {
+                bool stillOpen = await probe(address, token).ConfigureAwait(false);
+                return (stillOpen, false);
+            }
+            catch (Exception ex) when (ex is IOException or SocketException) { return (false, false); }
+            catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (false, false); }
+        }
+
         async Task<AndroidConnectionResult?> TryAddressesAsync(IEnumerable<string> candidates)
         {
             int remaining = MaxAddressesPerDevice - attempted.Count;
@@ -444,6 +674,32 @@ public sealed class AndroidWirelessConnection
                 progress.Stage = "connect";
                 ++progress.Dials;
                 try { await SendConnectAsync(address, budget.Token).ConfigureAwait(false); sentConnections.Add(address); }
+                catch (AdbTlsAuthenticationException tlsEx)
+                {
+                    bool identityMatched = advertised.Any(s => string.Equals(NormalizeEndpoint(s.Address), address, StringComparison.Ordinal));
+                    if (identityMatched)
+                    {
+                        var (confirmed, connectedNow) = await VerifyTlsRejectionAsync(address, tlsEx.IsExplicitAlert).ConfigureAwait(false);
+                        if (connectedNow)
+                        {
+                            progress.Stage = "verify";
+                            var recovered = await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false);
+                            if (recovered != null) return recovered;
+                            continue;
+                        }
+                        rejected.Add(address);
+                        if (confirmed)
+                        {
+                            confirmedTlsRejected = true;
+                            return null;
+                        }
+                        continue;
+                    }
+                    rejected.Add(address);
+                    unverifiedTlsAddress = address;
+                    unverifiedTlsExplicit |= tlsEx.IsExplicitAlert;
+                    continue;
+                }
                 catch (System.Security.Authentication.AuthenticationException) { rejected.Add(address); continue; }
                 catch (Exception ex) when (ex is IOException or SocketException) { continue; }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { continue; }
@@ -496,11 +752,28 @@ public sealed class AndroidWirelessConnection
             var backend = await ReadConnectionServicesAsync(token).ConfigureAwait(false);
             if (await TryAddressesAsync(Remember(backend)).ConfigureAwait(false) is { } fromBackend) return fromBackend;
             if (progress.LatestAddress is { } recent && await TryAddressesAsync([recent]).ConfigureAwait(false) is { } notified) return notified;
-            if (conflicting || unauthorized) break;
+            if (conflicting || unauthorized || confirmedTlsRejected) break;
+            // If the saved address rejected TLS before mDNS ran, and mDNS either confirmed this same endpoint belongs to this phone
+            // or found no alternate endpoint, verify once and abort early instead of retrying 3 rounds.
+            bool unverifiedConfirmedByMdns = unverifiedTlsAddress != null
+                && (advertised.Count == 0 || advertised.Any(s => string.Equals(NormalizeEndpoint(s.Address), unverifiedTlsAddress, StringComparison.Ordinal)));
+            if (unverifiedConfirmedByMdns && sentConnections.Count == 0)
+            {
+                var (confirmed, connectedNow) = await VerifyTlsRejectionAsync(unverifiedTlsAddress!, unverifiedTlsExplicit).ConfigureAwait(false);
+                if (connectedNow && await ReuseAsync(await ReadReconnectDevicesAsync(token).ConfigureAwait(false)).ConfigureAwait(false) is { } recovered)
+                    return recovered;
+                if (confirmed)
+                {
+                    confirmedTlsRejected = true;
+                    break;
+                }
+            }
         }
 
         if (conflicting) throw AndroidError.WithCode(new IOException("Saved phone identity mismatch."), AndroidErrorCode.WifiIdentityConflict);
         if (unauthorized) throw AndroidError.WithCode(new IOException("ADB authorization required."), AndroidErrorCode.AuthorizeAdbFirst);
+        if (confirmedTlsRejected)
+            throw AndroidError.WithTrustConfirmed(AndroidError.WithCode(new IOException("Phone rejected ADB TLS key."), AndroidErrorCode.WifiTlsRejected));
         if (sentConnections.Count != 0)
         {
             progress.Stage = "await-device";

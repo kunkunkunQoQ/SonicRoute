@@ -122,17 +122,18 @@ internal sealed partial class PhoneDevicePageView
             bool stacked = inner < 360f;
             float textW = stacked ? inner : MathF.Max(1f, inner - qrSide - 16f);
             float guideH = PhoneTextHeight(L10n.T("Phone.QrPairSteps"), textW);
-            float hintH = PhoneTextHeight(L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint"), textW, 11.5f);
+            float hintH = PhoneTextHeight(_qrErrorMessage ?? L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint"), textW, 11.5f);
             float infoH = guideH + 6f + hintH + 10f + 28f;
             return stacked ? qrSide + 12f + infoH : MathF.Max(qrSide, infoH);
         }
         if (_adbTab == AdbConnectionTab.Code)
         {
             float guideH = PhoneTextHeight(L10n.T("Phone.CodePairSteps"), inner);
-            if (IsAdbCodeHorizontal(inner, out _, out _, out _)) return guideH + 10f + 18f + 4f + 32f;
+            float noticeH = _pairAddressNotice == null ? 0f : 6f + PhoneTextHeight(_pairAddressNotice, inner, 11.5f);
+            if (IsAdbCodeHorizontal(inner, out _, out _, out _)) return guideH + 10f + 18f + 4f + 32f + noticeH;
             float addrH = PhoneTextHeight(L10n.T("Phone.PairingAddressLabel"), inner);
             float codeH = PhoneTextHeight(L10n.T("Phone.PairingCodeLabel"), inner);
-            return guideH + 10f + addrH + 4f + 32f + 8f + codeH + 4f + 34f + 10f + 32f;
+            return guideH + 10f + addrH + 4f + 32f + 8f + codeH + 4f + 34f + 10f + 32f + noticeH;
         }
         else
         {
@@ -149,7 +150,7 @@ internal sealed partial class PhoneDevicePageView
         const float qrSide = 132f;
         bool stacked = w < 360f;
         string qrGuide = L10n.T("Phone.QrPairSteps");
-        string qrHint = L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint");
+        string qrHint = _qrErrorMessage ?? L10n.T(_qrRetry ? "Phone.QrRetryHint" : "Phone.QrRefreshHint");
         string refreshLabel = L10n.T("Apps.Refresh");
 
         float textW = stacked ? w : MathF.Max(1f, w - qrSide - 16f);
@@ -173,7 +174,7 @@ internal sealed partial class PhoneDevicePageView
         float ty = stacked ? qr.Bottom + 12f : y + (rowH - infoH) * 0.5f;
         var align = stacked ? UiTextAlign.Center : UiTextAlign.Leading;
         g.DrawText(qrGuide, new UiRect(tx, ty, textW, guideH), t.TextPrimary, 12f, 400, align, UiVertAlign.Top, wrap: true);
-        g.DrawText(qrHint, new UiRect(tx, ty + guideH + 6f, textW, hintH), t.TextSecondary, 11.5f, 400, align, UiVertAlign.Top, wrap: true);
+        g.DrawText(qrHint, new UiRect(tx, ty + guideH + 6f, textW, hintH), _qrErrorMessage != null ? t.Fail : t.TextSecondary, 11.5f, 400, align, UiVertAlign.Top, wrap: true);
 
         float btnW = MathF.Min(textW, MathF.Max(78f, PhoneTextWidth(refreshLabel, 11.5f) + 22f));
         float btnX = stacked ? tx + (textW - btnW) * 0.5f : tx;
@@ -216,6 +217,21 @@ internal sealed partial class PhoneDevicePageView
         g.DrawText(codeGuide, new UiRect(x, y, w, guideH), t.TextSecondary, 12f, wrap: true);
         float rowY = y + guideH + 10f;
 
+        void DrawPairAddressField(UiRect box)
+        {
+            if (_pairingServices.Count > 1 && _pairChoice != null && _actions.ActiveInlineEditTag != "phone.pairaddr")
+            {
+                UiPrimitives.DrawComboBox(g, t, _hit, "phone.pairpick", box, PairingServiceLabel(_pairChoice), enabled: !_busy);
+            }
+            else
+            {
+                UiPrimitives.DrawTextBox(g, t, _hit, "phone.pairaddr", box, _pairAddress, "192.168.x.x:port",
+                    focused: _actions.ActiveInlineEditTag == "phone.pairaddr", fontSize: 12.5f, enabled: !_busy);
+                _hit.DescribeControl("phone.pairaddr", box, addrLabel, UiAccessibleRole.TextBox, null, !_busy);
+            }
+        }
+
+        float bottom;
         if (IsAdbCodeHorizontal(w, out float addrW, out float codeW, out float btnW))
         {
             const float gap = 8f;
@@ -225,9 +241,7 @@ internal sealed partial class PhoneDevicePageView
             float inputY = rowY + 22f;
 
             var address = new UiRect(x, inputY, addrW, 32f);
-            UiPrimitives.DrawTextBox(g, t, _hit, "phone.pairaddr", address, _pairAddress, "192.168.x.x:port",
-                focused: _actions.ActiveInlineEditTag == "phone.pairaddr", fontSize: 12.5f, enabled: !_busy);
-            _hit.DescribeControl("phone.pairaddr", address, addrLabel, UiAccessibleRole.TextBox, null, !_busy);
+            DrawPairAddressField(address);
 
             var code = new UiRect(address.Right + gap, inputY, codeW, 32f);
             UiPrimitives.DrawTextBox(g, t, _hit, "phone.paircode", code, _pairCode, "000000",
@@ -237,28 +251,36 @@ internal sealed partial class PhoneDevicePageView
             UiPrimitives.DrawAccentButton(g, t, _hit, "phone.pairbtn",
                 new UiRect(x + w - btnW, inputY, btnW, 32f), pairLabel,
                 enabled: !_busy && HasPairingInput, fontSize: 12f, tooltip: pairLabel);
-            return inputY + 32f;
+            bottom = inputY + 32f;
         }
+        else
+        {
+            float addrH = PhoneTextHeight(addrLabel, w);
+            g.DrawText(addrLabel, new UiRect(x, rowY, w, addrH), t.TextSecondary, 11.5f, wrap: true);
+            var addrBox = new UiRect(x, rowY + addrH + 4f, w, 32f);
+            DrawPairAddressField(addrBox);
 
-        float addrH = PhoneTextHeight(addrLabel, w);
-        g.DrawText(addrLabel, new UiRect(x, rowY, w, addrH), t.TextSecondary, 11.5f, wrap: true);
-        var addrBox = new UiRect(x, rowY + addrH + 4f, w, 32f);
-        UiPrimitives.DrawTextBox(g, t, _hit, "phone.pairaddr", addrBox, _pairAddress, "192.168.x.x:port",
-            focused: _actions.ActiveInlineEditTag == "phone.pairaddr", fontSize: 12.5f, enabled: !_busy);
-        _hit.DescribeControl("phone.pairaddr", addrBox, addrLabel, UiAccessibleRole.TextBox, null, !_busy);
+            float cy = addrBox.Bottom + 8f;
+            float codeH = PhoneTextHeight(codeLabel, w);
+            g.DrawText(codeLabel, new UiRect(x, cy, w, codeH), t.TextSecondary, 11.5f, wrap: true);
+            var codeBox = new UiRect(x, cy + codeH + 4f, w, 34f);
+            UiPrimitives.DrawTextBox(g, t, _hit, "phone.paircode", codeBox, _pairCode, "000000",
+                focused: _actions.ActiveInlineEditTag == "phone.paircode", mono: true, fontSize: 16f, enabled: !_busy);
+            _hit.DescribeControl("phone.paircode", codeBox, codeLabel, UiAccessibleRole.TextBox, null, !_busy, isPassword: true);
 
-        float cy = addrBox.Bottom + 8f;
-        float codeH = PhoneTextHeight(codeLabel, w);
-        g.DrawText(codeLabel, new UiRect(x, cy, w, codeH), t.TextSecondary, 11.5f, wrap: true);
-        var codeBox = new UiRect(x, cy + codeH + 4f, w, 34f);
-        UiPrimitives.DrawTextBox(g, t, _hit, "phone.paircode", codeBox, _pairCode, "000000",
-            focused: _actions.ActiveInlineEditTag == "phone.paircode", mono: true, fontSize: 16f, enabled: !_busy);
-        _hit.DescribeControl("phone.paircode", codeBox, codeLabel, UiAccessibleRole.TextBox, null, !_busy, isPassword: true);
-
-        var btnRect = new UiRect(x, codeBox.Bottom + 10f, w, 32f);
-        UiPrimitives.DrawAccentButton(g, t, _hit, "phone.pairbtn", btnRect, pairLabel,
-            enabled: !_busy && HasPairingInput, fontSize: 12f);
-        return btnRect.Bottom;
+            var btnRect = new UiRect(x, codeBox.Bottom + 10f, w, 32f);
+            UiPrimitives.DrawAccentButton(g, t, _hit, "phone.pairbtn", btnRect, pairLabel,
+                enabled: !_busy && HasPairingInput, fontSize: 12f);
+            bottom = btnRect.Bottom;
+        }
+        if (_pairAddressNotice != null)
+        {
+            float nh = PhoneTextHeight(_pairAddressNotice, w, 11.5f);
+            g.DrawText(_pairAddressNotice, new UiRect(x, bottom + 6f, w, nh),
+                _pairAddressAutoFilled ? t.Accent : t.TextSecondary, 11.5f, wrap: true);
+            bottom += 6f + nh;
+        }
+        return bottom;
     }
 
     private float RenderAdbDirectTab(D2dTarget g, UiThemePalette t, float x, float y, float w)
