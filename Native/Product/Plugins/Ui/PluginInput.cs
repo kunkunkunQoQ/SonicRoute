@@ -120,12 +120,10 @@ internal sealed partial class PluginInput(LayeredWindow window)
         _edit?.Dispose();
         _edit = null;
     }
-    internal bool LayoutEditor(PluginHit hit, InlineEditHost? editor)
+    internal InlineEditHost? EditorFor(PluginHit hit, InlineEditHost? editor)
     {
         if (_edit?.IsOpen == true) editor = _edit;
-        if (editor?.ActiveTag != "plugin." + hit.ControlId || !hit.Same(Focus)) return false;
-        editor.SetLayout(hit.Clip, hit.Clip.Deflate(6, 2), hit.Clip, 13, false, "");
-        return true;
+        return editor?.ActiveTag == "plugin." + hit.ControlId && hit.Same(Focus) ? editor : null;
     }
     internal void Add(PluginHit h) { if (!h.Clip.IsEmpty && _hits.Count < 8192) _hits.Add(h); }
     private PluginHit? Pick(float x, float y, string? gesture = null)

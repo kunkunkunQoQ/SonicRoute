@@ -20,17 +20,20 @@ if (Environment.GetEnvironmentVariable("SR_PLUGIN_PIPE") is { } pipeName)
     if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "frames")
     {
         string line = """{"type":"ui.register_view","id":"large","ui":{"root":{"type":"text"}}}""";
-        await client.WriteAsync(Encoding.UTF8.GetBytes(line.PadRight(1024 * 1024 - 1) + "\n" +
-            """{"type":"heartbeat"}""".PadRight(32768) + "\n"));
+        await client.WriteAsync(Encoding.UTF8.GetBytes(line.PadRight(PluginWire.LargeLimit - 1) + "\n"));
+        foreach (string kind in LargeMessages())
+            await client.WriteAsync(PluginWire.Encode(new(kind, Text: new string('x', 40000))));
+        await client.WriteAsync(Encoding.UTF8.GetBytes("""{"type":"heartbeat"}""".PadRight(32768) + "\n"));
     }
     else if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") == "source") await SourceFixture.RunAsync(client);
     else if (Environment.GetEnvironmentVariable("PLUGIN_TEST_SCENARIO") != "crash") await Task.Delay(30000);
     return;
 }
+static string[] LargeMessages() => ["ui.set_view","ui.patch_state","dsp.automate","peer.publish","peer.send","peer.call","trigger","result","log","canvas.draw_list"];
 string exe = Environment.ProcessPath!;
 if (args is ["--parent", var pidFile])
 {
-    using var child = new PluginJob(exe, "sleep", "none");
+    using var child = new PluginJob(PluginLaunch.For(exe), "sleep", "none");
     File.WriteAllText(pidFile, child.Pid.ToString());
     await Task.Delay(30000);
     return;
@@ -70,10 +73,14 @@ Check(PluginDrawList.ValidPath("M 1 1 Q 3 6 5 4 A 3 3 0 0 1 8 9 Z") &&
     !PluginDrawList.ValidPath("M 1 1 Z 0 0") && !PluginDrawList.ValidPath("M 0 0 Q NaN 0 1 2"), "bounded vector grammar");
 var micView = JsonElement.Parse("""{"root":{"type":"meter","source":"capture:input"}}""");
 Reject(() => new PluginUiTree(micView, true), "microphone requires explicit grant");
-Check(new PluginUiTree(micView,true,true).AudioTargets.ContainsKey("capture:input"), "capture target registered");
+Check(new PluginUiTree(micView,true,true).AudioTargets.ContainsKey(new("capture:input")), "capture target registered");
 var journal = new PluginDiagnostics();
-for (int i=0; i<80; i++) journal.Add("entry-"+i);
-Check(journal.Tail().Split('\n').Length == 64 && journal.Tail(1).EndsWith("entry-79"), "bounded plugin log");
+for (int i=0; i<300; i++) journal.Add("entry-"+i);
+Check(journal.Tail().Split('\n').Length == 256 && journal.Tail(1).EndsWith("entry-299"), "bounded plugin log");
+string stack = new string('x', 40000) + "\n   at Example.Stack()";
+journal.Add(stack);
+Check(journal.Tail(1).EndsWith(stack) && journal.Tail(1, 320).Length < 330, "full diagnostic copy with bounded preview");
+Reject(() => (m with { Entry = "run.cmd" }).Validate(), "no shell associations");
 Reject(() => (m with { Api = 2 }).Validate(), "future version");
 Reject(() => (m with { Id = "con.foo" }).Validate(), "Windows reserved names");
 Reject(() => (m with { Permissions = ["control"] }).Validate(), "undeclared capability");
@@ -116,25 +123,57 @@ using (var ring = new PluginRing())
     view.Write(64, long.MaxValue);
     Reject(() => ring.Read(data), "untrusted cursor bound");
 }
-using (var wire = new PluginWire(exe))
+using (var wire = new PluginWire(PluginLaunch.For(exe)))
 {
     await wire.AuthenticateAsync(default);
     Check(!wire.Job.Wait(0), "same SID and child PID handshake");
     try { await wire.AuthenticateAsync(default); throw new Exception("token reuse"); }
     catch (InvalidOperationException) { Check(true, "token consumed once"); }
 }
+async Task Script(string file, string code)
+{
+    (m with { Entry = file }).Validate();
+    File.WriteAllText(At(file), code);
+    using var wire = new PluginWire(PluginLaunch.For(At(file)), line => Console.WriteLine(line));
+    using var timeout = new CancellationTokenSource(7000);
+    await wire.AuthenticateAsync(timeout.Token);
+    Check((await wire.ReadAsync(timeout.Token)).Type == "heartbeat", "script job and authenticated IPC " + file);
+}
+await Script("测试 entry.ps1", """
+    $pipe = [IO.Pipes.NamedPipeClientStream]::new('.', $env:SR_PLUGIN_PIPE, [IO.Pipes.PipeDirection]::InOut)
+    $pipe.Connect(4000)
+    $writer = [IO.StreamWriter]::new($pipe, [Text.UTF8Encoding]::new($false))
+    $writer.WriteLine('{"type":"hello","token":"' + $env:SR_PLUGIN_TOKEN + '"}')
+    $writer.WriteLine('{"type":"heartbeat"}')
+    $writer.Flush()
+    Start-Sleep 5
+    """);
+if (PluginLaunch.Python() == null)
+{
+    try { PluginLaunch.For(At("missing.py")); throw new Exception("missing Python"); }
+    catch (FileNotFoundException ex) { Check(ex.Message.Contains("Python"), "missing interpreter reported before launch"); }
+}
+else await Script("测试 entry.py", """
+    import os, json, time
+    with open('\\\\.\\pipe\\' + os.environ['SR_PLUGIN_PIPE'], 'r+b', buffering=0) as pipe:
+        pipe.write((json.dumps(dict(type='hello',token=os.environ['SR_PLUGIN_TOKEN'])) + '\n').encode())
+        pipe.write(b'{"type":"heartbeat"}\n')
+        time.sleep(5)
+    """);
 Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "frames");
-using (var wire = new PluginWire(exe))
+using (var wire = new PluginWire(PluginLaunch.For(exe)))
 {
     using var limit = new CancellationTokenSource(6000);
     await wire.AuthenticateAsync(limit.Token);
-    Check((await wire.ReadAsync(limit.Token)).Type == "ui.register_view", "1 MiB view frame including LF");
+    Check((await wire.ReadAsync(limit.Token)).Type == "ui.register_view", "10 MiB view frame including LF");
+    foreach (string kind in LargeMessages())
+        Check(await wire.ReadAsync(limit.Token) is { Text.Length: 40000 } frame && frame.Type == kind, "large frame " + kind);
     try { await wire.ReadAsync(limit.Token); throw new Exception("oversized heartbeat"); }
     catch (InvalidDataException) { Check(true, "ordinary messages still limited to 32 KiB"); }
 }
 Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", null);
 Environment.SetEnvironmentVariable("PLUGIN_TEST_BAD", "1");
-using (var wire = new PluginWire(exe))
+using (var wire = new PluginWire(PluginLaunch.For(exe)))
 {
     try { await wire.AuthenticateAsync(default); throw new Exception("invalid secret"); }
     catch (UnauthorizedAccessException) { Check(true, "bad token rejected"); }
@@ -364,7 +403,9 @@ const string sourceId = "plugin:test.generator/in";
 generator.State.Sources[sourceId] = new([sinkId], 100, false, []);
 Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "source");
 await generator.SetAsync(true);
-await Until(() => generator.Online && generator.Log == "ok" && host.Sources.Length == 1, "source, permission-filtered capability handshake, heartbeat and allowed control");
+try { await Until(() => generator.Online && generator.Log == "ok" && host.Sources.Length == 1, "source and control after high-rate peer traffic"); }
+catch { Console.WriteLine(generator.Journal.Tail(6, 180)); throw; }
+Check(generator.Journal.Tail().Contains(new string('L',40000)), "long log frame delivered intact");
 var source = host.Sources.Single();
 Check(source.App().IsExternal && source.App().ExternalPreferenceKey == sourceId && source.Outputs[0] == sinkId, "stable external source identity");
 await Task.Delay(300);
@@ -398,7 +439,8 @@ var rule = new AutoRule { Name = "Plugin ready", Enabled = true, Trigger = AutoR
 rule.SetSteps([new AutoRuleStep { Action = AutoRuleAction.Plugin, TargetApp = step.TargetApp, TargetDeviceId = "Hello" }]);
 AutoRuleStore.Save(rule);
 await probe.SetAsync(true);
-await Until(() => probe.Online && probe.Log == "Hello!", "plugin event runs stored rule and completes action on same pipe");
+// Probe writes its log before the action result releases the rule's reentrancy guard.
+await Until(() => probe.Online && probe.Log == "Hello!" && !SonicRoute.AutoRuleService.IsRunning(rule.Id), "plugin event runs stored rule and completes action on same pipe");
 Check(await host.ControlAsync(write, new("control", Verb:"run-rule", Args:[rule.Id])) == "ok" &&
     await host.ControlAsync(write, new("control", Verb:"run-rule", Args:["absent"])) == "error: unavailable", "existing rules only");
 await probe.SetAsync(false);

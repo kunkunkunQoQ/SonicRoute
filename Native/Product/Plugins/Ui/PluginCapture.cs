@@ -6,7 +6,7 @@ namespace SonicRoute.Native.Product;
 // Single producer per PCM history. A busy writer never waits for analysis.
 internal sealed class PluginCapture : IDisposable
 {
-    private const int Size = PluginAnalysis.Size;
+    private const int Size = PluginAnalysis.MaxSize;
     private readonly float[] _mono = new float[Size];
     private readonly CancellationTokenSource? _stop;
     internal volatile PluginSink[] Taps = [];
@@ -83,18 +83,20 @@ internal sealed class PluginCapture : IDisposable
 
     internal void Write(ReadOnlySpan<float> pcm)
     {
+        long now = Environment.TickCount64;
+        if (now - _last > 110 && pcm.Length < Size * 2) Array.Clear(_mono);
         int cursor = _cursor;
         for (int i = Math.Max(0, pcm.Length - 2 * Size); i + 1 < pcm.Length; i += 2)
             _mono[cursor++ & (Size - 1)] = (pcm[i] + pcm[i + 1]) * .5f;
         Volatile.Write(ref _cursor, cursor);
-        Volatile.Write(ref _last, Environment.TickCount64);
+        Volatile.Write(ref _last, now);
     }
 
     internal void Mix(Span<float> destination)
     {
         if (Environment.TickCount64 - Volatile.Read(ref _last) > 110) return;
-        int start = Volatile.Read(ref _cursor);
-        for (int i = 0; i < Size; i++) destination[i] += _mono[(start + i) & (Size - 1)];
+        int start = Volatile.Read(ref _cursor) - destination.Length;
+        for (int i = 0; i < destination.Length; i++) destination[i] += _mono[(start + i) & (Size - 1)];
     }
 
     public void Dispose()

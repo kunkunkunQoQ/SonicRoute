@@ -1,4 +1,6 @@
 {
+  "Plugin.PowerShellMissing": "Windows PowerShell が見つからないため、.ps1 プラグインを実行できません。",
+  "Plugin.PythonMissing": "Python 3 が見つかりません。Python 3 をインストールして PATH に追加し、SonicRoute を再起動してからプラグインを有効にしてください。",
   "Plugin.Hybrid": "プロセス + ネイティブ DSP",
   "Plugin.Declarative": "宣言型",
   "Plugin.DeclarationTrust": "このプラグインは組み込みの画面と操作を使用します。有効にする前に上記の権限をご確認ください。",

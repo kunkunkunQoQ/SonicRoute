@@ -108,7 +108,7 @@ internal sealed partial class PluginHost : IDisposable
 
     internal static bool Allowed(PluginManifest manifest, PluginFrame msg)
     {
-        if (msg.Args is not { Length: <= 32 } args || args.Contains(null)) return false;
+        if (msg.Args is not { Length: <= 256 } args || args.Contains(null)) return false;
         string? permission = msg.Verb switch
         {
             "rules" or "status" or "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",

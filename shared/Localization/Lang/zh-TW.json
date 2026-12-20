@@ -1,4 +1,6 @@
 {
+  "Plugin.PowerShellMissing": "找不到系統內建的 Windows PowerShell，無法執行 .ps1 外掛程式。",
+  "Plugin.PythonMissing": "找不到 Python 3。請安裝 Python 3 並加入 PATH，重新啟動 SonicRoute 後再啟用外掛程式。",
   "Plugin.Hybrid": "程序 + 原生 DSP",
   "Plugin.Declarative": "純宣告式",
   "Plugin.DeclarationTrust": "此外掛僅使用主程式提供的介面和操作。請確認以上權限後再啟用。",

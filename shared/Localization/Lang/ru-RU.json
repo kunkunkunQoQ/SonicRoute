@@ -1,4 +1,6 @@
 {
+  "Plugin.PowerShellMissing": "Windows PowerShell не найден. Он необходим для запуска плагинов .ps1.",
+  "Plugin.PythonMissing": "Python 3 не найден. Установите Python 3, добавьте его в PATH и перезапустите SonicRoute перед включением плагина.",
   "Plugin.Hybrid": "Процесс + нативный DSP",
   "Plugin.Declarative": "Декларативный",
   "Plugin.DeclarationTrust": "Плагин использует встроенные экраны и действия. Перед включением проверьте разрешения.",

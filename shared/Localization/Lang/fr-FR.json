@@ -1,4 +1,6 @@
 {
+  "Plugin.PowerShellMissing": "Windows PowerShell est introuvable. Il est nécessaire pour les extensions .ps1.",
+  "Plugin.PythonMissing": "Python 3 est introuvable. Installez Python 3, ajoutez-le au PATH et redémarrez SonicRoute avant d’activer l’extension.",
   "Plugin.Hybrid": "Processus + DSP natif",
   "Plugin.Declarative": "Déclaratif",
   "Plugin.DeclarationTrust": "Cette extension utilise les vues et actions intégrées. Vérifiez les autorisations avant de l’activer.",

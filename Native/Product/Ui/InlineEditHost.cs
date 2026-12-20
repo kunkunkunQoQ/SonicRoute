@@ -174,7 +174,7 @@ internal sealed unsafe class InlineEditHost : IDisposable
     {
         if (!IsOpen || _closingPending) return;
         var text = _textBounds;
-        float lineHeight = MathF.Min(text.Height, _fontSizeDip * 1.45f);
+        float lineHeight = _multiline ? text.Height : MathF.Min(text.Height, _fontSizeDip * 1.45f);
         var line = new UiRect(text.X, text.CenterY - lineHeight / 2, text.Width, lineHeight);
         var view = UiHitMap.Intersect(line, _visibleBounds);
         if (!_layoutSeen || view.IsEmpty)

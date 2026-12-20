@@ -166,6 +166,7 @@ internal sealed partial class PluginSlot
         Save();
         if (!enable) return;
         Verify();
+        var launch = Manifest.HasProcess ? PluginLaunch.For(PluginFiles.Resolve(DirectoryPath, Manifest.Entry)) : default;
         Files.Prepare(Manifest.Id);
         Log = "";
         Order = order != 0 ? order : Interlocked.Increment(ref _nextOrder);
@@ -208,13 +209,12 @@ internal sealed partial class PluginSlot
                 throw;
             }
         }
-        string path = PluginFiles.Resolve(DirectoryPath, Manifest.Entry);
         _stop = new();
-        _worker = SuperviseAsync(path, _stop.Token);
+        _worker = SuperviseAsync(launch, _stop.Token);
         Watch();
     }
 
-    private async Task SuperviseAsync(string path, CancellationToken token)
+    private async Task SuperviseAsync(PluginLaunch launch, CancellationToken token)
     {
         int failures = 0;
         while (!token.IsCancellationRequested)
@@ -224,9 +224,14 @@ internal sealed partial class PluginSlot
             {
                 Verify();
                 Session = new(this);
-                await Session.RunAsync(path, token).ConfigureAwait(false);
+                await Session.RunAsync(launch, token).ConfigureAwait(false);
             }
-            catch (Exception ex) { if (!token.IsCancellationRequested) Log = State.LastError = ex.GetType().Name + " " + ex.Message; }
+            catch (Exception ex)
+            {
+                if (token.IsCancellationRequested) return;
+                State.LastError = ex.GetType().Name + " " + ex.Message;
+                Log = ex.ToString();
+            }
             finally { Session = null; Registered?.TrySetCanceled(); }
             if (token.IsCancellationRequested) return;
             if (Environment.TickCount64 - start >= 60000) failures = 0;

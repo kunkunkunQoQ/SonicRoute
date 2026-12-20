@@ -15,7 +15,7 @@ internal sealed class PluginFiles(string root)
     internal string Package(string id) => Path.Combine(Packages, id);
     internal string Data(string id) => Path.Combine(root, "data", id);
     private string StatePath(string id) => Path.Combine(root, "state", id + ".json");
-    private const int Limit = 128 * 1024 * 1024;
+    private const int Limit = 1024 * 1024 * 1024;
 
     internal static bool SafeSegment(string s)
     {
@@ -112,15 +112,15 @@ internal sealed class PluginFiles(string root)
         try
         {
             long remaining = Limit;
+            byte[] buffer = new byte[65536];
             var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             void Copy(string name, Stream? source, long size)
             {
                 string file = Resolve(stage, name);
-                PluginManifest.Check(paths.Add(file) && paths.Count <= 512 && size >= 0 && (remaining -= size) >= 0);
+                PluginManifest.Check(paths.Add(file) && paths.Count <= 4096 && size >= 0 && (remaining -= size) >= 0);
                 if (source == null) { Create(file); return; }
                 Create(Path.GetDirectoryName(file)!);
                 using var output = new FileStream(file, FileMode.CreateNew, FileAccess.Write, FileShare.None);
-                byte[] buffer = new byte[65536];
                 int count;
                 while ((count = source.Read(buffer)) != 0)
                 {

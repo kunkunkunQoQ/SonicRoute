@@ -81,11 +81,12 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     {
         if (data.Get("plane").ValueKind == JsonValueKind.Undefined)
         {
-            RequireLimit(key.Length <= 128 && (Surface != null || Client.CanMap));
+            int width = data.Int("width"), height = data.Int("height");
+            RequireLimit(key.Length <= 128 && Client.CanMap(this, width, height));
             long now = Environment.TickCount64;
             RequireLimit(_lastAllocation == 0 || now - _lastAllocation >= 250);
             _lastAllocation = now;
-            var surface = new PluginSurface(data.Int("width"), data.Int("height"));
+            var surface = new PluginSurface(width, height);
             Surface?.Dispose();
             Surface = surface;
             SurfaceId = key;

@@ -1,4 +1,6 @@
 {
+  "Plugin.PowerShellMissing": "Windows PowerShell을 찾을 수 없어 .ps1 플러그인을 실행할 수 없습니다.",
+  "Plugin.PythonMissing": "Python 3을 찾을 수 없습니다. Python 3을 설치하고 PATH에 추가한 후 SonicRoute를 다시 시작하고 플러그인을 활성화하세요.",
   "Plugin.Hybrid": "프로세스 + 네이티브 DSP",
   "Plugin.Declarative": "선언형",
   "Plugin.DeclarationTrust": "이 플러그인은 내장 화면 및 동작을 사용합니다. 사용하기 전에 위 권한을 확인하세요.",

@@ -6,7 +6,17 @@ using SonicRoute.Native.Ui;
 
 internal static class PluginUiChecks
 {
-    private sealed class Window() : LayeredWindow(400,300);
+    private sealed class Window() : LayeredWindow(400,300)
+    {
+        internal bool Aligned()
+        {
+            Resizable = true;
+            GetMonitorWorkAreaForPoint(70, 90, out _, out _, out _, out _, out uint dpi);
+            SetInitialBoundsPx(70, 90, 400, 300, dpi);
+            EnsureCreated("PluginChecks");
+            return DipToScreenPx(0, 0) == (LeftPx, TopPx);
+        }
+    }
     private static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
     internal static void Run(PluginSlot slot,PluginSession session,Action<bool,string> check,Action<Action,string> reject)
     {
@@ -26,9 +36,9 @@ internal static class PluginUiChecks
         var sources = new PluginUiTree(Json("""
         {"state":{"target":"windows:42"},"root":{"type":"row","children":[{"type":"meter","source":"$target"},{"type":"spectrum","source":"group:demo"},{"type":"meter","source":"device:speakers"}]}}
         """),true);
-        check(sources.AudioTargets["group:demo"] && !sources.AudioTargets["app:42"] && sources.AudioTargets.ContainsKey("device:speakers"),"scoped analysis requests");
+        check(sources.AudioTargets[new("group:demo")] && !sources.AudioTargets[new("app:42")] && sources.AudioTargets.ContainsKey(new("device:speakers")),"scoped analysis requests");
         reject(()=>sources.Patch(Json("""{"target":"other:42"}""")), "unknown analysis target");
-        check(sources.AudioTargets.ContainsKey("app:42"), "rejected target leaves former subscription intact");
+        check(sources.AudioTargets.ContainsKey(new("app:42")), "rejected target leaves former subscription intact");
         tree.Set("knob0","44");
         tree.Patch(Json("""{"count":3,"show":false,"level":null}"""));
         check(tree.Root.Children.Count==3 && !tree.State.ContainsKey("level") && tree.State["knob0"]=="44","structural patch, deletion and two-way state");
@@ -75,12 +85,21 @@ internal static class PluginUiChecks
         float[] bins=new float[32];
         PluginAnalysis.Analyze(tone,bins);
         check(bins[1]>.99f && bins[2]<.001f,"FFT bin for synthesized tone");
-        var track = new PluginAnalysis.Track("group:demo") { Fft = true };
+        var track = new PluginAnalysis.Track(new("group:demo")) { Fft = true };
         var samples = Enumerable.Range(0,512).Select(i=>(float)Math.Sin(i*16*Math.PI/512)).ToArray();
         track.Read(samples,tone);
         check(track.Level == 1 && track.Bins[1] > .98f && track.Changed, "independent target peak and spectrum");
         track.Read(samples,tone);
         check(!track.Changed, "identical analysis skips redraw");
+        var high = new PluginUiTree(Json("""
+            {"root":{"type":"spectrum","fftSize":4096,"bands":256}}
+            """), true).AudioTargets.Single().Key;
+        var fine = new PluginAnalysis.Track(high) { Fft = true };
+        var signal = Enumerable.Range(0,4096).Select(i=>(float)Math.Sin(i*256*Math.PI/4096)).ToArray();
+        fine.Read(signal, new Complex[4096]);
+        check(fine.Bins.Length == 256 && fine.Bins[16] > .98f, "4096-point configurable FFT");
+        reject(()=>AnalysisTarget.Parse("system", Json("""{"fftSize":1000}""")), "invalid FFT window");
+        reject(()=>AnalysisTarget.Parse("system", Json("""{"bands":257}""")), "more bands than frequency bins");
         var caps = PluginCapabilities.For(slot.Manifest);
         check(caps.Widgets.Contains("slider") && !caps.Widgets.Contains("meter") && caps.Features.Contains("canvas.bind") &&
             caps.Features.Contains("canvas.surface") && !caps.Features.Contains("hotkeys.register"), "permission-aware widget discovery");
@@ -128,6 +147,9 @@ internal static class PluginUiChecks
             "local preferences persist and override later plugin changes");
         slot.SetNavigation("second", null);
         check(pages[1].Hidden && pages[1].Order == 300, "reset restores plugin defaults");
+        foreach (var page in PluginUi.Pages())
+            client.Apply(new("canvas.surface", Id:page.Id, Node:"art", Ui:Json("""{"width":2,"height":2}""")));
+        check(PluginUi.Pages().Count(p=>p.Surface != null)==3, "three small surfaces share pixel budget");
         client.Apply(new("ui.remove_view", Id:"middle"));
         client.Apply(new("ui.remove_view",Id:"second"));
         check(pages[1].Disposed && PluginUi.Pages().Single() == pages[0] && pages[0].PageLabel == slot.Manifest.Title, "removing one page preserves sibling");
@@ -156,6 +178,7 @@ internal static class PluginUiChecks
         var view=PluginUi.Find("osd.replace")!;
         using var window=new Window();
         PluginRenderChecks.Run(view,window,check);
+        check(window.Aligned(), "frameless client and native edit origins match at creation");
         var input=new PluginInput(window);
         input.Include(view);
         input.End();

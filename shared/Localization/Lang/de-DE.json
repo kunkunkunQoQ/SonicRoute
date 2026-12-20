@@ -1,4 +1,6 @@
 {
+  "Plugin.PowerShellMissing": "Windows PowerShell wurde nicht gefunden. Sie wird für .ps1-Plugins benötigt.",
+  "Plugin.PythonMissing": "Python 3 wurde nicht gefunden. Installiere Python 3, füge es zu PATH hinzu und starte SonicRoute vor dem Aktivieren des Plugins neu.",
   "Plugin.Hybrid": "Prozess + nativer DSP",
   "Plugin.Declarative": "Deklarativ",
   "Plugin.DeclarationTrust": "Dieses Plugin nutzt integrierte Ansichten und Aktionen. Prüfe vor dem Aktivieren die Berechtigungen.",

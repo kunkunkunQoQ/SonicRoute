@@ -45,7 +45,7 @@ internal sealed class PluginUiTree
     internal string PageTitle => PluginManifest.Localize(_title, _titles);
     internal bool Audio { get; private set; }
     internal bool Spectrum { get; private set; }
-    internal Dictionary<string, bool> AudioTargets { get; private set; } = [];
+    internal Dictionary<AnalysisTarget, bool> AudioTargets { get; private set; } = [];
     private readonly HashSet<string> _structural = [];
     private readonly bool _analysis, _capture;
 
@@ -93,7 +93,7 @@ internal sealed class PluginUiTree
         {
             int budget = MaxNodes;
             bool audio = false, spectrum = false;
-            Dictionary<string, bool> sources = [];
+            Dictionary<AnalysisTarget, bool> sources = [];
             HashSet<string> keys = [], dependencies = [];
             var root = new List<UiElement>();
             Expand(_view.Get("root"), root, 0, -1, "");
@@ -142,7 +142,7 @@ internal sealed class PluginUiTree
                         PluginManifest.Check(supplied.ValueKind == JsonValueKind.Object);
                         parameters = [];
                         foreach (var p in supplied.EnumerateObject())
-                            PluginManifest.Check(parameters.Count < 16 && PluginManifest.Identifier(p.Name) &&
+                            PluginManifest.Check(parameters.Count < 128 && PluginManifest.Identifier(p.Name) &&
                                 p.Value.ValueKind == JsonValueKind.String && parameters.TryAdd(p.Name, Resolve(p.Value.GetString()!)));
                     }
                     Expand(_view.Get("components").Get(use), into, depth + 1, index, prefix + id + ".", parameters);
@@ -170,9 +170,10 @@ internal sealed class PluginUiTree
                         if (source.Length > 0 && e.Str("scope") is "device" or "capture" or "group")
                             source = e.Str("scope") + ":" + source;
                     }
-                    item.AudioSource = source == "" ? "" : PluginCapture.Key(source);
-                    PluginManifest.Check(_capture || !item.AudioSource.StartsWith("capture:", StringComparison.Ordinal));
-                    if (item.AudioSource != "") sources[item.AudioSource] = type == "spectrum" || sources.GetValueOrDefault(item.AudioSource);
+                    if (source.Length > 0) source = PluginCapture.Key(source);
+                    PluginManifest.Check(_capture || !source.StartsWith("capture:", StringComparison.Ordinal));
+                    item.AudioSource = type == "spectrum" ? AnalysisTarget.Parse(source, e) : new(source);
+                    if (source.Length > 0) sources[item.AudioSource] = type == "spectrum" || sources.GetValueOrDefault(item.AudioSource);
                 }
                 if (type is "segmented" or "tabs" or "dock_rail" or "reorder_list" && e.Get("options") is { ValueKind: JsonValueKind.Array } options &&
                     options.GetArrayLength() is > 0 and <= 512)
@@ -192,7 +193,7 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
     internal readonly string Type = type, Id = id, Bind = bind, Text = text;
     internal readonly List<UiElement> Children = [];
     internal UiTextSegment[]? Segments;
-    internal string AudioSource = "";
+    internal AnalysisTarget AudioSource;
     internal PluginMotion? Motion;
     private Dictionary<string, PluginMotion>? _instances;
 

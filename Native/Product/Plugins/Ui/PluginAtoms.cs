@@ -39,7 +39,7 @@ internal sealed partial class PluginPainter
                 for (int i = 0; i < bins.Length; i++)
                 {
                     float width = inner.Width / bins.Length, height = inner.Height * MathF.Sqrt(bins[i]);
-                    g.FillRect(new(inner.X + i * width, inner.Bottom - height, Math.Max(1, width - 2), Math.Max(1, height)), ink);
+                    g.FillRect(new(inner.X + i * width, inner.Bottom - height, Math.Max(width * .75f, width - 2), Math.Max(1, height)), ink);
                 }
                 break;
             case "curve":

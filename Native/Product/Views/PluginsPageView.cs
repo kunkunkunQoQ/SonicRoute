@@ -280,7 +280,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             if (dsp != null) info += $"\n{L10n.T("Plugin.Time")}  {dsp.LastMs:F3} ms   ·   {L10n.T("Plugin.Latency")}  {dsp.Latency / 48d:F2} ms";
             if (slot.Session is { } session) info += "\n" + session.Diagnostics();
             slot.RecordFaults();
-            if (slot.Journal.Tail(4) is { Length: > 0 } log) info += "\n" + log;
+            if (slot.Journal.Tail(4, preview: 320) is { Length: > 0 } log) info += "\n" + log;
             if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
             int rows = 1 + (m.SettingsSchema?.Length ?? 0) + (native ? 2 + (slot.State.Instances?.Length ?? 0) : 0) + (!slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);

@@ -15,7 +15,7 @@ internal sealed unsafe partial class PluginJob : IDisposable
     internal uint Pid { get; }
 
     private readonly AnonymousPipeServerStream? _errors;
-    internal PluginJob(string exe, string pipe, string token, Action<string>? log = null)
+    internal PluginJob(PluginLaunch launch, string pipe, string token, Action<string>? log = null)
     {
         _job = new(CreateJobObjectW(0, null), true);
         if (_job.IsInvalid) throw new Win32Exception();
@@ -59,7 +59,8 @@ internal sealed unsafe partial class PluginJob : IDisposable
                     throw new Win32Exception();
             }
             Info info;
-            fixed (char* file = exe, cwd = Path.GetDirectoryName(exe), environment = block, command = ("\"" + exe + "\"\0").ToCharArray())
+            fixed (char* file = launch.Executable, cwd = launch.Directory, environment = block,
+                command = $"\"{launch.Executable}\"{launch.Arguments}\0".ToCharArray())
             {
                 if (!CreateProcessW(file, command, 0, 0, log == null ? 0 : 1, 0x08080400, environment, cwd, &startup, &info))
                     throw new Win32Exception();

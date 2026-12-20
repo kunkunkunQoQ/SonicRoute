@@ -11,20 +11,20 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class PluginWire : IDisposable
 {
     private readonly NamedPipeServerStream _pipe;
-    internal const int LineLimit = 32768, LargeLimit = 1024 * 1024;
+    internal const int LineLimit = 32768, LargeLimit = 10 * 1024 * 1024;
     private byte[] _buffer = new byte[LineLimit];
     private int _start, _end;
     private string? _token = Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
     internal readonly string Name;
     internal readonly PluginJob Job;
 
-    internal PluginWire(string exe, Action<string>? log = null)
+    internal PluginWire(PluginLaunch launch, Action<string>? log = null)
     {
         using var identity = WindowsIdentity.GetCurrent();
         Name = $"SonicRoute.Plugin.{identity.User!.Value}.{Guid.NewGuid():N}";
         _pipe = new(Name, PipeDirection.InOut, 1, PipeTransmissionMode.Byte,
             PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
-        try { Job = new(exe, Name, _token!, log); }
+        try { Job = new(launch, Name, _token!, log); }
         catch { _pipe.Dispose(); throw; }
     }
 
@@ -36,22 +36,35 @@ internal sealed partial class PluginWire : IDisposable
         await _pipe.WaitForConnectionAsync(timeout.Token).ConfigureAwait(false);
         if (!GetNamedPipeClientProcessId(_pipe.SafePipeHandle, out uint pid) || pid != Job.Pid)
             throw new UnauthorizedAccessException();
-        var hello = await ReadAsync(timeout.Token).ConfigureAwait(false);
+        var hello = await ReadAsync(timeout.Token, LineLimit).ConfigureAwait(false);
         if (hello.Type != "hello" || hello.Api != 1 || hello.Token == null ||
             !CryptographicOperations.FixedTimeEquals(Encoding.UTF8.GetBytes(secret), Encoding.UTF8.GetBytes(hello.Token)))
             throw new UnauthorizedAccessException();
     }
 
-    internal async Task<PluginFrame> ReadAsync(CancellationToken token)
+    private static bool LargeFrame(string type) => type is "canvas.draw_list" or "ui.register_view" or "ui.set_view"
+        or "ui.patch_state" or "dsp.automate" or "peer.publish" or "peer.send" or "peer.call" or "trigger"
+        or "result" or "log" or "control" or "choices" or "events.subscribe";
+
+    internal async Task<PluginFrame> ReadAsync(CancellationToken token, int limit = LargeLimit)
     {
+        int scan = _start;
         while (true)
         {
-            int newline = Array.IndexOf(_buffer, (byte)10, _start, _end - _start);
+            int newline = Array.IndexOf(_buffer, (byte)10, scan, _end - scan);
             if (newline >= 0)
             {
                 var msg = JsonSerializer.Deserialize(_buffer.AsSpan(_start, newline - _start), PluginJson.Default.PluginFrame);
-                if (newline - _start >= LineLimit && msg?.Type is not ("canvas.draw_list" or "ui.register_view")) throw new InvalidDataException();
+                if (newline - _start >= LineLimit && (msg == null || !LargeFrame(msg.Type))) throw new InvalidDataException();
                 _start = newline + 1;
+                if (_buffer.Length > 1024 * 1024 && _end - _start < LineLimit)
+                {
+                    var small = new byte[LineLimit];
+                    Buffer.BlockCopy(_buffer, _start, small, 0, _end - _start);
+                    _end -= _start;
+                    _start = 0;
+                    _buffer = small;
+                }
                 return msg ?? throw new InvalidDataException();
             }
             if (_start != 0)
@@ -60,8 +73,9 @@ internal sealed partial class PluginWire : IDisposable
                 _end -= _start;
                 _start = 0;
             }
-            if (_end == LargeLimit) throw new InvalidDataException();
-            if (_end == _buffer.Length) Array.Resize(ref _buffer, _end * 2);
+            if (_end >= limit) throw new InvalidDataException();
+            if (_end == _buffer.Length) Array.Resize(ref _buffer, Math.Min(limit, _end * 2));
+            scan = _end;
             int count = await _pipe.ReadAsync(_buffer.AsMemory(_end), token).ConfigureAwait(false);
             if (count == 0) throw new EndOfStreamException();
             _end += count;
@@ -70,14 +84,17 @@ internal sealed partial class PluginWire : IDisposable
 
     internal static byte[] Encode(PluginFrame message)
     {
-        byte[] bytes = Encoding.UTF8.GetBytes(JsonSerializer.Serialize(message, PluginJson.Default.PluginFrame) + "\n");
-        if (bytes.Length <= (message.Payload.HasValue || message.Type is "ui.event" or "configure" or "action" or "peer.message" ? LargeLimit : LineLimit)) return bytes;
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(message, PluginJson.Default.PluginFrame);
+        Array.Resize(ref bytes, bytes.Length + 1);
+        bytes[^1] = (byte)'\n';
+        if (bytes.Length <= (message.Payload.HasValue || LargeFrame(message.Type) || message.Type is "ui.event" or "configure" or "action" or "peer.message" ? LargeLimit : LineLimit)) return bytes;
         if (message.Type != "reply") throw new InvalidDataException();
         return Encode(new("reply", Id: message.Id is { Length: <= 512 } ? message.Id : null, Text: "error: overflow"));
     }
 
     internal ValueTask WriteAsync(PluginFrame message, CancellationToken token) =>
-        _pipe.WriteAsync(Encode(message), token);
+        WriteBytesAsync(Encode(message), token);
+    internal ValueTask WriteBytesAsync(byte[] data, CancellationToken token) => _pipe.WriteAsync(data, token);
 
     [LibraryImport("kernel32")]
     [return: MarshalAs(UnmanagedType.Bool)]

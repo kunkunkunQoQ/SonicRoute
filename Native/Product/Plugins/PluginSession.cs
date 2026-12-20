@@ -5,10 +5,10 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PluginSession(PluginSlot slot)
 {
-    private readonly Channel<PluginFrame> _out = Channel.CreateBounded<PluginFrame>(64);
+    private readonly Channel<(PluginFrame? Frame, byte[]? Data)> _out = Channel.CreateBounded<(PluginFrame?, byte[]?)>(64);
     private readonly ConcurrentDictionary<string, TaskCompletionSource<PluginFrame>> _pending = new();
     private readonly ConcurrentDictionary<string, PluginRing> _rings = new();
-    private readonly int[] _active = new int[4];
+    private readonly int[] _active = new int[3];
     private volatile bool _online;
     internal bool Online => _online;
     internal bool Congested => _out.Reader.Count >= 32;
@@ -25,7 +25,20 @@ internal sealed partial class PluginSession(PluginSlot slot)
         }
         return text;
     }
-    internal bool Send(PluginFrame message) => _out.Writer.TryWrite(message);
+    private int _queuedBytes;
+    private static int PayloadBytes(PluginFrame message) => message.Payload is { } data
+        ? System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(data).Length : 0;
+    internal bool Send(PluginFrame message)
+    {
+        if (PayloadBytes(message) <= PluginWire.LineLimit) return _out.Writer.TryWrite((message, null));
+        // Check the forwarded frame including its envelope and escaping before it reaches another plugin's writer.
+        byte[] data;
+        try { data = PluginWire.Encode(message); }
+        catch (InvalidDataException) { return false; }
+        if (Interlocked.Add(ref _queuedBytes, data.Length) <= 32 * 1024 * 1024 && _out.Writer.TryWrite((null, data))) return true;
+        Interlocked.Add(ref _queuedBytes, -data.Length);
+        return false;
+    }
 
     internal PluginRing Open(string node, string stream)
     {
@@ -73,9 +86,9 @@ internal sealed partial class PluginSession(PluginSlot slot)
 
     internal static bool Valid(PluginNode node, string? value) => node.Parameter?.Accepts(value) ?? string.IsNullOrEmpty(value);
 
-    internal async Task RunAsync(string path, CancellationToken stop)
+    internal async Task RunAsync(PluginLaunch launch, CancellationToken stop)
     {
-        using var wire = new PluginWire(path, line => slot.Log = line);
+        using var wire = new PluginWire(launch, line => slot.Log = line);
         await wire.AuthenticateAsync(stop).ConfigureAwait(false);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var token = lifetime.Token;
@@ -97,12 +110,27 @@ internal sealed partial class PluginSession(PluginSlot slot)
             if (register.Verb == "host.describe") Describe(register);
             slot.Host.Changed();
             long window = Environment.TickCount64;
-            int count = 0;
+            int count = 0, burst = 0;
+            long slice = window;
             while (true)
             {
                 var msg = await wire.ReadAsync(token).ConfigureAwait(false);
                 if (Environment.TickCount64 - window > 1000) { window = Environment.TickCount64; count = 0; }
-                if (msg.Api != 1 || msg.Type is not ("canvas.draw_list" or "canvas.surface" or "ui.patch_state") && ++count > 128)
+                if (msg.Api != 1) throw new InvalidDataException();
+                if (msg.Type is "dsp.set" or "dsp.get" or "dsp.telemetry" or "dsp.curve" or "osd.show" or
+                    "peer.send" or "peer.publish" or "peer.get" or "result" or "trigger")
+                {
+                    // Pace bursts at the pipe, without a timer while idle or an unbounded work queue.
+                    if (msg.Id != null && Congested) await _out.Writer.WaitToWriteAsync(token).ConfigureAwait(false);
+                    if (++burst >= 64)
+                    {
+                        long delay = slice + 16 - Environment.TickCount64;
+                        if (delay > 0) await Task.Delay((int)delay, token).ConfigureAwait(false);
+                        slice = Environment.TickCount64;
+                        burst = 0;
+                    }
+                }
+                else if (msg.Type is not ("canvas.draw_list" or "canvas.surface" or "ui.patch_state") && ++count > 128)
                     throw new InvalidDataException();
                 switch (msg.Type)
                 {
@@ -113,7 +141,7 @@ internal sealed partial class PluginSession(PluginSlot slot)
                         lifetime.CancelAfter(15000);
                         Send(new("pong"));
                         break;
-                    case "log" when msg.Text is { Length: <= 512 }:
+                    case "log" when msg.Text != null:
                         slot.Log = msg.Text;
                         break;
                     case "result" when msg.Id != null:
@@ -125,7 +153,10 @@ internal sealed partial class PluginSession(PluginSlot slot)
                     case "condition" or "choices":
                         UpdateNode(msg);
                         break;
-                    case "peer.publish" or "peer.get" or "peer.send" or "peer.call":
+                    case "peer.publish" or "peer.get" or "peer.send":
+                        await RespondAsync(msg, () => PeerAsync(msg, token)).ConfigureAwait(false);
+                        break;
+                    case "peer.call":
                         Dispatch(msg, () => PeerAsync(msg, token));
                         break;
                     case "trigger" when slot.Manifest.Nodes.FirstOrDefault(n => n.Kind == "automation_trigger" && n.Id == msg.Node) is { } trigger
@@ -139,7 +170,8 @@ internal sealed partial class PluginSession(PluginSlot slot)
                         Dispatch(msg, () => slot.Host.ControlAsync(slot.Manifest, msg, token));
                         break;
                     case "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets" or "dsp.telemetry" or "dsp.automate" or "dsp.instances" or "dsp.remove":
-                        Dispatch(msg, () => slot.Host.DspAsync(slot, this, msg, token));
+                        // Preserve the final fader value and ordering. Stop must not wait for the management lock.
+                        await RespondAsync(msg, () => slot.Host.DspAsync(slot, this, msg, token)).WaitAsync(token).ConfigureAwait(false);
                         break;
                     case "audio.tap" or "ui.scroll" or "ui.confirm" or "shell.open" or "ui.image_dirty" or "osd.show" or "ui.register_view" or "ui.set_view" or "ui.patch_state" or "ui.patch_nav" or "ui.remove_view" or "canvas.draw_list" or
                          "canvas.surface" or "theme.override" or "events.subscribe" or "hotkeys.register":
@@ -191,7 +223,14 @@ internal sealed partial class PluginSession(PluginSlot slot)
             try
             {
                 await foreach (var message in _out.Reader.ReadAllAsync(token).ConfigureAwait(false))
-                    await wire.WriteAsync(message, token).ConfigureAwait(false);
+                {
+                    if (message.Data is { } data)
+                    {
+                        Interlocked.Add(ref _queuedBytes, -data.Length);
+                        await wire.WriteBytesAsync(data, token).ConfigureAwait(false);
+                    }
+                    else await wire.WriteAsync(message.Frame!, token).ConfigureAwait(false);
+                }
             }
             catch (Exception e) when (e is IOException or OperationCanceledException or InvalidDataException) { lifetime.Cancel(); }
         }
@@ -200,8 +239,8 @@ internal sealed partial class PluginSession(PluginSlot slot)
     // Reading must keep running while a triggered rule waits for its own action result.
     private void Dispatch(PluginFrame msg, Func<Task<string>> action)
     {
-        int lane = msg.Type switch { "trigger" => 0, "control" => 1, "dsp.get" or "dsp.set" or "dsp.curve" or "dsp.targets" or "dsp.telemetry" or "dsp.automate" or "dsp.instances" or "dsp.remove" => 2, _ => 3 };
-        if (Interlocked.Increment(ref _active[lane]) > (lane == 2 ? 1 : 4))
+        int lane = msg.Type switch { "trigger" => 0, "control" => 1, _ => 2 };
+        if (Interlocked.Increment(ref _active[lane]) > 4)
         {
             Interlocked.Decrement(ref _active[lane]);
             Send(new("reply", Id: msg.Id, Text: "error: busy"));
@@ -209,14 +248,20 @@ internal sealed partial class PluginSession(PluginSlot slot)
         }
         _ = Task.Run(async () =>
         {
-            try
-            {
-                if (!Online) return;
-                string result = await action().ConfigureAwait(false);
-                Send(PluginHost.Reply(msg, result));
-            }
-            catch (Exception e) { Send(new("reply", Id: msg.Id, Text: "error: " + e.GetType().Name)); }
+            try { await RespondAsync(msg, action).ConfigureAwait(false); }
             finally { Interlocked.Decrement(ref _active[lane]); }
         });
+    }
+
+    private async Task RespondAsync(PluginFrame msg, Func<Task<string>> action)
+    {
+        try
+        {
+            if (!Online) return;
+            string result = await action().ConfigureAwait(false);
+            // Leave room for correlated replies, stream changes and heartbeats during fire-and-forget bursts.
+            if (msg.Id != null || !Congested) Send(PluginHost.Reply(msg, result));
+        }
+        catch (Exception e) { Send(new("reply", Id: msg.Id, Text: "error: " + e.GetType().Name)); }
     }
 }

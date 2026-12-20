@@ -73,3 +73,6 @@ Check $rejected 'output roots outside the authorized workspace are rejected'
 [ordered]@{Created=(Get-Date -Format o);Assertions=$results.Count;Results=$results;DeviceAccess=$false;
     ProductLaunched=$false;JunctionTarget=$target} |
     ConvertTo-Json -Depth 4 | Set-Content -LiteralPath (Join-Path $output 'result.json') -Encoding utf8
+
+# GitHub Actions propagates the last native exit code, here from the expected Lite rejection.
+exit 0

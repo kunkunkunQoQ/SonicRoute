@@ -109,7 +109,8 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             && (Names == null || Names.Values.All(Label))
             && (Runtime == "declarative" ? string.IsNullOrEmpty(Entry) && Ui != null :
                 (HasProcess || HasDsp) && Ui == null && Entry != null &&
-                Entry.EndsWith(HasProcess ? ".exe" : ".dll", StringComparison.OrdinalIgnoreCase))
+                (HasProcess ? Path.GetExtension(Entry).ToLowerInvariant() is ".exe" or ".ps1" or ".py" :
+                    Entry.EndsWith(".dll", StringComparison.OrdinalIgnoreCase)))
             && (Runtime == "hybrid" ? DspEntry?.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) == true : DspEntry == null)
             && Permissions is { Length: > 0 and <= 64 } && Nodes is { Length: <= 256 });
         var expected = new HashSet<string>();
@@ -125,7 +126,7 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
             if (n.Parameter != null || n.Parameters != null)
             {
                 Check(n.Kind is "automation_action" or "automation_trigger" &&
-                    (n.Parameters == null || n.Kind == "automation_action" && n.Parameter == null && n.Parameters.Length is >= 1 and <= 16));
+                    (n.Parameters == null || n.Kind == "automation_action" && n.Parameter == null && n.Parameters.Length is >= 1 and <= 128));
                 var names = new HashSet<string>();
                 foreach (var field in n.Fields)
                 {

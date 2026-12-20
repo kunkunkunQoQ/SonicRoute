@@ -723,26 +723,7 @@ internal static class UiPrimitives
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.IBeam);
         hit.DescribeControl(id, rect, placeholder, UiAccessibleRole.TextBox, null, enabled);
-        bool hot = enabled && hit.IsHover(id);
-        g.FillRoundedRect(rect, UiMetrics.ComboCornerRadius, t.SurfaceBg);
-        g.DrawRoundedRect(rect, UiMetrics.ComboCornerRadius, focused || hot ? t.Accent : t.Border, 1f);
-        float textLeft = centered && !search && swatch == null ? 4f : 11f;
-        float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
-        if (search)
-        {
-            g.DrawIcon(UiIcon.Search, new UiRect(rect.X + 10, rect.CenterY - 8, 16, 16), t.TextSecondary);
-            textLeft = 36f;
-        }
-        else if (swatch is UiColor swatchColor)
-        {
-            float size = Math.Clamp(rect.Height - 18f, 14f, 22f);
-            float pad = (rect.Height - size) * 0.5f;
-            var swatchRect = new UiRect(rect.X + pad, rect.Y + pad, size, size);
-            g.FillRoundedRect(swatchRect, 5.5f, enabled ? swatchColor : swatchColor.WithAlphaFraction(0.5f));
-            g.DrawRoundedRect(swatchRect.Deflate(0.5f), 5f, t.IsDark ? UiColor.White.WithAlpha(36) : UiColor.Black.WithAlpha(28), 1f);
-            textLeft = pad + size + 8f;
-        }
-        var textBox = rect.Deflate(textLeft, 2f, textRight, 2f);
+        var textBox = DrawTextBoxFrame(g, t, rect, focused || enabled && hit.IsHover(id), search, enabled, centered, swatch, rightPadding);
         if (focused && g.Editor is { } editor)
         {
             editor.SetLayout(
@@ -763,6 +744,30 @@ internal static class UiPrimitives
                 fontSize, 400, centered ? UiTextAlign.Center : UiTextAlign.Leading, UiVertAlign.Center,
                 fontFamily: mono ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
         }
+    }
+
+    internal static UiRect DrawTextBoxFrame(D2dTarget g, UiThemePalette t, UiRect rect, bool highlight, bool search,
+        bool enabled = true, bool centered = false, UiColor? swatch = null, float rightPadding = 11f)
+    {
+        g.FillRoundedRect(rect, UiMetrics.ComboCornerRadius, t.SurfaceBg);
+        g.DrawRoundedRect(rect, UiMetrics.ComboCornerRadius, highlight ? t.Accent : t.Border, 1f);
+        float textLeft = centered && !search && swatch == null ? 4f : 11f;
+        float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
+        if (search)
+        {
+            g.DrawIcon(UiIcon.Search, new UiRect(rect.X + 10, rect.CenterY - 8, 16, 16), t.TextSecondary);
+            textLeft = 36f;
+        }
+        else if (swatch is UiColor swatchColor)
+        {
+            float size = Math.Clamp(rect.Height - 18f, 14f, 22f);
+            float pad = (rect.Height - size) * 0.5f;
+            var swatchRect = new UiRect(rect.X + pad, rect.Y + pad, size, size);
+            g.FillRoundedRect(swatchRect, 5.5f, enabled ? swatchColor : swatchColor.WithAlphaFraction(0.5f));
+            g.DrawRoundedRect(swatchRect.Deflate(0.5f), 5f, t.IsDark ? UiColor.White.WithAlpha(36) : UiColor.Black.WithAlpha(28), 1f);
+            textLeft = pad + size + 8f;
+        }
+        return rect.Deflate(textLeft, 2f, textRight, 2f);
     }
 
     /// <summary>Verbatim SettingsControls.xaml SettingsSectionHeader (32px col w/ 20x20 Accent icon + 14.5 SemiBold).</summary>

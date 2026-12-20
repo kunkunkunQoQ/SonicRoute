@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.10](docs/release-v2.10.md) · [Source version 2.11](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.10](docs/release-v2.10.md) · [Source version 2.20](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.3 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/README.md#install).
 
@@ -869,7 +869,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 
 ### AUTOMATION
 
-[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 6 triggers · 41 actions. IDs below are enum values, not execution order.
+[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 9 triggers · 42 source actions (published v2.10: 41; IDs 39 and 40 retired). IDs below are enum values, not execution order.
 
 | ID | Trigger | Scope | Meaning |
 | --- | --- | --- | --- |
@@ -879,6 +879,9 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 | 3 | AppExit | PROCESS_EVENT | Last instance termination via WMI Win32_ProcessStopTrace + ProcessTraceNames timestamp match |
 | 4 | Schedule | TIME_EVENT | Once / Daily / Weekly single nearest-due one-shot timer (skips missed times across sleep/shutdown) |
 | 5 | Startup | LIFECYCLE_EVENT | SonicRoute normal boot completion (once per run; skipped during temporary CLI --run-rule host) |
+| 6 | ExternalAudioConnected | EXTERNAL_AUDIO | A matching external audio source connects (Full only) |
+| 7 | ExternalAudioDisconnected | EXTERNAL_AUDIO | A matching external audio source disconnects (Full only) |
+| 8 | Plugin | PLUGIN_EVENT | An enabled plugin emits its declared automation trigger with the matching optional value |
 
 | ID | Action | Target | Parameters |
 | --- | --- | --- | --- |
@@ -923,6 +926,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 | 38 | ToggleCurrentAppInputMute | RUNTIME_CURRENT_APP_CAPTURE_SESSION | TOGGLE |
 | 41 | CycleGroupOutput | GROUP_PLAYBACK_ROUTING | TargetApp=group:<stable-id> |
 | 42 | CycleGroupInput | GROUP_CAPTURE_ROUTING | TargetApp=group:<stable-id> |
+| 43 | Plugin | PLUGIN_ACTION | TargetApp=plugin:<id>/<node>, PluginParameters or legacy TargetDeviceId |
 
 ### CONFIG
 

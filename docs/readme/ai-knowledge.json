@@ -1615,7 +1615,10 @@
     "2": { "name": "AppSwitch", "scope": "FOREGROUND_EVENT", "desc": "Foreground window process change (Full includes open Android virtual display & AirPlay mirror windows)" },
     "3": { "name": "AppExit", "scope": "PROCESS_EVENT", "desc": "Last instance termination via WMI Win32_ProcessStopTrace + ProcessTraceNames timestamp match" },
     "4": { "name": "Schedule", "scope": "TIME_EVENT", "desc": "Once / Daily / Weekly single nearest-due one-shot timer (skips missed times across sleep/shutdown)" },
-    "5": { "name": "Startup", "scope": "LIFECYCLE_EVENT", "desc": "SonicRoute normal boot completion (once per run; skipped during temporary CLI --run-rule host)" }
+    "5": { "name": "Startup", "scope": "LIFECYCLE_EVENT", "desc": "SonicRoute normal boot completion (once per run; skipped during temporary CLI --run-rule host)" },
+    "6": { "name": "ExternalAudioConnected", "scope": "EXTERNAL_AUDIO", "desc": "A matching external audio source connects (Full only)" },
+    "7": { "name": "ExternalAudioDisconnected", "scope": "EXTERNAL_AUDIO", "desc": "A matching external audio source disconnects (Full only)" },
+    "8": { "name": "Plugin", "scope": "PLUGIN_EVENT", "desc": "An enabled plugin emits its declared automation trigger with the matching optional value" }
   },
   "automationActionDocs": {
     "0": { "name": "SetSystemOutput", "target": "DEFAULT_RENDER_DEVICE", "param": "TargetDeviceId (specific endpoint)" },
@@ -1658,7 +1661,8 @@
     "37": { "name": "SetCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "Muted (boolean)" },
     "38": { "name": "ToggleCurrentAppInputMute", "target": "RUNTIME_CURRENT_APP_CAPTURE_SESSION", "param": "TOGGLE" },
     "41": { "name": "CycleGroupOutput", "target": "GROUP_PLAYBACK_ROUTING", "param": "TargetApp=group:<stable-id>" },
-    "42": { "name": "CycleGroupInput", "target": "GROUP_CAPTURE_ROUTING", "param": "TargetApp=group:<stable-id>" }
+    "42": { "name": "CycleGroupInput", "target": "GROUP_CAPTURE_ROUTING", "param": "TargetApp=group:<stable-id>" },
+    "43": { "name": "Plugin", "target": "PLUGIN_ACTION", "param": "TargetApp=plugin:<id>/<node>, PluginParameters or legacy TargetDeviceId" }
   },
   "dataPaths": {
     "root_dir": "%LocalAppData%\\SonicRoute\\",

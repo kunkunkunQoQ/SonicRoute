@@ -107,7 +107,9 @@ internal sealed partial class PluginUi
             catch (Exception ex) { slot.Log = ex.Message; }
         });
     }
-    internal bool CanMap => _views.Values.Count(v => v.Surface != null) < 2;
+    internal bool CanMap(PluginView owner, int width, int height) =>
+        (long)width * height + _views.Values.Where(v => v != owner && v.Surface != null)
+            .Sum(v => (long)v.Surface!.Width * v.Surface.Height) <= 67_108_864;
     private static void RebuildTheme()
     {
         PluginSkin? skin = null;

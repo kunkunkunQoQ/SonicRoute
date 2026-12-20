@@ -999,6 +999,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static nint WndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
+        // CreateWindowEx sends this before Instances is populated. The whole layered
+        // surface is client space, including the resize frame from WS_THICKFRAME.
+        if (msg == WmNcCalcSize) return 0;
         if (!Instances.TryGetValue(hwnd, out var win))
             return DefWindowProcW(hwnd, msg, wParam, lParam);
 
@@ -1007,10 +1010,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
         switch (msg)
         {
-            case WmNcCalcSize:
-                if (wParam != 0) return 0; // Borderless frameless layered window even with WS_THICKFRAME
-                break;
-
             case WmGetMinMaxInfo:
                 if (win.Resizable)
                 {

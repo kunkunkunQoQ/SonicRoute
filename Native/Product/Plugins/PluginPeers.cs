@@ -8,6 +8,7 @@ internal sealed partial class PluginSession
 {
     internal readonly ConcurrentDictionary<string, bool> Conditions = new();
     private readonly ConcurrentDictionary<string, JsonElement> _published = new();
+    private int _publishedBytes;
     internal readonly ConcurrentDictionary<string, string[]> Choices = new();
 
     internal void UpdateNode(PluginFrame msg)
@@ -27,9 +28,14 @@ internal sealed partial class PluginSession
         if (!slot.Manifest.Grants.Contains("plugins.connect") || !PluginManifest.Identifier(msg.Node)) return "error: denied";
         if (msg.Type == "peer.publish")
         {
+            // Only the pipe reader publishes. Other sessions may read concurrently.
+            int bytes = _publishedBytes + PayloadBytes(msg);
+            if (_published.TryGetValue(msg.Node!, out var previous))
+                bytes -= System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(previous).Length;
             if (msg.Payload is not { } payload) _published.TryRemove(msg.Node!, out _);
-            else if (_published.Count >= 128 && !_published.ContainsKey(msg.Node!)) return "error: overflow";
+            else if (bytes > 32 * 1024 * 1024 || _published.Count >= 128 && !_published.ContainsKey(msg.Node!)) return "error: overflow";
             else _published[msg.Node!] = payload;
+            _publishedBytes = bytes;
             return "true";
         }
         var peer = slot.Host.Slots.FirstOrDefault(s => s.Manifest.Id == msg.Value);

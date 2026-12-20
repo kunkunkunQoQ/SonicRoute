@@ -55,6 +55,7 @@ internal sealed partial class PluginUi
         }
         bool background = incremental && data.Get("background").ValueKind == JsonValueKind.Undefined ? _background : data.Flag("background");
         PluginManifest.Check(!background || Has("audio.background") && Has("audio.analysis"));
+        _profile = AnalysisTarget.Parse("", data, incremental ? _profile : null);
         _background = background;
         _hz = Math.Clamp(data.Int("hz", incremental ? _hz : 20), 1, 240);
         _targets = inputs;

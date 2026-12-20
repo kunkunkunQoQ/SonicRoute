@@ -9,7 +9,7 @@ internal sealed record PluginDeclaration(JsonElement? Theme = null, JsonElement[
     internal void Validate(PluginManifest m)
     {
         PluginManifest.Check((Views?.Length ?? 0) <= PluginCapabilities.ViewLimit &&
-            (Hotkeys?.Length ?? 0) <= 128 && (Actions?.Count ?? 0) <= 128 &&
+            (Hotkeys?.Length ?? 0) <= 128 && (Actions?.Count ?? 0) <= 1024 &&
             (Theme != null || Views?.Length > 0 || Hotkeys?.Length > 0));
         if (Theme is { } theme)
         {

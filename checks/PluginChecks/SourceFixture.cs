@@ -19,6 +19,9 @@ internal static class SourceFixture
                 case "configure":
                     Send(new("register", Nodes: ["in"]));
                     Send(new("heartbeat"));
+                    for (int i = 0; i < 160; i++)
+                        Send(new("peer.send", Node: "burst", Value: "offline"));
+                    Send(new("log", Text: new string('L', 40000)));
                     Send(new("host.describe", Id: "query"));
                     break;
                 case "host.capabilities" when msg.Ok && msg.Id == "query" && msg.Capabilities is

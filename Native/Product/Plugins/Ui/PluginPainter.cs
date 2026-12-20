@@ -143,11 +143,17 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
             else
             {
                 if (hit != null) input.Add(hit);
-                if (n.Type is not ("text_input" or "search") || hit == null || !input.LayoutEditor(hit, g.Editor))
+                if (n.Type is "text_input" or "search" && hit != null && input.EditorFor(hit, g.Editor) is { } editor)
                 {
-                    if (native) DrawControl(n, r, value, paint, selected, state);
-                    else Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
+                    var matrix = Matrix(g.Transform);
+                    var text = native ? UiPrimitives.DrawTextBoxFrame(g, t, r, true, n.Type == "search") : r.Deflate(6, 3);
+                    float font = style.Num("fontSize", native ? 12.5f : 13f, 6, 128);
+                    editor.SetLayout(Screen(r, matrix), Screen(text, matrix), visible,
+                        Math.Clamp(font * matrix.M22, 6, 128), !native && data.Flag("tabular-nums"), data.Str("placeholder"));
+                    _painted = true;
                 }
+                else if (native) DrawControl(n, r, value, paint, selected, state);
+                else Atom(n, r, value, paint.Fg, selected, hit?.Same(input.Focus) == true);
             }
             foreach (var child in n.Children)
                 if (child.Type == "text" && (child.Data.Flag("autoHeight") || child.Style.Str("height") == "auto"))

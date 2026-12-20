@@ -31,6 +31,8 @@
 {"api":1,"id":"my.panel","name":"Panel","version":"1","runtime":"process","entry":"Panel.exe","permissions":["ui.page"],"nodes":[]}
 ~~~
 
+**免编译**  将 `entry` 改为 `main.ps1` 或 `main.py`，混合包也适用。将脚本和 `plugin.json` 放在同一目录拖入插件页。Windows PowerShell 遵循本机执行策略，Python 需已安装并能找到真实解释器。脚本本身连接 `\\.\pipe\` 加环境变量 `SR_PLUGIN_PIPE`，照下文发送 hello、注册、挂载页面和心跳。用无 BOM 的 UTF-8，每行立即刷新。不要用标准输出或另启子进程通信。运行数据写在 `configure.data`，错误写到 stderr。
+
 用 .NET 10 SDK 运行 `dotnet new console -n Panel`，将 `Panel/Program.cs` 换成下文。运行 `dotnet publish Panel -c Release -r win-x64 --self-contained false -o bundle`，把清单放入 `bundle`。目标机需有 .NET 10 运行时，也可把 `false` 改成 `true` 并注意包大小。进程可换任意语言，启动的 EXE 本身要连接管道。
 
 ~~~csharp
@@ -90,10 +92,10 @@ __declspec(dllexport) int __cdecl sr_process_v1(float *p, int frames, long long 
 ## 常用积木和排错
 
 - 视图用 `persist:["gain"]` 保存指定状态。多行编辑加 `multiline:true`，动态 PNG 用 `data:cover.png` 和 `ui.image_dirty`。用 `onDrop` 接收文件路径，`frames:true` 仅在确实需要逐帧绘制时开启。
-- 插件互通需双方声明 `plugins.connect`。只公开需要共享的键（peer.publish/get）和标为 `public:true` 的动作（peer.call）。用 peer.send 发消息。自动化用 trigger.payload 传数据，result.payload 返回数据，失败填 text。条件用 automation_condition。
+- 插件互通需双方声明 `plugins.connect`。只公开需要共享的键（peer.publish/get）和标为 `public:true` 的动作（peer.call）。用 peer.send 发消息。先探测 `wire.large_frames`，视图、状态增量、绘制、自动化曲线和跨包消息等大帧可达 10 MiB，普通帧仍限 32 KiB（含换行）。自动化用 trigger.payload 传数据，result.payload 返回数据，失败填 text。条件用 automation_condition。
 - 同包 `dsp.set` 加 stream 可建独立实例。`dsp.automate` 的 ui 是由 key、points 和 loop 组成的数组，点为 [毫秒,原始整数]。用 dsp.telemetry 读数。麦克风目标为 `capture:端点ID`，另需 audio.capture。后台分析要授权 audio.background 并显式设 ui.background，普通仪表保持前台即可。
 
-- `row / column / grid / stack / scroll` 组合 `text / icon / button / toggle / slider / knob / select / curve`。用 `"$bind":"gain"` 绑定视图的 `state.gain`。`meter / spectrum` 另需 `audio.analysis`。进程只发 `ui.patch_state` 更新数值，收到 `ui.suspend` 停止推帧，保留心跳。
+- `row / column / grid / stack / scroll` 组合 `text / icon / button / toggle / slider / knob / select / curve`。用 `"$bind":"gain"` 绑定视图的 `state.gain`。`meter / spectrum` 另需 `audio.analysis`。频谱控件或订阅的 `ui` 可加 `"fftSize":2048,"bands":128`，默认 512 点、32 频段。进程只发 `ui.patch_state` 更新数值，收到 `ui.suspend` 停止推帧，保留心跳。
 - 动作可写 `{"type":"openPage","value":"home"}`、`{"type":"run-rule","value":"直播模式"}` 或 `{"type":"control","verb":"group","args":["level","分组ID","65"]}`。后两项需要 `control.write`。`control.read` 可用 `status`、`rules`、`apps`、`devices` 或 `group ["list"]`，进程加 `"format":"json"` 取结构化结果。`args` 一律为字符串数组。
 - `settingsSchema` 支持 `enum / bool / int / string`。权限须覆盖节点类型。不要用网页、反射、宿主绘制指针或任意命令。实时回调只处理 48 kHz 立体声交错 float，禁止阻塞。DLL 有宿主进程权限，仅加载可信代码。
 - 将文件夹或根目录直接含清单的 ZIP（改后缀为 `.srplugin`）拖入插件页。首次导入默认停用。目录开发可在详情开启热重载、复制诊断。同 ID 会覆盖，先核对来源。无法启动时用 `SonicRoute.exe --safe-mode --main` 恢复。

@@ -13,9 +13,9 @@ internal sealed partial class PluginHost
         string path = Files.Presets;
         PluginFiles.Safe(path);
         if (!File.Exists(path)) return [];
-        PluginManifest.Check(new FileInfo(path).Length <= 1024 * 1024);
+        PluginManifest.Check(new FileInfo(path).Length <= 8 * 1024 * 1024);
         var presets = JsonSerializer.Deserialize(File.ReadAllBytes(path), PluginJson.Default.PluginPresetArray);
-        PluginManifest.Check(presets is { Length: <= 32 } && presets.All(p => p != null &&
+        PluginManifest.Check(presets is { Length: <= 256 } && presets.All(p => p != null &&
             PluginManifest.Label(p.Name) && p.Chain is { Length: > 0 } && p.Chain.All(e => e != null &&
             PluginManifest.Identifier(e.Id) && e.Target?.Length is not > 4096 && e.Edge?.Length is not > 4096) &&
             p.Chain.Select(e => e.Id).Distinct().Count() == p.Chain.Length));
@@ -29,11 +29,11 @@ internal sealed partial class PluginHost
         if (!remove)
         {
             var chain = OrderedEffects().Select(s => s.Snapshot()).ToArray();
-            PluginManifest.Check(chain.Length > 0 && list.Count < 32);
+            PluginManifest.Check(chain.Length > 0 && list.Count < 256);
             list.Add(new(name, chain));
         }
         var bytes = JsonSerializer.SerializeToUtf8Bytes(list.ToArray(), PluginJson.Default.PluginPresetArray);
-        PluginManifest.Check(bytes.Length <= 1024 * 1024);
+        PluginManifest.Check(bytes.Length <= 8 * 1024 * 1024);
         ConfigurationFiles.WriteAtomic(Files.Presets, s => s.Write(bytes));
     }
 

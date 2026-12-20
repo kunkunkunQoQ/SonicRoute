@@ -2,21 +2,27 @@ namespace SonicRoute.Native.Product;
 
 internal sealed class PluginDiagnostics
 {
+    private const int Capacity = 256, LineChars = 65536;
     private readonly Queue<string> _entries = new();
+    private int _chars;
     internal volatile string Latest = "";
     internal void Add(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
         lock (_entries)
         {
-            Latest = value[..Math.Min(512,value.Length)];
-            if (_entries.Count >= 64) _entries.Dequeue();
-            _entries.Enqueue($"{DateTime.Now:HH:mm:ss}  {Latest}");
+            Latest = value.Length <= LineChars ? value : value[..LineChars] + "…";
+            var line = $"{DateTime.Now:HH:mm:ss}  {Latest}";
+            while (_entries.Count >= Capacity || _chars + line.Length > 2 * 1024 * 1024)
+                _chars -= _entries.Dequeue().Length;
+            _entries.Enqueue(line);
+            _chars += line.Length;
         }
     }
-    internal string Tail(int count = 64)
+    internal string Tail(int count = Capacity, int preview = int.MaxValue)
     {
-        lock (_entries) return string.Join(Environment.NewLine, _entries.TakeLast(count));
+        lock (_entries) return string.Join(Environment.NewLine, _entries.TakeLast(count)
+            .Select(line => line.Length > preview ? line[..preview] + "…" : line));
     }
 
     internal static async Task ReadAsync(Stream errors, Action<string> log)
@@ -24,10 +30,18 @@ internal sealed class PluginDiagnostics
         try
         {
             using var reader = new StreamReader(errors);
-            char[] buffer = new char[1024];
+            char[] buffer = new char[4096];
+            var line = new System.Text.StringBuilder();
+            void Flush()
+            {
+                if (line.Length > 0) log("stderr  " + line);
+                line.Clear();
+            }
             while (await reader.ReadAsync(buffer).ConfigureAwait(false) is > 0 and var n)
-                foreach (var line in new string(buffer, 0, n).Split(['\r','\n'], StringSplitOptions.RemoveEmptyEntries))
-                    log("stderr  " + line);
+                for (int i = 0; i < n; i++)
+                    if (buffer[i] is '\r' or '\n') Flush();
+                    else if (line.Append(buffer[i]).Length >= LineChars - 8) Flush();
+            Flush();
         }
         catch (IOException) { }
         catch (ObjectDisposedException) { }

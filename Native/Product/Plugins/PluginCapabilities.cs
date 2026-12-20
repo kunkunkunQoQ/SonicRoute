@@ -54,7 +54,7 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
     internal static PluginCapabilities For(PluginManifest m, JsonElement? request = null)
     {
         var slots = SlotsByName.Keys.Where(s => AllowsSlot(m, s)).ToArray();
-        List<string> features = ["host.negotiate", "runtime.declarative", "runtime.hybrid"];
+        List<string> features = ["host.negotiate", "runtime.declarative", "runtime.hybrid", "runtime.scripts", "wire.large_frames"];
         if (m.Runtime == "hybrid")
         {
             features.AddRange(["dsp.get", "dsp.set", "dsp.curve", "dsp.telemetry", "dsp.automate", "dsp.instances", "dsp.remove"]);
@@ -66,6 +66,7 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
         if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav", "ui.open_page"]);
         if (AllowsEvent(m, "audio.fft")) features.Add("audio.targets");
+        if (m.Grants.Contains("audio.analysis")) features.Add("audio.fft_config");
         if (m.Permissions.Contains("osd.show")) features.Add("osd.show");
         if (m.Permissions.Contains("events.subscribe")) features.AddRange(["events.json", "events.incremental"]);
         if (m.Grants.Contains("ui.shell")) features.Add("shell.open");
