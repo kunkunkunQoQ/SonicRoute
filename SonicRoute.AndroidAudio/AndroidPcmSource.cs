@@ -121,6 +121,16 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     public double BufferedDurationMs { get { lock (_gate) return _count * 1000.0 / (SampleRate * Channels); } }
 
     public int BufferedSamples { get { lock (_gate) return _count; } }
+    private double _mirrorOffsetMs, _mirrorUntilMs;
+
+    internal void SetMirrorOffset(double ms)
+    {
+        lock (_gate)
+        {
+            _mirrorOffsetMs = Math.Clamp(ms, -12, 40);
+            _mirrorUntilMs = NowMs() + 4500;
+        }
+    }
     public long DroppedSamples => Interlocked.Read(ref _dropped);
     public long UnderflowSamples => Interlocked.Read(ref _underflow);
     public long SamplesWritten => Interlocked.Read(ref _written);
@@ -380,6 +390,8 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
                 double requestMs = destination.Length * 1000d / (outputSampleRate * Channels);
                 double lowWaterMs = Math.Clamp(_profile.PrimeMs - Math.Max(requestMs, _lastPacketDurationMs) +
                     Math.Min(12, _estimatedJitterMs), 3, _targetBufferMs);
+                if (_mirrorOffsetMs != 0 && nowMs < _mirrorUntilMs)
+                    lowWaterMs = Math.Clamp(lowWaterMs + _mirrorOffsetMs, 3, _targetBufferMs);
                 if (playback != null && playback.UseResampler(renderTick, _playbackEpoch,
                     _count * 1000d / (SampleRate * Channels), lowWaterMs, deviceClockRate, _count > 0))
                 {

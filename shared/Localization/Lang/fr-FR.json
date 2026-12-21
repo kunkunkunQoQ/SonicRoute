@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "Basculé sur Accessibilité (activez Débogage USB Sécurité sur MIUI pour l'entrée native)",
   "Phone.Mirror.StoppedOnPhoneNotice": "Contrôle à distance arrêté sur le téléphone",
   "Phone.Mirror.RawKeyMode": "Brut",
-  "Phone.Mirror.MouseMode": "Souris"
+  "Phone.Mirror.MouseMode": "Souris",
+  "Phone.Mirror.SendText": "Envoyer le texte du PC",
+  "Phone.Mirror.GetText": "Copier le texte du téléphone",
+  "Phone.Mirror.ClipboardHelp": "Autorisez le presse-papiers dans l’appli au premier plan. Texte brut de 4 Ko maximum.",
+  "Phone.Mirror.Copied": "Texte copié",
+  "Phone.Mirror.Timing": "Encodage / File / Envoi / RTT / Décodage / Affichage",
+  "Phone.Mirror.Lag": "Retard / A-V"
 }

@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "已降級無障礙（小米請開啟 USB 偵錯安全設定以使用原生操控）",
   "Phone.Mirror.StoppedOnPhoneNotice": "手機端已停止遠端操控",
   "Phone.Mirror.RawKeyMode": "鍵位",
-  "Phone.Mirror.MouseMode": "滑鼠"
+  "Phone.Mirror.MouseMode": "滑鼠",
+  "Phone.Mirror.SendText": "傳送電腦剪貼簿文字至手機",
+  "Phone.Mirror.GetText": "複製手機剪貼簿文字至電腦",
+  "Phone.Mirror.ClipboardHelp": "請在手機應用程式前景開啟本次投影的剪貼簿權限，使用 4 KB 內的純文字。",
+  "Phone.Mirror.Copied": "已複製文字",
+  "Phone.Mirror.Timing": "編碼 / 排隊 / 傳送 / 往返 / 解碼 / 呈現",
+  "Phone.Mirror.Lag": "影片積壓 / 音畫偏差"
 }

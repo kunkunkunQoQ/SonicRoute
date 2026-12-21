@@ -27,8 +27,14 @@ public sealed record MirrorControlLabels(
     string DegradedMiuiNotice = "Switched to Accessibility (enable MIUI USB debugging Security settings for native input)",
     string StoppedOnPhoneNotice = "Control stopped on phone",
     string RawKeyMode = "Raw",
-    string MouseMode = "Mouse"
-);
+    string MouseMode = "Mouse",
+    string SendText = "Send PC clipboard to phone", string GetText = "Copy phone text to PC",
+    string ClipboardHelp = "Allow clipboard access on the phone", string Copied = "Text copied",
+    string Timing = "Encode / Queue / Write / RTT / Decode / Present", string Lag = "Video backlog / A-V"
+)
+{
+    internal Func<SrapSession, uint, bool, CancellationToken, Task<bool>>? ExchangeText { get; init; }
+}
 
 internal enum MirrorBarAction
 {
@@ -45,7 +51,8 @@ internal enum MirrorBarAction
     ToggleTopmost,
     ToggleFullscreen,
     ToggleRawKeys,
-    ToggleMouseMode
+    ToggleMouseMode,
+    More, SendText, GetText
 }
 
 internal readonly record struct MirrorBarState(
@@ -61,7 +68,9 @@ internal readonly record struct MirrorBarState(
     bool IsNativeEngine,
     bool RawKeyMode = false,
     bool MouseHoverMode = false,
-    bool SupportsMouseHover = false
+    bool SupportsMouseHover = false,
+    bool CanTransfer = false,
+    string? Timing = null, string? Lag = null
 );
 
 /// <summary>
@@ -160,6 +169,7 @@ internal sealed class MirrorControlBar
 
     private void RebuildLayout()
     {
+        var pressed = _pressedIdx >= 0 && _pressedIdx < _buttons.Count ? _buttons[_pressedIdx].Action : (MirrorBarAction?)null;
         _buttons.Clear();
         int pad = 6;
         int gap = 4;
@@ -177,6 +187,8 @@ internal sealed class MirrorControlBar
         }
 
         // Right-most window controls
+        if (_state.CanTransfer || _state.Timing != null || _state.InputActive && !_state.InputPausedByPhone)
+            AddRight(MirrorBarAction.More, "⋯", 30);
         AddRight(MirrorBarAction.ToggleFullscreen, _state.Fullscreen ? "⛶" : "⛶", 28);
         AddRight(MirrorBarAction.ToggleTopmost, "📌", 28, accent: _state.Topmost);
 
@@ -211,7 +223,7 @@ internal sealed class MirrorControlBar
         }
 
         if (_hoverIdx >= _buttons.Count) _hoverIdx = -1;
-        if (_pressedIdx >= _buttons.Count) _pressedIdx = -1;
+        if (_pressedIdx >= _buttons.Count || _pressedIdx >= 0 && _buttons[_pressedIdx].Action != pressed) _pressedIdx = -1;
     }
 
     private static void EnsureClassRegistered(nint hInstance)
@@ -292,7 +304,9 @@ internal sealed class MirrorControlBar
                 InvalidateRect(hwnd, 0, false);
                 if (idx >= 0 && idx == prev && idx < _buttons.Count)
                 {
-                    _onAction(_buttons[idx].Action);
+                    var action = _buttons[idx].Action;
+                    if (action == MirrorBarAction.More) ShowMenu(hwnd);
+                    else _onAction(action);
                 }
                 return 0;
             }
@@ -464,6 +478,56 @@ internal sealed class MirrorControlBar
     private static extern int FillRect(nint hdc, ref Rect rc, nint brush);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     private static extern int DrawText(nint hdc, string text, int count, ref Rect rc, uint format);
+    private void ShowMenu(nint hwnd)
+    {
+        if (!GetCursorPos(out var point)) return;
+        nint menu = CreatePopupMenu();
+        if (menu == 0) return;
+        try
+        {
+            void Item(MirrorBarAction action, string label) =>
+                AppendMenuW(menu, 0, (nuint)action + 1, label.Replace("&", "&&"));
+            void Separate() => AppendMenuW(menu, 0x800, 0, null);
+            var state = _state;
+            if (state.CanTransfer)
+            {
+                Item(MirrorBarAction.SendText, _labels.SendText);
+                Item(MirrorBarAction.GetText, _labels.GetText);
+                if (state.NoticeText == _labels.ClipboardHelp || state.NoticeText == _labels.Copied)
+                    AppendMenuW(menu, 3, 0, state.NoticeText);
+            }
+            if (state.InputActive && !state.InputPausedByPhone && !state.InputPausedLocally)
+            {
+                if (state.CanTransfer) Separate();
+                Item(MirrorBarAction.Back, _labels.Back);
+                Item(MirrorBarAction.Home, _labels.Home);
+                Item(MirrorBarAction.Recents, _labels.Recents);
+                Item(MirrorBarAction.Notifications, _labels.Notifications);
+                Item(MirrorBarAction.VolumeDown, _labels.VolumeDown);
+                Item(MirrorBarAction.VolumeUp, _labels.VolumeUp);
+                Item(MirrorBarAction.Lock, _labels.LockScreen);
+            }
+            if (state.Timing != null)
+            {
+                Separate();
+                AppendMenuW(menu, 3, 0, _labels.Timing);
+                AppendMenuW(menu, 3, 0, state.Timing);
+                AppendMenuW(menu, 3, 0, _labels.Lag + "   " + state.Lag);
+            }
+            int id = TrackPopupMenu(menu, 0x102, point.X, point.Y, 0, hwnd, 0);
+            if (id > 0 && Handle == hwnd) _onAction((MirrorBarAction)(id - 1));
+        }
+        finally { DestroyMenu(menu); }
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct MenuPoint { internal int X, Y; }
+    [DllImport("user32.dll")] private static extern bool GetCursorPos(out MenuPoint point);
+    [DllImport("user32.dll")] private static extern nint CreatePopupMenu();
+    [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern bool AppendMenuW(nint menu, uint flags, nuint id, string? label);
+    [DllImport("user32.dll")] private static extern int TrackPopupMenu(nint menu, uint flags, int x, int y, int reserved, nint hwnd, nint rect);
+    [DllImport("user32.dll")] private static extern bool DestroyMenu(nint menu);
+
     [DllImport("user32.dll", EntryPoint = "TrackMouseEvent")]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool TrackMouseEventApi(ref TrackMouseEvent lpEventTrack);

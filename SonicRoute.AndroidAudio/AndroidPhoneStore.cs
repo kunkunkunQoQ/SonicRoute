@@ -739,6 +739,27 @@ public sealed partial class AndroidPhoneStore
     private static AndroidPhoneProfile WithQuickPanelApps(AndroidPhoneProfile profile) =>
         profile with { QuickPanelApps = profile.RetainedApps };
     public void UpdateMetadata(IReadOnlyList<AndroidApp> apps) => UpdateMetadataCore(null, apps);
+    internal void RememberAppIcon(AndroidDevice device, AndroidApp app, CancellationToken attachment)
+    {
+        if (!device.IsApp || attachment.IsCancellationRequested || app.IconPng is not { Length: > 0 and <= 16384 } png ||
+            FindProfile(device) is not { } owner || !owner.RetainedApps.Any(a => a.Package == app.Package)) return;
+        ChangeProfile(owner.Id, profile =>
+        {
+            if (attachment.IsCancellationRequested || profile.AppTrustRevoked || profile.ManuallyDisconnected ||
+                !OwnsDevice(profile, device)) return profile;
+            for (int i = 0; i < profile.RetainedApps.Count; i++)
+            {
+                var kept = profile.RetainedApps[i];
+                if (kept.Package != app.Package) continue;
+                if (png.AsSpan().SequenceEqual(kept.IconPng)) return profile;
+                var apps = profile.RetainedApps.ToArray();
+                apps[i] = kept with { IconPng = png };
+                return profile with { RetainedApps = Array.AsReadOnly(apps) };
+            }
+            return profile;
+        });
+    }
+
     public void UpdateMetadata(AndroidDevice device, IReadOnlyList<AndroidApp> apps)
     {
         string? id = FindProfile(device)?.Id;

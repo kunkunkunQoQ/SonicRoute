@@ -433,6 +433,37 @@ internal sealed partial class PhoneClipboard : IDisposable
         SetStatus(L10n.T("Phone.ClipboardConnected"));
     }
 
+    internal async Task<bool> ExchangeMirrorTextAsync(SrapSession session, uint stream, bool send, CancellationToken cancel)
+    {
+        uint sequence = GetClipboardSequenceNumber();
+        bool Current() => !cancel.IsCancellationRequested && !session.Token.IsCancellationRequested &&
+            Volatile.Read(ref _disposed) == 0 && GetClipboardSequenceNumber() == sequence;
+        async Task<bool> OnUi(Func<bool> action)
+        {
+            var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            if (!_owner.TryPost(() =>
+            {
+                try { done.TrySetResult(Current() && action()); }
+                catch (Exception error) { done.TrySetException(error); }
+            })) return false;
+            return await done.Task.WaitAsync(cancel).ConfigureAwait(false);
+        }
+        static bool Valid(string? text) => !string.IsNullOrEmpty(text) && AndroidClipboardClient.IsSupported(text)
+            && !text.Contains('\0') && Encoding.UTF8.GetByteCount(text) <= 4096;
+        var request = new System.Text.Json.Nodes.JsonObject { ["streamId"] = stream };
+        if (send)
+        {
+            string? text = null;
+            if (!await OnUi(() => Valid(text = ReadUnicodeText(sequence, true, out _))).ConfigureAwait(false)) return false;
+            request["text"] = text;
+        }
+        if (!Current()) return false;
+        var reply = await session.RequestAsync("display.clipboard", "display.mirror", request, cancel).ConfigureAwait(false);
+        if (send) return reply.TryGetProperty("written", out var written) && written.ValueKind == JsonValueKind.True;
+        string? result = SrapClient.Text(reply, "text");
+        return Valid(result) && await OnUi(() => WriteUnicodeText(result!, sequence)).ConfigureAwait(false);
+    }
+
     private string? ReadUnicodeText(uint sequence, bool sharedSource, out bool excluded)
     {
         excluded = false;

@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "접근성으로 전환됨 (네이티브 입력은 MIUI USB 디버깅 보안 설정 필요)",
   "Phone.Mirror.StoppedOnPhoneNotice": "휴대폰에서 원격 제어가 중지되었습니다",
   "Phone.Mirror.RawKeyMode": "키",
-  "Phone.Mirror.MouseMode": "마우스"
+  "Phone.Mirror.MouseMode": "마우스",
+  "Phone.Mirror.SendText": "PC 텍스트 보내기",
+  "Phone.Mirror.GetText": "휴대폰 텍스트 복사",
+  "Phone.Mirror.ClipboardHelp": "휴대폰 앱을 열고 클립보드를 허용하세요. 일반 텍스트 최대 4KB.",
+  "Phone.Mirror.Copied": "텍스트 복사됨",
+  "Phone.Mirror.Timing": "인코딩 / 대기 / 전송 / RTT / 디코딩 / 표시",
+  "Phone.Mirror.Lag": "영상 지연 / 음성 차이"
 }

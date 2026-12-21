@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "Auf Bedienungshilfe gewechselt (MIUI USB-Debugging Sicherheitseinstellungen für native Eingabe)",
   "Phone.Mirror.StoppedOnPhoneNotice": "Steuerung am Handy gestoppt",
   "Phone.Mirror.RawKeyMode": "Raw",
-  "Phone.Mirror.MouseMode": "Maus"
+  "Phone.Mirror.MouseMode": "Maus",
+  "Phone.Mirror.SendText": "Text vom PC senden",
+  "Phone.Mirror.GetText": "Text vom Telefon kopieren",
+  "Phone.Mirror.ClipboardHelp": "Zwischenablage in der aktiven Telefon-App erlauben. Nur Text bis 4 KB.",
+  "Phone.Mirror.Copied": "Text kopiert",
+  "Phone.Mirror.Timing": "Kodieren / Warten / Senden / RTT / Dekodieren / Anzeigen",
+  "Phone.Mirror.Lag": "Rückstand / A-V"
 }

@@ -33,6 +33,7 @@ internal sealed partial class SrapSession : IDisposable
     private SrapCapabilitySnapshot capabilities;
     private SrapCaptureTargets? captureTargets;
     private bool captureSilenced;
+    internal MirrorAudioClock? MirrorAudio;
     internal SrapCapabilitySnapshot Capabilities => Volatile.Read(ref capabilities);
     internal SrapCaptureTargets? CaptureTargets => Volatile.Read(ref captureTargets);
     internal bool CaptureSilenced => Volatile.Read(ref captureSilenced);
@@ -122,7 +123,8 @@ internal sealed partial class SrapSession : IDisposable
         string? routeTarget = null, Action? beforeWrite = null)
         => routeTarget == null && beforeWrite == null &&
             (op is "audio.devices.list" or "catalog.list" or "catalog.icon" or "volume.get" or "display.start" or "display.next" or "display.credit" or "display.sync"
-                or "display.input.open" or "display.input.prompt" or "audio.listen.offer" or "audio.listen.status" or "audio.capture.targets.get" ||
+                or "display.input.open" or "display.input.prompt" or "display.recover" or "display.timing"
+                or "audio.listen.offer" or "audio.listen.status" or "audio.capture.targets.get" ||
              op == "media.get")
             ? ReadWithFreshCapabilitiesAsync(op, capability, parameters, cancel)
             : RequestOnceAsync(op, capability, parameters, cancel, routeTarget, beforeWrite);
@@ -301,7 +303,8 @@ internal sealed partial class SrapSession : IDisposable
             beforeWrite?.Invoke();
             if (type == "request" && RequestSent is { } trace && body["op"] is JsonValue op)
                 trace(op.GetValue<string>(), body["capabilityRevision"]?.GetValue<long>());
-            await SrapClient.WriteAsync(stream, type, body, cancel, id, sessionId).ConfigureAwait(false);
+            await SrapClient.WriteAsync(stream, type, body, cancel, id, sessionId,
+                sensitive: body["op"]?.GetValue<string>() == "display.clipboard").ConfigureAwait(false);
         }
         catch { Dispose(); throw; } // A partially written TLS message cannot be safely resumed.
         finally { writeGate.Release(); }
@@ -422,9 +425,12 @@ internal sealed partial class SrapSession : IDisposable
         return true;
     }
 
+    internal bool InterruptedMirror { get; private set; }
+
     public void Dispose()
     {
         if (Interlocked.Exchange(ref disposed, 1) != 0) return;
+        InterruptedMirror = ScreenPresentation.Frames > 0;
         lifetime.Cancel();
         stream.Dispose();
         lifetime.Dispose();

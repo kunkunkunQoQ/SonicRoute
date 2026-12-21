@@ -118,6 +118,11 @@ internal sealed partial class PhonePreview
     private bool PublishAppMetadata(AndroidDevice device, AndroidApp app, CancellationToken attachment, long epoch)
     {
         var session = device.IsApp ? appTransport.Session(device) : null;
+        if (session != null && session.Token == attachment && session.CatalogEpoch == epoch && app.IconPng is { Length: > 0 })
+        {
+            try { Store.RememberAppIcon(device, app, attachment); }
+            catch (IOException error) { ExceptionDiagnostics.RecordRateLimited("Phone.SaveAppIcon", error); }
+        }
         bool updated = Sources.UpdateAppMetadata(device, app, () => !attachment.IsCancellationRequested
             && (!device.IsApp || session != null && !session.Token.IsCancellationRequested && session.CatalogEpoch == epoch));
         if (device.IsApp && !attachment.IsCancellationRequested)

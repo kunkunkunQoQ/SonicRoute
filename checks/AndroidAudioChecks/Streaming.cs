@@ -67,6 +67,28 @@ internal static partial class Program
         var restored = new AndroidAudioSettingsStore(path);
         Check(restored.GetStreaming(wifi) == selected && restored.GetStreaming(other) == defaults,
             "streaming choices persist per physical phone across USB and Wi-Fi");
+        var appPeer = new AndroidDevice(new string('a', 64), "App fixture", "device", true) { IsApp = true };
+        Check(restored.GetStreaming(appPeer) is { VideoBitRate: 6_000_000, MaxFps: 60, AudioCodec: "raw" },
+            "the unconfigured App card and mirror both default to 6 Mbps and 60 fps");
+        var appSettings = AndroidStreamSettings.AppDefault with { VideoBitRate = 16_000_000,
+            MaxFps = 120, VideoDecoder = AndroidStreamSettings.WindowsHevcDecoder, AudioLatencyMode = AndroidStreamSettings.LatencyModeUltraLow };
+        restored.RememberStreaming(appPeer, appSettings);
+        await restored.FlushAsync();
+        var afterReconnect = new AndroidAudioSettingsStore(path).GetStreaming(appPeer with { ConnectionTarget = "new-attachment" });
+        Check(afterReconnect == appSettings && restored.GetStreaming(appPeer with { Serial = new string('b', 64) }) == AndroidStreamSettings.AppDefault,
+            "App streaming choices persist by paired identity and never by model or endpoint");
+        Check(afterReconnect.ForAppMirror(AndroidStreamSettings.AppCreditMaxBitRate, 60) is { VideoBitRate: 12_000_000, MaxFps: 60 } &&
+            afterReconnect.ForAppMirror(AndroidStreamSettings.AppMaxBitRate, 120) == appSettings,
+            "credit fallback respects negotiated video limits without changing the saved settings");
+        Check(restored.GetStreaming(appPeer with { BoundAdbKey = AndroidDeviceIdentity.Key(phone) }) == selected &&
+            selected.ForAppMirror(AndroidStreamSettings.AppMaxBitRate, 120).VideoBitRate == 25_000_000,
+            "a verified alias shares ADB preferences with bounded App video");
+        var shown = selected.ForAppMirror(AndroidStreamSettings.AppCreditMaxBitRate, 60);
+        var stable = shown with { AudioLatencyMode = AndroidStreamSettings.LatencyModeStable };
+        Check(selected.WithAppChanges(shown, stable, preset: false) == selected with { AudioLatencyMode = stable.AudioLatencyMode },
+            "changing App latency alone preserves higher saved ADB rates and encoder choices");
+        Check(selected.WithAppChanges(shown, shown with { AudioDecoder = AndroidStreamSettings.RawPcmDecoder }, preset: true) == shown,
+            "an explicit App preset applies both displayed limits and preserves ADB audio settings");
         Check(restored.Get(phone, "cn.test.music").Volume == 37 && restored.Get(phone, "cn.test.music").OutputId == "speakers",
             "saving streaming preferences preserves migrated application volume and output");
         Check(selected.AudioOptions() == "audio_bit_rate=192000 audio_encoder=c2.android.opus.encoder",

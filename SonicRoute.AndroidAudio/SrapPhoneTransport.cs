@@ -42,6 +42,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private readonly Dictionary<string, ConnectionAttempt> attempts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> retries = new(StringComparer.Ordinal);
     private readonly HashSet<string> pendingRecovery = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Pin, long Expires)> interruptedMirrors = new(StringComparer.Ordinal);
     internal bool IsDialing(string id) { lock (gate) return attempts.ContainsKey(id); }
     internal event Action? Changed;
     internal event Action<string, SrapSession, string, string, string?>? SharingRequestStateChanged;
@@ -233,7 +234,11 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     internal void Close(string id, bool reconnect = false)
     {
         Attachment? attachment;
-        lock (gate) online.Remove(id, out attachment);
+        lock (gate)
+        {
+            interruptedMirrors.Remove(id);
+            online.Remove(id, out attachment);
+        }
         if (attachment != null)
         {
             attachment.Session.Dispose();
@@ -253,6 +258,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         lock (gate)
         {
             revoked.Add((id, fingerprint));
+            interruptedMirrors.Remove(id);
             if (online.TryGetValue(id, out var live) && live.Fingerprint == fingerprint) online.Remove(id, out removed);
         }
         removed?.Session.Dispose();
@@ -319,6 +325,14 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
 
     private void OnCapabilities() => Changed?.Invoke();
 
+    internal bool TakeMirrorRecovery(string id, AndroidDevice device)
+    {
+        lock (gate)
+            return online.TryGetValue(id, out var current) && current.Device == device &&
+                interruptedMirrors.Remove(id, out var pending) && current.Fingerprint == pending.Pin &&
+                Environment.TickCount64 < pending.Expires && !current.Session.Token.IsCancellationRequested;
+    }
+
     private async Task MonitorAsync(string id, Attachment attachment, Action<string, string, string?> onSharingState)
     {
         try
@@ -330,6 +344,9 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
                 {
                     if (!online.TryGetValue(id, out var current) || !ReferenceEquals(current, attachment)) return;
                     online.Remove(id);
+                    if (attachment.Session.InterruptedMirror && error is null or "io_failure" or "timeout")
+                        interruptedMirrors[id] = (attachment.Fingerprint, Environment.TickCount64 + 45_000);
+                    else interruptedMirrors.Remove(id);
                 }
                 if (error == "permission_lost")
                 {
@@ -401,6 +418,8 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             trustSnapshotRevision = revision;
             if (trustedProfiles.SetEquals(trusted)) return;
             trustedProfiles = trusted;
+            foreach (var id in interruptedMirrors.Keys.ToArray())
+                if (!trusted.Any(p => p.Id == id && p.Pin == interruptedMirrors[id].Pin)) interruptedMirrors.Remove(id);
             foreach (var (id, retry) in retries)
                 if (!trusted.Any(p => p.Id == id)) retry.Cancel();
             var retiredIds = online.Where(pair => !trusted.Any(p => p.Id == pair.Key && p.Pin == pair.Value.Fingerprint))
@@ -431,13 +450,16 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
 
     internal void OnNetworkAddressChanged()
     {
+        Attachment[] connected;
         lock (gate)
         {
             if (closed || browsing == null) return;
             networkRevision++;
+            connected = online.Values.ToArray();
             if (browser == null && hasDiscoveryInterface()) StartBrowseLocked();
         }
         Signal();
+        foreach (var item in connected) _ = item.Session.CheckDisplayAfterNetworkChangeAsync();
     }
 
     private void StartBrowseLocked()

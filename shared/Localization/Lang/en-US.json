@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "Switched to Accessibility (enable MIUI USB debugging Security settings for native input)",
   "Phone.Mirror.StoppedOnPhoneNotice": "Remote control stopped on phone",
   "Phone.Mirror.RawKeyMode": "Raw",
-  "Phone.Mirror.MouseMode": "Mouse"
+  "Phone.Mirror.MouseMode": "Mouse",
+  "Phone.Mirror.SendText": "Send PC clipboard to phone",
+  "Phone.Mirror.GetText": "Copy phone text to PC",
+  "Phone.Mirror.ClipboardHelp": "Open the phone app and allow clipboard access during mirroring. Use plain text up to 4 KB.",
+  "Phone.Mirror.Copied": "Text copied",
+  "Phone.Mirror.Timing": "Encode / Queue / Write / RTT / Decode / Present",
+  "Phone.Mirror.Lag": "Video backlog / A-V"
 }

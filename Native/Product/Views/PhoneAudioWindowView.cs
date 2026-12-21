@@ -2152,7 +2152,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             var match = _catalogSearchApps?.FirstOrDefault(a => a.Package == pkg);
             if (match != null && phone.Connections.IsCurrent(device))
             {
-                phone.Store.RetainMany([match]);
+                phone.Store.Retain(_appIcons.Resolve(_catalogDevice, match));
                 ClearVisibleApps();
                 Invalidate();
             }

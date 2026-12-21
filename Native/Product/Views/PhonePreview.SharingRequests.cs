@@ -120,8 +120,17 @@ internal sealed partial class PhonePreview
                         DegradedMiuiNotice: L10n.T("Phone.Mirror.DegradedMiuiNotice"),
                         StoppedOnPhoneNotice: L10n.T("Phone.Mirror.StoppedOnPhoneNotice"),
                         RawKeyMode: L10n.T("Phone.Mirror.RawKeyMode"),
-                        MouseMode: L10n.T("Phone.Mirror.MouseMode"));
-                    await session.ViewScreenAsync(Store.GetDisplayName(selected), cancel, selected, labels, Settings.TryGetStreaming(selected)).ConfigureAwait(false);
+                        MouseMode: L10n.T("Phone.Mirror.MouseMode"),
+                        SendText: L10n.T("Phone.Mirror.SendText"),
+                        GetText: L10n.T("Phone.Mirror.GetText"),
+                        ClipboardHelp: L10n.T("Phone.Mirror.ClipboardHelp"),
+                        Copied: L10n.T("Phone.Mirror.Copied"),
+                        Timing: L10n.T("Phone.Mirror.Timing"),
+                        Lag: L10n.T("Phone.Mirror.Lag"))
+                    {
+                        ExchangeText = (live, stream, send, ct) => Clipboard.ExchangeMirrorTextAsync(live, stream, send, ct)
+                    };
+                    await session.ViewScreenAsync(Store.GetDisplayName(selected), cancel, selected, labels, Settings.GetStreaming(selected)).ConfigureAwait(false);
                 }
                 else await OpenAdbDisplayAsync(selected, AndroidApp.DeviceAudio, x, y, cancel).ConfigureAwait(false);
                 opening.TrySetResult();
@@ -131,6 +140,9 @@ internal sealed partial class PhonePreview
             finally { lock (openingMirrors) openingMirrors.Remove(id); }
         }
     }
+
+    internal SrapSession? MirrorCapabilities(AndroidDevice device) =>
+        appTransport.Session(device) is { ScreenGrant: not null } session ? session : null;
 
     internal bool CanRequestPhoneSharing(AndroidDevice device) => device.IsApp && Connections.IsCurrent(device)
         && appTransport.Session(device)?.Capabilities.Entries.GetValueOrDefault("sharing.prompt") is
@@ -470,6 +482,18 @@ internal sealed partial class PhonePreview
         {
             if (appTransport.Resolve(profile) is not { } device) continue;
             var channels = Connections.Get(device);
+            if (appTransport.TakeMirrorRecovery(profile.Id, device) && appTransport.Session(device) is { ScreenGrant: null } recovered &&
+                CanRequestPhoneSharing(device) && ExistingAdbDisplay(channels, mirror: true) == null &&
+                GetSharingState(profile.Id)?.IsPending != true)
+                _ = RequestAgainAsync(recovered);
+
+            async Task RequestAgainAsync(SrapSession current)
+            {
+                try { await RequestPhoneSharingAsync(device, screen: true, current.Token).ConfigureAwait(false); }
+                catch (OperationCanceledException) when (current.Token.IsCancellationRequested || token.IsCancellationRequested) { }
+                catch (Exception error) { ExceptionDiagnostics.RecordRateLimited("NativePhone.ResumeSharedScreen", error); }
+            }
+
             if (Connections.RequestedScreenSession(channels) is not { ScreenGrant: { } grant } session ||
                 ExistingAdbDisplay(channels, mirror: true) != null) continue;
             if (screenRequests.TryGetValue(profile.Id, out var previous)

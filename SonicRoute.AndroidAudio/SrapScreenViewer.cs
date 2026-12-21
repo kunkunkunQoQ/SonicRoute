@@ -53,6 +53,31 @@ internal sealed partial class SrapSession
     {
         get { lock (screenLock) return screen?.HasGrant(ScreenGrant) == true ? screen.Presentation : default; }
     }
+    private int checkingDisplay;
+    internal async Task CheckDisplayAfterNetworkChangeAsync()
+    {
+        SrapScreenViewer? live;
+        lock (screenLock) live = screen;
+        if (live == null || !live.HasGrant(ScreenGrant) || !SupportsMirrorSync ||
+            live.DisplayStreamId == 0 || Interlocked.Exchange(ref checkingDisplay, 1) != 0) return;
+        long before = live.Presentation.Frames;
+        try
+        {
+            await RequestDisplaySyncAsync(live.DisplayStreamId, Token).ConfigureAwait(false);
+        }
+        catch (SrapException ex) when (ex is { Code: "timeout", WireReason: "request_deadline" })
+        {
+            // A dead route can leave TCP half-open long after switching Wi-Fi.
+            if (before > 0 && live.HasGrant(ScreenGrant) && live.Presentation.Frames == before && ReferenceEquals(live, screen))
+                Dispose();
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            if (!Token.IsCancellationRequested) SrapScreenViewer.DiagnosticSink?.Invoke("SrapScreen.NetworkChange", ex);
+        }
+        finally { Volatile.Write(ref checkingDisplay, 0); }
+    }
+
     internal Task? ActivateOpenScreenAsync(CancellationToken cancel)
     {
         SrapScreenViewer? viewer;
@@ -100,6 +125,7 @@ internal sealed class SrapInputQueue : IDisposable
     private readonly PendingMotion?[] tailMotion = new PendingMotion?[SrapInputProtocol.MaxPointers];
     private readonly bool[] keepNextMove = new bool[SrapInputProtocol.MaxPointers];
     private readonly SemaphoreSlim signal = new(0, 1);
+    private int resetVersion;
     private bool closed;
 
     internal void Enqueue(byte[] payload)
@@ -171,9 +197,34 @@ internal sealed class SrapInputQueue : IDisposable
         }
     }
 
+    internal void Reset()
+    {
+        lock (gate)
+        {
+            if (closed) return;
+            resetVersion++;
+            queue.Clear();
+            Array.Clear(tailMotion);
+            Array.Clear(keepNextMove);
+            EnqueueLocked(new QueueItem(SrapInputProtocol.EncodePointerReset(), null));
+        }
+    }
+
     private void EnqueueLocked(QueueItem item)
     {
-        if (queue.Count >= MaxQueuedItems) return;
+        if (queue.Count >= MaxQueuedItems)
+        {
+            if (item.Motion is { } motion) tailMotion[motion.PointerId] = null;
+            // A lost release leaves Android holding a finger or key. Recover immediately
+            // instead of replaying a full queue of obsolete gestures after a stalled write.
+            if (item.Data is not ([_, SrapInputProtocol.OpPointerReset, ..] or
+                [_, SrapInputProtocol.OpTouch, SrapInputProtocol.TouchUp or SrapInputProtocol.TouchCancel, ..] or
+                [_, SrapInputProtocol.OpKeyEvent, SrapInputProtocol.KeyUp, ..])) return;
+            queue.Clear();
+            Array.Clear(tailMotion);
+            Array.Clear(keepNextMove);
+            item = new QueueItem(SrapInputProtocol.EncodePointerReset(), null);
+        }
         queue.Enqueue(item);
         if (signal.CurrentCount == 0)
         {
@@ -191,9 +242,11 @@ internal sealed class SrapInputQueue : IDisposable
             {
                 batch.Clear();
                 int batchBytes = 3;
+                int version;
                 lock (gate)
                 {
                     if (closed) return;
+                    version = resetVersion;
                     while (queue.Count > 0 && batch.Count < 16)
                     {
                         var peek = queue.Peek();
@@ -223,7 +276,7 @@ internal sealed class SrapInputQueue : IDisposable
                 }
                 else
                 {
-                    for (int i = 0; i < batch.Count; i++)
+                    for (int i = 0; i < batch.Count && version == Volatile.Read(ref resetVersion); i++)
                         await send(batch[i], cancel).ConfigureAwait(false);
                 }
             }
@@ -285,12 +338,16 @@ internal sealed class SrapScreenViewer(
     private SrapInputQueue? inputQueue;
     private CancellationTokenSource? inputPumpCts;
     private long lastSyncRequestTick;
+    private readonly MirrorRotation rotation = new();
+    private volatile string? timingInfo, lagInfo;
+    private int changingOption;
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
     [return: System.Runtime.InteropServices.MarshalAs(System.Runtime.InteropServices.UnmanagedType.Bool)]
     private static extern bool IsWindowVisible(nint hwnd);
 
     internal Task Ready => firstFrame.Task;
+    internal uint DisplayStreamId => Volatile.Read(ref displayStreamId);
     internal Task<Exception?> Closed => closed.Task;
     internal bool HasGrant(string? current) => current == grant && !stop.IsCancellationRequested;
     internal (long Frames, int Width, int Height) Presentation =>
@@ -329,6 +386,7 @@ internal sealed class SrapScreenViewer(
         long creditTarget = 0;
         long creditSent = 0;
         int creditPumping = 0;
+        Task timingTask = Task.CompletedTask;
 
         void GrantChanged()
         {
@@ -347,6 +405,12 @@ internal sealed class SrapScreenViewer(
         void OnStreamEvent(JsonElement body)
         {
             string? name = SrapClient.Text(body, "name");
+            if (name == "display.geometry" && rotation.Change(body, Volatile.Read(ref id)))
+            {
+                ResetMirrorInput();
+                TryRequestSyncFrame();
+                return;
+            }
             if (name == "stream.canceled")
             {
                 if (body.TryGetProperty("streamId", out var value) && value.TryGetUInt32(out uint ended) && ended != 0)
@@ -457,15 +521,16 @@ internal sealed class SrapScreenViewer(
             stop.CancelAfter(TimeSpan.FromSeconds(20));
             GrantChanged();
 
-            // Resolve streaming preferences: respect user per-device overrides if present, else optimal 1080p/60fps/6Mbps/ABR preset.
-            var normStream = userStreaming?.Normalize();
-            bool wantHevc = normStream?.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder
+            var normStream = (userStreaming?.Normalize() ?? AndroidStreamSettings.AppDefault)
+                .ForAppMirror(useMediaV2 ? AndroidStreamSettings.AppMaxBitRate : AndroidStreamSettings.AppCreditMaxBitRate, session.MirrorFpsMax);
+            bool wantHevc = normStream.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder
                 && MediaFoundationH264Decoder.SupportsHevc
                 && session.SupportsMirrorHevc;
-            int requestedFps = Math.Clamp(normStream?.MaxFps ?? 60, 15, session.MirrorFpsMax);
-            int requestedBitRate = Math.Clamp(normStream?.VideoBitRate ?? 6_000_000, 500_000, 25_000_000);
+            int requestedFps = normStream.MaxFps;
+            int requestedBitRate = normStream.VideoBitRate;
             int requestedMaxSide = Math.Clamp(session.MirrorMaxSide, 1280, 1920);
 
+            bool recoverable = useMediaV2 && session.SupportsMirrorCreditFlow && HasLimit("recover");
             stage = "display.start";
             var startParams = new System.Text.Json.Nodes.JsonObject
             {
@@ -474,6 +539,7 @@ internal sealed class SrapScreenViewer(
             if (useMediaV2)
             {
                 startParams["flow"] = "media_v2";
+                if (recoverable) startParams["recover"] = true;
                 startParams["maxFps"] = requestedFps;
                 startParams["bitRate"] = requestedBitRate;
                 startParams["maxSide"] = requestedMaxSide;
@@ -482,28 +548,19 @@ internal sealed class SrapScreenViewer(
             else if (useCreditFlow)
             {
                 startParams["flow"] = "credit_v1";
-                startParams["maxFps"] = Math.Min(requestedFps, session.MirrorFpsMax);
-                startParams["bitRate"] = Math.Min(requestedBitRate, 12_000_000);
+                startParams["maxFps"] = requestedFps;
+                startParams["bitRate"] = requestedBitRate;
                 startParams["credit"] = 4;
                 if (session.MirrorMaxSide > 1280) startParams["maxSide"] = requestedMaxSide;
                 if (session.SupportsMirrorAbr) startParams["abr"] = true;
             }
             var opened = await session.RequestAsync("display.start", "display.mirror", startParams, token).ConfigureAwait(false);
-            long streamId = Number(opened, "streamId");
-            if (streamId is < 2 or > uint.MaxValue || (streamId & 1) != 0) throw Invalid();
-            string negotiatedFlow = SrapClient.Text(opened, "flow") ?? "pull_v1";
-            useMediaV2 = useMediaV2 && negotiatedFlow == "media_v2";
-            useCreditFlow = !useMediaV2 && useCreditFlow && negotiatedFlow == "credit_v1";
-            activeFlow = useMediaV2 ? "media_v2" : useCreditFlow ? "credit_v1" : "pull_v1";
-
-            string negotiatedCodec = SrapClient.Text(opened, "codec") ?? "h264";
-            if (negotiatedCodec is not ("h264" or "h265")) throw Invalid();
-            bool hevc = negotiatedCodec == "h265";
-            uint codecFourCc = hevc ? ScrcpyVideoStreamHeader.CodecH265 : ScrcpyVideoStreamHeader.CodecH264;
-
-            if (!useMediaV2)
+            void RegisterDisplay()
             {
-                if (useCreditFlow) assembler.Begin();
+                long streamId = Number(opened, "streamId");
+                if (streamId is < 2 or > uint.MaxValue || (streamId & 1) != 0) throw Invalid();
+                // Reserve even media-only stream IDs before taking ownership. A collision
+                // must never send stream.stop to another receiver on this session.
                 receiver = session.ExpectData((uint)streamId, chunk =>
                 {
                     if (stop.IsCancellationRequested) return;
@@ -515,12 +572,69 @@ internal sealed class SrapScreenViewer(
                         CancelWithReason("data_append:" + error.Code);
                     }
                 });
+                Volatile.Write(ref id, (uint)streamId);
+                activeFlow = SrapClient.Text(opened, "flow") ?? "pull_v1";
+                if (activeFlow != "pull_v1" && activeFlow != "credit_v1" && !(useMediaV2 && activeFlow == "media_v2")) throw Invalid();
+                useMediaV2 = activeFlow == "media_v2";
+                useCreditFlow = activeFlow == "credit_v1";
+                if (useCreditFlow) assembler.Begin();
             }
-            Volatile.Write(ref id, (uint)streamId);
-            Volatile.Write(ref displayStreamId, (uint)streamId);
 
-            long width = Number(opened, "width"), height = Number(opened, "height");
-            if (width is < 16 or > 2560 || height is < 16 or > 2560 || (width | height) % 2 != 0) throw Invalid();
+            async Task RecoverMediaAsync()
+            {
+                stage = "media_recover";
+                mediaStream?.Dispose();
+                mediaStream = null;
+                var reply = await session.RequestAsync("display.recover", "display.mirror",
+                    new() { ["streamId"] = id }, token).ConfigureAwait(false);
+                if (Number(reply, "streamId") != id || SrapClient.Text(reply, "flow") != "credit_v1") throw Invalid();
+                useMediaV2 = false;
+                useCreditFlow = true;
+                activeFlow = "credit_v1";
+                assembler.Begin();
+            }
+
+            RegisterDisplay();
+            if (useMediaV2)
+            {
+                stage = "media_v2_attach";
+                string mediaToken = SrapClient.Text(opened, "mediaToken") ?? throw Invalid();
+                try
+                {
+                    mediaStream = await session.AttachMediaChannelAsync(mediaToken, id, token).ConfigureAwait(false);
+                }
+                catch (Exception attachEx) when (!stop.IsCancellationRequested && !session.Token.IsCancellationRequested
+                    && session.SupportsMirrorCreditFlow
+                    && attachEx is SrapException or IOException or System.Net.Sockets.SocketException
+                        or System.Security.Authentication.AuthenticationException or OperationCanceledException)
+                {
+                    DiagnosticSink?.Invoke("SrapScreen.MediaV2Fallback",
+                        new IOException($"media_v2 attach failed ({attachEx.GetType().Name}:{(attachEx as SrapException)?.Code ?? attachEx.Message}); falling back to credit_v1", attachEx));
+                    if (recoverable) await RecoverMediaAsync().ConfigureAwait(false);
+                    else
+                    {
+                        uint staleId = Interlocked.Exchange(ref id, 0u);
+                        using var cleanup = CancellationTokenSource.CreateLinkedTokenSource(token);
+                        cleanup.CancelAfter(TimeSpan.FromSeconds(2));
+                        await session.StopPcmAsync(staleId, cleanup.Token).ConfigureAwait(false);
+                        receiver?.Dispose();
+                        receiver = null;
+                        useMediaV2 = false;
+                        stage = "display.start_fallback";
+                        var fallback = (System.Text.Json.Nodes.JsonObject)startParams.DeepClone();
+                        fallback["flow"] = "credit_v1";
+                        fallback["credit"] = 4;
+                        fallback["bitRate"] = Math.Min(requestedBitRate, AndroidStreamSettings.AppCreditMaxBitRate);
+                        if (session.MirrorMaxSide <= 1280) fallback.Remove("maxSide");
+                        opened = await session.RequestAsync("display.start", "display.mirror", fallback, token).ConfigureAwait(false);
+                        RegisterDisplay();
+                    }
+                }
+            }
+            // Build the decoder only after the final negotiation, including legacy fallback.
+            var (width, height, hevc) = ReadDisplayFormat(opened);
+            uint codecFourCc = hevc ? ScrcpyVideoStreamHeader.CodecH265 : ScrcpyVideoStreamHeader.CodecH264;
+            Volatile.Write(ref displayStreamId, id);
 
             stage = "create_window";
             var (w, h) = MirrorAspectMath.FitAspect((int)width, (int)height, 1120, 800);
@@ -537,15 +651,19 @@ internal sealed class SrapScreenViewer(
             renderer = new D3D11VideoSurfaceRenderer(view.VideoSurfaceHandle, view.VideoClientWidth, view.VideoClientHeight, isMirrorMode: true);
             view.ClientSizeChanged += renderer.Resize;
             stage = "create_decoder";
-            string? decoderPref = !hevc && normStream?.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder
-                ? null : normStream?.VideoDecoder;
+            string? decoderPref = !hevc && normStream.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder
+                ? null : normStream.VideoDecoder;
             decoder = new MediaFoundationH264Decoder(renderer.DeviceHandle, (int)width, (int)height, decoderPref, codecFourCc)
             {
-                SkipCorruptFrames = true
+                SkipCorruptFrames = true,
+                TrackOutputTime = HasLimit("timing")
             };
             decoder.CorruptFrameSkipped += TryRequestSyncFrame;
 
             int ready = 0;
+            bool awaitingRecovery = false;
+            var backlog = new MirrorBacklog();
+            long nextSample = 0, renderStart = 0, lastPresent = 0, peakLag = 0;
             void ConfirmVisibleFrame()
             {
                 if (!renderer.VideoPresentSucceeded || Interlocked.Read(ref presented) == 0 || stop.IsCancellationRequested ||
@@ -560,6 +678,13 @@ internal sealed class SrapScreenViewer(
             {
                 view.UpdateContentSize(cropW, cropH);
                 if (!renderer.HasPresentedFrame) return;
+                rotation.Presented(cropW, cropH);
+                lastPresent = MirrorBacklog.NowUs;
+                if (awaitingRecovery)
+                {
+                    awaitingRecovery = false;
+                    stop.CancelAfter(Timeout.InfiniteTimeSpan);
+                }
                 Interlocked.Increment(ref presented);
                 if (Volatile.Read(ref ready) != 0) return;
                 token.ThrowIfCancellationRequested();
@@ -570,91 +695,113 @@ internal sealed class SrapScreenViewer(
             DecodedHardwareFrameHandler hardware = (texture, slice, fw, fh, x, y, cw, ch, matrix) =>
             {
                 if (suppressPresent) return;
+                renderStart = MirrorBacklog.NowUs;
                 renderer.PresentHardwareTexture(texture, slice, fw, fh, x, y, cw, ch, matrix);
                 Presented(cw, ch);
             };
             DecodedSoftwareFrameHandler software = (pixels, stride, fh, x, y, cw, ch, matrix) =>
             {
                 if (suppressPresent) return;
+                renderStart = MirrorBacklog.NowUs;
                 renderer.PresentSoftwareNv12(pixels, stride, fh, x, y, cw, ch, matrix);
                 Presented(cw, ch);
             };
 
-            if (useMediaV2)
+
+
+            async Task SampleAsync(long pts, long shown, long decode, long render, long lag, string flow)
             {
-                stage = "media_v2_attach";
-                string mediaToken = SrapClient.Text(opened, "mediaToken") ?? throw Invalid();
                 try
                 {
-                    mediaStream = await session.AttachMediaChannelAsync(mediaToken, (uint)streamId, token).ConfigureAwait(false);
+                    long start = MirrorBacklog.NowUs;
+                    var reply = await session.RequestAsync("display.timing", "display.mirror",
+                        new() { ["streamId"] = id, ["lagUs"] = Math.Clamp(lag, 0L, 2_000_000L) }, token).ConfigureAwait(false);
+                    long now = MirrorBacklog.NowUs;
+                    if (token.IsCancellationRequested || Number(reply, "streamId") != id) return;
+                    long encode = Number(reply, "encodeUs");
+                    double? av = null;
+                    if (encode >= 0 && pts > 0 && now - shown < 80_000 && Math.Abs((double)Number(reply, "nowUs") - pts) < 2_000_000)
+                        av = Volatile.Read(ref session.MirrorAudio)?.Align(reply, pts + now - shown);
+                    static string Ms(long us) => us < 0 ? "—" : (us / 1000d).ToString("0.#");
+                    timingInfo = $"{Ms(encode)} / {Ms(Number(reply, "queueUs"))} / {Ms(Number(reply, "writeUs"))} / {Ms(now - start)} / {Ms(decode)} / {Ms(render)} ms";
+                    lagInfo = $"{Ms(lag)} / {av?.ToString("+0;-0;0") ?? "—"} ms · {flow}";
+                    RefreshMirrorUi();
                 }
-                catch (Exception attachEx) when (!stop.IsCancellationRequested && !session.Token.IsCancellationRequested
-                    && session.SupportsMirrorCreditFlow
-                    && attachEx is SrapException or IOException or System.Net.Sockets.SocketException
-                        or System.Security.Authentication.AuthenticationException or OperationCanceledException)
+                catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException or InvalidOperationException or ChannelClosedException)
                 {
-                    DiagnosticSink?.Invoke("SrapScreen.MediaV2Fallback",
-                        new IOException($"media_v2 attach failed ({attachEx.GetType().Name}:{(attachEx as SrapException)?.Code ?? attachEx.Message}); falling back to credit_v1", attachEx));
-                    uint staleId = Volatile.Read(ref id);
-                    Volatile.Write(ref id, 0u);
-                    Volatile.Write(ref displayStreamId, 0u);
-                    if (staleId != 0)
-                    {
-                        using var stopCts = new CancellationTokenSource(TimeSpan.FromSeconds(2));
-                        try { await session.StopPcmAsync(staleId, stopCts.Token).ConfigureAwait(false); }
-                        catch { try { await session.StopTrackAsync(staleId, stopCts.Token).ConfigureAwait(false); } catch { } }
-                    }
-                    useMediaV2 = false;
-                    useCreditFlow = true;
-                    activeFlow = "credit_v1";
-                    stage = "display.start_fallback";
-                    var fallbackParams = new System.Text.Json.Nodes.JsonObject
-                    {
-                        ["codec"] = wantHevc ? "h265" : "h264",
-                        ["flow"] = "credit_v1",
-                        ["maxFps"] = Math.Min(requestedFps, session.MirrorFpsMax),
-                        ["bitRate"] = Math.Min(requestedBitRate, 12_000_000),
-                        ["credit"] = 4
-                    };
-                    if (session.MirrorMaxSide > 1280) fallbackParams["maxSide"] = requestedMaxSide;
-                    if (session.SupportsMirrorAbr) fallbackParams["abr"] = true;
-                    var reopened = await session.RequestAsync("display.start", "display.mirror", fallbackParams, token).ConfigureAwait(false);
-                    long reopenedId = Number(reopened, "streamId");
-                    if (reopenedId is < 2 or > uint.MaxValue || (reopenedId & 1) != 0) throw Invalid();
-                    string reopenedFlow = SrapClient.Text(reopened, "flow") ?? "pull_v1";
-                    useCreditFlow = reopenedFlow == "credit_v1";
-                    activeFlow = useCreditFlow ? "credit_v1" : "pull_v1";
-                    if (useCreditFlow) assembler.Begin();
-                    receiver = session.ExpectData((uint)reopenedId, chunk =>
-                    {
-                        if (stop.IsCancellationRequested) return;
-                        try { assembler.Append(chunk); }
-                        catch (SrapException error)
-                        {
-                            firstFrame.TrySetException(error);
-                            frameChannel.Writer.TryComplete(error);
-                            CancelWithReason("data_append:" + error.Code);
-                        }
-                    });
-                    Volatile.Write(ref id, (uint)reopenedId);
-                    Volatile.Write(ref displayStreamId, (uint)reopenedId);
+                    if (!token.IsCancellationRequested) DiagnosticSink?.Invoke("SrapScreen.Timing", ex);
                 }
+            }
+
+            void Decode(ReadOnlySpan<byte> config, ReadOnlySpan<byte> payload, long pts, bool discontinuity)
+            {
+                long decodeStart = MirrorBacklog.NowUs;
+                bool catchingUp = backlog.Observe(pts, decodeStart, discontinuity);
+                peakLag = discontinuity ? 0 : Math.Max(peakLag, backlog.LagUs);
+                if (catchingUp) TryRequestSyncFrame();
+                decoder.DecodePacket(config, payload, pts, hardware, software, discontinuity);
+                if (!decoder.TrackOutputTime || lastPresent < decodeStart || !timingTask.IsCompleted ||
+                    lastPresent < nextSample && !(peakLag >= 120_000 && lastPresent >= nextSample - 1_000_000)) return;
+                nextSample = lastPresent + 2_000_000;
+                timingTask = SampleAsync(decoder.OutputPtsUs, lastPresent, renderStart - decodeStart,
+                    lastPresent - renderStart, peakLag, activeFlow);
+                peakLag = 0;
             }
 
             if (useMediaV2 && mediaStream != null)
             {
                 stage = "media_v2_loop";
-                await RunMediaV2LoopAsync(mediaStream, decoder, hevc, hardware, software, token).ConfigureAwait(false);
-                if (Volatile.Read(ref ready) == 0)
-                    throw new IOException("media_v2 stream ended before first frame");
+                var merger = new ScrcpyPacketMerger();
+                bool hasVideoInput = false;
+                using var mediaIdle = CancellationTokenSource.CreateLinkedTokenSource(token);
+                long nextRefresh = 0;
+                if (recoverable) mediaIdle.CancelAfter(TimeSpan.FromSeconds(8));
+                try
+                {
+                    await ReadMediaPacketsAsync(mediaStream, (hdr, bytes, newerFrameReady) =>
+                    {
+                        if (recoverable && Environment.TickCount64 >= nextRefresh)
+                        {
+                            nextRefresh = Environment.TickCount64 + 1000;
+                            mediaIdle.CancelAfter(TimeSpan.FromSeconds(8));
+                        }
+                        if (session.ScreenGrant != grant) throw new SrapException("permission_lost");
+                        var payload = bytes.Span;
+                        if (hdr.IsConfig)
+                        {
+                            merger.Process(payload, isConfig: true);
+                            return;
+                        }
+                        bool newSequence = merger.HasPendingConfig;
+                        if ((newSequence || !hasVideoInput) && !hdr.IsKeyFrame &&
+                            !(hevc ? InProcessVirtualDisplayClient.ContainsHevcRandomAccessPicture(payload)
+                                   : InProcessVirtualDisplayClient.ContainsH264Idr(payload)))
+                            return;
+
+                        merger.TryConsumePendingConfig(out byte[]? pendingConfig);
+                        suppressPresent = newerFrameReady && Volatile.Read(ref ready) != 0;
+                        Decode(pendingConfig.AsSpan(), payload, hdr.PtsUs, newSequence && hasVideoInput);
+                        hasVideoInput = true;
+                    }, mediaIdle.Token, () => backlog.LagUs >= 120_000).ConfigureAwait(false);
+                    throw new EndOfStreamException();
+                }
+                catch (Exception ex) when (recoverable && ex is not SrapException && !token.IsCancellationRequested && session.ScreenGrant == grant &&
+                    Volatile.Read(ref remoteEnded) == 0 && ex is IOException or OperationCanceledException or System.Net.Sockets.SocketException)
+                {
+                    ResetMirrorInput();
+                    suppressPresent = false;
+                    awaitingRecovery = true;
+                    stop.CancelAfter(TimeSpan.FromSeconds(8));
+                    await RecoverMediaAsync().ConfigureAwait(false);
+                }
             }
-            else if (useCreditFlow)
+            if (useCreditFlow)
             {
                 stage = "credit_arm";
                 await session.AckDisplayCreditAsync(id, 0, token).ConfigureAwait(false);
                 stage = "credit_loop";
                 var merger = new ScrcpyPacketMerger();
-                bool hasVideoInput = false;
+                bool hasVideoInput = presented > 0;
                 long expectedSeq = 0;
                 long consumed = 0;
                 long lastAcked = 0;
@@ -709,9 +856,8 @@ internal sealed class SrapScreenViewer(
                                 }
                                 merger.TryConsumePendingConfig(out byte[]? pendingConfig);
                                 // Decode intermediate queued P-frames without GPU Present(), present only the newest frame in the burst.
-                                suppressPresent = i < burst.Count - 1 && Volatile.Read(ref ready) != 0;
-                                decoder.DecodePacket(pendingConfig.AsSpan(), payload, frame.PtsUs, hardware, software,
-                                    discontinuity: newSequence && hasVideoInput);
+                                suppressPresent = i < burst.Count - 1 && !burst[i + 1].Config && Volatile.Read(ref ready) != 0;
+                                Decode(pendingConfig.AsSpan(), payload, frame.PtsUs, newSequence && hasVideoInput);
                                 suppressPresent = false;
                                 hasVideoInput = true;
                             }
@@ -756,7 +902,7 @@ internal sealed class SrapScreenViewer(
                     }
                     if (config != null && !key || !decoded && config == null) throw Invalid();
                     if (session.ScreenGrant != grant) throw new SrapException("permission_lost");
-                    decoder.DecodePacket(config, bytes.Span, pts, hardware, software, discontinuity: decoded && config != null);
+                    Decode(config, bytes.Span, pts, decoded && config != null);
                     config = null;
                     decoded = true;
                 }
@@ -778,6 +924,9 @@ internal sealed class SrapScreenViewer(
         {
             if (!firstFrame.Task.IsCompleted)
                 firstFrame.TrySetException(new SrapException("io_failure", Volatile.Read(ref cancelReason) ?? "stream_ended_before_first_frame"));
+            stop.Cancel();
+            try { await timingTask.ConfigureAwait(false); } catch (Exception error) { DiagnosticSink?.Invoke("SrapScreen.Timing", error); }
+            Volatile.Read(ref session.MirrorAudio)?.Reset();
             session.CapabilitiesChanged -= GrantChanged;
             DetachRemoteInput(sendClose: true, notice: null);
             try { mediaStream?.Dispose(); } catch { }
@@ -814,74 +963,90 @@ internal sealed class SrapScreenViewer(
         }
     }
 
-    /// <summary>
-    /// Exact ADB InProcessVirtualDisplayClient.RunVideoLoopAsync parity:
-    /// reads 12-byte ScrcpyVideoPacketHeader + Annex-B payload directly from the dedicated media_v2 TLS socket
-    /// into a reusable buffer / ArrayPool and decodes inline with zero intermediate channel queue.
-    /// </summary>
-    private async Task RunMediaV2LoopAsync(
-        Stream videoStream,
-        MediaFoundationH264Decoder decoder,
-        bool hevc,
-        DecodedHardwareFrameHandler onHardwareFrame,
-        DecodedSoftwareFrameHandler onSoftwareFrame,
-        CancellationToken ct)
+    // Overlap TLS reads with decoding, keeping at most one packet ahead. Never wait for
+    // another frame to present a static screen, or skip decoding a reference frame.
+    internal static async Task ReadMediaPacketsAsync(Stream stream,
+        Action<ScrcpyVideoPacketHeader, ReadOnlyMemory<byte>, bool> consume, CancellationToken ct,
+        Func<bool>? catchingUp = null)
     {
-        const int BasePacketBufferSize = 64 * 1024;
-        var merger = new ScrcpyPacketMerger();
-        bool hasVideoInput = false;
-        byte[] header12 = new byte[12];
-        byte[] packetBuf = new byte[BasePacketBufferSize];
-
-        // Let EndOfStreamException, IOException, and OperationCanceledException propagate to RunAsync
-        // so firstFrame and DiagnosticSink never miss a premature disconnect or startup timeout.
-        while (!ct.IsCancellationRequested)
+        using var reads = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        using var first = new MediaPacket();
+        using var second = new MediaPacket();
+        var current = first;
+        var next = second;
+        int skipped = 0;
+        await current.ReadAsync(stream, reads.Token).ConfigureAwait(false);
+        while (true)
         {
-            await videoStream.ReadExactlyAsync(header12, ct).ConfigureAwait(false);
-            var hdr = ScrcpyVideoPacketHeader.Parse(header12);
-            if (hdr.PayloadLength > ScreenFrameAssembler.MaxFrame)
-                throw new InvalidDataException($"Video frame exceeds max limit: {hdr.PayloadLength}.");
-
-            byte[]? rented = hdr.PayloadLength > packetBuf.Length
-                ? ArrayPool<byte>.Shared.Rent(hdr.PayloadLength)
-                : null;
-            byte[] targetBuf = rented ?? packetBuf;
+            ct.ThrowIfCancellationRequested();
+            var pending = next.ReadAsync(stream, reads.Token);
             try
             {
-                await videoStream.ReadExactlyAsync(targetBuf.AsMemory(0, hdr.PayloadLength), ct).ConfigureAwait(false);
-                if (session.ScreenGrant != grant) throw new SrapException("permission_lost");
-
-                var payload = targetBuf.AsSpan(0, hdr.PayloadLength);
-                if (hdr.IsConfig)
-                {
-                    merger.Process(payload, isConfig: true);
-                    continue;
-                }
-
-                bool newSequence = merger.HasPendingConfig;
-                if ((newSequence || !hasVideoInput) && !hdr.IsKeyFrame &&
-                    !(hevc ? InProcessVirtualDisplayClient.ContainsHevcRandomAccessPicture(payload)
-                           : InProcessVirtualDisplayClient.ContainsH264Idr(payload)))
-                    continue;
-
-                merger.TryConsumePendingConfig(out byte[]? pendingConfig);
-                decoder.DecodePacket(pendingConfig.AsSpan(), payload, hdr.PtsUs, onHardwareFrame, onSoftwareFrame,
-                    discontinuity: newSequence && hasVideoInput);
-                hasVideoInput = true;
+                bool skip = skipped < (catchingUp?.Invoke() == true ? 5 : 2) && !current.Header.IsConfig &&
+                    pending.IsCompletedSuccessfully && !next.Header.IsConfig;
+                skipped = skip ? skipped + 1 : 0;
+                consume(current.Header, current.Payload, skip);
             }
-            finally
+            catch
             {
-                if (rented != null) ArrayPool<byte>.Shared.Return(rented);
+                // The pending read still owns its buffer until cancellation completes.
+                reads.Cancel();
+                try { await pending.ConfigureAwait(false); } catch { }
+                throw;
             }
+            await pending.ConfigureAwait(false);
+            (current, next) = (next, current);
         }
-        ct.ThrowIfCancellationRequested();
+    }
+
+    private sealed class MediaPacket : IDisposable
+    {
+        private readonly byte[] header = new byte[12];
+        private byte[] buffer = [];
+        internal ScrcpyVideoPacketHeader Header { get; private set; }
+        internal ReadOnlyMemory<byte> Payload => buffer.AsMemory(0, Header.PayloadLength);
+
+        internal async ValueTask ReadAsync(Stream stream, CancellationToken ct)
+        {
+            await stream.ReadExactlyAsync(header, ct).ConfigureAwait(false);
+            Header = ScrcpyVideoPacketHeader.Parse(header);
+            int size = Header.PayloadLength;
+            if (size > ScreenFrameAssembler.MaxFrame || (Header.IsConfig && size > 65536))
+                throw new InvalidDataException($"Video frame exceeds max limit: {size}.");
+            if (buffer.Length < size)
+            {
+                var larger = ArrayPool<byte>.Shared.Rent(size);
+                if (buffer.Length > 0) ArrayPool<byte>.Shared.Return(buffer);
+                buffer = larger;
+            }
+            await stream.ReadExactlyAsync(buffer.AsMemory(0, size), ct).ConfigureAwait(false);
+        }
+
+        public void Dispose()
+        {
+            if (buffer.Length != 0) ArrayPool<byte>.Shared.Return(buffer);
+        }
+    }
+
+    private void ResetMirrorInput()
+    {
+        lock (inputLock)
+        {
+            touchSlotMap.Clear();
+            inputQueue?.Reset();
+        }
+        Volatile.Read(ref window)?.ResetPointers();
     }
 
     private void WireWindowInputEvents(NativeVideoWindow view)
     {
         view.WindowModeChanged += (_, _) => RefreshMirrorUi();
         view.MirrorBarActionRequested += OnMirrorBarAction;
-        view.PointerResetRequested += () => EnqueueInputIfActive(SrapInputProtocol.EncodePointerReset());
+        view.PointerResetRequested += () =>
+        {
+            lock (inputLock) touchSlotMap.Clear();
+            EnqueueInputIfActive(SrapInputProtocol.EncodePointerReset());
+        };
 
         view.TouchEvent += (action, ptrId, x, y, sw, sh, pressure, actionButton, buttons) =>
         {
@@ -909,6 +1074,7 @@ internal sealed class SrapScreenViewer(
                 _ => SrapInputProtocol.TouchCancel
             };
             byte slot = MapPointerSlot(ptrId, mappedAction);
+            if (slot >= SrapInputProtocol.MaxPointers) return;
             ushort nx = SrapInputProtocol.NormalizeCoordinate(x, sw);
             ushort ny = SrapInputProtocol.NormalizeCoordinate(y, sh);
             byte[] packet = useV2
@@ -1007,6 +1173,7 @@ internal sealed class SrapScreenViewer(
                     touchSlotMap.Remove(ptrId);
                 return existing;
             }
+            if (action != SrapInputProtocol.TouchDown) return byte.MaxValue;
             for (byte slot = 1; slot < SrapInputProtocol.MaxPointers; slot++)
             {
                 if (!touchSlotMap.ContainsValue(slot))
@@ -1016,7 +1183,7 @@ internal sealed class SrapScreenViewer(
                     return slot;
                 }
             }
-            return 1;
+            return byte.MaxValue;
         }
     }
 
@@ -1028,14 +1195,44 @@ internal sealed class SrapScreenViewer(
         }
     }
 
-    private void EnqueueInputIfActive(byte[] packet)
+    private void EnqueueInputIfActive(byte[] packet, bool wake = false)
     {
-        SrapInputQueue? q;
         lock (inputLock)
         {
-            q = activeInputStreamId != 0 && !inputPausedLocally ? inputQueue : null;
+            if (activeInputStreamId == 0 || inputPausedLocally || inputPausedByPhone && !wake) return;
+            if (rotation.Waiting && packet[1] is SrapInputProtocol.OpTouch or SrapInputProtocol.OpScroll or SrapInputProtocol.OpPinchGesture) return;
+            inputQueue?.Enqueue(packet);
         }
-        q?.Enqueue(packet);
+    }
+
+    private async Task ExchangeClipboardAsync(bool send)
+    {
+        uint stream = Volatile.Read(ref displayStreamId);
+        if (stream == 0 || stop.IsCancellationRequested || Interlocked.Exchange(ref changingOption, 1) != 0) return;
+        string? notice = null;
+        try
+        {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
+            timeout.CancelAfter(TimeSpan.FromSeconds(5));
+            if (labels.ExchangeText is { } exchange)
+            {
+                bool ok = await exchange(session, stream, send, timeout.Token).ConfigureAwait(false);
+                notice = ok ? labels.Copied : labels.ClipboardHelp;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+            notice = labels.ClipboardHelp;
+        }
+        finally
+        {
+            Interlocked.Exchange(ref changingOption, 0);
+            if (!stop.IsCancellationRequested)
+            {
+                lock (inputLock) transientNotice = notice;
+                RefreshMirrorUi();
+            }
+        }
     }
 
     private void OnMirrorBarAction(MirrorBarAction action)
@@ -1044,13 +1241,16 @@ internal sealed class SrapScreenViewer(
         switch (action)
         {
             case MirrorBarAction.Back: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavBack)); break;
+            case MirrorBarAction.SendText or MirrorBarAction.GetText:
+                _ = ExchangeClipboardAsync(action == MirrorBarAction.SendText);
+                break;
             case MirrorBarAction.Home: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavHome)); break;
             case MirrorBarAction.Recents: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavRecents)); break;
             case MirrorBarAction.Notifications: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavNotifications)); break;
             case MirrorBarAction.VolumeDown: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavVolumeDown)); break;
             case MirrorBarAction.VolumeUp: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavVolumeUp)); break;
             case MirrorBarAction.Lock: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavLockScreen)); break;
-            case MirrorBarAction.Wake: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavWakeScreen)); break;
+            case MirrorBarAction.Wake: EnqueueInputIfActive(SrapInputProtocol.EncodeNav(SrapInputProtocol.NavWakeScreen), wake: true); break;
             case MirrorBarAction.ToggleTopmost:
                 if (view != null) view.SetTopmost(!view.IsTopmost);
                 break;
@@ -1151,7 +1351,8 @@ internal sealed class SrapScreenViewer(
             lock (inputLock)
             {
                 inputOpening = false;
-                if (stop.IsCancellationRequested || inputPausedLocally || Volatile.Read(ref displayStreamId) != dispId)
+                if (stop.IsCancellationRequested || inputPausedLocally || Volatile.Read(ref displayStreamId) != dispId ||
+                    activeInputStreamId != 0 || !session.CanOpenDisplayInput(grant))
                 {
                     q.Dispose();
                     pumpCts.Dispose();
@@ -1181,7 +1382,12 @@ internal sealed class SrapScreenViewer(
                 }
                 catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException or SrapException)
                 {
-                    // Stream or session ended cleanly.
+                    if (!pumpCts.IsCancellationRequested && !stop.IsCancellationRequested)
+                    {
+                        DiagnosticSink?.Invoke("SrapScreen.InputPump", ex);
+                        DetachRemoteInput(sendClose: true, notice: null, expectedId: opened.InputStreamId);
+                        RefreshMirrorUi();
+                    }
                 }
             });
             RefreshMirrorUi();
@@ -1226,6 +1432,7 @@ internal sealed class SrapScreenViewer(
             }
         }
         Volatile.Read(ref window)?.SetPreferText(!rawKeyMode);
+        if (state is "paused" or "degraded") ResetMirrorInput();
         if (state == "revoked")
         {
             string? notice = reason == "user_stopped" ? labels.StoppedOnPhoneNotice
@@ -1236,7 +1443,7 @@ internal sealed class SrapScreenViewer(
         RefreshMirrorUi();
     }
 
-    private void DetachRemoteInput(bool sendClose, string? notice)
+    private void DetachRemoteInput(bool sendClose, string? notice, uint expectedId = 0)
     {
         uint prevId;
         SrapInputQueue? prevQueue;
@@ -1244,11 +1451,11 @@ internal sealed class SrapScreenViewer(
         lock (inputLock)
         {
             prevId = activeInputStreamId;
+            if (expectedId != 0 && prevId != expectedId) return;
             activeInputStreamId = 0;
             activeInputEngine = null;
             activeInputV2 = false;
             inputPausedByPhone = false;
-            inputOpening = false;
             rawKeyMode = false;
             mouseHoverMode = false;
             touchSlotMap.Clear();
@@ -1321,8 +1528,22 @@ internal sealed class SrapScreenViewer(
             IsNativeEngine: isNative,
             RawKeyMode: rawKeys,
             MouseHoverMode: mouseHover,
-            SupportsMouseHover: supportsHover));
-        view.SetTitle($"{title} · {statusText}");
+            SupportsMouseHover: supportsHover,
+            CanTransfer: labels.ExchangeText != null && HasLimit("clipboard", "foreground_text"),
+            Timing: timingInfo, Lag: lagInfo));
+        view.SetTitle($"{title} · {notice ?? statusText}");
+    }
+
+    private bool HasLimit(string key, string value = "1") =>
+        session.Capabilities.Entries.GetValueOrDefault("display.mirror")?.Limits?.GetValueOrDefault(key) == value;
+
+    internal static (int Width, int Height, bool Hevc) ReadDisplayFormat(JsonElement opened)
+    {
+        long width = Number(opened, "width"), height = Number(opened, "height");
+        string codec = SrapClient.Text(opened, "codec") ?? "h264";
+        if (width is < 16 or > 2560 || height is < 16 or > 2560 || (width | height) % 2 != 0 ||
+            codec is not ("h264" or "h265")) throw Invalid();
+        return ((int)width, (int)height, codec == "h265");
     }
 
     private static long Number(JsonElement obj, string name) => obj.TryGetProperty(name, out var v) && v.TryGetInt64(out var n) ? n : throw Invalid();

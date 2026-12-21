@@ -367,6 +367,31 @@ internal static partial class Program
         var cachedRow = (await operations.AppsAsync(peer, ct, [package])).Single();
         Check(cachedRow.Name == "Fixture player" && ReferenceEquals(cachedRow.IconPng, row.IconPng),
             "repeat single-package lookup reuses the session icon cache without another catalog.icon request");
+        store.SelectProfile(profile.Id);
+        store.Retain((await full).Single(a => a.Package == package) with { Uid = 10234, Category = "audio" });
+        store.SelectProfile(secondProfile.Id);
+        store.Retain(new AndroidApp(package, "Other phone", 10235, ""));
+        store.RememberAppIcon(peer, row, new CancellationToken(true));
+        Check(store.FindProfile(peer)!.RetainedApps.Single().IconPng == null,
+            "a canceled App attachment cannot persist an icon");
+        store.RememberAppIcon(peer, row, session.Token);
+        long savedIconRevision = store.LibraryRevision;
+        store.RememberAppIcon(peer, row with { IconPng = row.IconPng!.ToArray() }, session.Token);
+        store.RememberAppIcon(peer, row with { Package = "example.notpinned" }, session.Token);
+        Check(store.LibraryRevision == savedIconRevision && store.Profile.RetainedApps.Single().IconPng == null,
+            "equal PNG, unpinned app and matching package on another phone do not change the library");
+        store.SetDisconnected(peer, true);
+        await store.FlushAsync();
+        var offline = new AndroidPhoneStore(store.FilePath).FindProfile(peer)!;
+        var pinned = offline.RetainedApps.Single();
+        Check(offline.ManuallyDisconnected && pinned is { Uid: 10234, Category: "audio" } &&
+            pinned.IconPng.AsSpan().SequenceEqual(row.IconPng) && offline.QuickPanelApps.Single().IconPng.AsSpan().SequenceEqual(row.IconPng),
+            "App icon survives disconnect and reload in device settings and quick panel without changing ADB metadata");
+        store.SetDisconnected(peer, false);
+        store.SelectProfile(profile.Id);
+        store.Remove(package);
+        store.RememberAppIcon(peer, row, session.Token);
+        Check(store.Profile.QuickPanelApps.Count == 0, "a late icon response cannot restore a removed pin");
         long epoch = session.CatalogEpoch;
         var catalogCapability = new JsonObject { ["id"] = "catalog.apps", ["state"] = "available", ["scope"] = "launcher_apps" };
         await Publish([catalogCapability.DeepClone(), new JsonObject { ["id"] = "volume.device", ["state"] = "available" }]);

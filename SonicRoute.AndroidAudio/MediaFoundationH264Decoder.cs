@@ -108,6 +108,8 @@ public sealed class MediaFoundationH264Decoder : IDisposable
     internal bool SkipCorruptFrames { get; init; }
     public long CorruptFramesSkipped { get; private set; }
     internal Action? CorruptFrameSkipped;
+    internal bool TrackOutputTime { get; init; }
+    internal long OutputPtsUs { get; private set; } = -1;
 
     internal int InputSamplePoolTotalBytes { get { lock (_gate) return _inputPoolTotalBytes; } }
     internal int InputSamplePoolSlotCount
@@ -815,6 +817,8 @@ public sealed class MediaFoundationH264Decoder : IDisposable
         if (ComVtbl.Get<SampleGetBufferByIndexFn>(samplePtr, 40)(samplePtr, 0, out nint bufPtr) < 0 || bufPtr == 0)
             return;
         using var mediaBuf = new ComLease(bufPtr);
+        if (TrackOutputTime)
+            OutputPtsUs = ComVtbl.Get<SampleGetTimeFn>(samplePtr, 35)(samplePtr, out long time) >= 0 ? time / 10 : -1;
 
         if (onHardwareFrame != null && mediaBuf.TryQueryInterface(in IidImfDxgiBuffer, out nint dxgiBufPtr))
         {
@@ -1023,6 +1027,7 @@ public sealed class MediaFoundationH264Decoder : IDisposable
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int D3D11TexGetDescFn(nint self, out D3D11TexDescMinimal desc);
 
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int SampleSetTimeFn(nint self, long hnsSampleTime);
+    [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int SampleGetTimeFn(nint self, out long hnsSampleTime);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int SampleGetBufferByIndexFn(nint self, uint index, out nint ppBuffer);
     [UnmanagedFunctionPointer(CallingConvention.StdCall)] private delegate int SampleAddBufferFn(nint self, nint pBuffer);
 

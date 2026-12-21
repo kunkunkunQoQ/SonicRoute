@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "Переключено на Спец. возможности (для нативного ввода включите Отладку USB Безопасность в MIUI)",
   "Phone.Mirror.StoppedOnPhoneNotice": "Управление остановлено на телефоне",
   "Phone.Mirror.RawKeyMode": "Клавиши",
-  "Phone.Mirror.MouseMode": "Мышь"
+  "Phone.Mirror.MouseMode": "Мышь",
+  "Phone.Mirror.SendText": "Отправить текст с ПК",
+  "Phone.Mirror.GetText": "Скопировать текст телефона",
+  "Phone.Mirror.ClipboardHelp": "Разрешите буфер обмена в открытом приложении телефона. Обычный текст до 4 КБ.",
+  "Phone.Mirror.Copied": "Текст скопирован",
+  "Phone.Mirror.Timing": "Кодирование / Очередь / Запись / RTT / Декодирование / Вывод",
+  "Phone.Mirror.Lag": "Задержка / А-В"
 }

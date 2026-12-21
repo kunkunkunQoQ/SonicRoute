@@ -1496,5 +1496,11 @@
   "Phone.Mirror.DegradedMiuiNotice": "ユーザー補助へ切替（MIUI の USB デバッグセキュリティ設定でネイティブ操作可能）",
   "Phone.Mirror.StoppedOnPhoneNotice": "スマホ側でリモート操作が停止されました",
   "Phone.Mirror.RawKeyMode": "キー",
-  "Phone.Mirror.MouseMode": "マウス"
+  "Phone.Mirror.MouseMode": "マウス",
+  "Phone.Mirror.SendText": "PC のテキストを送信",
+  "Phone.Mirror.GetText": "スマホのテキストをコピー",
+  "Phone.Mirror.ClipboardHelp": "スマホアプリを前面にしてクリップボードを許可してください。4 KB 以内のプレーンテキストのみ。",
+  "Phone.Mirror.Copied": "コピーしました",
+  "Phone.Mirror.Timing": "エンコード / 待機 / 送信 / RTT / デコード / 表示",
+  "Phone.Mirror.Lag": "映像滞留 / 音ずれ"
 }
