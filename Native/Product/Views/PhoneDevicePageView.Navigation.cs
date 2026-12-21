@@ -114,7 +114,7 @@ internal sealed partial class PhoneDevicePageView
                 ? (link.Devices.Any(peer => peer.Connected) ? theme.Success : theme.Accent)
                 : null,
             3 => _actions.Host.Bluetooth is { Enabled: true } bt
-                ? (bt.Devices.Any(dev => dev.CanDisconnect) ? theme.Success : theme.Accent)
+                ? (bt.Devices.Any(dev => dev.Connected) ? theme.Success : theme.Accent)
                 : null,
             _ => null,
         };

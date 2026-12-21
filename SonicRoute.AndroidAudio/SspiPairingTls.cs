@@ -49,7 +49,8 @@ internal static class SspiPairingTls
                 clientCert,
                 targetHost: host,
                 cancellationToken).ConfigureAwait(false);
-            ekm = tls.ExportKeyingMaterial(KeyingMaterialLabel, KeyingMaterialSize);
+            try { ekm = tls.ExportKeyingMaterial(KeyingMaterialLabel, KeyingMaterialSize); }
+            catch { tls.Dispose(); throw; } // The using block below has not taken ownership yet.
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested && ex is IOException or SocketException or ObjectDisposedException)
         {

@@ -31,6 +31,19 @@ internal static partial class Program
             Check(cancelled, "manual caller cancellation remains cancellation rather than timeout");
         }
 
+        var qr = AndroidQrPairing.Create();
+        var nativePair = new AndroidMdnsService(qr.ServiceName, AndroidWirelessConnection.PairingType, "192.0.2.10:37000");
+        var qrWireless = new AndroidWirelessConnection((_, args) => args[0] == "mdns"
+            ? throw new System.Net.Sockets.SocketException(10061) : Task.FromResult("Successfully paired"),
+            discover: (_, _, _, _, _, _) => Task.FromResult<AndroidMdnsService?>(nativePair));
+        Check((await qrWireless.PairQrAsync(qr, safety.Token)).Address == nativePair.Address,
+            "a disappearing ADB daemon does not discard native QR discovery");
+        var expiry = wireless.PairQrAsync(qr, safety.Token);
+        clock.Advance(TimeSpan.FromMinutes(2));
+        try { await expiry; throw new Exception("Expected QR expiry."); }
+        catch (TimeoutException ex)
+        { Check(AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.QrExpired, "socket abort at the QR deadline is reported as expiry"); }
+
         clock = new PairingTestClock();
         var discovered = new TaskCompletionSource<AndroidMdnsService?>();
         bool connected = false;

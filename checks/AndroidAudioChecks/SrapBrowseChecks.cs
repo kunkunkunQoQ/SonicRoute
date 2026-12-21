@@ -127,6 +127,23 @@ internal static partial class Program
                 "manual reconnect retries a freshly advertised saved endpoint after a transient failure");
         }
 
+        var searching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shared = new TaskCompletionSource<IReadOnlyList<AndroidMdnsService>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using (var pending = new SrapPhoneTransport(store, directory, Watch, discoverServices: active =>
+            { searching.SetResult(); return shared.Task.WaitAsync(active); }))
+        {
+            var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending.Changed += () => { if (!pending.IsDialing(profile.Id)) idle.TrySetResult(); };
+            pending.Start();
+            (await listener.AcceptSocketAsync(ct)).Dispose();
+            await searching.Task.WaitAsync(ct);
+            store.SetDisconnected(profile.LastDevice!, true);
+            await idle.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            Check(!shared.Task.IsCompleted && pending.Resolve(store.Profile) == null,
+                "manual disconnect stops this profile's dial without waiting for shared SRAP discovery");
+            shared.SetResult([]);
+        }
+        store.SetDisconnected(profile.LastDevice!, false);
         using var moved = new TcpListener(IPAddress.Loopback, 0);
         moved.Start();
         var next = (IPEndPoint)moved.LocalEndpoint;

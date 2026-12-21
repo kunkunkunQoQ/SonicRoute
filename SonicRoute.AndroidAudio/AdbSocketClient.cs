@@ -49,8 +49,8 @@ public sealed class AdbSocketClient : IAdbTransport
             var stream = client.GetStream();
             await SendRequestAsync(stream, "host:version", probeTimeout.Token).ConfigureAwait(false);
             await ReadStatusAsync(stream, probeTimeout.Token).ConfigureAwait(false);
-            _ = await ReadLengthPrefixedUtf8Async(stream, 64, probeTimeout.Token).ConfigureAwait(false);
-            return true;
+            string version = await ReadLengthPrefixedUtf8Async(stream, 64, probeTimeout.Token).ConfigureAwait(false);
+            return int.TryParse(version, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int protocol) && protocol > 0;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or InvalidDataException)

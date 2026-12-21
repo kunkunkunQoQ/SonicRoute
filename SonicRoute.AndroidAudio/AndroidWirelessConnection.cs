@@ -341,7 +341,8 @@ public sealed class AndroidWirelessConnection
             {
                 IReadOnlyList<AndroidMdnsService> services = Array.Empty<AndroidMdnsService>();
                 try { services = ParseServices(await RunAsync(deadline.Token, "mdns", "services").ConfigureAwait(false)); }
-                catch (IOException) { /* A transient shared-daemon discovery failure must not abort a valid QR scan. */ }
+                catch (Exception ex) when (ex is IOException or SocketException)
+                { deadline.Token.ThrowIfCancellationRequested(); } // Native discovery can still complete the scan.
                 var service = services.FirstOrDefault(s => s.Type == "_adb-tls-pairing._tcp"
                     && MatchesPairingName(s.Name, qr.ServiceName));
                 if (service == null && discovery.IsCompletedSuccessfully) service = await discovery.ConfigureAwait(false);
@@ -351,8 +352,12 @@ public sealed class AndroidWirelessConnection
                 else await delay.ConfigureAwait(false);
             }
         }
-        catch (OperationCanceledException) when (!token.IsCancellationRequested)
-        { throw AndroidError.WithCode(new TimeoutException("二维码已过期，点击重新生成；也可以使用配对码连接。"), AndroidErrorCode.QrExpired); }
+        catch (Exception ex) when (deadline.IsCancellationRequested
+            && ex is OperationCanceledException or IOException or SocketException or ObjectDisposedException)
+        {
+            if (token.IsCancellationRequested) throw new OperationCanceledException("Pairing cancelled.", ex, token);
+            throw AndroidError.WithCode(new TimeoutException("二维码已过期，点击重新生成；也可以使用配对码连接。", ex), AndroidErrorCode.QrExpired);
+        }
         finally { discoveryLifetime.Cancel(); try { await discovery.ConfigureAwait(false); } catch (OperationCanceledException) { } }
     }
     public static bool MatchesPairingName(string actual, string expected) => actual.Equals(expected, StringComparison.OrdinalIgnoreCase)
@@ -483,7 +488,7 @@ public sealed class AndroidWirelessConnection
                 using var connectProbe = CancellationTokenSource.CreateLinkedTokenSource(deadline.Token);
                 connectProbe.CancelAfter(TimeSpan.FromSeconds(3));
                 try { await SendConnectAsync(address, connectProbe.Token).ConfigureAwait(false); connected = true; }
-                catch (Exception ex) when (ex is IOException or SocketException) { /* look up the current TLS endpoint below */ }
+                catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException) { /* look up the current TLS endpoint below */ }
                 catch (OperationCanceledException) when (!deadline.IsCancellationRequested) { }
             }
 
@@ -650,7 +655,7 @@ public sealed class AndroidWirelessConnection
                 bool stillOpen = await probe(address, token).ConfigureAwait(false);
                 return (stillOpen, false);
             }
-            catch (Exception ex) when (ex is IOException or SocketException) { return (false, false); }
+            catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException) { return (false, false); }
             catch (OperationCanceledException) when (!token.IsCancellationRequested) { return (false, false); }
         }
 
@@ -697,9 +702,10 @@ public sealed class AndroidWirelessConnection
                     }
                     rejected.Add(address);
                     unverifiedTlsAddress = address;
-                    unverifiedTlsExplicit |= tlsEx.IsExplicitAlert;
+                    unverifiedTlsExplicit = tlsEx.IsExplicitAlert;
                     continue;
                 }
+                catch (InvalidDataException) { rejected.Add(address); continue; } // A former ADB port may now serve a different protocol.
                 catch (System.Security.Authentication.AuthenticationException) { rejected.Add(address); continue; }
                 catch (Exception ex) when (ex is IOException or SocketException) { continue; }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { continue; }
@@ -753,10 +759,10 @@ public sealed class AndroidWirelessConnection
             if (await TryAddressesAsync(Remember(backend)).ConfigureAwait(false) is { } fromBackend) return fromBackend;
             if (progress.LatestAddress is { } recent && await TryAddressesAsync([recent]).ConfigureAwait(false) is { } notified) return notified;
             if (conflicting || unauthorized || confirmedTlsRejected) break;
-            // If the saved address rejected TLS before mDNS ran, and mDNS either confirmed this same endpoint belongs to this phone
-            // or found no alternate endpoint, verify once and abort early instead of retrying 3 rounds.
+            // A saved IP:port may now belong to another phone. Only a matching
+            // advertisement can attribute its TLS rejection to this profile.
             bool unverifiedConfirmedByMdns = unverifiedTlsAddress != null
-                && (advertised.Count == 0 || advertised.Any(s => string.Equals(NormalizeEndpoint(s.Address), unverifiedTlsAddress, StringComparison.Ordinal)));
+                && advertised.Any(s => string.Equals(NormalizeEndpoint(s.Address), unverifiedTlsAddress, StringComparison.Ordinal));
             if (unverifiedConfirmedByMdns && sentConnections.Count == 0)
             {
                 var (confirmed, connectedNow) = await VerifyTlsRejectionAsync(unverifiedTlsAddress!, unverifiedTlsExplicit).ConfigureAwait(false);
@@ -873,7 +879,8 @@ public sealed class AndroidWirelessConnection
             token.ThrowIfCancellationRequested();
             IReadOnlyList<AndroidDevice> devices;
             try { devices = await DevicesAsync(token).ConfigureAwait(false); }
-            catch (IOException ex) { lastError = ex; devices = Array.Empty<AndroidDevice>(); }
+            catch (Exception ex) when (ex is IOException or SocketException)
+            { lastError = ex as IOException ?? new IOException(ex.Message, ex); devices = []; }
             var native = discovery?.IsCompletedSuccessfully == true ? await discovery.ConfigureAwait(false) : [];
             advertised.UnionWith(native);
             var ready = devices.FirstOrDefault(Matches);
@@ -896,7 +903,8 @@ public sealed class AndroidWirelessConnection
                         if (endpoints.TryGetValue(service.Address, out int previous) && attempt - previous < 4) continue;
                         endpoints[service.Address] = attempt;
                         try { await SendConnectAsync(service.Address, token).ConfigureAwait(false); }
-                        catch (Exception ex) when (ex is IOException or SocketException) { lastError = ex as IOException ?? new IOException(ex.Message, ex); }
+                        catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException)
+                        { lastError = ex as IOException ?? new IOException(ex.Message, ex); }
                         address ??= service.Address;
                         serials.Add(service.Address);
                     }

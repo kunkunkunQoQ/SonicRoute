@@ -5,6 +5,11 @@ internal static partial class Program
     private static async Task CheckCatalogCacheAsync(string directory, AndroidDevice device, AndroidApp app)
     {
         string path = Path.Combine(directory, "phone-app-catalog.json");
+        var transient = new AndroidAppCatalogCache(path, (_, _) => Task.FromResult<IReadOnlyList<AndroidApp>>([app]));
+        await transient.GetAsync(device, false, default);
+        Check(!Directory.EnumerateFiles(directory, "phone-app-catalog.json.*.json").Any(),
+            "an unverified Wi-Fi address cannot persist a phone catalogue");
+        device = device with { HardwareId = "catalog-phone" };
         int fetches = 0;
         var cache = new AndroidAppCatalogCache(path, async (_, token) =>
         {
@@ -25,7 +30,7 @@ internal static partial class Program
             "explicit Refresh replaces the saved catalogue while ordinary reopen reuses it");
         int otherFetches = 0;
         var other = new AndroidAppCatalogCache(path, (_, _) => { ++otherFetches; return Task.FromResult<IReadOnlyList<AndroidApp>>(new[] { app }); });
-        await other.GetAsync(device with { Serial = "different-phone" }, false, default);
+        await other.GetAsync(device with { HardwareId = "different-phone" }, false, default);
         Check(otherFetches == 1, "catalogue saved for another phone is never shown as this device's catalogue");
         string before = File.ReadAllText(deviceFile);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

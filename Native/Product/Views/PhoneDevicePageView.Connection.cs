@@ -307,9 +307,9 @@ internal sealed partial class PhoneDevicePageView
         }
 
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.searchsaved", new UiRect(manual.Right + 8f, manual.Y, searchW, 32f),
-            searchText, fontSize: 11.5f, enabled: !_busy && !_manualSearch);
+            searchText, fontSize: 11.5f, enabled: !_busy && _manualSearchAddress == null);
 
-        bool canConnect = !_busy && (_savedChoice != null ? !_manualSearch : !string.IsNullOrWhiteSpace(_connectAddress));
+        bool canConnect = !_busy && (_savedChoice != null ? _manualSearchAddress == null : !string.IsNullOrWhiteSpace(_connectAddress));
         UiPrimitives.DrawAccentButton(g, t, _hit, "phone.connbtn", new UiRect(x + w - connectW, manual.Y, connectW, 32f),
             connectText, fontSize: 12f, enabled: canConnect);
 

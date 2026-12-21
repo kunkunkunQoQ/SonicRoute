@@ -2,6 +2,7 @@ using System.IO.Compression;
 using System.Reflection;
 using System.Text.Json;
 using SonicRoute;
+using SonicRoute.Native.Product;
 
 internal static partial class Program
 {
@@ -20,6 +21,14 @@ internal static partial class Program
             if (args.Length == 3 && args[1] == "--payload") { CheckPayload(output,args[2]); return 0; }
 #if SONICROUTE_PHONE
             bool phone = true; const string edition = "Full", name = "SonicRoute";
+            foreach (var state in Enum.GetValues<BluetoothReceiveState>())
+            {
+                var row = new BluetoothDeviceRow("fixture", "Phone", state, true, true);
+                bool pending = state is BluetoothReceiveState.Waiting or BluetoothReceiveState.Connecting or BluetoothReceiveState.Disconnecting;
+                Check(row.Connected == (row.CanDisconnect && !pending)
+                    && row.CanDisconnect == (state is not (BluetoothReceiveState.Disconnected or BluetoothReceiveState.Failed)),
+                    $"Bluetooth {state} distinguishes a live link from a cancellable attempt");
+            }
 #else
             bool phone = false; const string edition = "Lite", name = "SonicRoute Lite";
 #endif

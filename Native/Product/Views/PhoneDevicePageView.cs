@@ -53,14 +53,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private string? _repairTargetProfileId;
     private IReadOnlyList<AndroidMdnsService> _pairingServices = [];
     private AndroidMdnsService? _pairChoice;
-    private IReadOnlySet<string> _knownConnectAddresses = new HashSet<string>(StringComparer.Ordinal);
+    private IReadOnlySet<string>? _knownConnectAddresses;
     private CancellationTokenSource? _pairingWatchCts;
     private string _connectAddress = "";
     private IReadOnlyList<AndroidSavedConnection> _savedConnections = [];
     private AndroidSavedConnection? _savedChoice;
     private AndroidDevice[] _restorableUsb = [];
     private CancellationTokenSource? _searchSaved;
-    private bool _searchedSaved, _manualSearch;
+    private bool _searchedSaved;
+    private string? _manualSearchAddress;
     private string? _savedSearchStatus;
     private byte[]? _qrBgra;
     private int _qrSizePx;
@@ -270,10 +271,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _deviceProfiles = [];
         StopQrPairing();
         StopPairingWatch();
+        ClearPairingSnapshot();
         CancelAppDiscovery();
         ResetSavedSearch();
-        _pairCode = "";
-        _repairTargetProfileId = null;
         CancelEncoderRead();
         CloseAndroidPicker();
         CloseCatalog();
@@ -2542,7 +2542,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         {
             CancelCts(ref _searchSaved);
             CancelAppDiscovery();
-            _manualSearch = false;
+            _manualSearchAddress = null;
             _savedSearchStatus = null;
         }
         var pendingQr = pauseWirelessPairing ? _qrTask : Task.CompletedTask;
@@ -2595,7 +2595,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private HashSet<string> CollectKnownConnectAddresses(PhonePreview phone)
     {
-        var set = new HashSet<string>(_knownConnectAddresses, StringComparer.Ordinal);
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (_knownConnectAddresses != null) set.UnionWith(_knownConnectAddresses);
         foreach (var device in phone.Discovery.CurrentDevices ?? [])
         {
             if (!device.IsWifi || device.State != "device") continue;
@@ -2798,7 +2799,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         CancelCts(ref _searchSaved);
         _savedConnections = [];
         _savedChoice = null;
-        _searchedSaved = _manualSearch = false;
+        _searchedSaved = false;
+        _manualSearchAddress = null;
         _savedSearchStatus = null;
     }
 
@@ -2808,7 +2810,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _searchedSaved = true;
         if (manual)
         {
-            _manualSearch = true;
+            _actions.CloseInlineEdit(commit: true);
+            _manualSearchAddress = _connectAddress;
             _savedSearchStatus = "Phone.ProcessingStatus";
             _actions.Invalidate();
         }
@@ -2833,10 +2836,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 if (!ReferenceEquals(_searchSaved, cts)) return;
                 _searchSaved = null;
                 cts.Dispose();
-                bool requested = _manualSearch;
-                _manualSearch = false;
+                // An explicit search can replace an old address, but never a newer edit.
+                bool requested = _manualSearchAddress == _connectAddress;
+                _manualSearchAddress = null;
                 _savedSearchStatus = requested && found.Count == 0 ? "Phone.SavedDevicesNotFound" : null;
-                if (CanAcceptSavedSearch && _connectAddress.Length == 0 && _actions.ActiveInlineEditTag != "phone.connaddr")
+                if (CanAcceptSavedSearch && (requested || _connectAddress.Length == 0) && _actions.ActiveInlineEditTag != "phone.connaddr")
                 {
                     _savedConnections = found;
                     _savedChoice = found.FirstOrDefault(item => _savedChoice is { } old &&
@@ -2845,6 +2849,18 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 if (_active) _actions.Invalidate();
             });
         });
+    }
+
+    private void ClearPairingSnapshot()
+    {
+        _pairingServices = [];
+        _knownConnectAddresses = null;
+        _pairChoice = null;
+        _pairAddressNotice = null;
+        _repairTargetProfileId = null;
+        _pairCode = "";
+        if (_pairAddressAutoFilled) _pairAddress = "";
+        _pairAddressAutoFilled = false;
     }
 
     private void UpdateQrPairing()
@@ -2860,10 +2876,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _appSearchComplete = false;
             ResetSavedSearch();
             StopPairingWatch();
-            _pairingServices = [];
-            _pairChoice = null;
-            _pairAddressNotice = null;
-            _repairTargetProfileId = null;
+            ClearPairingSnapshot();
         }
         else
         {

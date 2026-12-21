@@ -21,6 +21,7 @@ internal enum BluetoothReceiveState { Disconnected, Connecting, Waiting, Connect
 
 internal sealed record BluetoothDeviceRow(string Key, string Name, BluetoothReceiveState State, bool Available, bool AutoReconnect)
 {
+    internal bool Connected => State is BluetoothReceiveState.Connected or BluetoothReceiveState.Routing or BluetoothReceiveState.WindowsPlayback;
     internal bool CanDisconnect => State is not (BluetoothReceiveState.Disconnected or BluetoothReceiveState.Failed);
 
     internal string StatusLabel => L10n.T(State switch
@@ -297,10 +298,17 @@ internal sealed class BluetoothReceiver : IDisposable
         entry.StopCompletion = stop.CancelAsync();
     }
 
-    private bool ShouldRetry(Entry entry)
+    private bool BeginRetryWait(Entry entry)
     {
         lock (_gate)
-            return Enabled && !_disposed && entry.Available && Preference(entry) is { Resume: true, AutoReconnect: true };
+        {
+            // Publish Waiting under the same lock as disabling auto-reconnect.
+            if (_disposed || !Enabled || !entry.Available || entry.Stop?.IsCancellationRequested != false
+                || Preference(entry) is not { Resume: true, AutoReconnect: true }) return false;
+            entry.State = BluetoothReceiveState.Waiting;
+        }
+        NotifyChanged();
+        return true;
     }
 
     private void SetState(Entry entry, BluetoothReceiveState state, CancellationToken token)
@@ -350,8 +358,7 @@ internal sealed class BluetoothReceiver : IDisposable
                         }
                         if (opened || playback.IsOpen) break;
                         failed = true;
-                        if (!ShouldRetry(entry)) return;
-                        SetState(entry, BluetoothReceiveState.Waiting, token);
+                        if (!BeginRetryWait(entry)) return;
                         changed.Wait(0); // Ignore the previous Open's notification before waiting for a new one.
                         if (!playback.IsOpen) await changed.WaitAsync(RetryDelay(attempts++), token).ConfigureAwait(false);
                         if (!playback.IsOpen) SetState(entry, BluetoothReceiveState.Connecting, token);
@@ -379,8 +386,7 @@ internal sealed class BluetoothReceiver : IDisposable
                     failed = true;
                     if (attempts == 0) ExceptionDiagnostics.Record("Bluetooth.Connection", ex);
                 }
-                if (!ShouldRetry(entry)) break;
-                SetState(entry, BluetoothReceiveState.Waiting, token);
+                if (!BeginRetryWait(entry)) break;
                 await Task.Delay(RetryDelay(attempts++), token).ConfigureAwait(false);
             }
         }

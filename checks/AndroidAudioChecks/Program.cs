@@ -464,9 +464,19 @@ internal static partial class Program
             int take = Math.Min(requested, expected.Count);
             pcm.Read(read, 8, requested * sizeof(float)); consumed += take; underflow += requested - take;
             var actual = MemoryMarshal.Cast<byte, float>(read.AsSpan(8, requested * sizeof(float)));
+            float gain = pcm.Volume * pcm.HeaderGain;
             for (int i = 0; i < requested; i++)
             {
-                float value = i < take ? Math.Clamp(expected.Dequeue() * (pcm.Volume * pcm.HeaderGain), -1, 1) : 0;
+                float input = i < take ? expected.Dequeue() * gain : 0;
+                float value = Math.Clamp(input, -1, 1);
+                // Boosted playback uses the soft limiter above the 0.75 knee.
+                if (gain > 1f)
+                {
+                    float u = (MathF.Abs(input) - 0.75f) * 4;
+                    if (float.IsNaN(input)) value = 0;
+                    else if (u > 0 && float.IsFinite(input))
+                        value = MathF.CopySign(0.75f + 0.25f * (u / MathF.Sqrt(1 + u * u)), input);
+                }
                 correct &= actual[i].Equals(value);
             }
             correct &= read.AsSpan(0, 8).ToArray().All(b => b == 0xcd) && read.AsSpan(read.Length - 8).ToArray().All(b => b == 0xcd);

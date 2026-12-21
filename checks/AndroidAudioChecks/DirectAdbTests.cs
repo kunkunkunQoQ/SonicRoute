@@ -137,6 +137,19 @@ internal static partial class Program
             {
                 int port = ((IPEndPoint)listener.LocalEndpoint).Port;
 
+                using (var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(6)))
+                await using (var pairing = new DirectAdbTransport(clientKeyStore))
+                {
+                    var blocked = pairing.PairAsync($"127.0.0.1:{port}", "482913", timeout.Token);
+                    using var silent = await listener.AcceptTcpClientAsync(timeout.Token);
+                    await silent.GetStream().ReadExactlyAsync(new byte[1], timeout.Token);
+                    await pairing.DisposeAsync();
+                    try { await blocked.WaitAsync(TimeSpan.FromSeconds(2)); }
+                    catch (OperationCanceledException) { }
+                    Check(blocked.IsCanceled && !timeout.IsCancellationRequested,
+                        "disposing direct ADB cancels a stalled pairing handshake before the caller deadline");
+                }
+
                 // Matching PIN loopback TLS 1.3 + SECPKG_ATTR_KEYING_MATERIAL + SPAKE2
                 var acceptTask = Task.Run(async () =>
                 {
@@ -343,6 +356,10 @@ internal static partial class Program
             Check(!closedReachable && clock.ElapsedMilliseconds < 400,
                 $"IsServerReachableAsync rejects unbound loopback port without 2s SYN retry ({clock.ElapsedMilliseconds}ms)");
 
+            await using (var unrelated = new FakeSmartSocket5037 { VersionResponse = "nope" })
+                Check(!await AdbSocketClient.IsServerReachableAsync(new(IPAddress.Loopback, unrelated.Port)),
+                    "a non-ADB version response must not displace WinUSB");
+
             // DirectAdbTransport fake USB device + event-driven TrackDevices + forwarder + PairAsync + ConnectAsync
             await using var usbPhone = new FakeAdbdServer(useTls: false, requirePublicKeyFallback: false, keyBytes, peerMaxPayload: 64 * 1024);
             using var tlsCert = CreateLoopbackServerCert("CN=FakeWifiPhone");
@@ -431,11 +448,16 @@ internal static partial class Program
                 "only the USB attachment carries its exact Windows interface path for device-specific removal");
             string oldUsbTarget = AdbTransportTarget.Create(oldUsb, direct)!;
             var wifi = bothDevices.Single(d => d.IsWifi);
+            int unplugPort = await direct.ForwardTcpToLocalAbstractAsync(oldUsbTarget, "sonicroute_echo", pinnedDeadline.Token);
             using (var keepWifi = await direct.OpenLocalAbstractAsync(admittedWifi, "sonicroute_echo", pinnedDeadline.Token))
             {
                 usbPresent = false;
                 usbChangedCallback!.Invoke();
                 await WaitUntilAsync(() => trackedSnapshots.Any(s => s.Count == 1 && s[0] == wifi), TimeSpan.FromSeconds(3));
+                Check((await direct.ListForwardsAsync(default)).Count == 0 &&
+                    !System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties().GetActiveTcpListeners()
+                        .Contains(new IPEndPoint(IPAddress.Loopback, unplugPort)),
+                    "unplug retires the exact USB forward and its listening port");
                 byte[] marker = "usb-unplugged"u8.ToArray();
                 await keepWifi.WriteAsync(marker, pinnedDeadline.Token);
                 var echoed = new byte[marker.Length];
@@ -470,7 +492,7 @@ internal static partial class Program
             var gatedDirect = new DirectAdbTransport(
                 keyStore,
                 ownsKeyStore: false,
-                enumerateUsb: () => { Interlocked.Increment(ref directEnumCalls); return []; });
+                enumerateUsb: () => { Interlocked.Increment(ref directEnumCalls); return []; }, watchUsb: _ => null);
             await using var arbiter = new ArbitratedAdbTransport(
                 token => AdbSocketClient.IsServerReachableAsync(new IPEndPoint(IPAddress.Loopback, fake5037.Port), token),
                 new AdbSocketClient(new IPEndPoint(IPAddress.Loopback, fake5037.Port)),
@@ -487,7 +509,12 @@ internal static partial class Program
             {
                 string address = "127.0.0.1:" + wifiPhone.Port;
                 fake5037.DevicesResponse += address + "\toffline\n";
+                var usb = (await direct.DevicesAsync(default)).Single(d => !d.IsWifi);
+                using (var keepUsb = await direct.OpenLocalAbstractAsync(AdbTransportTarget.Create(usb, direct)!, "sonicroute_echo", default))
+                    Check((await mixed.DevicesAsync(default)).Contains(usb),
+                        "external daemon discovery keeps an active direct USB attachment visible");
                 var listed = await mixed.DevicesAsync(default);
+                Check(!listed.Contains(usb), "external daemon receives the idle USB interface after the stream closes");
                 Check(listed.Count(d => d.Serial == address) == 1 && listed.Any(d => d.Serial == address && d.State == "device")
                     && listed.Any(d => d.Serial == "5037-SERIAL"), "starting external ADB keeps the owned Wi-Fi phone online alongside daemon devices");
                 var reply = await mixed.RunShellAsync(address, "echo tls_ok", default);
@@ -545,7 +572,14 @@ internal static partial class Program
                     "loss of a shadowing direct session requests one fresh read to reveal the already connected external phone");
                 panel.Cancel();
                 try { await Task.WhenAll(listening, aliasWatch); } catch (OperationCanceledException) { }
-                await direct.DisconnectAsync(replacementTarget, default);
+                var retiringPhone = new AdbTransportDiscovery(adb);
+                await retiringPhone.DisconnectOwnedWifiAsync([wifi with { ConnectionTarget = admittedWifi },
+                    replacement, replacement with { ConnectionTarget = AdbTransportTarget.CreateSocket("42", "fixture-daemon") }]);
+                Check(direct.OwnsWifiConnection(replacement.Serial),
+                    "retiring stale, address-only and shared aliases cannot disconnect a replacement Wi-Fi transport");
+                var owned = replacement with { ConnectionTarget = replacementTarget };
+                await retiringPhone.DisconnectOwnedWifiAsync([oldUsb, owned, owned]);
+                Check(!direct.OwnsWifiConnection(replacement.Serial), "retiring a USB phone also releases its owned Wi-Fi alias");
                 Check(lost.SequenceEqual([dropped]), "closing the final panel detaches the direct disconnect callback");
             }
 
@@ -613,6 +647,89 @@ internal static partial class Program
             var afterStop = await arbiter.DevicesAsync(default).ConfigureAwait(false);
             Check(verAfterStop.Contains("Android Debug Bridge") && verAfterStop.Contains("SonicRoute C#") && directEnumCalls >= 1 && afterStop.Count == 0,
                 "ArbitratedAdbTransport fails over to DirectAdbTransport cleanly when external 5037 daemon stops");
+
+            var lateLink = new TaskCompletionSource<IAdbPacketLink>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var retiring = new DirectAdbTransport(keyStore, openTcpLink: (_, _, _) => lateLink.Task);
+            var connecting = retiring.ConnectAsync(wifi.Serial, default);
+            await retiring.DisposeAsync();
+            lateLink.SetResult(new FixTestUsbLink(false));
+            try { await connecting; } catch (OperationCanceledException) { }
+            Check(connecting.IsCanceled && !retiring.OwnsWifiConnection(wifi.Serial),
+                "a late Wi-Fi handshake cannot publish a connection after transport disposal");
+
+            var daemon = new FakeSmartSocket5037 { DevicesResponse = "EXTERNAL\tdevice transport_id:7\n" };
+            bool active = false;
+            using var watch = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+            await using var switching = new ArbitratedAdbTransport(_ => Task.FromResult(Volatile.Read(ref active)),
+                new AdbSocketClient(daemon.Port), gatedDirect);
+            var states = new ConcurrentQueue<IReadOnlyList<AndroidDevice>>();
+            var tracking = switching.TrackDevicesAsync(states.Enqueue, watch.Token);
+            try
+            {
+                await WaitUntilAsync(() => states.Count == 1, TimeSpan.FromSeconds(2));
+                Volatile.Write(ref active, true);
+                await switching.SelectAsync(watch.Token);
+                await WaitUntilAsync(() => states.Any(snapshot => snapshot.Any(d => d.Serial == "EXTERNAL")), TimeSpan.FromSeconds(2));
+            }
+            finally
+            {
+                Volatile.Write(ref active, false);
+                await daemon.DisposeAsync();
+            }
+            await WaitUntilAsync(() => states.Count >= 3, TimeSpan.FromSeconds(2));
+            Check(states.Last().Count == 0 && !tracking.IsCompleted,
+                "tracking follows direct to daemon and returns to direct on daemon EOF");
+            watch.Cancel();
+            try { await tracking; } catch (OperationCanceledException) { }
+
+            await using (var liveDaemon = new FakeSmartSocket5037())
+            {
+                await using var disposable = new ArbitratedAdbTransport(_ => Task.FromResult(true),
+                    new AdbSocketClient(liveDaemon.Port), gatedDirect);
+                var panel = disposable.WatchPanelWirelessAsync(_ => { }, () => { }, default);
+                var listener = disposable.TrackDevicesAsync(_ => { }, default);
+                await liveDaemon.TrackingStarted.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                await disposable.DisposeAsync();
+                try { await Task.WhenAll(panel, listener).WaitAsync(TimeSpan.FromSeconds(2)); }
+                catch (OperationCanceledException) { }
+                Check(panel.IsCompleted && listener.IsCompleted, "disposing the arbiter stops both device watches on a live daemon");
+            }
+
+            var enumerating = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            using var resume = new ManualResetEventSlim();
+            await using (var busy = new DirectAdbTransport(keyStore,
+                enumerateUsb: () => { enumerating.SetResult(); resume.Wait(TimeSpan.FromSeconds(3)); return [new(usbInterfacePath, null)]; },
+                openUsbLink: _ => new FixTestUsbLink(false)))
+            {
+                var scan = Task.Run(() => busy.DevicesAsync(default));
+                await enumerating.Task.WaitAsync(TimeSpan.FromSeconds(2));
+                var release = busy.ReleaseIdleConnectionsAsync();
+                resume.Set();
+                await Task.WhenAll(scan, release);
+                Check(scan.Result.Single().State == "device" && busy.IncludeOwnedDevices([]).Count == 0,
+                    "daemon takeover joins an in-progress USB enumeration before releasing its first idle handle");
+            }
+
+            Action? replug = null;
+            bool fail = true;
+            await using var flaky = new DirectAdbTransport(keyStore,
+                enumerateUsb: () => [new(usbInterfacePath, null)],
+                openUsbLink: _ => new FixTestUsbLink(Volatile.Read(ref fail)),
+                watchUsb: notify => { replug = notify; return null; });
+            states.Clear();
+            using var events = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var subscription = flaky.TrackDevicesAsync(states.Enqueue, events.Token);
+            await WaitUntilAsync(() => !states.IsEmpty, TimeSpan.FromSeconds(2));
+            await flaky.DevicesAsync(events.Token); // Model the UI's follow-up scan on each notification.
+            await Task.Delay(200, events.Token);
+            Check(states.Count == 1 && states.First().Single().State == "offline",
+                "another failed handshake on the same path does not trigger a refresh loop");
+            Volatile.Write(ref fail, false);
+            replug!();
+            await WaitUntilAsync(() => states.Count > 1, TimeSpan.FromSeconds(2));
+            Check(states.Last().Single().State == "device", "a coalesced unplug/replug retries the failed USB path");
+            events.Cancel();
+            try { await subscription; } catch (OperationCanceledException) { }
 
             await direct.DisposeAsync().ConfigureAwait(false);
         }
@@ -970,6 +1087,7 @@ internal static partial class Program
 
         public int Port { get; }
         public string DevicesResponse { get; set; } = "";
+        public string VersionResponse { get; init; } = "0029";
         public TaskCompletionSource TrackingStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool RejectTracking { get; init; }
         private int _trackAttempts;
@@ -1008,7 +1126,7 @@ internal static partial class Program
                     }
                     string reply = req switch
                     {
-                        "host:version" => "0029",
+                        "host:version" => VersionResponse,
                         "host:devices-l" => DevicesResponse,
                         _ => ""
                     };

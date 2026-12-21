@@ -566,6 +566,7 @@ internal sealed partial class PhonePreview : IDisposable
         IReadOnlySet<string>? knownPairingAddresses = null)
     {
         long revision = Connections.Revision;
+        long scan = Discovery.Revision;
         AndroidConnectionResult result;
         try
         {
@@ -577,7 +578,7 @@ internal sealed partial class PhonePreview : IDisposable
             if (Store.FindProfile(saved.Device) is { } profile) RecordWirelessFailure(profile, ex);
             throw;
         }
-        Accept(result, revision);
+        await AcceptAsync(result, revision, scan, cancel).ConfigureAwait(false);
     }
 
     internal async Task RestoreUsbAsync(AndroidDevice chosen, CancellationToken cancel)
@@ -588,7 +589,7 @@ internal sealed partial class PhonePreview : IDisposable
             && !AndroidConnectionManager.IsAmbiguous(d, devices) && Connections.Get(d).Adb == null);
         cancel.ThrowIfCancellationRequested();
         if (live == null) throw AndroidError.WithCode(new IOException("USB device is unavailable."), AndroidErrorCode.UsbReconnectHint);
-        Accept(new(live, devices), revision, restoreAdbBinding: true);
+        await AcceptAsync(new(live, devices), revision, Discovery.RevisionOf(devices), cancel, restoreAdbBinding: true).ConfigureAwait(false);
     }
 
     internal async Task PairAsync(string address, string code, CancellationToken cancel,
@@ -597,7 +598,7 @@ internal sealed partial class PhonePreview : IDisposable
         long revision = Connections.Revision;
         var paired = await adbDiscovery.PairCodeAsync(address, code, cancel, knownConnectAddresses, skipConnectGuard).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
-        Accept(await adbDiscovery.FinishPairingAsync(paired, cancel).ConfigureAwait(false), revision, restoreAdbBinding: true);
+        await FinishPairingAsync(paired, revision, cancel).ConfigureAwait(false);
     }
 
     internal async Task PairAsync(AndroidQrPairing qr, CancellationToken cancel)
@@ -605,7 +606,14 @@ internal sealed partial class PhonePreview : IDisposable
         long revision = Connections.Revision;
         var paired = await adbDiscovery.PairQrAsync(qr, cancel).ConfigureAwait(false);
         cancel.ThrowIfCancellationRequested();
-        Accept(await adbDiscovery.FinishPairingAsync(paired, cancel).ConfigureAwait(false), revision, restoreAdbBinding: true);
+        await FinishPairingAsync(paired, revision, cancel).ConfigureAwait(false);
+    }
+
+    private async Task FinishPairingAsync(AndroidPairingResult paired, long revision, CancellationToken cancel)
+    {
+        long scan = Discovery.Revision;
+        var result = await adbDiscovery.FinishPairingAsync(paired, cancel).ConfigureAwait(false);
+        await AcceptAsync(result, revision, scan, cancel, restoreAdbBinding: true).ConfigureAwait(false);
     }
 
     internal async Task ReconnectAsync(AndroidDevice device)
@@ -636,6 +644,7 @@ internal sealed partial class PhonePreview : IDisposable
 
     private async Task<IReadOnlyList<AndroidDevice>> ReconnectProfileAsync(AndroidPhoneProfile selected, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         if (selected.LastDevice == null) return [];
         if (selected.ManuallyDisconnected) Connections.SetDisconnected(selected.LastDevice, false);
         if (Store.Profile.Id != selected.Id) throw new OperationCanceledException(cancel);
@@ -733,23 +742,39 @@ internal sealed partial class PhonePreview : IDisposable
         }
     }
 
-    private void Accept(AndroidConnectionResult result, long revision, bool restoreAdbBinding = false)
+    private async Task AcceptAsync(AndroidConnectionResult result, long revision, long scan, CancellationToken cancel, bool restoreAdbBinding = false)
     {
-        if (token.IsCancellationRequested || !Connections.Admit(result, revision, restoreAdbBinding: restoreAdbBinding))
+        // A track-devices notification can overtake a manual connection just as it can a reconnect.
+        token.ThrowIfCancellationRequested();
+        if (!await Discovery.PublishReconnectAsync(result, scan, current =>
+            !token.IsCancellationRequested && !cancel.IsCancellationRequested &&
+            Connections.Admit(current, revision, requireCurrent: true, restoreAdbBinding: restoreAdbBinding), cancel).ConfigureAwait(false))
             throw AndroidError.WithCode(new IOException("The connection changed while this request was running."), AndroidErrorCode.ReconnectNoDeviceFound);
-        Discovery.Publish(result.Devices);
         _ = ProbeOutputsIfConnectedAsync([result.Device], force: true, token: token);
         Notify();
+    }
+
+    private List<AndroidDevice> CurrentAdbAliases(string profileId) =>
+        (Discovery.CurrentDevices ?? []).Where(d => !d.IsApp && Connections.IsCurrent(d)
+            && Store.FindProfile(d)?.Id == profileId).ToList();
+
+    private async Task FinishRetirementAsync(IReadOnlyList<AndroidDevice> aliases)
+    {
+        try { await adbDiscovery.DisconnectOwnedWifiAsync(aliases).ConfigureAwait(false); }
+        finally
+        {
+            Connections.CompleteRetirement(aliases);
+            Notify();
+        }
     }
 
     internal async Task<bool> DisconnectAsync(AndroidDevice device, bool unpair)
     {
         var channels = Connections.Get(device);
         if (channels.Profile is not { LastDevice: { } saved } profile) throw new SrapException("stale_session");
-        var aliases = (Discovery.CurrentDevices ?? []).Where(d => !d.IsApp && Connections.IsCurrent(d)
-            && Store.FindProfile(d)?.Id == profile.Id).Append(saved).ToList();
+        var aliases = CurrentAdbAliases(profile.Id);
+        aliases.Add(saved);
         if (channels.App != null) aliases.Add(channels.App);
-        var adbAliases = aliases.Where(d => !d.IsApp && Connections.IsCurrent(d)).DistinctBy(d => d.CommandTarget).ToArray();
         bool confirmed = unpair && await ForgetPeerAsync(channels.App).ConfigureAwait(false);
         Connections.BeginRetirement(aliases);
         try
@@ -764,19 +789,14 @@ internal sealed partial class PhonePreview : IDisposable
             appTransport.Close(profile.Id);
             await CleanupManagedPhoneAsync(aliases, removed: false).ConfigureAwait(false);
             await Store.FlushAsync().ConfigureAwait(false);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(15));
             if (unpair && channels.Adb != null)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
                 await adbDiscovery.UnpairAsync(channels.Adb, deadline.Token).ConfigureAwait(false);
-            else
-                foreach (var alias in adbAliases.Where(d => d.IsWifi))
-                    await adbDiscovery.DisconnectAsync(alias, deadline.Token).ConfigureAwait(false);
+            }
         }
-        finally
-        {
-            Connections.CompleteRetirement(aliases);
-            Notify();
-        }
+        finally { await FinishRetirementAsync(aliases).ConfigureAwait(false); }
         return confirmed;
     }
 
@@ -838,13 +858,15 @@ internal sealed partial class PhonePreview : IDisposable
         var profile = Store.Profiles.FirstOrDefault(p => p.Id == id);
         if (profile?.LastDevice is not { IsApp: false } saved) return;
         var live = Connections.Get(saved).Adb;
+        var aliases = CurrentAdbAliases(id);
         Connections.SetAdbBindingRevoked(id, true);
         CancelRecovery(saved);
         if (live != null)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            await adbDiscovery.UnpairAsync(live, deadline.Token).ConfigureAwait(false);
+            try { await adbDiscovery.UnpairAsync(live, deadline.Token).ConfigureAwait(false); }
+            finally { await adbDiscovery.DisconnectOwnedWifiAsync(aliases).ConfigureAwait(false); }
         }
         await Store.FlushAsync().ConfigureAwait(false);
     }
@@ -863,11 +885,7 @@ internal sealed partial class PhonePreview : IDisposable
             await Task.WhenAll(CleanupManagedPhoneAsync(aliases, removed: true),
                 ForgetDeviceToolsAsync(profileId, aliases)).ConfigureAwait(false);
         }
-        finally
-        {
-            Connections.CompleteRetirement(aliases);
-            Notify();
-        }
+        finally { await FinishRetirementAsync(aliases).ConfigureAwait(false); }
         await Store.FlushAsync().ConfigureAwait(false);
     }
 

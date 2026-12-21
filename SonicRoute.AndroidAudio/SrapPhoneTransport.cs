@@ -358,7 +358,8 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         var client = new SrapClient(identity.Value);
         IPEndPoint? last = profile.LastAppAddress == null ? null : IPEndPoint.Parse(profile.LastAppAddress);
         if (last?.Port > 0 && await TryEndpoint(last).ConfigureAwait(false) is { } direct) return (direct, last);
-        var candidates = await (discovery?.Invoke() ?? discoverServices(cancel)).ConfigureAwait(false);
+        // The first browse is shared by multiple profiles. Cancel only this dial's wait.
+        var candidates = await (discovery?.Invoke().WaitAsync(cancel) ?? discoverServices(cancel)).ConfigureAwait(false);
         // A fresh announcement can arrive after the saved port failed during startup.
         // Prefer a changed port on that host, then retry the advertised old port once.
         foreach (var endpoint in candidates.Take(16).Select(c => IPEndPoint.TryParse(c.Address, out var address) ? address : null)

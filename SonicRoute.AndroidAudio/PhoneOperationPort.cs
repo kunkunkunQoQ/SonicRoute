@@ -114,7 +114,12 @@ internal sealed class AdbTransportDiscovery(AdbClient adb) : IPhoneTransportDisc
     internal Task<AndroidConnectionResult> EnrichReadyResultAsync(AndroidConnectionResult result, bool retryMissingIdentity, CancellationToken token) =>
         _wireless.EnrichReadyResultAsync(result, retryMissingIdentity, token);
     internal Task UnpairAsync(AndroidDevice device, CancellationToken token) => _wireless.UnpairAsync(device, token);
-    internal Task DisconnectAsync(AndroidDevice device, CancellationToken token) => _wireless.DisconnectAsync(device, token);
+    // Retirement can outlive the original endpoint. Never disconnect by address
+    // or interfere with a shared daemon's transport.
+    internal Task DisconnectOwnedWifiAsync(IEnumerable<AndroidDevice> aliases) =>
+        Task.WhenAll(aliases.Where(d => d.IsWifi && !d.IsApp && d.ConnectionTarget is { } target
+                && AdbTransportTarget.TryParse(target, out bool direct, out _) && direct)
+            .DistinctBy(d => d.ConnectionTarget).Select(d => _wireless.DisconnectAsync(d, CancellationToken.None)));
     internal Task<IReadOnlyList<AndroidMdnsService>> DiscoverSavedAsync(CancellationToken token) =>
         AndroidMdnsDiscovery.DiscoverConnectionsAsync(token);
     internal Task WatchSavedAsync(Func<AndroidMdnsService, Task> discovered, CancellationToken token) =>
