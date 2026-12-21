@@ -145,8 +145,7 @@ internal sealed partial class PhonePreview
         appTransport.Session(device) is { ScreenGrant: not null } session ? session : null;
 
     internal bool CanRequestPhoneSharing(AndroidDevice device) => device.IsApp && Connections.IsCurrent(device)
-        && appTransport.Session(device)?.Capabilities.Entries.GetValueOrDefault("sharing.prompt") is
-            { State: "available", Scope: "local_confirmation" };
+        && appTransport.Session(device)?.CanPromptSharing == true;
 
     internal bool CanCancelPhoneSharing(AndroidDevice? device) => device is { IsApp: true } && Connections.IsCurrent(device)
         && appTransport.Session(device)?.SupportsSharingCancel == true;
@@ -315,8 +314,7 @@ internal sealed partial class PhonePreview
     internal bool CanRequestCooperativeAppAudio(AndroidDevice device)
     {
         var target = device.IsApp ? (Connections.IsCurrent(device) ? device : null) : Connections.BoundAppForAudio(device);
-        return target != null && appTransport.Session(target)?.Capabilities.Entries.GetValueOrDefault("sharing.prompt") is
-            { State: "available", Scope: "local_confirmation" };
+        return target != null && appTransport.Session(target)?.CanPromptSharing == true;
     }
 
     internal Task RequestPhoneSharingAsync(AndroidDevice device, bool screen, CancellationToken cancel) =>
@@ -482,8 +480,8 @@ internal sealed partial class PhonePreview
         {
             if (appTransport.Resolve(profile) is not { } device) continue;
             var channels = Connections.Get(device);
-            if (appTransport.TakeMirrorRecovery(profile.Id, device) && appTransport.Session(device) is { ScreenGrant: null } recovered &&
-                CanRequestPhoneSharing(device) && ExistingAdbDisplay(channels, mirror: true) == null &&
+            if (Connections.IsCurrent(device) && appTransport.Session(device) is { } recovered &&
+                appTransport.TakeMirrorRecovery(profile.Id, device) && ExistingAdbDisplay(channels, mirror: true) == null &&
                 GetSharingState(profile.Id)?.IsPending != true)
                 _ = RequestAgainAsync(recovered);
 

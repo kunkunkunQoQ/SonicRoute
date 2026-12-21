@@ -1059,9 +1059,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         string audioSummary = rawPcm
             ? L10n.T("Phone.StreamAudioModeRaw")
             : $"Opus ({audioEncVal.Text})";
-        string videoSummary = $"{videoEncVal.Text} → {videoDecVal.ModeShort}";
+        bool appAvcFallback = _appStream && UseHevc && (_windowsHevcAvailable == false || !_appHevc);
+        string videoSummary = appAvcFallback
+            ? $"H.265 → H.264 · {GetVideoDecoderCompactLabel(null).ModeShort}"
+            : $"{videoEncVal.Text} → {videoDecVal.ModeShort}";
         string summaryText = $"{audioSummary}  ·  {videoSummary}";
         string footerTip = $"{codecLabel} · {summaryText}";
+        if (appAvcFallback) footerTip += " · " + hevcUnavailableTip;
         if (enabled) _hit.Add(toggleId, footerRect, UiCursorKind.Hand, footerTip);
         _hit.DescribeControl(toggleId, footerRect, $"{codecLabel}: {summaryText}", UiAccessibleRole.Button, _streamAdvancedExpanded, enabled);
 

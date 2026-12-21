@@ -72,11 +72,28 @@ internal static partial class Program
         Check(starts == 2 && ReferenceEquals(transport.Session(device), session) && (await reading).GetProperty("percent").GetInt32() == 20,
             "further network events preserve one browser and the original responsive mutual TLS session");
         var downgraded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Seed only the interrupted viewer marker. The connection and capability updates use real TLS.
+        var mirrors = (Dictionary<string, (string Pin, long Expires)>)typeof(SrapPhoneTransport)
+            .GetField("interruptedMirrors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(transport)!;
+        mirrors[profile.Id] = (pin, Environment.TickCount64 + 45_000);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device) && mirrors.ContainsKey(profile.Id),
+            "reconnect preserves the pending viewer while sharing.prompt is unavailable");
         session.CapabilitiesChanged += () => downgraded.TrySetResult();
         await SrapClient.WriteAsync(peer, "capabilities", new() { ["capabilityRevision"] = 2,
-            ["entries"] = new JsonArray(new JsonObject { ["id"] = "volume.device", ["state"] = "needs_authorization" }) },
+            ["entries"] = new JsonArray(new JsonObject { ["id"] = "volume.device", ["state"] = "needs_authorization" },
+                new JsonObject { ["id"] = "sharing.prompt", ["state"] = "available", ["scope"] = "local_confirmation" }) },
             ct, session: parent);
         await downgraded.Task.WaitAsync(ct);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device with { }) &&
+            transport.TakeMirrorRecovery(profile.Id, device) && !transport.TakeMirrorRecovery(profile.Id, device),
+            "only the live attachment can claim one recovery after a delayed sharing capability");
+        mirrors[profile.Id] = (pin, Environment.TickCount64 - 1);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device) && mirrors.Count == 0,
+            "expired mirror recovery never prompts the phone");
+        mirrors[profile.Id] = (new string('0', 64), Environment.TickCount64 + 45_000);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device) && mirrors.Count == 0,
+            "a different phone fingerprint cannot inherit viewer recovery");
         bool declinedLocally = false;
         try { await session.ReadVolumeAsync(ct); }
         catch (SrapException error) when (error.Code == "unsupported") { declinedLocally = true; }

@@ -171,7 +171,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private int _mouseButtonsState;
     private nint _heldMousePosition;
     private long _lastMouseMotionTick;
-    private HashSet<uint>? _touchContacts;
+    private Dictionary<uint, (int X, int Y, int Width, int Height, long LastMotion)>? _touchContacts;
     private char _pendingHighSurrogate;
 
     private readonly NativeGamepadReader _gamepadReader = new();
@@ -658,10 +658,19 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                 {
                     // Android releases a silent pointer after 500 ms. Only refresh a real
                     // captured press, never an idle viewer or a paused control session.
-                    if (_mouseButtonsState == 0 || GetCapture() != hwnd || !MirrorInputActive)
+                    bool mouseHeld = _mouseButtonsState != 0 && GetCapture() == hwnd;
+                    if (!MirrorInputActive || !mouseHeld && _touchContacts is not { Count: > 0 })
                         KillTimer(hwnd, MirrorHoldTimerId);
-                    else if (Environment.TickCount64 - _lastMouseMotionTick >= 120)
-                        HandleMouseMove(_heldMousePosition);
+                    else
+                    {
+                        long now = Environment.TickCount64;
+                        if (mouseHeld && now - _lastMouseMotionTick >= 120) HandleMouseMove(_heldMousePosition);
+                        if (_touchContacts is { Count: > 0 })
+                            foreach (var (id, touch) in _touchContacts)
+                                if (now - touch.LastMotion >= 120)
+                                    TouchEvent?.Invoke(ScrcpyControlMessageWriter.MotionActionMove, id,
+                                        touch.X, touch.Y, touch.Width, touch.Height, 1f, 0, 0);
+                    }
                 }
                 return 0;
 
@@ -803,7 +812,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                     ? 0 : DefWindowProc(hwnd, msg, wParam, lParam);
 
             case WmPointerCaptureChanged:
-                if (_touchContacts?.Contains((uint)wParam & 0xFFFF) == true) CancelRemotePointers(hwnd);
+                if (_touchContacts?.ContainsKey((uint)wParam & 0xFFFF) == true) CancelRemotePointers(hwnd);
                 return DefWindowProc(hwnd, msg, wParam, lParam);
 
             case WmCaptureChanged:
@@ -1171,13 +1180,20 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         {
             if (VideoCoordinateMapper.IsOutsideContentRect(point.X, point.Y, rect)) return true;
             _touchContacts ??= new();
-            if (_touchContacts.Count >= 10 || !_touchContacts.Add(id)) return true;
+            if (_touchContacts.Count >= 10 || _touchContacts.ContainsKey(id)) return true;
+            if (_mirrorControlBar && _touchContacts.Count == 0 && _mouseButtonsState == 0 && MirrorInputActive)
+                SetTimer(hwnd, MirrorHoldTimerId, 200, 0);
         }
-        else if (_touchContacts?.Contains(id) != true) return true;
+        else if (_touchContacts?.ContainsKey(id) != true) return true;
         byte action = message == WmPointerDown ? ScrcpyControlMessageWriter.MotionActionDown
             : message == WmPointerUp ? ScrcpyControlMessageWriter.MotionActionUp : ScrcpyControlMessageWriter.MotionActionMove;
-        if (message == WmPointerUp) _touchContacts!.Remove(id);
         var (x, y) = VideoCoordinateMapper.ClientToFrame(point.X, point.Y, rect, width, height);
+        if (message == WmPointerUp)
+        {
+            _touchContacts.Remove(id);
+            if (_mirrorControlBar && _touchContacts.Count == 0 && _mouseButtonsState == 0) KillTimer(hwnd, MirrorHoldTimerId);
+        }
+        else _touchContacts[id] = (x, y, width, height, Environment.TickCount64);
         TouchEvent.Invoke(action, id, x, y, width, height, message == WmPointerUp ? 0f : 1f, 0, 0);
         return true;
     }
@@ -1248,7 +1264,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         {
             if ((_mouseButtonsState & button) == 0) return;
             _mouseButtonsState &= ~button;
-            if (_mirrorControlBar && _mouseButtonsState == 0) KillTimer(hwnd, MirrorHoldTimerId);
+            if (_mirrorControlBar && _mouseButtonsState == 0 && _touchContacts is not { Count: > 0 }) KillTimer(hwnd, MirrorHoldTimerId);
             if (_mouseButtonsState == 0 && GetCapture() == hwnd) ReleaseCapture();
         }
 

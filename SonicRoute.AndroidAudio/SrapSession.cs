@@ -38,6 +38,8 @@ internal sealed partial class SrapSession : IDisposable
     internal SrapCaptureTargets? CaptureTargets => Volatile.Read(ref captureTargets);
     internal bool CaptureSilenced => Volatile.Read(ref captureSilenced);
     internal bool SupportsDynamicCaptureTargets => Capabilities.Capture?.SupportsDynamicTargets == true;
+    internal bool CanPromptSharing => Capabilities.Entries.GetValueOrDefault("sharing.prompt") is
+        { State: "available", Scope: "local_confirmation" };
     internal bool SupportsSharingTargets => Capabilities.Entries.TryGetValue("sharing.prompt", out var cap)
         && cap is { State: "available", Scope: "local_confirmation" } && cap.Limits?.GetValueOrDefault("targets") == "1";
     internal bool SupportsSharingStatus => Capabilities.Entries.TryGetValue("sharing.prompt", out var cap)
@@ -263,9 +265,8 @@ internal sealed partial class SrapSession : IDisposable
             : Task.FromException<SslStream>(new SrapException("unsupported"));
 
     internal async Task<(uint InputStreamId, string Engine, int DisplayWidth, int DisplayHeight, int Rotation, int MaxPointers, string KeysMode, string Protocol)> OpenRemoteInputAsync(
-        uint displayStreamId, CancellationToken token)
+        uint displayStreamId, uint inputStreamId, CancellationToken token)
     {
-        uint inputStreamId = AllocateStreamId();
         string requestedProtocol = SupportsInputV2 ? SrapInputProtocol.ProtocolIdV2 : SrapInputProtocol.ProtocolId;
         var result = await RequestAsync("display.input.open", "display.input", new()
         {
@@ -273,6 +274,9 @@ internal sealed partial class SrapSession : IDisposable
             ["inputStreamId"] = inputStreamId,
             ["protocol"] = requestedProtocol
         }, token).ConfigureAwait(false);
+        if (result.TryGetProperty("inputStreamId", out var echoed) &&
+            (echoed.ValueKind != JsonValueKind.Number || !echoed.TryGetUInt32(out uint actual) || actual != inputStreamId))
+            throw new SrapException("invalid_argument");
         string engine = Text(result, "engine") ?? "a11y";
         int dw = result.TryGetProperty("displayWidth", out var dwEl) && dwEl.TryGetInt32(out int dwv) ? dwv : 0;
         int dh = result.TryGetProperty("displayHeight", out var dhEl) && dhEl.TryGetInt32(out int dhv) ? dhv : 0;

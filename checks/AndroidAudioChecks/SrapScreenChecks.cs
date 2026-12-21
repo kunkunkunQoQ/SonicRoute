@@ -1,6 +1,7 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using System.Text.Json;
+using System.Threading.Channels;
 using SonicRoute.AndroidAudio;
 
 internal static partial class Program
@@ -79,6 +80,13 @@ internal static partial class Program
         rotation.Presented(1600, 720);
         Check(!rotation.Waiting && rotation.Change(Json("""{"streamId":4,"displayWidth":2400,"displayHeight":1080,"rotation":270}"""), 4)
             && !rotation.Waiting, "first matching frame resumes control and 180 degree turns clear gestures");
+        var portrait = Json("""{"streamId":4,"displayWidth":1080,"displayHeight":2400,"rotation":0}""");
+        Check(rotation.Change(portrait, 4) && rotation.Waiting && rotation.Change(landscape, 4) && !rotation.Waiting,
+            "a rapid rotation back to the visible orientation does not stall control");
+        rotation.Presented(720, 1600);
+        Check(rotation.Waiting, "a late frame from the intermediate orientation blocks mismatched touches");
+        rotation.Presented(1600, 720);
+        Check(!rotation.Waiting, "input resumes when the latest orientation is displayed again");
         var backlog = new MirrorBacklog();
         Check(!backlog.Observe(1000, 4_000_000, false) && backlog.Observe(2000, 4_151_000, false) &&
             backlog.LagUs == 150000 && !backlog.Observe(3000, 4_180_000, false), "backlog uses relative clocks and rate limits sync requests");
@@ -92,6 +100,7 @@ internal static partial class Program
             new MirrorAudioClock(8, source).Align(stamp, 1_000_000) == null, "audio clock rejects stale streams and incompatible timestamps");
         audio.Reset();
         CheckMediaReadAheadAsync().GetAwaiter().GetResult();
+        CheckDisplayCreditRecoveryAsync().GetAwaiter().GetResult();
         if (OperatingSystem.IsWindows()) CheckMirrorMouseHoldAsync().GetAwaiter().GetResult();
 
         // SrapInputProtocol normalization + binary framing checks
@@ -256,6 +265,28 @@ internal static partial class Program
         Check(still.Canceled, "failed decode drains the pending media read before returning its buffer");
     }
 
+    private static async Task CheckDisplayCreditRecoveryAsync()
+    {
+        var credits = Channel.CreateBounded<long>(new BoundedChannelOptions(1) { FullMode = BoundedChannelFullMode.DropOldest });
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var sent = new List<long>();
+        credits.Writer.TryWrite(1);
+        await SrapScreenViewer.PumpCreditsAsync(credits.Reader, async (count, ct) =>
+        {
+            sent.Add(count);
+            await Task.Yield();
+            if (sent.Count == 1)
+            {
+                credits.Writer.TryWrite(3);
+                credits.Writer.TryWrite(5);
+            }
+            if (sent.Count == 1 || sent.Count == 3) throw new SrapException("timeout");
+            if (sent.Count == 2) credits.Writer.TryWrite(7);
+            else credits.Writer.TryComplete();
+        }, timeout.Token);
+        Check(sent.SequenceEqual([1L, 5L, 7L, 7L]), "credit retries use the latest count and do not wait for another frame");
+    }
+
     private static async Task CheckMirrorMouseHoldAsync()
     {
         await using var view = new NativeVideoWindow("Hidden SRAP hold check", true, true, null,
@@ -284,7 +315,14 @@ internal static partial class Program
             for (int i = 0; i < 100 && (view.VideoClientWidth > view.VideoClientHeight) != (w > h); i++) await Task.Delay(10);
             Check((view.VideoClientWidth > view.VideoClientHeight) == (w > h), "hidden mirror follows decoded orientation");
         }
+        var pointerReset = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        view.PointerResetRequested += () => pointerReset.TrySetResult();
+        LayoutSendMessage(hwnd, 0x0201, 1, position);
         await Rotate(640, 360);
+        await pointerReset.Task.WaitAsync(TimeSpan.FromSeconds(2));
+        int afterRotation = Volatile.Read(ref moves);
+        await Task.Delay(300);
+        Check(afterRotation == Volatile.Read(ref moves), "rotation cancels the old held pointer and its refresh timer");
         await Rotate(360, 640);
         int firstReturn = view.VideoClientHeight;
         await Rotate(640, 360);

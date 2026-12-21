@@ -330,7 +330,8 @@ internal sealed class SrapScreenViewer(
     private bool activeInputV2;
     private bool inputPausedLocally;
     private bool inputPausedByPhone;
-    private bool inputOpening;
+    private uint openingInputId;
+    private bool openingPaused, openingRevoked;
     private bool mouseHoverMode;
     private bool rawKeyMode;
     private bool a11yKeyNoticeShown;
@@ -378,14 +379,13 @@ internal sealed class SrapScreenViewer(
         Exception? stopError = null;
         int remoteEnded = 0;
         var assembler = new ScreenFrameAssembler();
-        var frameChannel = Channel.CreateUnbounded<PushedFrame>(new UnboundedChannelOptions { SingleReader = true, SingleWriter = true });
+        // The negotiated credit window is at most eight units, including codec config.
+        var frameChannel = Channel.CreateBounded<PushedFrame>(new BoundedChannelOptions(8) { SingleReader = true });
         bool useMediaV2 = session.SupportsMirrorMediaV2;
         bool useCreditFlow = !useMediaV2 && session.SupportsMirrorCreditFlow;
         string activeFlow = useMediaV2 ? "media_v2" : useCreditFlow ? "credit_v1" : "pull_v1";
         string stage = "init";
-        long creditTarget = 0;
-        long creditSent = 0;
-        int creditPumping = 0;
+        Task creditTask = Task.CompletedTask;
         Task timingTask = Task.CompletedTask;
 
         void GrantChanged()
@@ -420,9 +420,14 @@ internal sealed class SrapScreenViewer(
                         Interlocked.Exchange(ref remoteEnded, 1);
                         CancelWithReason("remote_stream_canceled:" + (SrapClient.Text(body, "error") ?? "unknown"));
                     }
-                    else if (ended == Volatile.Read(ref activeInputStreamId))
+                    else
                     {
-                        DetachRemoteInput(sendClose: false, notice: null);
+                        lock (inputLock)
+                        {
+                            if (ended == openingInputId) openingRevoked = true;
+                            if (ended != activeInputStreamId) return;
+                        }
+                        DetachRemoteInput(sendClose: false, notice: null, expectedId: ended);
                         RefreshMirrorUi();
                     }
                 }
@@ -443,7 +448,10 @@ internal sealed class SrapScreenViewer(
                             throw Invalid();
                         byte[] rented = assembler.CompletePooledAndBeginNext((int)fSize);
                         if (!frameChannel.Writer.TryWrite(new PushedFrame(fSeq, rented, (int)fSize, true, fPts, fCfg, fKey)))
+                        {
                             ArrayPool<byte>.Shared.Return(rented);
+                            CancelWithReason("credit_window_exceeded");
+                        }
                     }
                     catch (SrapException err)
                     {
@@ -460,43 +468,18 @@ internal sealed class SrapScreenViewer(
             }
         }
 
-        void EnqueueCreditAck(uint streamId, long consumed, CancellationToken ct)
+        async Task SendCreditsAsync(ChannelReader<long> credits, CancellationToken ct)
         {
-            long prev;
-            do
+            try
             {
-                prev = Interlocked.Read(ref creditTarget);
-                if (consumed <= prev) return;
-            } while (Interlocked.CompareExchange(ref creditTarget, consumed, prev) != prev);
-            if (Interlocked.CompareExchange(ref creditPumping, 1, 0) != 0) return;
-            _ = Task.Run(async () =>
+                await PumpCreditsAsync(credits, (count, cancel) => session.AckDisplayCreditAsync(id, count, cancel), ct).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException)
             {
-                try
-                {
-                    while (!ct.IsCancellationRequested)
-                    {
-                        long target = Interlocked.Read(ref creditTarget);
-                        if (target <= Interlocked.Read(ref creditSent))
-                        {
-                            Interlocked.Exchange(ref creditPumping, 0);
-                            if (Interlocked.Read(ref creditTarget) > Interlocked.Read(ref creditSent)
-                                && Interlocked.CompareExchange(ref creditPumping, 1, 0) == 0)
-                                continue;
-                            return;
-                        }
-                        await session.AckDisplayCreditAsync(streamId, target, ct).ConfigureAwait(false);
-                        Interlocked.Exchange(ref creditSent, target);
-                    }
-                }
-                catch (Exception ex) when (ex is OperationCanceledException or IOException or SrapException or ObjectDisposedException)
-                {
-                    DiagnosticSink?.Invoke("SrapScreen.CreditAck", new IOException($"flow=credit_v1 target={Interlocked.Read(ref creditTarget)} err={ex.GetType().Name}:{(ex as SrapException)?.Code ?? ex.Message}"));
-                }
-                finally
-                {
-                    Interlocked.Exchange(ref creditPumping, 0);
-                }
-            });
+                if (ct.IsCancellationRequested) return;
+                DiagnosticSink?.Invoke("SrapScreen.CreditAck", ex);
+                CancelWithReason("credit_ack_failed");
+            }
         }
 
         void TryRequestSyncFrame()
@@ -528,7 +511,7 @@ internal sealed class SrapScreenViewer(
                 && session.SupportsMirrorHevc;
             int requestedFps = normStream.MaxFps;
             int requestedBitRate = normStream.VideoBitRate;
-            int requestedMaxSide = Math.Clamp(session.MirrorMaxSide, 1280, 1920);
+            int requestedMaxSide = Math.Min(session.MirrorMaxSide, 1920);
 
             bool recoverable = useMediaV2 && session.SupportsMirrorCreditFlow && HasLimit("recover");
             stage = "display.start";
@@ -551,7 +534,7 @@ internal sealed class SrapScreenViewer(
                 startParams["maxFps"] = requestedFps;
                 startParams["bitRate"] = requestedBitRate;
                 startParams["credit"] = 4;
-                if (session.MirrorMaxSide > 1280) startParams["maxSide"] = requestedMaxSide;
+                if (requestedMaxSide != 1280) startParams["maxSide"] = requestedMaxSide;
                 if (session.SupportsMirrorAbr) startParams["abr"] = true;
             }
             var opened = await session.RequestAsync("display.start", "display.mirror", startParams, token).ConfigureAwait(false);
@@ -625,7 +608,7 @@ internal sealed class SrapScreenViewer(
                         fallback["flow"] = "credit_v1";
                         fallback["credit"] = 4;
                         fallback["bitRate"] = Math.Min(requestedBitRate, AndroidStreamSettings.AppCreditMaxBitRate);
-                        if (session.MirrorMaxSide <= 1280) fallback.Remove("maxSide");
+                        if (requestedMaxSide == 1280) fallback.Remove("maxSide");
                         opened = await session.RequestAsync("display.start", "display.mirror", fallback, token).ConfigureAwait(false);
                         RegisterDisplay();
                     }
@@ -798,8 +781,14 @@ internal sealed class SrapScreenViewer(
             if (useCreditFlow)
             {
                 stage = "credit_arm";
+                int ackInterval = opened.TryGetProperty("credit", out var credit) && credit.TryGetInt32(out int windowSize)
+                    && windowSize == 1 ? 1 : 2;
                 await session.AckDisplayCreditAsync(id, 0, token).ConfigureAwait(false);
                 stage = "credit_loop";
+                // ACKs are cumulative. Keep just the latest pending count while one write is in flight.
+                var credits = Channel.CreateBounded<long>(new BoundedChannelOptions(1)
+                    { SingleReader = true, SingleWriter = true, FullMode = BoundedChannelFullMode.DropOldest });
+                creditTask = SendCreditsAsync(credits.Reader, token);
                 var merger = new ScrcpyPacketMerger();
                 bool hasVideoInput = presented > 0;
                 long expectedSeq = 0;
@@ -863,10 +852,10 @@ internal sealed class SrapScreenViewer(
                             }
                             consumed++;
                         }
-                        if (consumed - lastAcked >= 2 || consumed == 1)
+                        if (consumed - lastAcked >= ackInterval || consumed == 1)
                         {
                             lastAcked = consumed;
-                            EnqueueCreditAck(id, consumed, token);
+                            credits.Writer.TryWrite(consumed);
                         }
                     }
                     finally
@@ -925,6 +914,8 @@ internal sealed class SrapScreenViewer(
             if (!firstFrame.Task.IsCompleted)
                 firstFrame.TrySetException(new SrapException("io_failure", Volatile.Read(ref cancelReason) ?? "stream_ended_before_first_frame"));
             stop.Cancel();
+            frameChannel.Writer.TryComplete();
+            try { await creditTask.ConfigureAwait(false); } catch (Exception error) { DiagnosticSink?.Invoke("SrapScreen.CreditAck", error); }
             try { await timingTask.ConfigureAwait(false); } catch (Exception error) { DiagnosticSink?.Invoke("SrapScreen.Timing", error); }
             Volatile.Read(ref session.MirrorAudio)?.Reset();
             session.CapabilitiesChanged -= GrantChanged;
@@ -960,6 +951,20 @@ internal sealed class SrapScreenViewer(
                 finally { try { decoder?.Dispose(); } finally { renderer?.Dispose(); } }
             }
             finally { stop.Dispose(); finished(this); closed.TrySetResult(Volatile.Read(ref remoteEnded) != 0 ? null : stopError); }
+        }
+    }
+
+    internal static async Task PumpCreditsAsync(ChannelReader<long> credits, Func<long, CancellationToken, Task> send, CancellationToken ct)
+    {
+        await foreach (long count in credits.ReadAllAsync(ct).ConfigureAwait(false))
+        {
+            ct.ThrowIfCancellationRequested();
+            try { await send(count, ct).ConfigureAwait(false); }
+            catch (SrapException ex) when (ex.Code == "timeout" && !ct.IsCancellationRequested)
+            {
+                // The peer may already be waiting for credit, so no new frame can trigger a retry.
+                await send(credits.TryRead(out long latest) ? latest : count, ct).ConfigureAwait(false);
+            }
         }
     }
 
@@ -1044,8 +1049,11 @@ internal sealed class SrapScreenViewer(
         view.MirrorBarActionRequested += OnMirrorBarAction;
         view.PointerResetRequested += () =>
         {
-            lock (inputLock) touchSlotMap.Clear();
-            EnqueueInputIfActive(SrapInputProtocol.EncodePointerReset());
+            lock (inputLock)
+            {
+                touchSlotMap.Clear();
+                inputQueue?.Reset();
+            }
         };
 
         view.TouchEvent += (action, ptrId, x, y, sw, sh, pressure, actionButton, buttons) =>
@@ -1272,7 +1280,7 @@ internal sealed class SrapScreenViewer(
             case MirrorBarAction.ToggleMouseMode:
             {
                 lock (inputLock) mouseHoverMode = !mouseHoverMode;
-                EnqueueInputIfActive(SrapInputProtocol.EncodePointerReset());
+                ResetMirrorInput();
                 RefreshMirrorUi();
                 break;
             }
@@ -1320,38 +1328,41 @@ internal sealed class SrapScreenViewer(
     {
         uint dispId = Volatile.Read(ref displayStreamId);
         if (dispId == 0 || stop.IsCancellationRequested) return;
-        bool shouldOpen;
+        uint opening = 0;
         bool shouldClose;
         lock (inputLock)
         {
             bool allowed = !inputPausedLocally && session.CanOpenDisplayInput(grant);
-            shouldOpen = allowed && activeInputStreamId == 0 && !inputOpening;
             shouldClose = !allowed && activeInputStreamId != 0;
-            if (shouldOpen) inputOpening = true;
+            if (allowed && activeInputStreamId == 0 && openingInputId == 0)
+            {
+                opening = openingInputId = session.AllocateStreamId();
+                openingPaused = openingRevoked = false;
+            }
         }
         if (shouldClose)
         {
             DetachRemoteInput(sendClose: true, notice: null);
             RefreshMirrorUi();
         }
-        else if (shouldOpen)
+        else if (opening != 0)
         {
-            _ = OpenRemoteInputChannelAsync(dispId);
+            _ = OpenRemoteInputChannelAsync(dispId, opening);
         }
     }
 
-    private async Task OpenRemoteInputChannelAsync(uint dispId)
+    private async Task OpenRemoteInputChannelAsync(uint dispId, uint inputId)
     {
         try
         {
-            var opened = await session.OpenRemoteInputAsync(dispId, stop.Token).ConfigureAwait(false);
+            var opened = await session.OpenRemoteInputAsync(dispId, inputId, stop.Token).ConfigureAwait(false);
             var q = new SrapInputQueue();
             var pumpCts = CancellationTokenSource.CreateLinkedTokenSource(stop.Token);
             bool useV2 = opened.Protocol == SrapInputProtocol.ProtocolIdV2;
             lock (inputLock)
             {
-                inputOpening = false;
-                if (stop.IsCancellationRequested || inputPausedLocally || Volatile.Read(ref displayStreamId) != dispId ||
+                openingInputId = 0;
+                if (openingRevoked || stop.IsCancellationRequested || inputPausedLocally || Volatile.Read(ref displayStreamId) != dispId ||
                     activeInputStreamId != 0 || !session.CanOpenDisplayInput(grant))
                 {
                     q.Dispose();
@@ -1362,7 +1373,7 @@ internal sealed class SrapScreenViewer(
                 activeInputStreamId = opened.InputStreamId;
                 activeInputEngine = opened.Engine;
                 activeInputV2 = useV2;
-                inputPausedByPhone = false;
+                inputPausedByPhone = openingPaused;
                 transientNotice = null;
                 inputQueue = q;
                 inputPumpCts = pumpCts;
@@ -1394,7 +1405,9 @@ internal sealed class SrapScreenViewer(
         }
         catch (Exception ex) when (ex is SrapException or OperationCanceledException or IOException or ObjectDisposedException)
         {
-            lock (inputLock) inputOpening = false;
+            lock (inputLock) openingInputId = 0;
+            if (!session.Token.IsCancellationRequested && ex is SrapException { Code: "timeout" or "invalid_argument" })
+                await CloseInputStreamFireAndForgetAsync(inputId).ConfigureAwait(false);
             RefreshMirrorUi();
         }
     }
@@ -1408,6 +1421,13 @@ internal sealed class SrapScreenViewer(
         bool matched;
         lock (inputLock)
         {
+            // The phone can publish lock/revoke state before display.input.open finishes.
+            if (evStreamId != 0 && evStreamId == openingInputId)
+            {
+                if (state is "paused" or "active") openingPaused = state == "paused";
+                if (state == "revoked") openingRevoked = true;
+                return;
+            }
             matched = evStreamId == activeInputStreamId && activeInputStreamId != 0;
             if (!matched) return;
             switch (state)
@@ -1421,7 +1441,6 @@ internal sealed class SrapScreenViewer(
                     inputPausedByPhone = true;
                     break;
                 case "degraded":
-                    inputPausedByPhone = false;
                     if (!string.IsNullOrEmpty(engine)) activeInputEngine = engine;
                     if (engine != "privileged") { rawKeyMode = false; mouseHoverMode = false; }
                     if (reason is "miui_input_denied" or "miui_security_input_disabled")
@@ -1438,7 +1457,7 @@ internal sealed class SrapScreenViewer(
             string? notice = reason == "user_stopped" ? labels.StoppedOnPhoneNotice
                 : reason is "miui_input_denied" or "miui_security_input_disabled" ? labels.DegradedMiuiNotice
                 : null;
-            DetachRemoteInput(sendClose: false, notice: notice);
+            DetachRemoteInput(sendClose: false, notice: notice, expectedId: evStreamId);
         }
         RefreshMirrorUi();
     }
@@ -1466,6 +1485,7 @@ internal sealed class SrapScreenViewer(
             if (notice != null) transientNotice = notice;
         }
         Volatile.Read(ref window)?.SetPreferText(true);
+        if (prevId != 0) Volatile.Read(ref window)?.ResetPointers();
         try { prevPump?.Cancel(); } catch (ObjectDisposedException) { }
         prevPump?.Dispose();
         prevQueue?.Dispose();

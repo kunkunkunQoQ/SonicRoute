@@ -328,9 +328,16 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     internal bool TakeMirrorRecovery(string id, AndroidDevice device)
     {
         lock (gate)
-            return online.TryGetValue(id, out var current) && current.Device == device &&
-                interruptedMirrors.Remove(id, out var pending) && current.Fingerprint == pending.Pin &&
-                Environment.TickCount64 < pending.Expires && !current.Session.Token.IsCancellationRequested;
+        {
+            if (!interruptedMirrors.TryGetValue(id, out var pending) || !online.TryGetValue(id, out var current) ||
+                !ReferenceEquals(current.Device, device) || current.Session.Token.IsCancellationRequested) return false;
+            bool valid = current.Fingerprint == pending.Pin && Environment.TickCount64 < pending.Expires &&
+                current.Session.ScreenGrant == null;
+            // A replacement session can advertise the prompt in a later capability update.
+            if (valid && !current.Session.CanPromptSharing) return false;
+            interruptedMirrors.Remove(id);
+            return valid;
+        }
     }
 
     private async Task MonitorAsync(string id, Attachment attachment, Action<string, string, string?> onSharingState)
@@ -346,7 +353,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
                     online.Remove(id);
                     if (attachment.Session.InterruptedMirror && error is null or "io_failure" or "timeout")
                         interruptedMirrors[id] = (attachment.Fingerprint, Environment.TickCount64 + 45_000);
-                    else interruptedMirrors.Remove(id);
+                    else if (error is not (null or "io_failure" or "timeout")) interruptedMirrors.Remove(id);
                 }
                 if (error == "permission_lost")
                 {

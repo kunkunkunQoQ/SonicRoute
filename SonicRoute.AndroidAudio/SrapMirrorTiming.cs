@@ -8,8 +8,13 @@ internal sealed class MirrorRotation
     private (int Width, int Height, int Rotation) geometry;
     private int shownDirection;
     private long waitUntil;
-
-    internal bool Waiting => Environment.TickCount64 < Volatile.Read(ref waitUntil);
+    internal bool Waiting
+    {
+        get
+        {
+            lock (this) return Environment.TickCount64 < waitUntil && shownDirection != geometry.Width.CompareTo(geometry.Height);
+        }
+    }
 
     internal bool Change(JsonElement message, uint stream)
     {
@@ -22,7 +27,9 @@ internal sealed class MirrorRotation
         {
             if (geometry == (w, h, r)) return false;
             geometry = (w, h, r);
-            Volatile.Write(ref waitUntil, shownDirection == w.CompareTo(h) ? 0 : Environment.TickCount64 + 1000);
+            // The two sockets may deliver an intermediate frame even after a rapid turn back.
+            // Bound the guard for devices that keep the original encoded canvas (letterboxing).
+            waitUntil = Environment.TickCount64 + 3500;
             return true;
         }
     }
@@ -30,10 +37,7 @@ internal sealed class MirrorRotation
     internal void Presented(int w, int h)
     {
         lock (this)
-        {
             shownDirection = w.CompareTo(h);
-            if (shownDirection == geometry.Width.CompareTo(geometry.Height)) Volatile.Write(ref waitUntil, 0);
-        }
     }
 }
 
