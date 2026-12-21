@@ -114,7 +114,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private string? _panelOutputId;
     private int _masterVolume = 100;
     private bool _masterMuted;
-    private bool _globalPlaybackMuted;
     private bool _globalMicMuted;
     private bool _micKnown;
 
@@ -309,7 +308,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             string? defId = null;
             int masterVol = 100;
             bool masterMute = false;
-            bool globalPlaybackMuted = false;
             bool micMuted = false;
             bool micKnown = false;
             var newRows = new List<AppRowState>();
@@ -327,15 +325,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     masterMute = mv.Muted;
                 }
                 catch { }
-
-                if (render.Length > 0)
-                {
-                    try
-                    {
-                        globalPlaybackMuted = render.All(d => _host.Audio.Volume(Flow.Render, d.Id).Muted);
-                    }
-                    catch { }
-                }
 
                 // Live capture mute state always synced to match WPF QuickPanelModernWindow
                 try
@@ -477,7 +466,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 if (!_draggingMaster && readRevision == _host.EndpointWriteRevision && !_host.EndpointVolumePending(masterId))
                     _masterVolume = masterVol;
                 _masterMuted = masterMute;
-                _globalPlaybackMuted = globalPlaybackMuted;
                 _globalMicMuted = micMuted;
                 _micKnown = micKnown;
                 _smoothedPeaks.Clear();
@@ -1080,7 +1068,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             _scroll.Draw(g, theme, _hit, "qp.scroll", listRect);
         }
 
-        // 7. Footer Toolbar (Global Mute, Mic Mute, Full UI)
+        // 7. Footer Toolbar (Mic Mute, Full UI)
         RenderFooterBar(g, theme, new UiRect(padX, footerTop, innerW, footerH));
     }
 
@@ -1708,26 +1696,19 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         float extra = Math.Min(rect.Width * .35f, 48 * PluginUi.Shared("quickpanel.footer").Count());
         if (extra > 0 && PluginPainter.Shared(this, g, theme, new(rect.Right - extra, rect.Y, extra, rect.Height), "quickpanel.footer"))
             rect = rect.Deflate(0, 0, extra + 4, 0);
-        string muteLabel = L10n.T("Qp.GlobalMute");
         string micLabel = L10n.T("Qp.MicMute");
         string mainLabel = L10n.T("Qp.FullUi");
-        float available = rect.Width - 2f * gap;
-        float muteWidth = MeasureToolButton(muteLabel, available);
+        float available = MathF.Max(0f, rect.Width - gap);
         float micWidth = MeasureToolButton(micLabel, available);
         float mainWidth = MeasureToolButton(mainLabel, available);
-        float labelWidth = muteWidth + micWidth + mainWidth;
-        float spare = MathF.Max(0f, available - labelWidth) / 3f;
-        float scale = MathF.Min(1f, available / labelWidth);
-        muteWidth = muteWidth * scale + spare;
+        float labelWidth = micWidth + mainWidth;
+        float spare = MathF.Max(0f, available - labelWidth) / 2f;
+        float scale = labelWidth > 0f ? MathF.Min(1f, available / labelWidth) : 1f;
         micWidth = micWidth * scale + spare;
         mainWidth = mainWidth * scale + spare;
-        float left = rect.X;
-        DrawToolButton(g, theme, "qp.globalmute", new UiRect(left, rect.Y, muteWidth, 28), muteLabel,
-            active: _globalPlaybackMuted, toggle: true);
-        left += muteWidth + gap;
-        DrawToolButton(g, theme, "qp.mic", new UiRect(left, rect.Y, micWidth, 28), micLabel,
+        DrawToolButton(g, theme, "qp.mic", new UiRect(rect.X, rect.Y, micWidth, 28), micLabel,
             enabled: _micKnown, active: _globalMicMuted, toggle: true);
-        DrawToolButton(g, theme, "qp.settings", new UiRect(left + micWidth + gap, rect.Y, mainWidth, 28), mainLabel);
+        DrawToolButton(g, theme, "qp.settings", new UiRect(rect.X + micWidth + gap, rect.Y, mainWidth, 28), mainLabel);
     }
 
     private static float MeasureToolButton(string label, float available) =>
@@ -2167,9 +2148,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 Hide();
                 (_onOpenMain ?? _host.OpenProductMain)();
                 break;
-            case "qp.globalmute":
-                ToggleGlobalOutputMute();
-                break;
             case "qp.mic":
                 ToggleGlobalMicMute();
                 break;
@@ -2481,41 +2459,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             catch
             {
                 _host.PostContinuation(_host.ReportAudioWriteFailure);
-            }
-        });
-    }
-
-    private void ToggleGlobalOutputMute()
-    {
-        _globalPlaybackMuted = !_globalPlaybackMuted;
-        _masterMuted = _globalPlaybackMuted;
-        _outputVolumesPopup?.SyncEndpointState(null, null, _globalPlaybackMuted);
-        Invalidate();
-
-        _host.SubmitPanelAudio(() =>
-        {
-            try
-            {
-                bool muted = _host.Audio.GlobalPlaybackMute(null);
-                _host.PostContinuation(() =>
-                {
-                    if (IsDisposed) return;
-                    _globalPlaybackMuted = muted;
-                    _masterMuted = muted;
-                    _outputVolumesPopup?.SyncEndpointState(null, null, muted);
-                    _host.PublishOsd(L10n.T("Qp.AllApps"), L10n.T(muted ? "Qp.GlobalMuted" : "Qp.GlobalUnmuted"),
-                        muted: muted, success: true);
-                    if (IsVisible) Invalidate();
-                });
-            }
-            catch
-            {
-                _host.PostContinuation(() =>
-                {
-                    if (IsDisposed) return;
-                    _host.PublishOsd(L10n.T("Qp.AllApps"), L10n.T("Tray.AudioUnavailable"), success: false);
-                    RefreshData();
-                });
             }
         });
     }

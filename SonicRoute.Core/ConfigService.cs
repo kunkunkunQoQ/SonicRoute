@@ -162,8 +162,6 @@ namespace SonicRoute.Core
             string.Equals(hidden, id, StringComparison.OrdinalIgnoreCase)
             || (AudioService.IsSystemDefault(id) && AudioService.IsSystemDefault(hidden));
 
-        public bool StartMinimized { get; set; } = true;
-
         /// <summary>Portable editions check once at startup when the last attempt is at least 24 hours old.</summary>
         public bool AutoCheckUpdates { get; set; } = false;
         public string IgnoredUpdateVersion { get; set; } = "";

@@ -566,27 +566,6 @@ internal sealed partial class ProductAudio : IDisposable
         catch { group.Dispose(); throw; }
     }
 
-    internal bool GlobalPlaybackMute(bool? set = null)
-    {
-        lock (_volumeGate)
-        {
-            var devices = Devices(Flow.Render);
-            if (devices.Length == 0) throw new InvalidOperationException("No render endpoints.");
-            bool target = set ?? !devices.All(d => Volume(Flow.Render, d.Id).Muted);
-            Exception? failure = null;
-            foreach (var d in devices)
-            {
-                try { VolumeCore(Flow.Render, d.Id, 0, null, target, 0, false); }
-                catch (Exception error) { failure ??= error; }
-            }
-            if (failure != null) throw new InvalidOperationException("One or more playback writes failed.", failure);
-            var final = Devices(Flow.Render);
-            if (final.Length == 0 || !final.All(d => Volume(Flow.Render, d.Id).Muted == target))
-                throw new InvalidOperationException("Playback mute state changed during operation.");
-            return target;
-        }
-    }
-
     internal bool GlobalMicMute(bool? set)
     {
         lock (_volumeGate)

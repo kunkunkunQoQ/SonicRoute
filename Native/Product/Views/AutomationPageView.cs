@@ -900,23 +900,24 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         g.DrawLine(cx, cy, cardRect.Right - pad, cy, t.Border.WithAlphaFraction(0.60f), 1f, roundCaps: false);
         cy += 7f;
 
+        float dynamicTopY = cy;
         if (rule.Trigger == AutoRuleTrigger.Hotkey)
         {
-            g.DrawText(L10n.T("Auto.Hotkey"), new UiRect(cx, cy, hkLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-            var hkRect = new UiRect(cx + hkLabelW, cy, MathF.Max(80f, innerW - hkLabelW), ctrlH);
+            g.DrawText(L10n.T("Auto.Hotkey"), new UiRect(cx, dynamicTopY, hkLabelW - 4f, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            var hkRect = new UiRect(cx + hkLabelW, dynamicTopY, MathF.Max(80f, innerW - hkLabelW), ctrlH);
             string hkLabel = _capturingHotkey
                 ? L10n.T("Auto.HotkeyCapturing")
                 : string.IsNullOrWhiteSpace(rule.Hotkey) ? L10n.T("Auto.HotkeyUnbound") : rule.Hotkey;
             HotkeyBinding.Draw(g, t, hit, "edit.hk.rec", hkRect, hkLabel);
             RegisterBtn("edit.hk.rec", hkRect, _editorViewport, hit, ToggleHotkeyCapture);
 
-            cy += ctrlH + 4f;
-            g.DrawText(hkHintText, new UiRect(hkRect.X, cy, hkRect.Width, hkHintH),
+            float hkY = dynamicTopY + ctrlH + 4f;
+            g.DrawText(hkHintText, new UiRect(hkRect.X, hkY, hkRect.Width, hkHintH),
                 t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
             if (hasConflict)
             {
-                cy += hkHintH + 4f;
-                g.DrawText(L10n.T("Auto.HotkeyConflict"), new UiRect(hkRect.X, cy, hkRect.Width, hkConflictH),
+                hkY += hkHintH + 4f;
+                g.DrawText(L10n.T("Auto.HotkeyConflict"), new UiRect(hkRect.X, hkY, hkRect.Width, hkConflictH),
                     t.Fail, 11f, 600, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
             }
         }
@@ -991,7 +992,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
 
         if (supportsAutoRestore || supportsCooldown)
         {
-            float optY = cy + dynamicH;
+            float optY = dynamicTopY + dynamicH;
             if (supportsAutoRestore)
             {
                 optY += 8f;
@@ -1028,9 +1029,11 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                         actions.Invalidate();
                     }, maxLength: 6);
                 }, UiCursorKind.IBeam, L10n.T("Auto.CooldownHint"));
-                g.DrawText(L10n.T("Auto.DelayUnit"), new UiRect(cdRect.Right + 6f, optY, 44f, 30f),
+                string delayUnit = L10n.T("Auto.DelayUnit");
+                float unitW = MathF.Max(24f, MeasureAutoTextWidth(delayUnit, 11.5f) + 4f);
+                g.DrawText(delayUnit, new UiRect(cdRect.Right + 6f, optY, unitW, 30f),
                     t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-                float hintX = cdRect.Right + 52f;
+                float hintX = cdRect.Right + 6f + unitW + 8f;
                 float hintW = cx + innerW - hintX;
                 if (hintW >= 90f)
                 {
@@ -1122,9 +1125,14 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 var choices = PluginHost.Current?.Nodes("automation_condition")
                     .Select(p => new ComboChoice(p.Slot.Address(p.Node), p.Slot.Manifest.Title + " · " + p.Node.Label)).ToArray() ?? [];
                 string tag = "edit.cond.plugin." + idx;
-                UiPrimitives.DrawComboBox(g, t, hit, tag, box, choices.FirstOrDefault(c => c.Key == cond.Target).Label ?? cond.Target, fontSize: 11.5f);
-                RegisterBtn(tag, box, _editorViewport, hit, () => actions.ShowCombo(box, choices, cond.Target,
-                    c => { cond.Target = c.Key; actions.Invalidate(); }));
+                string caption = choices.FirstOrDefault(c => c.Key == cond.Target).Label
+                    ?? (string.IsNullOrWhiteSpace(cond.Target) ? L10n.T("Plugin.Pick") : cond.Target);
+                UiPrimitives.DrawComboBox(g, t, hit, tag, box, caption, fontSize: 11.5f);
+                RegisterBtn(tag, box, _editorViewport, hit, () =>
+                {
+                    if (choices.Length == 0) actions.ShowNotice(L10n.T("History.Reason.plugin_unavailable"));
+                    else actions.ShowCombo(box, choices, cond.Target, c => { cond.Target = c.Key; actions.Invalidate(); });
+                });
             }
             else if (cond.Kind == AutoRuleConditionKind.ProcessRunning)
             {
@@ -1199,18 +1207,24 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
 
     private void OpenConditionKindCombo(UiRect anchor, AutoRuleCondition cond)
     {
-        var choices = new[]
+        var choices = new List<ComboChoice>
         {
             new ComboChoice("0", L10n.T("Auto.ConditionDevice")),
             new ComboChoice("1", L10n.T("Auto.ConditionProcess")),
             new ComboChoice("2", L10n.T("Auto.ConditionTime")),
-            new ComboChoice("3", L10n.T("Plugin.Condition")),
         };
+        if (PluginHost.Current?.Nodes("automation_condition").Any() == true || cond.Kind == AutoRuleConditionKind.Plugin)
+            choices.Add(new ComboChoice("3", L10n.T("Plugin.Condition")));
         actions.ShowCombo(anchor, choices, ((int)cond.Kind).ToString(CultureInfo.InvariantCulture), p =>
         {
             if (int.TryParse(p.Key, out int val))
             {
-                cond.Kind = (AutoRuleConditionKind)val;
+                var nextKind = (AutoRuleConditionKind)val;
+                if (cond.Kind != nextKind)
+                {
+                    cond.Kind = nextKind;
+                    cond.Target = "";
+                }
                 if (cond.Kind == AutoRuleConditionKind.TimeWindow)
                 {
                     if (string.IsNullOrWhiteSpace(cond.StartTime)) cond.StartTime = "22:00";

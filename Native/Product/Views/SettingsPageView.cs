@@ -803,10 +803,10 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         bool packaged = actions.Host.EnvironmentInfo.IsPackaged;
         const float tileH = 36f, tileGap = 8f;
         float maxStartupW = MathF.Max(
-            MathF.Max(MeasureTextW(L10n.T("St.AutoStart"), 12f), MeasureTextW(L10n.T("St.StartMinimized"), 12f)),
+            MeasureTextW(L10n.T("St.AutoStart"), 12f),
             MeasureTextW(L10n.T("St.StartPanel"), 12f));
-        bool threeCols = maxStartupW + 79f <= (innerW - 2f * tileGap) / 3f;
-        float startupGridH = threeCols ? tileH : 3f * tileH + 2f * tileGap;
+        bool twoCols = maxStartupW + 79f <= (innerW - tileGap) * 0.5f;
+        float startupGridH = twoCols ? tileH : 2f * tileH + tileGap;
 
         var langs = L10n.SupportedLanguages;
         if (!ReferenceEquals(_languageChoices, langs))
@@ -862,18 +862,15 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         cy += 30f;
 
         bool autoStart = packaged ? cfg.AutoStartStore : actions.Host.AutoStartEnabled;
-        float sTileW = threeCols ? (innerW - 2f * tileGap) / 3f : innerW;
-        UiRect TileRect(int idx) => threeCols
+        float sTileW = twoCols ? (innerW - tileGap) * 0.5f : innerW;
+        UiRect TileRect(int idx) => twoCols
             ? new UiRect(cx + idx * (sTileW + tileGap), cy, sTileW, tileH)
             : new UiRect(cx, cy + idx * (tileH + tileGap), sTileW, tileH);
 
         DrawCompactSwitchTile(g, t, hit, "st.autostart", TileRect(0), UiIcon.Power,
             L10n.T("St.AutoStart"), L10n.T("Settings.AutoStartHint"), autoStart,
             () => { if (!_autoStartBusy) ToggleAutoStart(!autoStart); }, register);
-        DrawCompactSwitchTile(g, t, hit, "st.startmin", TileRect(1), UiIcon.Monitor,
-            L10n.T("St.StartMinimized"), L10n.T("Settings.StartMinimizedHint"), cfg.StartMinimized,
-            () => { cfg.StartMinimized = !cfg.StartMinimized; actions.CommitSettings(notify: true); }, register);
-        DrawCompactSwitchTile(g, t, hit, "st.startpanel", TileRect(2), UiIcon.Application,
+        DrawCompactSwitchTile(g, t, hit, "st.startpanel", TileRect(1), UiIcon.Application,
             L10n.T("St.StartPanel"), L10n.T("Settings.StartPanelHint"), cfg.StartPanelOnStart,
             () => { cfg.StartPanelOnStart = !cfg.StartPanelOnStart; actions.CommitSettings(notify: true); }, register);
         cy += startupGridH;
