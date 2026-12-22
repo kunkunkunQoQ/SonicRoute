@@ -689,7 +689,7 @@
         "SonicRoute.AndroidAudio/AdbSocketClient.cs",
         "SonicRoute.AndroidAudio/AdbKeyStore.cs",
         "SonicRoute.AndroidAudio/Spake25519.cs",
-        "SonicRoute.AndroidAudio/SspiPairingTls.cs",
+        "SonicRoute.AndroidAudio/AdbPairingTls.cs",
         "SonicRoute.AndroidAudio/AndroidMdnsDiscovery.cs",
         "SonicRoute.AndroidAudio/AndroidConnectionManager.cs",
         "SonicRoute.AndroidAudio/AndroidPhoneStore.cs",
@@ -706,7 +706,7 @@
         "ArbitratedAdbTransport",
         "WinUsbAdbLink",
         "Spake25519",
-        "SspiPairingTls",
+        "AdbPairingTls",
         "AndroidMdnsDiscovery",
         "AndroidConnectionManager",
         "AndroidPhoneStore",
@@ -1276,7 +1276,7 @@
         "Native/Product/WindowsLink/WindowsLinkProtocol.cs",
         "Native/Product/WindowsLink/WindowsLinkRelayTransport.cs",
         "SonicRoute.AndroidAudio/Spake25519.cs",
-        "SonicRoute.AndroidAudio/SspiPairingTls.cs",
+        "SonicRoute.AndroidAudio/AdbPairingTls.cs",
         "SonicRoute.AndroidAudio/AndroidCompatibilityLog.cs",
         "SonicRoute.AndroidAudio/AirPlay/AirPlayListenerPorts.cs",
         "packaging/Store/AppxManifest.xml",
@@ -1289,7 +1289,7 @@
         "WindowsLinkProtocol",
         "WindowsLinkRelayTransport",
         "Spake25519",
-        "SspiPairingTls",
+        "AdbPairingTls",
         "AndroidCompatibilityLog",
         "AirPlayListenerPorts"
       ],
@@ -1522,7 +1522,7 @@
     {
       "subsystem": "Android ADB (Windows Full)",
       "ports": "USB WinUSB or LAN _adb-tls-connect._tcp.local; separate pairing and connect ports. Existing local ADB server: 127.0.0.1:5037.",
-      "crypto": "SPAKE2/Edwards25519 + AES-128-GCM + TLS 1.3 (Windows SSPI SChannel) for wireless pairing/connect",
+      "crypto": "Wireless pairing: TLS 1.3 (Bouncy Castle) + SPAKE2/Edwards25519 + AES-128-GCM; wireless connect: TLS 1.3 (.NET SslStream on Windows Schannel)",
       "firewallAndScope": "Same LAN or USB cable; no phone APK or external adb.exe required; DnsServiceBrowse avoids startup firewall prompts when AirPlay is off."
     },
     {
