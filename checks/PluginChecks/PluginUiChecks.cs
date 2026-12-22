@@ -61,8 +61,38 @@ internal static class PluginUiChecks
         input.Clear();
     }
 
+    private static void CheckControlCursors(Action<bool, string> check)
+    {
+        var empty = Json("{}");
+        UiElement Element(string type) => new(empty, default, type, "test", "", "");
+        string[] handControls = [
+            "button", "accent_button", "secondary_button", "icon_button", "menu_button", "toggle", "checkbox",
+            "radio", "settings_switch", "segmented", "tabs", "select", "slider", "range_slider", "volume_slider",
+            "value_slider", "knob", "numeric", "color_picker", "device_picker", "app_picker", "file_picker",
+            "folder_picker", "group_picker", "hotkey_recorder"
+        ];
+        foreach (string type in handControls)
+        {
+            var node = Element(type);
+            check(node.IsInteractive && PluginInput.ParseCursor(null, node) == UiCursorKind.Hand, type + " default hand");
+        }
+        foreach (string type in new[] { "text_input", "search" })
+        {
+            var node = Element(type);
+            check(node.IsInteractive && PluginInput.ParseCursor(null, node, "@more") == UiCursorKind.IBeam &&
+                PluginInput.ParseCursor(null, node, "@grip") == UiCursorKind.SizeNS &&
+                PluginInput.ParseCursor("arrow", node, "@grip") == UiCursorKind.Arrow, type + " cursor precedence");
+        }
+        var rail = Element("dock_rail");
+        var text = Element("text");
+        check(!rail.IsInteractive && PluginInput.ParseCursor(null, rail) == UiCursorKind.Hand &&
+            !text.IsInteractive && PluginInput.ParseCursor(null, text) == UiCursorKind.Arrow &&
+            PluginInput.ParseCursor(null, text, "@collapse") == UiCursorKind.Hand, "region and rail cursor exceptions");
+    }
+
     internal static void Run(PluginSlot slot,PluginSession session,Action<bool,string> check,Action<Action,string> reject)
     {
+        CheckControlCursors(check);
         var tree=new PluginUiTree(Json("""
         {"state":{"count":2,"show":true,"level":0.5},"components":{"cell":{"type":"slider","weight":1,"$bind":"knob$index"}},
         "root":{"type":"row","padding":10,"gap":10,"children":[{"for":"count","template":{"use":"cell"}},

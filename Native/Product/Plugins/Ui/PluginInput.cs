@@ -78,11 +78,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         "nesw" or "nesw-resize" => UiCursorKind.SizeNESW,
         _ => region == "@grip" ? UiCursorKind.SizeNS :
              n.Type is "text_input" or "search" ? UiCursorKind.IBeam :
-             region is "@collapse" or "@more" || n.Type is "button" or "accent_button" or "secondary_button" or "icon_button"
-                 or "menu_button" or "toggle" or "checkbox" or "radio" or "settings_switch" or "segmented" or "tabs"
-                 or "select" or "slider" or "range_slider" or "volume_slider" or "value_slider" or "knob" or "numeric"
-                 or "color_picker" or "device_picker" or "app_picker" or "file_picker" or "folder_picker" or "group_picker"
-                 or "hotkey_recorder" or "dock_rail"
+             region is "@collapse" or "@more" || n.IsInteractive || n.Type == "dock_rail"
                  || n.Data.Str("openPage") != "" || n.Data.Str("onClick") != ""
                  ? UiCursorKind.Hand : UiCursorKind.Arrow
     };

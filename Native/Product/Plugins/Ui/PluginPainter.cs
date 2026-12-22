@@ -108,10 +108,7 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         string value = n.Value(view.Tree, context);
         bool Flag(string name) => data.Flag(name) || view.Tree.State.GetValueOrDefault(data.Str(name)) is "true" or "1" or "True";
         enabled &= !Flag("disabled");
-        bool interactive = n.Type is "button" or "toggle" or "slider" or "range_slider" or "knob" or "segmented" or "select" or
-            "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
-            "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or
-            "volume_slider" or "value_slider" or "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs";
+        bool interactive = n.IsInteractive;
         bool gestures = data.Flag("keyboard") || data.Str("tooltip") != "" || data.Str("openPage") != "" || data.Str("onClick") != "" || data.Str("onDoubleClick") != "" || data.Str("onRightClick") != "" ||
             data.Str("onDrop") != "" || data.Str("onDrag") != "" || data.Str("onWheel") != "" ||
             data.Str("onEnter") != "" || data.Str("onLeave") != "" || data.Str("onScroll") != "" ||

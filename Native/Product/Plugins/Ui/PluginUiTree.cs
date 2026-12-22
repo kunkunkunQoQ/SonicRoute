@@ -197,6 +197,10 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
 {
     internal readonly JsonElement Data = data, Style = style;
     internal readonly string Type = type, Id = id, Bind = bind, Text = text;
+    internal bool IsInteractive => Type is "button" or "toggle" or "slider" or "range_slider" or "knob" or "segmented" or "select" or
+        "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
+        "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or
+        "volume_slider" or "value_slider" or "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs";
     internal readonly List<UiElement> Children = [];
     internal UiTextSegment[]? Segments;
     internal AnalysisTarget AudioSource;
