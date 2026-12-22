@@ -619,14 +619,14 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (pageFrame)
         {
             // End on the live layout so text and borders use native pixel alignment.
-            if (!PageMotionRunning || count != 0 || _pageViewport.IsEmpty || !_hasPageSnapshot || !RenderOverlayBounds.IsEmpty)
+            if (!PageMotionRunning || count != 0 || _pageViewport.IsEmpty || _pageMotionPatch.IsEmpty || !RenderOverlayBounds.IsEmpty)
                 return true;
-            patches[count++] = _pageViewport;
+            patches[count++] = _pageMotionPatch;
         }
         if (navFrame)
         {
-            if (_navigationPatch.IsEmpty) return true;
-            patches[count++] = _navigationPatch;
+            if (_navigationMotionPatch.IsEmpty) return true;
+            patches[count++] = _navigationMotionPatch;
         }
         if (themeFrame)
         {

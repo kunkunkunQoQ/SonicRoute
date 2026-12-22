@@ -67,15 +67,15 @@ internal sealed partial class MainWindowShell
 
     protected override void OnRenderAnimationPatch(D2dTarget g, UiRect patch)
     {
-        if (patch == _pageViewport)
+        if (patch == _pageMotionPatch)
         {
             DrawPageMotionPatch(g);
             return;
         }
 
         DrawMainBackdrop(g, new UiRect(0, 0, WidthDip, HeightDip), 0f);
-        if (patch == _navigationPatch || patch == ThemeSwitchPatch) DrawNavigationBackdrop(g, _navigationBounds);
-        if (patch == _navigationPatch) DrawNavigationItems(g, registerTargets: false);
+        if (patch == _navigationMotionPatch || patch == ThemeSwitchPatch) DrawNavigationBackdrop(g, _navigationBounds);
+        if (patch == _navigationMotionPatch) DrawNavigationItems(g, registerTargets: false);
         else if (patch == ThemeSwitchPatch) DrawThemeSelector(g, registerTargets: false);
         else if (_activePage is IViewAnimationPatch page) page.RenderAnimationPatch(g, _theme, patch);
     }
