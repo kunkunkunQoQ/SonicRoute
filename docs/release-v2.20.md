@@ -1,6 +1,6 @@
-# 🎧 SonicRoute v2.20（Beta 预发布说明）
+# 🎧 SonicRoute v2.20
 
-> **状态**：Beta 分支源码说明（**尚未正式发布 / 未打 `v2.20` tag**）。当前 GitHub 已发布的最新正式版仍为 [v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10)，Android 最新已发布正式版仍为 [v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3)。正式构建并发布后，将补齐发布日期、资产下载直链与 SHA-256。
+> **发布准备说明**：本文按 **SonicRoute `2.20` 正式版**与 **Android `1.4`** 目标发布整理（当前仓库尚未打 `v2.20` tag，发布后将补充发布日期、下载直链与 SHA-256；此前已发布的正式版为 [v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) 与 [Android v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3)）。
 >
 > **主题** 原生插件系统、自动化扩展（9 种触发 / 42 项动作）、双通道更新统一、UI 与资源生命周期优化、Windows Link 盘符共享与 Android 1.4 联动 · [📥 GitHub 发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [🧩 插件仓库](https://github.com/kunkunkunQoQ/SonicRoute-Plugins) · [📖 插件协议](PLUGIN_PROTOCOL.md) · [🤖 AI 插件速查](AI_PLUGIN_GUIDE.md)
 
@@ -41,14 +41,14 @@
 ### 4. Full · 整机传声到手机、Android 1.4 联动与 ADB 加固
 
 - **「电脑全部声音」到手机**：展开快速面板中的手机伴随窗，将主音量左侧的喇叭图标拖入手机列表区，即可开启「双端同时播放」（支持 USB ADB、无线 ADB 与手机 App）。「电脑全部声音」同时进入快速面板与路由画布，支持音量、静音、分组、多路转发、各路增益与自动化；手机 App 单次接收一路音轨，点击展开行可退出停止。
-- **热点发现（Android 1.4 预发布）**：电脑连接手机热点后，可在配对卡片查找附近手机或手填 IP:端口并核对 8 位验证码；发现探测仅向当前 Wi-Fi 子网网关单播 UDP `41077`。
-- **低打扰授权与整屏操控（Android 1.4 预发布）**：配合 Android 1.4 支持顶部共享请求横幅（直点允许/拒绝）与可配置授权复用时长（本次连接会话 / 停播后 15 分钟 / 停播后 1 分钟）。App 系统投屏新增可选整屏远程操控（`display.input`、`input_v1` 独立二进制输入流，支持 Shizuku/Root 原生输入与零后台事件无障碍双引擎；独立应用虚拟屏 `display.virtual` 仍需 ADB）。
+- **热点发现（Android 1.4）**：电脑连接手机热点后，可在配对卡片查找附近手机或手填 IP:端口并核对 8 位验证码；发现探测仅向当前 Wi-Fi 子网网关单播 UDP `41077`。
+- **低打扰授权与整屏操控（Android 1.4）**：配合 Android 1.4 支持顶部共享请求横幅（直点允许/拒绝）与可配置授权复用时长（本次连接会话 / 停播后 15 分钟 / 停播后 1 分钟）。App 系统投屏新增可选整屏远程操控（`display.input`、`input_v1` 独立二进制输入流，支持 Shizuku/Root 原生输入与零后台事件无障碍双引擎；独立应用虚拟屏 `display.virtual` 仍需 ADB）。
 - **自适应视频、耗时与前台剪贴板**：设备流媒体卡片按手机配置 SRAP 投屏（默认 6 Mbit/s 60 fps，协商码率/帧率上限、降帧保码率、断流恢复、旋转合并、分段延迟统计与默认关闭的前台纯文本剪贴板读写，单次 ≤ 4096 UTF-8 字节）。后台自动剪贴板同步与文件传输继续使用 ADB。固定应用图标按设备与包名离线缓存。
 - **ADB 配对与传输稳定性**：修复 Android 无线调试配对 TLS Exporter 标签与 BoringSSL 参数互操作，支持小米手机仅组播配对回复；隔离无线连接交接与 DNS-SD 角色，保留配对码显示并允许直接输入连接端口；守护进程切换期间保留活动 USB 附着，跟踪热插拔并清理自有转发与 Wi-Fi 别名。
 
 ### 5. 已知限制与验证范围
 
-- **预发布状态**：本说明对应 Beta 分支 `2.20` 源码与尚未发布 tag 的 Android `1.4` 源码；性能基准文档中的实测数据仍来自已发布的 `v2.02 x64`，不改标为 `v2.20`。
+- **发布准备状态**：本说明对应准备中的 `v2.20` 正式版与配套 Android `1.4` 源码；性能基准文档中的实测数据仍来自已发布的 `v2.02 x64`，不改标为 `v2.20`。
 - **插件安全**：进程插件拥有当前用户系统权限，原生 DLL 与宿主同进程运行；宿主不提供操作系统级沙箱，仅应启用完全信任的来源。
 - **跨端边界**：热点发现、共享横幅与复用时长、整屏远程操控与可选前台剪贴板需要 Android `1.4` 配合；实际热点兼容性、小米/各厂商 ROM 权限、无障碍受限设置、真机延迟与听感仍需在目标硬件验证。
 - **发布附件**：`v2.20` 尚未发布，当前不含下载直链与 SHA-256。
@@ -56,9 +56,9 @@
 ---
 
 <details>
-<summary>English release notes (Beta prerelease)</summary>
+<summary>English release notes</summary>
 
-> **Status**: Beta branch notes (**not yet released or tagged `v2.20`**). The latest published Stable release remains [v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10), and the latest published Android release remains [v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3). Exact release date, download links, and SHA-256 checksums will be added upon publication.
+> **Status**: Release preparation notes for **`v2.20`** and **Android `1.4`** (tag not yet published; exact date, download links, and SHA-256 checksums will be added upon publication). Prior published releases: [v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) and [Android v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3).
 
 ## What’s new
 
@@ -66,7 +66,7 @@
 - **Automation expansion (Full / Lite).** Expanded to **9 triggers and 42 valid actions** (adding `ExternalAudioConnected (6)` and `ExternalAudioDisconnected (7)` [Full only], `Plugin (8)`, and `Plugin (43)`; IDs 39 and 40 remain retired), with improved editor handling for unavailable plugin conditions.
 - **Unified update checks & UI refinements (Full / Lite).** Manual checks query both Stable and Beta while background checks remain Stable-only. Persists main-window placement across monitors and DPI; speeds up reopen and releases idle shared Direct2D graphics, decoded icons, and release-note layouts after **25 seconds**; limits transition redraws; draws panel borders above content; makes holiday effects opt-in at build time. Removes the redundant “Start minimized to tray” toggle (tray-only is now the default unless Quick Panel on startup or `--main`/`--panel` is requested) and removes the Quick Panel global playback mute button (global mic mute `Ctrl+Shift+N` and per-app mute `Ctrl+Shift+M` remain).
 - **Windows Link drive sharing (Full).** Adds local logical drive sharing toggles with directory-tree validation and transport updates while keeping LAN-first direct connections and optional self-hosted relay boundaries unchanged (no screen/window sharing).
-- **Whole-PC audio to phone & Android 1.4 integration (Full).** Drag the speaker icon next to master volume onto the phone list to play all PC audio on both devices (“PC audio” appears in Quick Panel and the routing canvas). Integrates with Android 1.4 prerelease features: hotspot gateway discovery (UDP `41077`), low-friction sharing consent banners and reusable-grant duration (session / 15 min / 1 min), opt-in whole-screen remote control (`display.input` / `input_v1` with dual privileged/accessibility engines; `display.virtual` still requires ADB), adaptive SRAP video presets/recovery/timing stats, opt-in foreground plain-text mirror clipboard (≤ 4096 UTF-8 bytes), and offline pinned app icons.
+- **Whole-PC audio to phone & Android 1.4 integration (Full).** Drag the speaker icon next to master volume onto the phone list to play all PC audio on both devices (“PC audio” appears in Quick Panel and the routing canvas). Integrates with Android 1.4: hotspot gateway discovery (UDP `41077`), low-friction sharing consent banners and reusable-grant duration (session / 15 min / 1 min), opt-in whole-screen remote control (`display.input` / `input_v1` with dual privileged/accessibility engines; `display.virtual` still requires ADB), adaptive SRAP video presets/recovery/timing stats, opt-in foreground plain-text mirror clipboard (≤ 4096 UTF-8 bytes), and offline pinned app icons.
 - **ADB pairing & transport reliability (Full).** Uses the Android TLS exporter label and BoringSSL pairing parameters, receives multicast-only pairing replies on Xiaomi phones, isolates wireless connection handoff and DNS-SD roles, retains active USB attachments across daemon handoff, tracks hotplug, and simplifies service-serial address matching.
 
 ### Scope and limitations

@@ -162,7 +162,7 @@ Control the current app or system volume from the tray, Quick Panel, hotkeys and
 - Tray wheel (default SonicRoute icon only; whole tray if TrayWheelEverywhere=true): Wheel=current app vol, Shift+Wheel=system default vol, Alt+Wheel=cycle current app output, Alt+Shift+Wheel=cycle system default output. Right-click tray -> Pause tray wheel pauses all 4 gestures without affecting global hotkeys.
 - Hotkeys: focus a binding and press a keyboard or middle/side mouse/wheel combination. Esc clears it. Theme → panel style switches classic and compact app rows.
 - Click an app icon to mute that session, or expand the row to select outputs. The top device controls affect the selected endpoint; its dropdown arrow opens additional device volumes. The bottom microphone button is global.
-- 2.20 Beta persists MainWindowPlacement across monitors/DPI, removes the Start minimized to tray toggle (tray-only is now default unless StartPanelOnStart or --main/--panel is used), and removes the Quick Panel global playback mute button while keeping global mic mute (Ctrl+Shift+N) and per-app mute (Ctrl+Shift+M).
+- v2.20 persists MainWindowPlacement across monitors/DPI, removes the Start minimized to tray toggle (tray-only is now default unless StartPanelOnStart or --main/--panel is used), and removes the Quick Panel global playback mute button while keeping global mic mute (Ctrl+Shift+N) and per-app mute (Ctrl+Shift+M).
 
 **Limits**
 
@@ -196,7 +196,7 @@ Automate multi-step audio routing, volume/mute changes, program launching, Power
 - For example, AppStart → SetAppOutput routes a named player to a device; delay the step if its audio session appears late. ExecuteRule chains rules by TargetRuleId (depth ≤16, no cycles). Favorite rules appear in the tray.
 - Audio-group targets and actions (v2.10): actions 4/5/6/7/12/14 can target an existing audio group (TargetApp=group:\<stable-id>); actions 41/42 CycleGroupOutput/CycleGroupInput cycle a group's next visible playback or capture device and fail when the group is missing. Delete/group changes require rules to select a new target.
 - Execution history (default off): enable ExperimentalMode and ExecutionHistoryEnabled, then open the History viewer from Experimental settings to inspect/search/filter/refresh/clear recent runs (trigger sources, step results, confirmed targets, durations); limit 1–64 MB (default 4 MB), oldest records pruned, up to the first 100 steps kept per run.
-- 2.20 Beta source adds 9 triggers / 42 valid actions (IDs 6/7 ExternalAudioConnected/Disconnected [Full], 8 Plugin, action 43 Plugin; IDs 39/40 remain retired) and safer editor handling for unavailable plugin conditions.
+- v2.20 adds 9 triggers / 42 valid actions (IDs 6/7 ExternalAudioConnected/Disconnected [Full], 8 Plugin, action 43 Plugin; IDs 39/40 remain retired) and safer editor handling for unavailable plugin conditions.
 
 **Limits**
 
@@ -284,7 +284,7 @@ Connect Windows Full directly to Android devices over authorized USB or wireless
 - UsbInterfaceInUse -> another ADB server or phone-manager tool owns the USB interface; close it or let ArbitratedAdbTransport share 127.0.0.1:5037.
 - Wireless paired but cannot connect -> the 6-digit pairing port is NOT the connect port; use the connect port on the Wireless Debugging main screen or click Search.
 - VPN/TUN breaks wireless discovery -> disable LAN blocking in VPN client or connect manually to the phone's current WLAN IP:port.
-- Xiaomi multicast-only wireless pairing or TLS exporter mismatch -> fixed in 2.20 Beta using the Android TLS exporter label, BoringSSL pairing parameters, multicast reply handling, DNS-SD role separation, and isolated wireless handoff.
+- Xiaomi multicast-only wireless pairing or TLS exporter mismatch -> fixed in v2.20 using the Android TLS exporter label, BoringSSL pairing parameters, multicast reply handling, DNS-SD role separation, and isolated wireless handoff.
 
 Examples: [phone-management.png](docs/images/phone-management.png)
 
@@ -342,7 +342,7 @@ Standalone Android 10+ per-app output switching, multi-output simultaneous copy,
 - Dual-channel ADB+App binding (v2.01+): when both verified ADB and paired App are active on the same phone, confirm signed identity challenge to merge into one profile, choose channel mode (AutomaticChannels / AdbOnly / AppOnly), inspect DeviceCapabilities, and use cooperative App audio sharing when ADB capture is blocked.
 - For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+, v1.3 requests the default-display projection directly (API 29–33 or unsupported ROMs fall back); one grant can be reused for screen and audio within the same PC session. A prior pairing does not bypass this first approval.
 - Android v1.3: switch or add/remove audio capture targets (1–32 apps) from a compatible PC while sharing, unlink the App while keeping it as a standalone paired device, enable Start on boot, and use the refreshed UI.
-- 2.20 Beta + unreleased Android 1.4 (versionCode 6) add hotspot gateway discovery (UDP 41077), low-friction sharing consent banners and configurable grant keep-alive (session / 15m / 1m), opt-in whole-screen remote control (display.input / input_v1 dual privileged+accessibility engines; display.virtual stays unsupported without ADB), adaptive SRAP video presets/timing stats, opt-in foreground plain-text mirror clipboard (<=4096 UTF-8 bytes), and whole-PC audio streaming to phones.
+- v2.20 + Android 1.4 (versionCode 6) add hotspot gateway discovery (UDP 41077), low-friction sharing consent banners and configurable grant keep-alive (session / 15m / 1m), opt-in whole-screen remote control (display.input / input_v1 dual privileged+accessibility engines; display.virtual stays unsupported without ADB), adaptive SRAP video presets/timing stats, opt-in foreground plain-text mirror clipboard (<=4096 UTF-8 bytes), and whole-PC audio streaming to phones.
 
 **Limits**
 
@@ -410,7 +410,7 @@ Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers ov
 - Audio: choose a remote app or whole-PC (DeviceAudio) stream -> Play on this PC only (silences source if spare endpoint available), Play on both PCs, Return to source, or route onward to connected Android ADB outputs.
 - Files: browse folders and push or pull files and directories with a trusted peer. Choose a receive folder; pair only PCs you trust with file access.
 - Optional Internet relay: pair both PCs once on the same LAN, then paste an sr-relay:// link or enter the same relay host:port and passphrase/key on both PCs under Name & relay / Internet relay (optional). Installation and connection tests and syncing the relay configuration to a connected PC are available in the UI; LAN direct connections remain preferred. The relay README covers Python 3.11+, TLS and server setup.
-- 2.20 Beta adds local logical drive sharing toggles (Fixed/Removable/RAM/CDRom) with directory-tree validation and system-drive warning prompts.
+- v2.20 adds local logical drive sharing toggles (Fixed/Removable/RAM/CDRom) with directory-tree validation and system-drive warning prompts.
 
 **Limits**
 
@@ -566,7 +566,7 @@ Choose and install the right Windows build, verify portable releases, troublesho
 - For local Windows audio choose Lite; for device links choose Full. Match x64 or ARM64, compare the downloaded file hash (Get-FileHash -Algorithm SHA256) with SHA256SUMS.txt, then run the EXE. No separate desktop runtime is required. To upgrade manually, exit through the tray before replacing the EXE.
 - Portable: Settings → Check for updates. Auto-check defaults off; approve the download and install. Store Full and Lite update through Microsoft Store, not the portable updater.
 - Build from the Windows repository root; see BUILD for Native AOT, portable release and Store MSIX entry points.
-- 2.20 Beta unifies update discovery: manual checks query both Stable and Beta channels, while background automatic checks query Stable only and suppress Beta notifications.
+- v2.20 unifies update discovery: manual checks query both Stable and Beta channels, while background automatic checks query Stable only and suppress Beta notifications.
 
 **Limits**
 
@@ -654,9 +654,9 @@ Choose an edition, find product and companion releases, distinguish historical s
 
 ### PLUGIN_SYSTEM
 
-**Full, Lite** · 2.20 Beta (source only; not in published Stable v2.10)
+**Full, Lite** · v2.20 release preparation (not yet tagged; prior published Stable is v2.10)
 
-Extend Full and Lite in 2.20 Beta via api:1 plugins across declarative JSON, process/script (EXE, .ps1/.pwsh, .py, .js/.mjs), native_dsp DLL, and hybrid runtimes without loading managed assemblies into the Native AOT host.
+Extend Full and Lite in v2.20 via api:1 plugins across declarative JSON, process/script (EXE, .ps1/.pwsh, .py, .js/.mjs), native_dsp DLL, and hybrid runtimes without loading managed assemblies into the Native AOT host.
 
 **Use**
 
@@ -669,7 +669,7 @@ Extend Full and Lite in 2.20 Beta via api:1 plugins across declarative JSON, pro
 
 - Process plugins run with current-user OS privileges and are NOT OS-sandboxed; native DSP DLLs share host memory and can crash the host if defective.
 - Plugin actions (ID 43) cannot enable executable-script automation rules via control.write; plugins must not request unsupported host drawing pointers.
-- Not included in published Stable v2.10; requires 2.20 Beta builds.
+- Not included in published Stable v2.10; requires v2.20 or newer.
 
 **Configuration**
 
@@ -827,7 +827,7 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 - CoalescedVolumeWriter batches volume changes. Canvas layout saves are debounced; wire geometry and device catalogs are reused until invalidated.
 - UiFrameClock schedules active transitions. PanelPeakMeter tracks visible peak displays and uses session notifications to avoid constant resampling.
 - MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources.
-- 2.20 Beta: MainWindowShell / D2dRenderer reuse one Direct2D rendering mode per shared context and retire the shared context, decoded icons, and release-note layouts after 25 seconds of inactivity (keeping in-flight icon requests intact); transition redraws are scoped to active pages.
+- v2.20: MainWindowShell / D2dRenderer reuse one Direct2D rendering mode per shared context and retire the shared context, decoded icons, and release-note layouts after 25 seconds of inactivity (keeping in-flight icon requests intact); transition redraws are scoped to active pages.
 
 **14 [built-in hotkey actions](Native/Product/Automation/HotkeyActions.cs)** · defaults, not guaranteed registrations.
 
@@ -1115,7 +1115,7 @@ Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors
 
 ### HISTORY
 
-**v2.20 Beta (unreleased; source on origin/Beta)** · Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), automation expanded to 9 triggers / 42 actions, unified update checks (manual Stable+Beta, background Stable-only), MainWindowPlacement, 25s idle graphics release, UI simplifications, Windows Link drive sharing, whole-PC audio streaming to phones, Android 1.4 prerelease integration, and Xiaomi/BoringSSL ADB pairing fixes.
+**v2.20 (release preparation; pending tag)** · Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), automation expanded to 9 triggers / 42 actions, unified update checks (manual Stable+Beta, background Stable-only), MainWindowPlacement, 25s idle graphics release, UI simplifications, Windows Link drive sharing, whole-PC audio streaming to phones, Android 1.4 integration, and Xiaomi/BoringSSL ADB pairing fixes.
 
 **After v2.02 → v2.10 (development)** · Private relay, shared-profile merging, mirror alias handling, audio groups, volume links, multi-output sync window, group automation, execution history, rebuilt Android helper manifest, retired WPF/packaging entry points, BenchmarkLab 2.2 calibrated chirps and v2.02 Schema 2 benchmark evidence; shipped in Stable v2.10 except source-only BenchmarkLab.
 
@@ -1510,7 +1510,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-PLUGIN_SYSTEM
 
-[PLUGIN_SYSTEM](#plugin_system) · 2.20 Beta (source only; not in published Stable v2.10)
+[PLUGIN_SYSTEM](#plugin_system) · v2.20 release preparation (not yet tagged; prior published Stable is v2.10)
 
 **Mechanism**
 
