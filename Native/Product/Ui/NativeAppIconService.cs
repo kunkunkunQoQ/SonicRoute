@@ -32,6 +32,20 @@ internal static class NativeAppIconService
     private static IconBitmap? _brandIcon;
     private static int? _stockAppIconHash;
 
+    internal static void ReleaseIdleResources()
+    {
+        // Only drop cached pixels. Windows Link may still be waiting for an
+        // in-flight extraction even when all local windows are hidden.
+        lock (Gate)
+        {
+            Cache.Clear();
+            Order.Clear();
+            NegativeCache.Clear();
+            PngIcons.Clear();
+            _brandIcon = null;
+        }
+    }
+
     private sealed class IconLoad
     {
         internal HashSet<Action>? Listeners;

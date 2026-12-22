@@ -415,6 +415,9 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     }
 
     protected override InlineEditHost ActiveEditor => _inlineEdit;
+    // Avoid rebuilding the graphics device on the UI thread after idle release.
+    // Keep the same target for the entire visible lifetime, including animations.
+    protected override bool PreferSoftwareRendering => true;
     protected override bool ShowOwnedWindowTooltips => _currentTab != MainNavTab.Settings;
 
     protected override string GetWindowTitle() => WindowTitle;
@@ -449,6 +452,12 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _pageAnimationAt = 0;
         ReleaseRenderResources();
         _host.ReleaseMainBackground();
+    }
+
+    internal void ReleaseIdleResources()
+    {
+        if (_pages.TryGetValue(MainNavTab.Settings, out var page) && page is SettingsPageView settings)
+            settings.ReleaseIdleResources();
     }
 
     protected override bool OnClosing()

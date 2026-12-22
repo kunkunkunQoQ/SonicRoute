@@ -100,6 +100,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
 
     public void OnFocusLost() => _releaseNotes.ClearSelection();
 
+    internal void ReleaseIdleResources() => _releaseNotes.ReleaseLayout();
+
     public void OnFilesDropped(string[] paths, string? targetId)
     {
         if (targetId == "st.lang.import") ImportLanguages(paths);

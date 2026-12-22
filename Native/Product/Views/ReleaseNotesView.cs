@@ -284,5 +284,13 @@ internal sealed class ReleaseNotesView : IDisposable
         _blocks.Clear();
     }
 
+    internal void ReleaseLayout()
+    {
+        ClearLayout();
+        // The same markdown and viewport must still trigger a new layout on reopen.
+        _availableWidth = _measuredWidth = _unscrolledHeight = 0;
+        _visible = _textViewport = default;
+    }
+
     public void Dispose() => ClearLayout();
 }

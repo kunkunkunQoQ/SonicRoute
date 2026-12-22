@@ -85,7 +85,8 @@ internal sealed partial class ApplicationHost
     }
 
     private OsdWindow? osdView;
-    private IDisposable? osdDeadline, osdIdleRelease, switchDeadline;
+    private IDisposable? osdDeadline, graphicsIdleRelease, switchDeadline;
+    private bool osdReleasePending;
     private long switchingSince;
     private bool panelDismissQueued;
     private bool micOsd;
@@ -304,6 +305,7 @@ internal sealed partial class ApplicationHost
 
     private void StartViews()
     {
+        Ui.LayeredWindow.VisibilityChanged += OnDrawingWindowVisibilityChanged;
         var palette = Ui.UiThemePalette.Resolve(_config);
         _pluginLanguage = L10n.CurrentLanguage;
         _pluginTheme = palette.IsDark ? "dark" : "light";
@@ -317,11 +319,12 @@ internal sealed partial class ApplicationHost
 
     private void StopViews()
     {
+        Ui.LayeredWindow.VisibilityChanged -= OnDrawingWindowVisibilityChanged;
         _feedback.Changed -= ShowFeedback;
         L10n.Instance.PropertyChanged -= RefreshLanguage;
         ConfigService.SaveCompleted -= OnQueuedConfigSaved;
         osdDeadline?.Dispose();
-        osdIdleRelease?.Dispose();
+        graphicsIdleRelease?.Dispose();
         switchDeadline?.Dispose();
         TrayMenuController.Shared.CloseActive();
         mainView?.Dispose();
@@ -511,8 +514,7 @@ internal sealed partial class ApplicationHost
     {
         osdView ??= new OsdWindow(_config, NotifyAdjustmentChanged);
         osdDeadline?.Dispose();
-        osdIdleRelease?.Dispose();
-        osdDeadline = osdIdleRelease = null;
+        osdDeadline = null;
         osdView.BeginAdjust(_window.Handle);
     }
     internal void BeginQuickPanelAdjust() => EnsureQuickPanel().BeginAdjust();
@@ -599,7 +601,7 @@ internal sealed partial class ApplicationHost
                         switchingSince = 0;
                         osdView?.CancelFade();
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
-                        else HideOsdWithIdleRelease();
+                        else osdView?.Hide();
                     }
                     break;
 
@@ -639,8 +641,7 @@ internal sealed partial class ApplicationHost
                     {
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
                         else if (osdView is { IsVisible: true })
-                            osdView.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
-                        else HideOsdWithIdleRelease();
+                            osdView.FadeTo(0, _config.OsdFadeOutMs, osdView.Hide);
                     }
                     break;
             }
@@ -669,8 +670,7 @@ internal sealed partial class ApplicationHost
         if (osdView == null || osdView.IsDisposed) osdView = new OsdWindow(_config, NotifyAdjustmentChanged);
         osdDeadline?.Dispose();
         osdView.CancelFade();
-        osdIdleRelease?.Dispose();
-        osdDeadline = osdIdleRelease = null;
+        osdDeadline = null;
         bool wasVisible = osdView.IsVisible;
         bool animate = !wasVisible && _config.OsdFadeInMs > 0;
         byte alpha = animate ? (byte)24 : (wasVisible ? osdView.CurrentAlpha : (byte)255);
@@ -702,28 +702,54 @@ internal sealed partial class ApplicationHost
                         else
                         {
                             micOsd = false;
-                            osdView?.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                            osdView?.FadeTo(0, _config.OsdFadeOutMs, osdView.Hide);
                         }
                     });
                 });
             }
             else
             {
-                osdView?.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                osdView?.FadeTo(0, _config.OsdFadeOutMs, osdView.Hide);
             }
         });
     }
 
-    private void HideOsdWithIdleRelease()
+    private void OnDrawingWindowVisibilityChanged(Ui.LayeredWindow window, bool shown)
     {
-        if (osdView == null) return;
-        osdView.Hide();
-        osdIdleRelease?.Dispose();
-        osdIdleRelease = _window.ScheduleOnce(TimeSpan.FromSeconds(8), () =>
+        // A hidden OSD target still needs to retire if another window opens.
+        if (window == osdView) osdReleasePending = !shown;
+        if (shown)
         {
-            osdIdleRelease = null;
-            if (osdView is { IsVisible: false }) osdView.ReleaseIdleResources();
-        });
+            if (osdReleasePending) return;
+            graphicsIdleRelease?.Dispose();
+            graphicsIdleRelease = null;
+            return;
+        }
+        if (window != osdView && Ui.LayeredWindow.HasDrawingWindows()) return;
+        graphicsIdleRelease?.Dispose();
+        try
+        {
+            graphicsIdleRelease = _window.ScheduleOnce(TimeSpan.FromSeconds(25), ReleaseIdleGraphics);
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            graphicsIdleRelease = null;
+            HandleError(error);
+        }
+    }
+
+    private void ReleaseIdleGraphics()
+    {
+        graphicsIdleRelease = null;
+        if (osdReleasePending)
+        {
+            osdReleasePending = false;
+            osdView?.ReleaseIdleResources();
+        }
+        if (Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
+        mainView?.ReleaseIdleResources();
+        Ui.NativeAppIconService.ReleaseIdleResources();
+        Ui.D2dSharedContext.ReleaseShared();
     }
 
     internal void SetTrayWheelPaused(bool paused)

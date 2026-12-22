@@ -102,6 +102,15 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private const int SwRestore = 9;
 
     private static readonly Dictionary<nint, LayeredWindow> Instances = new();
+    internal static event Action<LayeredWindow, bool>? VisibilityChanged;
+    // Minimized and closing windows still own their targets until the actual hide.
+    internal static bool HasDrawingWindows(bool includeHiddenTargets = false)
+    {
+        foreach (var window in Instances.Values)
+            if (window._visible || (includeHiddenTargets && window._target != null)) return true;
+        return false;
+    }
+
     private static bool _classRegistered;
     private static readonly delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint> WndProcPtr = &WndProc;
 
@@ -377,8 +386,12 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     {
         if (_disposed) return;
         EnsureCreated(GetWindowTitle());
-        if (!_visible) Product.PluginUi.Window(this, true);
-        _visible = true;
+        if (!_visible)
+        {
+            Product.PluginUi.Window(this, true);
+            _visible = true;
+            VisibilityChanged?.Invoke(this, true);
+        }
         if (maximized)
         {
             int before = _renderGeneration;
@@ -422,6 +435,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         ShowWindow(Handle, SwHide);
         if (_panelPresentation) ResetPanelPresentation();
         OnHidden();
+        VisibilityChanged?.Invoke(this, false);
     }
 
     public void ReleasePointerCapture()
@@ -714,7 +728,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         else if (reserveHeight)
             bufferHeight = (hPx + step - 1) / step * step;
         EnsureBackBuffer(wPx, bufferHeight);
-        _target ??= new D2dTarget(D2dSharedContext.Instance);
+        _target ??= new D2dTarget(D2dSharedContext.Instance, PreferSoftwareRendering);
         _target.BeginDraw(_memDc, wPx, bufferHeight, _dpi);
         var editor = ActiveEditor;
         bool editorOpen = editor is { IsOpen: true };
@@ -940,6 +954,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     }
 
     protected virtual string GetWindowTitle() => "SonicRoute";
+    protected virtual bool PreferSoftwareRendering => false;
     protected virtual void OnRender(D2dTarget g, float widthDip, float heightDip) { }
     protected virtual UiRect RenderOverlayBounds => default;
     protected virtual string? RenderOverlayFocusId => null;
@@ -1447,12 +1462,14 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 Instances.Remove(hwnd);
                 win.PluginInput?.Clear();
                 win.PluginInput = null;
-                if (win._visible) Product.PluginUi.Window(win, false);
+                bool wasShown = win._visible;
+                if (wasShown) Product.PluginUi.Window(win, false);
                 win._visible = false;
                 win.IsInSizeMove = false;
                 if (win._panelPresentation) win.ResetPanelPresentation();
                 win.ReleaseRenderResources();
                 win.Handle = 0;
+                if (wasShown) VisibilityChanged?.Invoke(win, false);
                 win.OnClosed();
                 return 0;
         }

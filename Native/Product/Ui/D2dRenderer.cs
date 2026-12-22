@@ -28,6 +28,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
 
     private nint _d2d;
     private nint _write;
+    private uint? _dcTargetType;
     private nint _roundStroke;
     private nint _flatStroke;
     private nint _dashedStroke;
@@ -50,6 +51,35 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     public nint RoundStrokeStyle { get { EnsureInit(); return _roundStroke; } }
     public nint FlatStrokeStyle { get { EnsureInit(); return _flatStroke; } }
     public nint DashedStrokeStyle { get { EnsureInit(); return _dashedStroke; } }
+
+    internal nint CreateDcRenderTarget(bool preferSoftware)
+    {
+        // Using two backends on one factory incurs a second device startup and
+        // retains both sets of resources. Choose once until ReleaseShared.
+        const uint defaultType = 0, softwareType = 1; // D2D1_RENDER_TARGET_TYPE
+        nint factory = D2dFactory;
+        var props = new D2dRenderTargetProps
+        {
+            Type = _dcTargetType ?? (preferSoftware ? softwareType : defaultType),
+            Format = 87, // DXGI_FORMAT_B8G8R8A8_UNORM
+            Alpha = 1,   // D2D1_ALPHA_MODE_PREMULTIPLIED
+            DpiX = 96f,
+            DpiY = 96f,
+            Usage = 0,
+            MinLevel = 0,
+        };
+        nint target = 0;
+        var create = (delegate* unmanaged[Stdcall]<nint, D2dRenderTargetProps*, nint*, int>)Slot(factory, 16);
+        int hr = create(factory, &props, &target);
+        if (hr < 0 && props.Type == softwareType)
+        {
+            props.Type = defaultType;
+            hr = create(factory, &props, &target);
+        }
+        Check(hr, "CreateDCRenderTarget");
+        _dcTargetType = props.Type;
+        return target;
+    }
 
     public void EnsureInit()
     {
@@ -577,6 +607,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         if (hr < 0) throw new COMException($"{api} failed: 0x{hr:X8}", hr);
     }
 
+    [StructLayout(LayoutKind.Sequential)] private struct D2dRenderTargetProps { public uint Type, Format, Alpha; public float DpiX, DpiY; public uint Usage, MinLevel; }
     [DllImport("d2d1.dll")] private static extern int D2D1CreateFactory(int type, ref Guid iid, nint options, out nint factory);
     [DllImport("dwrite.dll")] private static extern int DWriteCreateFactory(int type, ref Guid iid, out nint factory);
 
@@ -661,6 +692,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     private static byte[]? s_radialGlowAlphaLut;
 
     private readonly D2dSharedContext _shared;
+    private readonly bool _preferSoftware;
     private nint _target;
     private nint _brush;
     private nint _textEffectBrush;
@@ -695,7 +727,11 @@ internal sealed unsafe class D2dTarget : IDisposable
     private D2dSizeF _uiCacheDipSize;
     private bool _uiCacheValid;
 
-    public D2dTarget(D2dSharedContext shared) => _shared = shared;
+    public D2dTarget(D2dSharedContext shared, bool preferSoftware = false)
+    {
+        _shared = shared;
+        _preferSoftware = preferSoftware;
+    }
 
     public D2dSharedContext Shared => _shared;
 
@@ -735,20 +771,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     private void EnsureTarget()
     {
         if (_target != 0) return;
-        nint factory = _shared.D2dFactory;
-        var props = new D2dRenderTargetProps
-        {
-            Type = 0,
-            Format = 87, // DXGI_FORMAT_B8G8R8A8_UNORM
-            Alpha = 1,   // D2D1_ALPHA_MODE_PREMULTIPLIED
-            DpiX = 96f,
-            DpiY = 96f,
-            Usage = 0,
-            MinLevel = 0,
-        };
-        nint target = 0;
-        D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, D2dRenderTargetProps*, nint*, int>)D2dSharedContext.Slot(factory, 16))(factory, &props, &target), "CreateDCRenderTarget");
-        _target = target;
+        _target = _shared.CreateDcRenderTarget(_preferSoftware);
         CreateBrushAndLayer();
     }
 
@@ -1508,7 +1531,6 @@ internal sealed unsafe class D2dTarget : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct D2dSizeU(uint w, uint h) { public uint W = w, H = h; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dPixelFormat { public uint Format, AlphaMode; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dBitmapProps { public D2dPixelFormat Format; public float DpiX, DpiY; }
-    [StructLayout(LayoutKind.Sequential)] private struct D2dRenderTargetProps { public uint Type, Format, Alpha; public float DpiX, DpiY; public uint Usage, MinLevel; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dGradientStop { public float Position; public D2dColorF Color; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dLinearGradProps { public D2dPoint Start, End; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dRadialGradProps { public D2dPoint Center, GradientOriginOffset; public float RadiusX, RadiusY; }
