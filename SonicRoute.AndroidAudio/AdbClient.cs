@@ -258,7 +258,24 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
         if (arguments.Length == 1 && arguments[0] == "version")
             return ExecuteWithTransportAsync(token, transport => transport.VersionAsync(token));
 
+        // A lost response does not mean a one-time pairing request never reached the phone.
+        if (arguments is ["pair", var address, var password]) return PairOnceAsync(address, password, token);
         return ExecuteWithTransportAsync(token, transport => DispatchTransportCommandAsync(transport, arguments, token));
+    }
+
+    private async Task<string> PairOnceAsync(string address, string password, CancellationToken token)
+    {
+        var transport = await ResolveTransportAsync(token).ConfigureAwait(false);
+        return await transport.PairAsync(address, password, token).ConfigureAwait(false);
+    }
+
+    // When native DNS-SD is already running, consult only the independent daemon cache.
+    internal async Task<IReadOnlyList<AndroidMdnsService>> ExternalServicesAsync(CancellationToken token)
+    {
+        var transport = await ResolveTransportAsync(token).ConfigureAwait(false);
+        if (transport is ArbitratedAdbTransport arbiter)
+            transport = await arbiter.SelectAsync(token).ConfigureAwait(false);
+        return transport is DirectAdbTransport ? [] : await transport.MdnsServicesAsync(token).ConfigureAwait(false);
     }
 
     internal async Task<(AdbClient Client, string Fingerprint)> BindPairingIdentityAsync(CancellationToken token, AndroidDevice? device = null)
@@ -305,8 +322,6 @@ public sealed class AdbClient : IDisposable, IAsyncDisposable
             var services = await transport.MdnsServicesAsync(token).ConfigureAwait(false);
             return string.Join('\n', services.Select(s => $"{s.Name}\t{s.Type}\t{s.Address}"));
         }
-        if (arguments.Length == 3 && arguments[0] == "pair")
-            return await transport.PairAsync(arguments[1], arguments[2], token).ConfigureAwait(false);
         if (arguments.Length == 2 && arguments[0] == "connect")
             return await transport.ConnectAsync(arguments[1], token).ConfigureAwait(false);
         if (arguments.Length == 2 && arguments[0] == "disconnect")

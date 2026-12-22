@@ -21,11 +21,11 @@ internal static partial class Program
         await CheckMaximizedLayoutAsync(Path.Combine(outputDirectory, "layout"));
         await CheckCaptureRestoreAsync(Path.Combine(outputDirectory, "capture-restore"));
         await CheckTlsPostHandshakeLoopbackAsync();
-        await CheckSspiPairingLoopbackAsync().WaitAsync(TimeSpan.FromSeconds(30));
+        await CheckAdbPairingLoopbackAsync().WaitAsync(TimeSpan.FromSeconds(30));
         await CheckAdbMuxWireProtocolAsync().WaitAsync(TimeSpan.FromSeconds(30));
         await File.WriteAllTextAsync(Path.Combine(outputDirectory, "regression-result.json"),
             JsonSerializer.Serialize(new { Success = true, Assertions = _checks, RealDeviceAccess = false,
-                Tls = "Windows SChannel TLS 1.3 pairing and wrong-PIN loopback", NativeWindowsHiddenAndClosed = true },
+                Tls = "TLS 1.3 Windows ticket continuation and Android pairing loopback", NativeWindowsHiddenAndClosed = true },
                 new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"PASS {_checks} self-implementation fix assertions; no real phone/USB/shared ADB access.");
     }
@@ -174,28 +174,17 @@ internal static partial class Program
             });
             using var tcp = new TcpClient();
             await tcp.ConnectAsync(IPAddress.Loopback, ((IPEndPoint)listener.LocalEndpoint).Port, stop.Token);
-            Type tlsType = typeof(SspiPairingTls).GetNestedType("SspiTlsStream", BindingFlags.NonPublic)!;
-            var factory = tlsType.GetMethod("AuthenticateAsClientAsync", BindingFlags.Static | BindingFlags.Public)!;
-            var authentication = (Task)factory.Invoke(null, [tcp.GetStream(), null, "localhost", stop.Token])!;
-            try { await authentication; }
-            catch (Exception clientError)
-            {
-                stop.Cancel();
-                try { await server; }
-                catch (Exception serverError) { throw new AggregateException(clientError, serverError); }
-                throw;
-            }
-            using var client = (Stream)authentication.GetType().GetProperty("Result")!.GetValue(authentication)!;
-            var contextField = tlsType.GetField("_ctxt", BindingFlags.NonPublic | BindingFlags.Instance)!;
-            object originalContext = contextField.GetValue(client)!;
+            using var abort = stop.Token.Register(tcp.Dispose);
+            using var channel = await AdbPairingTls.OpenClientAsync(tcp.GetStream(), null, stop.Token);
+            var client = channel.Stream;
+            byte[] binding = channel.Binding.ToArray();
             byte[] actual = new byte[expected.Length];
             await client.ReadExactlyAsync(actual, stop.Token);
             await client.WriteAsync(new byte[] { 1 }, stop.Token);
             await server;
-            int messages = (int)tlsType.GetField("_postHandshakeMessages", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(client)!;
-            Check(actual.SequenceEqual(expected) && originalContext.Equals(contextField.GetValue(client)),
-                "TLS 1.3 resumes application data without replacing its established SChannel context");
-            Check(messages > 0, "TLS 1.3 post-handshake ticket is processed by the real SChannel continuation path");
+            Check(actual.SequenceEqual(expected), "TLS 1.3 resumes application data after the Windows server ticket");
+            Check(binding.Length == 64 && channel.Binding.SequenceEqual(binding),
+                "TLS 1.3 retains the original pairing binding across post-handshake messages");
         }
         finally
         {

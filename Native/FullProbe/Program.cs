@@ -89,12 +89,12 @@ internal static partial class Program
             async Task<string> AcceptAsync()
             {
                 using var peer = await listener.AcceptTcpClientAsync(deadline.Token);
-                return await SspiPairingTls.AcceptPairingServerAsync(peer.GetStream(), certificate, "482913", "probe-guid", deadline.Token);
+                return await AdbPairingTls.AcceptPairingServerAsync(peer.GetStream(), certificate, "482913", "probe-guid", deadline.Token);
             }
             Task<string> accept = AcceptAsync();
-            string status = await SspiPairingTls.PairAsync("127.0.0.1", port, "482913", keys, deadline.Token);
+            string status = await AdbPairingTls.PairAsync("127.0.0.1", port, "482913", keys, deadline.Token);
             Require(status.EndsWith("[guid=probe-guid]", StringComparison.Ordinal) && await accept == keys.GetPublicKeyLine(),
-                "Schannel TLS key export and pairing confirmation");
+                "Android TLS key export and pairing confirmation");
         }
         finally
         {

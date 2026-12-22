@@ -528,7 +528,7 @@ internal sealed partial class PhoneDevicePageView
                 if (!AndroidConnectionVisible) return;
                 _appCandidates = found;
                 _appSearchComplete = true; // The manual pairing address remains usable when discovery fails.
-                if (failure != null) SetStatus(PhonePreview.TranslateError(failure), true);
+                if (failure != null && !PairInProgress && _pairStage != AdbPairStage.Failed) SetStatus(PhonePreview.TranslateError(failure), true);
                 else _actions.Invalidate();
             })) searching.Dispose();
         }

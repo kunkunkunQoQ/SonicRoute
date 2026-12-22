@@ -28,7 +28,7 @@ public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice,
     public bool CompatibilityReporting { get; init; }
 
     internal static string? WirelessAddress(string? serial) =>
-        serial != null && IPEndPoint.TryParse(serial, out var endpoint) && endpoint.Port > 0 ? endpoint.ToString() : null;
+        serial != null ? AndroidWirelessConnection.NormalizeEndpoint(serial) : null;
 
     internal AndroidPhoneProfile WithDevice(AndroidDevice device, string? wirelessAddress = null) => this with
     {
@@ -65,7 +65,8 @@ public sealed partial class AndroidPhoneStore
     private Task _save = Task.CompletedTask;
     private bool _writing;
     private long _revision;
-    private long _managementRevision;
+    private long _managementRevision, _selectionRevision;
+    internal long SelectionRevision { get { lock (_gate) return _selectionRevision; } }
     private readonly Dictionary<string, long> _profileRevisions = new(StringComparer.Ordinal);
     private bool _loadedSafely = true;
     private bool _legacyFormat;
@@ -438,8 +439,9 @@ public sealed partial class AndroidPhoneStore
     internal void SetAdbBindingRevoked(string id, bool revoked) =>
         ChangeManagementProfile(id, p => p with { AdbBindingRevoked = revoked, AdbWirelessPairingRequired = !revoked && p.AdbWirelessPairingRequired });
 
-    internal void SetAdbWirelessPairingRequired(string id, bool required) => Change(state =>
+    internal void SetAdbWirelessPairingRequired(string id, bool required, long? expectedRevision = null) => Change(state =>
     {
+        if (expectedRevision is { } revision && !IsProfileCurrentAt(id, revision)) return state;
         var previous = state.Profiles.FirstOrDefault(p => p.Id == id);
         if (previous == null || previous.AdbWirelessPairingRequired == required) return state;
         var next = previous with { AdbWirelessPairingRequired = required };
@@ -856,6 +858,7 @@ public sealed partial class AndroidPhoneStore
                     if (!ReferenceEquals(profile, _state.Profiles.FirstOrDefault(p => p.Id == profile.Id)))
                         _profileRevisions[profile.Id] = _managementRevision;
             }
+            if (next.SelectedId != _state.SelectedId) ++_selectionRevision;
             _state = next; ++_revision;
             if (!durable && !_writing) { _writing = true; _save = Task.Run(SaveAsync); }
         }

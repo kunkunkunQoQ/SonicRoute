@@ -34,15 +34,11 @@ public static partial class AndroidMdnsDiscovery
             if (!service.Type.Equals(type, StringComparison.OrdinalIgnoreCase)) return false;
             if (name != null && !AndroidWirelessConnection.MatchesPairingName(service.Name, name)) return false;
             if (guid == null && host != null && (preferredHost == null || !source.Equals(preferredHost))) return false;
-            if (guid != null)
-            {
-                string prefix = guid.StartsWith("adb-", StringComparison.OrdinalIgnoreCase) ? guid : "adb-" + guid;
-                if (!service.Name.Equals(prefix, StringComparison.OrdinalIgnoreCase) && !service.Name.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase)) return false;
-            }
+            if (guid != null && !AndroidWirelessConnection.MatchesGuid(service.Name + "." + ConnectType, guid)) return false;
             if (Interlocked.CompareExchange(ref found, service, null) == null)
                 stop.Cancel();
             return true;
-        }, stop.Token, throwOnOuterCancel: token).ConfigureAwait(false);
+        }, stop.Token, throwOnOuterCancel: token, connectionInstance: type == ConnectType ? guid : null).ConfigureAwait(false);
         return found;
     }
 
@@ -50,7 +46,7 @@ public static partial class AndroidMdnsDiscovery
         CollectAsync([ConnectType], TimeSpan.FromMilliseconds(1800), settleOnFirst: false, token);
 
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverPairingAsync(CancellationToken token) =>
-        CollectAsync([PairingType], TimeSpan.FromMilliseconds(1500), settleOnFirst: false, token);
+        CollectAsync(AdbTypes, TimeSpan.FromMilliseconds(1500), settleOnFirst: true, token, waitForCode: true);
 
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAdbServicesAsync(TimeSpan duration, CancellationToken token) =>
         CollectAsync(AdbTypes, duration, settleOnFirst: false, token);
@@ -169,25 +165,36 @@ public static partial class AndroidMdnsDiscovery
     }
 
     private static async Task<IReadOnlyList<AndroidMdnsService>> CollectAsync(string[] types, TimeSpan duration, bool settleOnFirst,
-        CancellationToken token)
+        CancellationToken token, bool waitForCode = false)
     {
         var results = new Dictionary<string, AndroidMdnsService>(StringComparer.OrdinalIgnoreCase);
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         int settleArmed = 0;
-        await RunQueriesAsync(types, null, null, duration, (service, _) =>
+        await RunQueriesAsync(types, null, null, duration, (service, source) =>
         {
-            lock (results)
-                results[$"{service.Type}\0{service.Name}\0{service.Address}"] = service;
-            if (settleOnFirst && Interlocked.Exchange(ref settleArmed, 1) == 0)
+            // A replacement SRV for the same instance and interface supersedes its old port.
+            string key = ServiceKey(service, source);
+            lock (results) results[key] = service;
+            if (settleOnFirst && (!waitForCode || AndroidWirelessConnection.IsPairingCodeService(service))
+                && Interlocked.Exchange(ref settleArmed, 1) == 0)
                 stop.CancelAfter(TimeSpan.FromMilliseconds(200));
             return false;
-        }, stop.Token, throwOnOuterCancel: token).ConfigureAwait(false);
+        }, stop.Token, throwOnOuterCancel: token, onGoodbye: (service, source) =>
+        {
+            string key = ServiceKey(service, source);
+            lock (results)
+                if (results.TryGetValue(key, out var current) && current.Address == service.Address) results.Remove(key);
+        }).ConfigureAwait(false);
         lock (results)
             return results.Values.OrderBy(s => s.Address.StartsWith('[')).ToArray();
     }
 
+    private static string ServiceKey(AndroidMdnsService service, IPAddress source) =>
+        service.Type == AppType ? $"{service.Type}\0{service.Name}\0{service.Address}" : $"{service.Type}\0{service.Name}\0{source}";
+
     private static async Task RunQueriesAsync(string[] types, string? name, IPAddress? preferredHost, TimeSpan duration,
-        Func<AndroidMdnsService, IPAddress, bool> onService, CancellationToken queryToken, CancellationToken throwOnOuterCancel)
+        Func<AndroidMdnsService, IPAddress, bool> onService, CancellationToken queryToken, CancellationToken throwOnOuterCancel,
+        Action<AndroidMdnsService, IPAddress>? onGoodbye = null, string? connectionInstance = null)
     {
         throwOnOuterCancel.ThrowIfCancellationRequested();
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(queryToken);
@@ -197,10 +204,15 @@ public static partial class AndroidMdnsDiscovery
         if (!apps && addresses.Length == 0) return;
 
         byte[][] queries = types.Select(t => BuildQuery(t, name)).ToArray();
-        var work = addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token)).ToList();
+        // After pairing we also know the exact ADB instance. Some phones answer
+        // its SRV lookup but omit the PTR browse response, or only reply on 5353.
+        bool pairedLookup = !string.IsNullOrEmpty(connectionInstance) && Encoding.UTF8.GetByteCount(connectionInstance) <= 63;
+        if (pairedLookup) queries = [.. queries, BuildQuery(ConnectType, connectionInstance)];
+        var work = addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token, onGoodbye: onGoodbye)).ToList();
+        if (apps || pairedLookup)
+            work.AddRange(addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token, multicastReply: true)));
         if (apps)
         {
-            work.AddRange(addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token, multicastReply: true)));
             foreach (var (local, gateway) in HotspotGateways())
                 work.Add(QueryHotspotAsync(local, gateway, onService, lifetime.Token));
         }
@@ -291,7 +303,7 @@ public static partial class AndroidMdnsDiscovery
     }
 
     private static async Task QueryInterfaceAsync(IPAddress local, byte[][] queries, string[] types,
-        Func<AndroidMdnsService, IPAddress, bool> onService, CancellationToken token, bool multicastReply = false)
+        Func<AndroidMdnsService, IPAddress, bool> onService, CancellationToken token, bool multicastReply = false, Action<AndroidMdnsService, IPAddress>? onGoodbye = null)
     {
         try
         {
@@ -300,8 +312,7 @@ public static partial class AndroidMdnsDiscovery
             var endpoint = new IPEndPoint(ipv6 ? new IPAddress(MulticastV6, local.ScopeId) : MulticastV4, 5353);
             if (multicastReply)
             {
-                // Some responders only emit normal multicast replies. Query and
-                // listen briefly on the group without changing the ADB query path.
+                // Keep the additional multicast socket scoped to this lookup.
                 socket.ExclusiveAddressUse = false;
                 socket.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
                 socket.Bind(new IPEndPoint(ipv6 ? IPAddress.IPv6Any : IPAddress.Any, 5353));
@@ -322,7 +333,7 @@ public static partial class AndroidMdnsDiscovery
                 socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
                 socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 255);
             }
-            await QueryServicesAsync(socket, endpoint, queries, types, onService, token).ConfigureAwait(false);
+            await QueryServicesAsync(socket, endpoint, queries, types, onService, token, onGoodbye).ConfigureAwait(false);
         }
         catch (OperationCanceledException) { }
         catch (SocketException) { }
@@ -330,7 +341,7 @@ public static partial class AndroidMdnsDiscovery
     }
 
     internal static async Task QueryServicesAsync(Socket socket, IPEndPoint endpoint, byte[][] queries, string[] types,
-        Func<AndroidMdnsService, IPAddress, bool> onService, CancellationToken token)
+        Func<AndroidMdnsService, IPAddress, bool> onService, CancellationToken token, Action<AndroidMdnsService, IPAddress>? onGoodbye = null)
     {
         bool ipv6 = socket.AddressFamily == AddressFamily.InterNetworkV6;
         long scope = ipv6 ? endpoint.Address.ScopeId : 0;
@@ -379,6 +390,13 @@ public static partial class AndroidMdnsDiscovery
                         if (appText.Count < 32 || appText.ContainsKey(instance)) appText[instance] = info;
                         if (appRecords.TryGetValue(instance, out var cached)
                             && onService(cached.Record.ToService(cached.Address) with { App = info }, cached.Address)) return;
+                    }
+                    foreach (var record in response.Goodbyes)
+                    {
+                        var address = response.GetAddress(record.Target, source.Address, scope);
+                        resolvedConnections.Remove(record.Instance);
+                        requestedInstances.Remove(record.Instance);
+                        onGoodbye?.Invoke(record.ToService(address), address);
                     }
                     foreach (var record in response.Services)
                     {
@@ -463,6 +481,7 @@ public static partial class AndroidMdnsDiscovery
     {
         internal readonly List<ServiceInstance> Instances = [];
         internal readonly List<ServiceRecord> Services = [];
+        internal readonly List<ServiceRecord> Goodbyes = [];
         internal readonly List<(string Host, IPAddress Address)> Addresses = [];
         internal readonly Dictionary<ServiceInstance, SrapAdvertisement> AppText = new();
 
@@ -500,7 +519,7 @@ public static partial class AndroidMdnsDiscovery
             offset += 10;
             if (length > packet.Length - offset) return null;
             int end = offset + length;
-            if (recordClass == 1 && ttl != 0)
+            if (recordClass == 1 && (ttl != 0 || type == 33))
             {
                 if (type == 12 && IsBrowseName(owner))
                 {
@@ -514,7 +533,7 @@ public static partial class AndroidMdnsDiscovery
                     int port = BinaryPrimitives.ReadUInt16BigEndian(packet[(offset + 4)..]);
                     int next = offset + 6;
                     if (port > 0 && ReadName(packet, ref next) is { Length: > 0 } target && next == end)
-                        response.Services.Add(new(service, target, port));
+                        (ttl == 0 ? response.Goodbyes : response.Services).Add(new(service, target, port));
                 }
                 else if (type == 16 && TryReadInstance(owner) is { Type: AppType } app
                     && ReadAppText(app.Name, packet.Slice(offset, length)) is { } advertisement)

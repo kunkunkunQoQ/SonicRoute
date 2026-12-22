@@ -1595,6 +1595,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             var audio = typeof(AndroidAudioManager).Assembly;
             text.AppendLine("Concentus / Opus");
             Append(audio, "SonicRoute.Licenses.Concentus");
+            text.AppendLine("Bouncy Castle / ADB pairing TLS");
+            Append(audio, "SonicRoute.Licenses.BouncyCastle");
             Append(audio, "SonicRoute.AirPlay.PlayFair.NOTICE.md");
             Append(audio, "SonicRoute.AirPlay.PlayFair.LICENSE-MIT.txt");
             Append(audio, "SonicRoute.AirPlay.AacEld.NOTICE.md");

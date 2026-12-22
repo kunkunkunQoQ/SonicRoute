@@ -86,7 +86,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         _enumerateUsb = enumerateUsb ?? WinUsbAdbLink.EnumeratePresentDevices;
         _openUsbLink = openUsbLink ?? (path => WinUsbAdbLink.TryOpen(path));
         _watchUsb = watchUsb ?? (onChanged => new WinUsbDeviceWatcher(onChanged));
-        _pairImpl = pairImpl ?? ((host, port, password, token) => SspiPairingTls.PairAsync(host, port, password, _keyStore, token));
+        _pairImpl = pairImpl ?? ((host, port, password, token) => AdbPairingTls.PairAsync(host, port, password, _keyStore, token));
         _mdnsImpl = mdnsImpl ?? ((duration, token) => AndroidMdnsDiscovery.DiscoverAllAsync(duration, token));
         _openTcpLink = openTcpLink ?? OpenDefaultTcpLinkAsync;
     }
@@ -290,7 +290,14 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         scope.Token.ThrowIfCancellationRequested();
         string normalized = AndroidWirelessConnection.ValidateAddress(address);
         var (host, port) = SplitHostPort(normalized);
-        return await _pairImpl(host, port, password, scope.Token).ConfigureAwait(false);
+        try
+        {
+            string result = await _pairImpl(host, port, password, scope.Token).ConfigureAwait(false);
+            scope.Token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (Exception error) when (scope.IsCancellationRequested && error is IOException or ObjectDisposedException or SocketException)
+        { throw new OperationCanceledException("ADB pairing cancelled.", error, scope.Token); }
     }
 
     Task<string?> IAdbPairingIdentityProvider.GetPairingFingerprintAsync(CancellationToken token)

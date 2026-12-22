@@ -44,7 +44,7 @@ internal static partial class Program
 
         // This exercises the independent SPAKE2 + TLS-exporter path, including a wrong PIN.
         // It deliberately does not apply a transport-certificate pin to the pairing protocol.
-        await CheckSspiPairingLoopbackAsync().WaitAsync(safety.Token);
+        await CheckAdbPairingLoopbackAsync().WaitAsync(safety.Token);
         await File.WriteAllTextAsync(Path.Combine(output, "identity-review.json"), JsonSerializer.Serialize(new
         {
             Success = true, Assertions = _checks, UntrustedDefaultAccepted = first.Accepted && substituted.Accepted,

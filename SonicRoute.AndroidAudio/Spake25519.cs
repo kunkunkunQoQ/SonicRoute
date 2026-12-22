@@ -22,9 +22,11 @@ internal static class Spake25519
     public const byte PeerInfoRsaPubKey = 0;
     public const byte PeerInfoDeviceGuid = 1;
 
-    private static readonly byte[] AliceName = Encoding.ASCII.GetBytes("adb pair client");
-    private static readonly byte[] BobName = Encoding.ASCII.GetBytes("adb pair server");
-    private static readonly byte[] AesKeyHkdfInfo = Encoding.ASCII.GetBytes("adb pairing_auth aes-128-gcm key");
+    // AOSP pairing_auth.cpp passes sizeof(kClientName) and sizeof(kServerName),
+    // including the trailing NUL. aes_128_gcm.cpp uses sizeof(info) - 1 instead.
+    internal static ReadOnlySpan<byte> AliceName => "adb pair client\0"u8;
+    internal static ReadOnlySpan<byte> BobName => "adb pair server\0"u8;
+    private static ReadOnlySpan<byte> AesKeyHkdfInfo => "adb pairing_auth aes-128-gcm key"u8;
 
     // Field prime p = 2^255 - 19 and prime subgroup order L = 2^252 + 27742317777372353535851937790883648493.
     internal static readonly BigInteger P = (BigInteger.One << 255) - 19;
@@ -35,9 +37,10 @@ internal static class Spake25519
 
     internal static readonly ExtPoint Identity = new(BigInteger.Zero, BigInteger.One, BigInteger.One, BigInteger.Zero);
     internal static readonly ExtPoint BasePoint = DecodePoint(Convert.FromHexString("5866666666666666666666666666666666666666666666666666666666666666"));
-    // BoringSSL kSpakeM / kSpakeN (RFC 9382 edwards25519 generators).
-    internal static readonly ExtPoint PointM = DecodePoint(Convert.FromHexString("d048032c6ea0b6d697ddc2e86bda85a33adac920f1bf18e1b0c6d166a5cecdaf"));
-    internal static readonly ExtPoint PointN = DecodePoint(Convert.FromHexString("d3bfb518f44f3430f29d0c92af503865a1ed3281dc69b35dd868ba85f886c4ab"));
+    // ADB uses BoringSSL's SPAKE2 parameters (AOSP external/boringssl,
+    // src/crypto/curve25519/spake25519.c, kSpakeMSmallPrecomp / kSpakeNSmallPrecomp).
+    internal static readonly ExtPoint PointM = DecodePoint(Convert.FromHexString("5ada7e4bf6ddd9adb6626d32131c6b5c51a1e347a3478f53cfcf441b88eed12e"));
+    internal static readonly ExtPoint PointN = DecodePoint(Convert.FromHexString("10e3df0ae37d8e7a99b5fe74b44672103dbddcbd06af680d71329a11693bc778"));
 
     private static BigInteger ComputeD()
     {
@@ -175,7 +178,11 @@ internal static class Spake25519
             if (password.IsEmpty) throw new ArgumentException("SPAKE2 password cannot be empty.", nameof(password));
             _isAlice = isAlice;
             _passwordHash = SHA512.HashData(password);
-            _passwordScalar = new BigInteger(_passwordHash, isUnsigned: true, isBigEndian: false) % L;
+            // Match the password scalar encoding in BoringSSL SPAKE2_generate_msg.
+            var scalar = new BigInteger(_passwordHash, isUnsigned: true, isBigEndian: false) % L;
+            for (int bit = 0; bit < 3; bit++)
+                scalar += ((scalar >> bit) & BigInteger.One) * (L << bit);
+            _passwordScalar = scalar;
 
             byte[] rand = entropy64.IsEmpty ? RandomNumberGenerator.GetBytes(64) : entropy64.ToArray();
             if (rand.Length != 64) throw new ArgumentException("SPAKE2 entropy must be 64 bytes.", nameof(entropy64));
@@ -246,6 +253,7 @@ internal static class Spake25519
             ObjectDisposedException.ThrowIf(_disposed, this);
             byte[] result = new byte[plaintext.Length + AesGcmTagSize];
             Span<byte> nonce = stackalloc byte[12];
+            nonce[8..].Clear();
             BinaryPrimitives.WriteUInt64LittleEndian(nonce[..8], _encSeq++);
             _aes.Encrypt(nonce, plaintext, result.AsSpan(0, plaintext.Length), result.AsSpan(plaintext.Length, AesGcmTagSize));
             return result;
@@ -258,6 +266,7 @@ internal static class Spake25519
                 throw new CryptographicException("Encrypted pairing payload truncated.");
             byte[] plaintext = new byte[ciphertextWithTag.Length - AesGcmTagSize];
             Span<byte> nonce = stackalloc byte[12];
+            nonce[8..].Clear();
             BinaryPrimitives.WriteUInt64LittleEndian(nonce[..8], _decSeq++);
             _aes.Decrypt(nonce, ciphertextWithTag[..^AesGcmTagSize], ciphertextWithTag[^AesGcmTagSize..], plaintext);
             return plaintext;

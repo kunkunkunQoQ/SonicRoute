@@ -165,6 +165,20 @@ internal static partial class Program
             && AndroidWirelessConnection.PairingServiceHardwareId(discovered!) == "hw123",
             "pairing mDNS resolves split PTR/SRV and extracts device hardware id");
 
+        // The pairing dialog was reopened. A goodbye must not satisfy the next lookup.
+        var goodbye = DnsReply((instance, 33, DnsServiceTarget(target, port)));
+        goodbye.AsSpan(12 + DnsName(instance).Length + 4, sizeof(uint)).Clear();
+        AndroidMdnsService? expired = null, replacement = null;
+        await server.SendToAsync(goodbye, SocketFlags.None, client.LocalEndPoint!, deadline.Token);
+        await server.SendToAsync(DnsReply((instance, 33, DnsServiceTarget(target, port + 1))),
+            SocketFlags.None, client.LocalEndPoint!, deadline.Token);
+        await AndroidMdnsDiscovery.QueryServicesAsync(client, (IPEndPoint)server.LocalEndPoint!,
+            [browse], [pairType], (service, _) => { replacement = service; return true; }, deadline.Token,
+            (service, _) => expired = service);
+        Check(expired == new AndroidMdnsService(name, pairType, "127.0.0.1:43215")
+            && replacement == new AndroidMdnsService(name, pairType, "127.0.0.1:43216"),
+            "TTL zero withdraws the old pairing port and only the replacement is offered");
+
         using var livePair = new TcpListener(IPAddress.Loopback, 0);
         livePair.Start();
         using var deadPair = new Socket(AddressFamily.InterNetwork, SocketType.Stream, ProtocolType.Tcp);

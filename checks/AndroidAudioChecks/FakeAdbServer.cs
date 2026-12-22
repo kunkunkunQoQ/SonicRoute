@@ -43,6 +43,8 @@ internal sealed class FakeAdbServer : IAsyncDisposable
     public ConcurrentQueue<string> Commands { get; } = new();
     public ConcurrentDictionary<string, (int Mode, byte[] Data)> PushedFiles { get; } = new();
     public string? FailNextPair { get; set; }
+    internal bool WirelessPairing { get; init; }
+    private volatile bool _wifiReady;
     public bool ObservedStdinBom { get; private set; }
 
     public FakeAdbServer()
@@ -121,7 +123,9 @@ internal sealed class FakeAdbServer : IAsyncDisposable
             }
             if (req == "host:devices-l")
             {
-                await SendOkayPayloadAsync(stream, DeviceList, token).ConfigureAwait(false);
+                var devices = !WirelessPairing ? DeviceList : _wifiReady
+                    ? "192.168.1.20:41234\tdevice model:Fake_Phone transport_id:" + TransportId + "\n" : "";
+                await SendOkayPayloadAsync(stream, devices, token).ConfigureAwait(false);
                 return;
             }
             if (req == "host:track-devices-l")
@@ -148,12 +152,14 @@ internal sealed class FakeAdbServer : IAsyncDisposable
                 }
                 else
                 {
-                    await SendLengthPayloadAsync(stream, "Successfully paired to 192.168.1.20:37000 [guid=adb-abc]", token).ConfigureAwait(false);
+                    string id = WirelessPairing ? "adb-HW-FAKE-01-r4nd0m" : "adb-abc";
+                    await SendLengthPayloadAsync(stream, $"Successfully paired to 192.168.1.20:37000 [guid={id}]", token).ConfigureAwait(false);
                 }
                 return;
             }
             if (req.StartsWith("host:connect:", StringComparison.Ordinal))
             {
+                if (WirelessPairing && req == "host:connect:192.168.1.20:41234") _wifiReady = true;
                 await SendOkayPayloadAsync(stream, "connected to " + req["host:connect:".Length..], token).ConfigureAwait(false);
                 return;
             }
@@ -164,7 +170,11 @@ internal sealed class FakeAdbServer : IAsyncDisposable
             }
             if (req == "host:mdns:services")
             {
-                await SendOkayPayloadAsync(stream, "adb-abc-123\t_adb-tls-connect._tcp\t192.168.1.20:41234\n", token).ConfigureAwait(false);
+                string services = WirelessPairing
+                    ? "adb-HW-FAKE-01-r4nd0m\t_adb-tls-connect._tcp\t192.168.1.20:41234\n"
+                        + "adb-HW-FAKE-01-r4nd0m\t_adb-tls-pairing._tcp\t192.168.1.20:37000\n"
+                    : "adb-abc-123\t_adb-tls-connect._tcp\t192.168.1.20:41234\n";
+                await SendOkayPayloadAsync(stream, services, token).ConfigureAwait(false);
                 return;
             }
             if (req == SelectedHost + "features")

@@ -449,7 +449,9 @@ public enum AndroidErrorCode
     PairWrongPassword,
     PairClientStartFailed,
     ConnectAddressIsPairingPort,
-    WifiTlsRejected
+    WifiTlsRejected,
+    PairProtocolMismatch,
+    PairWindowClosed
 }
 
 public static class AndroidError

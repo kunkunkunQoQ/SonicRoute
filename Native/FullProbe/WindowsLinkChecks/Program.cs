@@ -17,6 +17,60 @@ using SonicRoute.Native.Product;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product.Views;
 
+if (args is ["--adb-pairing", var pairingRoot])
+{
+    await CheckPhonePairingAsync(Path.GetFullPath(pairingRoot));
+    Console.WriteLine("PASS 6 PhonePreview pairing checks with a loopback ADB daemon");
+    return;
+}
+
+static async Task CheckPhonePairingAsync(string root)
+{
+    if (Directory.Exists(root) && Directory.EnumerateFileSystemEntries(root).Any()) throw new IOException("Use an empty test directory.");
+    Directory.CreateDirectory(root);
+    Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", root);
+    using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+    var ct = deadline.Token;
+    await using var server = new FakeAdbServer { WirelessPairing = true, FailNextPair = "Wrong pairing code" };
+    using var phone = new PhonePreview(root, null!, new PlaybackFixtureThread(), new AppConfig(), adbFixture: new AdbSocketClient(server.EndPoint));
+    const string address = "192.168.1.20:37000";
+    var request = phone.CapturePairing();
+    var stages = new List<string>();
+    void Progress(AndroidPairingResult? result) => stages.Add(result == null ? "pair" : "connect");
+    Task Pair(CancellationToken token, Action<AndroidPairingResult?> progress) =>
+        phone.PairAsync(request, address, "012 345", new HashSet<string>(), true, progress, token);
+    try { await Pair(ct, Progress); throw new Exception("Wrong code accepted"); }
+    catch (IOException ex) when (AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.PairWrongPassword) { }
+    Check(stages.SequenceEqual(["pair"]) && phone.Store.Profile.LastDevice == null, "rejected pairing has no admission");
+    using (var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct))
+    {
+        try
+        {
+            await Pair(cancel.Token, paired => { if (paired != null) cancel.Cancel(); });
+            throw new Exception("Cancellation ignored");
+        }
+        catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+    }
+    Check(phone.Store.Profile.LastDevice == null && !server.Requests.Any(r => r.StartsWith("host:connect:")),
+        "cancel between pairing and connection leaves no saved device or connect request");
+    stages.Clear();
+    await Pair(ct, Progress);
+    await phone.Store.FlushAsync();
+    var profile = phone.Store.Profile;
+    Check(stages.SequenceEqual(["pair", "connect"]) && profile.LastDevice?.HardwareId == "HW-FAKE-01"
+        && phone.Connections.Get(profile.LastDevice).Adb?.State == "device", "retry completes and exposes the live ADB attachment");
+    var persisted = new AndroidPhoneStore(phone.Store.FilePath, () => "Phone").Profile;
+    Check(persisted.LastWirelessAddress == "192.168.1.20:41234" && persisted.LastDevice?.HardwareId == "HW-FAKE-01"
+        && server.Requests.Where(r => r.StartsWith("host:connect:")).SequenceEqual(["host:connect:192.168.1.20:41234"]),
+        "only the verified connect port is dialed and persisted");
+    phone.Store.SetAdbWirelessPairingRequired(profile.Id, true, request.Management);
+    Check(!phone.Store.Profile.AdbWirelessPairingRequired, "a previous reconnect failure cannot revoke fresh pairing");
+    int attempts = server.Requests.Count(r => r.StartsWith("host:pair:"));
+    try { await Pair(ct, Progress); throw new Exception("Old request was reused"); }
+    catch (OperationCanceledException) { }
+    Check(server.Requests.Count(r => r.StartsWith("host:pair:")) == attempts, "obsolete pairing is rejected before transmission");
+}
+
 if (args is ["--system-app", var appRoot])
 {
     await SystemAppChecks.RunAsync(Path.GetFullPath(appRoot));

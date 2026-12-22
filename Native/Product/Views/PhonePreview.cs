@@ -195,14 +195,16 @@ internal sealed partial class PhonePreview : IDisposable
         lock (offlineHints) offlineHints.Remove(profileId);
     }
 
-    private void RecordWirelessFailure(AndroidPhoneProfile profile, Exception error)
+    private void RecordWirelessFailure(AndroidPhoneProfile profile, long revision, Exception error)
     {
+        if (!Store.IsProfileCurrentAt(profile.Id, revision) || profile.LastDevice is not { } savedDevice
+            || Connections.Get(savedDevice).Adb != null) return;
         if (!AndroidError.TryGetCode(error, out var code)) return;
         if (code == AndroidErrorCode.WifiTlsRejected && AndroidError.IsTrustConfirmed(error))
         {
             ClearOfflineHint(profile.Id);
             if (!profile.AdbWirelessPairingRequired)
-                Store.SetAdbWirelessPairingRequired(profile.Id, true);
+                Store.SetAdbWirelessPairingRequired(profile.Id, true, revision);
             if (profile.LastDevice is { } saved) CancelRecovery(saved);
             QueueSourceReconciliation();
             return;
@@ -223,9 +225,6 @@ internal sealed partial class PhonePreview : IDisposable
 
     internal Task<IReadOnlyList<AndroidMdnsService>> DiscoverSavedConnectionsAsync(CancellationToken cancel) =>
         adbDiscovery.DiscoverSavedAsync(cancel);
-
-    internal Task<(IReadOnlyList<AndroidMdnsService> Pairing, IReadOnlySet<string> ConnectAddresses)> DiscoverPairingSnapshotAsync(CancellationToken cancel) =>
-        adbDiscovery.DiscoverPairingSnapshotAsync(cancel);
 
     internal Task WatchPairingAsync(Func<IReadOnlyList<AndroidMdnsService>, IReadOnlySet<string>, Task> discovered, CancellationToken cancel) =>
         adbDiscovery.WatchPairingAsync(discovered, cancel);
@@ -421,6 +420,7 @@ internal sealed partial class PhonePreview : IDisposable
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token, cancel);
         lock (recovering)
         {
+            if (pairingClaims.Any(claim => claim.Matches(profile, advertisedAddress))) return false;
             if (!recovering.TryAdd(key, attempt))
             {
                 if (advertisedAddress != null) adbDiscovery.OfferWirelessAddress(target, advertisedAddress);
@@ -450,7 +450,7 @@ internal sealed partial class PhonePreview : IDisposable
             return true;
         }
         catch (OperationCanceledException) { return false; }
-        catch (IOException ex) when (AndroidError.TryGetCode(ex, out _)) { RecordWirelessFailure(profile, ex); return false; }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out _)) { if (!attempt.IsCancellationRequested) RecordWirelessFailure(profile, revision, ex); return false; }
         catch (Exception ex) { ExceptionDiagnostics.Record("NativePhone.WirelessRecovery", new IOException(ex.GetType().Name)); return false; }
         finally { lock (recovering) recovering.Remove(key); Notify(); }
     }
@@ -575,7 +575,7 @@ internal sealed partial class PhonePreview : IDisposable
         }
         catch (IOException ex) when (saved != null && AndroidError.TryGetCode(ex, out _))
         {
-            if (Store.FindProfile(saved.Device) is { } profile) RecordWirelessFailure(profile, ex);
+            if (!cancel.IsCancellationRequested && Store.FindProfile(saved.Device) is { } profile) RecordWirelessFailure(profile, revision, ex);
             throw;
         }
         await AcceptAsync(result, revision, scan, cancel).ConfigureAwait(false);
@@ -592,28 +592,90 @@ internal sealed partial class PhonePreview : IDisposable
         await AcceptAsync(new(live, devices), revision, Discovery.RevisionOf(devices), cancel, restoreAdbBinding: true).ConfigureAwait(false);
     }
 
-    internal async Task PairAsync(string address, string code, CancellationToken cancel,
-        IReadOnlySet<string>? knownConnectAddresses = null, bool skipConnectGuard = false)
-    {
-        long revision = Connections.Revision;
-        var paired = await adbDiscovery.PairCodeAsync(address, code, cancel, knownConnectAddresses, skipConnectGuard).ConfigureAwait(false);
-        cancel.ThrowIfCancellationRequested();
-        await FinishPairingAsync(paired, revision, cancel).ConfigureAwait(false);
-    }
+    internal readonly record struct PairingRequest(long Management, long Selection, string? RepairId);
+    internal PairingRequest CapturePairing(string? repairId = null) => new(Connections.Revision, Store.SelectionRevision, repairId);
 
-    internal async Task PairAsync(AndroidQrPairing qr, CancellationToken cancel)
+    // Only the active handshake and connection claim a phone. An idle QR scan must not block recovery.
+    private sealed class PairingClaim(string host, string? repairId, string? guid)
     {
-        long revision = Connections.Revision;
-        var paired = await adbDiscovery.PairQrAsync(qr, cancel).ConfigureAwait(false);
-        cancel.ThrowIfCancellationRequested();
-        await FinishPairingAsync(paired, revision, cancel).ConfigureAwait(false);
-    }
+        internal bool Matches(AndroidPhoneProfile profile, string? hint)
+        {
+            if (profile.Id == repairId) return true;
+            if (profile.LastDevice is not { IsApp: false } device) return false;
+            if (guid != null && device.HardwareId is { Length: > 0 } hardware &&
+                AndroidWirelessConnection.MatchesGuid(guid + "." + AndroidWirelessConnection.ConnectType, "adb-" + hardware)) return true;
+            return SameHost(hint) || SameHost(profile.LastWirelessAddress) || SameHost(device.Serial);
+        }
 
-    private async Task FinishPairingAsync(AndroidPairingResult paired, long revision, CancellationToken cancel)
+        private bool SameHost(string? value) => value != null && AndroidWirelessConnection.NormalizeEndpoint(value) is { } endpoint
+            && AndroidWirelessConnection.Host(endpoint) == host;
+    }
+    private readonly HashSet<PairingClaim> pairingClaims = [];
+
+    internal Task PairAsync(PairingRequest request, string address, string code, IReadOnlySet<string> connects, bool verified,
+        Action<AndroidPairingResult?> progress, CancellationToken cancel) =>
+        PairAndConnectAsync(request, starting =>
+        {
+            starting(AndroidWirelessConnection.ValidateAddress(address));
+            return adbDiscovery.PairCodeAsync(address, code, cancel, connects, verified);
+        }, progress, cancel);
+
+    internal Task PairAsync(PairingRequest request, AndroidQrPairing qr, Action<AndroidPairingResult?> progress, CancellationToken cancel) =>
+        PairAndConnectAsync(request, starting => adbDiscovery.PairQrAsync(qr, starting, cancel), progress, cancel);
+
+    internal Task RetryPairConnectionAsync(PairingRequest request, AndroidPairingResult result, CancellationToken cancel,
+        string? connectionAddress = null) =>
+        PairAndConnectAsync(request, _ => Task.FromResult(result), _ => { }, cancel, connectionAddress);
+
+    private async Task PairAndConnectAsync(PairingRequest request, Func<Action<string>, Task<AndroidPairingResult>> pair,
+        Action<AndroidPairingResult?> progress, CancellationToken cancel, string? connectionAddress = null)
     {
-        long scan = Discovery.Revision;
-        var result = await adbDiscovery.FinishPairingAsync(paired, cancel).ConfigureAwait(false);
-        await AcceptAsync(result, revision, scan, cancel, restoreAdbBinding: true).ConfigureAwait(false);
+        PairingClaim? claim = null;
+        bool Current() => !cancel.IsCancellationRequested && !token.IsCancellationRequested &&
+            Store.SelectionRevision == request.Selection && Connections.Revision == request.Management;
+        void Claim(string address, string? guid)
+        {
+            if (!Current()) throw new OperationCanceledException(cancel);
+            var next = new PairingClaim(AndroidWirelessConnection.Host(address), request.RepairId, guid);
+            var profiles = Store.Profiles;
+            lock (recovering)
+            {
+                if (claim != null) pairingClaims.Remove(claim);
+                pairingClaims.Add(claim = next);
+                foreach (var profile in profiles)
+                    if (next.Matches(profile, null) && profile.LastDevice is { } saved &&
+                        recovering.TryGetValue(AndroidDeviceIdentity.Key(saved), out var active)) active.Cancel();
+            }
+        }
+        try
+        {
+            var paired = await pair(address => { Claim(address, null); progress(null); }).ConfigureAwait(false);
+            Claim(paired.Address, paired.Guid);
+            progress(paired);
+            long scan = Discovery.Revision;
+            AndroidConnectionResult result;
+            if (connectionAddress == null)
+                result = await adbDiscovery.FinishPairingAsync(paired, cancel, Store.Profiles).ConfigureAwait(false);
+            else
+            {
+                string endpoint = AndroidWirelessConnection.ValidateAddress(connectionAddress);
+                if (AndroidWirelessConnection.Host(endpoint) != AndroidWirelessConnection.Host(paired.Address))
+                    throw AndroidError.WithCode(new IOException("Wrong pairing host."), AndroidErrorCode.WifiIdentityConflict);
+                result = await adbDiscovery.ConnectAsync(endpoint, cancel, new HashSet<string> { paired.Address }).ConfigureAwait(false);
+                AndroidWirelessConnection.CheckPairedIdentity(paired, result.Device);
+            }
+            if (!Current()) throw new OperationCanceledException(cancel);
+            var profile = Store.FindProfile(result.Device);
+            if (profile?.ConnectionPolicy == AndroidConnectionPolicy.AppOnly)
+                throw new IOException(L10n.T("Phone.ConnectionMode") + " · " + L10n.T("Phone.AppOnly"));
+            if (request.RepairId != null && profile?.Id != request.RepairId)
+                throw AndroidError.WithCode(new IOException("The selected phone does not match."), AndroidErrorCode.WifiIdentityConflict);
+            await AcceptAsync(result, request.Management, scan, cancel, restoreAdbBinding: true, stillRequested: Current).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (claim != null) lock (recovering) pairingClaims.Remove(claim);
+        }
     }
 
     internal async Task ReconnectAsync(AndroidDevice device)
@@ -718,7 +780,7 @@ internal sealed partial class PhonePreview : IDisposable
                 }
                 catch (IOException ex) when (AndroidError.TryGetCode(ex, out _))
                 {
-                    RecordWirelessFailure(selected, ex);
+                    if (!cancel.IsCancellationRequested && StillSelected()) RecordWirelessFailure(selected, revision, ex);
                     throw;
                 }
             }
@@ -742,13 +804,15 @@ internal sealed partial class PhonePreview : IDisposable
         }
     }
 
-    private async Task AcceptAsync(AndroidConnectionResult result, long revision, long scan, CancellationToken cancel, bool restoreAdbBinding = false)
+    private async Task AcceptAsync(AndroidConnectionResult result, long revision, long scan, CancellationToken cancel, bool restoreAdbBinding = false,
+        Func<bool>? stillRequested = null)
     {
         // A track-devices notification can overtake a manual connection just as it can a reconnect.
         token.ThrowIfCancellationRequested();
         if (!await Discovery.PublishReconnectAsync(result, scan, current =>
             !token.IsCancellationRequested && !cancel.IsCancellationRequested &&
-            Connections.Admit(current, revision, requireCurrent: true, restoreAdbBinding: restoreAdbBinding), cancel).ConfigureAwait(false))
+            Connections.Admit(current, revision, requireCurrent: true, restoreAdbBinding: restoreAdbBinding,
+                stillRequested: () => !cancel.IsCancellationRequested && !token.IsCancellationRequested && stillRequested?.Invoke() != false), cancel).ConfigureAwait(false))
             throw AndroidError.WithCode(new IOException("The connection changed while this request was running."), AndroidErrorCode.ReconnectNoDeviceFound);
         _ = ProbeOutputsIfConnectedAsync([result.Device], force: true, token: token);
         Notify();

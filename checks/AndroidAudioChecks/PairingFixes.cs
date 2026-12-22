@@ -188,15 +188,150 @@ internal static partial class Program
 
         await CheckSharedReconnectAsync(runtime).WaitAsync(safety.Token);
         await CheckPairingErrorClassificationAndGuardsAsync(output).WaitAsync(safety.Token);
+        await CheckPairingFlowAsync(safety.Token);
         await CheckConnectionRegressionsAsync().WaitAsync(safety.Token);
         await CheckDeviceDiscoveryAsync().WaitAsync(safety.Token);
-        await CheckSspiPairingLoopbackAsync().WaitAsync(safety.Token);
+        CheckSpake25519Vectors();
+        await CheckTlsPostHandshakeLoopbackAsync().WaitAsync(safety.Token);
+        await CheckAdbPairingLoopbackAsync().WaitAsync(safety.Token);
         await File.WriteAllTextAsync(Path.Combine(output, "pairing-fixes-result.json"), JsonSerializer.Serialize(new
         {
             Success = true, Assertions = _checks, RealPhoneAccess = false, RealUserKeysAccessed = false,
             SharedAdbAccess = false, VirtualDeadlineClock = true, TlsLoopback = true, SyntheticKeyFilesRemoved = true
         }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"PASS {_checks} pairing fix assertions; no real phone, user keys or shared ADB access.");
+    }
+
+    private static async Task CheckPairingFlowAsync(CancellationToken token)
+    {
+        const string pair = "192.0.2.4:41000", connect = "192.0.2.4:41001", other = "192.0.2.4:41002";
+        const string pairingType = AndroidWirelessConnection.PairingType, connectType = AndroidWirelessConnection.ConnectType;
+        var receipt = new AndroidPairingResult(pair, "adb-phone-random");
+        Check(AndroidWirelessConnection.NormalizePairedAddress(receipt, " 41001 ") == connect &&
+            AndroidWirelessConnection.NormalizePairedAddress(receipt, connect) == connect,
+            "paired phone accepts the connection port alone or the full endpoint");
+        Check(AndroidWirelessConnection.NormalizePairedAddress(receipt, "41000") == null &&
+            AndroidWirelessConnection.NormalizePairedAddress(receipt, "192.0.2.5:41001") == null,
+            "paired fallback cannot reuse the pairing port or switch to a different host");
+        AndroidPhoneProfile knownPhone = new("Phone", new AndroidDevice(connect, "Phone", "offline", true) { HardwareId = "phone" }, [])
+            { LastWirelessAddress = connect };
+        Check(AndroidWirelessConnection.PairedEndpointHint(receipt, [knownPhone], []) == connect &&
+            AndroidWirelessConnection.PairedEndpointHint(receipt with { Guid = "adb-different-random" }, [knownPhone], []) == null &&
+            AndroidWirelessConnection.PairedEndpointHint(receipt with { Guid = null }, [knownPhone], []) == null,
+            "a saved endpoint is a candidate only when its phone matches the pairing receipt");
+        Check(AndroidWirelessConnection.PairedEndpointHint(receipt, [knownPhone], [new("adb-phone-random", connectType, other)]) == other &&
+            AndroidWirelessConnection.PairedEndpointHint(receipt, [], [new("adb-phone-random", pairingType, other)]) == null,
+            "a recent connection service supersedes the saved address and pairing records cannot supply a fallback");
+        foreach (var (raw, expected) in new[]
+        {
+            (" 192.0.2.4 ： 41000\t", pair), ("[fe80::a%19] : 65535", "[fe80::a%19]:65535"),
+            ("fe80::1%7:37000", "[fe80::1%7]:37000"), ("[2001:db8::3]:1", "[2001:db8::3]:1"),
+            ("[::ffff:192.0.2.4]:41000", pair)
+        })
+            Check(AndroidWirelessConnection.ValidateAddress(raw) == expected, "normalize endpoint " + raw);
+        int calls = 0;
+        var wireless = new AndroidWirelessConnection((_, args) =>
+        {
+            ++calls;
+            Check(args.SequenceEqual(["pair", pair, "012345"]), "only normalized address and six digits reach the transport");
+            return Task.FromResult("  SUCCESSFULLY paired to " + pair + " [guid=adb-phone]\r\n");
+        });
+        foreach (var bad in new[] { "127.1:123", "0x7f000001:123", "010.0.0.1:123", "[192.0.2.4]:123", "192.0.2.4:+1",
+            "192.0.2.4:65536", "192.0.2.4:0", "[fe80::1:41000", "[[fe80::1]]:41000", "fe80::1]:41000",
+            "[fe80::1%bad]:123", "[fe80::1%0]:123", "[fe80::1%4294967296]:123", "[fe80::1%2%3]:123", "0.0.0.0:123" })
+        {
+            try { await wireless.PairCodeAsync(bad, "012345", token); throw new Exception("Accepted invalid endpoint " + bad); }
+            catch (ArgumentException ex) { Check(AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.InvalidAddress, "reject " + bad); }
+        }
+        foreach (var bad in new[] { "12345", "1234567", "12345x", "123456-", "123\n456", "１２３４５６", "123456\0" })
+        {
+            try { await wireless.PairCodeAsync(pair, bad, token); throw new Exception("Accepted invalid code"); }
+            catch (ArgumentException ex) { Check(AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.InvalidPairCode, "reject invalid code before transport"); }
+        }
+        Check(calls == 0 && (await wireless.PairCodeAsync(" " + pair, "\t012- 345 ", token)).Guid == "adb-phone" && calls == 1,
+            "pasted separators preserve the leading zero");
+        foreach (var (text, expected) in new[]
+        {
+            ("Unsuccessfully paired", AndroidErrorCode.PairFailed), ("Successfully paired to " + other, AndroidErrorCode.PairFailed),
+            ("Successfully paired\nFailed: wrong pairing code", AndroidErrorCode.PairWrongPassword),
+            ("error: protocol fault (couldn't read status)", AndroidErrorCode.PairProtocolMismatch),
+            ("unknown host service", AndroidErrorCode.PairProtocolMismatch),
+            ("Connection refused", AndroidErrorCode.PairClientStartFailed), ("service not ready", AndroidErrorCode.PairClientStartFailed),
+            ("Pairing canceled", AndroidErrorCode.PairWindowClosed), ("timed out", AndroidErrorCode.PairTimedOut)
+        })
+        {
+            int attempts = 0;
+            var fixture = new AndroidWirelessConnection((_, _) => { attempts++; return Task.FromResult(text); });
+            try { await fixture.PairCodeAsync(pair, "012345", token); throw new Exception("Accepted ambiguous response " + text); }
+            catch (IOException ex) { Check(attempts == 1 && AndroidError.TryGetCode(ex, out var code) && code == expected,
+                "classify without replay: " + expected); }
+        }
+
+        var current = new AndroidMdnsService("adb-phone-new", pairingType, pair);
+        var merged = AndroidWirelessConnection.MergeServices([current], [
+            new("adb-phone-old", pairingType, other), new("adb-phone", connectType, pair),
+            new("adb-phone", connectType, connect)]);
+        Check(merged.Length == 2 && merged[0] == current && merged[1].Address == connect,
+            "native service refresh replaces a cached port without losing the separate connect port");
+        Check(AndroidWirelessConnection.MergeServices([current, current with { Type = connectType }], []).Length == 0,
+            "conflicting service roles are not offered");
+        Check(AndroidWirelessConnection.ParseServices($"phone.{pairingType}.local. {connectType} {pair}").Count == 0,
+            "conflicting service-name and type fields are rejected");
+
+        var dials = new List<string>();
+        int scans = 0;
+        var clock = new PairingTestClock();
+        wireless = new AndroidWirelessConnection((_, args) => Task.FromResult(args[0] switch
+        {
+            "devices" => $"{pair} device\n{other} device\n" + (dials.Count > 1 ? connect + " device\n" : ""),
+            "mdns" => ++scans == 1 ? $"old {connectType} {pair}\nqr {pairingType} {connect}\nphone {connectType} {other}\n"
+                : $"phone {connectType} {connect}\n",
+            "connect" => Dial(args[1]),
+            _ => throw new InvalidOperationException("Unexpected request")
+        }), (duration, ct) => { clock.Advance(duration); ct.ThrowIfCancellationRequested(); return Task.CompletedTask; }, timeProvider: clock);
+        string Dial(string addr)
+        {
+            dials.Add(addr);
+            return addr == connect ? "connected to " + addr : "not connected to " + addr;
+        }
+        // The second snapshot withdraws both the other role and the failed endpoint.
+        var result = await wireless.FinishPairingAsync(new(pair, null), token);
+        Check(result.Device.Serial == connect && dials.SequenceEqual([other, connect]),
+            "no GUID: neither an old same-IP device, a failed dial nor a relabeled pairing port is accepted");
+
+        var qr = AndroidQrPairing.Create();
+        var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resolved = new TaskCompletionSource<AndroidMdnsService?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        int handshakes = 0;
+        wireless = new AndroidWirelessConnection(async (ct, args) =>
+        {
+            if (args[0] == "mdns") { started.SetResult(); await Task.Delay(Timeout.Infinite, ct); }
+            ++handshakes;
+            return "Successfully paired";
+        }, discover: (_, _, _, _, _, ct) => resolved.Task.WaitAsync(ct));
+        var scan = wireless.PairQrAsync(qr, token);
+        await started.Task.WaitAsync(token);
+        resolved.SetResult(new(qr.ServiceName, pairingType, pair));
+        Check((await scan.WaitAsync(TimeSpan.FromSeconds(1), token)).Address == pair && handshakes == 1,
+            "native QR discovery interrupts an unresponsive daemon query and pairs exactly once");
+
+        using var listener = new System.Net.Sockets.TcpListener(System.Net.IPAddress.Loopback, 0);
+        listener.Start();
+        var socket = new AdbSocketClient((System.Net.IPEndPoint)listener.LocalEndpoint);
+        using var abort = CancellationTokenSource.CreateLinkedTokenSource(token);
+        var stalled = socket.PairAsync(pair, "012345", abort.Token);
+        using var peer = await listener.AcceptTcpClientAsync(token);
+        var stream = peer.GetStream();
+        await stream.ReadExactlyAsync(new byte[4 + ("host:pair:012345:" + pair).Length], token);
+        await stream.WriteAsync("OKAY"u8.ToArray(), token);
+        abort.Cancel();
+        try { await stalled.WaitAsync(TimeSpan.FromSeconds(2), token); throw new Exception("Expected cancellation."); }
+        catch (OperationCanceledException) { }
+        bool closed;
+        try { closed = await stream.ReadAsync(new byte[1], token) == 0; }
+        catch (IOException ex) when (ex.InnerException is System.Net.Sockets.SocketException
+            { SocketErrorCode: System.Net.Sockets.SocketError.ConnectionReset }) { closed = true; }
+        Check(stalled.IsCanceled && closed, "cancelling an external pairing releases the request socket");
     }
 
     private static async Task CheckPairingErrorClassificationAndGuardsAsync(string output)

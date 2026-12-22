@@ -57,7 +57,7 @@ internal sealed partial class PhoneDevicePageView
             bool canRefresh = IsBluetoothPage ? _actions.Host.Bluetooth?.Enabled == true
                 : IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
             UiPrimitives.DrawSecondaryButton(g, theme, _hit, RefreshDevice,
-                new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy);
+                new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy && !PairInProgress);
         }
 
         float usedHeight = height;

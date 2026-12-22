@@ -18,7 +18,7 @@ internal static partial class Program
     {
         CheckAdbKeyStore();
         CheckSpake25519Vectors();
-        await CheckSspiPairingLoopbackAsync().ConfigureAwait(false);
+        await CheckAdbPairingLoopbackAsync().ConfigureAwait(false);
         await CheckAdbMuxWireProtocolAsync().ConfigureAwait(false);
         await CheckDirectAndArbitratedTransportAsync().ConfigureAwait(false);
     }
@@ -86,6 +86,16 @@ internal static partial class Program
 
     private static void CheckSpake25519Vectors()
     {
+        // A loopback with the same wrong names at both ends would still succeed.
+        Check(Spake25519.AliceName.SequenceEqual(Convert.FromHexString("616462207061697220636C69656E7400")) &&
+            Spake25519.BobName.SequenceEqual(Convert.FromHexString("61646220706169722073657276657200")),
+            "AOSP ADB pairing uses both 16-byte role names including the C terminators");
+        // Android 12 BoringSSL spake25519.c publishes the compressed coordinates.
+        Check(Spake25519.EncodePoint(Spake25519.PointM).SequenceEqual(Convert.FromHexString(
+                  "5ADA7E4BF6DDD9ADB6626D32131C6B5C51A1E347A3478F53CFCF441B88EED12E")) &&
+              Spake25519.EncodePoint(Spake25519.PointN).SequenceEqual(Convert.FromHexString(
+                  "10E3DF0AE37D8E7A99B5FE74B44672103DBDDCBD06AF680D71329A11693BC778")),
+            "ADB uses the Android BoringSSL pairing parameters");
         byte[] pw = "123456"u8.ToArray();
         byte[] entropyA = Enumerable.Range(0, 64).Select(i => (byte)(i + 1)).ToArray();
         byte[] entropyB = Enumerable.Range(0, 64).Select(i => (byte)(200 - i)).ToArray();
@@ -123,7 +133,7 @@ internal static partial class Program
             "PairingAesCipher rejects wrong-PIN decryption and ciphertext tampering");
     }
 
-    private static async Task CheckSspiPairingLoopbackAsync()
+    private static async Task CheckAdbPairingLoopbackAsync()
     {
         string tempDir = Path.Combine(Path.GetTempPath(), "sonicroute-sspi-test-" + Guid.NewGuid().ToString("N"));
         try
@@ -150,35 +160,35 @@ internal static partial class Program
                         "disposing direct ADB cancels a stalled pairing handshake before the caller deadline");
                 }
 
-                // Matching PIN loopback TLS 1.3 + SECPKG_ATTR_KEYING_MATERIAL + SPAKE2
+                // Matching PIN loopback TLS 1.3 + Android exporter + SPAKE2
                 var acceptTask = Task.Run(async () =>
                 {
                     using TcpClient accepted = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
                     accepted.NoDelay = true;
-                    return await SspiPairingTls.AcceptPairingServerAsync(
+                    return await AdbPairingTls.AcceptPairingServerAsync(
                         accepted.GetStream(), serverCert, "482913", "adb-loopback-guid", default).ConfigureAwait(false);
                 });
 
-                string pairResult = await SspiPairingTls.PairAsync("127.0.0.1", port, "482913", clientKeyStore, default).ConfigureAwait(false);
+                string pairResult = await AdbPairingTls.PairAsync("127.0.0.1", port, "482913", clientKeyStore, default).ConfigureAwait(false);
                 string receivedClientKey = await acceptTask.ConfigureAwait(false);
 
                 Check(pairResult == $"Successfully paired to 127.0.0.1:{port} [guid=adb-loopback-guid]"
                     && receivedClientKey == clientKeyStore.GetPublicKeyLine(),
-                    "SspiPairingTls completes TLS 1.3 KeyingMaterial + SPAKE2 + PeerInfo exchange over loopback");
+                    "AdbPairingTls completes TLS 1.3 KeyingMaterial + SPAKE2 + PeerInfo exchange over loopback");
 
                 // Wrong PIN must be rejected by AEAD verification
                 var rejectAccept = Task.Run(async () =>
                 {
                     using TcpClient accepted = await listener.AcceptTcpClientAsync().ConfigureAwait(false);
                     accepted.NoDelay = true;
-                    await SspiPairingTls.AcceptPairingServerAsync(
+                    await AdbPairingTls.AcceptPairingServerAsync(
                         accepted.GetStream(), serverCert, "482913", "adb-loopback-guid", default).ConfigureAwait(false);
                 });
 
                 bool clientWrongPassword = false;
                 try
                 {
-                    await SspiPairingTls.PairAsync("127.0.0.1", port, "999999", clientKeyStore, default).ConfigureAwait(false);
+                    await AdbPairingTls.PairAsync("127.0.0.1", port, "999999", clientKeyStore, default).ConfigureAwait(false);
                 }
                 catch (Exception ex) when (ex is CryptographicException or IOException)
                 {
@@ -187,7 +197,7 @@ internal static partial class Program
                 bool serverFailed = false;
                 try { await rejectAccept.ConfigureAwait(false); }
                 catch (Exception ex) when (ex is CryptographicException or IOException) { serverFailed = true; }
-                Check(clientWrongPassword && serverFailed, "SspiPairingTls rejects mismatched 6-digit pairing code with PairWrongPassword");
+                Check(clientWrongPassword && serverFailed, "AdbPairingTls rejects mismatched 6-digit pairing code with PairWrongPassword");
             }
             finally
             {
