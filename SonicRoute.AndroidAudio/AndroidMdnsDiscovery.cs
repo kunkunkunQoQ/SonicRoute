@@ -46,7 +46,9 @@ public static partial class AndroidMdnsDiscovery
         CollectAsync([ConnectType], TimeSpan.FromMilliseconds(1800), settleOnFirst: false, token);
 
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverPairingAsync(CancellationToken token) =>
-        CollectAsync(AdbTypes, TimeSpan.FromMilliseconds(1500), settleOnFirst: true, token, waitForCode: true);
+        // Keep the existing 0/1/3 s retry schedule for lost multicast replies.
+        // A real pairing record still ends the search after the short settle window.
+        CollectAsync(AdbTypes, TimeSpan.FromMilliseconds(3500), settleOnFirst: true, token, waitForCode: true);
 
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAdbServicesAsync(TimeSpan duration, CancellationToken token) =>
         CollectAsync(AdbTypes, duration, settleOnFirst: false, token);
@@ -209,8 +211,11 @@ public static partial class AndroidMdnsDiscovery
         bool pairedLookup = !string.IsNullOrEmpty(connectionInstance) && Encoding.UTF8.GetByteCount(connectionInstance) <= 63;
         if (pairedLookup) queries = [.. queries, BuildQuery(ConnectType, connectionInstance)];
         var work = addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token, onGoodbye: onGoodbye)).ToList();
-        if (apps || pairedLookup)
-            work.AddRange(addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token, multicastReply: true)));
+        // Xiaomi's pairing service can answer a legacy query solely on the multicast
+        // group. Share the same collection, expiry handling and deadline on both sockets.
+        if (apps || pairedLookup || types.Contains(PairingType))
+            work.AddRange(addresses.Select(a => QueryInterfaceAsync(a, queries, types, onService, lifetime.Token,
+                multicastReply: true, onGoodbye: onGoodbye)));
         if (apps)
         {
             foreach (var (local, gateway) in HotspotGateways())

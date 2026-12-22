@@ -1570,6 +1570,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         }
         if (id == "phone.paircode" && !_busy && CanWatchPairingCode)
         {
+            if (_pairAddress.Length == 0 && _pairStage != AdbPairStage.Discovering) RestartPairingWatch();
             _actions.StartInlineEdit("phone.paircode", hit.Value.Bounds, _pairCode, text =>
             {
                 ClearPairFailure();
