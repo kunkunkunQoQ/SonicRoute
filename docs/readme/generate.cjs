@@ -114,7 +114,7 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     return badge([label, message].filter(Boolean).join(colon), 'https://img.shields.io/static/v1?' + query, target);
   };
   const automationImage = `<a href="${wiki(pages.automationGuide)}" title="${attr(text.automationGuide)}"><img src="docs/images/${attr(language.automationMascot)}" width="48" align="middle" alt="${attr(text.automationAlt)}"></a>`;
-  const docGroups = [ ['guide', 'featuresGuide', 'deviceGuide'], ['hotkeysGuide'], ['automationGuide', 'commandGuide'], ['faq'], ['technical', 'native', 'releaseInfo', 'history'] ];
+  const docGroups = [ ['guide', 'featuresGuide', 'deviceGuide', 'pluginsGuide'], ['hotkeysGuide'], ['automationGuide', 'commandGuide'], ['faq'], ['technical', 'native', 'releaseInfo', 'history'] ];
   const documentLink = key => key === 'native' ? link('Native AOT', 'Native/Product/README.md') : link(text[key], wiki(key === 'releaseInfo' ? pages.roadmap : pages[key]));
   return [
     '<!-- Generated from docs/readme/shared.json, docs/readme/locales/' + language.locale + '.json' + (releaseSummaries ? ', and docs/readme/releases/' + version + '.json' : '') + '. Run node docs/readme/generate.cjs after editing. -->',
@@ -303,7 +303,7 @@ function renderAI(knowledge, symbols) {
   ];
   table(['Portable process', 'Full', 'Lite'], metricRows.filter(([, values]) => values).map(([name, values]) => [name, ...values]));
   add('A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.');
-  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as v2.10 or any newer release. No v2.10 benchmark suite has been published.');
+  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as ' + version + ' or any newer release. No ' + version + ' benchmark suite has been published.');
   if (p.loopbackProtocol) {
     add(code(p.loopbackProtocol) + ' · ' + p.loopbackBoundary + '. Do not mix protocols or subtract the reference chain.');
     const audio = ['Full', 'Lite'].map((edition, i) => {

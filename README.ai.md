@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.10](docs/release-v2.10.md) · [Source version 2.20](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.20](docs/release-v2.20.md) · [Source version 2.20](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.3 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.3/README.md#install).
 
@@ -41,6 +41,7 @@ Read one [L1](#l1) card for usage, constraints and fixes; follow its evidence li
 | [UPDATE_PACKAGING_AND_RELEASE](#update_packaging_and_release) | Portable Self-Update Protocol 2, Store MSIX Packaging, Build & CI Release Pipeline | update, updater, protocol 2, sha256, rollback, msix, microsoft store, build, release, github actions, beta channel, ARM64, download, manifest, 更新, 自动更新, 回滚, 商店包, 打包, 构建, 发布流程, 测试通道, 下载, 安装, 便携版, 升级, 自动检查 | UPDATE_AND_RELEASE |
 | [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) | Published v2.02 Performance Evidence, Anonymization Pipeline & BenchmarkLab 2.2 | performance, benchmark, latency, memory, cpu, soak, chirp, BenchmarkLab, AudioProbe, anonymize, sync skew, P95, 性能, 实测, 基准测试, 延迟, 内存, 占用, 持续运行, 脱敏, 音频延迟, 回采, 内存占用, CPU占用, 测量, 性能报告 |  |
 | [ECOSYSTEM_GOVERNANCE_AND_HISTORY](#ecosystem_governance_and_history) | Project Ecosystem, Licensing, Version Evolution, Governance & Support Channels | ecosystem, changelog, history, version, roadmap, license, gpl, wiki, discussions, issues, qq, email, sponsor, afdian, notice, 项目生态, 版本历史, 更新日志, 开源协议, 路线图, 公告, 反馈, 社区, 赞助, 历史版本, Full和Lite, 哪个版本, 区别, 免费, 商业使用, 许可证, 音跃 | VERSION_ARCHIVE_AND_CHANGELOG |
+| [PLUGIN_SYSTEM](#plugin_system) | Native Plugin System (4 Runtimes, Safe Mode, DSP & Declarative UI) | plugin, plugins, srplugin, declarative, native_dsp, hybrid, safe-mode, hot reload, dsp preset, plugins.connect, ViewState, 插件, 插件系统, 声明式, 原生DSP, 混合包, 安全模式, 热重载, 侧边栏扩展, 插件协作, 插件设置 |  |
 
 [L2](#l2) references: [STATUS](#status) · [VERIFICATION](#verification) · [PERFORMANCE](#performance) · [TOPOLOGY](#topology) · [HOST](#host) · [NETWORK](#network) · [CLI](#cli) · [AUTOMATION](#automation) · [CONFIG](#config) · [TROUBLESHOOTING](#troubleshooting) · [BUILD](#build) · [HISTORY](#history) · [SUPPORT](#support) · [SOURCE](#source)
 
@@ -161,6 +162,7 @@ Control the current app or system volume from the tray, Quick Panel, hotkeys and
 - Tray wheel (default SonicRoute icon only; whole tray if TrayWheelEverywhere=true): Wheel=current app vol, Shift+Wheel=system default vol, Alt+Wheel=cycle current app output, Alt+Shift+Wheel=cycle system default output. Right-click tray -> Pause tray wheel pauses all 4 gestures without affecting global hotkeys.
 - Hotkeys: focus a binding and press a keyboard or middle/side mouse/wheel combination. Esc clears it. Theme → panel style switches classic and compact app rows.
 - Click an app icon to mute that session, or expand the row to select outputs. The top device controls affect the selected endpoint; its dropdown arrow opens additional device volumes. The bottom microphone button is global.
+- 2.20 Beta persists MainWindowPlacement across monitors/DPI, removes the Start minimized to tray toggle (tray-only is now default unless StartPanelOnStart or --main/--panel is used), and removes the Quick Panel global playback mute button while keeping global mic mute (Ctrl+Shift+N) and per-app mute (Ctrl+Shift+M).
 
 **Limits**
 
@@ -194,6 +196,7 @@ Automate multi-step audio routing, volume/mute changes, program launching, Power
 - For example, AppStart → SetAppOutput routes a named player to a device; delay the step if its audio session appears late. ExecuteRule chains rules by TargetRuleId (depth ≤16, no cycles). Favorite rules appear in the tray.
 - Audio-group targets and actions (v2.10): actions 4/5/6/7/12/14 can target an existing audio group (TargetApp=group:\<stable-id>); actions 41/42 CycleGroupOutput/CycleGroupInput cycle a group's next visible playback or capture device and fail when the group is missing. Delete/group changes require rules to select a new target.
 - Execution history (default off): enable ExperimentalMode and ExecutionHistoryEnabled, then open the History viewer from Experimental settings to inspect/search/filter/refresh/clear recent runs (trigger sources, step results, confirmed targets, durations); limit 1–64 MB (default 4 MB), oldest records pruned, up to the first 100 steps kept per run.
+- 2.20 Beta source adds 9 triggers / 42 valid actions (IDs 6/7 ExternalAudioConnected/Disconnected [Full], 8 Plugin, action 43 Plugin; IDs 39/40 remain retired) and safer editor handling for unavailable plugin conditions.
 
 **Limits**
 
@@ -218,7 +221,7 @@ Automate multi-step audio routing, volume/mute changes, program launching, Power
 
 Examples: [automation-editor.png](docs/images/automation-editor.png)
 
-[Evidence](#src-automation_engine) · Related: [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) · [CORE_AUDIO_ROUTING](#core_audio_routing) · [CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · [QUICK_PANEL_TRAY_HOTKEYS_OSD](#quick_panel_tray_hotkeys_osd)
+[Evidence](#src-automation_engine) · Related: [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) · [CORE_AUDIO_ROUTING](#core_audio_routing) · [CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · [QUICK_PANEL_TRAY_HOTKEYS_OSD](#quick_panel_tray_hotkeys_osd) · [PLUGIN_SYSTEM](#plugin_system)
 
 ### CLI_AND_CONTROL_IPC
 
@@ -281,6 +284,7 @@ Connect Windows Full directly to Android devices over authorized USB or wireless
 - UsbInterfaceInUse -> another ADB server or phone-manager tool owns the USB interface; close it or let ArbitratedAdbTransport share 127.0.0.1:5037.
 - Wireless paired but cannot connect -> the 6-digit pairing port is NOT the connect port; use the connect port on the Wireless Debugging main screen or click Search.
 - VPN/TUN breaks wireless discovery -> disable LAN blocking in VPN client or connect manually to the phone's current WLAN IP:port.
+- Xiaomi multicast-only wireless pairing or TLS exporter mismatch -> fixed in 2.20 Beta using the Android TLS exporter label, BoringSSL pairing parameters, multicast reply handling, DNS-SD role separation, and isolated wireless handoff.
 
 Examples: [phone-management.png](docs/images/phone-management.png)
 
@@ -338,6 +342,7 @@ Standalone Android 10+ per-app output switching, multi-output simultaneous copy,
 - Dual-channel ADB+App binding (v2.01+): when both verified ADB and paired App are active on the same phone, confirm signed identity challenge to merge into one profile, choose channel mode (AutomaticChannels / AdbOnly / AppOnly), inspect DeviceCapabilities, and use cooperative App audio sharing when ADB capture is blocked.
 - For phone → PC sound or screen, approve Android capture locally. A PC request is not consent. On Android 14+, v1.3 requests the default-display projection directly (API 29–33 or unsupported ROMs fall back); one grant can be reused for screen and audio within the same PC session. A prior pairing does not bypass this first approval.
 - Android v1.3: switch or add/remove audio capture targets (1–32 apps) from a compatible PC while sharing, unlink the App while keeping it as a standalone paired device, enable Start on boot, and use the refreshed UI.
+- 2.20 Beta + unreleased Android 1.4 (versionCode 6) add hotspot gateway discovery (UDP 41077), low-friction sharing consent banners and configurable grant keep-alive (session / 15m / 1m), opt-in whole-screen remote control (display.input / input_v1 dual privileged+accessibility engines; display.virtual stays unsupported without ADB), adaptive SRAP video presets/timing stats, opt-in foreground plain-text mirror clipboard (<=4096 UTF-8 bytes), and whole-PC audio streaming to phones.
 
 **Limits**
 
@@ -405,6 +410,7 @@ Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers ov
 - Audio: choose a remote app or whole-PC (DeviceAudio) stream -> Play on this PC only (silences source if spare endpoint available), Play on both PCs, Return to source, or route onward to connected Android ADB outputs.
 - Files: browse folders and push or pull files and directories with a trusted peer. Choose a receive folder; pair only PCs you trust with file access.
 - Optional Internet relay: pair both PCs once on the same LAN, then paste an sr-relay:// link or enter the same relay host:port and passphrase/key on both PCs under Name & relay / Internet relay (optional). Installation and connection tests and syncing the relay configuration to a connected PC are available in the UI; LAN direct connections remain preferred. The relay README covers Python 3.11+, TLS and server setup.
+- 2.20 Beta adds local logical drive sharing toggles (Fixed/Removable/RAM/CDRom) with directory-tree validation and system-drive warning prompts.
 
 **Limits**
 
@@ -560,6 +566,7 @@ Choose and install the right Windows build, verify portable releases, troublesho
 - For local Windows audio choose Lite; for device links choose Full. Match x64 or ARM64, compare the downloaded file hash (Get-FileHash -Algorithm SHA256) with SHA256SUMS.txt, then run the EXE. No separate desktop runtime is required. To upgrade manually, exit through the tray before replacing the EXE.
 - Portable: Settings → Check for updates. Auto-check defaults off; approve the download and install. Store Full and Lite update through Microsoft Store, not the portable updater.
 - Build from the Windows repository root; see BUILD for Native AOT, portable release and Store MSIX entry points.
+- 2.20 Beta unifies update discovery: manual checks query both Stable and Beta channels, while background automatic checks query Stable only and suppress Beta notifications.
 
 **Limits**
 
@@ -645,6 +652,38 @@ Choose an edition, find product and companion releases, distinguish historical s
 
 [Evidence](#src-ecosystem_governance_and_history) · Related: [UPDATE_PACKAGING_AND_RELEASE](#update_packaging_and_release) · [ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) · [SECURITY_PRIVACY_AND_COMPATIBILITY](#security_privacy_and_compatibility) · [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab)
 
+### PLUGIN_SYSTEM
+
+**Full, Lite** · 2.20 Beta (source only; not in published Stable v2.10)
+
+Extend Full and Lite in 2.20 Beta via api:1 plugins across declarative JSON, process/script (EXE, .ps1/.pwsh, .py, .js/.mjs), native_dsp DLL, and hybrid runtimes without loading managed assemblies into the Native AOT host.
+
+**Use**
+
+- Import up to 64 .srplugin packages or folders containing plugin.json directly on the Plugins page (multi-select or drag-and-drop); newly imported plugins start disabled until enabled.
+- Re-importing the same ID upgrades in place while preserving PluginData, navigation prefs, and valid settings; expanded permissions or runtime changes disable the plugin until re-approved.
+- Enable opt-in directory hot reload (500 ms debounce) in details for local plugin development; recover from broken plugins with SonicRoute.exe --safe-mode --main (returns exit code 6 if another instance is running).
+- Optionally export/restore plugin settings, DSP parameters/bypass, instances, navigation prefs, and persistent ViewState (524,288-char restore limit) via .srconfig; packages, private data, hot-reload paths, and grants are excluded.
+
+**Limits**
+
+- Process plugins run with current-user OS privileges and are NOT OS-sandboxed; native DSP DLLs share host memory and can crash the host if defective.
+- Plugin actions (ID 43) cannot enable executable-script automation rules via control.write; plugins must not request unsupported host drawing pointers.
+- Not included in published Stable v2.10; requires 2.20 Beta builds.
+
+**Configuration**
+
+- Plugins\\<Full|Lite>\packages\\<id>\, data\\<id>\, state\\<id>.json, enabled\\<id> under %LOCALAPPDATA%\SonicRoute\.
+- CLI recovery flag: SonicRoute.exe --safe-mode --main (exit code 6 when an instance is already running).
+
+**Troubleshoot**
+
+- Plugin fails to start or crashes host -> exit SonicRoute and run SonicRoute.exe --safe-mode --main, then disable or remove the offending plugin.
+- Directory import rejected -> plugin.json must sit at the selected folder root (no subdirectory search), max 64 items per batch, max 1 MiB manifest.
+- SRCONFIG restore rejected for ViewState -> persistent ViewState exceeds 524,288 chars; reduce persisted keys before exporting.
+
+[Evidence](#src-plugin_system) · Related: [AUTOMATION_ENGINE](#automation_engine) · [CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) · [SECURITY_PRIVACY_AND_COMPATIBILITY](#security_privacy_and_compatibility)
+
 ## L2
 
 ### STATUS
@@ -721,7 +760,7 @@ v2.02 · x64 · 2026-12-11 · `release-resource-v2` · [Methods](docs/performanc
 
 A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.
 
-All published performance measurements above were collected on the published v2.02 x64 binaries; they are historical evidence and must not be relabeled as v2.10 or any newer release. No v2.10 benchmark suite has been published.
+All published performance measurements above were collected on the published v2.02 x64 binaries; they are historical evidence and must not be relabeled as v2.20 or any newer release. No v2.20 benchmark suite has been published.
 
 `benchmarklab-2.2-calibrated-v4` · Digital WASAPI loopback onset (Stage 2->8, excludes physical DAC/speaker/air). Do not mix protocols or subtract the reference chain.
 
@@ -788,6 +827,7 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 - CoalescedVolumeWriter batches volume changes. Canvas layout saves are debounced; wire geometry and device catalogs are reused until invalidated.
 - UiFrameClock schedules active transitions. PanelPeakMeter tracks visible peak displays and uses session notifications to avoid constant resampling.
 - MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources.
+- 2.20 Beta: MainWindowShell / D2dRenderer reuse one Direct2D rendering mode per shared context and retire the shared context, decoded icons, and release-note layouts after 25 seconds of inactivity (keeping in-flight icon requests intact); transition redraws are scoped to active pages.
 
 **14 [built-in hotkey actions](Native/Product/Automation/HotkeyActions.cs)** · defaults, not guaranteed registrations.
 
@@ -869,7 +909,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 
 ### AUTOMATION
 
-[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 9 triggers · 42 source actions (published v2.10: 41; IDs 39 and 40 retired). IDs below are enum values, not execution order.
+[AutoRule.cs](SonicRoute.Core/Models/AutoRule.cs) · 9 triggers · 42 actions. IDs below are enum values, not execution order.
 
 | ID | Trigger | Scope | Meaning |
 | --- | --- | --- | --- |
@@ -1074,6 +1114,8 @@ Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors
 - Use a fresh isolated candidate for testing, not a live profile. Isolation separates files and IPC; audio routing, hotkeys or device tests can still have system effects.
 
 ### HISTORY
+
+**v2.20 Beta (unreleased; source on origin/Beta)** · Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), automation expanded to 9 triggers / 42 actions, unified update checks (manual Stable+Beta, background Stable-only), MainWindowPlacement, 25s idle graphics release, UI simplifications, Windows Link drive sharing, whole-PC audio streaming to phones, Android 1.4 prerelease integration, and Xiaomi/BoringSSL ADB pairing fixes.
 
 **After v2.02 → v2.10 (development)** · Private relay, shared-profile merging, mirror alias handling, audio groups, volume links, multi-output sync window, group automation, execution history, rebuilt Android helper manifest, retired WPF/packaging entry points, BenchmarkLab 2.2 calibrated chirps and v2.02 Schema 2 benchmark evidence; shipped in Stable v2.10 except source-only BenchmarkLab.
 
@@ -1466,6 +1508,23 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **References:** [wiki:08-版本相关] · [wiki:09-版本历史] · [LICENSING.md](docs/LICENSING.md) · [release-v2.10.md](docs/release-v2.10.md) · [release-v2.02.md](docs/release-v2.02.md) · [docs/readme/README.md](docs/readme/README.md)
 
+### SRC-PLUGIN_SYSTEM
+
+[PLUGIN_SYSTEM](#plugin_system) · 2.20 Beta (source only; not in published Stable v2.10)
+
+**Mechanism**
+
+- PluginHost manages isolated edition roots under Plugins\\<Full|Lite>\ (packages, data, state, enabled) and launches process plugins in a Job Object communicating over newline-delimited JSON named pipes (split RX pipe supported for synchronous script runtimes).
+- Native DSP DLLs run in-process on 48 kHz interleaved stereo float audio with aligned buffers, dry fallback, and separate curve/telemetry locks; crash recovery disables disk grant during active DLL loads.
+- Declarative plugins mount UI views, themes, tray/context menus, hotkeys, and low-frequency events directly in the host with zero child processes or timers.
+- PluginsPageView integrates custom plugin pages into the scrollable native sidebar with custom icons, grouping, ordering, visibility toggles, and live badges.
+
+**Performance:** Declarative plugins run zero background threads or timers. Process telemetry is gated on UI visibility; idle plugin views suspend frame pushing after ui.suspend.
+
+**Declarations:** [`PluginHost`](Native/Product/Plugins/PluginHost.cs) · [`PluginManifest`](Native/Product/Plugins/PluginContract.cs) · [`PluginSlot`](Native/Product/Plugins/PluginSlot.cs) · [`PluginSlot`, `PluginPreferences`](Native/Product/Plugins/PluginPreferences.cs)
+
+**References:** [PLUGIN_PROTOCOL.md](docs/PLUGIN_PROTOCOL.md) · [AI_PLUGIN_GUIDE.md](docs/AI_PLUGIN_GUIDE.md) · [wiki:11-插件系统]
+
 [wiki:02-功能特性]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/02-%E5%8A%9F%E8%83%BD%E7%89%B9%E6%80%A7
 [wiki:01-使用指南]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97
 [wiki:06-常见问题]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/06-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98
@@ -1476,3 +1535,4 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 [wiki:10-设备互联]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94
 [wiki:08-版本相关]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/08-%E7%89%88%E6%9C%AC%E7%9B%B8%E5%85%B3
 [wiki:09-版本历史]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2
+[wiki:11-插件系统]: https://github.com/kunkunkunQoQ/SonicRoute/wiki/11-%E6%8F%92%E4%BB%B6%E7%B3%BB%E7%BB%9F
