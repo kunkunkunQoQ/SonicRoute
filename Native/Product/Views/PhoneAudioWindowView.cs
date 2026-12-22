@@ -439,34 +439,18 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
     protected override void OnHidden()
     {
-#if SONICROUTE_HOLIDAYS
-        HolidayEffectHost.Unload(ref _holiday);
-#endif
-        CancelConnectionRefresh();
-        ResetCatalogSearch();
-        ++_commandVersion;
-        CancelAppDrag();
-        _seekKey = 0;
-        StopSeekTimer();
-        _seeking = false;
-        _inlineEdit.Close(commit: true, viaEnter: false);
-        _inlineChanged = null;
-        _inlineCommitted = null;
-        ComboPopupWindow.Close(ref _comboPopup);
-        CloseContextMenu();
-        StopMediaWatch();
-        ClearArtworkState();
-        ClearVisibleApps();
-        _appIcons.Clear();
-        DetachLinkSubscriptions();
-        DetachCrossDeviceDrag();
-        DetachWindows();
-        DetachPhone();
+        StopWindowActivity(closing: false);
         base.OnHidden();
         _host.ReleaseSharedBackgroundIfUnused();
     }
 
     protected override void OnClosed()
+    {
+        StopWindowActivity(closing: true);
+        base.OnClosed();
+    }
+
+    private void StopWindowActivity(bool closing)
     {
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.Unload(ref _holiday);
@@ -478,7 +462,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         _seekKey = 0;
         StopSeekTimer();
         _seeking = false;
-        _inlineEdit.Dispose();
+        if (closing) _inlineEdit.Dispose();
+        else _inlineEdit.Close(commit: true, viaEnter: false);
         _inlineChanged = null;
         _inlineCommitted = null;
         ComboPopupWindow.Close(ref _comboPopup);
@@ -491,7 +476,6 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         DetachCrossDeviceDrag();
         DetachWindows();
         DetachPhone();
-        base.OnClosed();
     }
 
     protected override void OnUpdateTimer()

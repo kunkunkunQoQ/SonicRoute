@@ -685,28 +685,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override void OnHidden()
     {
-#if SONICROUTE_HOLIDAYS
-        HolidayEffectHost.Unload(ref _holiday);
-#endif
-#if SONICROUTE_PHONE
-        _phoneIcons.Clear();
-#endif
         _deviceError = null;
-        _deviceReveals.Clear();
         _revealScrollId = null;
-        StopUpdateTimer();
-        _peakTimerInterval = 0;
-        StopPeakSampling();
-        if (_adjustMode)
-        {
-            _adjustMode = false;
-            _host.NotifyAdjustmentChanged();
-        }
-        _adjustDragging = false;
-        SubscribeEvents(false);
-        CloseCombo();
-        ClosePresetMenu();
-        CancelActiveInteractions();
+        StopPanelActivity();
         HideCompanions();
         base.OnHidden();
         _host.ReleaseSharedBackgroundIfUnused();
@@ -714,13 +695,21 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override void OnClosed()
     {
+        StopPanelActivity();
+        DisposeCompanions();
+        base.OnClosed();
+        _host.ReleaseSharedBackgroundIfUnused();
+    }
+
+    private void StopPanelActivity()
+    {
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.Unload(ref _holiday);
 #endif
-        _deviceReveals.Clear();
 #if SONICROUTE_PHONE
         _phoneIcons.Clear();
 #endif
+        _deviceReveals.Clear();
         StopUpdateTimer();
         _peakTimerInterval = 0;
         StopPeakSampling();
@@ -734,9 +723,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         CloseCombo();
         ClosePresetMenu();
         CancelActiveInteractions();
-        DisposeCompanions();
-        base.OnClosed();
-        _host.ReleaseSharedBackgroundIfUnused();
     }
 
     protected override void OnCaptureLost()
