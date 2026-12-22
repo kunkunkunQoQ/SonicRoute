@@ -188,6 +188,7 @@ internal static partial class Program
 
         await CheckSharedReconnectAsync(runtime).WaitAsync(safety.Token);
         await CheckPairingErrorClassificationAndGuardsAsync(output).WaitAsync(safety.Token);
+        await CheckReconnectAddressSelectionAsync(safety.Token);
         await CheckPairingFlowAsync(safety.Token);
         await CheckConnectionRegressionsAsync().WaitAsync(safety.Token);
         await CheckDeviceDiscoveryAsync().WaitAsync(safety.Token);
@@ -200,6 +201,44 @@ internal static partial class Program
             SharedAdbAccess = false, VirtualDeadlineClock = true, TlsLoopback = true, SyntheticKeyFilesRemoved = true
         }, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"PASS {_checks} pairing fix assertions; no real phone, user keys or shared ADB access.");
+    }
+
+    private static async Task CheckReconnectAddressSelectionAsync(CancellationToken token)
+    {
+        const string type = AndroidWirelessConnection.ConnectType;
+        var readyOnly = new AndroidWirelessConnection((_, _) => throw new Exception("Unexpected dial for an online phone"));
+        var saved = new AndroidDevice("adb-phone." + type + ".local.", "Phone", "offline", true);
+        var expected = saved with { Serial = "adb-phone-new." + type, State = "device" };
+        var other = expected with { Serial = "adb-other-new." + type };
+        var result = await readyOnly.ReconnectAsync(saved, null, token, [other, expected]);
+        Check(result.Device == expected, "an mDNS serial without an address selects only the matching GUID");
+
+        const string address = "[fe80::1%7]:41001";
+        expected = expected with { Serial = address };
+        result = await readyOnly.ReconnectAsync(saved with { Serial = address }, null, token,
+            [expected with { Serial = "[fe80::1%8]:41001" }, expected with { Serial = "[fe80::1%7]:41002" }, expected]);
+        Check(result.Device == expected, "an IPv6 endpoint must match both scope and port");
+
+        const string stale = "192.0.2.8:41001", fresh = "192.0.2.8:41002";
+        List<string> dials = [];
+        var wireless = new AndroidWirelessConnection((_, args) =>
+        {
+            if (args[0] == "connect")
+            {
+                dials.Add(args[1]);
+                if (args[1] == stale) throw new IOException("Port closed");
+                return Task.FromResult("connected to " + args[1]);
+            }
+            return Task.FromResult(args[0] switch
+            {
+                "devices" when dials.Contains(fresh) => fresh + " device model:Phone\n",
+                "mdns" => $"other {type} 192.0.2.9:41002\nphone {type} {fresh}\n",
+                _ => ""
+            });
+        });
+        result = await wireless.ReconnectAsync(saved with { Serial = stale }, null, token, [other]);
+        Check(result.Device.Serial == fresh && dials.SequenceEqual([stale, fresh]),
+            "an expired endpoint only redials a newly advertised connect port on the same host");
     }
 
     private static async Task CheckPairingFlowAsync(CancellationToken token)

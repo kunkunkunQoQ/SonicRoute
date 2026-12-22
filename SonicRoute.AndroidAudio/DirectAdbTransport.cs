@@ -485,7 +485,8 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         if (_tcpDevices.TryGetValue(serial, out var tcp) && tcp.Connection.IsConnected)
             return tcp.Connection;
 
-        if (TryNormalizeAddress(serial, out string? norm) && _tcpDevices.TryGetValue(norm!, out var normTcp) && normTcp.Connection.IsConnected)
+        if (AndroidWirelessConnection.NormalizeEndpoint(serial) is { } norm &&
+            _tcpDevices.TryGetValue(norm, out var normTcp) && normTcp.Connection.IsConnected)
             return normTcp.Connection;
 
         var usbMatch = FindUsbSlotBySerial(serial);
@@ -772,12 +773,6 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         string host = normalizedAddress[..colon].Trim('[', ']');
         int port = int.Parse(normalizedAddress[(colon + 1)..], CultureInfo.InvariantCulture);
         return (host, port);
-    }
-
-    private static bool TryNormalizeAddress(string value, out string? normalized)
-    {
-        try { normalized = AndroidWirelessConnection.ValidateAddress(value); return true; }
-        catch (ArgumentException) { normalized = null; return false; }
     }
 
     private static string ExtractFallbackSerial(string? instanceId, string devicePath)

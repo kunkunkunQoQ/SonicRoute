@@ -2809,7 +2809,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         foreach (var device in phone.Discovery.CurrentDevices ?? [])
         {
             if (!device.IsWifi || device.State != "device") continue;
-            try { set.Add(AndroidWirelessConnection.ValidateAddress(device.Serial)); } catch (ArgumentException) { }
+            if (AndroidWirelessConnection.NormalizeEndpoint(device.Serial) is { } endpoint) set.Add(endpoint);
         }
         return set;
     }

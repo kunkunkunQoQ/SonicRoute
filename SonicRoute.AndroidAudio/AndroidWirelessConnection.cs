@@ -691,9 +691,8 @@ public sealed class AndroidWirelessConnection
     {
         if (!device.IsWifi) throw AndroidError.WithCode(new InvalidOperationException("请连接 USB 并在手机确认调试授权，然后刷新设备。"), AndroidErrorCode.UsbReconnectHint);
         bool hasSavedIdentity = AndroidDeviceIdentity.StableKey(device) != null;
-        string? address = null, guid = null;
-        try { address = ValidateAddress(device.Serial); }
-        catch (ArgumentException)
+        string? address = NormalizeEndpoint(device.Serial), guid = null;
+        if (address == null)
         {
             string name = ServiceName(device.Serial, ConnectType);
             if (device.Serial.Contains("." + ConnectType, StringComparison.OrdinalIgnoreCase) && name.StartsWith("adb-", StringComparison.OrdinalIgnoreCase))
@@ -715,7 +714,7 @@ public sealed class AndroidWirelessConnection
                 return await ReconnectSavedDeviceAsync(device, address, guid, currentDevices, retryMissingIdentity,
                     attempt ?? new(), deadline.Token).ConfigureAwait(false);
 
-            var ready = FindMatchingReadyDevice(currentDevices, host, address, guid, device);
+            var ready = FindMatchingReadyDevice(currentDevices, address, guid, device);
             if (ready != null) return await EnrichReadyResultAsync(new(ready, currentDevices), retryMissingIdentity, deadline.Token).ConfigureAwait(false);
 
             bool connected = false;
@@ -1055,28 +1054,23 @@ public sealed class AndroidWirelessConnection
         if (!guid.StartsWith("adb-", StringComparison.OrdinalIgnoreCase)) guid = "adb-" + guid;
         return MatchesPairingName(name, guid) || name.StartsWith(guid + "-", StringComparison.OrdinalIgnoreCase);
     }
-    private static AndroidDevice? FindMatchingReadyDevice(IReadOnlyList<AndroidDevice> devices, string? host, string? address,
+    private static AndroidDevice? FindMatchingReadyDevice(IReadOnlyList<AndroidDevice> devices, string? address,
         string? guid, AndroidDevice saved)
     {
         if (guid != null)
             return devices.FirstOrDefault(d => d.State == "device" && d.IsWifi && MatchesGuid(d.Serial, guid));
+
+        string savedSerial = saved.Serial.TrimEnd('.');
         foreach (var d in devices)
         {
             if (d.State != "device" || !d.IsWifi) continue;
-            if (string.Equals(d.Serial.TrimEnd('.'), saved.Serial.TrimEnd('.'), StringComparison.OrdinalIgnoreCase))
-                return d;
-            if (address != null && string.Equals(d.Serial.TrimEnd('.'), address, StringComparison.OrdinalIgnoreCase))
-                return d;
-            if (MatchesGuid(d.Serial, guid))
-                return d;
-            if (address == null && host != null)
-            {
-                try { if (Host(ValidateAddress(d.Serial)) == host) return d; }
-                catch (ArgumentException) { }
-            }
+            string serial = d.Serial.TrimEnd('.');
+            if (serial.Equals(savedSerial, StringComparison.OrdinalIgnoreCase) ||
+                serial.Equals(address, StringComparison.OrdinalIgnoreCase)) return d;
         }
         return null;
     }
+
     private static TimeSpan RetryDelay(int attempt) => attempt switch
     {
         < 2 => TimeSpan.FromMilliseconds(150),
@@ -1101,10 +1095,8 @@ public sealed class AndroidWirelessConnection
         bool Matches(AndroidDevice d)
         {
             if (d.State != "device" || !d.IsWifi) return false;
-            if (serials.Contains(d.Serial.TrimEnd('.')) || MatchesGuid(d.Serial, guid)
-                || serials.Any(s => SameServiceTransport(s, d.Serial))) return true;
-            try { return guid == null && address == null && host != null && Host(ValidateAddress(d.Serial)) == host; }
-            catch (ArgumentException) { return false; }
+            return serials.Contains(d.Serial.TrimEnd('.')) || MatchesGuid(d.Serial, guid)
+                || serials.Any(s => SameServiceTransport(s, d.Serial));
         }
         bool MatchesService(AndroidMdnsService service) => service.Type == ConnectType
             && (connectedToAddress ? NormalizeEndpoint(service.Address) == address
