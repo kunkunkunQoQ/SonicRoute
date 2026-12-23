@@ -100,6 +100,27 @@ internal sealed class UiSegmentedSwitchMotion
         Running = false;
     }
 
+    internal void Reset(string key)
+    {
+        bool removed = false;
+        for (int i = _tracks.Count - 1; i >= 0; i--)
+        {
+            if (string.Equals(_tracks[i].Key, key, StringComparison.Ordinal))
+            {
+                _tracks.RemoveAt(i);
+                removed = true;
+            }
+        }
+        if (!removed) return;
+        bool anyRunning = false;
+        var span = CollectionsMarshal.AsSpan(_tracks);
+        for (int i = 0; i < span.Length; i++)
+        {
+            if (span[i].Slide.Running) { anyRunning = true; break; }
+        }
+        Running = anyRunning;
+    }
+
     internal void Clear()
     {
         _tracks.Clear();

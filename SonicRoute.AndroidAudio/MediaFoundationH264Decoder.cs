@@ -253,6 +253,7 @@ public sealed class MediaFoundationH264Decoder : IDisposable
     });
 
     public static bool SupportsHevc => HevcAvailable.Value;
+    public static bool? CachedSupportsHevc => HevcAvailable.IsValueCreated ? HevcAvailable.Value : null;
 
     private static ComPtr OpenHevcTransform()
     {

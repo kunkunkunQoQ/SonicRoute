@@ -20,6 +20,7 @@ namespace SonicRoute.Native.Product.Views;
 internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IViewAnimationPatch
 {
     private const string PinnedAppGrip = "phone.order:";
+    private const string StreamPresetGamingId = "phone.stream.preset.gaming";
     private readonly IViewHostActions _actions;
     private readonly UiScrollState _scroll = new();
     private readonly UiScrollState _fileScroll = new();
@@ -153,6 +154,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _appIcons = new PhoneAppIconCache(actions.Host, 96, actions.Invalidate);
         _pcReceiveFolder = new ReceiveDirectorySettings(Path.Combine(actions.Host.DataDirectory, "android-file-receive-folder.txt"));
         _airPlay = new AirPlayReceiverViewControl(actions, "phonepage.airplay");
+        _windowsHevcAvailable = MediaFoundationH264Decoder.CachedSupportsHevc;
+        _hevcLoadStarted = _windowsHevcAvailable != null;
     }
 
     internal void ShowConnectionPage(bool airPlay = false) => SwitchSection(connection: true, airPlay: airPlay);
@@ -237,6 +240,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     {
         if (_active) return;
         _active = true;
+        _textSwitches.Clear();
         var phone = _actions.Host.Phone;
         phone.Changed += OnPhoneChanged;
         _actions.Host.AirPlay.Changed += OnExternalStatusChanged;
@@ -364,6 +368,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             && phone.Store.FindProfile(device)?.ConnectionPolicy != AndroidConnectionPolicy.AppOnly).ToArray() : [];
         var streamingDevice = IsConnectionPage || IsWindowsPage ? null : online ?? profile.LastDevice;
         RefreshStreamingSettings(streamingDevice);
+        if (_windowsHevcAvailable == null && MediaFoundationH264Decoder.CachedSupportsHevc is { } cachedHevc)
+        {
+            _windowsHevcAvailable = cachedHevc;
+            _hevcLoadStarted = true;
+        }
         if (!_hevcLoadStarted && _active && streamingDevice != null)
         {
             _hevcLoadStarted = true;
@@ -551,6 +560,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var detail = profile.LastDevice;
         y = RenderDeviceHeader(g, t, x, y, w, phone.Store.GetProfileDisplayName(profile), online);
         var device = online ?? detail;
+        if (!_active) RefreshStreamingSettings(detail);
         y = RenderStreamingCard(g, t, x, y, w, detail != null);
         y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, _catalogDevice != null);
         if (device?.IsApp == true)
@@ -690,17 +700,32 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return libCard.Bottom + DeviceCardGap;
     }
 
-    private bool IsHevcAvailable() => _windowsHevcAvailable == true && (_appStream ? _appHevc : _streamEncoders?.Hevc is not { Count: 0 });
+    private bool IsDeviceHevcAvailable() => _appStream ? _appHevc : _streamEncoders?.Hevc is not { Count: 0 };
+    private bool IsHevcAvailable() => _windowsHevcAvailable == true && IsDeviceHevcAvailable();
+    private bool? GetKnownHevcAvailability() =>
+        _windowsHevcAvailable == false || !IsDeviceHevcAvailable() ? false : _windowsHevcAvailable;
+
+    private bool ResolveHevcAvailable()
+    {
+        if (_windowsHevcAvailable == null)
+        {
+            _hevcLoadStarted = true;
+            _windowsHevcAvailable = MediaFoundationH264Decoder.SupportsHevc;
+            if (_active) _actions.Invalidate();
+        }
+        return IsHevcAvailable();
+    }
+
     private int GamingRate => _appStream && _appBitRateMax < 16_000_000 ? 8_000_000 : 16_000_000;
     private int CinemaRate => _appStream ? _appBitRateMax : 32_000_000;
     private int SaverRate => _appStream ? 4_000_000 : 8_000_000;
     private int PresetFps(int target) => _appStream ? Math.Min(target, _appFpsMax) : target;
 
-    private int GetMatchedStreamPreset(bool hevcAvailable)
+    private int GetMatchedStreamPreset(bool? hevcAvailable)
     {
         bool rawPcm = _appStream || _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
         string latency = _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced;
-        bool hevcMatch = hevcAvailable ? UseHevc : !UseHevc;
+        bool hevcMatch = hevcAvailable is not bool known || (known ? UseHevc : !UseHevc);
 
         if (rawPcm && latency == AndroidStreamSettings.LatencyModeUltraLow
             && _streamSettings.VideoBitRate == GamingRate && _streamSettings.MaxFps == PresetFps(60) && hevcMatch)
@@ -809,20 +834,20 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
         bool rawPcm = _appStream || _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
         bool opus = enabled && !rawPcm;
-        bool hevcAvailable = IsHevcAvailable();
+        bool? hevcAvailability = GetKnownHevcAvailability();
         string latencyMode = _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced;
         string? videoEncoder = _appStream ? null : UseHevc ? _streamSettings.HevcEncoder : _streamSettings.VideoEncoder;
 
         // --- Zone 0: Presets (Plan C header) ---
         string presetTitle = L10n.T("Phone.StreamPresetsTitle");
-        string presetVideoCodecTag = hevcAvailable ? "H.265" : "H.264";
+        string presetVideoCodecTag = (hevcAvailability ?? UseHevc) ? "H.265" : "H.264";
         string pcmLabel = L10n.T("Phone.StreamAudioModeRaw");
         string gamingTip = $"{L10n.T("Phone.StreamPresetGaming")} · {pcmLabel} · {L10n.T("Phone.StreamLatencyUltraLow")} · {presetVideoCodecTag} {VideoBitRateRange.Format(GamingRate)} {PresetFps(60)} fps";
         string cinemaTip = $"{L10n.T("Phone.StreamPresetCinema")} · {pcmLabel} · {L10n.T("Phone.StreamLatencyBalanced")} · {presetVideoCodecTag} {VideoBitRateRange.Format(CinemaRate)} {PresetFps(60)} fps";
         string saverTip = $"{L10n.T("Phone.StreamPresetSaver")} · {(_appStream ? pcmLabel : "Opus 128 Kbps")} · {L10n.T("Phone.StreamLatencyBalanced")} · H.264 {VideoBitRateRange.Format(SaverRate)} {PresetFps(30)} fps";
         ReadOnlySpan<UiTextSegment> presetSegments =
         [
-            new("phone.stream.preset.gaming", L10n.T("Phone.StreamPresetGaming"), true, gamingTip),
+            new(StreamPresetGamingId, L10n.T("Phone.StreamPresetGaming"), true, gamingTip),
             new("phone.stream.preset.cinema", L10n.T("Phone.StreamPresetCinema"), true, cinemaTip),
             new("phone.stream.preset.saver", L10n.T("Phone.StreamPresetSaver"), true, saverTip),
             new("phone.stream.preset.custom", L10n.T("Phone.StreamPresetCustom"), true, L10n.T("Phone.StreamApplyHint"), Interactive: false),
@@ -830,7 +855,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         Span<float> presetWeights = stackalloc float[4];
         float presetBarW = UiSegmentedSwitch.MeasureTextSegments(presetSegments, presetWeights, 11.5f, 16f, 42f);
         float presetTitleW = PhoneTextWidth(presetTitle, DeviceHeadingSize, 600);
-        int activePreset = GetMatchedStreamPreset(hevcAvailable);
+        int activePreset = GetMatchedStreamPreset(hevcAvailability);
 
         float cy = y + DeviceCardPadding;
         UiRect presetTitleRect, presetBarRect;
@@ -905,13 +930,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         string hevcUnavailableTip = _windowsHevcAvailable == false
             ? L10n.T("Phone.StreamDecoderHevcWindowsUnavailable")
             : L10n.T("Phone.StreamDecoderHevcAndroidUnavailable");
-        string hevcSegmentTip = hevcAvailable
+        string hevcSegmentTip = hevcAvailability != false
             ? GetVideoDecoderFullLabel(AndroidStreamSettings.WindowsHevcDecoder)
             : hevcUnavailableTip;
         ReadOnlySpan<UiTextSegment> videoCodecSegments =
         [
             new("phone.stream.videocodec.avc", "H.264", true, GetVideoDecoderFullLabel(UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder)),
-            new("phone.stream.videocodec.hevc", "H.265", hevcAvailable || UseHevc, hevcSegmentTip),
+            new("phone.stream.videocodec.hevc", "H.265", hevcAvailability != false || UseHevc, hevcSegmentTip),
         ];
         Span<float> videoCodecWeights = stackalloc float[2];
         float videoCodecW = UiSegmentedSwitch.MeasureTextSegments(videoCodecSegments, videoCodecWeights, 11.5f, 16f, 48f);
@@ -1997,28 +2022,40 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     {
         var phone = _actions.Host.Phone;
         bool app = device?.IsApp == true;
-        var session = app && _activeDevice != null ? phone.MirrorCapabilities(device!) : null;
+        var session = app && _active && _activeDevice != null ? phone.MirrorCapabilities(device!) : null;
         int maxBitRate = session?.SupportsMirrorMediaV2 == false ? AndroidStreamSettings.AppCreditMaxBitRate : AndroidStreamSettings.AppMaxBitRate;
         int maxFps = session?.MirrorFpsMax ?? AndroidStreamSettings.MaxVideoFps;
-        _appHevc = session?.SupportsMirrorHevc ?? true;
+        bool appHevc = session?.SupportsMirrorHevc ?? true;
         string? key = device == null ? null : AndroidDeviceIdentity.Key(device);
-        if (key == _streamDeviceKey && app == _appStream && maxBitRate == _appBitRateMax && maxFps == _appFpsMax &&
-            (app || device == null || _activeDevice == null || _encoderCts != null || _streamEncoders != null || _encoderError != null))
+        if (key == _streamDeviceKey && app == _appStream && maxBitRate == _appBitRateMax && maxFps == _appFpsMax && appHevc == _appHevc &&
+            (app || device == null || !_active || _activeDevice == null || _encoderCts != null || _streamEncoders != null || _encoderError != null))
         {
             return;
         }
+
+        var previousSettings = _streamSettings;
+        bool previousApp = _appStream;
+        int previousBitRateMax = _appBitRateMax;
+        int previousFpsMax = _appFpsMax;
+        bool previousAppHevc = _appHevc;
 
         CancelEncoderRead();
         _streamDeviceKey = key;
         _appStream = app;
         _appBitRateMax = maxBitRate;
         _appFpsMax = maxFps;
+        _appHevc = appHevc;
         _streamEncoders = null;
         _streamAdvancedExpanded = false;
         _streamSettings = device == null ? AndroidStreamSettings.Default : phone.Settings.GetStreaming(device);
         if (app) _streamSettings = _streamSettings.ForAppMirror(maxBitRate, maxFps);
         _lastOpusAudioDecoder = _streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder ? _streamSettings.AudioDecoder : null;
         _lastAvcVideoDecoder = _streamSettings.VideoDecoder != AndroidStreamSettings.WindowsHevcDecoder ? _streamSettings.VideoDecoder : null;
+        if (_streamSettings != previousSettings || app != previousApp || maxBitRate != previousBitRateMax
+            || maxFps != previousFpsMax || appHevc != previousAppHevc)
+        {
+            _textSwitches.Clear();
+        }
 
         if (!app && _active && !IsConnectionPage && _activeDevice != null && device != null)
         {
@@ -2033,7 +2070,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         bool available = await Task.Run(() => MediaFoundationH264Decoder.SupportsHevc).ConfigureAwait(false);
         _actions.Host.TryPost(() =>
         {
+            if (_windowsHevcAvailable == available) return;
             _windowsHevcAvailable = available;
+            _textSwitches.Reset(StreamPresetGamingId);
             if (_active) _actions.Invalidate();
         });
     }
@@ -2048,7 +2087,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             {
                 if (!_active || token.IsCancellationRequested || !ReferenceEquals(_encoderCts, cts) || _streamDeviceKey != key)
                     return;
+                bool? previousHevc = GetKnownHevcAvailability();
                 _streamEncoders = encoders;
+                if (GetKnownHevcAvailability() != previousHevc)
+                    _textSwitches.Reset(StreamPresetGamingId);
                 _actions.Invalidate();
             });
         }
@@ -2089,21 +2131,21 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _actions.Invalidate();
             return true;
         }
-        if (id is "phone.stream.preset.gaming" or "phone.stream.preset.cinema" or "phone.stream.preset.saver")
+        if (id is StreamPresetGamingId or "phone.stream.preset.cinema" or "phone.stream.preset.saver")
         {
             if (_streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder)
                 _lastOpusAudioDecoder = _streamSettings.AudioDecoder;
             if (!UseHevc)
                 _lastAvcVideoDecoder = _streamSettings.VideoDecoder;
 
-            bool hevcOk = IsHevcAvailable();
+            bool hevcOk = ResolveHevcAvailable();
             string? preferredHighVideoDecoder = hevcOk
                 ? AndroidStreamSettings.WindowsHevcDecoder
                 : (UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder);
 
             AndroidStreamSettings next = id switch
             {
-                "phone.stream.preset.gaming" => _streamSettings with
+                StreamPresetGamingId => _streamSettings with
                 {
                     AudioDecoder = AndroidStreamSettings.RawPcmDecoder,
                     AudioLatencyMode = AndroidStreamSettings.LatencyModeUltraLow,
@@ -2169,7 +2211,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         }
         if (id == "phone.stream.videocodec.hevc")
         {
-            if (!UseHevc && IsHevcAvailable())
+            if (!UseHevc && ResolveHevcAvailable())
             {
                 _lastAvcVideoDecoder = _streamSettings.VideoDecoder;
                 SaveStreaming(online, _streamSettings with { VideoDecoder = AndroidStreamSettings.WindowsHevcDecoder });
@@ -2237,7 +2279,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 new(AndroidStreamSettings.WindowsVideoDecoder, string.Format(L10n.T("Phone.StreamDecoderAccelerated"), windowsName + " / D3D11")),
                 new(AndroidStreamSettings.SoftwareVideoDecoder, string.Format(L10n.T("Phone.StreamDecoderSoftware"), windowsName + " / CPU")),
             };
-            if (IsHevcAvailable())
+            if (ResolveHevcAvailable())
             {
                 choices.Add(new(AndroidStreamSettings.WindowsHevcDecoder,
                     string.Format(L10n.T("Phone.StreamDecoderHevc"), "Microsoft HEVC Video Decoder MFT")));
