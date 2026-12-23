@@ -27,8 +27,8 @@ Read one [L1](#l1) card for usage, constraints and fixes; follow its evidence li
 | [APPS_ROUTING_CANVAS](#apps_routing_canvas) | Visual Per-App Audio Routing Canvas, Audio Groups & Adaptive Dock Rail | canvas, wire, node, dock, zoom, pan, layout, apps page, popup, audio group, volume link, sync window, 路由画布, 画布, 连线, 节点, 应用页, 缩放, 自动整理, 侧边栏, 麦克风连线, 加号, 拖拽, 音频分组, 音量联动, 多输出同步窗口 |  |
 | [MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) | Simultaneous Multi-Output Playback, Process Loopback & Capture Forwarding | multi-output, mirror, simultaneous, loopback, process loopback, capture forwarding, gain, ceiling, resampler, drift, isolation, forward, sync window, volume link, 多设备, 同时播放, 捕获转发, 转发, 环回, 音量上限, 重采样, 隔离, 一拖二, 双路, 多路输出, 耳机和音箱, 回声, 不同步, 延迟, 双输出, 多设备出声, 音量联动, 多输出同步窗口 | MULTI_OUTPUT_AND_CAPTURE_FORWARDING |
 | [QUICK_PANEL_TRAY_HOTKEYS_OSD](#quick_panel_tray_hotkeys_osd) | Quick Panel, Output Volumes Popup, Tray Wheel, Global Hotkeys, OSD & Custom Icons | quick panel, tray, tray wheel, hotkey, shortcut, mouse hook, osd, peak meter, custom icon, output volumes, quickpanel, Ctrl+Shift+M, 快速面板, 快捷面板, 托盘, 托盘滚轮, 快捷键, 鼠标快捷键, 悬浮提示, 电平条, 自定义图标, 附加音量, 一键闭麦, 静音, 电平表, 经典, 简洁, 托盘图标, 音量步长, 滚轮 | PANEL_TRAY_AND_HOTKEYS |
-| [AUTOMATION_ENGINE](#automation_engine) | Automation Rule Engine (6 Triggers x 41 Actions, WMI Trace & Scheduler) | automation, rule, trigger, action, wmi, schedule, chain, ExecuteRule, powershell, template, execution history, audio group, group action, 自动化, 规则, 触发器, 动作, 定时, 规则链, 执行记录, 脚本, 自动切换, 程序启动, 应用退出, 切前台, 开机, 延时, 开机自动执行, 音频分组, 分组动作 |  |
-| [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) | Rule CLI (sr / --run-rule) & Isolated Diagnostic Control IPC (--control) | cli, sr, run-rule, control, ipc, named pipe, stream deck, ahk, exit code, candidate, run rule, --control, server_unavailable, pipe, 命令行, 短命令, 管道, 退出码, 脚本调用, 控制接口, 运行规则, 命令行调用, 找不到sr, 命令返回 |  |
+| [AUTOMATION_ENGINE](#automation_engine) | Automation Rule Engine, Triggers, Actions, WMI Trace & Scheduler | automation, rule, trigger, action, wmi, schedule, chain, ExecuteRule, powershell, template, execution history, audio group, group action, 自动化, 规则, 触发器, 动作, 定时, 规则链, 执行记录, 脚本, 自动切换, 程序启动, 应用退出, 切前台, 开机, 延时, 开机自动执行, 音频分组, 分组动作 |  |
+| [CLI_AND_CONTROL_IPC](#cli_and_control_ipc) | Rule CLI (sr / --run-rule), Native Control IPC and Isolated Diagnostics | cli, sr, run-rule, control, ipc, named pipe, stream deck, ahk, exit code, candidate, run rule, --control, server_unavailable, pipe, 命令行, 短命令, 管道, 退出码, 脚本调用, 控制接口, 运行规则, 命令行调用, 找不到sr, 命令返回 |  |
 | [ANDROID_ADB_CONNECTION](#android_adb_connection) | Pure C# In-Process Android ADB Transport, Pairing & Discovery | android, adb, winusb, usb debugging, wireless debugging, qr, spake2, tls, mdns, dns-sd, compatibility log, reconnect, 安卓, 连接手机, 无线调试, 扫码配对, 配对码, 兼容日志, 重连, 配对失败, 手机连不上, 连接端口, 配对端口, USB调试, ADB授权 | ANDROID_CONNECTION_AND_DISCOVERY |
 | [ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS](#android_audio_virtual_display_tools) | Android ADB Bidirectional Audio, Virtual Display, Gamepad, File Transfer & Clipboard | phone audio, opus, raw pcm, smartvolume, virtual display, mirror, hevc, h265, h264, d3d11, gamepad, ime, clipboard, file transfer, obs, PCM, sdcard, 手机声音, 虚拟屏, 投屏, 手柄, 剪贴板, 文件传输, 智能音量, 编码器, 手机传声, 双向音频, 串流, 反控, 投屏黑屏, 有画面没声音, 复制粘贴, 传文件, 手机音频 | ANDROID_BIDIRECTIONAL_AUDIO, VIRTUAL_DISPLAY_AND_MIRRORING, CLIPBOARD_AND_FILE_TRANSFER |
 | [ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) | SonicRoute Android App (v1.3 Standalone & SRAP v1.0 PC Interop) | android app, srap, companion, shizuku, root, floating ball, nearby pairing, mtls, dual channel, cooperative audio, profile linking, 安卓端, 手机端, 手机App, 悬浮球, 局域网配对, 协同共享, 通道模式, 独立分流, 双输出, 免调试, 无需ADB, 手机独立使用, 本机路由, 蓝牙双放, 双通道, 投影授权, 屏幕共享 | ANDROID_APP_SRAP |
@@ -196,7 +196,7 @@ Automate multi-step audio routing, volume/mute changes, program launching, Power
 - For example, AppStart → SetAppOutput routes a named player to a device; delay the step if its audio session appears late. ExecuteRule chains rules by TargetRuleId (depth ≤16, no cycles). Favorite rules appear in the tray.
 - Audio-group targets and actions (v2.10): actions 4/5/6/7/12/14 can target an existing audio group (TargetApp=group:\<stable-id>); actions 41/42 CycleGroupOutput/CycleGroupInput cycle a group's next visible playback or capture device and fail when the group is missing. Delete/group changes require rules to select a new target.
 - Execution history (default off): enable ExperimentalMode and ExecutionHistoryEnabled, then open the History viewer from Experimental settings to inspect/search/filter/refresh/clear recent runs (trigger sources, step results, confirmed targets, durations); limit 1–64 MB (default 4 MB), oldest records pruned, up to the first 100 steps kept per run.
-- v2.20 adds 9 triggers / 42 valid actions (IDs 6/7 ExternalAudioConnected/Disconnected [Full], 8 Plugin, action 43 Plugin; IDs 39/40 remain retired) and safer editor handling for unavailable plugin conditions.
+- The v2.20 source defines 9 triggers and 42 actions. Triggers 6 and 7 are Full-only external audio events. Plugins use trigger 8 and action 43. Keep retired action IDs 39 and 40 reserved. AutoRuleStore filters these steps from old rules.
 
 **Limits**
 
@@ -227,20 +227,20 @@ Examples: [automation-editor.png](docs/images/automation-editor.png)
 
 **Full, Lite, Store, StoreLite** · released:v2.10
 
-Trigger automation rules from terminals, Stream Deck, AutoHotkey, or scripts via named pipes, plus automate/inspect isolated test candidates through --control IPC.
+Run automation rules and control the matching instance. Both the native client and the host restrict ordinary profiles to the verbs in NativeCliClient.PublicSafeVerbs.
 
 **Use**
 
-- Run rules against a running instance: sr "RuleNameOrId" (case-insensitive, ID takes priority); target a specific portable edition with sr --full or sr --lite (archived --legacy also parsed).
+- Use sr "RuleNameOrId" for a running instance. ID takes priority. Use --full or --lite to select an edition. The --legacy selector targets older clients.
 - With no resident host, run SonicRoute.exe --run-rule "selector" (or -r) for a temporary headless host. If a matching host exists, it receives the request.
 - Start UI directly: SonicRoute.exe --main or --panel; print version/help: --version, --help / -h.
-- Automate isolated candidates (requires SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID): SonicRoute.exe --control \<verb> [args].
+- SonicRoute.exe --control \<verb> [args] accepts the public subset on ordinary profiles. Use SONICROUTE_CANDIDATE_ROOT and SONICROUTE_CANDIDATE_ID for isolated diagnostics.
 
 **Limits**
 
 - sr requires a running SonicRoute instance in the same Windows user SID and login session (exits 6 if absent; never cold-boots).
 - Mixing --run-rule/-r/--help/-h with other flags or using --run-rule=... returns exit code 2 (invalid_arguments).
-- --control is blocked outside isolated candidate profiles (exit 2) and blocks exit/restart/install while an update transaction is in progress.
+- Restricted verbs return isolated_only (exit 2) on ordinary profiles. During update transactions exit, restart and install remain blocked.
 
 **Configuration**
 
@@ -251,7 +251,7 @@ Trigger automation rules from terminals, Stream Deck, AutoHotkey, or scripts via
 
 - sr not recognized -> launch SonicRoute once normally, completely close and reopen terminal (full Windows Terminal exit), and verify %LocalAppData%\SonicRoute\Command is in user PATH.
 - Exit code 6 (server_unavailable) -> confirm SonicRoute is running under the same user & session; pass --full/--lite if multiple editions exist, or call SonicRoute.exe --run-rule directly.
-- --control returns isolated_profile_required (exit 2) -> set SONICROUTE_CANDIDATE_ROOT and SONICROUTE_CANDIDATE_ID pointing outside production %LocalAppData%\SonicRoute.
+- For isolated_only (exit 2), target a running isolated candidate with its matching root and ID. Isolation separates files and IPC. Audio commands can still change system state.
 
 [Evidence](#src-cli_and_control_ipc) · Related: [AUTOMATION_ENGINE](#automation_engine) · [CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · [UPDATE_PACKAGING_AND_RELEASE](#update_packaging_and_release) · [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab)
 
@@ -387,7 +387,7 @@ Receive AirPlay audio and screen mirroring from compatible Apple devices on Wind
 
 **Configuration**
 
-- config.json: AirPlayReceiverName, AirPlayVideoDecoder (0=Auto/D3D11/CPU), AirPlayRequireCode (false, excluded from .srconfig backup).
+- config.json stores AirPlayReceiverName, AirPlayVideoDecoder and AirPlayRequireCode. New profiles require a PIN by default. An existing profile missing the field keeps its previous off behavior. Transfer preserves the destination setting.
 - Store Full AppxManifest.xml inbound rules: UDP 5353, UDP 319-320, TCP/UDP 47120-47183 (domainAndPrivate).
 
 **Troubleshoot**
@@ -775,10 +775,10 @@ See [PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) for reproducti
 
 | Project | Target | Role | Notes |
 | --- | --- | --- | --- |
-| [SonicRoute.Native.slnx](SonicRoute.Native.slnx) | .NET 10 Native AOT | Active v2.10 Full & Lite desktop solution | Contains Native/Product, Native/Audio, SonicRoute.AndroidAudio, SonicRoute.Core, StoreInterop. Retired SonicRoute.sln was removed on master. |
+| [SonicRoute.Native.slnx](SonicRoute.Native.slnx) | .NET 10 Native AOT | Full & Lite desktop solution for the checked-out Windows source | Product, Audio, Core and StoreInterop build for both editions. Only Full references AndroidAudio. For the version read build/Version.props. |
 | [Product.csproj](Native/Product/Product.csproj) | net10.0-windows (PublishAot=true) | Native AOT WinExe desktop host (Full / Lite) | Reflection JSON disabled; zero WPF/WinForms/XAML/NAudio/System.Management; owns Automation, Protocol and Routing directly. Product.csproj selects shared sources and resources. Full adds QRCoder + SonicRoute.AndroidAudio + WindowsLink + Bluetooth. |
 | [Audio.csproj](Native/Audio/Audio.csproj) | net10.0-windows (IsAotCompatible) | AOT COM Core Audio, Policy, Process Loopback & shared WASAPI render | No external NuGet packages. Generated COM and raw vtable calls cover device, capture and render paths on MTA workers. |
-| [SonicRoute.Core.csproj](SonicRoute.Core/SonicRoute.Core.csproj) | net10.0-windows;net48 | Shared config, rules, stores, recovery & Core Audio models | PersistenceJsonContext source-gen on net10; System.Text.Json on net48; includes ConfigService.Recovery and ConfigService.SharedProfile. |
+| [SonicRoute.Core.csproj](SonicRoute.Core/SonicRoute.Core.csproj) | net10.0-windows;net48 | Shared config, rules, stores, recovery & Core Audio models | The desktop uses net10.0-windows. Keep net48 for compatibility checks. Historical WASAPI fixtures live under packaging/Tests/LegacyAudio and do not ship. |
 | [SonicRoute.AndroidAudio.csproj](SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj) | net10.0-windows (Full only) | Pure C# ADB, Android A/V, Virtual Display, SRAP client & AirPlay receiver | Uses Concentus (Opus) and Native/Audio process capture. Embeds AndroidRuntime/sonicroute-catalog.jar (SHA-256 verified) and AirPlay PlayFair/AAC-ELD notices. |
 | [StoreInterop.csproj](StoreInterop/StoreInterop.csproj) | net10.0-windows | Embedded CsWinRT MSIX identity, StartupTask, AUMID & Bluetooth AudioPlaybackConnection | CsWinRT build-time embedded projection (WinRT.Runtime.dll stripped for net10); BluetoothPlayback.cs excluded in Lite. |
 | [android-helper](android-helper) | Java -> AndroidRuntime/sonicroute-catalog.jar (min-API 30) | On-device ADB helper launched via app_process | SonicRouteServer, Catalog, ClipboardBridge, AudioOutputBridge, MediaSessionBridge, EncoderCatalog, PlaybackAudioCapture, AdaptiveBitrateController, UnicodeBroker, GamepadController. |
@@ -810,20 +810,20 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 
 **Entry & lifecycle**
 
-- Program.Main handles --version first. Other launches open CandidateEnvironment, install diagnostics and initialize STA COM. Program.Start gates --control, processes update/restart handoffs and CLI flags, then checks the instance mutex. A resident primary enters NativeApplicationWindow.Run (GetMessageW/DispatchMessageW); other invocations can activate it or submit commands.
+- Program.Main handles --version and --sr before COM initialization. Other launches open CandidateEnvironment, install diagnostics and initialize STA COM. Program.Start gates --control, processes update/restart handoffs and CLI flags, then checks the instance mutex. A resident primary enters NativeApplicationWindow.Run (GetMessageW/DispatchMessageW); other invocations can activate it or submit commands.
 - NativeApplicationWindow owns one invisible top-level Win32 HWND (never message-only) to receive WM_DEVICECHANGE, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WM_SETTINGCHANGE, TaskbarCreated, RegisterHotKey, clipboard listener, and WinEventHook.
 - ApplicationHost owns ProductAudio, ProductCurrentApp, ProductAutomation, coalesced volume writes, updates and shell windows. Full additionally hosts PhonePreview, AirPlayPreview, WindowsLink and BluetoothReceiver.
 
 **Rendering & windows**
 
 - LayeredWindow (WS_EX_LAYERED + UpdateLayeredWindow premultiplied BGRA DIB + lazy D2dTarget/D2dSharedContext Direct2D/DirectWrite) handles per-monitor DPI (WM_DPICHANGED), keyboard/UIA/mouse/wheel/OLE drop, WIC background rendering, and Win32 InlineEditHost.
-- MainWindowShell (920x620 default, 780x540 min, collapsible nav rail 196<->64 DIP 180 ms CubicOut): hosts Apps, Devices (Full only), Hotkeys, Theme, Settings, Automation, and Experimental (when unlocked & enabled).
+- MainWindowShell (920x620 default, 780x540 min, collapsible nav rail 196<->64 DIP 180 ms CubicOut): hosts Apps, Devices (Full only), Hotkeys, Theme, Settings, Automation, Plugins, and Experimental (when unlocked & enabled).
 - Transient surfaces: QuickPanelWindow with optional Full device companion, output/connection popups, OsdWindow, tray menu, background and color pickers, drag preview, release notes and display status.
 - Cross-thread audio/phone operations run off the UI thread (MTA or ThreadPool) and marshal back via TryPost / PostContinuation.
 
 **Idle CPU & memory**
 
-- Event-driven first: WinEventHook (only while foreground tracking needed), CoreAudio IMMNotificationClient/IAudioSessionNotification (DeviceNotificationHub / AudioDeviceNotificationHub), Win32 device/power/session/theme/time broadcasts, MTA WMI process trace, Windows DnsServiceBrowse, and RegNotifyChangeKeyValue for Bluetooth capture endpoints.
+- Event-driven first: WinEventHook (only while foreground tracking needed), CoreAudio IMMNotificationClient/IAudioSessionNotification (Native/Audio/DeviceNotificationHub and ProductAudio.WatchDevices), Win32 device/power/session/theme/time broadcasts, MTA WMI process trace, Windows DnsServiceBrowse, and RegNotifyChangeKeyValue for Bluetooth capture endpoints.
 - CoalescedVolumeWriter batches volume changes. Canvas layout saves are debounced; wire geometry and device catalogs are reused until invalidated.
 - UiFrameClock schedules active transitions. PanelPeakMeter tracks visible peak displays and uses session notifications to avoid constant resampling.
 - MainWindowShell.OnHidden releases Direct2D/GDI surfaces; page deactivation releases view resources.
@@ -858,13 +858,13 @@ Current [Android runtime manifest](SonicRoute.AndroidAudio/AndroidRuntime.files.
 | Android App SRAP v1.0 (Full + SonicRoute-App v1.3) | mDNS _sonicroute._tcp + dynamic LAN TCP/TLS port (Wi-Fi/Ethernet only; suspends on cellular) | TLS 1.2/1.3 (6 AEAD/ECDHE-ECDSA suites), Android Keystore P-256 cert, leaf SPKI SHA-256 pinning, 8-digit nearby pairing code | Same reachable LAN; 16 B big-endian 'SRAP' frame + strict UTF-8 JSON; audio PCM s16le-48000-stereo-v1 & view-only H.264 mirror; no file/clipboard/remote input. |
 | Android ADB (Windows Full) | USB WinUSB or LAN _adb-tls-connect._tcp.local; separate pairing and connect ports. Existing local ADB server: 127.0.0.1:5037. | Wireless pairing: TLS 1.3 (Bouncy Castle) + SPAKE2/Edwards25519 + AES-128-GCM; wireless connect: TLS 1.3 (.NET SslStream on Windows Schannel) | Same LAN or USB cable; no phone APK or external adb.exe required; DnsServiceBrowse avoids startup firewall prompts when AirPlay is off. |
 | Bluetooth A2DP Reception (Full v2.02+) | Local Bluetooth A2DP Sink via WinRT AudioPlaybackConnection + cfgmgr32 / RegNotifyChangeKeyValue | OS-managed Windows Bluetooth pairing | Windows 10 2004 (Build 19041)+ with A2DP Sink adapter/driver; no network ports. |
-| Local CLI & Isolated Control IPC (Full & Lite) | `Named pipes \\.\pipe\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid} & SonicRoute.NativeControl.{CommandEdition}.{SessionId}.{UserSid}` | Windows user SID & login-session local pipe isolation | Local machine only; --control strictly gated by CandidateEnvironment.IsIsolated=true. |
+| Local CLI and control IPC (Full & Lite) | `Named pipes \\.\pipe\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid} & SonicRoute.NativeControl.{CommandEdition}.{SessionId}.{UserSid}` | Windows user SID & login-session local pipe isolation | Current Windows user and login session. Ordinary profiles only accept the public verb allowlist. Diagnostic commands require an isolated candidate. |
 
 ### CLI
 
-`sr [--full|--lite|--legacy] <RuleName|RuleId> (invokes %LocalAppData%\SonicRoute\Command\sr.cmd -> sr-client.ps1; targets running instance, exits 6 if absent)`
+`sr [--full|--lite|--legacy] <RuleName|RuleId> targets an existing instance. The native --sr client also accepts public control verbs. Missing host returns exit 6.`
 
-Pipe: `\\.\pipe\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid}` · lookup: Full → Lite → Legacy (archived if running) → Store → StoreLite. sr: each pipe connect 250 ms, write 10 s; waits for completion without a fixed deadline. --run-rule: 5 s connection budget to resident host. Selector ≤16384 UTF-8 bytes.
+Pipe: `\\.\pipe\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid}` · lookup: Full → Lite → Legacy (archived if running) → Store → StoreLite. Native sr checks pipe availability and connects within 500 ms per attempt. PowerShell fallback allows 250 ms. Direct --control uses 2 s, --run-rule uses 5 s. Frame writes allow 10 s and replies have no fixed deadline. Rule selectors allow 16384 UTF-8 bytes.
 
 | Switch | Behavior |
 | --- | --- |
@@ -872,23 +872,21 @@ Pipe: `\\.\pipe\SonicRoute.RuleCommand.{CommandEdition}.{SessionId}.{UserSid}` �
 | `--help \| -h` | Print localized CLI help and exit 0 |
 | `--run-rule <selector> \| -r <selector>` | Execute rule via running instance or cold-boot temporary headless host (no tray/hotkeys/startup rules) |
 | `--main \| --panel` | Start showing Main Window or Quick Panel |
-| `--control <verb> [args...]` | Isolated diagnostic IPC (requires CandidateEnvironment.IsIsolated=true, else exit 2) |
+| `--control <verb> [args...]` | Public control verbs work on ordinary profiles. Other verbs require an isolated candidate. |
 | `--sonicroute-restart <pid> <32-hex> [--reset-configuration \| --restore-configuration <guid> <allow-scripts\|disable-scripts>]` | Internal restart & transactional configuration restore handoff |
 | `--update-worker \| --update-recover \| --update-start` | Internal portable self-updater worker switches (rejected in Store builds) |
 
-**Isolated candidates only** · `--control` verbs:
+**`--control` scope** · The client and host both check `NativeCliClient.IsPublicSafeVerb`.
 
-hostLifecycle: `status` · `activate` · `panel` · `osd` · `language <code>` · `exit` · `restart` · `install <cached-manifest-path>`
+Ordinary and isolated profiles: `status` · `current [foregroundPid]` · `devices <render|capture>` · `apps [offset]` · `default <render|capture> <console|multimedia|communications>` · `default-set <render|capture> <id>` · `route <pid> <render|capture> [endpointId|default]` · `volume <render|capture> <default|pid|endpointId> [level <0..100>|mute <true|false>]` · `outputs-get <pid>` · `outputs-set <pid> <preferred> [selected...]` · `cycle-output [pid]` · `mute [render|capture] [default|pid|endpointId] [true|false|toggle]` · `run-rule <selector>`
 
-routingAndVolume: `current [foregroundPid]` · `devices <render|capture>` · `apps [offset]` · `default <render|capture> <console|multimedia|communications>` · `default-set <render|capture> <id>` · `route <pid> <render|capture> [endpointId|default]` · `volume <render|capture> <default|pid|endpointId> [level <0..100>|mute <true|false>]` · `volume-queue <pid> <0..100>` · `volume-flush` · `outputs-get <pid>` · `outputs-set <pid> <preferred> [selected...]` · `outputs-clear-saved` · `mirror-status <pid>` · `cycle-output [pid]` · `output-state`
-
-observationAndAutomation: `observe <render|capture> <subject>` · `notifications` · `unobserve` · `automation-status`
+Isolated diagnostics: `activate` · `panel` · `osd` · `language <code>` · `exit` · `restart` · `install <cached-manifest-path>` · `volume-queue <pid> <0..100>` · `volume-flush` · `outputs-clear-saved` · `mirror-status <pid>` · `output-state` · `observe <render|capture> <subject>` · `notifications` · `unobserve` · `automation-status`
 
 | Exit | Name | Meaning |
 | --- | --- | --- |
 | 0 | `ok` | Execution succeeded (or --version/--help/activate/--control ok) |
 | 1 | `step_failed` | One or more rule steps failed (or --control returned error:...) |
-| 2 | `invalid_arguments` | Empty/invalid args, mixed flags, unisolated --control, or bad restore args |
+| 2 | `invalid_arguments` | Invalid arguments, mixed rule flags, a restricted control verb outside isolation, or invalid restore arguments |
 | 3 | `rule_not_found` | Rule ID or name not found in rules store |
 | 4 | `ambiguous_rule` | Selector matches multiple rules |
 | 5 | `rule_busy` | Target rule is currently executing |
@@ -898,7 +896,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 
 | Environment | Scope |
 | --- | --- |
-| `SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID` | Recommended isolated profile: \<root>\SonicRoute.NativeCandidate\\<id>\[Store-]\<Edition>\data. An isolated identity enables --control. Use an absolute local root and a fresh ID of 1–80 letters, digits, - or _. |
+| `SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID` | Recommended isolated profile: \<root>\SonicRoute.NativeCandidate\\<id>\[Store-]\<Edition>\data. An isolated identity enables additional diagnostic verbs. Use an absolute local root and a fresh ID of 1–80 letters, digits, - or _. |
 | `SONICROUTE_DATA_DIRECTORY` | Absolute local data override. A non-production directory creates an isolated candidate identity; registration of the normal sr PATH shortcut is skipped. |
 | `SONICROUTE_INSTANCE_ID` | Isolates single-instance mutex, activation window, pipe CommandEdition, and AudioMirror lock prefix (requires non-production data dir) |
 | `SONICROUTE_DISABLE_DEFAULT_HOTKEYS=1` | Clears default global hotkeys and sets TrayWheelPaused=true on fresh isolated profile |
@@ -987,13 +985,13 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 | full_device_files | `android-phone.json, android-audio.json, phone-clipboard.json, android-file-receive-folder.txt, windows-link.json, PhoneRuntime\, bluetooth-monitor\<guid>.listen. Keep device trust and secret-bearing files private.` |
 | root_override | `SONICROUTE_DATA_DIRECTORY (absolute path) or SONICROUTE_CANDIDATE_ROOT + SONICROUTE_CANDIDATE_ID (isolated candidate root)` |
 
-**startupAndUi**: `StartMinimized=true, StartPanelOnStart=false, MainSidebarCollapsed=true, Language="" (auto), ThemeMode="system", Accent="blue", BackgroundOpacity=85 (60..100), AutoStart=false, AutoStartStore=false`
+**startupAndUi**: `StartPanelOnStart=false (default tray startup, --panel or --main overrides), MainSidebarCollapsed=true, Language="" (auto), ThemeMode="system", Accent="blue", BackgroundOpacity=85 (60..100), AutoStart=false, AutoStartStore=false`
 
 **audioAndPanel**: `DefaultAppMode="recent" (recent|last|fixed), VolumeStep=4 (1..20), TrayWheelEverywhere=false, TrayWheelPaused=false, PanelChangeSystemDefault=true, ExperimentalMic=true, MicInPanel=false, QuickPanelHeight=450 (350..850), QuickPanelShowAllOutputVolumes=false, PanelOutputVolumesRetainedOnly=false, ShowAppPeakMeter=true`
 
 **osd**: `OsdPosition="TR", OsdWidth=240 (180..600), OsdVolumeVisualEnabled=true, OsdFadeInMs=100, OsdFadeOutMs=200, OsdFontScale=1.0. MicMuteOsdPersistent=false; MicMuteOsdDefaultInputPersistent defaults off on fresh profiles (legacy MicMuteOsdTrackInputMuted participates in fallback).`
 
-**updatesAndAirPlay**: `AutoCheckUpdates=false, AirPlayReceiverName="", AirPlayVideoDecoder=0, AirPlayRequireCode=false`
+**updatesAndAirPlay**: `AutoCheckUpdates=false, AirPlayReceiverName="", AirPlayVideoDecoder=0, AirPlayRequireCode=true (existing config missing this field: false)`
 
 **experimentalAndBounds**: `ExperimentalUnlocked=false, ExperimentalMode=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)`
 
@@ -1037,7 +1035,7 @@ observationAndAutomation: `observe <render|capture> <subject>` · `notifications
 # Build Native AOT Full & Lite (default: ../outputs/native-product-stable/candidate/<Edition>-<Arch>/; fails on any IL2xxx/IL3xxx diagnostic)
 ./Native/Build-Product.ps1 -Edition Full -Architecture x64
 ./Native/Build-Product.ps1 -Edition Lite -Architecture x64
-./Native/Build-Product.ps1 -Edition Full -Architecture x64 -Channel Beta   # Optional Beta channel -> ../outputs/native-product-beta
+./Native/Build-Product.ps1 -Edition Full -Architecture x64 -Channel Beta   # Pass -Channel Beta for either Beta edition
 
 # Build 4 portable Native AOT EXEs (Full/Lite x x64/arm64), Protocol 2 manifest & SHA256SUMS.txt
 ./packaging/Updates/Build-PortableRelease.ps1 -Channel Stable
@@ -1162,13 +1160,13 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 **Mechanism**
 
 - Native/Audio uses source-generated COM ([GeneratedComInterface]) and raw vtable calls on MTA threads (no NAudio/RCW) for IMMDeviceEnumerator, IAudioSessionManager2, IAudioEndpointVolume, and ISimpleAudioVolume.
-- AudioPolicyConfig sets and reads per-app endpoint preferences; a route readback alone does not verify where an already-open stream is playing.
+- ProductAudio and PcRoutingApi use PcRoutingPolicy and Native/Audio/Policy.cs for per-app Windows preferences. Core.Interop.AudioPolicyConfig converts endpoint IDs. Core.AudioService holds default-device sentinels and excludes host processes. AppIdentityRouteRegistry stores output selections by app key. Sibling PIDs come from live sessions. Route readback alone cannot establish where an open stream is playing.
 - ResetAllAppRouting calls ClearAllPersistedApplicationDefaultEndpoints first with per-running-process fallback; SystemDefault node stays bidirectionally synced with actual Windows default render/capture endpoints.
 - CurrentAppSelection resolves eligible active WASAPI sessions according to DefaultAppMode and per-app auto-switch exclusions; NativeAppNames resolves friendly executable display names.
 
 **Performance:** The native-route benchmark times the control request and policy readback, not first sound. Compare with the native-route row, not tray idle.
 
-**Declarations:** [`Endpoints`](Native/Audio/Endpoints.cs) · [`Policy`](Native/Audio/Policy.cs) · [`DeviceNotificationHub`](Native/Audio/DeviceNotificationHub.cs) · [`ProductAudio`](Native/Product/Audio/ProductAudio.cs) · [`NativeAppNames`](Native/Product/Audio/NativeAppNames.cs) · [`PcRoutingApi`](Native/Product/Routing/PcRoutingApi.cs) · [`ProductCurrentApp`](Native/Product/CurrentApp/ProductCurrentApp.cs) · [`AudioService`](SonicRoute.Core/AudioService.cs) · [`CurrentAppSelection`](SonicRoute.Core/CurrentAppSelection.cs) · [`AudioPolicyConfig`](SonicRoute.Core/Interop/AudioPolicyConfig.cs)
+**Declarations:** [`Endpoints`](Native/Audio/Endpoints.cs) · [`Policy`](Native/Audio/Policy.cs) · [`DeviceNotificationHub`](Native/Audio/DeviceNotificationHub.cs) · [`ProductAudio`](Native/Product/Audio/ProductAudio.cs) · [`ProductAudio`](Native/Product/Audio/AudioObservation.cs) · [`PanelPeakMeter`](Native/Product/Audio/PanelPeakMeter.cs) · [`NativeAppNames`](Native/Product/Audio/NativeAppNames.cs) · [`PcRoutingApi`, `PcRoutingPolicy`](Native/Product/Routing/PcRoutingApi.cs) · [`ProductCurrentApp`](Native/Product/CurrentApp/ProductCurrentApp.cs) · [`AudioService`](SonicRoute.Core/AudioService.cs) · [`CurrentAppSelection`](SonicRoute.Core/CurrentAppSelection.cs) · [`AudioPolicyConfig`](SonicRoute.Core/Interop/AudioPolicyConfig.cs)
 
 **References:** [wiki:02-功能特性] · [wiki:01-使用指南] · [wiki:06-常见问题] · [wiki:07-技术实现]
 
@@ -1245,6 +1243,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 - In Full, phone and AirPlay audio sessions can trigger AppStart/AppExit rules, and AppSwitch rules can target open Android virtual display or AirPlay mirror windows (including video-only sessions); editing preserves offline targets.
 - Same rule rejects concurrent re-entry (exit 5 rule_busy); different rules may run concurrently. Rules persist as individual JSON files in %LocalAppData%\SonicRoute\Automation\.
 - AudioGroupActions execute group targets through AudioGroups and existing per-PID route serializers; ExecutionHistoryStore persists recent.jsonl/previous.jsonl per edition on demand, and HistoryWindow refreshes on open/manual action rather than background polling.
+- ProductAutomation forwards foreground events to AutoRuleService.NotifyForeground. Audio actions run through ProductAutomation.ExecuteStepAsync in AutomationAudio.cs, ProductAudio and AudioGroupActions.
 
 **Performance:** For scaling, lifecycle and dispatch scenarios, inspect ScenarioRegistry. A dispatch receipt does not measure audible completion.
 
@@ -1260,14 +1259,14 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Mechanism**
 
-- First normal startup appends %LocalAppData%\SonicRoute\Command (sr.cmd -> sr-client.ps1) to user-level PATH without admin rights (skipped when SONICROUTE_DATA_DIRECTORY is overridden).
-- sr probes the local rule pipe in edition order. Use --full or --lite to avoid hitting a different process. See CLI for pipe names and timeouts.
+- Normal startup registers %LocalAppData%\SonicRoute\Command on the user PATH unless SONICROUTE_DATA_DIRECTORY is overridden. Portable sr.cmd prefers the native --sr shim when available. Packaged installs and fallback use sr-client.ps1.
+- The native shim dispatches recognized verbs to the control pipe. Other single selectors use the rule pipe. Use the rule ID for a name that matches a command. The PowerShell fallback only invokes rules.
 - Rule results include ExitCode, Code, RuleId, RuleName, Succeeded and Failed. The payload can include Stopped and Skipped. Check Code even for a well-formed response.
-- Isolated --control requests go to the matching running candidate. ApplicationHost handles lifecycle; partial ApplicationHost in HostCommands.cs dispatches business commands to automation, routing and ProductAudio.
+- NativeCliClient sends --control to the matching control pipe. ApplicationHost checks the verb again, then handles lifecycle or delegates to HostCommands, routing, automation and ProductAudio.
 
 **Performance:** Pipe connection, rule execution and audio delivery have different clocks. The short client waits for completion, including step delays.
 
-**Declarations:** [`Program`](Native/Product/Program.cs) · [`ApplicationHost`](Native/Product/ApplicationHost.cs) · [`ApplicationHost`, `EndpointVolumeKey`](Native/Product/HostCommands.cs) · [`ProductInstance`](Native/Product/Protocol/ProductInstance.cs) · [`CandidateEnvironment`](Native/Product/Protocol/CandidateEnvironment.cs) · [`ProductProtocol`](Native/Product/Protocol/ProductProtocol.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Registration.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Parse.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Selection.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Wire.cs) · [`RuleCommandFrame`](SonicRoute.Core/RuleCommandFrame.cs)
+**Declarations:** [`Program`](Native/Product/Program.cs) · [`ApplicationHost`](Native/Product/ApplicationHost.cs) · [`ApplicationHost`, `EndpointVolumeKey`](Native/Product/HostCommands.cs) · [`NativeCliClient`](Native/Product/Protocol/NativeCliClient.cs) · [`ProductInstance`](Native/Product/Protocol/ProductInstance.cs) · [`CandidateEnvironment`](Native/Product/Protocol/CandidateEnvironment.cs) · [`ProductProtocol`](Native/Product/Protocol/ProductProtocol.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Registration.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Parse.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Selection.cs) · [`RuleCommandLine`](Native/Product/Protocol/RuleCommandLine.Wire.cs) · [`RuleCommandFrame`](SonicRoute.Core/RuleCommandFrame.cs)
 
 **Other sources:** [AudioCommands.cs](Native/Product/Audio/AudioCommands.cs) · [ProductRouting.cs](Native/Product/Routing/ProductRouting.cs) · [RuleCommand.ps1](Native/Product/Protocol/RuleCommand.ps1)
 
@@ -1457,7 +1456,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 **Mechanism**
 
-- With AutoCheckUpdates enabled, a due check runs once after a 15 s startup delay (normally 24 h since last check). Stable uses GitHub releases/latest and rejects prereleases. Beta builds inspect matching prereleases.
+- In v2.20 UpdateService passes includeBeta only for manual checks. When AutoCheckUpdates is enabled and due, the automatic check runs after 15 s and reads only Stable via releases/latest, including on Beta builds. The normal check interval is 24 h.
 - Protocol 2 checks edition, runtime, architecture, length and SHA-256. The existing EXE starts the update worker to back up, replace and restart; recovery handles failures. Checksums detect mismatch, not sender identity.
 - Build-Product.ps1 publishes Native AOT. Build-PortableRelease.ps1 checks architecture and dependency boundaries, then writes four binaries, an update manifest, checksums and a build receipt.
 - release.yml validates candidates and recovered artifact hashes. Publishing requires manual workflow_dispatch on master with dry_run=false and uses the validated artifact.

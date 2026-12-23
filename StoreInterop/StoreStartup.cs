@@ -9,20 +9,6 @@ public static class StoreStartup
         var task = await Windows.ApplicationModel.StartupTask.GetAsync("SonicRouteStartup");
         return (int)task.State;
     }
-
-    public static async Task SetEnabledAsync(bool enabled)
-    {
-        // Retain the caller's UI context: RequestEnableAsync must run on the UI thread.
-        var task = await Windows.ApplicationModel.StartupTask.GetAsync("SonicRouteStartup");
-        if(enabled) await task.RequestEnableAsync();
-        else task.Disable();
-    }
-
-    public static async Task DisableAsync()
-    {
-        var task = await Windows.ApplicationModel.StartupTask.GetAsync("SonicRouteStartup");
-        task.Disable();
-    }
 }
 
 public sealed class StoreStartupTask

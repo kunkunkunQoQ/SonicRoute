@@ -346,7 +346,7 @@ function renderAI(knowledge, symbols) {
   section('CLI');
   add(code(cli.shortCommand), '', 'Pipe: ' + code(cli.pipeEndpoint) + ' · lookup: ' + cli.pipeLookupOrder.join(' → ') + '. ' + cli.timeouts);
   table(['Switch', 'Behavior'], cli.executableFlags.map(row => [code(row.flag), row.desc]));
-  add('**Isolated candidates only** · ' + code('--control') + ' verbs:');
+  add('**' + code('--control') + ' scope** · The client and host both check ' + code('NativeCliClient.IsPublicSafeVerb') + '.');
   for (const [name, verbs] of Object.entries(cli.controlVerbs)) add(name + ': ' + verbs.map(code).join(' · '));
   table(['Exit', 'Name', 'Meaning'], cli.exitCodes.map(row => [row.code, code(row.name), row.desc]));
   table(['Environment', 'Scope'], cli.envVars.map(row => [code(row.name), prose(row.desc)]));

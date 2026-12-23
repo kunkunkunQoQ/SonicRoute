@@ -263,8 +263,7 @@ internal static partial class Program
         Check(cycleRoots.Length >= 1, "ProcessTreeDeduplicator handles cyclic parent maps safely");
 
         AppIdentityRouteRegistry.ClearAll();
-        AppIdentityRouteRegistry.RecordRoute("exe:C:\\Apps\\browser.exe", 100, ["ep-a", "ep-b"], "ep-a");
-        AppIdentityRouteRegistry.AddMemberPid("exe:C:\\Apps\\browser.exe", 101);
+        AppIdentityRouteRegistry.RecordRoute("exe:C:\\Apps\\browser.exe", ["ep-a", "ep-b"], "ep-a");
         var pidKeys = new Dictionary<int, string>
         {
             [100] = "exe:C:\\Apps\\browser.exe",
@@ -275,7 +274,11 @@ internal static partial class Program
               AppIdentityRouteRegistry.TryGetActiveRoute("exe:C:\\Apps\\browser.exe", out var activeOutputs, out var activePref) &&
               activeOutputs.Length == 2 && activePref == "ep-a" &&
               AppIdentityRouteRegistry.FindSiblingPids("exe:C:\\Apps\\browser.exe", 100, [100, 101, 200], p => pidKeys.GetValueOrDefault(p)).SequenceEqual([101]),
-            "AppIdentityRouteRegistry tracks multi-PID active routes by AppIdentityKey");
+            "AppIdentityRouteRegistry resolves siblings from live PIDs by AppIdentityKey");
+        AppIdentityRouteRegistry.ForgetApp(pidKeys[100]);
+        Check(!AppIdentityRouteRegistry.HasActiveRoutes &&
+              !AppIdentityRouteRegistry.TryGetActiveRoute(pidKeys[101], out _, out _),
+            "forgetting an app also clears the inherited route for its siblings");
         AppIdentityRouteRegistry.ClearAll();
 
         // Unified AppNames & AppIcons persistence keys with legacy fallback

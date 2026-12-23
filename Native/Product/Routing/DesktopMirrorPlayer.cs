@@ -314,8 +314,6 @@ internal struct ShortPeriodRecoveryTracker
     internal readonly int RequiredStableSeconds =>
         Math.Min(MaxBackoffSeconds, BaseStableSeconds << Math.Min(4, _backoffLevel));
 
-    internal void ResetStability() => _stableSinceMs = 0;
-
     internal void BeginProbe(long nowMs)
     {
         _probeStartedMs = nowMs;
@@ -657,9 +655,6 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         DrainSharedFloatQueue();
         if (_thread != Thread.CurrentThread) _thread.Join(350);
     }
-
-    internal static void ConvertPcm16ToFloat(ReadOnlySpan<short> source, Span<float> target) =>
-        ProcessLoopbackSupport.Pcm16ToFloat(source, target);
 
     private sealed class Playback : IDisposable
     {

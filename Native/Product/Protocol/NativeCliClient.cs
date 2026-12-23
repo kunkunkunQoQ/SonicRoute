@@ -11,8 +11,8 @@ namespace SonicRoute.Native.Product;
 
 /// <summary>
 /// Fast native CLI client for `sr` and `--control` invocations.
-/// Skips COM, Direct2D UI, and WASAPI audio initialization by connecting directly
-/// to the running instance's current-user SID named pipe.
+/// Sends commands to an existing host without creating UI or audio services.
+/// Program dispatches `--sr` before COM initialization and `--control` after it.
 /// </summary>
 internal static class NativeCliClient
 {

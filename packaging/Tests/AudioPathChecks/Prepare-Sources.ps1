@@ -23,15 +23,23 @@ function Read-Source([string]$relative) {
     }
     return [IO.File]::ReadAllText((Join-Path $SourceRoot $relative))
 }
-$files = @('AudioService.cs', 'SystemVolumeService.cs', 'GlobalMicMuteService.cs', 'SessionVolumeService.cs',
-    'Interop/WasapiInterfaces.cs', 'Interop/AudioNotificationInterfaces.cs', 'Interop/ComInterop.cs',
-    'Interop/ISimpleAudioVolume.cs', 'Interop/PolicyConfigClient.cs', 'Models/AudioAppInfo.cs',
-    'Models/AudioDeviceInfo.cs', 'Compat/MathEx.cs', 'Compat/CompatEnv.cs', 'Compat/Net48CompilerShims.cs', 'Compat/AppInfo.cs')
-if (!$Revision) { $files += 'AudioAppCatalog.cs' }
+$core = @('AudioService.cs', 'Interop/ComInterop.cs', 'Models/AudioAppInfo.cs',
+    'Models/AudioDeviceInfo.cs', 'Compat/MathEx.cs', 'Compat/Net48CompilerShims.cs', 'Compat/AppInfo.cs')
+$legacy = @('SystemVolumeService.cs', 'GlobalMicMuteService.cs', 'SessionVolumeService.cs',
+    'Interop/WasapiInterfaces.cs', 'Interop/AudioNotificationInterfaces.cs', 'Interop/ISimpleAudioVolume.cs',
+    'Interop/PolicyConfigClient.cs', 'Compat/CompatEnv.cs')
+if ($Revision) {
+    # Historical revisions predate the test-only fixture directory.
+    $files = ($core + $legacy) | ForEach-Object { "SonicRoute.Core/$_" }
+} else {
+    $files = @($core + 'AudioAppCatalog.cs' + 'Interop/AudioPolicyConfig.cs' | ForEach-Object { "SonicRoute.Core/$_" })
+    $files += ($legacy + 'LegacyAudioCatalog.cs' + 'LegacyComInterop.cs') | ForEach-Object {
+        "packaging/Tests/LegacyAudio/$([IO.Path]::GetFileName($_))"
+    }
+}
 foreach ($file in $files) {
-    $text = Read-Source "SonicRoute.Core/$file"
-    # Only OS construction/release boundaries are substituted. Method bodies, locks,
-    # cache rules, retries and checked operations are compiled from the product sources.
+    $text = Read-Source $file
+    # Use fake device, COM release and policy boundaries for the historical checks.
     $text = $text.Replace('new MMDeviceEnumeratorComObject()', 'AudioPathChecks.Boundary.CreateEnumerator()')
     $text = $text.Replace('Marshal.ReleaseComObject(', 'AudioPathChecks.Boundary.Release(')
     $text = $text.Replace('new PolicyConfigClient()', 'AudioPathChecks.Boundary.CreatePolicyClient()')

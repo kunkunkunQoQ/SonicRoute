@@ -117,6 +117,15 @@ function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
       seen.add(id);
     }
   }
+  // Keep ordinary commands distinct from diagnostics that require an isolated profile.
+  const client = fs.readFileSync(path.join(root, 'Native/Product/Protocol/NativeCliClient.cs'), 'utf8');
+  const publicList = client.match(/\bPublicSafeVerbs\s*=[^{]+\{([^}]*)\}/)?.[1] || '';
+  const publicVerbs = Array.from(publicList.matchAll(/"([a-z-]+)"/g), m => m[1]).sort();
+  const documented = kb.cliSpec.controlVerbs['Ordinary and isolated profiles'].map(command => command.split(' ')[0]).sort();
+  expect(publicVerbs.length && publicVerbs.join() === documented.join(), 'public control verbs differ from NativeCliClient');
+  for (const command of kb.cliSpec.controlVerbs['Isolated diagnostics']) {
+    expect(!publicVerbs.includes(command.split(' ')[0]), 'public command listed as isolated: ' + command);
+  }
   const protocol = fs.readFileSync(path.join(root, 'docs/automation-command-line.md'), 'utf8');
   const codes = new Map(Array.from(protocol.matchAll(/^\|\s*(\d+)\s*\|\s*(\w+)\s*\|/gm), m => [+m[1], m[2]]));
   const exits = kb.cliSpec.exitCodes;

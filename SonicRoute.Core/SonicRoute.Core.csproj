@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <!-- net48 双目标（Spike）：net10.0-windows 行为保持不变；net48 为 .NET Framework 4.8 兼容分支 -->
+    <!-- Desktop builds target net10.0-windows. Historical compatibility checks also target net48. -->
     <TargetFrameworks>net10.0-windows;net48</TargetFrameworks>
     <!-- net48 的 SDK 默认 LangVersion 为 C# 7.3，必须显式提升（switch 表达式 / using var / new() / ??= / 模式匹配等） -->
     <LangVersion>latest</LangVersion>
@@ -14,8 +14,7 @@
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(TargetFramework)' == 'net48'">
-    <!-- net48 无 RID 概念；ComInterop 的 PROPVARIANT 声明为 [StructLayout(Size = 24)]（x64 布局），
-         必须锁 x64 且禁用 Prefer32Bit，否则 32 位进程下 PropVariantClear 会读越界 -->
+    <!-- Keep the historical net48 compatibility checks on x64. -->
     <PlatformTarget>x64</PlatformTarget>
     <Prefer32Bit>false</Prefer32Bit>
   </PropertyGroup>

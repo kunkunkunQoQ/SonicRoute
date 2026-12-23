@@ -1,10 +1,9 @@
 #if SONICROUTE_PHONE
-using PhoneRoutingHost = SonicRoute.Native.Product.PcRoutingApi;
 using SonicRoute.Native.Audio;
+using SonicRoute.Native.Product;
 using System.Diagnostics;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
-
 
 namespace SonicRoute;
 
@@ -113,9 +112,9 @@ internal static partial class AppPlaybackOutputs
             return true;
         }
         var historyBefore = history.Previous.ToArray();
-        var externalIds = PhoneRoutingHost.GetOutputDevices().Select(phone => phone.Id).ToHashSet(Ids);
-        var localIds = new HashSet<string>(Ids) { AudioService.SystemDefaultDeviceId };
-        if (historyBefore.Any(c => c.Outputs.Any(id => !AndroidOutputIdentity.IsPhoneOutput(id) && !AudioService.IsSystemDefault(id))))
+        var externalIds = PcRoutingApi.GetOutputDevices().Select(phone => phone.Id).ToHashSet(Ids);
+        var localIds = new HashSet<string>(Ids) { PcRoutingApi.SystemDefaultDeviceId };
+        if (historyBefore.Any(c => c.Outputs.Any(id => !AndroidOutputIdentity.IsPhoneOutput(id) && !PcRoutingApi.IsSystemDefault(id))))
             foreach (var endpoint in SonicRoute.Native.Product.ProductAudio.Devices(Flow.Render)) localIds.Add(endpoint.Id);
         bool Available(string id) => !Ids.Equals(id, lost) && (AndroidOutputIdentity.IsPhoneOutput(id) ? externalIds.Contains(id) : localIds.Contains(id));
         // A Windows endpoint in the current selection remains governed by native routing even while unplugged.

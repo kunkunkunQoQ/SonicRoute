@@ -57,7 +57,7 @@ namespace SonicRoute.Core
                 {
                     volumes = GetEndpointVolumes(out int count);
                     bool toggle = !mute.HasValue;
-                    if (toggle)
+                    if (!mute.HasValue)
                     {
                         var before = ReadState(volumes, count);
                         if (!before.Known) return (before, false);

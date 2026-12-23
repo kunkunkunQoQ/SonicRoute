@@ -50,12 +50,6 @@ public static partial class AndroidMdnsDiscovery
         // A real pairing record still ends the search after the short settle window.
         CollectAsync(AdbTypes, TimeSpan.FromMilliseconds(3500), settleOnFirst: true, token, waitForCode: true);
 
-    internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAdbServicesAsync(TimeSpan duration, CancellationToken token) =>
-        CollectAsync(AdbTypes, duration, settleOnFirst: false, token);
-
-    internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverConnectionsQuickAsync(CancellationToken token) =>
-        CollectAsync([ConnectType], TimeSpan.FromMilliseconds(650), settleOnFirst: false, token);
-
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAllAsync(TimeSpan duration, CancellationToken token) =>
         CollectAsync(AdbTypes, duration, settleOnFirst: true, token);
 

@@ -1454,12 +1454,6 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private MirrorGainState GetForwardGain(string targetDeviceId) =>
         _mirrorGains.GetValueOrDefault(targetDeviceId, MirrorGainState.Default);
 
-    private void ApplyForwardVolume(string targetDeviceId, int percent, bool persist = true) =>
-        ChangeForwardGain(targetDeviceId, percent, persist: persist);
-
-    private void ToggleForwardMute(string targetDeviceId) =>
-        ChangeForwardGain(targetDeviceId, toggleMute: true);
-
     private void ChangeForwardGain(string targetDeviceId, int? percent = null, bool toggleMute = false,
         int? maximumVolumePercent = null, bool persist = true)
     {

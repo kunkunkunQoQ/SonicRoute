@@ -23,13 +23,14 @@ Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和
 
 | 改动范围 (`-Scope`) | 对应模块 | 最小验证命令（在仓库根目录执行） |
 | --- | --- | --- |
-| `Docs` | `README*`、`docs/readme/`、`docs/performance/` | `node docs/performance/render.cjs --check` 与 `node docs/readme/generate.cjs --check` |
+| `Docs` | `README*`、`docs/readme/`、`docs/performance/` | `node --test docs/performance/anonymize.test.cjs`、`node docs/performance/render.cjs --check` 与 `node docs/readme/generate.cjs --check` |
 | `Core` | `SonicRoute.Core/`、配置迁移/序列化/兼容 | `SerializationChecks`、`PersistenceChecks`、`LegacyCompatChecks` |
-| `Audio` | `Native/Audio/`、`Native/Product/Audio|Routing/`、`Native/Monitoring/` | `AudioPathChecks`、`MonitoringChecks`、`AudioIdentityChecks` |
-| `Android` | `SonicRoute.AndroidAudio/`、SRAP/ADB/AirPlay/Windows Link | `AndroidAudioChecks`（`--srap-capture`、`--managed-connections`、`--cooperative-compat`）与 `WindowsLinkChecks` |
+| `Audio` | `Native/Audio/`、`Native/Product/Audio/`、`Native/Product/Routing/`、`Native/Monitoring/` | `AudioPathChecks`、`MonitoringChecks`、`AudioIdentityChecks` |
+| `Android` | `SonicRoute.AndroidAudio/`、SRAP 与连接管理 | `AndroidAudioChecks`（`--srap-capture`、`--managed-connections`、`--cooperative-compat`） |
 | `Edition` | `Product.csproj`、Full/Lite 边界、本地化/可靠恢复 | `checks/EditionChecks/Check-BuildContracts.ps1`、`EditionChecks`、`ReliabilityChecks` |
 | `BenchmarkLab` | `tools/SonicRoute.BenchmarkLab/` | `tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light` |
-| `Build` | Native AOT 产物构建 | `./Native/Build-Product.ps1 -Edition Full -Architecture x64`（或 `-Edition Lite`） |
+
+`Audio` 中的 AudioPathChecks 和 MonitoringChecks 覆盖[旧音频逻辑](../../packaging/Tests/LegacyAudio/README.md)。当前音频代码另查 [AudioIdentityChecks](../ProductChecks/AudioIdentityChecks/) 及 EditionChecks。修改 Windows Link 时单独检查 [WindowsLinkChecks](../FullProbe/WindowsLinkChecks/)。构建候选包直接调用下方脚本。
 
 ## 插件
 
@@ -37,14 +38,14 @@ Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和
 
 ## 编译与启动
 
-在源码根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。Stable 候选默认写入 `../outputs/native-product-stable/candidate/<版型>-<架构>/`。指定 `-Channel Beta` 可构建 Beta 更新通道，输出到 `../outputs/native-product-beta`。自定义目录用 `-OutputRoot`。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。
+在源码根目录使用 .NET 10 SDK、Windows SDK 和对应架构的 MSVC 工具构建。Stable 候选默认写入 `../outputs/native-product-stable/candidate/<版型>-<架构>/`。指定 `-Channel Beta` 可构建 Beta 更新通道，输出到 `../outputs/native-product-beta`。以下示例使用 Beta 固定候选路径。ARM64 可通过 `-ToolCache` 指定匹配的 MSVC 缓存。
 
 ~~~powershell
-& ./Native/Build-Product.ps1 -Edition Full -Architecture x64
-& ./Native/Build-Product.ps1 -Edition Lite -Architecture x64
-$exe = (Resolve-Path '../outputs/native-product-stable/candidate/Full-x64/SonicRoute.exe').Path
-$env:SONICROUTE_CANDIDATE_ROOT = (Resolve-Path '../outputs/native-product-stable').Path
-$env:SONICROUTE_CANDIDATE_ID = 'native-200-local'
+& ./Native/Build-Product.ps1 -Edition Full -Architecture x64 -Channel Beta
+& ./Native/Build-Product.ps1 -Edition Lite -Architecture x64 -Channel Beta
+$exe = (Resolve-Path '../outputs/native-product-beta/candidate/Full-x64/SonicRoute.exe').Path
+$env:SONICROUTE_CANDIDATE_ROOT = (Resolve-Path '../outputs/native-product-beta').Path
+$env:SONICROUTE_CANDIDATE_ID = 'beta-local'
 $env:SONICROUTE_DISABLE_DEFAULT_HOTKEYS = '1'
 Start-Process -FilePath $exe -WindowStyle Hidden
 & $exe --control status | Out-String
@@ -53,9 +54,9 @@ Start-Process -FilePath $exe -WindowStyle Hidden
 & $exe --control exit | Out-String
 ~~~
 
-VS Code 提供 Full 与 Lite 的 x64 构建任务，默认任务是 Full。需要带版本名的便携单文件时使用 `packaging/Build-Edition.ps1`，Stable 默认输出到 `../outputs/native-product-stable/editions`。该脚本也支持已有的本地程序绑定，日常候选构建可直接使用上面的 Native 脚本。
+VS Code 的 Full 与 Lite x64 构建任务默认采用 Stable 通道。测试版请显式指定 `-Channel Beta`。需要带版本名的便携单文件时使用 `packaging/Build-Edition.ps1`，Stable 默认输出到 `../outputs/native-product-stable/editions`。该脚本也支持已有的本地程序绑定，日常候选构建可直接使用上面的 Native 脚本。
 
-完整便携候选用 `packaging/Updates/Build-PortableRelease.ps1 -OutputDirectory <新目录>` 构建。Full 和 Lite 的 x64、ARM64 EXE 内置 .NET 10 Native AOT 运行时。四个 EXE 与更新清单 `SonicRoute-update.json`、校验文件 `SHA256SUMS.txt` 共六项资产。普通推送只验证候选，正式发布使用显式手动流程。Full x64 的未签名商店候选单独打包。[发布操作清单](../../packaging/Updates/RELEASE-CHECKLIST.md) · [Store 构建说明](../../packaging/Store/README.md)。
+完整便携候选用 `packaging/Updates/Build-PortableRelease.ps1 -OutputDirectory <新目录>` 构建。Full 和 Lite 的 x64、ARM64 EXE 内置 .NET 10 Native AOT 运行时。四个 EXE 与更新清单 `SonicRoute-update.json`、校验文件 `SHA256SUMS.txt` 共六项资产。普通推送只验证候选，正式发布使用显式手动流程。Full 和 Lite 的商店候选按版型单独打包。[发布操作清单](../../packaging/Updates/RELEASE-CHECKLIST.md) · [Store 构建说明](../../packaging/Store/README.md)。
 
 按上述方式设置候选环境变量后，隔离数据写入候选根目录的 `SonicRoute.NativeCandidate` 子目录。普通便携版继续使用 `%LOCALAPPDATA%\SonicRoute`。候选把 profile、版型、渠道和绝对根路径映射为互斥量、管道及激活窗口的隔离名称。在全新开发配置中，内置全局键和托盘滚轮初始关闭，避免与并行安装争抢输入。已有配置按实际绑定加载。命令测试使用单独的开发根，此外部接口和原有的规则管道独立。候选更新只接受位于本 profile 的 install 目录的目标。
 
@@ -63,6 +64,7 @@ VS Code 提供 Full 与 Lite 的 x64 构建任务，默认任务是 Full。需�
 
 - ApplicationHost 拥有配置、音频、当前应用、自动化、截止时间、托盘及事务生命周期。可选视图接收 FeedbackState 和 ProductCurrentApp 的代际快照。UI 解绑时先提交 CoalescedVolumeWriter 的末值，后台音频所有者继续运行。
 - Windows 端点与会话经 Native/Audio 访问。ProductAudio 控制音量、静音、设备及订阅。普通应用路由和显式多选通过 ProductRouting 进入原有 AppPlaybackOutputs 及 AppPlaybackRestore。产品中从未打开 UI 也能通过规则或管道使用这些服务。
+- 普通实例只接受 [NativeCliClient.PublicSafeVerbs](Protocol/NativeCliClient.cs) 列出的控制命令。以下示例包含 `mirror-status`、`automation-status`、`volume-queue` 和 `exit` 等仅限隔离候选的命令。
 - 读取命令包括 status、apps [offset]、devices render|capture、default <flow> <role>、volume <flow> <设备ID、default或PID>、route <PID> <flow>、outputs-get <PID>、mirror-status <PID>、output-state 及 automation-status。输入输出分别使用 capture 和 render。
 - 绝对音量或静音写入使用 volume <flow> <target> level <0..100> 或 mute <true|false>。拖动产生的每应用音量写入使用 volume-queue <PID> <百分比>，volume-flush 等待已提交写入。route <PID> <flow> <设备ID或default> 切换应用路由。outputs-set <PID> <首选> [选中的各个ID] 表达显式多输出。
 - 隔离候选设置 `SONICROUTE_CANDIDATE_METRICS=1` 后，可用 `mirror-status` 读取捕获分发统计。退出时写入 `last-exit.json`，用于核对资源释放。Windows 捕获转发的共用实现、测量口径和系统边界见 [性能工具](../Measurements/README.md#windows-捕获转发)。

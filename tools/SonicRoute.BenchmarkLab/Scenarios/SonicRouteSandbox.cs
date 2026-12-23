@@ -54,6 +54,7 @@ public sealed class SonicRouteSandbox : IDisposable
             Language = "en-US",
             AutoStart = false,
             AutoStartStore = false,
+            // Compatibility with older targets. Current builds read StartPanelOnStart.
             StartMinimized = true,
             StartPanelOnStart = false,
             AutoCheckUpdates = false,

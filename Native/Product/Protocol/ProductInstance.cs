@@ -38,7 +38,6 @@ internal sealed class ProductInstance : IDisposable
             return RuleCommandLine.EncodeResult(new() { ExitCode = 6, Code = "server_unavailable" });
         }
     }
-    internal Task<string> SendControlAsync(string command) => SendAsync(_profile.ControlPipeName, command);
 
     private static async Task<string> SendAsync(string name, string command)
     {

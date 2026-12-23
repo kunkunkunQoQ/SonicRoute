@@ -1,15 +1,15 @@
 using System.Runtime.InteropServices;
 using SonicRoute.Core;
-using SonicRoute.Core.Interop;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product.Views;
 
-// IAssocHandler and IEnumAssocHandlers use the same Shell association source as WPF.
 // Native AOT calls the three needed ABI methods through the existing owned COM wrapper.
 internal static unsafe class OpenWithChoices
 {
+    private const int AssocFilterRecommended = 1, AssocFilterNone = 0;
+
     internal static List<ComboChoice> ForFile(string path)
     {
         var choices = new List<ComboChoice>();
@@ -17,7 +17,7 @@ internal static unsafe class OpenWithChoices
         if (extension.Length == 0) return choices;
         using var apartment = new MtaScope();
         var paths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (int filter in new[] { AssocHandlerNative.AssocFilterRecommended, AssocHandlerNative.AssocFilterNone })
+        foreach (int filter in new[] { AssocFilterRecommended, AssocFilterNone })
         {
             if (SHAssocEnumHandlers(extension, filter, out nint raw) < 0 || raw == 0) continue;
             using var enumerator = new Com(raw);

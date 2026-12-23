@@ -370,7 +370,7 @@ namespace SonicRoute.Core
                     // RCW持有回调传入的COM引用，交给原MTA线程读取和释放。
                     _arrivals.Enqueue((id, session));
                     SessionVolumeService.InvalidateCache();
-                    AudioService.InvalidateAppsCache();
+                    LegacyAudioCatalog.InvalidateAppsCache();
                     _wake();
                 });
                 var handle = new ManagerHandle(manager, callback);
@@ -455,7 +455,7 @@ namespace SonicRoute.Core
                         if (Volatile.Read(ref handle.Disconnected) != 0) RequireRecovery();
                         _removed.Add(pair.Key);
                         SessionVolumeService.InvalidateCache();
-                        AudioService.InvalidateAppsCache();
+                        LegacyAudioCatalog.InvalidateAppsCache();
                         handle.Dispose();
                     }
                 }

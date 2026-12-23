@@ -146,10 +146,13 @@ namespace MonitoringChecks
 }
 namespace SonicRoute.Core
 {
-    internal static class AudioService
+    internal static class LegacyAudioCatalog
     {
         internal static void InvalidateAppsCache() { }
         internal static void InvalidateDeviceCache(EDataFlow? flow = null) { }
+    }
+    internal static class AudioService
+    {
         internal static bool IsSystemDefault(string? id) => id == "@@SYSTEM_DEFAULT@@" || id == "@@SYSTEM_DEFAULT_IN@@";
     }
     internal static class SessionVolumeService { internal static void InvalidateCache() { } }

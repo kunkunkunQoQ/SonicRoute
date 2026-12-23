@@ -44,6 +44,24 @@ internal static partial class Program
                 "desktop panel is available in both editions");
             Check(!assembly.GetReferencedAssemblies().Any(a => a.Name is "PresentationFramework" or "PresentationCore" or "System.Windows.Forms" or "System.Management" || a.Name!.StartsWith("NAudio")),
                 "desktop host has no WPF, WinForms, managed WMI or NAudio references");
+            var core = typeof(SonicRoute.Core.AudioService).Assembly;
+            Check(!core.GetTypes().Any(t => t.Name is "AudioMeterService" or "AudioDeviceNotificationHub"
+                or "SessionVolumeService" or "SystemVolumeService" or "GlobalMicMuteService" or "MicrophoneStateMonitor"
+                or "EndpointVolumeSubscription" or "OutputVolumeMonitor" or "SystemDefaultDeviceService" or "LegacyAudioCatalog"),
+                "historical COM audio fixtures stay out of Core");
+            Check(assembly.GetType("SonicRoute.Native.Graphics.WinRect") != null &&
+                assembly.GetType("SonicRoute.Native.Graphics.DrawingSurface") == null,
+                "desktop keeps the shared rectangle without the graphics probe");
+            foreach (var flow in new[] { SonicRoute.Core.Interop.EDataFlow.eRender, SonicRoute.Core.Interop.EDataFlow.eCapture })
+            {
+                const string endpoint = "{fixture}";
+                var fullId = SonicRoute.Core.Interop.AudioPolicyConfig.EnsureFullDeviceId(endpoint, flow);
+                Check(fullId != endpoint && SonicRoute.Core.Interop.AudioPolicyConfig.EnsureFullDeviceId(fullId, flow) == fullId &&
+                    SonicRoute.Core.Interop.AudioPolicyConfig.UnpackDeviceId(fullId) == endpoint,
+                    flow + " endpoint identity round-trips");
+            }
+            Check(SonicRoute.Core.OpenWithService.NormalizeExtension(@"C:TestTrack.WAV") == ".wav"
+                && SonicRoute.Core.OpenWithService.NormalizeExtension(null) == "", "open-with extension normalization");
             string[] phoneReferences = {"SonicRoute.AndroidAudio","QRCoder","Concentus"};
             Check(assembly.GetReferencedAssemblies().Any(a => a.Name == "SonicRoute.AndroidAudio") == phone
                 && (phone || !assembly.GetReferencedAssemblies().Any(a => phoneReferences.Contains(a.Name))),
@@ -70,6 +88,8 @@ internal static partial class Program
                             foreach (var pair in JsonSerializer.Deserialize<Dictionary<string,string>>(overlay)!)
                                 table[pair.Key] = pair.Value;
                     }
+                    Check(!table.Keys.Any(key => key is "St.StartMinimized" or "Settings.StartMinimizedHint" or "Qp.GlobalMute"
+                        or "Qp.GlobalUnmute" or "Qp.GlobalMuted" or "Qp.GlobalUnmuted" or "Qp.AllApps"), code + " omits retired controls");
                     L10n.Instance.SetLanguage(code);
                     Check(table.Count > 0 && table.Where(pair => pair.Key is not ("Lang.Code" or "Lang.NativeName" or "Lang.Custom"))
                         .All(pair => L10n.T(pair.Key) == pair.Value), code + " localization lookup");

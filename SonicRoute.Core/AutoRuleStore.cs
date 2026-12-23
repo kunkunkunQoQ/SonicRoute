@@ -158,7 +158,7 @@ namespace SonicRoute.Core
                 foreach (var rule in _cache!)
                 {
                     var entry = _files[_byId[rule.Id]];
-                    fingerprints[rule.Id] = entry.Fingerprint ??= JsonSerializer.Serialize(entry.Rule, WriteContract);
+                    fingerprints[rule.Id] = entry.Fingerprint ??= JsonSerializer.Serialize(rule, WriteContract);
                 }
                 return (_revision, _cache!.Select(rule => rule.Clone()).ToList(), fingerprints);
             }

@@ -54,35 +54,30 @@ internal static class ProcessTreeDeduplicator
 }
 
 /// <summary>
-/// Runtime AppIdentityKey-indexed multi-PID routing registry (`app:&lt;AUMID&gt;` / `exe:&lt;FullPath&gt;`).
-/// Tracks active output selections per application identity so dynamically spawned sibling/child
-/// audio processes (Chrome, Edge, Electron, Discord) automatically inherit the app's primary
-/// output and non-redundant forwarding sinks without double capture.
+/// Stores output selections by application identity. Sibling PIDs are resolved
+/// from live sessions when a route is applied or restored.
 /// </summary>
 internal static class AppIdentityRouteRegistry
 {
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
 
-    internal sealed class RouteRecord
+    private sealed class RouteRecord
     {
         public readonly object Sync = new();
-        public required string AppKey { get; init; }
         public required string[] Outputs { get; set; }
         public required string PreferredPrimary { get; set; }
-        public readonly HashSet<int> MemberPids = new();
     }
 
     private static readonly ConcurrentDictionary<string, RouteRecord> ByAppKey = new(Ids);
 
     internal static bool HasActiveRoutes => !ByAppKey.IsEmpty;
 
-    internal static void RecordRoute(string? appKey, int pid, string[] outputs, string preferredPrimary)
+    internal static void RecordRoute(string? appKey, string[] outputs, string preferredPrimary)
     {
         if (string.IsNullOrWhiteSpace(appKey) || outputs == null || outputs.Length == 0) return;
         string normalizedKey = appKey.Trim();
-        var record = ByAppKey.GetOrAdd(normalizedKey, k => new RouteRecord
+        var record = ByAppKey.GetOrAdd(normalizedKey, _ => new RouteRecord
         {
-            AppKey = k,
             Outputs = outputs.ToArray(),
             PreferredPrimary = preferredPrimary
         });
@@ -90,15 +85,7 @@ internal static class AppIdentityRouteRegistry
         {
             record.Outputs = outputs.ToArray();
             record.PreferredPrimary = preferredPrimary;
-            if (pid > 0) record.MemberPids.Add(pid);
         }
-    }
-
-    internal static void AddMemberPid(string? appKey, int pid)
-    {
-        if (string.IsNullOrWhiteSpace(appKey) || pid <= 0) return;
-        if (!ByAppKey.TryGetValue(appKey.Trim(), out var record)) return;
-        lock (record.Sync) record.MemberPids.Add(pid);
     }
 
     internal static void ForgetApp(string? appKey)
@@ -120,23 +107,6 @@ internal static class AppIdentityRouteRegistry
             outputs = record.Outputs.ToArray();
             preferredPrimary = record.PreferredPrimary;
             return outputs.Length > 0;
-        }
-    }
-
-    internal static int[] GetTrackedPids(string? appKey)
-    {
-        if (string.IsNullOrWhiteSpace(appKey) || !ByAppKey.TryGetValue(appKey.Trim(), out var record))
-            return [];
-        lock (record.Sync) return record.MemberPids.ToArray();
-    }
-
-    internal static void PruneDeadPids(HashSet<int> alivePids)
-    {
-        foreach (var pair in ByAppKey)
-        {
-            var record = pair.Value;
-            lock (record.Sync)
-                record.MemberPids.RemoveWhere(pid => !alivePids.Contains(pid));
         }
     }
 

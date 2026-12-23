@@ -233,6 +233,6 @@
 | 定时等待、迟到与时间变化 | [AutoRuleScheduler.cs](../Native/Product/Automation/AutoRuleScheduler.cs) |
 | 规则保存、定时领取和停用 | [AutoRuleStore.cs](../SonicRoute.Core/AutoRuleStore.cs) |
 | 当前应用选择与规则模板 | [CurrentAppSelection.cs](../SonicRoute.Core/CurrentAppSelection.cs) · [ProductCurrentApp.cs](../Native/Product/CurrentApp/ProductCurrentApp.cs) · [AutoRuleTemplates.cs](../Native/Product/Automation/AutoRuleTemplates.cs) |
-| 触发执行与音频状态 | [AutoRuleService.cs](../Native/Product/Automation/AutoRuleService.cs) · [SessionVolumeService.cs](../SonicRoute.Core/SessionVolumeService.cs) · [GlobalMicMuteService.cs](../SonicRoute.Core/GlobalMicMuteService.cs) |
+| 触发执行与音频状态 | [AutoRuleService.cs](../Native/Product/Automation/AutoRuleService.cs) · [AutomationAudio.cs](../Native/Product/Automation/AutomationAudio.cs) · [ProductAudio.cs](../Native/Product/Audio/ProductAudio.cs) · [ProductMicMonitor.cs](../Native/Product/Automation/ProductMicMonitor.cs) |
 
 后续修改触发、动作、目标范围或执行语义时，先核对实际实现，再同步本文对应段落。场景仍在设计阶段的内容单独维护，不写成已实现模板。

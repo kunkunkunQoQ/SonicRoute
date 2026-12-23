@@ -232,12 +232,6 @@ internal sealed partial class PhonePreview : IDisposable
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAppConnectionsAsync(CancellationToken cancel) =>
         SrapPhoneTransport.DiscoverAsync(cancel);
 
-    internal async Task PairAppAsync(string invite, System.Net.IPEndPoint? selected, Action pending, CancellationToken cancel)
-    {
-        var device = await appTransport.PairAsync(invite, selected, pending, cancel).ConfigureAwait(false);
-        await ProbeOutputsIfConnectedAsync([device], force: true, token: cancel).ConfigureAwait(false);
-    }
-
     internal async Task PairNearbyAppAsync(AndroidMdnsService service,
         Func<string, CancellationToken, Task<bool>> confirmCode, CancellationToken cancel)
     {

@@ -15,13 +15,9 @@ using SonicRoute.Core.Models;
 namespace SonicRoute
 {
     /// <summary>
-    /// 极简自动化规则引擎（v1.16 新增）。
-    /// - 快捷键触发：规则快捷键以 "Rule:{Id}" 动作并入 HotkeyService 注册 map（App 构建），
-    ///   HotkeyPressed 分发给 ExecuteByHotkeyAsync；冲突时该动作不注册（RegistrationStatus 无记录 = 冲突）。
-    /// - 前台切换复用 CurrentAppService 通知；应用启停由原生进程事件请求快照 diff。
-    ///   仅进程通知不可用或用户开启兼容轮询时，应用启停规则使用原有低开销快照检测。
-    /// - 执行全部复用 Core 现有静态服务（AudioService / SessionVolumeService / SystemVolumeService /
-    ///   SystemDefaultDeviceService），不修改 OSD、主音量、设备枚举等无关功能。
+    /// 自动化规则引擎。ProductAutomation 注册热键并把前台窗口变化传给 NotifyForeground。
+    /// 进程通知触发快照比较，通知不可用或开启兼容轮询时使用定时检查。
+    /// 音频步骤由 ProductAutomation.ExecuteStepAsync 分派给 ProductAudio 和分组服务。
     /// - 应用控制按进程名解析到当前有音频会话的 PID 执行（不误改其他应用或系统音量）。
     /// - 高级操作（启动程序 / PowerShell）不默认提权；是否执行外部程序在 UI 编辑规则时明确提示。
     /// - 启动程序（v1.18 起）：每个启动项独立保存路径 + 打开方式，打开方式为空 = Windows 默认方式，
@@ -34,14 +30,6 @@ namespace SonicRoute
         private static readonly object _cooldownGate = new();
         private static readonly Dictionary<string, long> _lastTriggeredAtMs = new(StringComparer.Ordinal);
         private static readonly CancellationTokenSource _executionLifetime = new();
-        private static readonly Dictionary<string, CancellationTokenSource> _nativeRuleCancellation = new(StringComparer.Ordinal);
-        internal static bool CancelRule(string id)
-        {
-            CancellationTokenSource? source;
-            lock (_executingRules) _nativeRuleCancellation.TryGetValue(id, out source);
-            if (source == null) return false;
-            try { source.Cancel(); return true; } catch (ObjectDisposedException) { return false; }
-        }
         private static volatile bool _shuttingDown;
         private static int _startupExecuted;
         internal static event Action? ExecutionStateChanged;
@@ -79,11 +67,6 @@ namespace SonicRoute
                 return store == null ? null : new ExecutionHistoryRun(store, rule, source, parent);
             }
             catch { return null; } // Optional diagnostics must not prevent a rule from running.
-        }
-
-        internal static string[] RunningRuleIds()
-        {
-            lock (_executingRules) return _executingRules.ToArray();
         }
 
         private static void NotifyExecutionStateChanged()
@@ -808,7 +791,6 @@ namespace SonicRoute
                 {
                     entered = _executingRules.Add(id);
                     if (!entered) return Finish(new ExecutionResult(0, 0, busy: true));
-                    _nativeRuleCancellation.Add(id, cancellation);
                 }
                 var path = new HashSet<string>(ancestors, StringComparer.OrdinalIgnoreCase) { id };
                 var steps = rule.CloneSteps();
@@ -879,11 +861,7 @@ namespace SonicRoute
                     try { _ = history.CompleteAsync(outcome); } catch { }
                 if (entered)
                 {
-                    lock (_executingRules)
-                    {
-                        _executingRules.Remove(id);
-                        _nativeRuleCancellation.Remove(id);
-                    }
+                    lock (_executingRules) _executingRules.Remove(id);
                     NotifyExecutionStateChanged();
                 }
             }

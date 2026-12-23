@@ -6,5 +6,9 @@
     <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects><GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
   </PropertyGroup>
-  <ItemGroup><Compile Include="../NativeProgram.cs" /><ProjectReference Include="../../../../SonicRoute.Core/SonicRoute.Core.csproj" /></ItemGroup>
+  <ItemGroup>
+    <Compile Include="../NativeProgram.cs" />
+    <Compile Include="../../LegacyAudio/*.cs" />
+    <ProjectReference Include="../../../../SonicRoute.Core/SonicRoute.Core.csproj" />
+  </ItemGroup>
 </Project>

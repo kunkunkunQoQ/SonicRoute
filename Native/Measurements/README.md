@@ -1,5 +1,7 @@
 # 后台候选与冻结 1.36 的测量
 
+`IdleProfile.json` 和 `Idle-UnboundProfile.json` 保留冻结 WPF 1.36 基准读取的 `StartMinimized`。当前候选的启动显示逻辑见 [HostStartup](../Product/HostStartup.cs)，取决于启动参数和 `StartPanelOnStart`。
+
 在目标 Windows 的 64 位 PowerShell 7 中运行。WPF 测量取 1.36 冻结发布的 x64 Full/Lite，脚本先验证发布 SHA-256，再复制到新建的独立实例目录。两者都使用 IdleProfile.json，托盘启动、禁用自动启动修复与自动检查、空规则、Hotkeys={} 继承原有默认键盘与鼠标快捷键、暂停托盘滚轮、使用 last 模式。此配置仍允许原产品依配置监测麦克风变化。Full 没有手机配置。脚本只在子进程环境中设置根目录、实例标识和启动钩子。基线无更新标记和历史事务、不启用监听端口，旧版短命令注册遇自定义根目录直接返回。候选配置和安装路径由 CandidateEnvironment 派生，无需包注册。
 
 ~~~powershell

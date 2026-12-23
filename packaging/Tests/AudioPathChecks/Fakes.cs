@@ -21,7 +21,7 @@ namespace AudioPathChecks
         {
             Devices.Clear(); RouteFailures.Clear(); PolicyRoles.Clear();
             ScanFailure = CountFailure = 0; PolicyFailureRole = -1; BeforeScan = null; OnRelease = null;
-            AudioService.InvalidateAppsCache(); AudioService.InvalidateDeviceCache();
+            LegacyAudioCatalog.InvalidateAppsCache(); LegacyAudioCatalog.InvalidateDeviceCache();
             SessionVolumeService.Refresh(true);
 #if !BASELINE
             SessionVolumeService.InvalidateCache();
@@ -189,6 +189,7 @@ namespace SonicRoute.Core
     internal static class ForegroundAppService
     { internal static string GetProcessNameSafe(int pid) => "app" + pid; }
 }
+#if BASELINE
 namespace SonicRoute.Core.Interop
 {
     public sealed class AudioPolicyConfig : IDisposable
@@ -203,3 +204,4 @@ namespace SonicRoute.Core.Interop
         public void Dispose() { AudioPathChecks.Boundary.PolicyDisposals++; }
     }
 }
+#endif

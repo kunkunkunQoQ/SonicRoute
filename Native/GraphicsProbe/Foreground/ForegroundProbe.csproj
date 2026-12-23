@@ -13,6 +13,6 @@
   <ItemGroup>
     <Compile Include="../../Monitoring/ForegroundChangeSource.cs" Link="Product/ForegroundChangeSource.cs" />
     <Compile Include="../WindowApi.cs" Link="WindowApi.cs" />
-    <Compile Include="../../Graphics/DirectDrawing.cs" Link="Graphics/DirectDrawing.cs" />
+    <Compile Include="../../Graphics/WinRect.cs" Link="Graphics/WinRect.cs" />
   </ItemGroup>
 </Project>

@@ -147,9 +147,6 @@ internal sealed partial class PhonePreview
     internal bool CanRequestPhoneSharing(AndroidDevice device) => device.IsApp && Connections.IsCurrent(device)
         && appTransport.Session(device)?.CanPromptSharing == true;
 
-    internal bool CanCancelPhoneSharing(AndroidDevice? device) => device is { IsApp: true } && Connections.IsCurrent(device)
-        && appTransport.Session(device)?.SupportsSharingCancel == true;
-
     internal bool HasReusableAppProjection(AndroidDevice? device) => device is { IsApp: true } && Connections.IsCurrent(device)
         && Operations.AppCapture(device) is { Reusable: true, LocalSourceKey: not null };
 
