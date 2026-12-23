@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) (2026-12-15) · [Manual v2.11](docs/release-v2.11.md) · [Source version 2.11](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.11](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.11) (2026-12-23) · [Manual v2.11](docs/release-v2.11.md) · [Source version 2.11](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.4 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.4/README.md#install).
 
@@ -48,7 +48,7 @@ Read one [L1](#l1) card for usage, constraints and fixes; follow its evidence li
 
 ### CORE_AUDIO_ROUTING
 
-**Full, Lite, Store, StoreLite** · released:v2.10
+**Full, Lite, Store, StoreLite** · released:v2.11
 
 Assign per-app Windows primary playback and microphone capture endpoints, manage system default devices, hide/rename devices, and resolve the active target application.
 
@@ -80,7 +80,7 @@ Assign per-app Windows primary playback and microphone capture endpoints, manage
 
 ### APPS_ROUTING_CANVAS
 
-**Full, Lite, Store, StoreLite** · released:v2.10
+**Full, Lite, Store, StoreLite** · released:v2.11
 
 Interactive node-and-wire graph for configuring per-app native routes, capture-forwarded outputs, microphone inputs, per-output volumes, audio groups, linked volume/mute, the multi-output sync window, and device properties.
 
@@ -116,7 +116,7 @@ Examples: [routing-canvas-v2.00-preview.png](docs/images/routing-canvas-v2.00-pr
 
 ### MULTI_OUTPUT_CAPTURE_FORWARDING
 
-**Full, Lite, Store, StoreLite** · released:v2.10 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)
+**Full, Lite, Store, StoreLite** · released:v2.11 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)
 
 Play one app on multiple outputs. Both editions forward local PC audio, support audio groups, linked output volume/mute and a configurable multi-output sync window; only Full supports external sources and phone targets.
 
@@ -151,7 +151,7 @@ Play one app on multiple outputs. Both editions forward local PC audio, support 
 
 ### QUICK_PANEL_TRAY_HOTKEYS_OSD
 
-**Full, Lite, Store, StoreLite** · released:v2.10
+**Full, Lite, Store, StoreLite** · released:v2.11
 
 Control the current app or system volume from the tray, Quick Panel, hotkeys and mouse wheel. Manage app rows, custom icons and microphone indicators.
 
@@ -184,7 +184,7 @@ Examples: [quick-panel-output-v2.00.gif](docs/images/quick-panel-output-v2.00.gi
 
 ### AUTOMATION_ENGINE
 
-**Full, Lite, Store, StoreLite** · released:v2.10
+**Full, Lite, Store, StoreLite** · released:v2.11
 
 Automate multi-step audio routing, volume/mute changes, program launching, PowerShell scripts, OSD alerts, audio-group actions and chained rules via global hotkeys, app lifecycle, schedules, or startup; optional execution history records trigger sources, step results and durations.
 
@@ -224,7 +224,7 @@ Examples: [automation-editor.png](docs/images/automation-editor.png)
 
 ### CLI_AND_CONTROL_IPC
 
-**Full, Lite, Store, StoreLite** · released:v2.10
+**Full, Lite, Store, StoreLite** · released:v2.11
 
 Run automation rules and control the matching instance. Both the native client and the host restrict ordinary profiles to the verbs in NativeCliClient.PublicSafeVerbs.
 
@@ -256,7 +256,7 @@ Run automation rules and control the matching instance. Both the native client a
 
 ### ANDROID_ADB_CONNECTION
 
-**Full, Store** · released:v2.10 (includes rebuilt Android helper manifest)
+**Full, Store** · released:v2.11 (includes rebuilt Android helper manifest)
 
 Connect Windows Full directly to Android devices over authorized USB or wireless ADB without installing adb.exe, scrcpy, or any phone companion APK.
 
@@ -291,7 +291,7 @@ Examples: [phone-management.png](docs/images/phone-management.png)
 
 ### ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS
 
-**Full, Store** · released:v2.10 (physical multi-output/OEM/full canvas matrix still partial)
+**Full, Store** · released:v2.11 (physical multi-output/OEM/full canvas matrix still partial)
 
 Stream phone app/device audio to PC, play PC audio on phone, run interactive per-app Android virtual displays or display0 mirrors with H.264/HEVC & gamepad input, transfer shared-storage files, and sync Unicode clipboard text over ADB.
 
@@ -329,7 +329,7 @@ Examples: [phone-audio-drag-demo.gif](docs/images/phone-audio-drag-demo.gif) · 
 
 ### ANDROID_COMPANION_APP_AND_SRAP
 
-**Full, Store, AndroidApp(v1.4)** · android_app:v1.4 + released:v2.10 (physical BT dual-output listening & v1.3 hardware handoff pending)
+**Full, Store, AndroidApp(v1.4)** · android_app:v1.4 + released:v2.11 (physical BT dual-output listening & v1.3 hardware handoff pending)
 
 Standalone Android 10+ per-app output switching, multi-output simultaneous copy, floating ball overlay and Start on boot, plus debugging-free LAN SRAP pairing, dynamic multi-app audio capture (1–32 apps) with reusable projection grants, bidirectional audio, view-only screen sharing, and unified ADB+App profile linking with Windows Full.
 
@@ -367,7 +367,7 @@ Standalone Android 10+ per-app output switching, multi-output simultaneous copy,
 
 ### AIRPLAY_RECEIVER
 
-**Full, Store** · released:v2.10 (physical Apple hardware verification pending per #14)
+**Full, Store** · released:v2.11 (physical Apple hardware verification pending per #14)
 
 Receive AirPlay audio and screen mirroring from compatible Apple devices on Windows Full with zero external binaries, optional 4-digit PIN, and multi-output routing to PC or connected Android devices.
 
@@ -398,7 +398,7 @@ Receive AirPlay audio and screen mirroring from compatible Apple devices on Wind
 
 ### WINDOWS_LINK
 
-**Full, Store** · released:v2.10 (LAN + optional self-hosted Internet relay)
+**Full, Store** · released:v2.11 (LAN + optional self-hosted Internet relay)
 
 Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers over authenticated TLS. Stable v2.10 adds an optional self-hosted private relay while keeping LAN direct connections preferred.
 
@@ -433,7 +433,7 @@ Pair Windows Full PCs for per-app or whole-PC audio and file/folder transfers ov
 
 ### BLUETOOTH_A2DP_RECEPTION
 
-**Full, Store** · released:v2.10 (OEM Bluetooth adapter/phone interop depends on physical hardware)
+**Full, Store** · released:v2.11 (OEM Bluetooth adapter/phone interop depends on physical hardware)
 
 Turn Windows Full into a Bluetooth A2DP sink receiver for paired phones or audio sources, cleanly routing audio to local speakers or connected Android outputs with endpoint recovery.
 
@@ -464,7 +464,7 @@ Turn Windows Full into a Bluetooth A2DP sink receiver for paired phones or audio
 
 ### THEME_BACKGROUNDS_AND_LOCALIZATION
 
-**Full, Lite, Store, StoreLite** · released:v2.10
+**Full, Lite, Store, StoreLite** · released:v2.11
 
 Customize light/dark/system themes, accent colors, opacity, 4-frame cropped bitmap backgrounds, selectable release notes, 9 built-in + custom JSON languages, and Windows UI Automation accessibility.
 
@@ -493,7 +493,7 @@ Customize light/dark/system themes, accent colors, opacity, 4-frame cropped bitm
 
 ### CONFIG_MIGRATION_AND_EXPERIMENTAL
 
-**Full, Lite, Store, StoreLite** · released:v2.10 (includes shared-profile merging)
+**Full, Lite, Store, StoreLite** · released:v2.11 (includes shared-profile merging)
 
 Export/import portable v2 .srconfig backups with transactional rollback and script-rule safety, recover corrupt configs, protect concurrent multi-edition writes, and unlock/use Experimental Settings.
 
@@ -524,7 +524,7 @@ Export/import portable v2 .srconfig backups with transactional rollback and scri
 
 ### SECURITY_PRIVACY_AND_COMPATIBILITY
 
-**Full, Lite, Store, StoreLite, AndroidApp(v1.4)** · released:v2.10 (relay security model applies to released v2.10)
+**Full, Lite, Store, StoreLite, AndroidApp(v1.4)** · released:v2.11 (relay security model applies to released v2.10)
 
 Document SonicRoute's zero-driver user-mode isolation, transport cryptography, port/firewall requirements, offline posture, privacy guards, diagnostic logs, anti-cheat/DRM limits, and OS/hardware compatibility.
 
@@ -556,7 +556,7 @@ Document SonicRoute's zero-driver user-mode isolation, transport cryptography, p
 
 ### UPDATE_PACKAGING_AND_RELEASE
 
-**Full, Lite, Store, StoreLite** · released:v2.10 (Stable & Beta channel parameterization active)
+**Full, Lite, Store, StoreLite** · released:v2.11 (Stable & Beta channel parameterization active)
 
 Choose and install the right Windows build, verify portable releases, troubleshoot updates or build packages. The Microsoft Store manages its own updates.
 
@@ -625,7 +625,7 @@ Provide verified historical v2.02 resource, startup, soak, and calibrated digita
 
 ### ECOSYSTEM_GOVERNANCE_AND_HISTORY
 
-**Full, Lite, Store, StoreLite, AndroidApp(v1.4), Legacy(archived:v1.36)** · released:v2.10; dated maintenance notices are not release promises
+**Full, Lite, Store, StoreLite, AndroidApp(v1.4), Legacy(archived:v1.36)** · released:v2.11; dated maintenance notices are not release promises
 
 Choose an edition, find product and companion releases, distinguish historical sources, check licensing or report a problem.
 
@@ -655,22 +655,22 @@ Choose an edition, find product and companion releases, distinguish historical s
 
 ### STATUS
 
-**Published v2.10 · [eba0a4a9eff169d8c5b6f8d147c448fb58527c52](https://github.com/kunkunkunQoQ/SonicRoute/commit/eba0a4a9eff169d8c5b6f8d147c448fb58527c52)**
+**Published v2.11 · [fb66544737d646b2037fe573ac5a53b7d8b512ef](https://github.com/kunkunkunQoQ/SonicRoute/commit/fb66544737d646b2037fe573ac5a53b7d8b512ef)**
 
-- Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently.
-- Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, group automation actions, execution history, theme backgrounds and v2 .srconfig migration.
-- Full only: Windows Link LAN plus optional self-hosted Internet relay, Bluetooth A2DP reception, Android 1.3 companion integration with dynamic multi-app capture and reusable projection grants, ADB audio/display tools and AirPlay reception.
+- Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently. Native plugin system is excluded (SONICROUTE_PLUGINS=false).
+- Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, 8 automation triggers / 41 valid actions (no plugin triggers/actions), unified Stable/Beta update discovery (background Stable-only), MainWindowPlacement persistence, 25s idle Direct2D/icon resource release and simplified tray/Quick Panel controls.
+- Full only: Windows Link LAN, optional self-hosted Internet relay and local drive sharing, whole-PC audio to phone, Bluetooth A2DP reception, Android 1.4 companion integration (hotspot discovery UDP 41077, consent banners/reuse duration, opt-in display.input, adaptive SRAP video and foreground clipboard), hardened ADB TLS/BoringSSL pairing and AirPlay reception.
 
 | Stable | Portable x64 | ARM64 (experimental) | Store manifest identity (source) |
 | --- | --- | --- | --- |
-| Full | [`SonicRoute-v2.10-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-x64.exe) | [`SonicRoute-v2.10-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-arm64.exe) | [8B44F47E.SonicRoute](packaging/Store/AppxManifest.xml) |
-| Lite | [`SonicRoute-v2.10-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-Lite-x64.exe) | [`SonicRoute-v2.10-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.10/SonicRoute-v2.10-Lite-arm64.exe) | [8B44F47E.SonicRouteLite](packaging/Store/AppxManifest.Lite.xml) |
+| Full | [`SonicRoute-v2.11-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-x64.exe) | [`SonicRoute-v2.11-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-arm64.exe) | [8B44F47E.SonicRoute](packaging/Store/AppxManifest.xml) |
+| Lite | [`SonicRoute-v2.11-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-Lite-x64.exe) | [`SonicRoute-v2.11-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-Lite-arm64.exe) | [8B44F47E.SonicRouteLite](packaging/Store/AppxManifest.Lite.xml) |
 
-**Beta preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta) (older snapshot; superseded by Stable v2.10)**
+**Beta preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta) (older snapshot; superseded by Stable v2.11)**
 
-- v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.10 (tag v2.10, commit eba0a4a9eff169d8c5b6f8d147c448fb58527c52); it predates the rebuilt min-API 30 Android helper manifest at 06e0bdc and the v2.10 features below.
-- Stable v2.10 includes optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination, duplicate-output handling (MirrorAliasPolicy), audio groups, volume links, multi-output sync window, Android 1.3 companion integration, group automation actions and execution history.
-- master after the v2.10 release contains documentation commits (for example 827c9e181a4653e6ce3580701a669d5509b82213 activating README release links); use tag v2.10 for shipped behavior. A shared product version does not imply identical commits or binaries.
+- v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.11 (tag v2.11, commit fb66544737d646b2037fe573ac5a53b7d8b512ef).
+- Stable v2.11 builds with SONICROUTE_PLUGINS disabled and excludes native plugin features; plugin source files remain in the repository for channel parity with Beta.
+- master after the v2.11 release may contain documentation commits activating README release links; use tag v2.11 for shipped behavior. A shared product version does not imply identical commits or binaries.
 
 **[Android v1.4](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.4) · 2026-12-23**
 
@@ -1083,7 +1083,9 @@ Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors
 
 **v2.11 (release preparation; pending tag; no plugin system)** · Stable 2.11 (SONICROUTE_PLUGINS off): automation expanded to 8 triggers / 41 valid actions (Full adds ExternalAudioConnected/Disconnected), unified update checks (manual Stable+Beta, background Stable-only), MainWindowPlacement, 25s idle graphics release, UI simplifications, Windows Link drive sharing, whole-PC audio streaming to phones, Android 1.4 integration, and Xiaomi/BoringSSL ADB pairing fixes.
 
-**Android v1.4 (2026-12-23, versionCode 6)** · Local Wi-Fi hotspot discovery (UDP 41077), low-friction sharing consent banners and configurable grant keep-alive (session / 15m / 1m), opt-in whole-screen remote control (display.input / input_v1 dual engines), adaptive SRAP video presets/recovery/timing stats, and opt-in foreground plain-text mirror clipboard.
+**v2.11 (2026-12-23, Published Stable, no plugins)** · External audio automation triggers (8 triggers / 41 valid actions), unified Stable/Beta update checks, MainWindowPlacement persistence, 25s idle Direct2D/icon release, Windows Link local drive sharing, whole-PC audio to phone, Android 1.4 companion integration, and ADB TLS/BoringSSL and Xiaomi multicast pairing fixes.
+
+**Android v1.4 (2026-12-23, Published, versionCode 6)** · Local Wi-Fi hotspot discovery (UDP 41077), low-friction sharing consent banners and configurable grant keep-alive (session / 15m / 1m), opt-in whole-screen remote control (display.input / input_v1 dual engines), adaptive SRAP video presets/recovery/timing stats, and opt-in foreground plain-text mirror clipboard.
 
 **After v2.02 → v2.10 (development)** · Private relay, shared-profile merging, mirror alias handling, audio groups, volume links, multi-output sync window, group automation, execution history, rebuilt Android helper manifest, retired WPF/packaging entry points, BenchmarkLab 2.2 calibrated chirps and v2.02 Schema 2 benchmark evidence; shipped in Stable v2.10 except source-only BenchmarkLab.
 
@@ -1125,7 +1127,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-CORE_AUDIO_ROUTING
 
-[CORE_AUDIO_ROUTING](#core_audio_routing) · released:v2.10
+[CORE_AUDIO_ROUTING](#core_audio_routing) · released:v2.11
 
 **Mechanism**
 
@@ -1142,7 +1144,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-APPS_ROUTING_CANVAS
 
-[APPS_ROUTING_CANVAS](#apps_routing_canvas) · released:v2.10
+[APPS_ROUTING_CANVAS](#apps_routing_canvas) · released:v2.11
 
 **Mechanism**
 
@@ -1162,7 +1164,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-MULTI_OUTPUT_CAPTURE_FORWARDING
 
-[MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) · released:v2.10 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)
+[MULTI_OUTPUT_CAPTURE_FORWARDING](#multi_output_capture_forwarding) · released:v2.11 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)
 
 **Mechanism**
 
@@ -1183,7 +1185,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-QUICK_PANEL_TRAY_HOTKEYS_OSD
 
-[QUICK_PANEL_TRAY_HOTKEYS_OSD](#quick_panel_tray_hotkeys_osd) · released:v2.10
+[QUICK_PANEL_TRAY_HOTKEYS_OSD](#quick_panel_tray_hotkeys_osd) · released:v2.11
 
 **Mechanism**
 
@@ -1203,7 +1205,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-AUTOMATION_ENGINE
 
-[AUTOMATION_ENGINE](#automation_engine) · released:v2.10
+[AUTOMATION_ENGINE](#automation_engine) · released:v2.11
 
 **Mechanism**
 
@@ -1225,7 +1227,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-CLI_AND_CONTROL_IPC
 
-[CLI_AND_CONTROL_IPC](#cli_and_control_ipc) · released:v2.10
+[CLI_AND_CONTROL_IPC](#cli_and_control_ipc) · released:v2.11
 
 **Mechanism**
 
@@ -1244,7 +1246,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-ANDROID_ADB_CONNECTION
 
-[ANDROID_ADB_CONNECTION](#android_adb_connection) · released:v2.10 (includes rebuilt Android helper manifest)
+[ANDROID_ADB_CONNECTION](#android_adb_connection) · released:v2.11 (includes rebuilt Android helper manifest)
 
 **Mechanism**
 
@@ -1264,7 +1266,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS
 
-[ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS](#android_audio_virtual_display_tools) · released:v2.10 (physical multi-output/OEM/full canvas matrix still partial)
+[ANDROID_AUDIO_VIRTUAL_DISPLAY_TOOLS](#android_audio_virtual_display_tools) · released:v2.11 (physical multi-output/OEM/full canvas matrix still partial)
 
 **Mechanism**
 
@@ -1284,7 +1286,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-ANDROID_COMPANION_APP_AND_SRAP
 
-[ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) · android_app:v1.4 + released:v2.10 (physical BT dual-output listening & v1.3 hardware handoff pending)
+[ANDROID_COMPANION_APP_AND_SRAP](#android_companion_app_and_srap) · android_app:v1.4 + released:v2.11 (physical BT dual-output listening & v1.3 hardware handoff pending)
 
 **Mechanism**
 
@@ -1306,7 +1308,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-AIRPLAY_RECEIVER
 
-[AIRPLAY_RECEIVER](#airplay_receiver) · released:v2.10 (physical Apple hardware verification pending per #14)
+[AIRPLAY_RECEIVER](#airplay_receiver) · released:v2.11 (physical Apple hardware verification pending per #14)
 
 **Mechanism**
 
@@ -1325,7 +1327,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-WINDOWS_LINK
 
-[WINDOWS_LINK](#windows_link) · released:v2.10 (LAN + optional self-hosted Internet relay)
+[WINDOWS_LINK](#windows_link) · released:v2.11 (LAN + optional self-hosted Internet relay)
 
 **Mechanism**
 
@@ -1344,7 +1346,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-BLUETOOTH_A2DP_RECEPTION
 
-[BLUETOOTH_A2DP_RECEPTION](#bluetooth_a2dp_reception) · released:v2.10 (OEM Bluetooth adapter/phone interop depends on physical hardware)
+[BLUETOOTH_A2DP_RECEPTION](#bluetooth_a2dp_reception) · released:v2.11 (OEM Bluetooth adapter/phone interop depends on physical hardware)
 
 **Mechanism**
 
@@ -1364,7 +1366,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-THEME_BACKGROUNDS_AND_LOCALIZATION
 
-[THEME_BACKGROUNDS_AND_LOCALIZATION](#theme_backgrounds_and_localization) · released:v2.10
+[THEME_BACKGROUNDS_AND_LOCALIZATION](#theme_backgrounds_and_localization) · released:v2.11
 
 **Mechanism**
 
@@ -1383,7 +1385,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-CONFIG_MIGRATION_AND_EXPERIMENTAL
 
-[CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · released:v2.10 (includes shared-profile merging)
+[CONFIG_MIGRATION_AND_EXPERIMENTAL](#config_migration_and_experimental) · released:v2.11 (includes shared-profile merging)
 
 **Mechanism**
 
@@ -1403,7 +1405,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-SECURITY_PRIVACY_AND_COMPATIBILITY
 
-[SECURITY_PRIVACY_AND_COMPATIBILITY](#security_privacy_and_compatibility) · released:v2.10 (relay security model applies to released v2.10)
+[SECURITY_PRIVACY_AND_COMPATIBILITY](#security_privacy_and_compatibility) · released:v2.11 (relay security model applies to released v2.10)
 
 **Mechanism**
 
@@ -1422,7 +1424,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-UPDATE_PACKAGING_AND_RELEASE
 
-[UPDATE_PACKAGING_AND_RELEASE](#update_packaging_and_release) · released:v2.10 (Stable & Beta channel parameterization active)
+[UPDATE_PACKAGING_AND_RELEASE](#update_packaging_and_release) · released:v2.11 (Stable & Beta channel parameterization active)
 
 **Mechanism**
 
@@ -1461,7 +1463,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-ECOSYSTEM_GOVERNANCE_AND_HISTORY
 
-[ECOSYSTEM_GOVERNANCE_AND_HISTORY](#ecosystem_governance_and_history) · released:v2.10; dated maintenance notices are not release promises
+[ECOSYSTEM_GOVERNANCE_AND_HISTORY](#ecosystem_governance_and_history) · released:v2.11; dated maintenance notices are not release promises
 
 **Mechanism**
 

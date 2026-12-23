@@ -41,21 +41,21 @@
   },
   "statusBoundary": {
     "publishedStable": {
-      "tag": "v2.10",
-      "date": "2026-12-15",
-      "commit": "eba0a4a9eff169d8c5b6f8d147c448fb58527c52",
+      "tag": "v2.11",
+      "date": "2026-12-23",
+      "commit": "fb66544737d646b2037fe573ac5a53b7d8b512ef",
       "scope": [
-        "Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently.",
-        "Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, group automation actions, execution history, theme backgrounds and v2 .srconfig migration.",
-        "Full only: Windows Link LAN plus optional self-hosted Internet relay, Bluetooth A2DP reception, Android 1.3 companion integration with dynamic multi-app capture and reusable projection grants, ADB audio/display tools and AirPlay reception."
+        "Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently. Native plugin system is excluded (SONICROUTE_PLUGINS=false).",
+        "Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, 8 automation triggers / 41 valid actions (no plugin triggers/actions), unified Stable/Beta update discovery (background Stable-only), MainWindowPlacement persistence, 25s idle Direct2D/icon resource release and simplified tray/Quick Panel controls.",
+        "Full only: Windows Link LAN, optional self-hosted Internet relay and local drive sharing, whole-PC audio to phone, Bluetooth A2DP reception, Android 1.4 companion integration (hotspot discovery UDP 41077, consent banners/reuse duration, opt-in display.input, adaptive SRAP video and foreground clipboard), hardened ADB TLS/BoringSSL pairing and AirPlay reception."
       ]
     },
     "betaAndCommittedMaster": {
       "betaTag": "v2.02-beta",
       "scope": [
-        "v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.10 (tag v2.10, commit eba0a4a9eff169d8c5b6f8d147c448fb58527c52); it predates the rebuilt min-API 30 Android helper manifest at 06e0bdc and the v2.10 features below.",
-        "Stable v2.10 includes optional Windows Link private relay, LAN-first reconnection, an encrypted heartbeat, shared-profile write coordination, duplicate-output handling (MirrorAliasPolicy), audio groups, volume links, multi-output sync window, Android 1.3 companion integration, group automation actions and execution history.",
-        "master after the v2.10 release contains documentation commits (for example 827c9e181a4653e6ce3580701a669d5509b82213 activating README release links); use tag v2.10 for shipped behavior. A shared product version does not imply identical commits or binaries."
+        "v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.11 (tag v2.11, commit fb66544737d646b2037fe573ac5a53b7d8b512ef).",
+        "Stable v2.11 builds with SONICROUTE_PLUGINS disabled and excludes native plugin features; plugin source files remain in the repository for channel parity with Beta.",
+        "master after the v2.11 release may contain documentation commits activating README release links; use tag v2.11 for shipped behavior. A shared product version does not imply identical commits or binaries."
       ]
     },
     "androidCompanion": {
@@ -255,7 +255,7 @@
         "改名",
         "隐藏设备"
       ],
-      "status": "released:v2.10",
+      "status": "released:v2.11",
       "editions": [
         "Full",
         "Lite",
@@ -365,7 +365,7 @@
         "音量联动",
         "多输出同步窗口"
       ],
-      "status": "released:v2.10",
+      "status": "released:v2.11",
       "editions": [
         "Full",
         "Lite",
@@ -479,7 +479,7 @@
         "音量联动",
         "多输出同步窗口"
       ],
-      "status": "released:v2.10 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)",
+      "status": "released:v2.11 (includes MirrorAliasPolicy, audio groups, volume links and multi-output sync window)",
       "editions": [
         "Full",
         "Lite",
@@ -611,7 +611,7 @@
         "音量步长",
         "滚轮"
       ],
-      "status": "released:v2.10",
+      "status": "released:v2.11",
       "editions": [
         "Full",
         "Lite",
@@ -727,7 +727,7 @@
         "音频分组",
         "分组动作"
       ],
-      "status": "released:v2.10",
+      "status": "released:v2.11",
       "editions": [
         "Full",
         "Lite",
@@ -844,7 +844,7 @@
         "找不到sr",
         "命令返回"
       ],
-      "status": "released:v2.10",
+      "status": "released:v2.11",
       "editions": [
         "Full",
         "Lite",
@@ -949,7 +949,7 @@
         "USB调试",
         "ADB授权"
       ],
-      "status": "released:v2.10 (includes rebuilt Android helper manifest)",
+      "status": "released:v2.11 (includes rebuilt Android helper manifest)",
       "editions": [
         "Full",
         "Store"
@@ -1072,7 +1072,7 @@
         "传文件",
         "手机音频"
       ],
-      "status": "released:v2.10 (physical multi-output/OEM/full canvas matrix still partial)",
+      "status": "released:v2.11 (physical multi-output/OEM/full canvas matrix still partial)",
       "editions": [
         "Full",
         "Store"
@@ -1221,7 +1221,7 @@
         "投影授权",
         "屏幕共享"
       ],
-      "status": "android_app:v1.4 + released:v2.10 (physical BT dual-output listening & v1.3 hardware handoff pending)",
+      "status": "android_app:v1.4 + released:v2.11 (physical BT dual-output listening & v1.3 hardware handoff pending)",
       "editions": [
         "Full",
         "Store",
@@ -1351,7 +1351,7 @@
         "无线镜像",
         "视频无声"
       ],
-      "status": "released:v2.10 (physical Apple hardware verification pending per #14)",
+      "status": "released:v2.11 (physical Apple hardware verification pending per #14)",
       "editions": [
         "Full",
         "Store"
@@ -1448,7 +1448,7 @@
         "两台电脑",
         "公网"
       ],
-      "status": "released:v2.10 (LAN + optional self-hosted Internet relay)",
+      "status": "released:v2.11 (LAN + optional self-hosted Internet relay)",
       "editions": [
         "Full",
         "Store"
@@ -1545,7 +1545,7 @@
         "手机蓝牙",
         "蓝牙音响"
       ],
-      "status": "released:v2.10 (OEM Bluetooth adapter/phone interop depends on physical hardware)",
+      "status": "released:v2.11 (OEM Bluetooth adapter/phone interop depends on physical hardware)",
       "editions": [
         "Full",
         "Store"
@@ -1636,7 +1636,7 @@
         "换背景",
         "自定义语言"
       ],
-      "status": "released:v2.10",
+      "status": "released:v2.11",
       "editions": [
         "Full",
         "Lite",
@@ -1736,7 +1736,7 @@
         "实验模式",
         "重置"
       ],
-      "status": "released:v2.10 (includes shared-profile merging)",
+      "status": "released:v2.11 (includes shared-profile merging)",
       "editions": [
         "Full",
         "Lite",
@@ -1839,7 +1839,7 @@
         "管理员权限",
         "防火墙弹窗"
       ],
-      "status": "released:v2.10 (relay security model applies to released v2.10)",
+      "status": "released:v2.11 (relay security model applies to released v2.10)",
       "editions": [
         "Full",
         "Lite",
@@ -1946,7 +1946,7 @@
         "升级",
         "自动检查"
       ],
-      "status": "released:v2.10 (Stable & Beta channel parameterization active)",
+      "status": "released:v2.11 (Stable & Beta channel parameterization active)",
       "editions": [
         "Full",
         "Lite",
@@ -2170,7 +2170,7 @@
         "许可证",
         "音跃"
       ],
-      "status": "released:v2.10; dated maintenance notices are not release promises",
+      "status": "released:v2.11; dated maintenance notices are not release promises",
       "editions": [
         "Full",
         "Lite",
@@ -2853,7 +2853,11 @@
       "summary": "Stable 2.11 (SONICROUTE_PLUGINS off): automation expanded to 8 triggers / 41 valid actions (Full adds ExternalAudioConnected/Disconnected), unified update checks (manual Stable+Beta, background Stable-only), MainWindowPlacement, 25s idle graphics release, UI simplifications, Windows Link drive sharing, whole-PC audio streaming to phones, Android 1.4 integration, and Xiaomi/BoringSSL ADB pairing fixes."
     },
     {
-      "version": "Android v1.4 (2026-12-23, versionCode 6)",
+      "version": "v2.11 (2026-12-23, Published Stable, no plugins)",
+      "summary": "External audio automation triggers (8 triggers / 41 valid actions), unified Stable/Beta update checks, MainWindowPlacement persistence, 25s idle Direct2D/icon release, Windows Link local drive sharing, whole-PC audio to phone, Android 1.4 companion integration, and ADB TLS/BoringSSL and Xiaomi multicast pairing fixes."
+    },
+    {
+      "version": "Android v1.4 (2026-12-23, Published, versionCode 6)",
       "summary": "Local Wi-Fi hotspot discovery (UDP 41077), low-friction sharing consent banners and configurable grant keep-alive (session / 15m / 1m), opt-in whole-screen remote control (display.input / input_v1 dual engines), adaptive SRAP video presets/recovery/timing stats, and opt-in foreground plain-text mirror clipboard."
     },
     {
