@@ -1,0 +1,125 @@
+using System.Text.Json;
+using SonicRoute.Core;
+
+namespace SonicRoute.Native.Product;
+
+internal sealed partial class PluginHost
+{
+    internal const int MaxImport = 64;
+
+    internal async Task<PluginImport> ImportAsync(params string[] paths)
+    {
+        if (paths.Length > MaxImport)
+            throw new InvalidDataException(string.Format(L10n.T("Plugin.ImportLimit"), MaxImport));
+        var failures = new List<string>();
+        var consent = new List<PluginSlot>();
+        var seen = new HashSet<string>();
+        int count = 0;
+        await ManageAsync(async () =>
+        {
+            foreach (string path in paths)
+            {
+                if (_closed) break;
+                try
+                {
+                    var manifest = Files.Stage(path, out var stage);
+                    try
+                    {
+                        string id = manifest.Id;
+                        string? source = Directory.Exists(path) ? Path.GetFullPath(path) : null;
+                        if (!seen.Add(id)) throw new IOException(L10n.T("Plugin.Duplicate"));
+                        if (Directory.Exists(PluginFiles.Resolve(Files.Packages, id)))
+                        {
+                            var old = Slots.FirstOrDefault(s => s.Manifest.Id == id) ?? new PluginSlot(this, id);
+                            var next = await UpgradeAsync(old, stage, source).ConfigureAwait(false);
+                            if (!SafeMode && next.Manifest.NeedsConsent(old.Manifest)) consent.Add(next);
+                        }
+                        else
+                        {
+                            Files.Install(stage, id);
+                            var slot = new PluginSlot(this, id);
+                            if (source != null) { slot.State.SourceDirectory = source; slot.Save(); }
+                            Slots = [.. Slots, slot];
+                        }
+                        count++;
+                    }
+                    finally { PluginFiles.Discard(stage); }
+                }
+                catch (Exception e)
+                {
+                    var name = Path.GetFileName(Path.TrimEndingDirectorySeparator(path));
+                    string reason = e is JsonException ? L10n.T("Plugin.Invalid") : e.Message;
+                    failures.Add($"{name}  ·  {reason[..Math.Min(240, reason.Length)]}");
+                }
+            }
+        }).ConfigureAwait(false);
+        return new(count, failures.ToArray(), consent.ToArray());
+    }
+
+    // Stage and validate before interrupting audio. Never transfer the approval
+    // digest to an unverified file or to a package with broader permissions.
+    internal Task ReloadAsync(PluginSlot slot, string path) => ManageAsync(async () =>
+    {
+        if (!slot.Enabled || !slot.State.WatchSource || !Slots.Contains(slot) || path != slot.State.SourceDirectory) return;
+        var manifest = Files.Stage(path, out var stage);
+        try
+        {
+            PluginManifest.Check(manifest.Id == slot.Manifest.Id);
+            if (Files.Digest(manifest.Id) == PluginFiles.HashPackage(stage)) return;
+            var next = await UpgradeAsync(slot, stage, path).ConfigureAwait(false);
+            if (!next.Enabled) next.Log = L10n.T("Plugin.Changed");
+            Shell?.TryPost(() => Shell.PluginViewsChanged());
+        }
+        finally { PluginFiles.Discard(stage); }
+    });
+
+    private async Task<PluginSlot> UpgradeAsync(PluginSlot old, string stage, string? source)
+    {
+        string id = old.Manifest.Id, path = old.DirectoryPath;
+        string digest = PluginFiles.HashPackage(stage), backup = stage + ".old";
+        old.Verify();
+        bool enabled = old.Enabled && old.Dsp?.Bypassed != true;
+        await old.SetAsync(false, shutdown: true).ConfigureAwait(false);
+        if (!enabled) old.State.Approval = null;
+        PluginSlot? next = null;
+        bool moved = false, installed = false;
+        try
+        {
+            Files.Save(id, old.State with { Approval = null });
+            Directory.Move(path, backup);
+            moved = true;
+            Directory.Move(stage, path);
+            installed = true;
+            next = new PluginSlot(this, id);
+            next.Verify(digest);
+            next.State.WatchSource &= source != null && source == old.State.SourceDirectory && !next.Manifest.NeedsConsent(old.Manifest);
+            next.State.SourceDirectory = source;
+            Slots = Slots.Contains(old) ? Slots.Select(s => s == old ? next : s).ToArray() : [.. Slots, next];
+            if (enabled && !next.Manifest.NeedsConsent(old.Manifest))
+            {
+                if (SafeMode) { next.State.Approval = digest; next.Save(); }
+                else
+                {
+                    if (next.Manifest.HasProcess) next.Registered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+                    await next.SetAsync(true, order: old.Order).ConfigureAwait(false);
+                    if (next.Registered != null) await next.Registered.Task.WaitAsync(TimeSpan.FromSeconds(7)).ConfigureAwait(false);
+                }
+            }
+            else next.Save();
+        }
+        catch
+        {
+            if (next != null) await next.SetAsync(false, shutdown: true).ConfigureAwait(false);
+            if (installed) Directory.Move(path, stage);
+            if (moved) Directory.Move(backup, path);
+            Slots = Slots.Select(s => s == next ? old : s).ToArray();
+            old.Save();
+            if (enabled && !SafeMode) await old.SetAsync(true, order: old.Order).ConfigureAwait(false);
+            throw;
+        }
+        finally { if (next != null) next.Registered = null; }
+        try { PluginFiles.Discard(backup); }
+        catch (Exception e) { ExceptionDiagnostics.Record("Plugins.Backup", e); }
+        return next;
+    }
+}

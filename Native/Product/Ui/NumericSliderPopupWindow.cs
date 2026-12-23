@@ -5,9 +5,9 @@ namespace SonicRoute.Native.Ui;
 internal readonly record struct UiNumericRange(int Minimum, int Maximum, int UnitsPerDisplay, int KeyStep,
     string Unit, IReadOnlyList<int> Presets)
 {
-    public string Format(int value) => Number(value) + " " + Unit;
+    public string Format(int value) => Unit.Length == 0 ? Number(value) : Number(value) + " " + Unit;
 
-    public string Number(int value) => (value / (double)UnitsPerDisplay).ToString("0.##", CultureInfo.InvariantCulture);
+    public string Number(int value) => (value / (double)UnitsPerDisplay).ToString(UnitsPerDisplay > 100 ? "0.####" : "0.##", CultureInfo.InvariantCulture);
 }
 
 /// <summary>Owned dropdown for continuous settings. A preview becomes a setting only when committed.</summary>
@@ -95,8 +95,8 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
     {
         _hit.Clear();
         var outer = new UiRect(1f, 1f, widthDip - 2f, heightDip - 2f);
-        g.FillRoundedRect(outer, 9f, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, 9f, _theme.Border, 1f);
+        g.FillRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.SurfaceBg);
+        g.DrawRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.Border, 1f);
         var track = new UiRect(Pad, Pad, widthDip - 2f * Pad, TrackHeight);
         if (track.IsEmpty) return;
         if (_track != track)

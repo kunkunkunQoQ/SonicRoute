@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "名稱與中繼",
   "WindowsLink.Off": "已關閉",
   "WindowsLink.On": "已開啟",
-  "WindowsLink.ConnectedCount": "已連線 {0} 台"
+  "WindowsLink.ConnectedCount": "已連線 {0} 台",
+  "WindowsLink.File.PermissionsTitle": "本機檔案共享權限",
+  "WindowsLink.File.PermissionsHint": "獨立於音訊共享，預設關閉。開啟後允許已配對電腦傳送檔案至本機接收目錄，並僅瀏覽下方授權的本機資料夾。",
+  "WindowsLink.File.SystemDrive": "共用系統磁碟 {0} 後，配對電腦可瀏覽並複製你有權讀取的檔案，包括個人資料。確定共用整個系統磁碟？",
+  "WindowsLink.File.SharedFoldersTitle": "已授權共享資料夾",
+  "WindowsLink.File.AddSharedFolder": "新增資料夾",
+  "WindowsLink.File.RemoveSharedFolder": "移除共享資料夾",
+  "WindowsLink.File.NoSharedFolders": "尚未新增共享資料夾（僅允許接收檔案，對方無法瀏覽本機目錄）。",
+  "WindowsLink.File.SharedRoots": "共享資料夾",
+  "WindowsLink.File.RemoteDisabled": "對方未開啟檔案共享權限。",
+  "WindowsLink.File.RemoteNoSharedFolders": "對方尚未新增任何共享資料夾。"
 }

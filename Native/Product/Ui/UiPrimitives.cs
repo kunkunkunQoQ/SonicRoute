@@ -278,6 +278,12 @@ internal sealed partial class UiHitMap
 
     public void ClearHover() => Hovered = null;
 
+    internal void Preview(string? hover, string? press)
+    {
+        Hovered = hover == null ? null : new UiHitItem(hover, default, AnimateColor: true);
+        ActiveId = press;
+    }
+
     public bool IsHover(string id) => Hovered?.Id == id;
     public bool IsActive(string id) => ActiveId == id && Hovered?.Id == id;
     public bool IsHoverOrActive(string id) => Hovered?.Id == id || ActiveId == id;
@@ -357,7 +363,7 @@ internal sealed class UiScrollState
 
     public void EndDrag() => Dragging = false;
 
-    public void Draw(D2dTarget g, UiThemePalette t, UiHitMap hit, string hitId, UiRect viewportRect)
+    public void Draw(D2dTarget g, UiThemePalette t, UiHitMap hit, string hitId, UiRect viewportRect, float trackWidth = UiMetrics.ScrollBarWidth)
     {
         ViewportHeight = viewportRect.Height;
         Clamp();
@@ -367,7 +373,7 @@ internal sealed class UiScrollState
             return;
         }
 
-        float width = MathF.Min(UiMetrics.ScrollBarWidth, viewportRect.Width);
+        float width = MathF.Min(trackWidth, viewportRect.Width);
         float inset = MathF.Min(2f, viewportRect.Height * .25f);
         TrackRect = new UiRect(viewportRect.Right - width, viewportRect.Y + inset, width, viewportRect.Height - 2f * inset);
         hit.RegisterScroll(this, viewportRect);
@@ -415,7 +421,7 @@ internal static class UiPrimitives
     internal static float DrawSettingsSwitchWithHint(
         D2dTarget g, UiThemePalette t, UiHitMap hit,
         string id, UiRect rect, UiIcon icon, string title, string hint, bool isChecked, bool drawBottomBorder,
-        Action onClick, Action<string, UiRect, Action, UiCursorKind, string?> register)
+        Action onClick, Action<string, UiRect, Action, UiCursorKind, string?> register, float? position = null)
     {
         register(id, rect, onClick, UiCursorKind.Hand, string.IsNullOrEmpty(hint) ? null : hint);
         float textW = MathF.Max(1f, rect.Width - 84f);
@@ -427,27 +433,33 @@ internal static class UiPrimitives
         if (hintH > 0)
             g.DrawText(hint, new UiRect(rect.X + 32f, textY + titleH + 3f, textW, hintH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: false);
         DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked,
-            tooltip: string.IsNullOrEmpty(hint) ? null : hint);
+            position: position, tooltip: string.IsNullOrEmpty(hint) ? null : hint);
         hit.DescribeControl(id, rect, title, UiAccessibleRole.CheckBox, isChecked, true);
         if (drawBottomBorder)
             g.DrawLine(rect.X, rect.Bottom - .5f, rect.Right, rect.Bottom - .5f, t.Border, 1f, roundCaps: false);
         return rect.Bottom;
     }
 
-    public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float radius = UiMetrics.CardCornerRadius, bool alt = false, bool highlightBorder = false)
+    public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float? radius = null, bool alt = false, bool highlightBorder = false)
     {
-        g.FillRoundedRect(rect, radius, BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
-        g.DrawRoundedRect(rect, radius, highlightBorder ? t.Accent : t.Border, 1f);
+#if SONICROUTE_PLUGINS
+        float r = Product.PluginSkin.Current?.Radius ?? radius ?? UiMetrics.CardCornerRadius;
+#else
+        float r = radius ?? UiMetrics.CardCornerRadius;
+#endif
+        g.FillRoundedRect(rect, r, BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
+        g.DrawRoundedRect(rect, r, highlightBorder ? t.Accent : t.Border, 1f);
     }
 
     public static void DrawAccentButton(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
-        bool enabled = true, float fontSize = 12.5f, float radius = UiMetrics.ButtonCornerRadius, UiIcon? icon = null, string? tooltip = null)
+        bool enabled = true, float fontSize = 12.5f, float? radius = null, UiIcon? icon = null, string? tooltip = null)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: true);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, null, enabled);
         UiColor bg = enabled ? hit.InteractionColor(id, t.Accent, t.AccentHover, t.AccentPressed) : t.AccentDisabled;
-        g.FillRoundedRect(rect, radius, bg);
+        float r = UiMetrics.ControlRadius(radius ?? UiMetrics.ButtonCornerRadius);
+        g.FillRoundedRect(rect, r, bg);
         if (icon is UiIcon ic)
         {
             float iconSize = MathF.Min(15f, rect.Height - 10f);
@@ -469,20 +481,21 @@ internal static class UiPrimitives
 
     public static void DrawSecondaryButton(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
-        bool enabled = true, float fontSize = 12.5f, float radius = UiMetrics.ButtonCornerRadius,
+        bool enabled = true, float fontSize = 12.5f, float? radius = null,
         UiIcon? icon = null, bool active = false, bool danger = false, string? tooltip = null, bool translucent = false)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, active ? true : null, enabled);
         UiColor Surface(UiColor c) => translucent ? BackgroundPainter.CardSurface(g, c.WithAlpha(t.SurfaceBgAlpha.A)) : c;
+        float r = UiMetrics.ControlRadius(radius ?? UiMetrics.ButtonCornerRadius);
         UiColor bg = active ? t.NavSelected : enabled
             ? hit.InteractionColor(id, Surface(t.SurfaceBg), Surface(t.SurfaceAlt), Surface(t.NavHover), keepInstantHover: true) : Surface(t.SurfaceBg);
         UiColor hoverBorder = danger ? t.Fail : t.Accent;
         UiColor border = active ? t.Accent : enabled
             ? hit.InteractionColor(id, t.Border, hoverBorder, hoverBorder) : t.Border;
         UiColor fg = !enabled ? t.TextSecondary.WithAlphaFraction(0.5f) : danger ? t.Fail : active ? t.Accent : t.TextPrimary;
-        g.FillRoundedRect(rect, radius, bg);
-        g.DrawRoundedRect(rect, radius, border, 1f);
+        g.FillRoundedRect(rect, r, bg);
+        g.DrawRoundedRect(rect, r, border, 1f);
         if (icon is UiIcon ic)
         {
             float iconSize = MathF.Min(15f, rect.Height - 10f);
@@ -514,6 +527,7 @@ internal static class UiPrimitives
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, tooltip, UiAccessibleRole.Button, active ? true : null, enabled);
+        radius = UiMetrics.ControlRadius(radius);
         if (active) g.FillRoundedRect(rect, radius, t.NavSelected);
         else if (enabled)
         {
@@ -713,26 +727,7 @@ internal static class UiPrimitives
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.IBeam);
         hit.DescribeControl(id, rect, placeholder, UiAccessibleRole.TextBox, null, enabled);
-        bool hot = enabled && hit.IsHover(id);
-        g.FillRoundedRect(rect, 8f, t.SurfaceBg);
-        g.DrawRoundedRect(rect, 8f, focused || hot ? t.Accent : t.Border, 1f);
-        float textLeft = centered && !search && swatch == null ? 4f : 11f;
-        float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
-        if (search)
-        {
-            g.DrawIcon(UiIcon.Search, new UiRect(rect.X + 10, rect.CenterY - 8, 16, 16), t.TextSecondary);
-            textLeft = 36f;
-        }
-        else if (swatch is UiColor swatchColor)
-        {
-            float size = Math.Clamp(rect.Height - 18f, 14f, 22f);
-            float pad = (rect.Height - size) * 0.5f;
-            var swatchRect = new UiRect(rect.X + pad, rect.Y + pad, size, size);
-            g.FillRoundedRect(swatchRect, 5.5f, enabled ? swatchColor : swatchColor.WithAlphaFraction(0.5f));
-            g.DrawRoundedRect(swatchRect.Deflate(0.5f), 5f, t.IsDark ? UiColor.White.WithAlpha(36) : UiColor.Black.WithAlpha(28), 1f);
-            textLeft = pad + size + 8f;
-        }
-        var textBox = rect.Deflate(textLeft, 2f, textRight, 2f);
+        var textBox = DrawTextBoxFrame(g, t, rect, focused || enabled && hit.IsHover(id), search, enabled, centered, swatch, rightPadding);
         if (focused && g.Editor is { } editor)
         {
             editor.SetLayout(
@@ -753,6 +748,30 @@ internal static class UiPrimitives
                 fontSize, 400, centered ? UiTextAlign.Center : UiTextAlign.Leading, UiVertAlign.Center,
                 fontFamily: mono ? UiMetrics.MonoFontFamily : UiMetrics.FontFamily);
         }
+    }
+
+    internal static UiRect DrawTextBoxFrame(D2dTarget g, UiThemePalette t, UiRect rect, bool highlight, bool search,
+        bool enabled = true, bool centered = false, UiColor? swatch = null, float rightPadding = 11f)
+    {
+        g.FillRoundedRect(rect, UiMetrics.ComboCornerRadius, t.SurfaceBg);
+        g.DrawRoundedRect(rect, UiMetrics.ComboCornerRadius, highlight ? t.Accent : t.Border, 1f);
+        float textLeft = centered && !search && swatch == null ? 4f : 11f;
+        float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
+        if (search)
+        {
+            g.DrawIcon(UiIcon.Search, new UiRect(rect.X + 10, rect.CenterY - 8, 16, 16), t.TextSecondary);
+            textLeft = 36f;
+        }
+        else if (swatch is UiColor swatchColor)
+        {
+            float size = Math.Clamp(rect.Height - 18f, 14f, 22f);
+            float pad = (rect.Height - size) * 0.5f;
+            var swatchRect = new UiRect(rect.X + pad, rect.Y + pad, size, size);
+            g.FillRoundedRect(swatchRect, 5.5f, enabled ? swatchColor : swatchColor.WithAlphaFraction(0.5f));
+            g.DrawRoundedRect(swatchRect.Deflate(0.5f), 5f, t.IsDark ? UiColor.White.WithAlpha(36) : UiColor.Black.WithAlpha(28), 1f);
+            textLeft = pad + size + 8f;
+        }
+        return rect.Deflate(textLeft, 2f, textRight, 2f);
     }
 
     /// <summary>Verbatim SettingsControls.xaml SettingsSectionHeader (32px col w/ 20x20 Accent icon + 14.5 SemiBold).</summary>

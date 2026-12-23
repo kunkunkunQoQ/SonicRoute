@@ -11,9 +11,15 @@ namespace SonicRoute
         private IntPtr _hook;
         internal bool IsInstalled => _hook != IntPtr.Zero;
 
+        internal static Action<string, Exception?>? DiagnosticSink { get; set; }
+
         internal ForegroundChangeSource(Action changed)
         {
-            _callback = (_, _, _, _, _, _, _) => { try { changed(); } catch { } };
+            _callback = (_, _, _, _, _, _, _) =>
+            {
+                try { changed(); }
+                catch (Exception ex) { DiagnosticSink?.Invoke("Monitoring.ForegroundCallback", ex); }
+            };
             // OUTOFCONTEXT: callback 送到注册线程；也接收自身窗口事件，使旧查询及时失效。
             TryRegister();
         }
@@ -21,7 +27,7 @@ namespace SonicRoute
         {
             if (IsInstalled) return true;
             try { _hook = SetWinEventHook(3, 3, IntPtr.Zero, _callback, 0, 0, 0); }
-            catch { _hook = IntPtr.Zero; }
+            catch (Exception ex) { DiagnosticSink?.Invoke("Monitoring.ForegroundHook", ex); _hook = IntPtr.Zero; }
             return IsInstalled;
         }
         public void Dispose()

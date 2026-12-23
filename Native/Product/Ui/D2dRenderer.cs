@@ -28,6 +28,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
 
     private nint _d2d;
     private nint _write;
+    private uint? _dcTargetType;
     private nint _roundStroke;
     private nint _flatStroke;
     private nint _dashedStroke;
@@ -41,7 +42,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     private readonly Dictionary<MeasureKey, UiTextSize> _measurements = new();
     private readonly Queue<MeasureKey> _measureOrder = new();
     private readonly record struct MeasureKey(string Text, string Family, string Language, float Size,
-        int Weight, float Width, float Height, bool Wrap);
+        int Weight, float Width, float Height, bool Wrap, bool Italic);
 
     private D2dSharedContext() { }
 
@@ -50,6 +51,35 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     public nint RoundStrokeStyle { get { EnsureInit(); return _roundStroke; } }
     public nint FlatStrokeStyle { get { EnsureInit(); return _flatStroke; } }
     public nint DashedStrokeStyle { get { EnsureInit(); return _dashedStroke; } }
+
+    internal nint CreateDcRenderTarget(bool preferSoftware)
+    {
+        // Using two backends on one factory incurs a second device startup and
+        // retains both sets of resources. Choose once until ReleaseShared.
+        const uint defaultType = 0, softwareType = 1; // D2D1_RENDER_TARGET_TYPE
+        nint factory = D2dFactory;
+        var props = new D2dRenderTargetProps
+        {
+            Type = _dcTargetType ?? (preferSoftware ? softwareType : defaultType),
+            Format = 87, // DXGI_FORMAT_B8G8R8A8_UNORM
+            Alpha = 1,   // D2D1_ALPHA_MODE_PREMULTIPLIED
+            DpiX = 96f,
+            DpiY = 96f,
+            Usage = 0,
+            MinLevel = 0,
+        };
+        nint target = 0;
+        var create = (delegate* unmanaged[Stdcall]<nint, D2dRenderTargetProps*, nint*, int>)Slot(factory, 16);
+        int hr = create(factory, &props, &target);
+        if (hr < 0 && props.Type == softwareType)
+        {
+            props.Type = defaultType;
+            hr = create(factory, &props, &target);
+        }
+        Check(hr, "CreateDCRenderTarget");
+        _dcTargetType = props.Type;
+        return target;
+    }
 
     public void EnsureInit()
     {
@@ -110,7 +140,8 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         UiTextAlign hAlign,
         UiVertAlign vAlign,
         bool wrap,
-        bool ellipsis)
+        bool ellipsis,
+        bool italic = false)
     {
         EnsureInit();
         float roundedSize = MathF.Round(fontSize * 4f) * 0.25f;
@@ -118,7 +149,11 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         // External translation identifiers can be arbitrary file names.
         string locale = language is "zh-CN" or "zh-TW" or "en-US" or "ja-JP" or "ko-KR" or
             "de-DE" or "fr-FR" or "es-ES" or "ru-RU" ? language : "zh-CN";
-        var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
+#if SONICROUTE_PLUGINS
+        if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
+        else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
+#endif
+        var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis, italic);
         if (_formats.TryGetValue(key, out nint fmt)) return fmt;
 
         if (_formats.Count >= MaxFormats && _formatOrder.Count > 0)
@@ -135,7 +170,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         fixed (char* pLoc = locale)
         {
             Check(((delegate* unmanaged[Stdcall]<nint, char*, nint, uint, uint, uint, float, char*, nint*, int>)Slot(_write, 15))
-                (_write, pFam, 0, (uint)fontWeight, 0, 5 /*NORMAL*/, roundedSize, pLoc, &fmt), "CreateTextFormat");
+                (_write, pFam, 0, (uint)fontWeight, italic ? 2u : 0u, 5 /*NORMAL*/, roundedSize, pLoc, &fmt), "CreateTextFormat");
         }
 
         ((delegate* unmanaged[Stdcall]<nint, uint, int>)Slot(fmt, 3))(fmt, (uint)hAlign);
@@ -165,13 +200,18 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         int fontWeight,
         float maxWidth,
         float maxHeight,
-        bool wrap)
+        bool wrap,
+        bool italic = false)
     {
         if (string.IsNullOrEmpty(text)) return new UiTextSize(0f, fontSize * 1.3f, 1);
-        var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap);
+#if SONICROUTE_PLUGINS
+        if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
+        else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
+#endif
+        var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap, italic);
         bool cache = text.Length <= 160;
         if (cache && _measurements.TryGetValue(key, out var measured)) return measured;
-        nint fmt = GetTextFormat(fontFamily, fontSize, fontWeight, UiTextAlign.Leading, UiVertAlign.Top, wrap, false);
+        nint fmt = GetTextFormat(fontFamily, fontSize, fontWeight, UiTextAlign.Leading, UiVertAlign.Top, wrap, false, italic);
         nint layout = CreateTextLayout(text, fmt, maxWidth, maxHeight);
         if (layout == 0) return new UiTextSize(0f, fontSize * 1.3f, 1);
         try
@@ -239,21 +279,22 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         _customGeometries ??= new Dictionary<string, nint>(StringComparer.Ordinal);
         if (_customGeometries.TryGetValue(key, out nint geom)) return geom;
 
-        nint path = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_d2d, 10))(_d2d, &path), "CreatePathGeometry");
-        nint sink = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(path, 17))(path, &sink), "PathGeometry.Open");
+        return _customGeometries[key] = CreatePath(pathData);
+    }
+
+    internal nint CreatePath(string pathData)
+    {
+        EnsureInit();
+        nint path = 0, sink = 0;
         try
         {
+            Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(_d2d, 10))(_d2d, &path), "CreatePathGeometry");
+            Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Slot(path, 17))(path, &sink), "PathGeometry.Open");
             BuildPathGeometry(sink, pathData);
             Check(((delegate* unmanaged[Stdcall]<nint, int>)Slot(sink, 9))(sink), "GeometrySink.Close");
         }
-        finally
-        {
-            Release(ref sink);
-        }
-
-        _customGeometries[key] = path;
+        catch { Release(ref path); throw; }
+        finally { Release(ref sink); }
         return path;
     }
 
@@ -394,6 +435,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         char lastCmd = '\0';
         D2dPoint lastQuadCtrl = default;
 
+        D2dPoint* points = stackalloc D2dPoint[3];
         while (p.TryReadCommand(out char cmd))
         {
             bool rel = char.IsLower(cmd);
@@ -459,6 +501,22 @@ internal sealed unsafe class D2dSharedContext : IDisposable
                         if (rel) y += cur.Y;
                         cur = new D2dPoint(cur.X, y);
                         ((delegate* unmanaged[Stdcall]<nint, D2dPoint, void>)Slot(sink, 10))(sink, cur);
+                        break;
+                    }
+                    case 'C':
+                    {
+                        var c1 = new D2dPoint(p.ReadFloat(), p.ReadFloat());
+                        var c2 = new D2dPoint(p.ReadFloat(), p.ReadFloat());
+                        var end = new D2dPoint(p.ReadFloat(), p.ReadFloat());
+                        if (rel)
+                        {
+                            c1 = new(c1.X + cur.X, c1.Y + cur.Y);
+                            c2 = new(c2.X + cur.X, c2.Y + cur.Y);
+                            end = new(end.X + cur.X, end.Y + cur.Y);
+                        }
+                        points[0] = c1; points[1] = c2; points[2] = end;
+                        ((delegate* unmanaged[Stdcall]<nint, D2dPoint*, void>)Slot(sink, 11))(sink, points);
+                        cur = end;
                         break;
                     }
                     case 'Q':
@@ -553,10 +611,11 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         if (hr < 0) throw new COMException($"{api} failed: 0x{hr:X8}", hr);
     }
 
+    [StructLayout(LayoutKind.Sequential)] private struct D2dRenderTargetProps { public uint Type, Format, Alpha; public float DpiX, DpiY; public uint Usage, MinLevel; }
     [DllImport("d2d1.dll")] private static extern int D2D1CreateFactory(int type, ref Guid iid, nint options, out nint factory);
     [DllImport("dwrite.dll")] private static extern int DWriteCreateFactory(int type, ref Guid iid, out nint factory);
 
-    private readonly record struct TextFormatKey(string Family, string Locale, float Size, int Weight, UiTextAlign H, UiVertAlign V, bool Wrap, bool Ellipsis);
+    private readonly record struct TextFormatKey(string Family, string Locale, float Size, int Weight, UiTextAlign H, UiVertAlign V, bool Wrap, bool Ellipsis, bool Italic);
 
     private ref struct SvgPathParser
     {
@@ -637,6 +696,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     private static byte[]? s_radialGlowAlphaLut;
 
     private readonly D2dSharedContext _shared;
+    private readonly bool _preferSoftware;
     private nint _target;
     private nint _brush;
     private nint _textEffectBrush;
@@ -671,7 +731,11 @@ internal sealed unsafe class D2dTarget : IDisposable
     private D2dSizeF _uiCacheDipSize;
     private bool _uiCacheValid;
 
-    public D2dTarget(D2dSharedContext shared) => _shared = shared;
+    public D2dTarget(D2dSharedContext shared, bool preferSoftware = false)
+    {
+        _shared = shared;
+        _preferSoftware = preferSoftware;
+    }
 
     public D2dSharedContext Shared => _shared;
 
@@ -711,20 +775,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     private void EnsureTarget()
     {
         if (_target != 0) return;
-        nint factory = _shared.D2dFactory;
-        var props = new D2dRenderTargetProps
-        {
-            Type = 0,
-            Format = 87, // DXGI_FORMAT_B8G8R8A8_UNORM
-            Alpha = 1,   // D2D1_ALPHA_MODE_PREMULTIPLIED
-            DpiX = 96f,
-            DpiY = 96f,
-            Usage = 0,
-            MinLevel = 0,
-        };
-        nint target = 0;
-        D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, D2dRenderTargetProps*, nint*, int>)D2dSharedContext.Slot(factory, 16))(factory, &props, &target), "CreateDCRenderTarget");
-        _target = target;
+        _target = _shared.CreateDcRenderTarget(_preferSoftware);
         CreateBrushAndLayer();
     }
 
@@ -798,6 +849,21 @@ internal sealed unsafe class D2dTarget : IDisposable
         if (color.A == 0) return;
         ((delegate* unmanaged[Stdcall]<nint, D2dPoint, D2dPoint, nint, float, nint, void>)D2dSharedContext.Slot(_target, 15))
             (_target, new D2dPoint(x1, y1), new D2dPoint(x2, y2), SetBrushColor(color), strokeWidth, roundCaps ? _shared.RoundStrokeStyle : _shared.FlatStrokeStyle);
+    }
+
+    internal void DrawVector(string path, UiRect r, UiColor color, float stroke, bool fill, bool dashed)
+    {
+        if (r.IsEmpty) return;
+        nint geometry = _shared.CreatePath(path);
+        float sx = r.Width / 24, sy = r.Height / 24;
+        PushTransform(new(sx, 0, 0, sy, r.X, r.Y));
+        try
+        {
+            if (fill) ((delegate* unmanaged[Stdcall]<nint,nint,nint,nint,void>)D2dSharedContext.Slot(_target,23))
+                (_target, geometry, SetBrushColor(color), 0);
+            else DrawGeometry(geometry, color, stroke / Math.Max(.001f, Math.Min(sx,sy)), dashed);
+        }
+        finally { PopTransform(); D2dSharedContext.ReleaseGeometry(ref geometry); }
     }
 
     public void DrawGeometry(nint geometry, UiColor color, float strokeWidth = 2f, bool dashed = false)
@@ -1021,11 +1087,12 @@ internal sealed unsafe class D2dTarget : IDisposable
         UiVertAlign vAlign = UiVertAlign.Center,
         bool wrap = false,
         bool ellipsis = true,
-        string fontFamily = UiMetrics.FontFamily)
+        string fontFamily = UiMetrics.FontFamily,
+        bool italic = false)
     {
         if (string.IsNullOrEmpty(text) || color.A == 0 || rect.IsEmpty) return;
         if (HasCustomBackdrop && color == _secondaryInk) color = _backdropSecondaryInk;
-        nint fmt = _shared.GetTextFormat(fontFamily, fontSize, fontWeight, hAlign, vAlign, wrap, ellipsis);
+        nint fmt = _shared.GetTextFormat(fontFamily, fontSize, fontWeight, hAlign, vAlign, wrap, ellipsis, italic);
         var box = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
         const uint options = 2u; // D2D1_DRAW_TEXT_OPTIONS_CLIP also bounds wrapped text.
         fixed (char* pText = text)
@@ -1061,9 +1128,36 @@ internal sealed unsafe class D2dTarget : IDisposable
         foreach (var range in accentRanges) layout.SetDrawingEffect(range, 0);
     }
 
-    public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false)
+#if SONICROUTE_PLUGINS
+    internal void DropPluginBitmap(object key)
+    {
+        if (!_bitmaps.Remove(key,out var entry)) return;
+        nint bitmap=entry.Bitmap;
+        D2dSharedContext.Release(ref bitmap);
+        for (int i=_bitmapOrder.Count;i>0;i--)
+        {
+            var current=_bitmapOrder.Dequeue();
+            if (!ReferenceEquals(current,key)) _bitmapOrder.Enqueue(current);
+        }
+    }
+#endif
+
+    public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false, UiRect dirty = default, UiRect srcRect = default)
     {
         if (widthPx <= 0 || heightPx <= 0 || bgraPixels.Length < widthPx * heightPx * 4 || dstRect.IsEmpty) return;
+        if (!dirty.IsEmpty && _bitmaps.TryGetValue(cacheKey, out var oldEntry) && oldEntry.W == widthPx &&
+            oldEntry.H == heightPx && oldEntry.Version == version - 1 && dirty.X >= 0 && dirty.Y >= 0 &&
+            dirty.Right <= widthPx && dirty.Bottom <= heightPx)
+        {
+            uint* region = stackalloc uint[4] { (uint)dirty.X, (uint)dirty.Y, (uint)dirty.Right, (uint)dirty.Bottom };
+            fixed (byte* pixels = bgraPixels)
+            {
+                // ID2D1Bitmap::CopyFromMemory, source pitch remains the entire scanline.
+                var copy = (delegate* unmanaged[Stdcall]<nint,uint*,byte*,uint,int>)D2dSharedContext.Slot(oldEntry.Bitmap,10);
+                if (copy(oldEntry.Bitmap, region, pixels + ((int)dirty.Y * widthPx + (int)dirty.X)*4, (uint)widthPx*4) >= 0)
+                    _bitmaps[cacheKey] = new BitmapEntry(oldEntry.Bitmap,widthPx,heightPx,version);
+            }
+        }
         if (!_bitmaps.TryGetValue(cacheKey, out var entry) || entry.W != widthPx || entry.H != heightPx || entry.Version != version)
         {
             nint bmp;
@@ -1090,7 +1184,7 @@ internal sealed unsafe class D2dTarget : IDisposable
             _bitmaps[cacheKey] = entry;
         }
 
-        DrawBitmap(entry.Bitmap, widthPx, heightPx, dstRect, opacity, nearestNeighbor);
+        DrawBitmap(entry.Bitmap, widthPx, heightPx, dstRect, opacity, nearestNeighbor, srcRect);
     }
 
     internal bool DrawBackgroundImage(WicBackgroundImage image, UiRect destination, UiRect viewport)
@@ -1166,13 +1260,13 @@ internal sealed unsafe class D2dTarget : IDisposable
         return hr < 0 ? 0 : bitmap;
     }
 
-    internal void DrawBitmap(nint bitmap, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, bool nearestNeighbor = false)
-        => DrawBitmap(bitmap, new D2dSizeF(widthPx, heightPx), dstRect, opacity, nearestNeighbor);
+    internal void DrawBitmap(nint bitmap, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, bool nearestNeighbor = false, UiRect srcRect = default)
+        => DrawBitmap(bitmap, new D2dSizeF(widthPx, heightPx), dstRect, opacity, nearestNeighbor, srcRect);
 
-    private void DrawBitmap(nint bitmap, D2dSizeF size, UiRect dstRect, float opacity, bool nearestNeighbor)
+    private void DrawBitmap(nint bitmap, D2dSizeF size, UiRect dstRect, float opacity, bool nearestNeighbor, UiRect srcRect = default)
     {
         var dst = new D2dRectF(dstRect.X, dstRect.Y, dstRect.Right, dstRect.Bottom);
-        var src = new D2dRectF(0f, 0f, size.W, size.H);
+        var src = srcRect.IsEmpty ? new D2dRectF(0f, 0f, size.W, size.H) : new D2dRectF(srcRect.X, srcRect.Y, srcRect.Right, srcRect.Bottom);
         ((delegate* unmanaged[Stdcall]<nint, nint, D2dRectF*, float, uint, D2dRectF*, void>)D2dSharedContext.Slot(_target, 26))
             (_target, bitmap, &dst, opacity, nearestNeighbor ? 0u : 1u, &src);
     }
@@ -1371,6 +1465,8 @@ internal sealed unsafe class D2dTarget : IDisposable
         ((delegate* unmanaged[Stdcall]<nint, void>)D2dSharedContext.Slot(_target, 41))(_target);
     }
 
+    internal D2dMatrix3x2 Transform => _currentTransform;
+
     public void PushTransform(D2dMatrix3x2 m)
     {
         _transformStack.Push(_currentTransform);
@@ -1441,7 +1537,6 @@ internal sealed unsafe class D2dTarget : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct D2dSizeU(uint w, uint h) { public uint W = w, H = h; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dPixelFormat { public uint Format, AlphaMode; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dBitmapProps { public D2dPixelFormat Format; public float DpiX, DpiY; }
-    [StructLayout(LayoutKind.Sequential)] private struct D2dRenderTargetProps { public uint Type, Format, Alpha; public float DpiX, DpiY; public uint Usage, MinLevel; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dGradientStop { public float Position; public D2dColorF Color; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dLinearGradProps { public D2dPoint Start, End; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dRadialGradProps { public D2dPoint Center, GradientOriginOffset; public float RadiusX, RadiusY; }

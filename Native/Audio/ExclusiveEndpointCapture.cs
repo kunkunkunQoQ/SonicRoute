@@ -52,7 +52,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private static long _nextBridgeGeneration = 2_000_000;
 
     private readonly CapturedPcmPool _pool = new();
-    private short[]? _history = ArrayPool<short>.Shared.Rent(HistoryFrames * 2);
+    private float[]? _history = ArrayPool<float>.Shared.Rent(HistoryFrames * 2);
     private int _historyHead, _historyCount;
     private long _generation = Interlocked.Increment(ref _nextBridgeGeneration);
     private long _sequence;
@@ -64,18 +64,18 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private bool _hasTailAnchor;
     private int _exactSkipRemaining;
     private long _handoffStartTick;
-    private short[]? _anchor;
+    private float[]? _anchor;
     private float[]? _anchorMono;
     private float[]? _winMono;
     private double _anchorNorm;
-    private short[]? _stage;
+    private float[]? _stage;
     private int _stageFrames;
-    private short[]? _paced;
+    private float[]? _paced;
     private int _pacedHead, _pacedFrames;
     private double _pacedFrac;
     private int _fadeRemaining;
     private bool _fadeOutPending;
-    private short _fadePrevL, _fadePrevR;
+    private float _fadePrevL, _fadePrevR;
 
     internal long AlignedHandoffs { get; private set; }
     internal long SkippedDuplicateFrames { get; private set; }
@@ -100,7 +100,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
             return;
         }
 
-        _anchor ??= ArrayPool<short>.Shared.Rent(AnchorFrames * 2);
+        _anchor ??= ArrayPool<float>.Shared.Rent(AnchorFrames * 2);
         _anchorMono ??= ArrayPool<float>.Shared.Rent(AnchorFrames);
         // Save very end of history for smooth fade and direct tail-anchor matching if active.
         CopyHistorySlice(_anchor, _historyCount - AnchorFrames, AnchorFrames);
@@ -110,7 +110,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         double energy = 0;
         for (int i = 0; i < AnchorFrames; i++)
         {
-            float m = (_anchor[i * 2] + _anchor[i * 2 + 1]) * (0.5f / 32768f);
+            float m = (_anchor[i * 2] + _anchor[i * 2 + 1]) * 0.5f;
             _anchorMono[i] = m;
             energy += m * m;
         }
@@ -130,7 +130,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         backFrames = 0;
         anchorNorm = 0;
         if (_history == null || _historyCount < AnchorFrames) return false;
-        _anchor ??= ArrayPool<short>.Shared.Rent(AnchorFrames * 2);
+        _anchor ??= ArrayPool<float>.Shared.Rent(AnchorFrames * 2);
         _anchorMono ??= ArrayPool<float>.Shared.Rent(AnchorFrames);
 
         int maxBack = Math.Min(_historyCount - AnchorFrames, Rate * 100 / 1000);
@@ -144,7 +144,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
             double energy = 0;
             for (int i = 0; i < AnchorFrames; i++)
             {
-                float m = (_anchor[i * 2] + _anchor[i * 2 + 1]) * (0.5f / 32768f);
+                float m = (_anchor[i * 2] + _anchor[i * 2 + 1]) * 0.5f;
                 _anchorMono[i] = m;
                 energy += m * m;
             }
@@ -167,7 +167,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
             int startOffset = _historyCount - AnchorFrames - bestBack;
             CopyHistorySlice(_anchor, startOffset, AnchorFrames);
             for (int i = 0; i < AnchorFrames; i++)
-                _anchorMono[i] = (_anchor[i * 2] + _anchor[i * 2 + 1]) * (0.5f / 32768f);
+                _anchorMono[i] = (_anchor[i * 2] + _anchor[i * 2 + 1]) * 0.5f;
             backFrames = bestBack;
             anchorNorm = bestNorm;
             return true;
@@ -200,7 +200,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         }
 
         _lastUpstreamGeneration = upstream.Timing.Generation;
-        var samples = MemoryMarshal.Cast<byte, short>(upstream.Bytes.Span);
+        var samples = upstream.Span;
         int frames = upstream.Frames;
 
         // Exact sample-counted skip phase (entered once correlation pinpoints the exact overlap tail).
@@ -339,7 +339,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         _stageFrames = 0;
     }
 
-    private bool TryExtractFirstActiveWindow(short[] buf, int bufFrames, out int winStart, out double winNorm)
+    private bool TryExtractFirstActiveWindow(float[] buf, int bufFrames, out int winStart, out double winNorm)
     {
         winStart = -1;
         winNorm = 0;
@@ -350,14 +350,14 @@ internal sealed class CaptureTimelineBridge : IDisposable
         int first = -1;
         for (int i = 0; i < bufFrames; i++)
         {
-            if (Math.Abs((int)buf[i * 2]) > 8 || Math.Abs((int)buf[i * 2 + 1]) > 8) { first = i; break; }
+            if (MathF.Abs(buf[i * 2]) > 2.5e-4f || MathF.Abs(buf[i * 2 + 1]) > 2.5e-4f) { first = i; break; }
         }
         if (first < 0 || first + AnchorFrames > bufFrames) return false;
 
         double energy = 0;
         for (int i = 0; i < AnchorFrames; i++)
         {
-            float m = (buf[(first + i) * 2] + buf[(first + i) * 2 + 1]) * (0.5f / 32768f);
+            float m = (buf[(first + i) * 2] + buf[(first + i) * 2 + 1]) * 0.5f;
             _winMono[i] = m;
             energy += m * m;
         }
@@ -367,10 +367,10 @@ internal sealed class CaptureTimelineBridge : IDisposable
         return true;
     }
 
-    private static bool HasActiveSignal(short[] buf, int bufFrames)
+    private static bool HasActiveSignal(float[] buf, int bufFrames)
     {
         for (int i = 0; i < bufFrames; i++)
-            if (Math.Abs((int)buf[i * 2]) > 8 || Math.Abs((int)buf[i * 2 + 1]) > 8) return true;
+            if (MathF.Abs(buf[i * 2]) > 2.5e-4f || MathF.Abs(buf[i * 2 + 1]) > 2.5e-4f) return true;
         return false;
     }
 
@@ -378,13 +378,13 @@ internal sealed class CaptureTimelineBridge : IDisposable
     {
         bestNcc = -1;
         if (_history == null || _historyCount < AnchorFrames) return -1;
-        short[] linear = ArrayPool<short>.Shared.Rent(_historyCount * 2);
+        float[] linear = ArrayPool<float>.Shared.Rent(_historyCount * 2);
         try
         {
             CopyHistorySlice(linear, 0, _historyCount);
             return FindAnchorEnd(linear, _historyCount, windowMono, windowNorm, out bestNcc);
         }
-        finally { ArrayPool<short>.Shared.Return(linear); }
+        finally { ArrayPool<float>.Shared.Return(linear); }
     }
 
     private void EmitComfortSilence(int frames, CaptureTiming baseTiming, Action<CapturedPcm> downstream)
@@ -395,14 +395,13 @@ internal sealed class CaptureTimelineBridge : IDisposable
         if (_lastEmitTick != 0 && baseTiming.Arrival >= _lastEmitTick && baseTiming.Arrival - _lastEmitTick < minInterval)
             return;
 
-        int bytes = frames * CapturedPcm.FrameBytes;
         var timing = new CaptureTiming(baseTiming.Arrival, baseTiming.SampleTime,
             _generation, ++_sequence, baseTiming.ClockRate);
-        bool hasFade = _fadeOutPending && (_fadePrevL != 0 || _fadePrevR != 0);
-        var packet = _pool.Rent(bytes, timing, !hasFade);
+        bool hasFade = _fadeOutPending && (_fadePrevL != 0f || _fadePrevR != 0f);
+        var packet = _pool.Rent(frames, timing, !hasFade);
         try
         {
-            var dst = MemoryMarshal.Cast<byte, short>(packet.Buffer.AsSpan(0, bytes));
+            var dst = packet.Samples.AsSpan(0, frames * 2);
             dst.Clear();
             if (hasFade)
             {
@@ -410,10 +409,10 @@ internal sealed class CaptureTimelineBridge : IDisposable
                 for (int i = 0; i < fade; i++)
                 {
                     float g = (fade - i - 1) / (float)fade;
-                    dst[i * 2] = (short)MathF.Round(_fadePrevL * g);
-                    dst[i * 2 + 1] = (short)MathF.Round(_fadePrevR * g);
+                    dst[i * 2] = _fadePrevL * g;
+                    dst[i * 2 + 1] = _fadePrevR * g;
                 }
-                _fadePrevL = _fadePrevR = 0;
+                _fadePrevL = _fadePrevR = 0f;
             }
             _fadeOutPending = false;
             _lastEmitTick = timing.Arrival;
@@ -425,7 +424,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
     // Used during parallel ProcessLB -> EndpointLB upgrade: checks if EndpointLB's buffered
     // future audio already contains ProcessLB's latest tail anchor so we can switch at the
     // exact sample with zero dropped or duplicated frames.
-    internal bool TryFindTailInFutureBuffer(ReadOnlySpan<short> futureInterleaved, int futureFrames, out int resumePos)
+    internal bool TryFindTailInFutureBuffer(ReadOnlySpan<float> futureInterleaved, int futureFrames, out int resumePos)
     {
         resumePos = -1;
         if (_history == null || _historyCount < AnchorFrames || futureFrames < AnchorFrames) return false;
@@ -435,11 +434,11 @@ internal sealed class CaptureTimelineBridge : IDisposable
             // newly started active audio in futureBuf is preserved verbatim from sample 0.
             int firstSound = 0;
             while (firstSound < futureFrames &&
-                   Math.Abs((int)futureInterleaved[firstSound * 2]) <= 2 &&
-                   Math.Abs((int)futureInterleaved[firstSound * 2 + 1]) <= 2)
+                   MathF.Abs(futureInterleaved[firstSound * 2]) <= 6.5e-5f &&
+                   MathF.Abs(futureInterleaved[firstSound * 2 + 1]) <= 6.5e-5f)
                 firstSound++;
             resumePos = firstSound;
-            _fadePrevL = _fadePrevR = 0;
+            _fadePrevL = _fadePrevR = 0f;
             AlignedHandoffs++;
             SkippedDuplicateFrames += firstSound;
             return true;
@@ -461,7 +460,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         return false;
     }
 
-    internal void QueuePacedUpgradeRemainder(ReadOnlySpan<short> samples, int frames, CaptureTiming timing)
+    internal void QueuePacedUpgradeRemainder(ReadOnlySpan<float> samples, int frames, CaptureTiming timing)
     {
         _aligning = false;
         _lastUpstreamGeneration = timing.Generation;
@@ -472,8 +471,8 @@ internal sealed class CaptureTimelineBridge : IDisposable
         int needed = Math.Max(frames * 2 + 4096, Rate / 3 * 2);
         if (_paced == null || _paced.Length < needed)
         {
-            if (_paced != null) ArrayPool<short>.Shared.Return(_paced);
-            _paced = ArrayPool<short>.Shared.Rent(needed);
+            if (_paced != null) ArrayPool<float>.Shared.Return(_paced);
+            _paced = ArrayPool<float>.Shared.Rent(needed);
         }
         samples[..(frames * 2)].CopyTo(_paced);
         _pacedFrames = frames;
@@ -486,7 +485,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private void EmitWithPacedDrain(CapturedPcm upstream, Action<CapturedPcm> downstream)
     {
         _lastUpstreamGeneration = upstream.Timing.Generation;
-        var src = MemoryMarshal.Cast<byte, short>(upstream.Bytes.Span);
+        var src = upstream.Span;
         int cap = _paced!.Length / 2;
         if (_pacedHead > 0 && _pacedHead + _pacedFrames + upstream.Frames > cap)
         {
@@ -505,7 +504,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         while (_pacedFrames > upstream.Frames)
         {
             int idx = _pacedHead * 2;
-            if (Math.Abs((int)_paced[idx]) <= 2 && Math.Abs((int)_paced[idx + 1]) <= 2)
+            if (MathF.Abs(_paced[idx]) <= 6.5e-5f && MathF.Abs(_paced[idx + 1]) <= 6.5e-5f)
             {
                 _pacedHead++;
                 _pacedFrames--;
@@ -522,13 +521,12 @@ internal sealed class CaptureTimelineBridge : IDisposable
         const double CatchupStep = 1.005;
         if (_pacedFrames > emitCount + 4)
         {
-            int bytes = emitCount * CapturedPcm.FrameBytes;
             var timing = new CaptureTiming(upstream.Timing.Arrival, upstream.Timing.SampleTime,
                 _generation, ++_sequence, upstream.Timing.ClockRate);
-            var packet = _pool.Rent(bytes, timing, false);
+            var packet = _pool.Rent(emitCount, timing, false);
             try
             {
-                var dst = MemoryMarshal.Cast<byte, short>(packet.Buffer.AsSpan(0, bytes));
+                var dst = packet.Samples.AsSpan(0, emitCount * 2);
                 double pos = _pacedFrac;
                 int maxIdx = _pacedFrames - 2;
                 for (int i = 0; i < emitCount; i++)
@@ -546,8 +544,8 @@ internal sealed class CaptureTimelineBridge : IDisposable
                         r = _fadePrevR * (1f - t) + r * t;
                         _fadeRemaining--;
                     }
-                    dst[i * 2] = (short)Math.Clamp(MathF.Round(l), short.MinValue, short.MaxValue);
-                    dst[i * 2 + 1] = (short)Math.Clamp(MathF.Round(r), short.MinValue, short.MaxValue);
+                    dst[i * 2] = l;
+                    dst[i * 2 + 1] = r;
                     pos += CatchupStep;
                 }
                 int consumed = Math.Min((int)pos, _pacedFrames);
@@ -574,7 +572,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
     {
         if (isNewDiscontinuity) _generation = Interlocked.Increment(ref _nextBridgeGeneration);
         _lastUpstreamGeneration = upstream.Timing.Generation;
-        var src = MemoryMarshal.Cast<byte, short>(upstream.Bytes.Span);
+        var src = upstream.Span;
         if (_fadeRemaining > 0 && !upstream.Silent)
         {
             EmitSlice(src, upstream.Frames, upstream.Timing, silent: false, downstream);
@@ -583,39 +581,38 @@ internal sealed class CaptureTimelineBridge : IDisposable
         RecordHistory(src, upstream.Frames, upstream.Silent);
         var timing = new CaptureTiming(upstream.Timing.Arrival, upstream.Timing.SampleTime,
             _generation, ++_sequence, upstream.Timing.ClockRate);
-        var cloned = _pool.Rent(upstream.Bytes.Length, timing, upstream.Silent);
+        var cloned = _pool.Rent(upstream.Frames, timing, upstream.Silent);
         try
         {
-            if (upstream.Silent) cloned.Buffer.AsSpan(0, upstream.Bytes.Length).Clear();
-            else upstream.Bytes.Span.CopyTo(cloned.Buffer);
+            if (upstream.Silent) cloned.Samples.AsSpan(0, upstream.SampleCount).Clear();
+            else src.CopyTo(cloned.Samples);
             _lastEmitTick = timing.Arrival;
             downstream(cloned);
         }
         finally { cloned.Release(); }
     }
 
-    private void EmitPaddedSlice(int leadingSilenceFrames, ReadOnlySpan<short> samples, int frames,
+    private void EmitPaddedSlice(int leadingSilenceFrames, ReadOnlySpan<float> samples, int frames,
         CaptureTiming baseTiming, bool silent, Action<CapturedPcm> downstream)
     {
         int totalFrames = leadingSilenceFrames + frames;
-        int bytes = totalFrames * CapturedPcm.FrameBytes;
         var timing = new CaptureTiming(baseTiming.Arrival, baseTiming.SampleTime,
             _generation, ++_sequence, baseTiming.ClockRate);
-        var packet = _pool.Rent(bytes, timing, silent && !_fadeOutPending);
+        var packet = _pool.Rent(totalFrames, timing, silent && !_fadeOutPending);
         try
         {
-            var dst = MemoryMarshal.Cast<byte, short>(packet.Buffer.AsSpan(0, bytes));
+            var dst = packet.Samples.AsSpan(0, totalFrames * 2);
             dst[..(leadingSilenceFrames * 2)].Clear();
-            if (_fadeOutPending && (_fadePrevL != 0 || _fadePrevR != 0))
+            if (_fadeOutPending && (_fadePrevL != 0f || _fadePrevR != 0f))
             {
                 int fadeOut = Math.Min(CrossfadeFrames, leadingSilenceFrames);
                 for (int i = 0; i < fadeOut; i++)
                 {
                     float g = (fadeOut - i - 1) / (float)fadeOut;
-                    dst[i * 2] = (short)MathF.Round(_fadePrevL * g);
-                    dst[i * 2 + 1] = (short)MathF.Round(_fadePrevR * g);
+                    dst[i * 2] = _fadePrevL * g;
+                    dst[i * 2 + 1] = _fadePrevR * g;
                 }
-                _fadePrevL = _fadePrevR = 0;
+                _fadePrevL = _fadePrevR = 0f;
             }
             _fadeOutPending = false;
             var activeDst = dst.Slice(leadingSilenceFrames * 2, frames * 2);
@@ -629,8 +626,8 @@ internal sealed class CaptureTimelineBridge : IDisposable
                     for (int i = 0; i < fade; i++)
                     {
                         float t = (CrossfadeFrames - _fadeRemaining + 1) / (float)(CrossfadeFrames + 1);
-                        activeDst[i * 2] = (short)Math.Clamp(MathF.Round(activeDst[i * 2] * t), short.MinValue, short.MaxValue);
-                        activeDst[i * 2 + 1] = (short)Math.Clamp(MathF.Round(activeDst[i * 2 + 1] * t), short.MinValue, short.MaxValue);
+                        activeDst[i * 2] *= t;
+                        activeDst[i * 2 + 1] *= t;
                         _fadeRemaining--;
                     }
                 }
@@ -642,15 +639,14 @@ internal sealed class CaptureTimelineBridge : IDisposable
         finally { packet.Release(); }
     }
 
-    private void EmitSlice(ReadOnlySpan<short> samples, int frames, CaptureTiming baseTiming, bool silent, Action<CapturedPcm> downstream)
+    private void EmitSlice(ReadOnlySpan<float> samples, int frames, CaptureTiming baseTiming, bool silent, Action<CapturedPcm> downstream)
     {
-        int bytes = frames * CapturedPcm.FrameBytes;
         var timing = new CaptureTiming(baseTiming.Arrival, baseTiming.SampleTime,
             _generation, ++_sequence, baseTiming.ClockRate);
-        var packet = _pool.Rent(bytes, timing, silent);
+        var packet = _pool.Rent(frames, timing, silent);
         try
         {
-            var dst = MemoryMarshal.Cast<byte, short>(packet.Buffer.AsSpan(0, bytes));
+            var dst = packet.Samples.AsSpan(0, frames * 2);
             if (silent) dst.Clear();
             else
             {
@@ -661,8 +657,8 @@ internal sealed class CaptureTimelineBridge : IDisposable
                     for (int i = 0; i < fade; i++)
                     {
                         float t = (CrossfadeFrames - _fadeRemaining + 1) / (float)(CrossfadeFrames + 1);
-                        dst[i * 2] = (short)Math.Clamp(MathF.Round(_fadePrevL * (1f - t) + dst[i * 2] * t), short.MinValue, short.MaxValue);
-                        dst[i * 2 + 1] = (short)Math.Clamp(MathF.Round(_fadePrevR * (1f - t) + dst[i * 2 + 1] * t), short.MinValue, short.MaxValue);
+                        dst[i * 2] = _fadePrevL * (1f - t) + dst[i * 2] * t;
+                        dst[i * 2 + 1] = _fadePrevR * (1f - t) + dst[i * 2 + 1] * t;
                         _fadeRemaining--;
                     }
                 }
@@ -674,16 +670,16 @@ internal sealed class CaptureTimelineBridge : IDisposable
         finally { packet.Release(); }
     }
 
-    private void AppendStage(ReadOnlySpan<short> samples, int frames)
+    private void AppendStage(ReadOnlySpan<float> samples, int frames)
     {
         int needed = (_stageFrames + frames) * 2;
         if (_stage == null || _stage.Length < needed)
         {
-            var next = ArrayPool<short>.Shared.Rent(Math.Max(needed, MaxSearchFrames * 2 + 4096));
+            var next = ArrayPool<float>.Shared.Rent(Math.Max(needed, MaxSearchFrames * 2 + 4096));
             if (_stage != null)
             {
                 if (_stageFrames > 0) _stage.AsSpan(0, _stageFrames * 2).CopyTo(next);
-                ArrayPool<short>.Shared.Return(_stage);
+                ArrayPool<float>.Shared.Return(_stage);
             }
             _stage = next;
         }
@@ -691,7 +687,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         _stageFrames += frames;
     }
 
-    private void RecordHistory(ReadOnlySpan<short> samples, int frames, bool silent)
+    private void RecordHistory(ReadOnlySpan<float> samples, int frames, bool silent)
     {
         if (_history == null || frames <= 0) return;
         if (frames >= HistoryFrames)
@@ -723,7 +719,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         _historyCount += frames;
     }
 
-    private void CopyHistorySlice(short[] dst, int offsetFromHead, int frames)
+    private void CopyHistorySlice(float[] dst, int offsetFromHead, int frames)
     {
         int start = (_historyHead + offsetFromHead) % HistoryFrames;
         int first = Math.Min(frames, HistoryFrames - start);
@@ -732,7 +728,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
     }
 
     // Exact stride-1 SIMD normalized cross-correlation: never misses 1-sample-wide wideband/MLS peaks.
-    private static int FindAnchorEnd(ReadOnlySpan<short> buf, int bufFrames, float[] anchorMono, double anchorNorm, out double bestNcc)
+    private static int FindAnchorEnd(ReadOnlySpan<float> buf, int bufFrames, float[] anchorMono, double anchorNorm, out double bestNcc)
     {
         bestNcc = -1;
         if (bufFrames < AnchorFrames || anchorNorm <= 1e-8) return -1;
@@ -741,7 +737,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         try
         {
             for (int i = 0; i < bufFrames; i++)
-                mono[i] = (buf[i * 2] + buf[i * 2 + 1]) * (0.5f / 32768f);
+                mono[i] = (buf[i * 2] + buf[i * 2 + 1]) * 0.5f;
 
             int bestPos = -1;
             double bestScore = -1;
@@ -785,12 +781,12 @@ internal sealed class CaptureTimelineBridge : IDisposable
 
     public void Dispose()
     {
-        if (_history != null) { ArrayPool<short>.Shared.Return(_history); _history = null; }
-        if (_anchor != null) { ArrayPool<short>.Shared.Return(_anchor); _anchor = null; }
+        if (_history != null) { ArrayPool<float>.Shared.Return(_history); _history = null; }
+        if (_anchor != null) { ArrayPool<float>.Shared.Return(_anchor); _anchor = null; }
         if (_anchorMono != null) { ArrayPool<float>.Shared.Return(_anchorMono); _anchorMono = null; }
         if (_winMono != null) { ArrayPool<float>.Shared.Return(_winMono); _winMono = null; }
-        if (_stage != null) { ArrayPool<short>.Shared.Return(_stage); _stage = null; }
-        if (_paced != null) { ArrayPool<short>.Shared.Return(_paced); _paced = null; }
+        if (_stage != null) { ArrayPool<float>.Shared.Return(_stage); _stage = null; }
+        if (_paced != null) { ArrayPool<float>.Shared.Return(_paced); _paced = null; }
     }
 }
 
@@ -868,7 +864,7 @@ internal static unsafe partial class AppAudioCapture
             var t = new Thread(() =>
             {
                 try { using var mta = new MtaScope(); obj.Dispose(); }
-                catch { }
+                catch (Exception ex) { AudioDiagnosticHook.Record("Audio.Capture.DeferDispose", ex); }
             })
             { IsBackground = true, Name = "SonicRoute.CaptureDispose" };
             t.SetApartmentState(ApartmentState.MTA);
@@ -1255,7 +1251,7 @@ internal static unsafe partial class AppAudioCapture
         opener.Start();
 
         ExclusiveEndpointLoopback? fast = null;
-        short[]? futureBuf = null;
+        float[]? futureBuf = null;
         try
         {
             // Phase 1: Drain ProcessCapture continuously while EndpointLB discovers/opens/confirms.
@@ -1278,7 +1274,7 @@ internal static unsafe partial class AppAudioCapture
 
             // Phase 2: Capture EndpointLB in parallel while continuing to emit ProcessLB smoothly,
             // until ProcessLB's tail anchor appears inside EndpointLB's future buffer.
-            futureBuf = ArrayPool<short>.Shared.Rent(CapturedPcm.SampleRate * 280 / 1000 * 2); // 280 ms staging
+            futureBuf = ArrayPool<float>.Shared.Rent(CapturedPcm.SampleRate * 280 / 1000 * 2); // 280 ms staging
             int futureFrames = 0;
             CaptureTiming lastFastTiming = default;
             var sw = Stopwatch.StartNew();
@@ -1290,7 +1286,7 @@ internal static unsafe partial class AppAudioCapture
                 int copy = Math.Min(pcm.Frames, (futureBuf.Length / 2) - futureFrames);
                 if (copy <= 0) return;
                 if (pcm.Silent) futureBuf.AsSpan(futureFrames * 2, copy * 2).Clear();
-                else MemoryMarshal.Cast<byte, short>(pcm.Bytes.Span)[..(copy * 2)].CopyTo(futureBuf.AsSpan(futureFrames * 2));
+                else pcm.Span[..(copy * 2)].CopyTo(futureBuf.AsSpan(futureFrames * 2));
                 futureFrames += copy;
             }
 
@@ -1308,7 +1304,7 @@ internal static unsafe partial class AppAudioCapture
                         return null;
                     int remain = Math.Max(0, futureFrames - matchEnd);
                     bridge.QueuePacedUpgradeRemainder(
-                        remain > 0 ? futureBuf.AsSpan(matchEnd * 2, remain * 2) : ReadOnlySpan<short>.Empty,
+                        remain > 0 ? futureBuf.AsSpan(matchEnd * 2, remain * 2) : ReadOnlySpan<float>.Empty,
                         remain, lastFastTiming);
                     var accepted = fast;
                     fast = null;
@@ -1326,7 +1322,7 @@ internal static unsafe partial class AppAudioCapture
             lock (openDone) abandoned = true;
             openedFast?.Dispose();
             fast?.Dispose();
-            if (futureBuf != null) ArrayPool<short>.Shared.Return(futureBuf);
+            if (futureBuf != null) ArrayPool<float>.Shared.Return(futureBuf);
         }
     }
 
@@ -1361,7 +1357,7 @@ internal static unsafe partial class AppAudioCapture
                             otherHere = true;
                     });
                 }
-                catch (COMException) { return null; }
+                catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.FindExclusiveEndpoint", ex); return null; }
 
                 if (targetHere)
                 {
@@ -1392,7 +1388,7 @@ internal static unsafe partial class AppAudioCapture
             }
             finally { Marshal.FreeCoTaskMem(mix); }
         }
-        catch (COMException) { return null; }
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.InspectExclusiveEndpoint", ex); return null; }
     }
 
     private static bool IsTargetActiveOn(string endpointId, Func<int, bool> isTargetProcess, string sessionSuffix)
@@ -1411,7 +1407,7 @@ internal static unsafe partial class AppAudioCapture
             });
             return active;
         }
-        catch (COMException) { return false; }
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.TargetActiveCheck", ex); return false; }
     }
 
     private static bool IsSystemSoundsSession(Com control)
@@ -1423,7 +1419,7 @@ internal static unsafe partial class AppAudioCapture
             // must not make an unknown session eligible for the mixed fast path.
             return ((delegate* unmanaged[Stdcall]<nint, int>)control2.Slot(15))(control2.Handle) != 1;
         }
-        catch (COMException) { return true; }
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.SystemSoundsCheck", ex); return true; }
     }
 
     internal static bool IsOwnLoopback(uint pid, Com control, string sessionSuffix)
@@ -1434,7 +1430,7 @@ internal static unsafe partial class AppAudioCapture
             using var control2 = control.Query(Endpoints.SessionControl2);
             return Endpoints.SessionId(control2, instance: false).EndsWith(sessionSuffix, StringComparison.OrdinalIgnoreCase);
         }
-        catch (COMException) { return false; }
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.OwnLoopbackCheck", ex); return false; }
     }
 
     private sealed class ExclusiveEndpointLoopback : AudioStream
@@ -1611,12 +1607,12 @@ internal static unsafe partial class AppAudioCapture
                         var timing = TrackTiming(flags, position, qpc);
                         if (_resampler == null)
                         {
-                            int outBytes = checked((int)frames * CapturedPcm.FrameBytes);
-                            if (outBytes > 192_000) throw new InvalidDataException("Unexpected loopback packet larger than one second.");
-                            packet = _packets.Rent(outBytes, timing, silent);
-                            var dstBytes = packet.Buffer.AsSpan(0, outBytes);
-                            if (silent) dstBytes.Clear();
-                            else Convert48k(data, (int)frames, dstBytes);
+                            int frameCount = checked((int)frames);
+                            if (frameCount > CapturedPcm.SampleRate) throw new InvalidDataException("Unexpected loopback packet larger than one second.");
+                            packet = _packets.Rent(frameCount, timing, silent);
+                            var dstFloats = packet.Samples.AsSpan(0, frameCount * CapturedPcm.Channels);
+                            if (silent) dstFloats.Clear();
+                            else Convert48k(data, frameCount, dstFloats);
                         }
                         else
                         {
@@ -1642,48 +1638,39 @@ internal static unsafe partial class AppAudioCapture
             return deliveredAny;
         }
 
-        private void Convert48k(nint data, int frames, Span<byte> dstBytes)
+        private void Convert48k(nint data, int frames, Span<float> dstFloats)
         {
-            var dstShort = MemoryMarshal.Cast<byte, short>(dstBytes);
             int ch = _format.Channels;
             if (_format.Tag == 3) // Float32
             {
                 if (ch == 2)
                 {
-                    ProcessLoopbackSupport.FloatToPcm16(new ReadOnlySpan<float>((void*)data, frames * 2), dstShort);
+                    ProcessLoopbackSupport.SanitizeFloat(new ReadOnlySpan<float>((void*)data, frames * 2), dstFloats);
                 }
                 else
                 {
-                    // Single-pass front-LR float -> PCM16 conversion without intermediate scratch copy.
                     var src = new ReadOnlySpan<float>((void*)data, frames * ch);
                     for (int i = 0, s = 0; i < frames; i++, s += ch)
                     {
                         float l = src[s], r = src[s + 1];
-                        dstShort[i * 2] = FloatSampleToPcm16(l);
-                        dstShort[i * 2 + 1] = FloatSampleToPcm16(r);
+                        dstFloats[i * 2] = float.IsFinite(l) ? l : 0f;
+                        dstFloats[i * 2 + 1] = float.IsFinite(r) ? r : 0f;
                     }
                 }
             }
             else if (ch == 2) // PCM16 stereo
             {
-                new ReadOnlySpan<byte>((void*)data, frames * 4).CopyTo(dstBytes);
+                ProcessLoopbackSupport.Pcm16ToFloat(new ReadOnlySpan<short>((void*)data, frames * 2), dstFloats);
             }
             else
             {
                 var src = new ReadOnlySpan<short>((void*)data, frames * ch);
                 for (int i = 0, s = 0; i < frames; i++, s += ch)
                 {
-                    dstShort[i * 2] = src[s];
-                    dstShort[i * 2 + 1] = src[s + 1];
+                    dstFloats[i * 2] = src[s] * (1f / 32768f);
+                    dstFloats[i * 2 + 1] = src[s + 1] * (1f / 32768f);
                 }
             }
-        }
-
-        private static short FloatSampleToPcm16(float sample)
-        {
-            if (float.IsNaN(sample) || float.IsInfinity(sample)) return 0;
-            float clamped = Math.Clamp(sample, -1f, 1f);
-            return (short)Math.Clamp((int)MathF.Round(clamped * 32767f), short.MinValue, short.MaxValue);
         }
 
         private CapturedPcm? ConvertResampled(nint data, int frames, bool silent, CaptureTiming timing)
@@ -1740,10 +1727,10 @@ internal static unsafe partial class AppAudioCapture
             _ringFrames -= used;
             if (produced <= 0) return null;
 
-            var packet = _packets.Rent(produced * CapturedPcm.FrameBytes, timing, silent && _ringFrames == 0);
-            var dstShort = MemoryMarshal.Cast<byte, short>(packet.Buffer.AsSpan(0, produced * CapturedPcm.FrameBytes));
-            if (packet.Silent) dstShort.Clear();
-            else ProcessLoopbackSupport.FloatToPcm16(outFloat[..(produced * 2)], dstShort);
+            var packet = _packets.Rent(produced, timing, silent && _ringFrames == 0);
+            var dstFloats = packet.Samples.AsSpan(0, produced * CapturedPcm.Channels);
+            if (packet.Silent) dstFloats.Clear();
+            else ProcessLoopbackSupport.SanitizeFloat(outFloat[..(produced * 2)], dstFloats);
             return packet;
         }
 

@@ -1,16 +1,27 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using SonicRoute.Native.Product;
 
 namespace SonicRoute;
 
 internal readonly record struct PlaybackAppIdentity(string Key, long Created)
 {
+    private const int ErrorAccessDenied = 5;
+
     internal static PlaybackAppIdentity? Read(int pid)
     {
         if (pid <= 0) return null;
         using var process = OpenProcess(0x1000, false, pid);
-        if (process.IsInvalid || !GetProcessTimes(process, out long created, out _, out _, out _)) return null;
+        if (process.IsInvalid)
+        {
+            int err = Marshal.GetLastWin32Error();
+            if (err == ErrorAccessDenied)
+                AudioDiagnostics.ReportProcessFlag(pid, AudioDiagnosticFlags.ProtectedProcessFallback, err);
+            return null;
+        }
+        AudioDiagnostics.ClearProcessFlag(pid, AudioDiagnosticFlags.ProtectedProcessFallback);
+        if (!GetProcessTimes(process, out long created, out _, out _, out _)) return null;
         // Package updates can change the executable directory; the application ID survives the update.
         var buffer = new StringBuilder(1024);
         uint size = (uint)buffer.Capacity;

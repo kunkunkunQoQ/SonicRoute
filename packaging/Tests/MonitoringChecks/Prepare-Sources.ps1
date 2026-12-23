@@ -2,17 +2,16 @@ param([string]$OutputDirectory)
 $ErrorActionPreference = 'Stop'
 $sourceRoot = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../..'))
 [IO.Directory]::CreateDirectory($OutputDirectory) | Out-Null
-$files = @('SonicRoute.Core/AudioMeterService.cs','SonicRoute.Core/MicrophoneStateMonitor.cs',
-    'SonicRoute.Core/AudioDeviceNotificationHub.cs',
-    'SonicRoute.Core/EndpointVolumeSubscription.cs','SonicRoute.Core/OutputVolumeMonitor.cs',
+$files = @('packaging/Tests/LegacyAudio/AudioMeterService.cs','packaging/Tests/LegacyAudio/MicrophoneStateMonitor.cs',
+    'packaging/Tests/LegacyAudio/AudioDeviceNotificationHub.cs',
+    'packaging/Tests/LegacyAudio/EndpointVolumeSubscription.cs','packaging/Tests/LegacyAudio/OutputVolumeMonitor.cs',
     'SonicRoute.Core/Compat/MathEx.cs',
-    'SonicRoute.Core/Interop/AudioNotificationInterfaces.cs','SonicRoute.Core/Interop/WasapiInterfaces.cs',
-    'SonicRoute.Core/Interop/ComInterop.cs')
+    'packaging/Tests/LegacyAudio/AudioNotificationInterfaces.cs','packaging/Tests/LegacyAudio/WasapiInterfaces.cs',
+    'SonicRoute.Core/Interop/ComInterop.cs','packaging/Tests/LegacyAudio/LegacyComInterop.cs')
 foreach ($file in $files) {
     $text = [IO.File]::ReadAllText((Join-Path $sourceRoot $file))
-    # Replace OS construction/release only. Run loops, COM registration/state,
-    # notification queues, recovery, cancellation and lifetime stay product code.
-    $enumerator = if ($file -eq 'SonicRoute.Core/AudioDeviceNotificationHub.cs') {
+    # Substitute the native boundaries of the historical monitoring fixtures.
+    $enumerator = if ($file -eq 'packaging/Tests/LegacyAudio/AudioDeviceNotificationHub.cs') {
         'MonitoringChecks.Boundary.CreateNotificationEnumerator()'
     } else {
         'MonitoringChecks.Boundary.CreateEnumerator()'

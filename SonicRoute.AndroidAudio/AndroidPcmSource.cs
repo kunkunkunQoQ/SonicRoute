@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Numerics;
@@ -57,6 +58,8 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     private bool _smartVolume;
     internal PcmGroupLevel GroupLevel { get; init; } = new();
     internal string? GroupSink { get; init; }
+    internal volatile string? OutputId;
+    internal volatile Func<ReadOnlySpan<float>, bool>? DryOutput;
     private float _smartAgcGain = SmartMaxAgcGain;
     private float _smartRms;
     private double _smartSilenceSec;
@@ -118,6 +121,16 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     public double BufferedDurationMs { get { lock (_gate) return _count * 1000.0 / (SampleRate * Channels); } }
 
     public int BufferedSamples { get { lock (_gate) return _count; } }
+    private double _mirrorOffsetMs, _mirrorUntilMs;
+
+    internal void SetMirrorOffset(double ms)
+    {
+        lock (_gate)
+        {
+            _mirrorOffsetMs = Math.Clamp(ms, -12, 40);
+            _mirrorUntilMs = NowMs() + 4500;
+        }
+    }
     public long DroppedSamples => Interlocked.Read(ref _dropped);
     public long UnderflowSamples => Interlocked.Read(ref _underflow);
     public long SamplesWritten => Interlocked.Read(ref _written);
@@ -142,9 +155,16 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
     internal volatile PcmOutputMirrors? Mirrors;
     public void Write(ReadOnlySpan<float> samples)
     {
-        var metrics = Measure(samples);
-        WriteMeasured(samples, metrics);
-        Mirrors?.Write(samples, metrics, this);
+        var raw = samples;
+        var source = GroupLevel.Filter?.Invoke(samples, null);
+        try
+        {
+            if (source != null) samples = source.AsSpan(0, samples.Length);
+            var metrics = Measure(samples);
+            WriteMeasured(samples, metrics, raw);
+            Mirrors?.Write(samples, metrics, this, raw);
+        }
+        finally { if (source != null) ArrayPool<float>.Shared.Return(source); }
     }
 
     internal static (int NonSilent, float Peak) Measure(ReadOnlySpan<float> samples)
@@ -192,7 +212,20 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
         }
     }
 
-    internal void WriteMeasured(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics)
+    internal void WriteMeasured(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics, ReadOnlySpan<float> raw = default)
+    {
+        if (!raw.IsEmpty && DryOutput?.Invoke(raw) == true) return;
+        var edge = GroupLevel.Filter?.Invoke(samples, OutputId ?? "");
+        if (edge == null) { Enqueue(samples, metrics); return; }
+        try
+        {
+            var wet = edge.AsSpan(0, samples.Length);
+            Enqueue(wet, Measure(wet));
+        }
+        finally { ArrayPool<float>.Shared.Return(edge); }
+    }
+
+    private void Enqueue(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics)
     {
         var (nonSilent, peak) = metrics;
         Interlocked.Add(ref _written, samples.Length);
@@ -357,6 +390,8 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
                 double requestMs = destination.Length * 1000d / (outputSampleRate * Channels);
                 double lowWaterMs = Math.Clamp(_profile.PrimeMs - Math.Max(requestMs, _lastPacketDurationMs) +
                     Math.Min(12, _estimatedJitterMs), 3, _targetBufferMs);
+                if (_mirrorOffsetMs != 0 && nowMs < _mirrorUntilMs)
+                    lowWaterMs = Math.Clamp(lowWaterMs + _mirrorOffsetMs, 3, _targetBufferMs);
                 if (playback != null && playback.UseResampler(renderTick, _playbackEpoch,
                     _count * 1000d / (SampleRate * Channels), lowWaterMs, deviceClockRate, _count > 0))
                 {
@@ -790,6 +825,11 @@ public sealed class AndroidPcmSource : IWasapiPlaybackSource
 
     private static void ApplyGain(ReadOnlySpan<float> samples, Span<float> destination, float gain)
     {
+        if (gain > 1f)
+        {
+            SonicRoute.Native.Audio.ProcessLoopbackSupport.ApplyGainFloat(samples, destination, gain);
+            return;
+        }
         int i = 0;
         if (Vector.IsHardwareAccelerated)
         {

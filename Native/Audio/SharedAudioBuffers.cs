@@ -144,7 +144,8 @@ internal static unsafe class SharedAudioBuffers
         using var query = Endpoints.Activate(endpoint, Endpoints.AudioClient);
         long normal = DefaultPeriod(query);
         string? endpointId = null;
-        try { endpointId = Endpoints.Id(endpoint); } catch (COMException) { }
+        try { endpointId = Endpoints.Id(endpoint); }
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.SharedBuffers.EndpointId", ex); }
         Guid id = session.GetValueOrDefault();
         Guid* idPtr = session.HasValue ? &id : null;
         nint mix = 0;
@@ -296,7 +297,7 @@ internal static unsafe class SharedAudioBuffers
             return entry.Outcome == ProbeOutcome.Compatible &&
                 ShortPeriodLoopbackCache.TryGetValue(key, out var current) && ReferenceEquals(entry, current);
         }
-        catch (COMException) { return false; } // an API failure is not evidence of loopback support
+        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.SharedBuffers.VerifyLoopback", ex); return false; } // an API failure is not evidence of loopback support
         finally
         {
             if (entry.Outcome == ProbeOutcome.Inconclusive)

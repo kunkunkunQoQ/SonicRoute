@@ -1,4 +1,3 @@
-#if SONICROUTE_PHONE
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -6,6 +5,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using SonicRoute.AndroidAudio;
+using SonicRoute.Core;
 
 namespace SonicRoute;
 
@@ -94,7 +94,7 @@ internal sealed class SourceSpeakerLeases(Func<int, (string? Endpoint, bool Acti
                 if (speaker.Leases.Count == 0) { Restore(speaker); continue; }
                 bool stillMuted;
                 try { stillMuted = IsMuted(speaker); }
-                catch (COMException) { stillMuted = false; }
+                catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("Routing.SpeakerLease.ReadMute", ex); stillMuted = false; }
                 foreach (var lease in speaker.Leases.ToArray())
                 {
                     if (lease.Invalidated.IsCancellationRequested) continue;
@@ -103,7 +103,11 @@ internal sealed class SourceSpeakerLeases(Func<int, (string? Endpoint, bool Acti
                         if (stillMuted && IsStillOnSpeaker(lease)) lease.Watch?.Refresh();
                         else lease.Invalidate();
                     }
-                    catch (Exception ex) when (ex is COMException or InvalidOperationException) { lease.Invalidate(); }
+                    catch (Exception ex) when (ex is COMException or InvalidOperationException)
+                    {
+                        ExceptionDiagnostics.RecordRateLimited("Routing.SpeakerLease.Revalidate", ex);
+                        lease.Invalidate();
+                    }
                 }
             }
         }
@@ -161,4 +165,3 @@ internal sealed class SourceSpeakerLeases(Func<int, (string? Endpoint, bool Acti
         }
     }
 }
-#endif

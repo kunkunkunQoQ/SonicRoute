@@ -8,7 +8,7 @@ namespace SonicRoute.Native.Ui;
 
 internal enum UiMouseButton { Left, Right, Middle, XButton1, XButton2 }
 
-internal enum UiCursorKind { Arrow, Hand, IBeam, SizeNS, SizeWE, SizeNWSE, SizeNESW }
+internal enum UiCursorKind { Arrow, Hand, IBeam, SizeNS, SizeWE, SizeNWSE, SizeNESW, Crosshair, SizeAll }
 
 internal sealed class UiPointerEventArgs
 {
@@ -77,6 +77,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private const uint WmXButtonUp = 0x020C;
     private const uint WmMouseHWheel = 0x020E;
     private const uint WmCaptureChanged = 0x0215;
+    private const uint WmEnterSizeMove = 0x0231;
+    private const uint WmExitSizeMove = 0x0232;
     internal const uint WmDropFiles = 0x0233;
     private const uint WmMouseLeave = 0x02A3;
     private const uint WmDpiChanged = 0x02E0;
@@ -100,6 +102,15 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private const int SwRestore = 9;
 
     private static readonly Dictionary<nint, LayeredWindow> Instances = new();
+    internal static event Action<LayeredWindow, bool>? VisibilityChanged;
+    // Minimized and closing windows still own their targets until the actual hide.
+    internal static bool HasDrawingWindows(bool includeHiddenTargets = false)
+    {
+        foreach (var window in Instances.Values)
+            if (window._visible || (includeHiddenTargets && window._target != null)) return true;
+        return false;
+    }
+
     private static bool _classRegistered;
     private static readonly delegate* unmanaged[Stdcall]<nint, uint, nuint, nint, nint> WndProcPtr = &WndProc;
 
@@ -136,7 +147,29 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private bool _repeatTimer;
     private bool _paintPending;
     private bool _updateTimerActive;
+    private int _renderGeneration;
     private UiCursorKind _cursor = UiCursorKind.Arrow;
+
+#if SONICROUTE_PLUGINS
+    internal Product.PluginInput? PluginInput;
+    internal void PluginFrame()
+    {
+        if (!IsPanelOpen || IsMinimized || PluginInput == null) return;
+        PluginInput.Animating = true;
+        if (Product.NativeApplicationWindow.FrameClock == null) Invalidate();
+        else { WakeFrameIfDelayed(); RequestAnimationFrame(); }
+    }
+    internal static void InvalidatePluginWindows()
+    {
+        foreach (var w in Instances.Values.ToArray())
+            if (w.IsVisible)
+            {
+                if (w is PopupMenuWindow menu) menu.RemoveExpiredPluginItems();
+                w.InvalidateUiLayerCache();
+                w.Invalidate();
+            }
+    }
+#endif
 
     public nint Handle { get; private set; }
     public bool IsVisible => _visible && Handle != 0 && !IsIconic(Handle);
@@ -151,6 +184,20 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     public float DpiScale => _dpi / 96f;
     public uint Dpi => _dpi;
     public bool IsMaximized => Handle != 0 && IsZoomed(Handle);
+    protected bool IsWindowMinimized => Handle != 0 && IsIconic(Handle);
+    protected bool IsInSizeMove { get; private set; }
+    protected nint CurrentMonitor => Handle != 0 ? MonitorFromWindow(Handle, 2) : 0;
+    protected bool IsRestoredToMaximized
+    {
+        get
+        {
+            if (Handle == 0) return false;
+            if (IsZoomed(Handle)) return true;
+            if (!IsIconic(Handle)) return false;
+            var wp = new WindowPlacement { Length = (uint)Marshal.SizeOf<WindowPlacement>() };
+            return GetWindowPlacement(Handle, ref wp) && (wp.Flags & 0x0002 /*WPF_RESTORETOMAXIMIZED*/) != 0;
+        }
+    }
 
     protected bool TopMost { get; set; }
     protected bool ToolWindow { get; set; }
@@ -217,6 +264,16 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (Handle == 0 || hIcon == 0) return;
         SendMessageW(Handle, 0x0080, 0, hIcon);
         SendMessageW(Handle, 0x0080, 1, hIcon);
+    }
+
+    protected void SetInitialBoundsPx(int leftPx, int topPx, float widthDip, float heightDip, uint dpi)
+    {
+        if (Handle != 0) return;
+        _leftPx = leftPx;
+        _topPx = topPx;
+        _widthDip = MathF.Max(100f, widthDip);
+        _heightDip = MathF.Max(40f, heightDip);
+        _dpi = dpi >= 96 ? dpi : 96;
     }
 
     public void SetBoundsPx(int leftPx, int topPx, float widthDip, float heightDip)
@@ -327,13 +384,29 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (next != cur) SetWindowLongPtrW(Handle, GwlExStyle, next);
     }
 
-    public void Show(bool activate = true)
+    public void Show(bool activate = true, bool maximized = false)
     {
         if (_disposed) return;
         EnsureCreated(GetWindowTitle());
-        _visible = true;
-        RenderNow();
-        ShowWindow(Handle, activate && !NoActivate ? SwShow : SwShowNoActivate);
+        if (!_visible)
+        {
+#if SONICROUTE_PLUGINS
+            Product.PluginUi.Window(this, true);
+#endif
+            _visible = true;
+            VisibilityChanged?.Invoke(this, true);
+        }
+        if (maximized)
+        {
+            int before = _renderGeneration;
+            ShowWindow(Handle, SwMaximize);
+            if (_renderGeneration == before) RenderNow();
+        }
+        else
+        {
+            RenderNow();
+            ShowWindow(Handle, activate && !NoActivate ? SwShow : SwShowNoActivate);
+        }
         if (activate && !NoActivate)
         {
             SetForegroundWindow(Handle);
@@ -354,6 +427,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     internal void HideImmediately()
     {
         if (!_visible || Handle == 0) return;
+#if SONICROUTE_PLUGINS
+        PluginInput?.Clear();
+        PluginInput = null;
+        if (_visible) Product.PluginUi.Window(this, false);
+#endif
         _visible = false;
         _paintPending = false;
         CancelAnimationFrame();
@@ -363,6 +441,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         ShowWindow(Handle, SwHide);
         if (_panelPresentation) ResetPanelPresentation();
         OnHidden();
+        VisibilityChanged?.Invoke(this, false);
     }
 
     public void ReleasePointerCapture()
@@ -570,6 +649,20 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         GetMonitorWorkArea(mon, out left, out top, out right, out bottom, out dpi);
     }
 
+    public static void GetMonitorWorkAreaForRect(int rectLeft, int rectTop, int rectRight, int rectBottom,
+        out int left, out int top, out int right, out int bottom, out uint dpi)
+    {
+        var rect = new WinRect { Left = rectLeft, Top = rectTop, Right = rectRight, Bottom = rectBottom };
+        var mon = MonitorFromRect(ref rect, 2 /*MONITOR_DEFAULTTONEAREST*/);
+        GetMonitorWorkArea(mon, out left, out top, out right, out bottom, out dpi);
+    }
+
+    public static nint GetMonitorForRect(int rectLeft, int rectTop, int rectRight, int rectBottom)
+    {
+        var rect = new WinRect { Left = rectLeft, Top = rectTop, Right = rectRight, Bottom = rectBottom };
+        return MonitorFromRect(ref rect, 2 /*MONITOR_DEFAULTTONEAREST*/);
+    }
+
     public static void GetMonitorWorkAreaForWindow(nint hwnd, out int left, out int top, out int right, out int bottom, out uint dpi)
     {
         var mon = hwnd != 0
@@ -632,6 +725,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private void DrawSurface(int wPx, int hPx, bool reserveHeight = false, bool holidayOnly = false)
     {
         _paintPending = false;
+        _renderGeneration++;
         // Keep both the DIB and the D2D DC binding stable across small height changes.
         const int step = 64;
         int bufferHeight = hPx;
@@ -640,7 +734,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         else if (reserveHeight)
             bufferHeight = (hPx + step - 1) / step * step;
         EnsureBackBuffer(wPx, bufferHeight);
-        _target ??= new D2dTarget(D2dSharedContext.Instance);
+        _target ??= new D2dTarget(D2dSharedContext.Instance, PreferSoftwareRendering);
         _target.BeginDraw(_memDc, wPx, bufferHeight, _dpi);
         var editor = ActiveEditor;
         bool editorOpen = editor is { IsOpen: true };
@@ -654,7 +748,14 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         UsedUiLayerCache = false;
         try
         {
+#if SONICROUTE_PLUGINS
+            PluginInput?.Begin();
+#endif
             OnRender(_target, width, height);
+#if SONICROUTE_PLUGINS
+            PluginInput?.End();
+            if (!Product.PluginUi.Active) PluginInput = null;
+#endif
             if (!UsedUiLayerCache && _accessibility != null && InputMap is { } map)
                 _accessibility.Publish(map, new UiRect(0, 0, width, height), DpiScale, InputOffsetY,
                     AccessibleFocusId, AccessibleWindowFocused);
@@ -863,6 +964,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     }
 
     protected virtual string GetWindowTitle() => "SonicRoute";
+    protected virtual bool PreferSoftwareRendering => false;
     protected virtual void OnRender(D2dTarget g, float widthDip, float heightDip) { }
     protected virtual UiRect RenderOverlayBounds => default;
     protected virtual string? RenderOverlayFocusId => null;
@@ -893,6 +995,13 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
     protected virtual bool ActivateFocused(UiHitItem item, UiPointerEventArgs e) => false;
     protected virtual bool ConsumeMouseActivationClick(int mouseMessage) => false;
+#if SONICROUTE_PLUGINS
+    private void DispatchDown(UiPointerEventArgs e) { if (PluginInput?.Down(e) != true) OnPointerDown(e); }
+    private void DispatchUp(UiPointerEventArgs e) { if (PluginInput?.Up(e) != true) OnPointerUp(e); }
+#else
+    private void DispatchDown(UiPointerEventArgs e) => OnPointerDown(e);
+    private void DispatchUp(UiPointerEventArgs e) => OnPointerUp(e);
+#endif
     protected virtual void OnPointerDown(UiPointerEventArgs e) { }
     protected virtual void OnPointerUp(UiPointerEventArgs e) { }
     protected virtual void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal) { }
@@ -904,6 +1013,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     protected virtual void OnResized(float widthDip, float heightDip) { }
     protected virtual InlineEditHost? ActiveEditor => null;
     protected virtual void OnMoved(int leftPx, int topPx) { }
+    protected virtual void OnExitSizeMove() { }
     protected virtual void OnCaptureLost() { }
     protected virtual void OnWindowStateChanged(bool minimized, bool maximized) { }
     protected virtual void OnFilesDropped(string[] paths, float xDip, float yDip) { }
@@ -919,6 +1029,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     [UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvStdcall) })]
     private static nint WndProc(nint hwnd, uint msg, nuint wParam, nint lParam)
     {
+        // CreateWindowEx sends this before Instances is populated. The whole layered
+        // surface is client space, including the resize frame from WS_THICKFRAME.
+        if (msg == WmNcCalcSize) return 0;
         if (!Instances.TryGetValue(hwnd, out var win))
             return DefWindowProcW(hwnd, msg, wParam, lParam);
 
@@ -927,10 +1040,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
         switch (msg)
         {
-            case WmNcCalcSize:
-                if (wParam != 0) return 0; // Borderless frameless layered window even with WS_THICKFRAME
-                break;
-
             case WmGetMinMaxInfo:
                 if (win.Resizable)
                 {
@@ -940,8 +1049,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     mmi.MaxSize = new Point { X = Math.Max(100, work.Right - work.Left), Y = Math.Max(100, work.Bottom - work.Top) };
                     mmi.MinTrackSize = new Point
                     {
-                        X = (int)MathF.Round(win._minWidthDip * win.DpiScale),
-                        Y = (int)MathF.Round(win._minHeightDip * win.DpiScale),
+                        X = Math.Min(mmi.MaxSize.X, (int)MathF.Round(win._minWidthDip * win.DpiScale)),
+                        Y = Math.Min(mmi.MaxSize.Y, (int)MathF.Round(win._minHeightDip * win.DpiScale)),
                     };
                     Marshal.StructureToPtr(mmi, lParam, false);
                     return 0;
@@ -1031,6 +1140,15 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win.UpdateFrameMonitor(refreshRate: true);
                 break;
 
+            case WmEnterSizeMove:
+                win.IsInSizeMove = true;
+                return 0;
+
+            case WmExitSizeMove:
+                win.IsInSizeMove = false;
+                win.OnExitSizeMove();
+                return 0;
+
             case WmMove:
                 if (win._panelPresentation && win._presentingBounds) return 0;
                 if (!win.IsMinimized && !IsIconic(hwnd))
@@ -1058,6 +1176,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
+#if SONICROUTE_PLUGINS
+                        Product.PluginUi.Window(win, false);
+                        win.PluginInput?.Clear();
+                        win.PluginInput = null;
+#endif
                         win._paintPending = false;
                         win.CancelAnimationFrame();
                         win.ReleaseAccessibility();
@@ -1067,6 +1190,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 }
                 bool wasMin = win.IsMinimized;
                 win.IsMinimized = false;
+#if SONICROUTE_PLUGINS
+                if (wasMin) Product.PluginUi.Window(win, true);
+#endif
                 if (GetWindowRect(hwnd, out var swr))
                 {
                     win._leftPx = swr.Left - win._frameX;
@@ -1116,9 +1242,21 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 (float x, float y) = ExtractPoint(lParam, win.DpiScale);
                 (win._pointerX, win._pointerY) = (x, y);
                 win.UpdateScrollRepeat(false);
+#if SONICROUTE_PLUGINS
+                if (win.PluginInput?.Move(x, y) == true)
+                {
+                    if (win.PluginInput?.ActiveCursor is { } dragCursor) win.SetCursorKind(dragCursor);
+                    return 0;
+                }
+                win.OnPointerMove(x, y, ((uint)wParam & 0x0001) != 0);
+                if (win.PluginInput?.ActiveCursor is { } pluginCursor) win.SetCursorKind(pluginCursor);
+                if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
+                    (win.PluginInput?.Tooltip ?? win.InputMap?.HitTest(x, y - win.InputOffsetY)) is { Tooltip.Length: > 0 } hovered)
+#else
                 win.OnPointerMove(x, y, ((uint)wParam & 0x0001) != 0);
                 if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
                     win.InputMap?.HitTest(x, y - win.InputOffsetY) is { Tooltip.Length: > 0 } hovered)
+#endif
                 {
                     win._tooltip ??= new WindowTooltip(hwnd);
                     win._tooltip.Move(hovered, wParam, lParam);
@@ -1130,6 +1268,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             case WmMouseLeave:
                 win._tooltip?.Clear();
                 win._trackingLeave = false;
+#if SONICROUTE_PLUGINS
+                win.PluginInput?.Leave();
+#endif
                 win.OnPointerLeave();
                 return 0;
 
@@ -1170,7 +1311,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 }
                 win._leftClickCount = msg == WmLButtonDblClk ? 2 : 1;
                 win.HoldPanelPosition();
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, win._leftClickCount));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, win._leftClickCount));
                 return 0;
 
             case WmLButtonUp:
@@ -1182,7 +1323,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win._leftClickCount = 0;
                 ReleaseCapture();
                 if (win.Handle != hwnd || !win._visible) return 0;
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, clicks));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Left, clicks));
                 win.ResumePanelPosition();
                 return 0;
 
@@ -1192,23 +1333,23 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win.Handle != hwnd || !win._visible) return 0;
                 win._rightPointerDown = true;
                 win.HoldPanelPosition();
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
                 return 0;
 
             case WmRButtonUp:
                 if (!win._rightPointerDown) return 0;
                 win._rightPointerDown = false;
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Right, 1));
                 win.ResumePanelPosition();
                 return 0;
 
             case WmMButtonDown:
                 if (!win.NoActivate) SetFocus(hwnd);
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
                 return 0;
 
             case WmMButtonUp:
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, UiMouseButton.Middle, 1));
                 return 0;
 
             case WmXButtonDown:
@@ -1216,7 +1357,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (!win.NoActivate) SetFocus(hwnd);
                 int xbtn = (int)(((uint)wParam >> 16) & 0xFFFF);
                 var btn = xbtn == 2 ? UiMouseButton.XButton2 : UiMouseButton.XButton1;
-                win.OnPointerDown(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
+                win.DispatchDown(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
                 return 1;
             }
 
@@ -1224,7 +1365,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             {
                 int xbtn = (int)(((uint)wParam >> 16) & 0xFFFF);
                 var btn = xbtn == 2 ? UiMouseButton.XButton2 : UiMouseButton.XButton1;
-                win.OnPointerUp(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
+                win.DispatchUp(MakePointerArgs(wParam, lParam, win.DpiScale, btn, 1));
                 return 1;
             }
 
@@ -1234,6 +1375,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     win._leftClickCount = 0;
                     win._rightPointerDown = false;
                     win.StopScrollRepeat();
+#if SONICROUTE_PLUGINS
+                    if (win.PluginInput is { } plugin) plugin.Press = null;
+#endif
                     win.OnCaptureLost();
                     win.ResumePanelPosition();
                 }
@@ -1245,6 +1389,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
             case WmCancelMode:
             case WmKillFocus:
+#if SONICROUTE_PLUGINS
+                win.PluginInput?.LostFocus();
+#endif
                 win.OnFocusLost();
                 if (win.InputMap is { ShowFocus: true } oldFocus)
                 {
@@ -1266,6 +1413,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 var pt = new Point { X = unchecked((short)((long)lParam & 0xFFFF)), Y = unchecked((short)(((long)lParam >> 16) & 0xFFFF)) };
                 ScreenToClient(hwnd, ref pt);
                 short delta = unchecked((short)((long)wParam >> 16));
+#if SONICROUTE_PLUGINS
+                if (win.PluginInput?.Wheel(pt.X / win.DpiScale, pt.Y / win.DpiScale, delta / 120f, msg == WmMouseHWheel) == true) return 0;
+#endif
                 win.OnMouseWheel(pt.X / win.DpiScale, pt.Y / win.DpiScale, delta / 120f, msg == WmMouseHWheel);
                 return 0;
             }
@@ -1275,6 +1425,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             {
                 win._tooltip?.Clear();
                 bool ctrl = GetKeyState(0x11) < 0, shift = GetKeyState(0x10) < 0, alt = GetKeyState(0x12) < 0;
+#if SONICROUTE_PLUGINS
+                if (win.PluginInput?.Key((int)wParam, ctrl, shift, alt, true) == true) return 0;
+#endif
                 if (win.OnKeyDown((int)wParam, ctrl, shift, alt))
                     return 0;
                 if (msg == WmKeyDown && !ctrl && !alt && win._leftClickCount == 0 && win.InputMap is { } inputs)
@@ -1305,6 +1458,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 break;
             }
             case WmKeyUp:
+#if SONICROUTE_PLUGINS
+                if (win.PluginInput?.Key((int)wParam, false, false, false, false) == true) return 0;
+#endif
                 if (win.OnKeyUp((int)wParam)) return 0;
                 if ((int)wParam == win._armedKey && win._armedKeyTarget is string armed)
                 {
@@ -1320,7 +1476,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 break;
 
             case WmChar:
+#if SONICROUTE_PLUGINS
+                if (win.PluginInput?.Character((char)wParam) != true) win.OnChar((char)(wParam & 0xFFFF));
+#else
                 win.OnChar((char)(wParam & 0xFFFF));
+#endif
                 return 0;
 
             case WmActivate:
@@ -1341,10 +1501,18 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win.ReleasePointerCapture();
                 win.ReleaseAccessibility();
                 Instances.Remove(hwnd);
+                bool wasShown = win._visible;
+#if SONICROUTE_PLUGINS
+                win.PluginInput?.Clear();
+                win.PluginInput = null;
+                if (wasShown) Product.PluginUi.Window(win, false);
+#endif
                 win._visible = false;
+                win.IsInSizeMove = false;
                 if (win._panelPresentation) win.ResetPanelPresentation();
                 win.ReleaseRenderResources();
                 win.Handle = 0;
+                if (wasShown) VisibilityChanged?.Invoke(win, false);
                 win.OnClosed();
                 return 0;
         }
@@ -1381,6 +1549,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             UiCursorKind.SizeWE => 32644,
             UiCursorKind.SizeNWSE => 32642,
             UiCursorKind.SizeNESW => 32643,
+            UiCursorKind.Crosshair => 32515,
+            UiCursorKind.SizeAll => 32646,
             _ => 32512,
         };
         SetCursor(LoadCursorW(0, new nint(id)));
@@ -1439,6 +1609,16 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct MinMaxInfo { public Point Reserved, MaxSize, MaxPosition, MinTrackSize, MaxTrackSize; }
     [StructLayout(LayoutKind.Sequential)]
+    private struct WindowPlacement
+    {
+        public uint Length;
+        public uint Flags;
+        public uint ShowCmd;
+        public Point MinPosition;
+        public Point MaxPosition;
+        public WinRect NormalPosition;
+    }
+    [StructLayout(LayoutKind.Sequential)]
     private struct BitmapInfoHeader
     {
         public uint BiSize; public int BiWidth, BiHeight; public ushort BiPlanes, BiBitCount;
@@ -1495,6 +1675,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     [DllImport("gdi32.dll")] private static extern nint SelectObject(nint hdc, nint obj);
     [DllImport("gdi32.dll")] private static extern bool DeleteObject(nint obj);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint hwnd, out WinRect rect);
+    [DllImport("user32.dll")] private static extern bool GetWindowPlacement(nint hwnd, ref WindowPlacement placement);
     [DllImport("user32.dll")] private static extern nint GetWindowLongPtrW(nint hwnd, int idx);
     [DllImport("user32.dll")] private static extern nint SetWindowLongPtrW(nint hwnd, int idx, nint val);
     [DllImport("shell32.dll")] private static extern void DragAcceptFiles(nint hwnd, bool accept);

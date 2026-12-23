@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "Name \u0026 Relay",
   "WindowsLink.Off": "Aus",
   "WindowsLink.On": "Ein",
-  "WindowsLink.ConnectedCount": "{0} verbunden"
+  "WindowsLink.ConnectedCount": "{0} verbunden",
+  "WindowsLink.File.PermissionsTitle": "Lokale Dateifreigabe-Berechtigungen",
+  "WindowsLink.File.PermissionsHint": "Unabhängig von der Audiofreigabe und standardmäßig aus. Aktiviert können gekoppelte PCs Dateien in Ihren Empfangsordner senden und nur unten freigegebene lokale Ordner durchsuchen.",
+  "WindowsLink.File.SystemDrive": "Bei Freigabe des Systemlaufwerks {0} können gekoppelte PCs alle für Sie lesbaren Dateien ansehen und kopieren, auch persönliche Daten. Ganzes Laufwerk freigeben?",
+  "WindowsLink.File.SharedFoldersTitle": "Freigegebene Ordner",
+  "WindowsLink.File.AddSharedFolder": "Ordner hinzufügen",
+  "WindowsLink.File.RemoveSharedFolder": "Freigegebenen Ordner entfernen",
+  "WindowsLink.File.NoSharedFolders": "Keine freigegebenen Ordner hinzugefügt (gekoppelte PCs können nur Dateien in Ihren Empfangsordner senden).",
+  "WindowsLink.File.SharedRoots": "Freigegebene Ordner",
+  "WindowsLink.File.RemoteDisabled": "Die Dateifreigabe ist auf dem entfernten PC deaktiviert.",
+  "WindowsLink.File.RemoteNoSharedFolders": "Der entfernte PC hat noch keine Ordner freigegeben."
 }

@@ -14,7 +14,7 @@ internal static class NativeProgram
         {
             using var process = Process.GetCurrentProcess();
             int pid = process.Id;
-            var outputs = AudioService.GetDevices(EDataFlow.eRender);
+            var outputs = LegacyAudioCatalog.GetDevices(EDataFlow.eRender);
             Check(outputs.Count > 0, "read real output endpoints");
             var system = SystemVolumeService.ReadState();
             Check(system.Volume >= 0 && system.Volume <= 100, "read real default endpoint without writing");
@@ -32,7 +32,7 @@ internal static class NativeProgram
             bool restored = false;
             try
             {
-                Check(AudioService.GetApps(true).Any(app => app.ProcessId == pid), "real app enumeration retains test session");
+                Check(LegacyAudioCatalog.GetApps(true).Any(app => app.ProcessId == pid), "real app enumeration retains test session");
                 Check(SessionVolumeService.SetVolumePercent(pid, 37), "set only own session volume");
                 Check(SessionVolumeService.ReadState(pid).Volume == 37, "combined real own-session readback");
                 Check(SessionVolumeService.SetMute(pid, true) && SessionVolumeService.ReadState(pid).Muted, "mute and read only own silent session");

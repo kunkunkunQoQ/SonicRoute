@@ -5,9 +5,14 @@ param(
     [string]$OutputRoot, [string]$VsRoot, [string]$ToolCache, [string]$Dotnet,
     [string]$PublishDirectory,
     [ValidateSet('Stable','Beta')][string]$Channel = 'Stable',
-    [switch]$ExcludeHolidays
+    [switch]$ExcludeHolidays,
+    [switch]$IncludeHolidays,
+    [switch]$ExcludePlugins,
+    [switch]$IncludePlugins
 )
 $ErrorActionPreference = 'Stop'
+if ($IncludeHolidays -and $ExcludeHolidays) { throw 'Specify either -IncludeHolidays or -ExcludeHolidays.' }
+if ($IncludePlugins -and $ExcludePlugins) { throw 'Specify either -IncludePlugins or -ExcludePlugins.' }
 $repository = Split-Path -Parent $PSScriptRoot
 . (Join-Path $repository 'packaging\WorkspaceOutputs.ps1')
 $outputsRoot = Resolve-WorkspaceOutputsRoot -StartPath $repository
@@ -23,8 +28,9 @@ if (!$ToolCache) {
     $existingCache = Resolve-SharedToolchainDirectory -OutputsRoot $outputsRoot
     if (!$ToolCache -and (Test-Path -LiteralPath $existingCache -PathType Container)) { $ToolCache = $existingCache }
 }
-$includeHolidays = if ($ExcludeHolidays) { 'false' } else { 'true' }
-$variant = if ($ExcludeHolidays) { "$Edition-$Architecture-noholidays" } else { "$Edition-$Architecture" }
+$holidays = if ($IncludeHolidays) { 'true' } else { 'false' }
+$plugins = if ($IncludePlugins) { 'true' } elseif ($ExcludePlugins) { 'false' } elseif ($Channel -eq 'Beta') { 'true' } else { 'false' }
+$variant = "$Edition-$Architecture"
 $build = Join-Path $OutputRoot "build/$variant"
 $publish = if ($PublishDirectory) {
     $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($PublishDirectory)
@@ -36,7 +42,7 @@ Push-Location -LiteralPath $repository
 try {
     . (Join-Path $PSScriptRoot 'Set-Phase1Toolchain.ps1') -Architecture $Architecture -VsRoot $VsRoot -ToolCache $ToolCache
     & $Dotnet publish Native/Product/Product.csproj -c Release -r "win-$Architecture" `
-        "-p:SonicRouteEdition=$Edition" "-p:SonicRouteReleaseChannel=$Channel" "-p:SonicRouteIncludeHolidays=$includeHolidays" "-p:ArtifactsPath=$build" -p:IlcUseEnvironmentalTools=true -o $publish *> $log
+        "-p:SonicRouteEdition=$Edition" "-p:SonicRouteReleaseChannel=$Channel" "-p:SonicRouteIncludeHolidays=$holidays" "-p:SonicRouteIncludePlugins=$plugins" "-p:ArtifactsPath=$build" -p:IlcUseEnvironmentalTools=true -o $publish *> $log
     if ($LASTEXITCODE) { Get-Content $log -Tail 20 | Write-Host; throw "Publish failed ($LASTEXITCODE). See $log." }
     if (Select-String -LiteralPath $log -Pattern '\bIL[23]\d{3}\s*:' -Quiet) {
         throw "Review AOT or trimming diagnostics in $log."

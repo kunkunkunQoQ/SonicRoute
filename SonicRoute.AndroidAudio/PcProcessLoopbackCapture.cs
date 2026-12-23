@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 using SonicRoute.Native.Audio;
 
 namespace SonicRoute.AndroidAudio;
@@ -9,7 +11,8 @@ internal static class PcProcessLoopbackCapture
     internal const string CaptureSessionId = ProcessCaptureIdentity.SessionId;
 
     internal static async Task RunMtaCaptureLoopAsync(int processId, Stream destination, CancellationToken token,
-        Action? onProcessExited, Action<int, int>? onPacketStreamed = null, Action? onStarted = null, bool excludeProcessTree = false)
+        Action? onProcessExited, Action<int, int>? onPacketStreamed = null, Action? onStarted = null, bool excludeProcessTree = false,
+        Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>>? render = null)
     {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token);
         using var queue = new CapturedPcmQueue(CapturedPcm.SampleRate / 8);
@@ -42,6 +45,7 @@ internal static class PcProcessLoopbackCapture
             }
             finally { stop.Cancel(); }
         }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        byte[] pcm16Buffer = ArrayPool<byte>.Shared.Rent(4096);
         try
         {
             const int rate = CapturedPcm.SampleRate;
@@ -59,8 +63,23 @@ internal static class PcProcessLoopbackCapture
                 }
                 try
                 {
-                    int offset = Math.Max(0, packet.Frames - rate * 40 / 1000) * CapturedPcm.FrameBytes;
-                    ReadOnlyMemory<byte> bytes = packet.Bytes[offset..];
+                    int skipFrames = Math.Max(0, packet.Frames - rate * 40 / 1000);
+                    int takeFrames = packet.Frames - skipFrames;
+                    int pcm16Bytes = takeFrames * CapturedPcm.Pcm16FrameBytes;
+                    if (pcm16Bytes <= 0) continue;
+                    if (pcm16Buffer.Length < pcm16Bytes)
+                    {
+                        ArrayPool<byte>.Shared.Return(pcm16Buffer);
+                        pcm16Buffer = ArrayPool<byte>.Shared.Rent(pcm16Bytes);
+                    }
+                    var dst = pcm16Buffer.AsSpan(0, pcm16Bytes);
+                    if (packet.Silent) dst.Clear();
+                    else ProcessLoopbackSupport.FloatToPcm16(
+                        packet.Span.Slice(skipFrames * CapturedPcm.Channels, takeFrames * CapturedPcm.Channels),
+                        MemoryMarshal.Cast<byte, short>(dst));
+                    ReadOnlyMemory<byte> bytes = pcm16Buffer.AsMemory(0, pcm16Bytes);
+                    if (render != null) bytes = render(bytes);
+                    if (bytes.IsEmpty) continue;
                     int sent = bytes.Length;
                     if (destination is SrapPcmOutput srap)
                         sent = await srap.WriteLiveAsync(bytes, packet.Timing.EarliestTime + maxAge, stop.Token).ConfigureAwait(false);
@@ -75,6 +94,7 @@ internal static class PcProcessLoopbackCapture
         catch (OperationCanceledException) when (stop.IsCancellationRequested && !token.IsCancellationRequested) { }
         finally
         {
+            ArrayPool<byte>.Shared.Return(pcm16Buffer);
             stop.Cancel();
             if (source != null) source.Exited -= SourceExited;
             try { await capture.ConfigureAwait(false); }

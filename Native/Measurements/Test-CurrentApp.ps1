@@ -22,7 +22,7 @@ $serverExe=Join-Path $install 'SonicRoute.exe'
 $sourceExe=Join-Path $root "$sourceName.exe"
 Copy-Item -LiteralPath $Executable -Destination $serverExe
 Copy-Item -LiteralPath $AudioSource -Destination $sourceExe
-[ordered]@{Language='zh-CN';StartMinimized=$true;AutoCheckUpdates=$false;Hotkeys=@{};TrayWheelPaused=$true;DefaultAppMode='fixed';FixedAppName=$sourceName}|ConvertTo-Json|Set-Content "$data/config.json" -Encoding utf8
+[ordered]@{Language='zh-CN';StartPanelOnStart=$false;AutoCheckUpdates=$false;Hotkeys=@{};TrayWheelPaused=$true;DefaultAppMode='fixed';FixedAppName=$sourceName}|ConvertTo-Json|Set-Content "$data/config.json" -Encoding utf8
 function Start-Child([string]$exe,[string[]]$arguments){
     $info=[Diagnostics.ProcessStartInfo]::new($exe)
     $info.UseShellExecute=$false;$info.CreateNoWindow=$true;$info.WorkingDirectory=$root

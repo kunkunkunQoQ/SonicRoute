@@ -1,3 +1,6 @@
+#if BASELINE
+global using LegacyAudioCatalog = SonicRoute.Core.AudioService;
+#endif
 using System.Diagnostics;
 using SonicRoute.Core;
 using SonicRoute.Core.Interop;
@@ -141,37 +144,37 @@ internal static partial class Program
         Case("app enumeration avoids device display properties and repeated lookup", () =>
         {
             Boundary.Add(EDataFlow.eRender, new Session(106)); Boundary.Add(EDataFlow.eCapture, new Session(107));
-            Assert(AudioService.GetApps(true).Count == 2, "application list");
+            Assert(LegacyAudioCatalog.GetApps(true).Count == 2, "application list");
             Metric("appEnumerationPropertyStores", Boundary.Properties, 2, 0);
             Metric("appEnumerationDeviceLookups", Boundary.Lookups, 2, 0);
         });
         Case("device display enumeration still reads friendly name", () =>
         {
             Boundary.Add(EDataFlow.eRender);
-            Assert(AudioService.GetDevices(EDataFlow.eRender)[0].DisplayName == "设备 名称" && Boundary.Properties == 1, "device name");
+            Assert(LegacyAudioCatalog.GetDevices(EDataFlow.eRender)[0].DisplayName == "设备 名称" && Boundary.Properties == 1, "device name");
         });
         Case("app aggregation keeps active state and demand-loaded icon metadata", () =>
         {
             var a = new Session(108) { State = AudioSessionState.Inactive }; var b = new Session(108);
             Boundary.Add(EDataFlow.eRender, a); Boundary.Add(EDataFlow.eCapture, b);
-            AudioService.SetAppIconMetadataEnabled(false);
-            var apps = AudioService.GetApps(true);
+            LegacyAudioCatalog.SetAppIconMetadataEnabled(false);
+            var apps = LegacyAudioCatalog.GetApps(true);
             Assert(apps.Count == 1 && apps[0].HasActiveSession && a.IconReads + b.IconReads == 0, "aggregation or icon disabled");
-            AudioService.SetAppIconMetadataEnabled(true);
-            apps = AudioService.GetApps(true);
+            LegacyAudioCatalog.SetAppIconMetadataEnabled(true);
+            apps = LegacyAudioCatalog.GetApps(true);
             Assert(apps[0].IconPath != null && a.IconReads + b.IconReads == 1, "session icon metadata");
-            AudioService.SetAppIconMetadataEnabled(false);
+            LegacyAudioCatalog.SetAppIconMetadataEnabled(false);
         });
         Case("expired and system-process sessions remain excluded", () =>
         {
             Boundary.Add(EDataFlow.eRender, new Session(0), new Session(109) { State = AudioSessionState.Expired }, new Session(110));
-            Assert(AudioService.GetApps(true).Single().ProcessId == 110, "filter changed");
+            Assert(LegacyAudioCatalog.GetApps(true).Single().ProcessId == 110, "filter changed");
         });
         Case("ordinary app cache hit avoids enumeration", () =>
         {
             Boundary.Add(EDataFlow.eRender, new Session(111));
-            var first = AudioService.GetApps(true); Boundary.ClearCounts();
-            Assert(ReferenceEquals(first, AudioService.GetApps()) && Boundary.Enumerators == 0, "cache miss");
+            var first = LegacyAudioCatalog.GetApps(true); Boundary.ClearCounts();
+            Assert(ReferenceEquals(first, LegacyAudioCatalog.GetApps()) && Boundary.Enumerators == 0, "cache miss");
         });
         Case("input mute still forces post-write discovery and validation", () =>
         {
@@ -273,12 +276,12 @@ internal static partial class Program
         });
         Case("failed device enumeration does not publish empty app cache", () =>
         {
-            Boundary.Add(EDataFlow.eRender, new Session(155)); AudioService.GetApps(true);
+            Boundary.Add(EDataFlow.eRender, new Session(155)); LegacyAudioCatalog.GetApps(true);
             Boundary.ScanFailure = -1;
-            try { AudioService.GetApps(true); throw new Exception("scan failure swallowed"); }
+            try { LegacyAudioCatalog.GetApps(true); throw new Exception("scan failure swallowed"); }
             catch (InvalidOperationException) { }
             Boundary.ScanFailure = 0;
-            Assert(AudioService.GetApps(true).Count == 1, "cache recovery");
+            Assert(LegacyAudioCatalog.GetApps(true).Count == 1, "cache recovery");
         });
         Case("default role failure is reported and policy released", () =>
         {

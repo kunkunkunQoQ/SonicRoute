@@ -24,7 +24,7 @@ namespace SonicRoute.Core
             try
             {
                 IMMDevice device;
-                int hr = string.IsNullOrWhiteSpace(deviceId)
+                int hr = deviceId == null || string.IsNullOrWhiteSpace(deviceId)
                     ? enumerator.GetDefaultAudioEndpoint(EDataFlow.eRender, ERole.eConsole, out device)
                     : enumerator.GetDevice(deviceId, out device);
                 if (hr < 0 || device == null) return null;

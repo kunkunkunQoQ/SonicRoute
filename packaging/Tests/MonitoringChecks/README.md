@@ -1,8 +1,8 @@
 # Monitoring checks
 
 Build `Checks.csproj` for the desired target framework. The prepare script copies
-the product monitoring sources and replaces only native object construction and
-COM release boundaries with managed fixtures. No user audio state is accessed.
+the [legacy monitoring fixtures](../LegacyAudio/README.md) and replaces only native object construction and
+COM release boundaries with managed fixtures. The managed checks do not access user audio state. The separate Native project exercises real Windows audio interfaces. Current product monitoring uses [PanelPeakMeter](../../../Native/Product/Audio/PanelPeakMeter.cs) and [AudioObservation](../../../Native/Product/Audio/AudioObservation.cs).
 
 - `--panel-performance`: stable target reuse, dirty/explicit device selection,
   filter replacement, notification arrival during an in-flight read, registration

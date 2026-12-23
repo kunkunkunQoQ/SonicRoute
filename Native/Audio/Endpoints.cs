@@ -5,7 +5,8 @@ namespace SonicRoute.Native.Audio;
 
 internal enum Flow { Render, Capture }
 internal enum Role { Console, Multimedia, Communications }
-internal sealed record Endpoint(string Id, string Name, string? VisibilityId = null)
+internal sealed record Endpoint(string Id, string Name, string? VisibilityId = null,
+    int? SampleRate = null, int? Channels = null, int? BitsPerSample = null)
 {
     internal string PreferenceId => VisibilityId ?? Id;
 }
@@ -32,20 +33,42 @@ internal sealed unsafe class Endpoints : IDisposable
         try { return Marshal.PtrToStringUni(value)!; }
         finally { Marshal.FreeCoTaskMem(value); }
     }
-    internal static string ReadName(Com device)
+    internal static (string Name, int? Rate, int? Channels, int? Bits) ReadProperties(Com device)
     {
         nint value = 0;
         Com.Check(((delegate* unmanaged[Stdcall]<nint,uint,nint*,int>)device.Slot(4))(device.Handle,0,&value), "OpenPropertyStore");
         using var store = new Com(value);
-        PropertyKey key = new() { Format = new("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
+        string friendly = "";
+        PropertyKey nameKey = new() { Format = new("A45C254E-DF1C-4EFD-8020-67D146A850E0"), Id = 14 };
         PropVariant name = default;
         try
         {
-            Com.Check(((delegate* unmanaged[Stdcall]<nint,PropertyKey*,PropVariant*,int>)store.Slot(5))(store.Handle,&key,&name),"GetValue(friendly name)");
-            return name.Type == 31 ? Marshal.PtrToStringUni(name.Value) ?? "" : "";
+            if (((delegate* unmanaged[Stdcall]<nint,PropertyKey*,PropVariant*,int>)store.Slot(5))(store.Handle,&nameKey,&name) >= 0 && name.Type == 31)
+                friendly = Marshal.PtrToStringUni(name.Value) ?? "";
         }
         finally { NativeMethods.PropVariantClear(&name); }
+
+        int? rate = null, channels = null, bits = null;
+        PropertyKey fmtKey = new() { Format = new("F19F064D-082C-4E27-BC73-6882A1BB8E4C"), Id = 0 };
+        PropVariant fmt = default;
+        try
+        {
+            if (((delegate* unmanaged[Stdcall]<nint,PropertyKey*,PropVariant*,int>)store.Slot(5))(store.Handle,&fmtKey,&fmt) >= 0 &&
+                fmt.Type == 65 /*VT_BLOB*/ && fmt.BlobSize >= 18 && fmt.Blob != 0)
+            {
+                var wave = *(PcmFormat*)fmt.Blob;
+                if (wave.Rate > 0) rate = (int)wave.Rate;
+                if (wave.Channels > 0) channels = wave.Channels;
+                if (wave.Bits > 0) bits = wave.Bits;
+            }
+        }
+        catch { }
+        finally { NativeMethods.PropVariantClear(&fmt); }
+        return (friendly, rate, channels, bits);
     }
+
+    internal static string ReadName(Com device) => ReadProperties(device).Name;
+
     internal List<Endpoint> Active(Flow flow)
     {
         nint ptr = 0;
@@ -60,11 +83,12 @@ internal sealed unsafe class Endpoints : IDisposable
             using var device = new Com(ptr);
             string id;
             try { id = Id(device); }
-            catch (COMException) { continue; } // An unplugged item must not hide its siblings.
-            string name;
-            try { name = ReadName(device); }
-            catch (COMException) { name = ""; } // The stable endpoint ID is usable without its friendly name.
-            result.Add(new(id, name));
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ActiveId", ex); continue; } // An unplugged item must not hide its siblings.
+            string name = "";
+            int? rate = null, channels = null, bits = null;
+            try { (name, rate, channels, bits) = ReadProperties(device); }
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ReadName", ex); } // The stable endpoint ID is usable without its friendly name.
+            result.Add(new(id, name, null, rate, channels, bits));
         }
         return result;
     }
@@ -116,7 +140,7 @@ internal sealed unsafe class Endpoints : IDisposable
                 pid = control2.UInt32(14);
                 state = control.UInt32(3);
             }
-            catch (COMException) { complete = false; continue; } // The session can disappear during enumeration.
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.VisitSession", ex); complete = false; continue; } // The session can disappear during enumeration.
             visit(pid, state, control);
         }
         return complete;

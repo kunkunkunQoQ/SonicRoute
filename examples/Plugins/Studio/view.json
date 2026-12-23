@@ -1,0 +1,37 @@
+{
+  "type":"ui.set_view","id":"studio",
+  "ui":{
+    "slot":"main.sidebar","tray":true,
+    "title":"Monitor",
+    "titles":{"zh-CN":"信号监测","zh-TW":"訊號監測","ja-JP":"モニター","ko-KR":"모니터","fr-FR":"Moniteur","de-DE":"Monitor","es-ES":"Monitor","ru-RU":"Монитор"},
+    "nav":{"group":"Signal Studio","order":10,"path":"M 2 12 L 6 12 L 9 4 L 13 20 L 16 9 L 18 12 L 22 12","badgeColor":"#36D5AB"},
+    "state":{"bands":3,"peak":0,"visible":true,"eq":"0.25,0.65,0.42,0.82,0.57","gain0":50,"gain1":60,"gain2":75},
+    "styles":{"control":{"radius":9,"background":"@surface.card","hover":{"background":"@surface.alt","border":"@accent"}}},
+    "components":{"fader":{"type":"value_slider","id":"gain$index","$bind":"$arg.key","style":"control","weight":1}},
+    "root":{"type":"scroll","gap":12,"padding":12,"children":[
+      {"type":"row","height":36,"align":"center","children":[
+        {"type":"text","text":"SIGNAL  /  STUDIO","weight":1,"style":{"fontSize":19,"fontWeight":700}},
+        {"type":"toggle","text":"FFT","$bind":"visible","width":92},
+        {"type":"secondary_button","id":"reset","text":"Reset","onClick":"reset","width":86},
+        {"type":"accent_button","text":"FFT ↗","openPage":"analyzer","width":84}
+      ]},
+      {"type":"stack","height":122,"style":{"radius":14,"clip":true,"background":"#11223A","gradient":"#123A45"},"children":[
+        {"type":"spectrum","when":"visible","style":{"accent":"#58E4CB","margin":12}},
+        {"type":"canvas","id":"art","height":40,"width":226,"anchor":"top-left","x":12,"y":8},
+        {"type":"canvas","id":"pixels","width":96,"height":32,"anchor":"top-right","x":-12,"y":12}
+      ]},
+      {"type":"meter","height":16},
+      {"type":"split","height":114,"children":[
+        {"type":"curve","weight":3,"$bind":"eq","style":{"background":"@surface.card","radius":9,"border":"@border","margin":4}},
+        {"type":"knob","weight":1,"$bind":"gain0","style":{"radius":12}}
+      ]},
+      {"type":"row","height":36,"children":[{"for":"bands","template":{"use":"fader","args":{"key":"gain$index"}}}]},
+      {"type":"row","height":34,"gap":10,"align":"center","children":[
+        {"type":"text","text":"GAIN 1","width":60},
+        {"type":"tabs","$bind":"gain0","options":["0","25","50","75","100"],"weight":1,"style":{"transition":180}},
+        {"type":"numeric","text":"Gain 1","$bind":"gain0","width":76}
+      ]},
+      {"type":"text","$bind":"message","text":"EQ • 48 kHz","tabular-nums":true,"style":{"color":"@text.secondary"}}
+    ]}
+  }
+}

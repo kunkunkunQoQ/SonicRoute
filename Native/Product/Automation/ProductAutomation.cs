@@ -15,6 +15,7 @@ internal sealed partial class ProductAutomation(ApplicationHost host, NativeAppl
     private ProductMicMonitor? microphones;
     private static readonly IReadOnlyDictionary<string, string> EmptyStatuses = new Dictionary<string, string>(StringComparer.Ordinal);
 
+    internal ProductAudio Audio => audio;
     internal bool NeedsForeground => resident && AutoRuleService.WatchesForeground;
     internal IReadOnlyDictionary<string, string> HotkeyStatuses => hotkeys?.RegistrationStatus ?? EmptyStatuses;
     internal string? ProcessName(int pid, nint hwnd = 0)
@@ -55,6 +56,44 @@ internal sealed partial class ProductAutomation(ApplicationHost host, NativeAppl
 
     internal bool TryPost(Action work) => window.TryPost(() => context.Enter(work));
     internal IDisposable ScheduleOnce(TimeSpan delay, Action work) => window.ScheduleOnce(delay, () => context.Enter(work));
+    internal bool IsDeviceOnline(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return false;
+        string clean = target.Trim();
+        try
+        {
+            var render = audio.RenderDevicesWithPhone(includePhoneCurrent: true);
+            foreach (var d in render)
+                if (Same(d.Id, clean) || Same(d.PreferenceId, clean) ||
+                    d.Name.Contains(clean, StringComparison.OrdinalIgnoreCase))
+                    return true;
+            foreach (var d in ProductAudio.Devices(SonicRoute.Native.Audio.Flow.Capture))
+                if (Same(d.Id, clean) || d.Name.Contains(clean, StringComparison.OrdinalIgnoreCase))
+                    return true;
+        }
+        catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("Automation.IsDeviceOnline", ex); }
+        return false;
+    }
+
+    internal bool IsProcessRunning(string target)
+    {
+        if (string.IsNullOrWhiteSpace(target)) return false;
+        string clean = Path.GetFileName(target.Trim());
+        if (clean.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) clean = clean[..^4];
+        if (string.IsNullOrEmpty(clean)) return false;
+        try
+        {
+            foreach (var proc in System.Diagnostics.Process.GetProcessesByName(clean))
+            {
+                try { if (!proc.HasExited) return true; }
+                catch { }
+                finally { proc.Dispose(); }
+            }
+        }
+        catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("Automation.IsProcessRunning", ex); }
+        return false;
+    }
+
     internal void Start(bool resident)
     {
         this.resident = resident;
@@ -68,6 +107,7 @@ internal sealed partial class ProductAutomation(ApplicationHost host, NativeAppl
             ReloadRules();
             microphones = new ProductMicMonitor(audio, window, config, feedback);
             microphones.Start();
+            _ = AutoRuleRestoreManager.RecoverResidueAsync(this);
             var startup = AutoRuleStore.LoadAll().Where(r => r.Enabled && r.Trigger == AutoRuleTrigger.Startup)
                 .Select(r => r.Id).ToArray();
             if (startup.Length > 0) TryPost(() => _ = AutoRuleService.ExecuteStartupAsync(startup));

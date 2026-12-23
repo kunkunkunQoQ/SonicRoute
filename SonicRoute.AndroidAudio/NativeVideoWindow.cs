@@ -93,18 +93,33 @@ public sealed class NativeVideoWindow : IAsyncDisposable
 
     private static readonly nint CoalesceTimerId = 1;
     private static readonly nint GamepadTimerId = 2;
+    private static readonly nint MirrorHoldTimerId = 3;
     private const uint GamepadPollIntervalMs = 16;
     private const string WindowClassName = "SonicRoute_VirtualDisplay_WindowClass";
+    private const string VideoSurfaceClassName = "SonicRoute_MirrorVideoSurface_Class";
+    private const int WmNcHitTest = 0x0084;
+    private const nint HtTransparent = -1;
+    private const int DefaultMirrorBarHeight = 36;
 
     private static readonly WndProcDelegate SharedWndProc = StaticWndProc;
+    private static readonly WndProcDelegate VideoSurfaceWndProc = StaticVideoSurfaceWndProc;
     private static readonly object ClassRegistrationLock = new();
     private static bool _classRegistered;
+    private static bool _videoSurfaceClassRegistered;
     private static readonly ConcurrentDictionary<nint, NativeVideoWindow> ActiveWindows = new();
+    private static readonly ConcurrentDictionary<nint, NativeVideoWindow> VideoSurfaceWindows = new();
 
     private readonly string _title;
     private readonly bool _isMirrorMode;
-    private readonly bool _preferText;
+    private volatile bool _preferText;
     private readonly bool _windowModes;
+    private readonly bool _mirrorControlBar;
+    private readonly MirrorControlLabels _controlLabels;
+    private MirrorControlBar? _mirrorBar;
+    private nint _videoSurfaceHwnd;
+    private readonly object _barStateLock = new();
+    private MirrorBarState? _pendingBarState;
+    private string? _pendingTitle;
     private byte[]? _iconPng;
     private readonly int _initialX;
     private readonly int _initialY;
@@ -154,7 +169,9 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     private int _lastCommittedWinH;
 
     private int _mouseButtonsState;
-    private HashSet<uint>? _touchContacts;
+    private nint _heldMousePosition;
+    private long _lastMouseMotionTick;
+    private Dictionary<uint, (int X, int Y, int Width, int Height, long LastMotion)>? _touchContacts;
     private char _pendingHighSurrogate;
 
     private readonly NativeGamepadReader _gamepadReader = new();
@@ -179,13 +196,17 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         int initialClientHeight,
         string? appUserModelId = null,
         bool acceptsGamepad = true,
-        bool windowModes = false)
+        bool windowModes = false,
+        bool mirrorControlBar = false,
+        MirrorControlLabels? controlLabels = null)
     {
         _title = string.IsNullOrWhiteSpace(title) ? "SonicRoute" : title;
         _isMirrorMode = isMirrorMode;
         _preferText = preferText;
         _acceptsGamepad = acceptsGamepad;
         _windowModes = windowModes;
+        _mirrorControlBar = mirrorControlBar;
+        _controlLabels = controlLabels ?? new MirrorControlLabels();
         _iconPng = iconPng;
         _initialX = x;
         _initialY = y;
@@ -205,11 +226,15 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     }
 
     public nint WindowHandle => Volatile.Read(ref _hwnd);
+    internal nint VideoSurfaceHandle => Volatile.Read(ref _videoSurfaceHwnd) is var child && child != 0 ? child : WindowHandle;
     public string AppUserModelId => _appUserModelId;
     public int ClientWidth => Volatile.Read(ref _clientW);
     public int ClientHeight => Volatile.Read(ref _clientH);
+    internal int VideoClientWidth => ClientWidth;
+    internal int VideoClientHeight => Math.Max(1, ClientHeight - CurrentMirrorBarHeight);
     public int ContentWidth => _contentW;
     public int ContentHeight => _contentH;
+    private int CurrentMirrorBarHeight => _mirrorControlBar && !_windowedPlacement.HasValue ? DefaultMirrorBarHeight : 0;
     public bool IsMaximized => WindowHandle is var hwnd && hwnd != 0 && IsZoomed(hwnd);
     public Task Closed => _closed.Task;
 
@@ -220,6 +245,9 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     public event Action? RestoreRequested;
     public event Action? CloseRequested;
     internal event Action<bool, bool>? WindowModeChanged;
+    internal event Action<MirrorBarAction>? MirrorBarActionRequested;
+    internal event Action<int, int, int, int, float>? PinchWheelEvent;
+    internal event Action? PointerResetRequested;
 
     public event Action<byte, ulong, int, int, int, int, float, int, int>? TouchEvent;
     public event Action<int, int, int, int, float, float, int>? ScrollEvent;
@@ -302,11 +330,37 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         if (_windowModes && WindowHandle is var hwnd && hwnd != 0) PostMessage(hwnd, WmUserFullscreen, enabled ? 1 : 0, 0);
     }
 
+    internal bool IsTopmost => _topmost;
+    internal bool IsFullscreen => _windowedPlacement.HasValue;
+    internal bool PreferText => _preferText;
+    internal void SetPreferText(bool preferText) => _preferText = preferText;
+
+    internal void SetMirrorBarState(MirrorBarState state)
+    {
+        if (!_mirrorControlBar) return;
+        lock (_barStateLock) _pendingBarState = state;
+        if (WindowHandle is var hwnd && hwnd != 0) PostMessage(hwnd, WmUserUpdateBar, 0, 0);
+    }
+
+    internal void SetTitle(string title)
+    {
+        lock (_barStateLock) _pendingTitle = title;
+        if (WindowHandle is var hwnd && hwnd != 0) PostMessage(hwnd, WmUserSetTitle, 0, 0);
+    }
+
     private const int WmUserFitContent = 0x0400 + 1;
     private const int WmUserClose = 0x0400 + 2;
     private const int WmUserTopmost = 0x0400 + 3;
     private const int WmUserFullscreen = 0x0400 + 4;
     private const int WmUserShow = 0x0400 + 5;
+    private const int WmUserUpdateBar = 0x0400 + 6;
+    private const int WmUserSetTitle = 0x0400 + 7;
+    private const int WmUserCancelPointers = 0x0400 + 8;
+
+    internal void ResetPointers()
+    {
+        if (WindowHandle is var hwnd && hwnd != 0) PostMessage(hwnd, WmUserCancelPointers, 0, 0);
+    }
 
     private void ThreadMain()
     {
@@ -345,6 +399,29 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                     CommitWindowSizeIfValid(_clientW, _clientH);
             }
 
+            if (_mirrorControlBar)
+            {
+                EnsureVideoSurfaceClassRegistered(hInstance);
+                int barH = CurrentMirrorBarHeight;
+                int vidH = Math.Max(1, _clientH - barH);
+                nint surf = CreateWindowEx(0, VideoSurfaceClassName, string.Empty,
+                    0x4000_0000 /* WS_CHILD */ | 0x1000_0000 /* WS_VISIBLE */ | WsClipSiblings,
+                    0, 0, Math.Max(1, _clientW), vidH, hwnd, 0, hInstance, 0);
+                if (surf != 0) VideoSurfaceWindows[surf] = this;
+                Volatile.Write(ref _videoSurfaceHwnd, surf);
+                _mirrorBar = new MirrorControlBar(_controlLabels, action => MirrorBarActionRequested?.Invoke(action));
+                _mirrorBar.Create(hwnd, hInstance, 0, vidH, Math.Max(1, _clientW), DefaultMirrorBarHeight);
+                MirrorBarState? initialBar;
+                string? initialTitle;
+                lock (_barStateLock)
+                {
+                    initialBar = _pendingBarState;
+                    initialTitle = _pendingTitle;
+                }
+                if (initialBar is { } st) _mirrorBar.UpdateState(st);
+                if (!string.IsNullOrEmpty(initialTitle)) SetWindowText(hwnd, initialTitle);
+            }
+
             ApplyWindowAppUserModelId(hwnd, _appUserModelId);
             ApplyWindowIcon(hwnd);
             if (!_created.TrySetResult(hwnd)) return;
@@ -371,12 +448,13 @@ public sealed class NativeVideoWindow : IAsyncDisposable
 
     private (int X, int Y, int W, int H) ComputeInitialWindowRect(uint style, uint exStyle)
     {
+        int barH = _mirrorControlBar ? DefaultMirrorBarHeight : 0;
         int reqW = _initialClientWidth;
         int reqH = _initialClientHeight;
         var rect = new Rect { Left = 0, Top = 0, Right = reqW, Bottom = reqH };
         AdjustWindowRectEx(ref rect, style, false, exStyle);
         int ncW = (rect.Right - rect.Left) - reqW;
-        int ncH = (rect.Bottom - rect.Top) - reqH;
+        int ncH = (rect.Bottom - rect.Top) - reqH + barH;
 
         var pt = new Point { X = _initialX, Y = _initialY };
         nint monitor = MonitorFromPoint(pt, MonitorDefaultToNearest);
@@ -450,6 +528,57 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         }
     }
 
+    private static void EnsureVideoSurfaceClassRegistered(nint hInstance)
+    {
+        lock (ClassRegistrationLock)
+        {
+            if (_videoSurfaceClassRegistered) return;
+            var wc = new WndClassEx
+            {
+                cbSize = (uint)Marshal.SizeOf<WndClassEx>(),
+                style = 0,
+                lpfnWndProc = Marshal.GetFunctionPointerForDelegate(VideoSurfaceWndProc),
+                hInstance = hInstance,
+                hCursor = LoadCursor(0, 32512 /* IDC_ARROW */),
+                hbrBackground = GetStockObject(BlackBrush),
+                lpszClassName = VideoSurfaceClassName
+            };
+            ushort atom = RegisterClassEx(in wc);
+            if (atom != 0 || Marshal.GetLastWin32Error() == 1410)
+                _videoSurfaceClassRegistered = true;
+        }
+    }
+
+    private static nint StaticVideoSurfaceWndProc(nint hwnd, uint msg, nint wParam, nint lParam)
+    {
+        if (msg == WmNcHitTest) return HtTransparent;
+        if (msg == WmEraseBkgnd) return 1;
+        if (msg == WmPaint)
+        {
+            if (BeginPaint(hwnd, out var ps) != 0)
+                EndPaint(hwnd, in ps);
+            if (VideoSurfaceWindows.TryGetValue(hwnd, out var owner))
+                owner.PaintRequested?.Invoke();
+            return 0;
+        }
+        if (msg == WmNcDestroy)
+        {
+            VideoSurfaceWindows.TryRemove(hwnd, out _);
+        }
+        return DefWindowProc(hwnd, msg, wParam, lParam);
+    }
+
+    private void LayoutMirrorChildren()
+    {
+        if (!_mirrorControlBar) return;
+        int barH = CurrentMirrorBarHeight;
+        int vidW = Math.Max(1, _clientW);
+        int vidH = Math.Max(1, _clientH - barH);
+        nint surf = Volatile.Read(ref _videoSurfaceHwnd);
+        if (surf != 0) MoveWindow(surf, 0, 0, vidW, vidH, false);
+        _mirrorBar?.Resize(0, vidH, vidW, DefaultMirrorBarHeight, visible: barH > 0);
+    }
+
     private static nint StaticWndProc(nint hwnd, uint msg, nint wParam, nint lParam)
     {
         if (ActiveWindows.TryGetValue(hwnd, out var window))
@@ -506,7 +635,8 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                     {
                         _clientW = cw;
                         _clientH = ch;
-                        ClientSizeChanged?.Invoke(cw, ch);
+                        LayoutMirrorChildren();
+                        ClientSizeChanged?.Invoke(cw, Math.Max(1, ch - CurrentMirrorBarHeight));
                         if (!_inSizeMove && !_suppressProgrammaticSize && !_isMirrorMode)
                             EmitFlexResizeAndCommit(cw, ch, bypassThrottle: true, commitWindowSize: true);
                     }
@@ -523,6 +653,24 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                 else if (wParam == GamepadTimerId)
                 {
                     RefreshXInputPolling(hwnd);
+                }
+                else if (wParam == MirrorHoldTimerId && _mirrorControlBar)
+                {
+                    // Android releases a silent pointer after 500 ms. Only refresh a real
+                    // captured press, never an idle viewer or a paused control session.
+                    bool mouseHeld = _mouseButtonsState != 0 && GetCapture() == hwnd;
+                    if (!MirrorInputActive || !mouseHeld && _touchContacts is not { Count: > 0 })
+                        KillTimer(hwnd, MirrorHoldTimerId);
+                    else
+                    {
+                        long now = Environment.TickCount64;
+                        if (mouseHeld && now - _lastMouseMotionTick >= 120) HandleMouseMove(_heldMousePosition);
+                        if (_touchContacts is { Count: > 0 })
+                            foreach (var (id, touch) in _touchContacts)
+                                if (now - touch.LastMotion >= 120)
+                                    TouchEvent?.Invoke(ScrcpyControlMessageWriter.MotionActionMove, id,
+                                        touch.X, touch.Y, touch.Width, touch.Height, 1f, 0, 0);
+                    }
                 }
                 return 0;
 
@@ -541,6 +689,9 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                 if (_windowedPlacement.HasValue) FitFullscreenMonitor(hwnd);
                 return DefWindowProc(hwnd, msg, wParam, lParam);
 
+            case WmUserCancelPointers:
+                CancelRemotePointers(hwnd);
+                return 0;
             case WmUserFitContent:
                 if (ContentSize == ((int)wParam, (int)lParam))
                 {
@@ -553,6 +704,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             case WmUserShow:
                 // ShowWindow's first call can inherit SW_HIDE from a tray/background launch.
                 SetWindowPos(hwnd, 0, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoZOrder | SwpShowWindow);
+                PaintRequested?.Invoke();
                 return 0;
 
             case WmUserTopmost when _windowModes:
@@ -567,6 +719,22 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             case WmUserFullscreen when _windowModes:
                 ChangeFullscreen(hwnd, wParam != 0);
                 return 0;
+
+            case WmUserUpdateBar when _mirrorControlBar:
+            {
+                MirrorBarState? next;
+                lock (_barStateLock) next = _pendingBarState;
+                if (next is { } st) _mirrorBar?.UpdateState(st);
+                return 0;
+            }
+
+            case WmUserSetTitle:
+            {
+                string? next;
+                lock (_barStateLock) next = _pendingTitle;
+                if (!string.IsNullOrEmpty(next)) SetWindowText(hwnd, next);
+                return 0;
+            }
 
             case RestoreMessage:
                 Activate();
@@ -644,7 +812,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
                     ? 0 : DefWindowProc(hwnd, msg, wParam, lParam);
 
             case WmPointerCaptureChanged:
-                if (_touchContacts?.Contains((uint)wParam & 0xFFFF) == true) CancelRemotePointers(hwnd);
+                if (_touchContacts?.ContainsKey((uint)wParam & 0xFFFF) == true) CancelRemotePointers(hwnd);
                 return DefWindowProc(hwnd, msg, wParam, lParam);
 
             case WmCaptureChanged:
@@ -710,11 +878,15 @@ public sealed class NativeVideoWindow : IAsyncDisposable
 
             case WmNcDestroy:
                 KillTimer(hwnd, CoalesceTimerId);
+                if (_mirrorControlBar) KillTimer(hwnd, MirrorHoldTimerId);
                 OnGamepadFocusLostOrMinimized(hwnd);
                 ActiveWindows.TryRemove(hwnd, out _);
                 if (ActiveWindows.IsEmpty)
                     NativeGamepadReader.UnregisterIfNoWindowsRemain();
                 _gamepadReader.Dispose();
+                nint surf = Interlocked.Exchange(ref _videoSurfaceHwnd, 0);
+                if (surf != 0) VideoSurfaceWindows.TryRemove(surf, out _);
+                _mirrorBar = null;
                 Volatile.Write(ref _hwnd, 0);
                 WicIconLoader.DestroyIconSafe(ref _bigIcon);
                 WicIconLoader.DestroyIconSafe(ref _smallIcon);
@@ -778,6 +950,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             ncW = Math.Max(0, (wr.Right - wr.Left) - (cr.Right - cr.Left));
             ncH = Math.Max(0, (wr.Bottom - wr.Top) - (cr.Bottom - cr.Top));
         }
+        ncH += CurrentMirrorBarHeight;
 
         nint mon = MonitorFromWindow(hwnd, MonitorDefaultToNearest);
         var mi = new MonitorInfo { cbSize = Marshal.SizeOf<MonitorInfo>() };
@@ -863,8 +1036,11 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         int maxCW = Math.Max(1, (work.Right - work.Left) - ncW);
         int maxCH = Math.Max(1, (work.Bottom - work.Top) - ncH);
         int curCW = Math.Max(1, _clientW);
-        int curCH = Math.Max(1, _clientH);
-        var (fitW, fitH) = MirrorAspectMath.FitAspect(contentW, contentH, Math.Min(curCW, maxCW), Math.Min(curCH, maxCH));
+        int curCH = Math.Max(1, _clientH - CurrentMirrorBarHeight);
+        // Rotating inside the old portrait bounds repeatedly shrinks the window.
+        bool turn = _mirrorControlBar && (curCW > curCH) != (contentW > contentH);
+        var (fitW, fitH) = MirrorAspectMath.FitAspect(contentW, contentH,
+            Math.Min(turn ? curCH : curCW, maxCW), Math.Min(turn ? curCW : curCH, maxCH));
         if (fitW == curCW && fitH == curCH) return;
 
         int cx = wr.Left + (wr.Right - wr.Left) / 2;
@@ -912,7 +1088,8 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         int ch = Math.Max(1, cr.Bottom - cr.Top);
         _clientW = cw;
         _clientH = ch;
-        ClientSizeChanged?.Invoke(cw, ch);
+        LayoutMirrorChildren();
+        ClientSizeChanged?.Invoke(cw, Math.Max(1, ch - CurrentMirrorBarHeight));
         if (!_isMirrorMode) EmitFlexResizeAndCommit(cw, ch, bypassThrottle: true, commitWindowSize: true);
     }
 
@@ -979,9 +1156,12 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     }
 
     private VideoRect GetInputContentRect(int width, int height)
-        => _isMirrorMode
-            ? VideoCoordinateMapper.ComputeContentRect(_clientW, _clientH, width, height)
-            : new VideoRect(0, 0, Math.Max(1, _clientW), Math.Max(1, _clientH));
+    {
+        int vidH = Math.Max(1, _clientH - CurrentMirrorBarHeight);
+        return _isMirrorMode
+            ? VideoCoordinateMapper.ComputeContentRect(_clientW, vidH, width, height)
+            : new VideoRect(0, 0, Math.Max(1, _clientW), vidH);
+    }
 
     private bool HandleTouchPointer(nint hwnd, uint message, uint id)
     {
@@ -1000,13 +1180,20 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         {
             if (VideoCoordinateMapper.IsOutsideContentRect(point.X, point.Y, rect)) return true;
             _touchContacts ??= new();
-            if (_touchContacts.Count >= 10 || !_touchContacts.Add(id)) return true;
+            if (_touchContacts.Count >= 10 || _touchContacts.ContainsKey(id)) return true;
+            if (_mirrorControlBar && _touchContacts.Count == 0 && _mouseButtonsState == 0 && MirrorInputActive)
+                SetTimer(hwnd, MirrorHoldTimerId, 200, 0);
         }
-        else if (_touchContacts?.Contains(id) != true) return true;
+        else if (_touchContacts?.ContainsKey(id) != true) return true;
         byte action = message == WmPointerDown ? ScrcpyControlMessageWriter.MotionActionDown
             : message == WmPointerUp ? ScrcpyControlMessageWriter.MotionActionUp : ScrcpyControlMessageWriter.MotionActionMove;
-        if (message == WmPointerUp) _touchContacts!.Remove(id);
         var (x, y) = VideoCoordinateMapper.ClientToFrame(point.X, point.Y, rect, width, height);
+        if (message == WmPointerUp)
+        {
+            _touchContacts.Remove(id);
+            if (_mirrorControlBar && _touchContacts.Count == 0 && _mouseButtonsState == 0) KillTimer(hwnd, MirrorHoldTimerId);
+        }
+        else _touchContacts[id] = (x, y, width, height, Environment.TickCount64);
         TouchEvent.Invoke(action, id, x, y, width, height, message == WmPointerUp ? 0f : 1f, 0, 0);
         return true;
     }
@@ -1024,12 +1211,22 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         HandleMouseButton(hwnd, isDown: true, ScrcpyControlMessageWriter.ButtonPrimary, lParam);
     }
 
+    private bool MirrorInputActive
+    {
+        get
+        {
+            lock (_barStateLock)
+                return _pendingBarState is { InputActive: true, InputPausedLocally: false, InputPausedByPhone: false };
+        }
+    }
+
     private void HandleMouseButton(nint hwnd, bool isDown, int button, nint lParam)
     {
         if (button == 0) return;
 
         bool shift = IsKeyDown(0x10 /* VK_SHIFT */);
-        if (!shift && button != ScrcpyControlMessageWriter.ButtonPrimary)
+        if (!shift && button != ScrcpyControlMessageWriter.ButtonPrimary &&
+            !(_mirrorControlBar && !isDown && (_mouseButtonsState & button) != 0))
         {
             NativeWindowMouseBinding? binding = button switch
             {
@@ -1056,11 +1253,18 @@ public sealed class NativeVideoWindow : IAsyncDisposable
             if (_mouseButtonsState == 0 && VideoCoordinateMapper.IsOutsideContentRect(px, py, rect)) return;
             _mouseButtonsState |= button;
             SetCapture(hwnd);
+            if (_mirrorControlBar && MirrorInputActive)
+            {
+                _heldMousePosition = lParam;
+                _lastMouseMotionTick = Environment.TickCount64;
+                SetTimer(hwnd, MirrorHoldTimerId, 200, 0);
+            }
         }
         else
         {
             if ((_mouseButtonsState & button) == 0) return;
             _mouseButtonsState &= ~button;
+            if (_mirrorControlBar && _mouseButtonsState == 0 && _touchContacts is not { Count: > 0 }) KillTimer(hwnd, MirrorHoldTimerId);
             if (_mouseButtonsState == 0 && GetCapture() == hwnd) ReleaseCapture();
         }
 
@@ -1079,6 +1283,11 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         int py = unchecked((short)((lParam.ToInt64() >> 16) & 0xFFFF));
         var rect = GetInputContentRect(width, height);
         bool pressed = _mouseButtonsState != 0;
+        if (pressed && _mirrorControlBar)
+        {
+            _heldMousePosition = lParam;
+            _lastMouseMotionTick = Environment.TickCount64;
+        }
         if (!pressed && VideoCoordinateMapper.IsOutsideContentRect(px, py, rect)) return;
         var (fx, fy) = VideoCoordinateMapper.ClientToFrame(px, py, rect, width, height);
         byte action = pressed ? ScrcpyControlMessageWriter.MotionActionMove : ScrcpyControlMessageWriter.MotionActionHoverMove;
@@ -1104,6 +1313,11 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         var rect = GetInputContentRect(width, height);
         if (VideoCoordinateMapper.IsOutsideContentRect(pt.X, pt.Y, rect)) return;
         var (fx, fy) = VideoCoordinateMapper.ClientToFrame(pt.X, pt.Y, rect, width, height);
+        if (!isHorizontal && IsKeyDown(0x11 /* VK_CONTROL */) && PinchWheelEvent != null)
+        {
+            PinchWheelEvent.Invoke(fx, fy, width, height, steps);
+            return;
+        }
         ScrollEvent?.Invoke(fx, fy, width, height, isHorizontal ? steps : 0f, isHorizontal ? 0f : steps, _mouseButtonsState);
     }
 
@@ -1204,6 +1418,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
 
     private void CancelRemotePointers(nint hwnd)
     {
+        if (_mirrorControlBar) KillTimer(hwnd, MirrorHoldTimerId);
         if (_mouseButtonsState != 0 || _touchContacts is { Count: > 0 })
         {
             var (width, height) = ContentSize;
@@ -1213,6 +1428,7 @@ public sealed class NativeVideoWindow : IAsyncDisposable
         _touchContacts?.Clear();
         _mouseButtonsState = 0;
         if (GetCapture() == hwnd) ReleaseCapture();
+        PointerResetRequested?.Invoke();
     }
 
     private bool IsForegroundGamepadWindow(nint hwnd)
@@ -1641,6 +1857,8 @@ public sealed class NativeVideoWindow : IAsyncDisposable
     [DllImport("user32.dll")] private static extern nint GetCapture();
     [DllImport("user32.dll")] private static extern bool GetPointerInfo(uint pointerId, out PointerInfo pointer);
     [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+    [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool MoveWindow(nint hWnd, int X, int Y, int nWidth, int nHeight, [MarshalAs(UnmanagedType.Bool)] bool bRepaint);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool SetWindowText(nint hWnd, string lpString);
 }
 
 internal readonly record struct XInputSample(

@@ -178,6 +178,7 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app, IReadO
     private bool stopping;
     internal long PacketsDecoded => Interlocked.Read(ref consumed);
     internal bool StopConfirmed { get; private set; }
+    internal event Action<bool>? CaptureSilencingChanged;
 
     internal async Task ReceiveAsync(AndroidPcmSource pcm, Action firstFrame, CancellationToken token)
     {
@@ -185,12 +186,16 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app, IReadO
         run = lifetime;
         var ct = lifetime.Token;
         IDisposable? data = null;
+        MirrorAudioClock? clock = null;
+        void OnSilenced(bool silenced) => CaptureSilencingChanged?.Invoke(silenced);
         session.CapabilitiesChanged += Recheck;
         session.StreamEvent += OnEvent;
+        session.CaptureSilencedChanged += OnSilenced;
         try
         {
             AppCapturePermission.Require(expected, app, true);
             Recheck();
+            if (session.CaptureSilenced) OnSilenced(true);
             ct.ThrowIfCancellationRequested();
             var parameters = new JsonObject
             {
@@ -224,6 +229,8 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app, IReadO
             Recheck();
             ct.ThrowIfCancellationRequested();
             await GrantAsync(0, ct).ConfigureAwait(false);
+            clock = new MirrorAudioClock(id, pcm);
+            Volatile.Write(ref session.MirrorAudio, clock);
             var samples = new float[SrapPcmOutput.MaxStereoFrames * AndroidPcmSource.Channels];
             pcm.HeaderGain = 1f;
             using var idle = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -248,9 +255,15 @@ internal sealed class SrapPcmCapture(SrapSession session, AndroidApp app, IReadO
         catch (OperationCanceledException) when (Volatile.Read(ref failure) is { } reason) { throw reason; }
         finally
         {
+            if (clock != null)
+            {
+                Interlocked.CompareExchange(ref session.MirrorAudio, null, clock);
+                clock.Reset();
+            }
             lock (gate) stopping = true;
             session.CapabilitiesChanged -= Recheck;
             session.StreamEvent -= OnEvent;
+            session.CaptureSilencedChanged -= OnSilenced;
             try
             {
                 if (streamId != 0 && !session.Token.IsCancellationRequested)

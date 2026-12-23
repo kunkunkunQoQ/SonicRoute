@@ -9,7 +9,10 @@
     <Product>SonicRoute</Product>
     <Description>SonicRoute .NET 10 Native AOT</Description>
     <DefineConstants Condition="'$(SonicRouteReleaseChannel)' == 'Beta'">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
-    <SonicRouteIncludeHolidays Condition="'$(SonicRouteIncludeHolidays)' == ''">true</SonicRouteIncludeHolidays>
+    <SonicRouteIncludePlugins Condition="'$(SonicRouteIncludePlugins)' == '' and '$(SonicRouteReleaseChannel)' == 'Beta'">true</SonicRouteIncludePlugins>
+    <SonicRouteIncludePlugins Condition="'$(SonicRouteIncludePlugins)' == ''">false</SonicRouteIncludePlugins>
+    <DefineConstants Condition="'$(SonicRouteIncludePlugins)' == 'true'">$(DefineConstants);SONICROUTE_PLUGINS</DefineConstants>
+    <SonicRouteIncludeHolidays Condition="'$(SonicRouteIncludeHolidays)' == ''">false</SonicRouteIncludeHolidays>
     <DefineConstants Condition="'$(SonicRouteIncludeHolidays)' == 'true'">$(DefineConstants);SONICROUTE_HOLIDAYS</DefineConstants>
     <!-- The Win32/WIC helpers also compile into AndroidAudio under its own namespace. -->
     <DefineConstants>$(DefineConstants);SONICROUTE_NATIVE</DefineConstants>
@@ -26,7 +29,7 @@
     <ProjectReference Include="../Audio/Audio.csproj" />
     <ProjectReference Include="../../SonicRoute.AndroidAudio/SonicRoute.AndroidAudio.csproj" Condition="'$(SonicRouteEdition)'=='Full'" />
     <PackageReference Include="QRCoder" Version="1.7.0" Condition="'$(SonicRouteEdition)'=='Full'" />
-    <Compile Include="../Graphics/DirectDrawing.cs;../../shared/WindowsInterop/*.cs" />
+    <Compile Include="../Graphics/WinRect.cs;../../shared/WindowsInterop/*.cs" />
     <EmbeddedResource Include="../../LICENSE" LogicalName="SonicRoute.License" />
     <EmbeddedResource Include="../../packaging/Licenses/Windows-runtime.txt" LogicalName="SonicRoute.Licenses.Runtime" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="../../packaging/AndroidLab/QRCoder-LICENSE.txt" LogicalName="SonicRoute.Licenses.QRCoder" />
@@ -40,21 +43,25 @@
     <EmbeddedResource Include="Protocol/RuleCommand.ps1" LogicalName="SonicRoute.Resources.RuleCommand.ps1" />
     <EmbeddedResource Include="../../build/FullRelease.files.json" LogicalName="SonicRoute.FullRelease.files.json" Condition="'$(SonicRouteEdition)'=='Full'" />
     <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
+    <InternalsVisibleTo Include="EditionChecks" />
+    <InternalsVisibleTo Include="PluginChecks" Condition="'$(SonicRouteIncludePlugins)'=='true'" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="WindowsLink/Lang/*.json" LogicalName="SonicRoute.Resources.WindowsLink.%(Filename)%(Extension)" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="Bluetooth/Lang/*.json" LogicalName="SonicRoute.Resources.Bluetooth.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../shared/Branding/SonicRoute.png" LogicalName="SonicRoute.SonicRoute.png" />
   </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">
     <Compile Remove="WindowsLink/**/*.cs" />
-    <Compile Remove="Routing/AndroidAudioHost.IsolationRules.cs" />
     <Compile Remove="Routing/AppPlaybackRecovery.cs" />
     <Compile Remove="Routing/LocalAppOutputMirrors.Phone.cs" />
-    <Compile Remove="Routing/LocalSilenceLeasePool.cs" />
-    <Compile Remove="Routing/SourceSpeakerLeases.cs" />
     <Compile Remove="Automation/AutoRuleService.ExternalAudio.cs" />
   </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteIncludeHolidays)'!='true'">
     <Compile Remove="Ui/Holidays/**/*.cs" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(SonicRouteIncludePlugins)'!='true'">
+    <Compile Remove="Plugins/**/*.cs" />
+    <Compile Remove="Views/PluginsPageView*.cs" />
+    <Compile Remove="Views/MainWindowShell.Plugins.cs" />
   </ItemGroup>
   <Import Project="../../shared/Localization/Localization.targets" />
   <Import Project="../../build/Version.targets" />

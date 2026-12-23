@@ -44,7 +44,22 @@ internal static partial class Program
             }
             finally { finished.Writer.TryWrite(number); }
         }
-        await using var listening = new SrapPcListening(store, transport, Capture, systemCaptureSupported: forceUnsupported ? false : null);
+        var streams = Channel.CreateUnbounded<SystemPhoneStream>();
+        async Task PlaySystem(IPhonePcmConnection output, CancellationToken token)
+        {
+            using var stream = new SystemPhoneStream(output.Device, profile.Id, "PC", () => { }, token,
+                (_, _, _) => throw new InvalidOperationException("unexpected second output"));
+            streams.Writer.TryWrite(stream);
+            await stream.RunAsync(output, async (destination, cancel, sent, render) =>
+            {
+                if (!render(samples).Span.SequenceEqual(samples)) throw new InvalidDataException("PC samples changed");
+                var source = Capture(destination, cancel);
+                sent(samples.Length, 0);
+                await source;
+            });
+        }
+        await using var listening = new SrapPcListening(store, transport, Capture, systemCaptureSupported: forceUnsupported ? false : null)
+            { PlaySystem = PlaySystem };
         store.Changed += listening.Reconcile;
         transport.Changed += listening.Reconcile;
         Check(!listening.HasActiveWork && captures == 0 && store.HasUniqueAppOwner(profile.Id, pin),
@@ -148,6 +163,31 @@ internal static partial class Program
             Check(frame is { Type: SrapFrameType.Data } && frame.StreamId == id && frame.Payload[12..].SequenceEqual(samples)
                 && Volatile.Read(ref captures) == previous + 1 && listening.StoppableRequest(device) == request,
                 "only the exact four synthetic PCM bytes reach the requested stream");
+            var active = await streams.Reader.ReadAsync(ct);
+            Check(!active.Playing, "automation does not start before phone write acknowledgement");
+            var credit = new JsonObject { ["type"] = "event", ["session"] = parent, ["seq"] = ++sequence,
+                ["body"] = new JsonObject { ["name"] = "audio.credit", ["streamId"] = id, ["nextSeq"] = 1 } };
+            await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Control, 0, JsonSerializer.SerializeToUtf8Bytes(credit))), ct);
+            await active.Ready.WaitAsync(ct);
+            Check(active.Playing && active.Playback.State is { State: CaptureState.Receiving, Muted: false, Volume: 100 },
+                "phone and desktop requests both start a shared audio app after acknowledgement");
+            var phone = AndroidDeviceIdentity.Key(active.Device);
+            var speaker = AndroidOutputIdentity.FormatDeviceId(phone, "speaker");
+            var current = AndroidOutputIdentity.FormatDeviceId(phone, "current");
+            await Reject(() => active.Playback.SetConfirmedOutputsAsync([speaker, current], current), "busy");
+            var switching = active.Playback.SetOutputAsync(speaker);
+            var change = await Read("audio.route.set");
+            var selection = SrapClient.Body(change).GetProperty("params");
+            Check(selection.GetProperty("streamId").GetUInt32() == id && SrapClient.Text(selection, "targetKey") == "speaker",
+                "canvas route reuses the App listen track without a second start");
+            var changeId = SrapClient.Text(change, "id")!;
+            await SrapClient.WriteAsync(remote, "response", new() { ["status"] = "pending" }, ct, changeId, parent);
+            var confirmed = new JsonObject { ["type"] = "event", ["session"] = parent, ["seq"] = ++sequence,
+                ["body"] = new JsonObject { ["name"] = "audio.routed", ["requestId"] = changeId, ["streamId"] = id,
+                    ["targetKey"] = "speaker", ["actualKey"] = "speaker", ["verified"] = true } };
+            await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Control, 0, JsonSerializer.SerializeToUtf8Bytes(confirmed))), ct);
+            await switching.WaitAsync(ct);
+            Check(active.Playback.State.OutputId == speaker && active.Playing, "shared session survives target change");
             return id;
         }
 

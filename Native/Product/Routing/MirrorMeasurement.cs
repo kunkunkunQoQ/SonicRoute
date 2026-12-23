@@ -22,10 +22,10 @@ internal sealed class MirrorMeasurement
     internal MirrorMeasurement() { if (Enabled) _durations = new long[1024]; }
     internal double? Milliseconds(long tick) => tick == 0 ? null : (tick - Begin) * 1000d / Stopwatch.Frequency;
     internal void Started(bool events) { _started = Stopwatch.GetTimestamp(); _eventDriven = events; }
-    internal void Record(long begin,long end,int bytes,long discontinuities,long allocated)
+    internal void Record(long begin, long end, int frames, long discontinuities, long allocated)
     {
         if (_first == 0) _first = begin;
-        _frames += bytes / 4;
+        _frames += frames;
         _discontinuities = discontinuities;
         if (_durations != null) _durations[(int)(_packets % _durations.Length)] = end-begin;
         ++_packets;

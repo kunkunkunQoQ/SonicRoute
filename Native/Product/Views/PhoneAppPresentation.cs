@@ -24,11 +24,27 @@ internal static class PhoneAppPresentation
         _ => "Phone.AutomaticChannels"
     });
 
+    internal static bool NeedsAdbRepair(AndroidPhoneProfile profile, AndroidDevice? online) =>
+        online == null && profile.LastDevice is { IsApp: false }
+        && profile.ConnectionPolicy != AndroidConnectionPolicy.AppOnly
+        && (profile.AdbWirelessPairingRequired || profile.AdbBindingRevoked);
+
+    internal static bool NeedsRepair(AndroidPhoneProfile profile, AndroidDevice? online) =>
+        online == null && (NeedsAdbRepair(profile, online) || profile is { LastDevice.IsApp: true, AppTrustRevoked: true });
+
     internal static string ConnectionLabel(AndroidPhoneProfile profile, AndroidDevice? online, bool cooperativeAppOnline = false,
-        string? pending = null)
+        string? pending = null, PhonePreview.AdbOfflineHint offlineHint = PhonePreview.AdbOfflineHint.None, bool compact = false)
     {
-        if (online == null) return L10n.T(pending ?? "Phone.Disconnected");
-        return L10n.T(cooperativeAppOnline ? "Phone.ConnectedDual" : online.IsApp ? "Phone.ConnectedApp" : "Phone.ConnectedAdb");
+        if (online != null)
+            return L10n.T(cooperativeAppOnline ? "Phone.ConnectedDual" : online.IsApp ? "Phone.ConnectedApp" : "Phone.ConnectedAdb");
+        if (pending != null) return L10n.T(pending);
+        if (NeedsRepair(profile, online)) return L10n.T("Phone.NeedsRepair");
+        if (profile.ManuallyDisconnected) return L10n.T("Phone.Disconnected");
+        if (offlineHint == PhonePreview.AdbOfflineHint.WirelessDebuggingOff)
+            return L10n.T(compact ? "Phone.WirelessDebugOffShort" : "Phone.WirelessDebugOffStatus");
+        if (offlineHint == PhonePreview.AdbOfflineHint.EndpointUnreachable)
+            return L10n.T(compact ? "Phone.Disconnected" : "Phone.WirelessPortUnreachableStatus");
+        return L10n.T("Phone.Disconnected");
     }
 
     internal static string OutputLabel(AndroidOutputSink sink, string phoneName) => sink.Kind switch

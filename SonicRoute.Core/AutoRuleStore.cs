@@ -19,6 +19,10 @@ namespace SonicRoute.Core
     /// </summary>
     public static class AutoRuleStore
     {
+        public const string SingleRuleExtension = "srrule";
+        public const int MaxSingleRuleShareBytes = 256 * 1024;
+        public const int MaxCooldownMs = 600_000;
+
         public static string RulesDir => Path.Combine(
             AppDataRoot.DirectoryPath,
             "Automation");
@@ -154,7 +158,7 @@ namespace SonicRoute.Core
                 foreach (var rule in _cache!)
                 {
                     var entry = _files[_byId[rule.Id]];
-                    fingerprints[rule.Id] = entry.Fingerprint ??= JsonSerializer.Serialize(entry.Rule, WriteContract);
+                    fingerprints[rule.Id] = entry.Fingerprint ??= JsonSerializer.Serialize(rule, WriteContract);
                 }
                 return (_revision, _cache!.Select(rule => rule.Clone()).ToList(), fingerprints);
             }
@@ -361,6 +365,138 @@ namespace SonicRoute.Core
             }
         }
 
+        public static void WriteTextAtomically(string path, string content)
+            => AtomicFile.WriteAllText(path, content);
+
+        public static string SerializeSingleRuleShare(AutoRule rule)
+        {
+            if (rule == null) throw new ArgumentNullException(nameof(rule));
+            var sanitized = rule.Clone();
+            sanitized.Hotkey = "";
+            sanitized.LastRunKey = "";
+            NormalizeRuleExtensions(sanitized);
+            sanitized.SetSteps(sanitized.CloneSteps());
+            var envelope = new SingleRuleTransferEnvelope
+            {
+                Format = SingleRuleTransferEnvelope.FormatName,
+                Version = SingleRuleTransferEnvelope.CurrentVersion,
+                Rule = sanitized
+            };
+#if NET10_0_OR_GREATER
+            return JsonSerializer.Serialize(envelope, PersistenceJsonContext.Default.SingleRuleTransferEnvelope);
+#else
+            return JsonSerializer.Serialize(envelope, WriteContract);
+#endif
+        }
+
+        public static AutoRule ParseSingleRuleShare(string json, out bool hasExecutableSteps)
+        {
+            hasExecutableSteps = false;
+            if (string.IsNullOrWhiteSpace(json)) throw new JsonException("Rule share payload is empty.");
+            string trimmed = json.Trim();
+            if (trimmed.Length > 0 && trimmed[0] == '\uFEFF') trimmed = trimmed.Substring(1).Trim();
+            if (System.Text.Encoding.UTF8.GetByteCount(trimmed) > MaxSingleRuleShareBytes)
+                throw new InvalidDataException("Rule share payload exceeds size limit.");
+
+            AutoRule? parsed;
+            using (var doc = JsonDocument.Parse(trimmed))
+            {
+                var root = doc.RootElement;
+                if (root.ValueKind != JsonValueKind.Object)
+                    throw new JsonException("Expected a rule JSON object.");
+
+                if (root.TryGetProperty("Format", out var formatEl))
+                {
+                    if (formatEl.ValueKind != JsonValueKind.String ||
+                        !string.Equals(formatEl.GetString(), SingleRuleTransferEnvelope.FormatName, StringComparison.Ordinal))
+                        throw new JsonException("Unsupported rule share format.");
+                    if (!root.TryGetProperty("Version", out var verEl) ||
+                        verEl.ValueKind != JsonValueKind.Number ||
+                        !verEl.TryGetInt32(out int ver) ||
+                        ver != SingleRuleTransferEnvelope.CurrentVersion)
+                        throw new JsonException("Unsupported rule share version.");
+                    if (!root.TryGetProperty("Rule", out var ruleEl) || ruleEl.ValueKind != JsonValueKind.Object)
+                        throw new JsonException("Missing rule payload.");
+#if NET10_0_OR_GREATER
+                    parsed = ruleEl.Deserialize(PersistenceJsonContext.Default.AutoRule);
+#else
+                    parsed = ruleEl.Deserialize<AutoRule>(ReadContract);
+#endif
+                }
+                else
+                {
+                    // Allow importing a standalone rule JSON directly if it has core rule fields.
+                    if (!root.TryGetProperty("Trigger", out _) && !root.TryGetProperty("Actions", out _) && !root.TryGetProperty("Action", out _))
+                        throw new JsonException("Not a valid SonicRoute automation rule.");
+#if NET10_0_OR_GREATER
+                    parsed = root.Deserialize(PersistenceJsonContext.Default.AutoRule);
+#else
+                    parsed = root.Deserialize<AutoRule>(ReadContract);
+#endif
+                }
+            }
+
+            if (parsed == null) throw new JsonException("Failed to deserialize automation rule.");
+            if (!Enum.IsDefined(typeof(AutoRuleTrigger), parsed.Trigger))
+                throw new JsonException("Invalid automation rule trigger.");
+            if (!KeepSupportedSteps(parsed))
+                throw new JsonException("Rule has no supported automation steps.");
+
+            var steps = parsed.CloneSteps();
+            if (steps.Count == 0 || steps.Count > 100)
+                throw new JsonException("Rule must contain between 1 and 100 steps.");
+
+            foreach (var step in steps)
+            {
+                if (!Enum.IsDefined(typeof(AutoRuleAction), step.Action))
+                    throw new JsonException("Rule contains an unsupported action.");
+                step.Volume = Math.Max(0, Math.Min(100, step.Volume));
+                step.VolumeDelta = Math.Max(-100, Math.Min(100, step.VolumeDelta));
+                step.DelayMs = Math.Max(0, Math.Min(300_000, step.DelayMs));
+                if (step.Action is AutoRuleAction.LaunchProgram or AutoRuleAction.RunPowerShell or AutoRuleAction.Plugin)
+                    hasExecutableSteps = true;
+            }
+
+            parsed.Id = Guid.NewGuid().ToString("N");
+            parsed.Name = (parsed.Name ?? "").Trim();
+            if (parsed.Name.Length > 120) parsed.Name = parsed.Name.Substring(0, 120).Trim();
+            parsed.Hotkey = "";
+            parsed.LastRunKey = "";
+            parsed.TriggerApp ??= "";
+            if (parsed.Trigger != AutoRuleTrigger.Plugin) parsed.TriggerApp = parsed.TriggerApp.Trim();
+            parsed.ScheduleMode = parsed.ScheduleMode is >= 0 and <= 2 ? parsed.ScheduleMode : 0;
+            parsed.ScheduleWeekdays = (parsed.ScheduleWeekdays ?? new List<int>())
+                .Where(d => d is >= 0 and <= 6).Distinct().OrderBy(d => d).ToList();
+            NormalizeRuleExtensions(parsed);
+            parsed.SetSteps(steps);
+            if (hasExecutableSteps) parsed.Enabled = false;
+            return parsed;
+        }
+
+        private static void NormalizeRuleExtensions(AutoRule rule)
+        {
+            rule.CooldownMs = Math.Max(0, Math.Min(MaxCooldownMs, rule.CooldownMs));
+            if (rule.Trigger is not (AutoRuleTrigger.AppStart or AutoRuleTrigger.AppSwitch or AutoRuleTrigger.ExternalAudioConnected))
+                rule.AutoRestoreOnEnd = false;
+            if (rule.Conditions == null || rule.Conditions.Count == 0)
+            {
+                rule.Conditions = null;
+                return;
+            }
+            var clean = new List<AutoRuleCondition>(Math.Min(rule.Conditions.Count, 16));
+            foreach (var cond in rule.Conditions)
+            {
+                if (cond == null || !Enum.IsDefined(typeof(AutoRuleConditionKind), cond.Kind)) continue;
+                var copy = cond.Clone();
+                copy.Target = (copy.Target ?? "").Trim();
+                copy.StartTime = (copy.StartTime ?? "").Trim();
+                copy.EndTime = (copy.EndTime ?? "").Trim();
+                clean.Add(copy);
+                if (clean.Count >= 16) break;
+            }
+            rule.Conditions = clean.Count > 0 ? clean : null;
+        }
+
 #if NET10_0_OR_GREATER
         public static byte[] CaptureTransfer()
         {
@@ -484,6 +620,8 @@ namespace SonicRoute.Core
                         break;
                     }
                 }
+                if (string.IsNullOrWhiteSpace(rule.Id)) return;
+                NormalizeRuleExtensions(rule);
                 string baseName = SanitizeFileName(rule.Name);
                 string target = Path.Combine(RulesDir, baseName + ".json");
                 int suffix = 1;

@@ -57,7 +57,7 @@ internal sealed partial class PhoneDevicePageView
             bool canRefresh = IsBluetoothPage ? _actions.Host.Bluetooth?.Enabled == true
                 : IsConnectionPage || _actions.Host.Phone.Store.Profile.LastDevice != null;
             UiPrimitives.DrawSecondaryButton(g, theme, _hit, RefreshDevice,
-                new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy);
+                new UiRect(area.Right - refreshWidth, area.Y, refreshWidth, height), refresh, enabled: canRefresh && !_busy && !PairInProgress);
         }
 
         float usedHeight = height;
@@ -114,7 +114,7 @@ internal sealed partial class PhoneDevicePageView
                 ? (link.Devices.Any(peer => peer.Connected) ? theme.Success : theme.Accent)
                 : null,
             3 => _actions.Host.Bluetooth is { Enabled: true } bt
-                ? (bt.Devices.Any(dev => dev.CanDisconnect) ? theme.Success : theme.Accent)
+                ? (bt.Devices.Any(dev => dev.Connected) ? theme.Success : theme.Accent)
                 : null,
             _ => null,
         };
@@ -214,7 +214,8 @@ internal sealed partial class PhoneDevicePageView
         var profile = _deviceProfiles[index];
         var channels = phone.Connections.Get(profile.LastDevice);
         var device = channels.Device;
-        string status = PhoneAppPresentation.ConnectionLabel(profile, device, channels is { Adb: not null, App: not null }, phone.PendingConnection(profile));
+        string status = PhoneAppPresentation.ConnectionLabel(profile, device, channels is { Adb: not null, App: not null },
+            phone.PendingConnection(profile), phone.GetOfflineHint(profile), compact: true);
         bool selected = _windowsConfigId == null && phone.Store.Profile.Id == profile.Id;
         return new UiDockRail.Item(DeviceProfilePrefix + profile.Id, phone.Store.GetProfileDisplayName(profile),
             new UiItemIcon(null, UiIcon.Phone, GlyphInset: 0.05f), selected, selected, device == null, status);

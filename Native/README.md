@@ -7,7 +7,7 @@
 | 入口 | 验证内容与资源归属 |
 |---|---|
 | Audio / AudioProbe | 设备、会话、通知、策略、进程回环和原生 PCM。音频库可被正式程序集直接引用，探针持有测试会话和实测断言。 |
-| Graphics / GraphicsProbe | Win32/D2D/DWrite 独立资源和四个按需窗口。交互与私有桌面方式详见 [GraphicsProbe 说明](GraphicsProbe/README.md)。 |
+| Graphics / GraphicsProbe | [WinRect](Graphics/WinRect.cs) 供产品和探针共用。GraphicsProbe 的 DirectDrawing 和四个按需窗口只供探针使用。产品绘制见 [D2dRenderer](Product/Ui/D2dRenderer.cs)。交互与私有桌面方式详见 [GraphicsProbe 说明](GraphicsProbe/README.md)。 |
 | GraphicsProbe/Foreground/ForegroundProbe | 直接链接现有前台 WinEvent 监听。在私有桌面向测试 HWND 注入通知，验证安装、注销和重注册。 |
 | Monitoring / HostProbe | MTA 原生 WMI 进程订阅、取消与状态故障；宿主按需调用。验证 Core 真实数据、规则文件通知、共享管道帧/结果、互斥量和更新计划。Store 模式只验证启动与身份。 |
 | FullProbe | 引用本树 AndroidAudio 实现，运行本地 ADB、编解码、AirPlay/图形/声音样本。WindowsLinkChecks 单独引用当前桌面项目。 |

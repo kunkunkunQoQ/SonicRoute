@@ -19,8 +19,9 @@ Checks perf reflection <directory>
 Checks perf generated <directory>
 ```
 
-Generate fixtures in a separate process. Publish the harness with the same
-ReadyToRun setting as Lite, run each sample in a fresh process, and alternate modes.
+Generate fixtures in a separate process. Keep harness publish settings consistent
+across samples, run each sample in a fresh process, and alternate modes.
+The current Lite product uses Native AOT. These harness timings cover persistence only.
 Otherwise fixture serialization prewarms the reflection path and invalidates cold
 comparisons. `configColdMs` covers serializer/options initialization and the first
 config read; `coldMs` additionally reads 100 single-step rules. Warm reads/writes

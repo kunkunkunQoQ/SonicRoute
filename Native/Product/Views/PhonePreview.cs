@@ -117,7 +117,8 @@ internal sealed partial class PhonePreview : IDisposable
         MigrateLegacyPhoneStore(root, storePath);
         Store = new(storePath, () => L10n.T("Phone.DefaultName"));
         appTransport = new(Store, root);
-        PcListening = new(Store, appTransport);
+        systemAdb = adb;
+        PcListening = new(Store, appTransport) { PlaySystem = RunAppSystemAsync };
         Settings = settings ?? new(Path.Combine(root, "android-audio.json"));
         Discovery = new(adbDiscovery.ReadAsync);
         Connections = new(Store, () => Discovery, Settings.MigrateConnectionPreferences, appTransport, adb, Settings.MigrateConnectionPreferences);
@@ -140,7 +141,7 @@ internal sealed partial class PhonePreview : IDisposable
                     });
             };
             session.ResolveGroupLevel = static (device, app) =>
-                AudioGroups.ExternalLevel(ExternalAudioPreference.AndroidKey(device, app.Package));
+                AudioGroups.ExternalLevel(ExternalAudioPreference.AndroidKey(device, app.Package) ?? AndroidAudioSource.SourceId(device, app));
             session.SetMirrorGainResolver((device, app, id) =>
                 ExternalAudioBridge.ResolveSavedMirrorGain(ExternalAudioPreference.AndroidKey(device, app.Package), id));
             return session;
@@ -170,23 +171,66 @@ internal sealed partial class PhonePreview : IDisposable
         Pc.Changed += Notify;
         Displays.ResourcesRetired += Notify;
         appTransport.Changed += OnAppTransportChanged;
+        appTransport.SharingRequestStateChanged += OnSharingRequestStateChanged;
         AndroidCompatibilityLog.Configure(Store, attach: true);
         appTransport.Start();
     }
 
     internal CancellationToken Lifetime => token;
 
+    internal enum AdbOfflineHint { None, WirelessDebuggingOff, EndpointUnreachable, HandshakeFailed }
+    private readonly Dictionary<string, AdbOfflineHint> offlineHints = new(StringComparer.Ordinal);
+
+    internal AdbOfflineHint GetOfflineHint(AndroidPhoneProfile profile)
+    {
+        if (profile.LastDevice is not { IsApp: false } || profile.ManuallyDisconnected
+            || profile.AdbBindingRevoked || profile.AdbWirelessPairingRequired
+            || profile.ConnectionPolicy == AndroidConnectionPolicy.AppOnly)
+            return AdbOfflineHint.None;
+        lock (offlineHints) return offlineHints.GetValueOrDefault(profile.Id);
+    }
+
+    private void ClearOfflineHint(string profileId)
+    {
+        lock (offlineHints) offlineHints.Remove(profileId);
+    }
+
+    private void RecordWirelessFailure(AndroidPhoneProfile profile, long revision, Exception error)
+    {
+        if (!Store.IsProfileCurrentAt(profile.Id, revision) || profile.LastDevice is not { } savedDevice
+            || Connections.Get(savedDevice).Adb != null) return;
+        if (!AndroidError.TryGetCode(error, out var code)) return;
+        if (code == AndroidErrorCode.WifiTlsRejected && AndroidError.IsTrustConfirmed(error))
+        {
+            ClearOfflineHint(profile.Id);
+            if (!profile.AdbWirelessPairingRequired)
+                Store.SetAdbWirelessPairingRequired(profile.Id, true, revision);
+            if (profile.LastDevice is { } saved) CancelRecovery(saved);
+            QueueSourceReconciliation();
+            return;
+        }
+        bool isWirelessProfile = profile.LastDevice is { IsApp: false } d && (d.IsWifi || profile.LastWirelessAddress != null);
+        if (!isWirelessProfile || profile.ManuallyDisconnected || profile.AdbWirelessPairingRequired || profile.AdbBindingRevoked) return;
+        AdbOfflineHint hint = code switch
+        {
+            AndroidErrorCode.WifiServiceMissing or AndroidErrorCode.DeviceNotConnectedWifiHint or AndroidErrorCode.ReconnectNoDeviceFound
+                => AdbOfflineHint.WirelessDebuggingOff,
+            AndroidErrorCode.WifiEndpointUnreachable => AdbOfflineHint.EndpointUnreachable,
+            AndroidErrorCode.WifiHandshakeFailed => AdbOfflineHint.HandshakeFailed,
+            _ => AdbOfflineHint.None
+        };
+        if (hint != AdbOfflineHint.None)
+            lock (offlineHints) offlineHints[profile.Id] = hint;
+    }
+
     internal Task<IReadOnlyList<AndroidMdnsService>> DiscoverSavedConnectionsAsync(CancellationToken cancel) =>
         adbDiscovery.DiscoverSavedAsync(cancel);
 
+    internal Task WatchPairingAsync(Func<IReadOnlyList<AndroidMdnsService>, IReadOnlySet<string>, Task> discovered, CancellationToken cancel) =>
+        adbDiscovery.WatchPairingAsync(discovered, cancel);
+
     internal static Task<IReadOnlyList<AndroidMdnsService>> DiscoverAppConnectionsAsync(CancellationToken cancel) =>
         SrapPhoneTransport.DiscoverAsync(cancel);
-
-    internal async Task PairAppAsync(string invite, System.Net.IPEndPoint? selected, Action pending, CancellationToken cancel)
-    {
-        var device = await appTransport.PairAsync(invite, selected, pending, cancel).ConfigureAwait(false);
-        await ProbeOutputsIfConnectedAsync([device], force: true, token: cancel).ConfigureAwait(false);
-    }
 
     internal async Task PairNearbyAppAsync(AndroidMdnsService service,
         Func<string, CancellationToken, Task<bool>> confirmCode, CancellationToken cancel)
@@ -198,6 +242,7 @@ internal sealed partial class PhonePreview : IDisposable
     private void OnAppTransportChanged()
     {
         if (token.IsCancellationRequested) return;
+        ReconcileSharingStates();
         PruneDisconnectedAppMetadata();
         QueueSourceReconciliation();
         PcListening.Reconcile();
@@ -207,7 +252,7 @@ internal sealed partial class PhonePreview : IDisposable
     }
 
     internal bool HasActivePlaybackConnections =>
-        LocalAppOutputMirrors.HasPhoneOutputs || Sources.HasActiveWork || Displays.Count > 0 || Pc.HasActiveWork || PcListening.HasActiveWork ||
+        LocalAppOutputMirrors.HasPhoneOutputs || Sources.HasActiveWork || Displays.Count > 0 || Pc.HasActiveWork || !systemStreams.IsEmpty || PcListening.HasActiveWork ||
         tryGetAirPlay?.Invoke()?.Source != null;
 
     private static void MigrateLegacyPhoneStore(string root, string targetPath)
@@ -237,14 +282,14 @@ internal sealed partial class PhonePreview : IDisposable
             string message = L10n.T(key);
             return message == key ? L10n.T("Phone.SrapFailed") : message;
         }
-        if (error is System.Security.Authentication.AuthenticationException) return L10n.T("Phone.SrapTlsRejected");
-        if (error is FormatException) return L10n.T("Phone.SrapInvalidInvite");
         if (AndroidError.TryGetCode(error, out var code))
         {
             string key = "Phone.Err." + code;
             string translated = L10n.T(key);
             if (!string.Equals(translated, key, StringComparison.Ordinal)) return translated;
         }
+        if (error is System.Security.Authentication.AuthenticationException) return L10n.T("Phone.SrapTlsRejected");
+        if (error is FormatException) return L10n.T("Phone.SrapInvalidInvite");
         return error.Message ?? "";
     }
 
@@ -360,7 +405,7 @@ internal sealed partial class PhonePreview : IDisposable
             return false;
 
         var profile = Store.FindProfile(device);
-        if (profile == null || profile.ManuallyDisconnected || profile.AdbBindingRevoked || profile.ConnectionPolicy == AndroidConnectionPolicy.AppOnly || Store.IsRemoved(device)
+        if (profile == null || profile.ManuallyDisconnected || profile.AdbBindingRevoked || profile.AdbWirelessPairingRequired || profile.ConnectionPolicy == AndroidConnectionPolicy.AppOnly || Store.IsRemoved(device)
             || profile.WirelessReconnectTarget(discoverFromUsb) is not { } target)
             return false;
 
@@ -369,6 +414,7 @@ internal sealed partial class PhonePreview : IDisposable
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token, cancel);
         lock (recovering)
         {
+            if (pairingClaims.Any(claim => claim.Matches(profile, advertisedAddress))) return false;
             if (!recovering.TryAdd(key, attempt))
             {
                 if (advertisedAddress != null) adbDiscovery.OfferWirelessAddress(target, advertisedAddress);
@@ -393,11 +439,12 @@ internal sealed partial class PhonePreview : IDisposable
                 current => !attempt.IsCancellationRequested && Connections.AcceptRecovery(current, profile.Id, revision),
                 attempt.Token).ConfigureAwait(false))
                 return false;
+            ClearOfflineHint(profile.Id);
             await ProbeOutputsIfConnectedAsync([result.Device], token: attempt.Token).ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException) { return false; }
-        catch (IOException ex) when (AndroidError.TryGetCode(ex, out _)) { return false; }
+        catch (IOException ex) when (AndroidError.TryGetCode(ex, out _)) { if (!attempt.IsCancellationRequested) RecordWirelessFailure(profile, revision, ex); return false; }
         catch (Exception ex) { ExceptionDiagnostics.Record("NativePhone.WirelessRecovery", new IOException(ex.GetType().Name)); return false; }
         finally { lock (recovering) recovering.Remove(key); Notify(); }
     }
@@ -490,7 +537,7 @@ internal sealed partial class PhonePreview : IDisposable
             Notify();
             return;
         }
-        bool MayRecover() => Store.FindProfile(device) is { ManuallyDisconnected: false, AdbBindingRevoked: false } profile
+        bool MayRecover() => Store.FindProfile(device) is { ManuallyDisconnected: false, AdbBindingRevoked: false, AdbWirelessPairingRequired: false } profile
             && profile.ConnectionPolicy != AndroidConnectionPolicy.AppOnly;
         if (!MayRecover()) return;
         _ = Task.Run(async () =>
@@ -509,12 +556,23 @@ internal sealed partial class PhonePreview : IDisposable
         });
     }
 
-    internal async Task DiscoverAndConnectAsync(string address, CancellationToken cancel, AndroidSavedConnection? saved = null)
+    internal async Task DiscoverAndConnectAsync(string address, CancellationToken cancel, AndroidSavedConnection? saved = null,
+        IReadOnlySet<string>? knownPairingAddresses = null)
     {
         long revision = Connections.Revision;
-        var result = saved == null ? await adbDiscovery.ConnectAsync(address, cancel).ConfigureAwait(false)
-            : await adbDiscovery.ReconnectAsync(saved.Device, saved.Address, cancel, advertised: true).ConfigureAwait(false);
-        Accept(result, revision);
+        long scan = Discovery.Revision;
+        AndroidConnectionResult result;
+        try
+        {
+            result = saved == null ? await adbDiscovery.ConnectAsync(address, cancel, knownPairingAddresses).ConfigureAwait(false)
+                : await adbDiscovery.ReconnectAsync(saved.Device, saved.Address, cancel, advertised: true).ConfigureAwait(false);
+        }
+        catch (IOException ex) when (saved != null && AndroidError.TryGetCode(ex, out _))
+        {
+            if (!cancel.IsCancellationRequested && Store.FindProfile(saved.Device) is { } profile) RecordWirelessFailure(profile, revision, ex);
+            throw;
+        }
+        await AcceptAsync(result, revision, scan, cancel).ConfigureAwait(false);
     }
 
     internal async Task RestoreUsbAsync(AndroidDevice chosen, CancellationToken cancel)
@@ -525,23 +583,93 @@ internal sealed partial class PhonePreview : IDisposable
             && !AndroidConnectionManager.IsAmbiguous(d, devices) && Connections.Get(d).Adb == null);
         cancel.ThrowIfCancellationRequested();
         if (live == null) throw AndroidError.WithCode(new IOException("USB device is unavailable."), AndroidErrorCode.UsbReconnectHint);
-        Accept(new(live, devices), revision, restoreAdbBinding: true);
+        await AcceptAsync(new(live, devices), revision, Discovery.RevisionOf(devices), cancel, restoreAdbBinding: true).ConfigureAwait(false);
     }
 
-    internal async Task PairAsync(string address, string code, CancellationToken cancel)
-    {
-        long revision = Connections.Revision;
-        var paired = await adbDiscovery.PairCodeAsync(address, code, cancel).ConfigureAwait(false);
-        cancel.ThrowIfCancellationRequested();
-        Accept(await adbDiscovery.FinishPairingAsync(paired, cancel).ConfigureAwait(false), revision, restoreAdbBinding: true);
-    }
+    internal readonly record struct PairingRequest(long Management, long Selection, string? RepairId);
+    internal PairingRequest CapturePairing(string? repairId = null) => new(Connections.Revision, Store.SelectionRevision, repairId);
 
-    internal async Task PairAsync(AndroidQrPairing qr, CancellationToken cancel)
+    // Only the active handshake and connection claim a phone. An idle QR scan must not block recovery.
+    private sealed class PairingClaim(string host, string? repairId, string? guid)
     {
-        long revision = Connections.Revision;
-        var paired = await adbDiscovery.PairQrAsync(qr, cancel).ConfigureAwait(false);
-        cancel.ThrowIfCancellationRequested();
-        Accept(await adbDiscovery.FinishPairingAsync(paired, cancel).ConfigureAwait(false), revision, restoreAdbBinding: true);
+        internal bool Matches(AndroidPhoneProfile profile, string? hint)
+        {
+            if (profile.Id == repairId) return true;
+            if (profile.LastDevice is not { IsApp: false } device) return false;
+            if (guid != null && device.HardwareId is { Length: > 0 } hardware &&
+                AndroidWirelessConnection.MatchesGuid(guid + "." + AndroidWirelessConnection.ConnectType, "adb-" + hardware)) return true;
+            return SameHost(hint) || SameHost(profile.LastWirelessAddress) || SameHost(device.Serial);
+        }
+
+        private bool SameHost(string? value) => value != null && AndroidWirelessConnection.NormalizeEndpoint(value) is { } endpoint
+            && AndroidWirelessConnection.Host(endpoint) == host;
+    }
+    private readonly HashSet<PairingClaim> pairingClaims = [];
+
+    internal Task PairAsync(PairingRequest request, string address, string code, IReadOnlySet<string> connects, bool verified,
+        Action<AndroidPairingResult?> progress, CancellationToken cancel) =>
+        PairAndConnectAsync(request, starting =>
+        {
+            starting(AndroidWirelessConnection.ValidateAddress(address));
+            return adbDiscovery.PairCodeAsync(address, code, cancel, connects, verified);
+        }, progress, cancel);
+
+    internal Task PairAsync(PairingRequest request, AndroidQrPairing qr, Action<AndroidPairingResult?> progress, CancellationToken cancel) =>
+        PairAndConnectAsync(request, starting => adbDiscovery.PairQrAsync(qr, starting, cancel), progress, cancel);
+
+    internal Task RetryPairConnectionAsync(PairingRequest request, AndroidPairingResult result, CancellationToken cancel,
+        string? connectionAddress = null) =>
+        PairAndConnectAsync(request, _ => Task.FromResult(result), _ => { }, cancel, connectionAddress);
+
+    private async Task PairAndConnectAsync(PairingRequest request, Func<Action<string>, Task<AndroidPairingResult>> pair,
+        Action<AndroidPairingResult?> progress, CancellationToken cancel, string? connectionAddress = null)
+    {
+        PairingClaim? claim = null;
+        bool Current() => !cancel.IsCancellationRequested && !token.IsCancellationRequested &&
+            Store.SelectionRevision == request.Selection && Connections.Revision == request.Management;
+        void Claim(string address, string? guid)
+        {
+            if (!Current()) throw new OperationCanceledException(cancel);
+            var next = new PairingClaim(AndroidWirelessConnection.Host(address), request.RepairId, guid);
+            var profiles = Store.Profiles;
+            lock (recovering)
+            {
+                if (claim != null) pairingClaims.Remove(claim);
+                pairingClaims.Add(claim = next);
+                foreach (var profile in profiles)
+                    if (next.Matches(profile, null) && profile.LastDevice is { } saved &&
+                        recovering.TryGetValue(AndroidDeviceIdentity.Key(saved), out var active)) active.Cancel();
+            }
+        }
+        try
+        {
+            var paired = await pair(address => { Claim(address, null); progress(null); }).ConfigureAwait(false);
+            Claim(paired.Address, paired.Guid);
+            progress(paired);
+            long scan = Discovery.Revision;
+            AndroidConnectionResult result;
+            if (connectionAddress == null)
+                result = await adbDiscovery.FinishPairingAsync(paired, cancel, Store.Profiles).ConfigureAwait(false);
+            else
+            {
+                string endpoint = AndroidWirelessConnection.ValidateAddress(connectionAddress);
+                if (AndroidWirelessConnection.Host(endpoint) != AndroidWirelessConnection.Host(paired.Address))
+                    throw AndroidError.WithCode(new IOException("Wrong pairing host."), AndroidErrorCode.WifiIdentityConflict);
+                result = await adbDiscovery.ConnectAsync(endpoint, cancel, new HashSet<string> { paired.Address }).ConfigureAwait(false);
+                AndroidWirelessConnection.CheckPairedIdentity(paired, result.Device);
+            }
+            if (!Current()) throw new OperationCanceledException(cancel);
+            var profile = Store.FindProfile(result.Device);
+            if (profile?.ConnectionPolicy == AndroidConnectionPolicy.AppOnly)
+                throw new IOException(L10n.T("Phone.ConnectionMode") + " · " + L10n.T("Phone.AppOnly"));
+            if (request.RepairId != null && profile?.Id != request.RepairId)
+                throw AndroidError.WithCode(new IOException("The selected phone does not match."), AndroidErrorCode.WifiIdentityConflict);
+            await AcceptAsync(result, request.Management, scan, cancel, restoreAdbBinding: true, stillRequested: Current).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (claim != null) lock (recovering) pairingClaims.Remove(claim);
+        }
     }
 
     internal async Task ReconnectAsync(AndroidDevice device)
@@ -572,6 +700,7 @@ internal sealed partial class PhonePreview : IDisposable
 
     private async Task<IReadOnlyList<AndroidDevice>> ReconnectProfileAsync(AndroidPhoneProfile selected, CancellationToken cancel)
     {
+        cancel.ThrowIfCancellationRequested();
         if (selected.LastDevice == null) return [];
         if (selected.ManuallyDisconnected) Connections.SetDisconnected(selected.LastDevice, false);
         if (Store.Profile.Id != selected.Id) throw new OperationCanceledException(cancel);
@@ -584,8 +713,9 @@ internal sealed partial class PhonePreview : IDisposable
             return [await appTransport.ReconnectAsync(selected, cancel).ConfigureAwait(false)];
         }
         IReadOnlyList<AndroidDevice> devices;
+        Exception? adbFailure = null;
         try { devices = await RefreshSelectedDeviceAsync(selected, Connections.Revision, cancel).ConfigureAwait(false); }
-        catch (Exception ex) when (allowApp && ex is IOException or SocketException) { devices = []; }
+        catch (Exception ex) when (allowApp && ex is IOException or SocketException) { adbFailure = ex; devices = []; }
         cancel.ThrowIfCancellationRequested();
         if (Store.Profile.Id != selected.Id) throw new OperationCanceledException(cancel);
         if (allowApp && Connections.Get(selected.LastDevice).App == null)
@@ -596,7 +726,10 @@ internal sealed partial class PhonePreview : IDisposable
         var current = Store.Profile;
         if (current.Id != selected.Id) throw new OperationCanceledException(cancel);
         if (Connections.Resolve(current.LastDevice) == null)
+        {
+            if (adbFailure != null && AndroidError.TryGetCode(adbFailure, out _)) throw adbFailure;
             throw AndroidError.WithCode(new IOException("Device not found."), AndroidErrorCode.ReconnectNoDeviceFound);
+        }
         return devices;
     }
 
@@ -634,8 +767,16 @@ internal sealed partial class PhonePreview : IDisposable
             }
             else if (selected.WirelessReconnectTarget(discoverFromUsb: true) is { } target)
             {
-                result = await adbDiscovery.ReconnectAsync(target, selected.LastWirelessAddress, cancel, devices,
-                    retryMissingIdentity: !HasActivePlaybackConnections).ConfigureAwait(false);
+                try
+                {
+                    result = await adbDiscovery.ReconnectAsync(target, selected.LastWirelessAddress, cancel, devices,
+                        retryMissingIdentity: !HasActivePlaybackConnections).ConfigureAwait(false);
+                }
+                catch (IOException ex) when (AndroidError.TryGetCode(ex, out _))
+                {
+                    if (!cancel.IsCancellationRequested && StillSelected()) RecordWirelessFailure(selected, revision, ex);
+                    throw;
+                }
             }
             else return devices;
             cancel.ThrowIfCancellationRequested();
@@ -646,6 +787,7 @@ internal sealed partial class PhonePreview : IDisposable
                 throw AndroidError.WithCode(new IOException("Device identity could not be verified."),
                     Connections.Get(saved).State == AndroidManagedConnectionState.IdentityConflict
                         ? AndroidErrorCode.WifiIdentityConflict : AndroidErrorCode.ReconnectNoDeviceFound);
+            ClearOfflineHint(selected.Id);
             _ = ProbeOutputsIfConnectedAsync([result.Device], force: true, token: token);
             return Discovery.Devices ?? result.Devices;
         }
@@ -656,23 +798,41 @@ internal sealed partial class PhonePreview : IDisposable
         }
     }
 
-    private void Accept(AndroidConnectionResult result, long revision, bool restoreAdbBinding = false)
+    private async Task AcceptAsync(AndroidConnectionResult result, long revision, long scan, CancellationToken cancel, bool restoreAdbBinding = false,
+        Func<bool>? stillRequested = null)
     {
-        if (token.IsCancellationRequested || !Connections.Admit(result, revision, restoreAdbBinding: restoreAdbBinding))
+        // A track-devices notification can overtake a manual connection just as it can a reconnect.
+        token.ThrowIfCancellationRequested();
+        if (!await Discovery.PublishReconnectAsync(result, scan, current =>
+            !token.IsCancellationRequested && !cancel.IsCancellationRequested &&
+            Connections.Admit(current, revision, requireCurrent: true, restoreAdbBinding: restoreAdbBinding,
+                stillRequested: () => !cancel.IsCancellationRequested && !token.IsCancellationRequested && stillRequested?.Invoke() != false), cancel).ConfigureAwait(false))
             throw AndroidError.WithCode(new IOException("The connection changed while this request was running."), AndroidErrorCode.ReconnectNoDeviceFound);
-        Discovery.Publish(result.Devices);
         _ = ProbeOutputsIfConnectedAsync([result.Device], force: true, token: token);
         Notify();
+    }
+
+    private List<AndroidDevice> CurrentAdbAliases(string profileId) =>
+        (Discovery.CurrentDevices ?? []).Where(d => !d.IsApp && Connections.IsCurrent(d)
+            && Store.FindProfile(d)?.Id == profileId).ToList();
+
+    private async Task FinishRetirementAsync(IReadOnlyList<AndroidDevice> aliases)
+    {
+        try { await adbDiscovery.DisconnectOwnedWifiAsync(aliases).ConfigureAwait(false); }
+        finally
+        {
+            Connections.CompleteRetirement(aliases);
+            Notify();
+        }
     }
 
     internal async Task<bool> DisconnectAsync(AndroidDevice device, bool unpair)
     {
         var channels = Connections.Get(device);
         if (channels.Profile is not { LastDevice: { } saved } profile) throw new SrapException("stale_session");
-        var aliases = (Discovery.CurrentDevices ?? []).Where(d => !d.IsApp && Connections.IsCurrent(d)
-            && Store.FindProfile(d)?.Id == profile.Id).Append(saved).ToList();
+        var aliases = CurrentAdbAliases(profile.Id);
+        aliases.Add(saved);
         if (channels.App != null) aliases.Add(channels.App);
-        var adbAliases = aliases.Where(d => !d.IsApp && Connections.IsCurrent(d)).DistinctBy(d => d.CommandTarget).ToArray();
         bool confirmed = unpair && await ForgetPeerAsync(channels.App).ConfigureAwait(false);
         Connections.BeginRetirement(aliases);
         try
@@ -687,19 +847,14 @@ internal sealed partial class PhonePreview : IDisposable
             appTransport.Close(profile.Id);
             await CleanupManagedPhoneAsync(aliases, removed: false).ConfigureAwait(false);
             await Store.FlushAsync().ConfigureAwait(false);
-            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
-            deadline.CancelAfter(TimeSpan.FromSeconds(15));
             if (unpair && channels.Adb != null)
+            {
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
+                deadline.CancelAfter(TimeSpan.FromSeconds(15));
                 await adbDiscovery.UnpairAsync(channels.Adb, deadline.Token).ConfigureAwait(false);
-            else
-                foreach (var alias in adbAliases.Where(d => d.IsWifi))
-                    await adbDiscovery.DisconnectAsync(alias, deadline.Token).ConfigureAwait(false);
+            }
         }
-        finally
-        {
-            Connections.CompleteRetirement(aliases);
-            Notify();
-        }
+        finally { await FinishRetirementAsync(aliases).ConfigureAwait(false); }
         return confirmed;
     }
 
@@ -761,13 +916,15 @@ internal sealed partial class PhonePreview : IDisposable
         var profile = Store.Profiles.FirstOrDefault(p => p.Id == id);
         if (profile?.LastDevice is not { IsApp: false } saved) return;
         var live = Connections.Get(saved).Adb;
+        var aliases = CurrentAdbAliases(id);
         Connections.SetAdbBindingRevoked(id, true);
         CancelRecovery(saved);
         if (live != null)
         {
             using var deadline = CancellationTokenSource.CreateLinkedTokenSource(token);
             deadline.CancelAfter(TimeSpan.FromSeconds(15));
-            await adbDiscovery.UnpairAsync(live, deadline.Token).ConfigureAwait(false);
+            try { await adbDiscovery.UnpairAsync(live, deadline.Token).ConfigureAwait(false); }
+            finally { await adbDiscovery.DisconnectOwnedWifiAsync(aliases).ConfigureAwait(false); }
         }
         await Store.FlushAsync().ConfigureAwait(false);
     }
@@ -786,11 +943,7 @@ internal sealed partial class PhonePreview : IDisposable
             await Task.WhenAll(CleanupManagedPhoneAsync(aliases, removed: true),
                 ForgetDeviceToolsAsync(profileId, aliases)).ConfigureAwait(false);
         }
-        finally
-        {
-            Connections.CompleteRetirement(aliases);
-            Notify();
-        }
+        finally { await FinishRetirementAsync(aliases).ConfigureAwait(false); }
         await Store.FlushAsync().ConfigureAwait(false);
     }
 
@@ -845,6 +998,8 @@ internal sealed partial class PhonePreview : IDisposable
         var device = Connections.ForFeature(Connections.ResolveKey(phoneKey), PhoneFeature.Playback)
             ?? throw AndroidError.WithCode(new IOException("Device is offline."), AndroidErrorCode.PhoneOffline);
         var profile = Store.FindProfile(device);
+        if (device.IsApp && profile != null && SystemStream(profile.Id)?.Device.IsApp == true)
+            throw new IOException(L10n.T("Phone.SystemBusy"));
         var sinks = profile?.OutputSinks is { Count: > 0 } configured
             ? AndroidOutputSink.NormalizeList(configured)
             : [AndroidOutputSink.DefaultSpeaker];
@@ -1257,8 +1412,15 @@ internal sealed partial class PhonePreview : IDisposable
                 QueueSourceReconciliation();
                 foreach (var profile in Store.Profiles)
                 {
-                    if (profile.LastDevice is { } dev && Connections.Resolve(dev) == null && profile.OutputSinks.Count > 1)
-                        Store.UpdateOutputs(dev, [AndroidOutputSink.DefaultSpeaker]);
+                    if (profile.LastDevice is { } dev)
+                    {
+                        var status = Connections.Get(dev);
+                        if (status.Adb != null || profile.ManuallyDisconnected || profile.AdbWirelessPairingRequired
+                            || profile.AdbBindingRevoked || profile.ConnectionPolicy == AndroidConnectionPolicy.AppOnly)
+                            ClearOfflineHint(profile.Id);
+                        if (status.Device == null && profile.OutputSinks.Count > 1)
+                            Store.UpdateOutputs(dev, [AndroidOutputSink.DefaultSpeaker]);
+                    }
                 }
                 foreach (var route in Pc.GetActiveRoutes())
                 {
@@ -1291,6 +1453,7 @@ internal sealed partial class PhonePreview : IDisposable
         AndroidCompatibilityLog.Detach(Store);
         Store.OutputsChanged -= OnPlaybackDevicesChanged;
         appTransport.Changed -= OnAppTransportChanged;
+        appTransport.SharingRequestStateChanged -= OnSharingRequestStateChanged;
         Sources.Changed -= NotifyAudioSources;
         Sources.ResourcesRetired -= QueueSourceReconciliation;
         Sources.CaptureInterrupted -= OnPcPlaybackDisconnected;
@@ -1307,7 +1470,9 @@ internal sealed partial class PhonePreview : IDisposable
         lifetime.Cancel();
         Task.Run(async () =>
         {
+            foreach (var stream in systemStreams.Values) stream.Stop();
             await PcListening.DisposeAsync().ConfigureAwait(false);
+            await Task.WhenAll(systemStreams.Values.Select(stream => stream.Ended)).ConfigureAwait(false);
             await appTransport.DisposeAsync().ConfigureAwait(false);
             if (transfers != null) await transfers.CloseAsync().ConfigureAwait(false);
             if (tracking != null) await tracking.ConfigureAwait(false);
@@ -1351,7 +1516,7 @@ internal sealed partial class ApplicationHost
 
     private PhonePreview? phone;
     private AndroidAudioSettingsStore? externalAudioSettings;
-    private AndroidAudioSettingsStore ExternalAudioSettings => externalAudioSettings ??=
+    internal AndroidAudioSettingsStore ExternalAudioSettings => externalAudioSettings ??=
         new(Path.Combine(_environment.DataDirectory, "android-audio.json"));
     internal bool HasPhone => phone != null;
     internal bool HasAirPlay => airPlay != null;
@@ -1391,12 +1556,18 @@ internal sealed partial class ApplicationHost
     private void OnExternalSourcesChanged()
     {
         _audio.Groups?.ExternalChanged();
+#if SONICROUTE_PLUGINS
+        PluginUi.Snapshot("external");
+#endif
         NotifyAudioVisualChanged();
     }
 
     private void NotifyExternalAudioChanged()
     {
         _audio.Groups?.ExternalChanged();
+#if SONICROUTE_PLUGINS
+        PluginUi.Snapshot("external");
+#endif
         NotifyAudioVisualChanged();
         AutoRuleService.ExternalSessionsChanged();
     }

@@ -28,7 +28,10 @@ internal sealed class ProcessTraceNames
                         if (name.Length > 0 && !process.HasExited) _live.Add(id, (startedAt, name + ".exe"));
                     }
                     catch (Exception error) when (error is System.ComponentModel.Win32Exception or InvalidOperationException
-                        or NotSupportedException or ArgumentException) { }
+                        or NotSupportedException or ArgumentException)
+                    {
+                        ProcessTraceSubscription.DiagnosticSink?.Invoke("Monitoring.ProcessSeed", error);
+                    }
                 }
             }
         }
@@ -62,6 +65,7 @@ internal sealed class ProcessTraceNames
 // Consumers must return promptly without synchronously waiting for unsubscription; no private worker, queue or sampling timer is needed.
 public sealed partial class ProcessTraceSubscription : IAsyncDisposable
 {
+    internal static Action<string, Exception?>? DiagnosticSink { get; set; }
     private nint _services, _mtaCookie;
     private readonly List<(ProcessTraceSink Sink, nint Identity)> _sinks = new(2);
     private readonly object _closeLock = new();
@@ -227,13 +231,13 @@ internal sealed partial class ProcessTraceSink(bool start, Action<ProcessTrace> 
             }
             return 0;
         }
-        catch (Exception e) { return e.HResult; }
+        catch (Exception e) { ProcessTraceSubscription.DiagnosticSink?.Invoke("Monitoring.ProcessTraceIndicate", e); return e.HResult; }
     }
 
     public int SetStatus(int flags, int result, nint message, nint obj)
     {
         try { if (flags == 0) lock (_sync) { if (!_closed) stopped(result); } return 0; }
-        catch (Exception e) { return e.HResult; }
+        catch (Exception e) { ProcessTraceSubscription.DiagnosticSink?.Invoke("Monitoring.ProcessTraceStatus", e); return e.HResult; }
     }
 
     // x64 and ARM64 VARIANT contain a 16-byte union after the 8-byte type header.

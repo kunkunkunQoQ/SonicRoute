@@ -801,7 +801,7 @@ internal sealed partial class AppsPageView
         hit.PushTransform(_zoom, tx, ty);
 
         // 1. Unified Wire Layer (strictly underneath all nodes!)
-        RenderWireLayer(g, t);
+        RenderWireLayer(g, t, hit);
 
         // 2. Low-contrast partition headers (Playback above, Microphone strictly below)
         var appBounds = new UiRect(_appNodeX, _appNodeY, AppsCanvasMetrics.AppNodeWidth, _appNodeHeight);
@@ -986,12 +986,14 @@ internal sealed partial class AppsPageView
         var p = source?.Ports ?? _mainPorts;
         bool outputPending = source == null && _pendingOutputs != null;
         bool appOffline = app.IsExternalOffline;
+        int appPid = !app.IsExternal && app.ProcessId > 0 ? (int)app.ProcessId : 0;
         string? nativeId = source == null ? GetDisplayedNativeOutputId(app) : source.Primary;
         if (nativeId != null)
         {
             var key = DeviceNodeKey(Flow.Render, nativeId);
             var device = _deviceNodes.GetValueOrDefault(key);
             var group = GroupCard(nativeId);
+            var nativeDiag = appPid > 0 ? AudioDiagnostics.GetWireFlags(appPid, nativeId, isForwardWire: false) : AudioDiagnosticFlags.None;
             if ((device?.PortCenter ?? group?.Ports.Inlet) is { } inlet)
                 _wires.Add(new CanvasWire
                 {
@@ -999,7 +1001,9 @@ internal sealed partial class AppsPageView
                     Kind = CanvasWireKind.NativeOutput, DeviceId = nativeId,
                     X0 = p.Native.X, Y0 = p.Native.Y, X1 = inlet.X, Y1 = inlet.Y,
                     Color = device?.WireColor ?? GroupWireColor(group!, t),
-                    Pending = outputPending, Unavailable = appOffline || device is { IsAvailable: false }
+                    Pending = outputPending, Unavailable = appOffline || device is { IsAvailable: false },
+                    Diagnostic = nativeDiag,
+                    DiagnosticTooltip = nativeDiag != AudioDiagnosticFlags.None ? AudioDiagnostics.FormatTooltip(nativeDiag) : null,
                 });
         }
 
@@ -1011,6 +1015,7 @@ internal sealed partial class AppsPageView
             if (!_deviceNodes.TryGetValue(DeviceNodeKey(Flow.Render, fid), out var devNode)) continue;
             if (!p.Forwards.TryGetValue(fid, out var port)) continue;
             var gain = source?.Gain(fid) ?? GetForwardGain(fid);
+            var fwdDiag = appPid > 0 ? AudioDiagnostics.GetWireFlags(appPid, fid, isForwardWire: true) : AudioDiagnosticFlags.None;
             _wires.Add(new CanvasWire
             {
                 Key = source?.Id(devNode.NodeKey) ?? devNode.NodeKey, SourceKey = source?.Key,
@@ -1024,6 +1029,8 @@ internal sealed partial class AppsPageView
                 Dashed = true,
                 Pending = outputPending,
                 Unavailable = appOffline || !devNode.IsAvailable || gain.Muted,
+                Diagnostic = fwdDiag,
+                DiagnosticTooltip = fwdDiag != AudioDiagnosticFlags.None ? AudioDiagnostics.FormatTooltip(fwdDiag) : null,
             });
         }
 
@@ -1047,7 +1054,7 @@ internal sealed partial class AppsPageView
 
     private readonly List<UiRect> _wireObstacles = [];
 
-    private void RenderWireLayer(D2dTarget g, UiThemePalette t)
+    private void RenderWireLayer(D2dTarget g, UiThemePalette t, UiHitMap hit)
     {
         _wireObstacles.Clear();
         if (_sources.Count == 0)
@@ -1069,7 +1076,43 @@ internal sealed partial class AppsPageView
 
             g.DrawGeometry(geometries[i], col, width, wire.Dashed);
             CanvasWireGeometryCache.DrawWireChevron(g, wire, col, strokeWidth: hot ? 2.2f : 1.85f);
+
+#if SONICROUTE_PLUGINS
+            if (PluginUi.Active && PluginUi.Shared("canvas.wire.badge").Any())
+            {
+                var point=CanvasWireGeometryCache.GetWireMidpoint(wire);
+                PluginPainter.Shared(_actions.OwnerWindow,g,t,new(point.X-32,point.Y-28,64,20),"canvas.wire.badge",wire.Key,_canvasRect);
+            }
+#endif
+            if (wire.Diagnostic != AudioDiagnosticFlags.None)
+            {
+                var mid = CanvasWireGeometryCache.GetWireMidpoint(wire);
+                DrawDiagnosticPill(g, t, hit, "canvas.wire.diag:" + wire.Key, mid, wire.Diagnostic, wire.DiagnosticTooltip);
+            }
         }
+    }
+
+    private static UiColor DiagnosticTone(UiThemePalette t, AudioDiagnosticFlags flags) =>
+        AudioDiagnostics.IsErrorSeverity(flags)
+            ? t.Fail
+            : (t.IsDark ? UiColor.FromRgb(0xF5, 0xB8, 0x41) : UiColor.FromRgb(0xD9, 0x77, 0x06));
+
+    private static void DrawDiagnosticPill(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiPoint center, AudioDiagnosticFlags flags, string? tooltip)
+    {
+        string label = AudioDiagnostics.FormatShortBadge(flags);
+        if (string.IsNullOrEmpty(label)) return;
+        float textW = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily, 9.5f, 600, 96f, 16f, false).Width);
+        float pillW = MathF.Min(78f, MathF.Max(34f, textW + 18f));
+        const float pillH = 18f;
+        var rect = new UiRect(center.X - pillW * 0.5f, center.Y - pillH * 0.5f, pillW, pillH);
+        var tone = DiagnosticTone(t, flags);
+        hit.Add(id, rect, UiCursorKind.Arrow, tooltip);
+        g.FillRoundedRect(rect, 9f, t.SurfaceBg);
+        g.FillRoundedRect(rect, 9f, tone.WithAlpha(t.IsDark ? (byte)42 : (byte)28));
+        g.DrawRoundedRect(rect, 9f, tone.WithAlpha(200), 1f);
+        g.FillEllipse(rect.X + 7f, rect.CenterY, 2.6f, 2.6f, tone);
+        g.DrawText(label, new UiRect(rect.X + 12f, rect.Y, rect.Width - 15f, rect.Height), tone, 9.5f, 600,
+            UiTextAlign.Center, UiVertAlign.Center);
     }
 
     private void RenderDraggingWirePreview(D2dTarget g, UiThemePalette t)
@@ -1210,9 +1253,25 @@ internal sealed partial class AppsPageView
         UiColor statusColor = app.IsExternalOffline ? t.TextSecondary : app.HasActiveSession ? t.Success : t.TextSecondary;
         if (logical != null) statusColor = Groups.Status(logical.Id).Success ? groupColor : t.Fail;
         float metaY = y + 24f;
-        var metaRect = new UiRect(titleX, metaY, MathF.Max(40f, card.Right - pad - titleX), 15f);
+        var appDiag = !app.IsExternal && app.ProcessId > 0
+            ? AudioDiagnostics.GetProcessFlags((int)app.ProcessId)
+            : AudioDiagnosticFlags.None;
+        float diagBadgeW = 0f;
+        if (appDiag != AudioDiagnosticFlags.None)
+        {
+            string badgeText = AudioDiagnostics.FormatShortBadge(appDiag);
+            float bw = MathF.Min(72f, MathF.Max(30f, MathF.Ceiling(D2dSharedContext.Instance.MeasureText(badgeText, UiMetrics.FontFamily, 9.5f, 600, 72f, 15f, false).Width) + 14f));
+            var badgeRect = new UiRect(card.Right - pad - bw, metaY, bw, 15f);
+            var tone = DiagnosticTone(t, appDiag);
+            g.FillRoundedRect(badgeRect, 7.5f, tone.WithAlpha(t.IsDark ? (byte)42 : (byte)28));
+            g.DrawRoundedRect(badgeRect, 7.5f, tone.WithAlpha(185), 0.9f);
+            g.DrawText(badgeText, badgeRect.Deflate(4f, 0f), tone, 9.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
+            hit.Add(Id("canvas.app.diag"), badgeRect, UiCursorKind.Arrow, AudioDiagnostics.FormatTooltip(appDiag));
+            diagBadgeW = bw + 6f;
+        }
+        var metaRect = new UiRect(titleX, metaY, MathF.Max(40f, card.Right - pad - titleX - diagBadgeW), 15f);
         g.FillEllipse(titleX + 3.5f, metaY + 7.5f, 3.2f, 3.2f, statusColor);
-        g.DrawText(pidPart, new UiRect(titleX + 11f, metaY, MathF.Max(40f, metaRect.Width - 11f), 15f),
+        g.DrawText(pidPart, new UiRect(titleX + 11f, metaY, MathF.Max(30f, metaRect.Width - 11f), 15f),
             t.TextSecondary, 10.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
         hit.Add(Id("canvas.app.meta"), metaRect, UiCursorKind.Arrow, $"{pidPart}\n{statusPart}");
 
@@ -1479,6 +1538,9 @@ internal sealed partial class AppsPageView
             hasProc ? t.TextPrimary : t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
         UiPrimitives.DrawSwitch(g, t, hit, Id("apps.ctrl.showPanel"), new UiRect(sw2Row.Right - 36f, sw2Row.CenterY - 12f, 34f, 24f), showInPanel, hasProc);
         if (hasProc) _clicks[Id("apps.ctrl.showPanel")] = () => ToggleShowInQuickPanel(app);
+#if SONICROUTE_PLUGINS
+        PluginPainter.Shared(_actions.OwnerWindow,g,t,card,"canvas.node.overlay",app.Identity,_canvasRect,overlay: true);
+#endif
     }
 
     private void RenderDeviceNode(D2dTarget g, UiThemePalette t, UiHitMap hit, CanvasDeviceNode node, bool connected, bool isNative)
@@ -1592,6 +1654,9 @@ internal sealed partial class AppsPageView
                     node.DeviceId, (_, value) => { ApplyDeviceSliderVolume(node, (int)Math.Round(value)); _actions.Host.FlushVolumeWrites(); });
         }
 
+#if SONICROUTE_PLUGINS
+        PluginPainter.Shared(_actions.OwnerWindow,g,t,card,"canvas.node.overlay",node.DeviceId,_canvasRect,overlay: true);
+#endif
         // Left-edge connection port: extend generously to the left at low zoom, cap right inside card at 12u so mute button (card.X + 14) is never overlapped
         float devPortOuter = GetOuterPortHitReach();
         float devPortY = MathF.Min(20f, devPortOuter);
@@ -1879,7 +1944,11 @@ internal sealed partial class AppsPageView
             if (items.Count > 0) items.Add(UiMenuItem.Separator());
         }
 
+#if SONICROUTE_PLUGINS
+        if (!node.IsSystemDefault && !node.IsPhoneOutput && !PluginHost.IsSink(node.DeviceId) && node.IsAvailable)
+#else
         if (!node.IsSystemDefault && !node.IsPhoneOutput && node.IsAvailable)
+#endif
         {
             items.Add(new UiMenuItem
             {
@@ -1935,6 +2004,10 @@ internal sealed partial class AppsPageView
             });
         }
 
+#if SONICROUTE_PLUGINS
+        UiMenuItem.AddPlugin(items,"canvas.context_menu",node.DeviceId);
+        UiMenuItem.AddPlugin(items,"device.context_menu",node.DeviceId);
+#endif
         _actions.ShowMenu(anchorScreen, items);
     }
 
@@ -2371,6 +2444,18 @@ internal sealed partial class AppsPageView
                 case InteractionMode.PanningCanvas:
                     bool moved = _dragMoved;
                     string? draggedKey = _dragNodeKey;
+#if SONICROUTE_PLUGINS
+                    if (moved && mode == InteractionMode.DraggingNode && PluginUi.Active && _actions.OwnerWindow is MainWindowShell shell)
+                    {
+                        var device = draggedKey != null ? _deviceNodes.GetValueOrDefault(draggedKey) : null;
+                        string value = device?.DeviceId ?? _dragSource?.App.Identity ?? _selectedApp?.Identity ?? "";
+                        if (shell.DropOnExtension(e.X, e.Y, device == null ? "app" : "device", value))
+                        {
+                            CancelCanvasInteraction(commitLayout: false);
+                            return true;
+                        }
+                    }
+#endif
                     _interaction = InteractionMode.None;
                     _dragNodeKey = null;
                     _dragSource = null;
@@ -2847,6 +2932,9 @@ internal sealed partial class AppsPageView
                 else if (wire.Kind == CanvasWireKind.MicrophoneInput) SetInput(source, null);
                 else SetForward(source, wire.DeviceId, null);
             }});
+#if SONICROUTE_PLUGINS
+        UiMenuItem.AddPlugin(items,"canvas.context_menu",wire.Key);
+#endif
         if (items.Count > 0) _actions.ShowMenuAtCursor(items);
     }
 

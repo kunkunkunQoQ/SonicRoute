@@ -11,10 +11,17 @@ internal static partial class LocalAppOutputMirrors
 {
     internal static bool HasPhoneOutputs => Routes.Values.Any(route => route.Sinks.Any(sink => sink.Pcm != null));
 
+    internal static bool HasPhoneOutput(Func<AndroidDevice, bool> matches) =>
+        Routes.Values.Any(route => route.Sinks.Any(sink => sink.Player is AndroidPhonePcmPlayer phone && matches(phone.Device)));
+
     internal static string? GetExclusivePhone(int pid, out bool mutedSpeaker)
     {
         mutedSpeaker = false;
+#if SONICROUTE_PLUGINS
+        if (!Routes.TryGetValue(pid, out var route) || !route.PhoneOnly || route.Sinks.Any(s => s.Player is PluginSink)) return null;
+#else
         if (!Routes.TryGetValue(pid, out var route) || !route.PhoneOnly) return null;
+#endif
         mutedSpeaker = route.MutedSpeaker;
         return route.Sinks.FirstOrDefault()?.Id;
     }
@@ -37,42 +44,6 @@ internal static partial class LocalAppOutputMirrors
         foreach (var sink in previous)
             if (sink.Player is AndroidPhonePcmPlayer phone && !retained.Contains(sink))
                 AppPlaybackOutputs.OutputEnded(route.ProcessId, sink.Id, recover && PcRoutingApi.Phones?.ExistingPhone?.Store.IsRemoved(phone.Device) == false);
-    }
-
-    private sealed partial class Route
-    {
-        private IPcProcessSilenceLease? _silence;
-        private CancellationTokenRegistration _invalidated;
-        internal bool PhoneOnly => Volatile.Read(ref _silence) != null;
-        internal bool MutedSpeaker { get; private set; }
-
-        partial void UpdateIsolation(bool phoneOnly, bool allowSpeakerMute)
-        {
-            if (phoneOnly && !PhoneOnly) Isolate(allowSpeakerMute);
-            else if (!phoneOnly) ReleaseIsolation();
-        }
-
-        private void Isolate(bool allowSpeakerMute)
-        {
-            var lease = PhoneMirrorIsolation.Acquire(ProcessId, allowSpeakerMute, out bool muteSpeaker);
-            if (lease == null) throw new IOException(L10n.T("Phone.AppKeptOutput"));
-            try
-            {
-                _invalidated = lease.Invalidated.Register(() => _ = PruneAsync((route, _) => route == this && _silence == lease));
-                lease.Invalidated.ThrowIfCancellationRequested();
-                MutedSpeaker = muteSpeaker;
-                Volatile.Write(ref _silence, lease);
-            }
-            catch { _invalidated.Dispose(); lease.Dispose(); throw; }
-        }
-
-        partial void ReleaseIsolation()
-        {
-            if (!PhoneOnly) return;
-            _invalidated.Dispose();
-            Interlocked.Exchange(ref _silence, null)?.Dispose();
-            MutedSpeaker = false;
-        }
     }
 }
 #endif

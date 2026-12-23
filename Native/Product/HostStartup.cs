@@ -14,7 +14,7 @@ internal static class HostStartup
         if (phoneLab || args.Contains("--panel", StringComparer.OrdinalIgnoreCase)) return StartupView.QuickPanel;
         if (args.Contains("--main", StringComparer.OrdinalIgnoreCase)) return StartupView.Main;
         if (settings.StartPanelOnStart) return StartupView.QuickPanel;
-        return settings.StartMinimized ? StartupView.None : StartupView.Main;
+        return StartupView.None;
     }
 
     internal static string DetectSystemLanguage()

@@ -1,6 +1,7 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Net.Security;
+using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -34,10 +35,12 @@ internal sealed record WindowsLinkHello(int Version, int Capabilities, string Na
 internal sealed record WindowsLinkTrust(string Id, string Name, bool Paused = false,
     string? ReceiveFolder = null);
 internal sealed record WindowsLinkSettings(bool Enabled, string Name, WindowsLinkTrust[] Trusted,
-    string? RelayEndpoint = null, string? RelayToken = null, string? RelayCertFingerprint = null)
+    string? RelayEndpoint = null, string? RelayToken = null, string? RelayCertFingerprint = null,
+    bool FileSharingEnabled = false, string[]? SharedFolders = null)
 {
     // Records otherwise include every positional property when formatted for diagnostics.
-    public override string ToString() => $"WindowsLinkSettings(Enabled={Enabled}, Paired={Trusted?.Length ?? 0}, RelayConfigured={RelayToken != null}, RelayPinned={RelayCertFingerprint != null})";
+    public override string ToString() =>
+        $"WindowsLinkSettings(Enabled={Enabled}, Paired={Trusted?.Length ?? 0}, FileSharing={FileSharingEnabled}, SharedFolders={SharedFolders?.Length ?? 0}, RelayConfigured={RelayToken != null}, RelayPinned={RelayCertFingerprint != null})";
 }
 internal sealed record WindowsLinkApp(Guid Instance, string Application, string Name, bool CanCapture, Guid Icon, bool DeviceAudio = false);
 internal enum WindowsLinkRoute { None, Lan, Relay }
@@ -58,7 +61,7 @@ internal sealed partial class WindowsLinkJson : JsonSerializerContext;
 internal static class WindowsLinkProtocol
 {
     internal const int Version = 1, PcmCapability = 1, CaptureCapability = 2, RelaySyncCapability = 4;
-    internal const int HeaderSize = 21, MaxApps = 64, MaxPeers = 16, MaxStreams = 4;
+    internal const int HeaderSize = 21, MaxApps = 64, MaxPeers = 16, MaxStreams = 4, MaxSharedFolders = 32;
     internal const int MaxPcm = 4096, MaxIcon = 64 * 64 * 4 + 2, MaxCatalog = 96 * 1024;
     internal const int DiscoveryPort = 41075;
     // Keep the bounded listener range in sync with the Full Store firewall manifest.
@@ -180,6 +183,14 @@ internal static class WindowsLinkProtocol
         catch (ArgumentException) { return null; }
     }
 
+    internal static byte[] SerializeSettings(WindowsLinkSettings settings)
+    {
+        var persisted = settings;
+        if (!string.IsNullOrEmpty(persisted.RelayToken) && !WindowsLinkSecretStorage.IsProtected(persisted.RelayToken))
+            persisted = persisted with { RelayToken = WindowsLinkSecretStorage.Protect(persisted.RelayToken) };
+        return JsonSerializer.SerializeToUtf8Bytes(persisted, WindowsLinkJson.Default.WindowsLinkSettings);
+    }
+
     internal static WindowsLinkSettings Load(string path, bool requireValid = false)
     {
         bool exists = File.Exists(path);
@@ -191,30 +202,224 @@ internal static class WindowsLinkProtocol
                 if (saved is { Trusted.Length: <= MaxPeers } && saved.Trusted.All(IsTrust) &&
                     saved.Trusted.Select(peer => peer.Id).Distinct(StringComparer.Ordinal).Count() == saved.Trusted.Length)
                 {
-                    if ((saved.RelayEndpoint == null && saved.RelayToken == null && saved.RelayCertFingerprint == null) ||
-                        (WindowsLinkRelayTransport.IsValidEndpoint(saved.RelayEndpoint) &&
-                         WindowsLinkRelayTransport.IsValidToken(saved.RelayToken) &&
-                         (saved.RelayCertFingerprint == null || WindowsLinkRelayTransport.IsValidFingerprint(saved.RelayCertFingerprint))))
+                    var trusted = NormalizeTrusted(saved.Trusted, requireValid);
+                    var sharedFolders = NormalizeSharedFolders(saved.SharedFolders, requireValid);
+                    string? rawToken = saved.RelayToken;
+                    string? plainToken = null;
+                    bool migratePlainToken = false;
+                    bool tokenError = false;
+                    if (rawToken != null)
+                    {
+                        if (WindowsLinkSecretStorage.IsProtected(rawToken))
+                        {
+                            if (!WindowsLinkSecretStorage.TryUnprotect(rawToken, out plainToken))
+                                tokenError = true;
+                        }
+                        else if (WindowsLinkRelayTransport.IsValidToken(rawToken))
+                        {
+                            plainToken = rawToken;
+                            migratePlainToken = true;
+                        }
+                        else
+                        {
+                            tokenError = true;
+                        }
+                    }
+
+                    bool relayEmpty = saved.RelayEndpoint == null && rawToken == null && saved.RelayCertFingerprint == null;
+                    bool relayValid = !tokenError &&
+                        WindowsLinkRelayTransport.IsValidEndpoint(saved.RelayEndpoint) &&
+                        WindowsLinkRelayTransport.IsValidToken(plainToken) &&
+                        (saved.RelayCertFingerprint == null || WindowsLinkRelayTransport.IsValidFingerprint(saved.RelayCertFingerprint));
+
+                    if (relayEmpty || relayValid)
+                    {
+                        var loaded = saved with
+                        {
+                            Name = Name(saved.Name),
+                            Trusted = trusted,
+                            RelayToken = plainToken,
+                            RelayCertFingerprint = saved.RelayCertFingerprint?.ToUpperInvariant(),
+                            SharedFolders = sharedFolders
+                        };
+                        if (migratePlainToken)
+                        {
+                            try { AtomicFile.WriteAllBytes(path, SerializeSettings(loaded)); }
+                            catch (Exception error) when (!requireValid && error is IOException or UnauthorizedAccessException or CryptographicException)
+                            { ExceptionDiagnostics.Record("WindowsLink.Settings.MigrateToken", error); }
+                        }
+                        return loaded;
+                    }
+                    // A broken optional relay setting must not discard existing LAN pairings.
+                    if (!requireValid)
                         return saved with
                         {
                             Name = Name(saved.Name),
-                            RelayCertFingerprint = saved.RelayCertFingerprint?.ToUpperInvariant()
+                            Trusted = trusted,
+                            RelayEndpoint = null,
+                            RelayToken = null,
+                            RelayCertFingerprint = null,
+                            SharedFolders = sharedFolders
                         };
-                    // A broken optional relay setting must not discard existing LAN pairings.
-                    if (!requireValid) return saved with { Name = Name(saved.Name), RelayEndpoint = null, RelayToken = null, RelayCertFingerprint = null };
                 }
             }
         }
-        catch (Exception error) when (!requireValid && (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException))
+        catch (Exception error) when (!requireValid && (error is IOException or UnauthorizedAccessException or ArgumentException or JsonException or CryptographicException))
         { ExceptionDiagnostics.Record("WindowsLink.Settings", error); }
         if (requireValid && exists) throw new InvalidDataException("Existing Windows Link settings could not be loaded.");
         string machine = Label(Environment.MachineName);
-        return new(false, machine.Length == 0 ? "Windows" : machine, []);
+        return new(false, machine.Length == 0 ? "Windows" : machine, [], FileSharingEnabled: false, SharedFolders: []);
 
         static bool IsTrust(WindowsLinkTrust? trust) => trust != null && SrapInvite.IsFingerprint(trust.Id) &&
             trust.Id == trust.Id.ToUpperInvariant() && Name(trust.Name) == trust.Name &&
             (trust.ReceiveFolder?.Length ?? 0) <= WindowsFileTree.MaxFolderPath;
+
+        static WindowsLinkTrust[] NormalizeTrusted(WindowsLinkTrust[] items, bool requireValid)
+        {
+            var normalized = new WindowsLinkTrust[items.Length];
+            for (int i = 0; i < items.Length; i++)
+            {
+                var peer = items[i];
+                if (peer.ReceiveFolder == null) { normalized[i] = peer; continue; }
+                try { normalized[i] = peer with { ReceiveFolder = WindowsFileTree.LocalFolder(peer.ReceiveFolder) }; }
+                catch (WindowsFileException) when (!requireValid) { normalized[i] = peer with { ReceiveFolder = null }; }
+            }
+            return normalized;
+        }
+
+        static string[] NormalizeSharedFolders(string[]? folders, bool requireValid)
+        {
+            if (folders is not { Length: > 0 }) return [];
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var list = new List<string>(Math.Min(folders.Length, MaxSharedFolders));
+            foreach (string? raw in folders)
+            {
+                if (list.Count >= MaxSharedFolders)
+                {
+                    if (requireValid) throw new InvalidDataException("Too many Windows Link shared folders.");
+                    break;
+                }
+                try
+                {
+                    string clean = WindowsFileTree.SharedFolder(raw);
+                    if (seen.Add(clean)) list.Add(clean);
+                }
+                catch (WindowsFileException) when (!requireValid) { }
+            }
+            return list.ToArray();
+        }
     }
+}
+
+internal static unsafe class WindowsLinkSecretStorage
+{
+    internal const string Prefix = "dpapi:v1:";
+    private static ReadOnlySpan<byte> Entropy => "SonicRoute.WindowsLink.RelayToken.v1"u8;
+    private const uint CryptProtectUiForbidden = 0x1;
+
+    internal static bool IsProtected(string? value) =>
+        value != null && value.StartsWith(Prefix, StringComparison.Ordinal);
+
+    internal static string Protect(string plaintext)
+    {
+        byte[] input = Encoding.UTF8.GetBytes(plaintext);
+        try
+        {
+            byte[] entropy = Entropy.ToArray();
+            DATA_BLOB output = default;
+            fixed (byte* inPtr = input)
+            fixed (byte* entPtr = entropy)
+            {
+                var dataIn = new DATA_BLOB { cbData = (uint)input.Length, pbData = (nint)inPtr };
+                var entBlob = new DATA_BLOB { cbData = (uint)entropy.Length, pbData = (nint)entPtr };
+                if (!CryptProtectData(ref dataIn, null, ref entBlob, 0, 0, CryptProtectUiForbidden, out output))
+                    throw new CryptographicException(Marshal.GetLastPInvokeError());
+            }
+            try
+            {
+                if (output.pbData == 0 || output.cbData == 0)
+                    throw new CryptographicException("DPAPI returned an empty blob.");
+                byte[] encrypted = new byte[output.cbData];
+                Marshal.Copy(output.pbData, encrypted, 0, encrypted.Length);
+                return Prefix + Convert.ToBase64String(encrypted);
+            }
+            finally
+            {
+                if (output.pbData != 0) LocalFree(output.pbData);
+            }
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(input);
+        }
+    }
+
+    internal static bool TryUnprotect(string protectedValue, out string? plaintext)
+    {
+        plaintext = null;
+        if (!IsProtected(protectedValue)) return false;
+        byte[] encrypted;
+        try { encrypted = Convert.FromBase64String(protectedValue[Prefix.Length..]); }
+        catch (FormatException) { return false; }
+        if (encrypted.Length == 0) return false;
+        byte[] entropy = Entropy.ToArray();
+        DATA_BLOB output = default;
+        fixed (byte* inPtr = encrypted)
+        fixed (byte* entPtr = entropy)
+        {
+            var dataIn = new DATA_BLOB { cbData = (uint)encrypted.Length, pbData = (nint)inPtr };
+            var entBlob = new DATA_BLOB { cbData = (uint)entropy.Length, pbData = (nint)entPtr };
+            if (!CryptUnprotectData(ref dataIn, 0, ref entBlob, 0, 0, CryptProtectUiForbidden, out output))
+                return false;
+        }
+        try
+        {
+            if (output.pbData == 0 || output.cbData == 0 || output.cbData > 4096) return false;
+            byte[] plain = new byte[output.cbData];
+            try
+            {
+                Marshal.Copy(output.pbData, plain, 0, plain.Length);
+                plaintext = Encoding.UTF8.GetString(plain);
+                return true;
+            }
+            finally
+            {
+                CryptographicOperations.ZeroMemory(plain);
+            }
+        }
+        catch (DecoderFallbackException)
+        {
+            return false;
+        }
+        finally
+        {
+            if (output.pbData != 0)
+            {
+                CryptographicOperations.ZeroMemory(new Span<byte>((void*)output.pbData, (int)output.cbData));
+                LocalFree(output.pbData);
+            }
+        }
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DATA_BLOB
+    {
+        internal uint cbData;
+        internal nint pbData;
+    }
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptProtectData(ref DATA_BLOB pDataIn, string? szDataDescr, ref DATA_BLOB pOptionalEntropy,
+        nint pvReserved, nint pPromptStruct, uint dwFlags, out DATA_BLOB pDataOut);
+
+    [DllImport("crypt32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool CryptUnprotectData(ref DATA_BLOB pDataIn, nint ppszDataDescr, ref DATA_BLOB pOptionalEntropy,
+        nint pvReserved, nint pPromptStruct, uint dwFlags, out DATA_BLOB pDataOut);
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern nint LocalFree(nint hMem);
 }
 
 internal sealed class WindowsLinkReader

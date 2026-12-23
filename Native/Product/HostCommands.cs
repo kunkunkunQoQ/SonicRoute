@@ -16,6 +16,7 @@ internal sealed partial class ApplicationHost
     private readonly ProductAudio _audio = new();
     internal ProductCurrentApp CurrentApp { get; private set; } = null!;
     private ProductAutomation _automation = null!;
+    internal ProductAutomation? Automation => _automation;
     private CoalescedVolumeWriter<string> _groupVolumeWriter = null!;
     private CoalescedVolumeWriter _volumeWriter = null!;
     private CoalescedVolumeWriter<EndpointVolumeKey> _endpointVolumeWriter = null!;
@@ -83,6 +84,9 @@ internal sealed partial class ApplicationHost
     internal void HandleDeviceSignal()
     {
         Interlocked.Increment(ref _outputTopologyRevision);
+#if SONICROUTE_PLUGINS
+        PluginDisplay.DevicesChanged();
+#endif
         lock (_deviceRefreshGate)
         {
             _deviceRefreshPending = true;
@@ -125,7 +129,11 @@ internal sealed partial class ApplicationHost
     {
         if (!_resident) return;
         var interest = _window.Interest;
+#if SONICROUTE_PLUGINS
+        bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground || PluginUi.Foreground;
+#else
         bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground;
+#endif
         _window.SetInterest(demand
             ? interest | ShellInterest.Foreground : interest & ~ShellInterest.Foreground);
         CurrentApp.WatchHealth(demand, _window.Interest.HasFlag(ShellInterest.Foreground), RefreshForegroundInterest);
@@ -166,6 +174,9 @@ internal sealed partial class ApplicationHost
         if (signal.Kind == ShellSignalKind.Power && signal.Value == 18)
             WasapiRecovery.NotifyResume();
         if (_automation == null || !_resident) return;
+#if SONICROUTE_PLUGINS
+        if (PluginUi.Active && PluginUi.Signal(signal)) return;
+#endif
         if (signal.Kind == ShellSignalKind.Foreground) CurrentApp.OnForegroundChanged(signal.Window);
         if ((signal.Kind == ShellSignalKind.Power && signal.Value is 7 or 18)
             || (signal.Kind == ShellSignalKind.Session && signal.Value is 1 or 3 or 8))
@@ -180,6 +191,8 @@ internal sealed partial class ApplicationHost
     {
         switch (request.Verb)
         {
+            case "run-rule" when request.Args is [var ruleSelector] && !string.IsNullOrWhiteSpace(ruleSelector):
+                return new(await ExecuteRuleAsync(ruleSelector.Trim()));
             case "group" when _environment.IsIsolated:
                 return await _audio.Groups.ControlAsync(request.Args);
             case "current" when request.Args.Length <= 1:

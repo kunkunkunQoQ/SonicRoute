@@ -124,7 +124,11 @@ internal sealed partial class ProductAudio
                 && (member == null ? group.Forwards : member.Forwards)?.Any(f => Same(f.Id, stable)) == true;
         }
 #if SONICROUTE_PHONE
+#if SONICROUTE_PLUGINS
+        if (app.IsExternal && !PluginHost.IsSource(app)) return ExternalAudio?.HasAdjustableMirror(app, sink) == true;
+#else
         if (app.IsExternal) return ExternalAudio?.HasAdjustableMirror(app, sink) == true;
+#endif
 #endif
         return SupportsMirrorVolumeLimit(app, sink);
     }

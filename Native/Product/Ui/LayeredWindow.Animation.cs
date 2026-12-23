@@ -15,6 +15,7 @@ internal abstract unsafe partial class LayeredWindow
 
     internal long NextFrame { get; private set; }
     internal bool IsPanelOpen => IsVisible && !_panelClosing;
+    internal bool IsPanelClosing => _panelClosing;
     protected bool PanelAnimationsEnabled { get; private set; }
     protected bool IsHolidayOnlyFrame { get; private set; }
     protected bool UsedUiLayerCache { get; set; }
@@ -61,6 +62,9 @@ internal abstract unsafe partial class LayeredWindow
     private void CloseAnimatedPanel()
     {
         _panelClosing = true;
+#if SONICROUTE_PLUGINS
+        PluginInput?.Clear();
+#endif
         _paintPending = false;
         ReleasePointerCapture();
         ReleaseAccessibility();
@@ -153,7 +157,11 @@ internal abstract unsafe partial class LayeredWindow
         long interval = _frameInterval;
         if (!_panelX.Running && !_panelY.Running && !_panelAlpha.Running)
         {
+#if SONICROUTE_PLUGINS
+            long slow = PluginInput?.Animating == true ? 0 : SlowFrameInterval;
+#else
             long slow = SlowFrameInterval;
+#endif
             if (slow > interval) interval = slow;
         }
         return now - now % interval + interval;
@@ -222,7 +230,11 @@ internal abstract unsafe partial class LayeredWindow
         bool contentChanged = !closing && AdvancePanelContent(now);
         if (!_visible || IsMinimized) return;
         bool interactionChanged = !closing && InputMap is { } map && map.AdvanceInteraction(now);
+#if SONICROUTE_PLUGINS
+        contentChanged |= interactionChanged || PluginInput?.Animating == true;
+#else
         contentChanged |= interactionChanged;
+#endif
         int oldX = _frameX, oldY = _frameY;
         bool positionChanged = _panelPresentation && RecordPanelFrame();
         bool redraw = contentChanged || _paintPending;
@@ -233,7 +245,11 @@ internal abstract unsafe partial class LayeredWindow
             DrawSurface(WidthPx, HeightPx, holidayOnly: holidayOnly);
         }
         if (positionChanged || redraw) PresentCurrentFrame();
+#if SONICROUTE_PLUGINS
+        if (!moving && !closing && !HasAnimatedPanelContent && PluginInput?.Animating != true && InputMap?.HasInteractionAnimation != true)
+#else
         if (!moving && !closing && !HasAnimatedPanelContent && InputMap?.HasInteractionAnimation != true)
+#endif
             CancelAnimationFrame();
         else if (oldX != _frameX || oldY != _frameY) UpdateFrameMonitor();
     }

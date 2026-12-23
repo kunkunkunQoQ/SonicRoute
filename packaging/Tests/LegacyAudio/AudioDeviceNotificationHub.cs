@@ -180,8 +180,8 @@ namespace SonicRoute.Core
         {
             private static void InvalidateTopology()
             {
-                AudioService.InvalidateDeviceCache();
-                AudioService.InvalidateAppsCache();
+                LegacyAudioCatalog.InvalidateDeviceCache();
+                LegacyAudioCatalog.InvalidateAppsCache();
                 SessionVolumeService.InvalidateCache();
                 Publish(new AudioDeviceChange(AudioDeviceChangeKind.Topology, EDataFlow.eAll, ERole.eConsole));
             }
@@ -192,8 +192,8 @@ namespace SonicRoute.Core
 
             public int OnDefaultDeviceChanged(EDataFlow flow, ERole role, string? id)
             {
-                AudioService.InvalidateDeviceCache(flow);
-                AudioService.InvalidateAppsCache();
+                LegacyAudioCatalog.InvalidateDeviceCache(flow);
+                LegacyAudioCatalog.InvalidateAppsCache();
                 SessionVolumeService.InvalidateCache();
                 Publish(new AudioDeviceChange(AudioDeviceChangeKind.DefaultChanged, flow, role));
                 return 0;
@@ -201,7 +201,7 @@ namespace SonicRoute.Core
 
             public int OnPropertyValueChanged(string id, PROPERTYKEY key)
             {
-                AudioService.InvalidateDeviceCache();
+                LegacyAudioCatalog.InvalidateDeviceCache();
                 Publish(new AudioDeviceChange(AudioDeviceChangeKind.PropertyChanged, EDataFlow.eAll, ERole.eConsole));
                 return 0;
             }

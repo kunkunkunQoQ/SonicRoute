@@ -7,7 +7,8 @@ internal static partial class Program
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         var adb = new AdbClient(args[1]);
-        var device = (await adb.DevicesAsync(timeout.Token)).First(d => d.State == "device" && d.IsWifi);
+        var devices = await adb.DevicesAsync(timeout.Token);
+        var device = devices.First(d => d.State == "device" && d.IsWifi);
         var commands = new List<string[]>();
         var wireless = new AndroidWirelessConnection((token, command) =>
         {
@@ -15,9 +16,8 @@ internal static partial class Program
                 throw new InvalidOperationException("This live check allows only device/discovery/identity reads.");
             commands.Add(command); return adb.RunAsync(token, command);
         });
-        var result = device.Serial.Contains("_adb-tls-connect._tcp", StringComparison.OrdinalIgnoreCase)
-            ? await wireless.ReconnectAsync(device, timeout.Token)
-            : await wireless.FinishPairingAsync(new(device.Serial, null), timeout.Token);
+        // Both numeric serials and service aliases here are already connected, never pairing endpoints.
+        var result = await wireless.ReconnectAsync(device, null, timeout.Token, initialDevices: devices);
         Check(result.Device.Serial == device.Serial && result.Device.State == "device", "existing live Wi-Fi transport is recognized as ready with its actual ADB identity");
         Check(commands.All(c => c[0] != "connect" && c[0] != "pair"), "live readiness verification sends no pairing, connect/disconnect, audio, video or media controls");
         await File.WriteAllTextAsync(args[2], JsonSerializer.Serialize(new {Device=result.Device, Commands=commands,

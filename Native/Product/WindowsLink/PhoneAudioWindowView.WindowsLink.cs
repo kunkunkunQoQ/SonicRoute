@@ -66,7 +66,7 @@ internal sealed partial class PhoneAudioWindowView
     }
 
     private static UiRect WindowsListBounds(float width, float height) =>
-        new(PanelPaddingX, PanelPaddingY, width - PanelPaddingX * 2, MathF.Max(30f, height - 2 * PanelPaddingY - 42f));
+        new(PanelPaddingX, PanelPaddingY, width - PanelPaddingX * 2, MathF.Max(30f, height - 2 * PanelPaddingY - 46f));
 
     private void RenderWindowsApps(D2dTarget g, float widthDip, float heightDip)
     {

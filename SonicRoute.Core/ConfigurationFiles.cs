@@ -114,6 +114,20 @@ public static class ConfigurationFiles
     {
         if (relative is "config.json" or "playback-outputs.json" or "android-audio.json" or "android-phone.json" or "windows-link.json")
             return true;
+        if (relative.StartsWith("Plugins/", StringComparison.Ordinal))
+        {
+            if (relative.Split('/') is not [_, "Full" or "Lite", "state" or "enabled", var file]) return false;
+            if (relative.Contains("/state/", StringComparison.Ordinal))
+            {
+                if (!file.EndsWith(".json", StringComparison.Ordinal)) return false;
+                file = file[..^5];
+            }
+            string stem = file.Split('.')[0];
+            return file.Length is > 0 and <= 64 && char.IsAsciiLetterLower(file[0]) &&
+                !file.EndsWith('.') && !file.Contains("..") && stem is not ("aux" or "nul" or "con" or "prn") &&
+                !(stem.Length == 4 && stem[..3] is "com" or "lpt" && char.IsAsciiDigit(stem[3])) &&
+                file.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_' or '.');
+        }
         int slash = relative.IndexOf('/');
         if (slash < 1) return false;
         string name = relative[(slash + 1)..];

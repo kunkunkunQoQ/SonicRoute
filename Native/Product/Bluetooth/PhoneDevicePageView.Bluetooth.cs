@@ -17,7 +17,7 @@ internal sealed partial class PhoneDevicePageView
         bool supported = BluetoothReceiver.IsSupported && receiver != null;
         bool enabled = supported && receiver!.Enabled;
         var devices = enabled ? receiver!.Devices : [];
-        int connectedCount = devices.Count(dev => dev.CanDisconnect);
+        int connectedCount = devices.Count(dev => dev.Connected);
 
         const float pad = DeviceCardPadding, iconSide = 34f, iconGap = 11f, switchW = 38f;
         float inner = MathF.Max(1f, w - pad * 2f);
@@ -81,7 +81,8 @@ internal sealed partial class PhoneDevicePageView
             var emptyCard = new UiRect(x, y, w, pad * 2f + msgH);
             UiPrimitives.DrawCard(g, theme, emptyCard, DeviceCardRadius);
             g.DrawText(message, new UiRect(x + pad, y + pad, inner, msgH), theme.TextSecondary, 12f, wrap: true);
-            return emptyCard.Bottom + DeviceCardGap;
+            y = emptyCard.Bottom + DeviceCardGap;
+            if (devices.Length == 0) return y;
         }
 
         string listTitle = L10n.T("Bluetooth.PairedSources") + $" ({devices.Length})";
@@ -114,7 +115,7 @@ internal sealed partial class PhoneDevicePageView
         var row = new UiRect(x, y, w, h);
 
         var icon = new UiRect(x, row.CenterY - 17f, 34f, 34f);
-        DrawConnectionIconBadge(g, theme, icon, UiIcon.Bluetooth, active: disconnect);
+        DrawConnectionIconBadge(g, theme, icon, UiIcon.Bluetooth, active: device.Connected);
 
         var button = DeviceConnectionButtons.AlignRight(row.Right, row.CenterY);
         var toggle = BluetoothDeviceControls.ReconnectBounds(button);

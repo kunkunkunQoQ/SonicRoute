@@ -136,6 +136,11 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
             }
         }
         foreach (var value in targets.Values) value.Published = value.Next;
+        if (LocalAppOutputMirrors.HasActiveRoutes)
+        {
+            foreach (var pair in targets)
+                LocalAppOutputMirrors.ObserveSessionPeak(pair.Key, pair.Value.Next);
+        }
         _sampling = _active.Count != 0;
         if (catalogChanged || _sampling != wasSampling) changed(this, catalogChanged);
     }
@@ -196,7 +201,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
                                 _sessions.Add(key, new Session((int)pid, borrowed, stateChanged, catalogOnly));
                             live.Add(key);
                         }
-                        catch (COMException) { } // The session can disappear while being attached.
+                        catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("PanelPeakMeter.AttachSession", ex); } // The session can disappear while being attached.
                     });
             }
             catch (COMException error) { ExceptionDiagnostics.Record("PanelPeakMeter.Sessions", error); }
@@ -220,7 +225,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
                         continue;
                     }
                 }
-                catch (COMException) { } // Expired or disconnected; release all of its handles.
+                catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("PanelPeakMeter.RefreshActive", ex); } // Expired or disconnected; release all of its handles.
                 (expired ??= []).Add(key);
             }
             if (expired != null)

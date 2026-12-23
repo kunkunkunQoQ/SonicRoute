@@ -1,8 +1,10 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Collections.Concurrent;
+using System.ComponentModel;
 using System.IO.Pipelines;
 using System.Net.Security;
+using System.Net.Sockets;
 using System.Security.Authentication;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
@@ -10,6 +12,42 @@ using System.Text;
 using System.Threading.Channels;
 
 namespace SonicRoute.AndroidAudio;
+
+internal sealed class AdbTlsAuthenticationException : IOException
+{
+    internal bool IsExplicitAlert { get; }
+
+    internal AdbTlsAuthenticationException(string message, bool isExplicitAlert, Exception? inner = null)
+        : base(message, inner)
+    {
+        IsExplicitAlert = isExplicitAlert;
+        AndroidError.WithCode(this, AndroidErrorCode.WifiTlsRejected);
+    }
+
+    internal static bool LooksLikeExplicitTlsAlert(Exception exception)
+    {
+        for (var cur = exception; cur != null; cur = cur.InnerException)
+        {
+            if (cur is AuthenticationException) return true;
+            if (cur is Win32Exception win32)
+            {
+                // SChannel TLS fatal alert / certificate / handshake rejection codes.
+                uint code = unchecked((uint)win32.NativeErrorCode);
+                if (code is 0x80090326u // SEC_E_ILLEGAL_MESSAGE (TLS alert on TLS 1.3)
+                    or 0x80090325u // SEC_E_UNTRUSTED_ROOT
+                    or 0x80090327u // SEC_E_CERT_UNKNOWN
+                    or 0x80090328u // SEC_E_CERT_EXPIRED
+                    or 0x80090330u // SEC_E_DECRYPT_FAILURE
+                    or 0x80090331u // SEC_E_ALGORITHM_MISMATCH
+                    or 0x80090302u // SEC_E_UNSUPPORTED_FUNCTION
+                    or 0x8009030Fu // SEC_E_MESSAGE_ALTERED
+                    or 0x80090317u) // SEC_E_CONTEXT_EXPIRED
+                    return true;
+            }
+        }
+        return false;
+    }
+}
 
 internal static class AdbCommands
 {
@@ -373,7 +411,19 @@ internal sealed class AdbMuxConnection : IAsyncDisposable
 
             while (true)
             {
-                var (header, len, rented) = await link.ReadPacketPooledAsync(baselineBuf, MaxPayloadCap, token).ConfigureAwait(false);
+                (AdbPacketHeader header, int len, byte[]? rented) packet;
+                try
+                {
+                    packet = await link.ReadPacketPooledAsync(baselineBuf, MaxPayloadCap, token).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (isTls && !token.IsCancellationRequested && ex is AuthenticationException or IOException or SocketException)
+                {
+                    // In TLS 1.3, adbd verifies the client certificate after the client finishes its flight
+                    // and signals rejection via a post-handshake TLS alert or immediate teardown before CNXN.
+                    throw new AdbTlsAuthenticationException("ADB TLS client authentication was rejected by the phone.",
+                        AdbTlsAuthenticationException.LooksLikeExplicitTlsAlert(ex), ex);
+                }
+                var (header, len, rented) = packet;
                 try
                 {
                     byte[] payloadBuf = rented ?? baselineBuf;
@@ -389,7 +439,15 @@ internal sealed class AdbMuxConnection : IAsyncDisposable
                                 AdbPacketHeader.Create(AdbCommands.Stls, StlsVersion, 0, ReadOnlySpan<byte>.Empty, computeChecksum: true),
                                 ReadOnlyMemory<byte>.Empty,
                                 token).ConfigureAwait(false);
-                            await link.UpgradeToTlsAsync(keyStore.GetTlsClientCertificate(), serverCertificateValidator, targetHost, token).ConfigureAwait(false);
+                            try
+                            {
+                                await link.UpgradeToTlsAsync(keyStore.GetTlsClientCertificate(), serverCertificateValidator, targetHost, token).ConfigureAwait(false);
+                            }
+                            catch (Exception ex) when (!token.IsCancellationRequested && ex is AuthenticationException or IOException or SocketException)
+                            {
+                                throw new AdbTlsAuthenticationException("ADB TLS handshake was rejected by the phone.",
+                                    AdbTlsAuthenticationException.LooksLikeExplicitTlsAlert(ex), ex);
+                            }
                             isTls = true;
                             // adbd sends its CNXN once TLS authentication completes. A second host
                             // CNXN puts the authenticated transport back through handle_offline.

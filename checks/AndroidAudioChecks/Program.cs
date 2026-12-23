@@ -66,6 +66,7 @@ internal static partial class Program
             if (args is ["--srap-paired-ui-ops", var operations]) { CheckPairedWindowOperations(operations); return 0; }
             if (args is ["--srap-stage2a", var fixtureDirectory]) { await SrapStage2ACheckAsync(fixtureDirectory); return 0; }
             if (args is ["--srap-stage2b", var aliasDirectory, var aliasVectors]) { await SrapAliasChecksAsync(aliasDirectory, aliasVectors); return 0; }
+            if (args is ["--system-phone", var systemDir]) { await SystemPhoneChecksAsync(systemDir); return 0; }
             if (args is ["--srap-pcm", var pcmDirectory, var pcmVectors]) { await SrapPcmChecksAsync(pcmDirectory, pcmVectors); return 0; }
             if (args is ["--srap-pc-listen", var listenDirectory]) { await SrapPcListenChecksAsync(listenDirectory); return 0; }
             if (args is ["--pc-listen-wave", var waveDirectory, var ownerPid]) { await PcListenWaveAsync(waveDirectory, int.Parse(ownerPid)); return 0; }
@@ -192,6 +193,7 @@ internal static partial class Program
             if (args.Length > 0 && args[0] == "--default-output") { await DefaultOutputAsync(args[1]); return 0; }
             if (args.Length > 0 && args[0] == "--self-impl-fixes") { await SelfImplementationFixesAsync(args[1]); return 0; }
             if (args is ["--direct-adb"]) { await CheckDirectAndArbitratedTransportAsync(); return 0; }
+            if (args is ["--adb-wire"]) { await CheckAdbSocketClientAsync(); await CheckDirectAdbAsync(); return 0; }
             if (args is ["--socket-generation"]) { await CheckSocketGenerationAsync(); return 0; }
             if (args is ["--socket-generation-server", var port, var hardware]) { await RunSocketGenerationServerAsync(int.Parse(port), hardware); return 0; }
             if (args.Length > 0 && args[0] == "--stream-settings") { await StreamSettingsAsync(args[1]); return 0; }
@@ -462,9 +464,19 @@ internal static partial class Program
             int take = Math.Min(requested, expected.Count);
             pcm.Read(read, 8, requested * sizeof(float)); consumed += take; underflow += requested - take;
             var actual = MemoryMarshal.Cast<byte, float>(read.AsSpan(8, requested * sizeof(float)));
+            float gain = pcm.Volume * pcm.HeaderGain;
             for (int i = 0; i < requested; i++)
             {
-                float value = i < take ? Math.Clamp(expected.Dequeue() * (pcm.Volume * pcm.HeaderGain), -1, 1) : 0;
+                float input = i < take ? expected.Dequeue() * gain : 0;
+                float value = Math.Clamp(input, -1, 1);
+                // Boosted playback uses the soft limiter above the 0.75 knee.
+                if (gain > 1f)
+                {
+                    float u = (MathF.Abs(input) - 0.75f) * 4;
+                    if (float.IsNaN(input)) value = 0;
+                    else if (u > 0 && float.IsFinite(input))
+                        value = MathF.CopySign(0.75f + 0.25f * (u / MathF.Sqrt(1 + u * u)), input);
+                }
                 correct &= actual[i].Equals(value);
             }
             correct &= read.AsSpan(0, 8).ToArray().All(b => b == 0xcd) && read.AsSpan(read.Length - 8).ToArray().All(b => b == 0xcd);

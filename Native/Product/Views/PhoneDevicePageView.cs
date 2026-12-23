@@ -20,6 +20,7 @@ namespace SonicRoute.Native.Product.Views;
 internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IViewAnimationPatch
 {
     private const string PinnedAppGrip = "phone.order:";
+    private const string StreamPresetGamingId = "phone.stream.preset.gaming";
     private readonly IViewHostActions _actions;
     private readonly UiScrollState _scroll = new();
     private readonly UiScrollState _fileScroll = new();
@@ -40,6 +41,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private Task _qrTask = Task.CompletedTask;
     private string? _statusMessage;
     private bool _statusError;
+    private (string Label, Action Click)? _statusAction;
 
     // Connection view state
     private enum AdbConnectionTab { Qr, Code, Direct }
@@ -47,17 +49,33 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private int _externalStatusQueued;
     private string _pairAddress = "";
     private string _pairCode = "";
+    private enum AdbPairStage { Idle, Discovering, Pairing, Connecting, Failed, Cancelled, Connected }
+    private AdbPairStage _pairStage;
+    private long _snapshotTime;
+    private bool SnapshotCurrent => _snapshotTime != 0 && Environment.TickCount64 - _snapshotTime < 5000;
+    private bool PairInProgress => _pairStage is AdbPairStage.Pairing or AdbPairStage.Connecting;
+    private bool _pairAddressAutoFilled;
+    private string? _pairAddressNotice;
+    private string? _repairTargetProfileId;
+    private IReadOnlyList<AndroidMdnsService> _pairingServices = [];
+    private AndroidMdnsService? _pairChoice;
+    private IReadOnlySet<string>? _knownConnectAddresses;
+    private CancellationTokenSource? _pairingWatchCts;
     private string _connectAddress = "";
+    private (PhonePreview.PairingRequest Request, AndroidPairingResult Result)? _pairedConnection;
+    private bool CanUseStatusAction => !_busy || _pairStage == AdbPairStage.Connecting;
     private IReadOnlyList<AndroidSavedConnection> _savedConnections = [];
     private AndroidSavedConnection? _savedChoice;
     private AndroidDevice[] _restorableUsb = [];
     private CancellationTokenSource? _searchSaved;
-    private bool _searchedSaved, _manualSearch;
+
+    private string? _manualSearchAddress;
     private string? _savedSearchStatus;
     private byte[]? _qrBgra;
     private int _qrSizePx;
     private int _qrVersion;
     private bool _qrRetry;
+    private string? _qrErrorMessage;
     private CancellationTokenSource? _qrCts;
 
     // Connected view state
@@ -91,6 +109,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         AndroidStreamSettings.MaxVideoFps, 1, 1, "fps", [15, 30, 60, 120, 24]);
     private AndroidStreamSettings _streamSettings = AndroidStreamSettings.Default;
     private string? _streamDeviceKey;
+    private bool _appStream;
+    private bool _appHevc = true;
+    private int _appBitRateMax = AndroidStreamSettings.AppMaxBitRate;
+    private int _appFpsMax = AndroidStreamSettings.MaxVideoFps;
     private AndroidEncoderCatalog? _streamEncoders;
     private CancellationTokenSource? _encoderCts;
     private string? _encoderError;
@@ -104,8 +126,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool AndroidConnectionVisible => _active && IsConnectionPage && SelectedPlatformTab == 0;
     private bool _pauseWirelessPairing;
     private bool CanAcceptSavedSearch => AndroidConnectionVisible && _adbTab == AdbConnectionTab.Direct && !_pauseWirelessPairing;
+    private bool CanWatchPairingCode => AndroidConnectionVisible && _adbTab == AdbConnectionTab.Code && !_pauseWirelessPairing;
     private bool CanShowQr => AndroidConnectionVisible && _adbTab == AdbConnectionTab.Qr && !_pauseWirelessPairing;
-    private bool HasPairingInput => !string.IsNullOrWhiteSpace(_pairAddress) && _pairCode.Length == 6 && _pairCode.All(char.IsAsciiDigit);
+    private bool HasPairingInput => AndroidWirelessConnection.NormalizeEndpoint(_pairAddress) != null
+        && AndroidWirelessConnection.NormalizePairingCode(_pairCode) != null;
+    private string? PairNotice => PairInProgress ? null
+        : _pairAddress.Length > 0 && AndroidWirelessConnection.NormalizeEndpoint(_pairAddress) == null ? L10n.T("Phone.Err.InvalidAddress")
+        : _pairCode.Length > 0 && AndroidWirelessConnection.NormalizePairingCode(_pairCode) == null ? L10n.T("Phone.Err.InvalidPairCode")
+        : _pairStage == AdbPairStage.Discovering ? L10n.T("Phone.SrapFinding") : _pairAddressNotice;
     private bool UseHevc => _streamSettings.VideoDecoder == AndroidStreamSettings.WindowsHevcDecoder;
     public bool NeedsContentAnimationTick => _pinnedOrder.NeedsScrollTick(_scroll, _visibleDeviceRect)
         || IsBluetoothPage && _bluetoothSwitch.Running;
@@ -126,9 +154,31 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _appIcons = new PhoneAppIconCache(actions.Host, 96, actions.Invalidate);
         _pcReceiveFolder = new ReceiveDirectorySettings(Path.Combine(actions.Host.DataDirectory, "android-file-receive-folder.txt"));
         _airPlay = new AirPlayReceiverViewControl(actions, "phonepage.airplay");
+        _windowsHevcAvailable = MediaFoundationH264Decoder.CachedSupportsHevc;
+        _hevcLoadStarted = _windowsHevcAvailable != null;
     }
 
     internal void ShowConnectionPage(bool airPlay = false) => SwitchSection(connection: true, airPlay: airPlay);
+
+    internal void ShowAdbRepairPage(string? targetProfileId = null)
+    {
+        if (AndroidConnectionVisible)
+        {
+            CancelViewOperation();
+            StopPairingWatch();
+            ClearPairingSnapshot();
+        }
+        if (_active) _actions.CloseInlineEdit(commit: false);
+        _pairAddress = "";
+        _adbTab = AdbConnectionTab.Code;
+        SwitchSection(connection: true, airPlay: false);
+        _repairTargetProfileId = targetProfileId;
+        if (_active)
+        {
+            UpdateQrPairing();
+            _actions.Invalidate();
+        }
+    }
 
     internal void ShowConfigurationPage(string? profileId = null) => SwitchSection(connection: false, profileId: profileId);
 
@@ -190,6 +240,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     {
         if (_active) return;
         _active = true;
+        _textSwitches.Clear();
         var phone = _actions.Host.Phone;
         phone.Changed += OnPhoneChanged;
         _actions.Host.AirPlay.Changed += OnExternalStatusChanged;
@@ -218,6 +269,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public void OnDeactivated()
     {
+        _shareDrives = null;
         if (!_active) return;
         _active = false;
         ResetNavigationSelection();
@@ -245,9 +297,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _appIcons.Clear();
         _deviceProfiles = [];
         StopQrPairing();
+        StopPairingWatch();
+        ClearPairingSnapshot();
         CancelAppDiscovery();
         ResetSavedSearch();
-        _pairCode = "";
         CancelEncoderRead();
         CloseAndroidPicker();
         CloseCatalog();
@@ -289,12 +342,16 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var channels = _channels = phone.Connections.Get(profile.LastDevice);
         var online = channels.Adb ?? channels.App;
         var catalog = phone.Connections.ForCurrentChannels(channels, PhoneFeature.Catalog);
-        if (!Equals(catalog, _catalogDevice)) CloseCatalog();
+        if (!Equals(catalog, _catalogDevice))
+        {
+            _appIcons.ResetMetadata();
+            CloseCatalog();
+        }
         _catalogDevice = catalog;
         RefreshSharingStatus(online);
         if (!Equals(online, _activeDevice))
         {
-            if (online == null || !AndroidDeviceIdentity.SameTransport(online, _activeDevice)) _appIcons.Clear();
+            if (online != null && _activeDevice != null && !AndroidDeviceIdentity.Matches(online, _activeDevice)) _appIcons.Clear();
             if (_active && !IsConnectionPage && _activeDevice?.IsApp != online?.IsApp)
                 _actions.ClosePopups();
             FinishPinnedOrder(commit: false);
@@ -309,8 +366,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _restorableUsb = IsConnectionPage ? cached.Where(device => !device.IsWifi && device.State == "device" &&
             phone.Connections.Get(device).Adb == null && !AndroidConnectionManager.IsAmbiguous(device, cached)
             && phone.Store.FindProfile(device)?.ConnectionPolicy != AndroidConnectionPolicy.AppOnly).ToArray() : [];
-        var streamingDevice = !IsConnectionPage && (online ?? profile.LastDevice) is { IsApp: false } adb ? adb : null;
+        var streamingDevice = IsConnectionPage || IsWindowsPage ? null : online ?? profile.LastDevice;
         RefreshStreamingSettings(streamingDevice);
+        if (_windowsHevcAvailable == null && MediaFoundationH264Decoder.CachedSupportsHevc is { } cachedHevc)
+        {
+            _windowsHevcAvailable = cachedHevc;
+            _hevcLoadStarted = true;
+        }
         if (!_hevcLoadStarted && _active && streamingDevice != null)
         {
             _hevcLoadStarted = true;
@@ -364,11 +426,28 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         if (!string.IsNullOrEmpty(status))
         {
             float usable = MathF.Max(1f, contentRect.Width - 8f);
-            float height = PhoneTextHeight(status, usable);
-            var footer = new UiRect(contentRect.X + 4f, contentRect.Bottom - 8f - height, usable, height);
-            g.DrawText(status, footer, _statusError ? t.Fail : t.TextSecondary, 12f, wrap: true);
-            _hit.DescribeText("phone.status", footer, status);
-            contentRect = new UiRect(contentRect.X, contentRect.Y, contentRect.Width, MathF.Max(1f, contentRect.Height - height - 8f));
+            if (_statusAction is { } action)
+            {
+                float btnW = MathF.Min(usable * 0.42f, MathF.Max(78f, PhoneTextWidth(action.Label, 11.5f, 600) + 22f));
+                float textW = MathF.Max(1f, usable - btnW - 10f);
+                float textH = PhoneTextHeight(status, textW);
+                float rowH = MathF.Max(28f, textH);
+                float footerY = contentRect.Bottom - 8f - rowH;
+                var textRect = new UiRect(contentRect.X + 4f, footerY + (rowH - textH) * 0.5f, textW, textH);
+                g.DrawText(status, textRect, _statusError ? t.Fail : t.TextSecondary, 12f, wrap: true);
+                _hit.DescribeText("phone.status", textRect, status);
+                var btnRect = new UiRect(contentRect.Right - 4f - btnW, footerY + (rowH - 28f) * 0.5f, btnW, 28f);
+                UiPrimitives.DrawAccentButton(g, t, _hit, "phone.status.action", btnRect, action.Label, enabled: CanUseStatusAction, fontSize: 11.5f);
+                contentRect = new UiRect(contentRect.X, contentRect.Y, contentRect.Width, MathF.Max(1f, contentRect.Height - rowH - 8f));
+            }
+            else
+            {
+                float height = PhoneTextHeight(status, usable);
+                var footer = new UiRect(contentRect.X + 4f, contentRect.Bottom - 8f - height, usable, height);
+                g.DrawText(status, footer, _statusError ? t.Fail : t.TextSecondary, 12f, wrap: true);
+                _hit.DescribeText("phone.status", footer, status);
+                contentRect = new UiRect(contentRect.X, contentRect.Y, contentRect.Width, MathF.Max(1f, contentRect.Height - height - 8f));
+            }
         }
         _visibleDeviceRect = contentRect;
         if (!IsWindowsPage && !IsConnectionPage && _actions.Host.Phone.Store.Profile.LastDevice == null)
@@ -414,17 +493,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private float RenderDeviceHeader(D2dTarget g, UiThemePalette t, float x, float y, float w, string name, AndroidDevice? online)
     {
-        var profile = _actions.Host.Phone.Store.Profile;
+        var phone = _actions.Host.Phone;
+        var profile = phone.Store.Profile;
         var card = new UiRect(x, y, w, 64f);
         UiPrimitives.DrawCard(g, t, card, DeviceCardRadius);
         var iconBox = new UiRect(x + DeviceCardPadding, y + 13f, 38f, 38f);
         g.FillRoundedRect(iconBox, 8f, t.Overlay);
         g.DrawIcon(UiIcon.Phone, iconBox.Deflate(7f), t.TextSecondary, 1.6f);
 
-        string connectTooltip = L10n.T(profile is { AppTrustRevoked: true, LastDevice.IsApp: true }
-            ? "Phone.SrapPairAgain" : "Phone.Reconnect");
+        bool needsRepair = PhoneAppPresentation.NeedsRepair(profile, online);
+        string repairLabel = L10n.T("Phone.SrapPairAgain");
+        string connectTooltip = L10n.T(needsRepair ? "Phone.SrapPairAgain" : "Phone.Reconnect");
         var more = new UiRect(card.Right - DeviceCardPadding - 28f, card.CenterY - DeviceControlHeight / 2f, 28f, DeviceControlHeight);
-        var primary = DeviceConnectionButtons.AlignRight(more.X - DeviceConnectionButtons.Gap, card.CenterY);
+        float repairW = MathF.Min(w * 0.36f, MathF.Max(78f, PhoneTextWidth(repairLabel, 11.5f, 600) + 20f));
+        var primary = needsRepair
+            ? new UiRect(more.X - DeviceConnectionButtons.Gap - repairW, card.CenterY - DeviceControlHeight / 2f, repairW, DeviceControlHeight)
+            : DeviceConnectionButtons.AlignRight(more.X - DeviceConnectionButtons.Gap, card.CenterY);
         float nameX = iconBox.Right + 10f;
         float? appActions = online != null ? RenderMediaHeaderActions(g, t, more, nameX, online) : null;
         float nameAreaW = MathF.Max(1f, (appActions ?? primary.X) - nameX - 12f);
@@ -438,19 +522,30 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         UiPrimitives.DrawGhostIconButton(g, t, _hit, "phone.rename", new UiRect(renameX + 4f, _renameRect.Y, 26f, 26f),
             UiIcon.Edit, 13f, tooltip: L10n.T("Phone.RenamePhoneAutomation"));
 
-        string connection = PhoneAppPresentation.ConnectionLabel(profile, online, _channels is { Adb: not null, App: not null }, _actions.Host.Phone.PendingConnection(profile));
-        g.FillEllipse(nameX + 4f, y + 46f, 3.5f, 3.5f, online == null ? t.TextSecondary : t.Success);
-        g.DrawText(connection, new UiRect(nameX + 14f, y + 37f, MathF.Max(1f, nameAreaW - 14f), 18f), t.TextSecondary, 11.5f);
+        string connection = PhoneAppPresentation.ConnectionLabel(profile, online, _channels is { Adb: not null, App: not null },
+            phone.PendingConnection(profile), phone.GetOfflineHint(profile));
+        var dotColor = online != null ? t.Success : needsRepair ? t.Fail : t.TextSecondary;
+        g.FillEllipse(nameX + 4f, y + 46f, 3.5f, 3.5f, dotColor);
+        g.DrawText(connection, new UiRect(nameX + 14f, y + 37f, MathF.Max(1f, nameAreaW - 14f), 18f),
+            needsRepair ? t.Fail : t.TextSecondary, 11.5f);
         _hit.DescribeText("phone.connection.status", new UiRect(nameX, y + 35f, nameAreaW, 22f), name + " · " + connection);
 
         if (appActions == null)
         {
-            var state = _phoneConnectionAction is { } pendingAction && pendingAction.ProfileId == profile.Id
-                ? pendingAction.State
-                : online != null ? DeviceConnectionState.Disconnect : DeviceConnectionState.Connect;
-            _deviceConnectionButtons.Draw(g, t, _hit, online == null ? "phone.connect" : "phone.disconnect",
-                primary, state, enabled: !_busy,
-                tooltip: state == DeviceConnectionState.Connect ? connectTooltip : null);
+            if (needsRepair && _phoneConnectionAction?.ProfileId != profile.Id)
+            {
+                UiPrimitives.DrawAccentButton(g, t, _hit, "phone.repair", primary, repairLabel,
+                    enabled: !_busy, fontSize: 11.5f, tooltip: L10n.T("Phone.NeedsRepairHint"));
+            }
+            else
+            {
+                var state = _phoneConnectionAction is { } pendingAction && pendingAction.ProfileId == profile.Id
+                    ? pendingAction.State
+                    : online != null ? DeviceConnectionState.Disconnect : DeviceConnectionState.Connect;
+                _deviceConnectionButtons.Draw(g, t, _hit, online == null ? "phone.connect" : "phone.disconnect",
+                    primary, state, enabled: !_busy,
+                    tooltip: state == DeviceConnectionState.Connect ? connectTooltip : null);
+            }
         }
         UiPrimitives.DrawSecondaryButton(g, t, _hit, "phone.more", more, "", enabled: !_busy, icon: UiIcon.More,
             tooltip: L10n.T("Phone.DeviceTools"));
@@ -465,14 +560,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var detail = profile.LastDevice;
         y = RenderDeviceHeader(g, t, x, y, w, phone.Store.GetProfileDisplayName(profile), online);
         var device = online ?? detail;
+        if (!_active) RefreshStreamingSettings(detail);
+        y = RenderStreamingCard(g, t, x, y, w, detail != null);
+        y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, _catalogDevice != null);
         if (device?.IsApp == true)
-            {
-            y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, _catalogDevice != null);
+        {
             return RenderDeviceSwitchCard(g, t, x, y, w, "phone.app.smartvolume", L10n.T("Phone.SmartVolumeTitle"),
                 L10n.T("Phone.AppSmartVolumeHint"), phone.Store.AppSmartVolumeEnabled, enabled: true);
         }
-        y = RenderStreamingCard(g, t, x, y, w, detail != null);
-        y = RenderQuickPanelApps(g, t, x, y, w, phone, profile, _catalogDevice != null);
         y = RenderFileTransferCard(g, t, x, y, w, phone, profile, online);
         return RenderDeviceSwitchCard(g, t, x, y, w, "phone.clipboard", L10n.T("Phone.ClipboardSyncTitle"),
             phone.Clipboard.StatusFor(device), phone.Clipboard.IsEnabled(device), device != null);
@@ -570,7 +665,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _pinnedOrder.DrawInsertionLine(g, t, app.Package, row, gap: 0f);
 
             var icon = new UiRect(row.X + 4f, row.CenterY - 12f, 24f, 24f);
-            if (_appIcons.TryGet(_appIcons.Resolve(_activeDevice, app), out var pixels, out int iw, out int ih, out int version))
+            if (_appIcons.TryGet(_appIcons.Resolve(_catalogDevice, app), out var pixels, out int iw, out int ih, out int version))
                 g.DrawBgraBitmap($"phonepage.icon:{app.Package}", pixels, iw, ih, icon, version: version);
             else
             {
@@ -605,22 +700,41 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return libCard.Bottom + DeviceCardGap;
     }
 
-    private bool IsHevcAvailable() => _windowsHevcAvailable == true && _streamEncoders?.Hevc is not { Count: 0 };
+    private bool IsDeviceHevcAvailable() => _appStream ? _appHevc : _streamEncoders?.Hevc is not { Count: 0 };
+    private bool IsHevcAvailable() => _windowsHevcAvailable == true && IsDeviceHevcAvailable();
+    private bool? GetKnownHevcAvailability() =>
+        _windowsHevcAvailable == false || !IsDeviceHevcAvailable() ? false : _windowsHevcAvailable;
 
-    private int GetMatchedStreamPreset(bool hevcAvailable)
+    private bool ResolveHevcAvailable()
     {
-        bool rawPcm = _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
+        if (_windowsHevcAvailable == null)
+        {
+            _hevcLoadStarted = true;
+            _windowsHevcAvailable = MediaFoundationH264Decoder.SupportsHevc;
+            if (_active) _actions.Invalidate();
+        }
+        return IsHevcAvailable();
+    }
+
+    private int GamingRate => _appStream && _appBitRateMax < 16_000_000 ? 8_000_000 : 16_000_000;
+    private int CinemaRate => _appStream ? _appBitRateMax : 32_000_000;
+    private int SaverRate => _appStream ? 4_000_000 : 8_000_000;
+    private int PresetFps(int target) => _appStream ? Math.Min(target, _appFpsMax) : target;
+
+    private int GetMatchedStreamPreset(bool? hevcAvailable)
+    {
+        bool rawPcm = _appStream || _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
         string latency = _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced;
-        bool hevcMatch = hevcAvailable ? UseHevc : !UseHevc;
+        bool hevcMatch = hevcAvailable is not bool known || (known ? UseHevc : !UseHevc);
 
         if (rawPcm && latency == AndroidStreamSettings.LatencyModeUltraLow
-            && _streamSettings.VideoBitRate == 16_000_000 && _streamSettings.MaxFps == 60 && hevcMatch)
+            && _streamSettings.VideoBitRate == GamingRate && _streamSettings.MaxFps == PresetFps(60) && hevcMatch)
             return 0;
         if (rawPcm && latency == AndroidStreamSettings.LatencyModeBalanced
-            && _streamSettings.VideoBitRate == 32_000_000 && _streamSettings.MaxFps == 60 && hevcMatch)
+            && _streamSettings.VideoBitRate == CinemaRate && _streamSettings.MaxFps == PresetFps(60) && hevcMatch)
             return 1;
-        if (!rawPcm && _streamSettings.AudioBitRate == 128_000 && latency == AndroidStreamSettings.LatencyModeBalanced
-            && !UseHevc && _streamSettings.VideoBitRate == 8_000_000 && _streamSettings.MaxFps == 30)
+        if ((_appStream || !rawPcm && _streamSettings.AudioBitRate == 128_000) && latency == AndroidStreamSettings.LatencyModeBalanced
+            && !UseHevc && _streamSettings.VideoBitRate == SaverRate && _streamSettings.MaxFps == PresetFps(30))
             return 2;
         return 3;
     }
@@ -718,21 +832,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         float cx = x + DeviceCardPadding;
         float cw = w - 2f * DeviceCardPadding;
 
-        bool rawPcm = _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
+        bool rawPcm = _appStream || _streamSettings.AudioDecoder == AndroidStreamSettings.RawPcmDecoder;
         bool opus = enabled && !rawPcm;
-        bool hevcAvailable = IsHevcAvailable();
+        bool? hevcAvailability = GetKnownHevcAvailability();
         string latencyMode = _streamSettings.AudioLatencyMode ?? AndroidStreamSettings.LatencyModeBalanced;
-        string? videoEncoder = UseHevc ? _streamSettings.HevcEncoder : _streamSettings.VideoEncoder;
+        string? videoEncoder = _appStream ? null : UseHevc ? _streamSettings.HevcEncoder : _streamSettings.VideoEncoder;
 
         // --- Zone 0: Presets (Plan C header) ---
         string presetTitle = L10n.T("Phone.StreamPresetsTitle");
-        string presetVideoCodecTag = hevcAvailable ? "H.265" : "H.264";
-        string gamingTip = $"{L10n.T("Phone.StreamPresetGaming")} · {L10n.T("Phone.StreamAudioModeRaw")} · {L10n.T("Phone.StreamLatencyUltraLow")} · {presetVideoCodecTag} 16 Mbps 60 fps";
-        string cinemaTip = $"{L10n.T("Phone.StreamPresetCinema")} · {L10n.T("Phone.StreamAudioModeRaw")} · {L10n.T("Phone.StreamLatencyBalanced")} · {presetVideoCodecTag} 32 Mbps 60 fps";
-        string saverTip = $"{L10n.T("Phone.StreamPresetSaver")} · Opus 128 Kbps · {L10n.T("Phone.StreamLatencyBalanced")} · H.264 8 Mbps 30 fps";
+        string presetVideoCodecTag = (hevcAvailability ?? UseHevc) ? "H.265" : "H.264";
+        string pcmLabel = L10n.T("Phone.StreamAudioModeRaw");
+        string gamingTip = $"{L10n.T("Phone.StreamPresetGaming")} · {pcmLabel} · {L10n.T("Phone.StreamLatencyUltraLow")} · {presetVideoCodecTag} {VideoBitRateRange.Format(GamingRate)} {PresetFps(60)} fps";
+        string cinemaTip = $"{L10n.T("Phone.StreamPresetCinema")} · {pcmLabel} · {L10n.T("Phone.StreamLatencyBalanced")} · {presetVideoCodecTag} {VideoBitRateRange.Format(CinemaRate)} {PresetFps(60)} fps";
+        string saverTip = $"{L10n.T("Phone.StreamPresetSaver")} · {(_appStream ? pcmLabel : "Opus 128 Kbps")} · {L10n.T("Phone.StreamLatencyBalanced")} · H.264 {VideoBitRateRange.Format(SaverRate)} {PresetFps(30)} fps";
         ReadOnlySpan<UiTextSegment> presetSegments =
         [
-            new("phone.stream.preset.gaming", L10n.T("Phone.StreamPresetGaming"), true, gamingTip),
+            new(StreamPresetGamingId, L10n.T("Phone.StreamPresetGaming"), true, gamingTip),
             new("phone.stream.preset.cinema", L10n.T("Phone.StreamPresetCinema"), true, cinemaTip),
             new("phone.stream.preset.saver", L10n.T("Phone.StreamPresetSaver"), true, saverTip),
             new("phone.stream.preset.custom", L10n.T("Phone.StreamPresetCustom"), true, L10n.T("Phone.StreamApplyHint"), Interactive: false),
@@ -740,7 +855,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         Span<float> presetWeights = stackalloc float[4];
         float presetBarW = UiSegmentedSwitch.MeasureTextSegments(presetSegments, presetWeights, 11.5f, 16f, 42f);
         float presetTitleW = PhoneTextWidth(presetTitle, DeviceHeadingSize, 600);
-        int activePreset = GetMatchedStreamPreset(hevcAvailable);
+        int activePreset = GetMatchedStreamPreset(hevcAvailability);
 
         float cy = y + DeviceCardPadding;
         UiRect presetTitleRect, presetBarRect;
@@ -764,10 +879,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         float audioHeaderW = 14f + 6f + PhoneTextWidth(audioLabel, 13f, 600);
         ReadOnlySpan<UiTextSegment> audioModeSegments =
         [
-            new("phone.stream.audiomode.raw", L10n.T("Phone.StreamAudioModeRaw"), true, GetAudioDecoderFullLabel(AndroidStreamSettings.RawPcmDecoder)),
+            new("phone.stream.audiomode.raw", pcmLabel, true, GetAudioDecoderFullLabel(AndroidStreamSettings.RawPcmDecoder), Interactive: !_appStream),
             new("phone.stream.audiomode.opus", L10n.T("Phone.StreamAudioModeOpus"), true, GetAudioDecoderFullLabel(_lastOpusAudioDecoder ?? AndroidStreamSettings.ConcentusDecoder)),
         ];
-        Span<float> audioModeWeights = stackalloc float[2];
+        if (_appStream) audioModeSegments = audioModeSegments[..1];
+        Span<float> audioModeWeights = stackalloc float[audioModeSegments.Length];
         float audioModeW = UiSegmentedSwitch.MeasureTextSegments(audioModeSegments, audioModeWeights, 11.5f, 16f, 52f);
 
         string bitrateLabel = L10n.T("Phone.StreamBitRate");
@@ -814,13 +930,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         string hevcUnavailableTip = _windowsHevcAvailable == false
             ? L10n.T("Phone.StreamDecoderHevcWindowsUnavailable")
             : L10n.T("Phone.StreamDecoderHevcAndroidUnavailable");
-        string hevcSegmentTip = hevcAvailable
+        string hevcSegmentTip = hevcAvailability != false
             ? GetVideoDecoderFullLabel(AndroidStreamSettings.WindowsHevcDecoder)
             : hevcUnavailableTip;
         ReadOnlySpan<UiTextSegment> videoCodecSegments =
         [
             new("phone.stream.videocodec.avc", "H.264", true, GetVideoDecoderFullLabel(UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder)),
-            new("phone.stream.videocodec.hevc", "H.265", hevcAvailable || UseHevc, hevcSegmentTip),
+            new("phone.stream.videocodec.hevc", "H.265", hevcAvailability != false || UseHevc, hevcSegmentTip),
         ];
         Span<float> videoCodecWeights = stackalloc float[2];
         float videoCodecW = UiSegmentedSwitch.MeasureTextSegments(videoCodecSegments, videoCodecWeights, 11.5f, 16f, 48f);
@@ -866,7 +982,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             float subLabelH = 16f;
             float groupHeaderH = 18f;
 
-            if (sideBySide)
+            if (_appStream)
+            {
+                videoDecLblRect = new UiRect(dx, dy, dw, subLabelH);
+                videoDecCtrlRect = new UiRect(dx, dy + subLabelH + 3f, dw, ctrlH);
+                drawerRect = new UiRect(cx, cy, cw, videoDecCtrlRect.Bottom - cy + drawerPad);
+                cy = drawerRect.Bottom;
+            }
+            else if (sideBySide)
             {
                 const float groupGap = 14f;
                 float leftW = (dw - groupGap) * 0.52f;
@@ -980,9 +1103,13 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         string audioSummary = rawPcm
             ? L10n.T("Phone.StreamAudioModeRaw")
             : $"Opus ({audioEncVal.Text})";
-        string videoSummary = $"{videoEncVal.Text} → {videoDecVal.ModeShort}";
+        bool appAvcFallback = _appStream && UseHevc && (_windowsHevcAvailable == false || !_appHevc);
+        string videoSummary = appAvcFallback
+            ? $"H.265 → H.264 · {GetVideoDecoderCompactLabel(null).ModeShort}"
+            : $"{videoEncVal.Text} → {videoDecVal.ModeShort}";
         string summaryText = $"{audioSummary}  ·  {videoSummary}";
         string footerTip = $"{codecLabel} · {summaryText}";
+        if (appAvcFallback) footerTip += " · " + hevcUnavailableTip;
         if (enabled) _hit.Add(toggleId, footerRect, UiCursorKind.Hand, footerTip);
         _hit.DescribeControl(toggleId, footerRect, $"{codecLabel}: {summaryText}", UiAccessibleRole.Button, _streamAdvancedExpanded, enabled);
 
@@ -1021,10 +1148,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             g.FillRoundedRect(drawerRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
             g.DrawRoundedRect(drawerRect, 8f, t.Border, 1f);
 
-            g.DrawText($"{videoLabel} · {codecLabel}", videoGroupTitleRect, t.TextSecondary, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+            if (!_appStream)
+                g.DrawText($"{videoLabel} · {codecLabel}", videoGroupTitleRect, t.TextSecondary, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
             g.DrawText(pcDecoderLabel, videoDecLblRect, t.TextSecondary, labelSize);
             UiPrimitives.DrawComboBox(g, t, _hit, "phone.stream.videodec", videoDecCtrlRect, videoDecVal.Short,
                 fontSize: valueSize, enabled: enabled, tooltip: videoDecVal.Full);
+            if (_appStream) return card.Bottom + DeviceCardGap;
             g.DrawText(phoneEncoderLabel, videoEncLblRect, t.TextSecondary, labelSize);
             UiPrimitives.DrawComboBox(g, t, _hit, "phone.stream.videoenc", videoEncCtrlRect, videoEncVal.Text,
                 fontSize: valueSize, enabled: enabled, tooltip: videoEncVal.Tooltip ?? videoEncVal.Text);
@@ -1052,7 +1181,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     }
 
     private readonly record struct FileCardData(string? Root, bool CanSend, string RemoteFolder, string LocalFolder,
-        AndroidFileProgress? Transfer, int Queued = 0, bool Windows = false);
+        AndroidFileProgress? Transfer, int Queued = 0, bool Windows = false, bool RemoteDisabled = false);
 
     private float RenderFileTransferCard(D2dTarget g, UiThemePalette t, float x, float y, float w,
         PhonePreview phone, AndroidPhoneProfile profile, AndroidDevice? online) =>
@@ -1114,8 +1243,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             }
             else if (entries.Count == 0)
             {
-                g.DrawText(L10n.T(_choosingPhoneFolder ? "Phone.AndroidNoSubfolders" : "Phone.AndroidEmptyFolder"),
-                    inner, t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
+                string emptyKey = files.Windows && _remoteFolder.Length == 0
+                    ? "WindowsLink.File.RemoteNoSharedFolders"
+                    : _choosingPhoneFolder ? "Phone.AndroidNoSubfolders" : "Phone.AndroidEmptyFolder";
+                g.DrawText(L10n.T(emptyKey),
+                    inner, t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center, wrap: true);
             }
             else
             {
@@ -1206,7 +1338,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         bool hasStatus = transfer != null || queuedCount > 0;
         float cw = w - 2f * DeviceCardPadding;
         bool dropEnabled = files.CanSend;
-        string dropText = L10n.T(dropEnabled && files.Windows ? "WindowsLink.File.Drop"
+        string dropText = L10n.T(files.Windows && files.RemoteDisabled ? "WindowsLink.File.RemoteDisabled"
+            : dropEnabled && files.Windows ? "WindowsLink.File.Drop"
             : dropEnabled ? "Phone.FileDropHint" : "Phone.FileOfflineHint");
         float hintHeight = PhoneTextHeight(dropText, cw - 24f);
         float dropH = MathF.Max(70f, hintHeight + 42f);
@@ -1255,18 +1388,20 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         }
 
         y0 += statusHeight;
-        void DrawFolder(string label, string location, string id, bool enabled)
+        void DrawFolder(string label, string location, string id, bool enabled, bool readOnly = false)
         {
             string change = L10n.T("Phone.FileChangeFolder");
-            float actionW = MathF.Min(cw * 0.34f, PhoneTextWidth(change, 11f) + 18f);
+            float actionW = readOnly ? 0f : MathF.Min(cw * 0.34f, PhoneTextWidth(change, 11f) + 18f);
             float labelW = MathF.Min(cw * 0.42f, PhoneTextWidth(label, 11f) + 2f);
             var labelRect = new UiRect(x0, y0, labelW, 24f);
             g.DrawText(label, labelRect, t.TextSecondary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             float pathX = x0 + labelW + 9f;
-            var pathRect = new UiRect(pathX, y0, MathF.Max(1f, x0 + cw - actionW - pathX - 6f), 24f);
+            float rightReserve = readOnly ? 0f : actionW + 6f;
+            var pathRect = new UiRect(pathX, y0, MathF.Max(1f, x0 + cw - rightReserve - pathX), 24f);
             g.DrawText(location, pathRect, t.TextPrimary, 11f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             if (PhoneTextWidth(label, 11f) > labelRect.Width || PhoneTextWidth(location, 11f) > pathRect.Width)
-                _hit.Add(id + ".tip", new UiRect(x0, y0, MathF.Max(1f, x0 + cw - actionW - x0 - 4f), 24f), UiCursorKind.Arrow, $"{label}\n{location}");
+                _hit.Add(id + ".tip", new UiRect(x0, y0, MathF.Max(1f, x0 + cw - rightReserve - x0 - (readOnly ? 0f : 4f)), 24f), UiCursorKind.Arrow, $"{label}\n{location}");
+            if (readOnly) return;
             var action = new UiRect(x0 + cw - actionW, y0, actionW, 24f);
             if (enabled)
             {
@@ -1278,7 +1413,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             g.DrawText(change, action, enabled ? t.TextPrimary : t.TextSecondary.WithAlphaFraction(0.55f), 11f, 400, UiTextAlign.Center, UiVertAlign.Center);
         }
         DrawFolder(L10n.T(files.Windows ? "WindowsLink.File.RemoteFolder" : "Phone.AndroidReceiveFolder"),
-            files.RemoteFolder, "phone.remotefolder", dropEnabled);
+            files.RemoteFolder, "phone.remotefolder", dropEnabled, readOnly: files.Windows);
         y0 += 31f;
         DrawFolder(L10n.T("Phone.FileReceiveFolder"), files.LocalFolder, "phone.localfolder", true);
         return card.Bottom + DeviceCardGap;
@@ -1378,11 +1513,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             case AdbTabDirect: SelectAdbTab(AdbConnectionTab.Direct); return true;
         }
 
+        if (id == "phone.canceladb") return CancelAdbPairing();
         if (id is "phone.qrrefresh" or "phone.qrrefresh.btn")
         {
-            if (CanShowQr)
+            if (CanShowQr && !_busy && !PairInProgress)
             {
+                SetStatus("", false);
                 StopQrPairing();
+                _pairStage = AdbPairStage.Idle;
                 UpdateQrPairing();
                 _actions.Invalidate();
             }
@@ -1408,46 +1546,91 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             _actions.StartInlineEdit(id, hit.Value.Bounds, _appSearch, SetCatalogSearch, (text, _) => SetCatalogSearch(text));
             return true;
         }
-        if (id == "phone.pairaddr")
+        if (id == "phone.status.action" && CanUseStatusAction)
         {
-            _actions.StartInlineEdit("phone.pairaddr", hit.Value.Bounds, _pairAddress, t => { _pairAddress = t; _actions.Invalidate(); }, (t, _) =>
+            var act = _statusAction;
+            _statusAction = null;
+            act?.Click();
+            return true;
+        }
+        if (id == "phone.repair" && !_busy)
+        {
+            if (profile.LastDevice?.IsApp == true) ShowConnectionPage();
+            else ShowAdbRepairPage(profile.Id);
+            return true;
+        }
+        if (id == "phone.pairpick" && !_busy)
+        {
+            var choices = _pairingServices.Select(s => new ComboChoice(s.Address, PairingServiceLabel(s))).ToList();
+            choices.Add(new("", L10n.T("Phone.ManualConnectAddress")));
+            _actions.ShowCombo(hit.Value.Bounds, choices, _pairChoice?.Address ?? "", pick =>
             {
-                _pairAddress = t.Trim();
+                if (!CanWatchPairingCode || _busy) return;
+                var selected = _pairingServices.FirstOrDefault(s => s.Address == pick.Key);
+                if (pick.Key.Length != 0 && selected == null) return;
+                if (_pairAddress != pick.Key) { ClearPairCode(); ClearPairFailure(); }
+                _pairChoice = selected;
+                if (_pairChoice != null)
+                {
+                    _pairAddress = _pairChoice.Address;
+                    _pairAddressAutoFilled = true;
+                    _pairAddressNotice = PairingNoticeFor(_pairChoice);
+                    _actions.Invalidate();
+                    return;
+                }
+                _pairAddressAutoFilled = false;
+                _pairAddressNotice = null;
                 _actions.Invalidate();
+                var box = hit.Value.Bounds;
+                _actions.OwnerWindow.RenderNow();
+                _hit.FocusPointer(box.CenterX, box.CenterY);
+                OpenPairAddress(box);
             });
             return true;
         }
-        if (id == "phone.paircode")
+        if (id == "phone.pairaddr" && !_busy && CanWatchPairingCode)
         {
-            _actions.StartInlineEdit("phone.paircode", hit.Value.Bounds, _pairCode, t => { _pairCode = t; _actions.Invalidate(); }, (t, _) =>
-            {
-                _pairCode = t.Trim();
-                _actions.Invalidate();
-            }, mono: true, maxLength: 6);
+            OpenPairAddress(hit.Value.Bounds);
             return true;
         }
-        if (id == "phone.connaddr")
+        if (id == "phone.paircode" && !_busy && CanWatchPairingCode)
+        {
+            if (_pairAddress.Length == 0 && _pairStage != AdbPairStage.Discovering) RestartPairingWatch();
+            _actions.StartInlineEdit("phone.paircode", hit.Value.Bounds, _pairCode, text =>
+            {
+                ClearPairFailure();
+                _pairCode = text;
+                _actions.Invalidate();
+            }, (text, _) =>
+            {
+                _pairCode = AndroidWirelessConnection.NormalizePairingCode(text) ?? text.Trim();
+                _actions.Invalidate();
+            }, mono: true, selectAll: true, maxLength: 64);
+            return true;
+        }
+        if (id == "phone.connaddr" && !_busy && CanAcceptSavedSearch)
         {
             OpenConnectAddress(hit.Value.Bounds);
             return true;
         }
-
         if (id == "phone.pairbtn")
         {
-            _actions.CloseInlineEdit(commit: true);
-            string address = _pairAddress.Trim(), code = _pairCode.Trim();
-            _pairCode = "";
-            RunBusy(ct => phone.PairAsync(address, code, ct), "Phone.ConnectedStatus", openDevice: true);
+            StartCodePairing();
             return true;
         }
-        if (id == "phone.searchsaved") { SearchSaved(manual: true); return true; }
+        if (id == "phone.searchsaved")
+        {
+            if (_pairedConnection is { } paired) ResumePairedConnection(paired.Request, paired.Result);
+            else SearchSaved();
+            return true;
+        }
         if (id == "phone.saved" && !_busy)
         {
             var choices = _savedConnections.Select(saved => new ComboChoice(saved.Address, SavedLabel(saved))).ToList();
             choices.Add(new("", L10n.T("Phone.ManualConnectAddress")));
             _actions.ShowCombo(hit.Value.Bounds, choices, _savedChoice?.Address ?? "", pick =>
             {
-                if (!AndroidConnectionVisible || _busy) return;
+                if (!CanAcceptSavedSearch || _busy) return;
                 _savedChoice = _savedConnections.FirstOrDefault(saved => saved.Address == pick.Key);
                 _actions.Invalidate();
                 if (pick.Key.Length == 0)
@@ -1460,16 +1643,25 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             });
             return true;
         }
-        if (id == "phone.connbtn")
+        if (id == "phone.connbtn" && !_busy && CanAcceptSavedSearch)
         {
             _actions.CloseInlineEdit(commit: true);
-            var saved = _savedChoice;
             string address = _connectAddress.Trim();
-            RunBusy(ct => phone.DiscoverAndConnectAsync(address, ct, saved), "Phone.ConnectedStatus", openDevice: true,
+            if (_pairedConnection is { } pending)
+            {
+                if (NormalizePairedAddress() is { } endpoint)
+                    ResumePairedConnection(pending.Request, pending.Result, endpoint);
+                return true;
+            }
+            var saved = _savedChoice;
+            var knownPairings = SnapshotCurrent ? _pairingServices.Select(s => s.Address).ToHashSet(StringComparer.Ordinal) : null;
+            RunBusy(ct => phone.DiscoverAndConnectAsync(address, ct, saved, knownPairings), "Phone.ConnectedStatus", openDevice: true,
                 failed: error =>
                 {
                     if (saved != null && error is IOException or System.Net.Sockets.SocketException)
                         _savedChoice = null;
+                    string? targetProfile = saved != null ? phone.Store.FindProfile(saved.Device)?.Id : null;
+                    HandleAdbOperationFailure(error, saved?.Address ?? address, fromPairing: false, profileId: targetProfile);
                 });
             return true;
         }
@@ -1502,7 +1694,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             return true;
         }
 
-        if (AdbToolsSelected && id.StartsWith("phone.stream.", StringComparison.Ordinal) && (online ?? profile.LastDevice) is { } settingsDevice)
+        if (!IsConnectionPage && !IsWindowsPage && id.StartsWith("phone.stream.", StringComparison.Ordinal) && (online ?? profile.LastDevice) is { } settingsDevice)
         {
             return HandleStreamComboClick(id, hit.Value.Bounds, settingsDevice);
         }
@@ -1514,7 +1706,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             if (app != null)
             {
                 if (profile.RetainedApps.Any(a => a.Package == pkg)) phone.Store.Remove(pkg);
-                else phone.Store.Retain(app);
+                else phone.Store.Retain(_appIcons.Resolve(_catalogDevice, app));
                 _actions.Invalidate();
             }
             return true;
@@ -1619,9 +1811,30 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return false;
     }
 
+    private void OpenPairAddress(UiRect box) =>
+        _actions.StartInlineEdit("phone.pairaddr", box, _pairAddress, value =>
+        {
+            if (_pairChoice != null && AndroidWirelessConnection.NormalizeEndpoint(value) == _pairChoice.Address) return;
+            ClearPairFailure();
+            if (_pairCode.Length != 0 && AndroidWirelessConnection.NormalizeEndpoint(_pairAddress) is { } previous &&
+                previous != AndroidWirelessConnection.NormalizeEndpoint(value)) ClearPairCode();
+            _pairAddress = value;
+            _pairAddressAutoFilled = false;
+            _pairChoice = null;
+            _pairAddressNotice = null;
+            _actions.Invalidate();
+        }, (value, _) =>
+        {
+            _pairAddress = AndroidWirelessConnection.NormalizeEndpoint(value) ?? value.Trim();
+            _pairChoice = _pairingServices.FirstOrDefault(s => s.Address == _pairAddress);
+            _pairAddressAutoFilled = _pairChoice != null;
+            _pairAddressNotice = _pairChoice == null ? null : PairingNoticeFor(_pairChoice);
+            _actions.Invalidate();
+        });
+
     private void OpenConnectAddress(UiRect box) =>
         _actions.StartInlineEdit("phone.connaddr", box, _connectAddress, value => { _connectAddress = value; _actions.Invalidate(); },
-            (value, _) => { _connectAddress = value.Trim(); _actions.Invalidate(); });
+            (value, _) => { _connectAddress = AndroidWirelessConnection.NormalizeEndpoint(value) ?? value.Trim(); _actions.Invalidate(); });
 
     public bool OnMouseWheel(float x, float y, float delta, bool horizontal)
     {
@@ -1656,7 +1869,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
     {
-        if (vk == 0x1B && CancelWindowsPairing()) return true;
+        if (vk == 0x1B && (CancelAdbPairing() || CancelWindowsPairing())) return true;
         if (vk == 0x08 && _showFileBrowser && IsWindowsPage && !_remoteLoading && _remoteFolder.Length != 0 &&
             _actions.ActiveInlineEditTag == null)
         {
@@ -1807,22 +2020,44 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private void RefreshStreamingSettings(AndroidDevice? device)
     {
+        var phone = _actions.Host.Phone;
+        bool app = device?.IsApp == true;
+        var session = app && _active && _activeDevice != null ? phone.MirrorCapabilities(device!) : null;
+        int maxBitRate = session?.SupportsMirrorMediaV2 == false ? AndroidStreamSettings.AppCreditMaxBitRate : AndroidStreamSettings.AppMaxBitRate;
+        int maxFps = session?.MirrorFpsMax ?? AndroidStreamSettings.MaxVideoFps;
+        bool appHevc = session?.SupportsMirrorHevc ?? true;
         string? key = device == null ? null : AndroidDeviceIdentity.Key(device);
-        if (key == _streamDeviceKey && (device == null || _activeDevice == null || _encoderCts != null || _streamEncoders != null || _encoderError != null))
+        if (key == _streamDeviceKey && app == _appStream && maxBitRate == _appBitRateMax && maxFps == _appFpsMax && appHevc == _appHevc &&
+            (app || device == null || !_active || _activeDevice == null || _encoderCts != null || _streamEncoders != null || _encoderError != null))
         {
             return;
         }
 
+        var previousSettings = _streamSettings;
+        bool previousApp = _appStream;
+        int previousBitRateMax = _appBitRateMax;
+        int previousFpsMax = _appFpsMax;
+        bool previousAppHevc = _appHevc;
+
         CancelEncoderRead();
         _streamDeviceKey = key;
+        _appStream = app;
+        _appBitRateMax = maxBitRate;
+        _appFpsMax = maxFps;
+        _appHevc = appHevc;
         _streamEncoders = null;
         _streamAdvancedExpanded = false;
-        var phone = _actions.Host.Phone;
         _streamSettings = device == null ? AndroidStreamSettings.Default : phone.Settings.GetStreaming(device);
+        if (app) _streamSettings = _streamSettings.ForAppMirror(maxBitRate, maxFps);
         _lastOpusAudioDecoder = _streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder ? _streamSettings.AudioDecoder : null;
         _lastAvcVideoDecoder = _streamSettings.VideoDecoder != AndroidStreamSettings.WindowsHevcDecoder ? _streamSettings.VideoDecoder : null;
+        if (_streamSettings != previousSettings || app != previousApp || maxBitRate != previousBitRateMax
+            || maxFps != previousFpsMax || appHevc != previousAppHevc)
+        {
+            _textSwitches.Clear();
+        }
 
-        if (_active && !IsConnectionPage && _activeDevice != null && device != null)
+        if (!app && _active && !IsConnectionPage && _activeDevice != null && device != null)
         {
             var cts = CancellationTokenSource.CreateLinkedTokenSource(phone.Lifetime, phone.Connections.OperationToken(device));
             _encoderCts = cts;
@@ -1835,7 +2070,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         bool available = await Task.Run(() => MediaFoundationH264Decoder.SupportsHevc).ConfigureAwait(false);
         _actions.Host.TryPost(() =>
         {
+            if (_windowsHevcAvailable == available) return;
             _windowsHevcAvailable = available;
+            _textSwitches.Reset(StreamPresetGamingId);
             if (_active) _actions.Invalidate();
         });
     }
@@ -1850,7 +2087,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             {
                 if (!_active || token.IsCancellationRequested || !ReferenceEquals(_encoderCts, cts) || _streamDeviceKey != key)
                     return;
+                bool? previousHevc = GetKnownHevcAvailability();
                 _streamEncoders = encoders;
+                if (GetKnownHevcAvailability() != previousHevc)
+                    _textSwitches.Reset(StreamPresetGamingId);
                 _actions.Invalidate();
             });
         }
@@ -1882,42 +2122,44 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     private bool HandleStreamComboClick(string id, UiRect anchor, AndroidDevice online)
     {
+        if (_appStream && (id.StartsWith("phone.stream.audiomode.", StringComparison.Ordinal) ||
+            id is "phone.stream.audioenc" or "phone.stream.audiodec" or "phone.stream.audiobr" or "phone.stream.videoenc")) return false;
         if (id == "phone.stream.advanced.toggle")
         {
             _streamAdvancedExpanded = !_streamAdvancedExpanded;
-            if (_streamAdvancedExpanded) RetryEncodersIfNeeded(online);
+            if (_streamAdvancedExpanded && !_appStream) RetryEncodersIfNeeded(online);
             _actions.Invalidate();
             return true;
         }
-        if (id is "phone.stream.preset.gaming" or "phone.stream.preset.cinema" or "phone.stream.preset.saver")
+        if (id is StreamPresetGamingId or "phone.stream.preset.cinema" or "phone.stream.preset.saver")
         {
             if (_streamSettings.AudioDecoder != AndroidStreamSettings.RawPcmDecoder)
                 _lastOpusAudioDecoder = _streamSettings.AudioDecoder;
             if (!UseHevc)
                 _lastAvcVideoDecoder = _streamSettings.VideoDecoder;
 
-            bool hevcOk = IsHevcAvailable();
+            bool hevcOk = ResolveHevcAvailable();
             string? preferredHighVideoDecoder = hevcOk
                 ? AndroidStreamSettings.WindowsHevcDecoder
                 : (UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder);
 
             AndroidStreamSettings next = id switch
             {
-                "phone.stream.preset.gaming" => _streamSettings with
+                StreamPresetGamingId => _streamSettings with
                 {
                     AudioDecoder = AndroidStreamSettings.RawPcmDecoder,
                     AudioLatencyMode = AndroidStreamSettings.LatencyModeUltraLow,
                     VideoDecoder = preferredHighVideoDecoder,
-                    VideoBitRate = 16_000_000,
-                    MaxFps = 60,
+                    VideoBitRate = GamingRate,
+                    MaxFps = PresetFps(60),
                 },
                 "phone.stream.preset.cinema" => _streamSettings with
                 {
                     AudioDecoder = AndroidStreamSettings.RawPcmDecoder,
                     AudioLatencyMode = AndroidStreamSettings.LatencyModeBalanced,
                     VideoDecoder = preferredHighVideoDecoder,
-                    VideoBitRate = 32_000_000,
-                    MaxFps = 60,
+                    VideoBitRate = CinemaRate,
+                    MaxFps = PresetFps(60),
                 },
                 _ => _streamSettings with
                 {
@@ -1927,11 +2169,11 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     AudioBitRate = 128_000,
                     AudioLatencyMode = AndroidStreamSettings.LatencyModeBalanced,
                     VideoDecoder = UseHevc ? _lastAvcVideoDecoder : _streamSettings.VideoDecoder,
-                    VideoBitRate = 8_000_000,
-                    MaxFps = 30,
+                    VideoBitRate = SaverRate,
+                    MaxFps = PresetFps(30),
                 }
             };
-            SaveStreaming(online, next);
+            SaveStreaming(online, next, preset: true);
             return true;
         }
         if (id == "phone.stream.audiomode.raw")
@@ -1969,7 +2211,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         }
         if (id == "phone.stream.videocodec.hevc")
         {
-            if (!UseHevc && IsHevcAvailable())
+            if (!UseHevc && ResolveHevcAvailable())
             {
                 _lastAvcVideoDecoder = _streamSettings.VideoDecoder;
                 SaveStreaming(online, _streamSettings with { VideoDecoder = AndroidStreamSettings.WindowsHevcDecoder });
@@ -2037,8 +2279,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 new(AndroidStreamSettings.WindowsVideoDecoder, string.Format(L10n.T("Phone.StreamDecoderAccelerated"), windowsName + " / D3D11")),
                 new(AndroidStreamSettings.SoftwareVideoDecoder, string.Format(L10n.T("Phone.StreamDecoderSoftware"), windowsName + " / CPU")),
             };
-            bool deviceLacksHevc = _streamEncoders?.Hevc is { Count: 0 };
-            if (_windowsHevcAvailable == true && !deviceLacksHevc)
+            if (ResolveHevcAvailable())
             {
                 choices.Add(new(AndroidStreamSettings.WindowsHevcDecoder,
                     string.Format(L10n.T("Phone.StreamDecoderHevc"), "Microsoft HEVC Video Decoder MFT")));
@@ -2092,14 +2333,20 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return false;
     }
 
-    private void SaveStreaming(AndroidDevice online, AndroidStreamSettings next)
+    private void SaveStreaming(AndroidDevice online, AndroidStreamSettings next, bool preset = false)
     {
-        if (!_active || !AdbToolsSelected || _actions.Host.Phone.Store.Profile.LastDevice is not { } current ||
-            !AndroidDeviceIdentity.MatchesSavedDevice(current, online)) return;
+        if (!_active || IsConnectionPage || IsWindowsPage || _appStream != online.IsApp ||
+            _streamDeviceKey != AndroidDeviceIdentity.Key(online) ||
+            _actions.Host.Phone.Store.Profile.LastDevice is not { } current ||
+            !(AndroidDeviceIdentity.MatchesSavedDevice(current, online) || AndroidDeviceIdentity.SameBoundDevice(current, online))) return;
         try
         {
-            _actions.Host.Phone.Settings.RememberStreaming(online, next.Normalize());
-            _streamSettings = _actions.Host.Phone.Settings.GetStreaming(online);
+            var settings = _actions.Host.Phone.Settings;
+            if (_appStream)
+                next = settings.GetStreaming(online).WithAppChanges(_streamSettings, next, preset);
+            settings.RememberStreaming(online, next);
+            _streamSettings = settings.GetStreaming(online);
+            if (_appStream) _streamSettings = _streamSettings.ForAppMirror(_appBitRateMax, _appFpsMax);
         }
         catch (Exception error) { SetStatus(PhonePreview.TranslateError(error), true); }
         _actions.Invalidate();
@@ -2140,7 +2387,9 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         return choices;
     }
 
-    private AndroidStreamRange? FindVideoRange(bool frameRate) => UseHevc
+    private AndroidStreamRange? FindVideoRange(bool frameRate) => _appStream
+        ? frameRate ? new(AndroidStreamSettings.AppMinFps, _appFpsMax) : new(AndroidStreamSettings.AppMinBitRate, _appBitRateMax)
+        : UseHevc
         ? _streamEncoders?.FindRange(AndroidEncoderMedia.Hevc, _streamSettings.HevcEncoder, frameRate)
         : _streamEncoders?.FindRange(AndroidEncoderMedia.Avc, _streamSettings.VideoEncoder, frameRate);
 
@@ -2267,7 +2516,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     {
         if (IsWindowsPage) { SearchWindows(); return; }
         if (IsBluetoothPage) { _actions.Host.Bluetooth?.QueueDiscovery(); return; }
-        if (!_active || _busy || (IsConnectionPage && _airPlayConnectionChoice)) return;
+        if (!_active || _busy || PairInProgress || (IsConnectionPage && _airPlayConnectionChoice)) return;
         if (_showCatalog && _catalogDevice is { } catalogDevice && CurrentCatalog(catalogDevice))
         {
             LoadCatalog(catalogDevice, refresh: true);
@@ -2277,7 +2526,10 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         if (IsConnectionPage)
         {
             SearchAppCandidates();
-            RunBusy(ct => phone.RefreshAsync().WaitAsync(ct), pauseWirelessPairing: false);
+            if (CanWatchPairingCode) RestartPairingWatch();
+            // Refreshing attachments must not take over the status or cancel a just-scanned QR code.
+            if (CanShowQr) _ = phone.RefreshInBackgroundAsync();
+            else RunBusy(ct => phone.RefreshAsync().WaitAsync(ct), pauseWirelessPairing: false);
         }
         else
         {
@@ -2359,12 +2611,18 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     RunBusy(ct => File.WriteAllTextAsync(path, report, ct), "Phone.CompatibilityExported", pauseWirelessPairing: false);
                 }
                 break;
-            case "phone.connect" when profile.LastDevice.IsApp && profile.AppTrustRevoked || profile.AdbBindingRevoked && (profile.AppPublicKeySha256 == null || profile.AppTrustRevoked):
+            case "phone.connect" when profile.LastDevice.IsApp && profile.AppTrustRevoked:
                 ShowConnectionPage();
                 SetStatus(L10n.T("Phone.Srap.not_paired"), false);
                 break;
+            case "phone.connect" when profile.AdbBindingRevoked && (profile.AppPublicKeySha256 == null || profile.AppTrustRevoked):
+                ShowAdbRepairPage(profile.Id);
+                SetStatus(L10n.T("Phone.AdbRepairPrompt"), false);
+                break;
             case "phone.connect":
-                RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct), connection: (profile.Id, DeviceConnectionState.Connecting));
+                RunBusy(ct => phone.ReconnectSelectedDeviceAsync(ct),
+                    failed: error => HandleAdbOperationFailure(error, null, fromPairing: false, profileId: profile.Id),
+                    connection: (profile.Id, DeviceConnectionState.Connecting));
                 break;
             case "phone.disconnect" when online != null:
                 RunBusy(_ => phone.DisconnectAsync(online, unpair: false), "Phone.Disconnected", connection: (profile.Id, DeviceConnectionState.Disconnecting));
@@ -2389,16 +2647,19 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _busy = false;
         _phoneConnectionAction = null;
         _pauseWirelessPairing = false;
-        previous?.Cancel();
+        _pairStage = AdbPairStage.Idle;
+        try { previous?.Cancel(); } catch (ObjectDisposedException) { }
         ClearNearbyPairing();
         _statusMessage = null;
+        _statusAction = null;
     }
 
     private void RunBusy(Func<CancellationToken, Task> op, string? successKey = null, bool openDevice = false, Action<Exception>? failed = null,
         int timeoutSeconds = 25, bool pauseWirelessPairing = true, Func<string>? completedText = null,
-        (string ProfileId, DeviceConnectionState State)? connection = null)
+        (string ProfileId, DeviceConnectionState State)? connection = null, string progressKey = "Phone.ProcessingStatus")
     {
         if (_busy || !_active) return;
+        if (progressKey == "Phone.ProcessingStatus" && pauseWirelessPairing) _pairStage = AdbPairStage.Idle;
         _busy = true;
         _phoneConnectionAction = connection;
         _pauseWirelessPairing = pauseWirelessPairing;
@@ -2409,12 +2670,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         {
             CancelCts(ref _searchSaved);
             CancelAppDiscovery();
-            _manualSearch = false;
+            _manualSearchAddress = null;
             _savedSearchStatus = null;
         }
         var pendingQr = pauseWirelessPairing ? _qrTask : Task.CompletedTask;
         UpdateQrPairing();
-        SetStatus(L10n.T("Phone.ProcessingStatus"), false);
+        SetStatus(L10n.T(progressKey), false);
         _ = Task.Run(async () =>
         {
             Exception? failure = null;
@@ -2425,7 +2686,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 await op(cts.Token).ConfigureAwait(false);
             }
             catch (Exception error) { failure = error; }
-            if (!_actions.Host.TryPost(() =>
+            if (!_actions.Host.PostContinuation(() =>
             {
                 try
                 {
@@ -2437,11 +2698,12 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     if (!_active) return;
                     if (failure != null)
                     {
-                        failed?.Invoke(failure);
                         SetStatus(failure is OperationCanceledException ? L10n.T("Phone.StatusCancelled") : PhonePreview.TranslateError(failure), true);
+                        failed?.Invoke(failure);
                     }
                     else
                     {
+                        if (PairInProgress) _pairStage = AdbPairStage.Connected;
                         if (openDevice) CompleteDeviceConnection();
                         SetStatus(completedText?.Invoke() ?? (successKey == null ? "" : L10n.T(successKey)), false);
                     }
@@ -2452,11 +2714,331 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         });
     }
 
-    private void SetStatus(string msg, bool error)
+    private void SetStatus(string msg, bool error, (string Label, Action Click)? action = null)
     {
         _statusMessage = msg;
         _statusError = error;
+        _statusAction = action;
         _actions.Invalidate();
+    }
+
+    private void ClearPairFailure()
+    {
+        if (_pairStage is not (AdbPairStage.Failed or AdbPairStage.Cancelled)) return;
+        _pairStage = AdbPairStage.Idle;
+        SetStatus("", false);
+    }
+
+    private void ClearPairCode()
+    {
+        _pairCode = "";
+        if (_actions.ActiveInlineEditTag == "phone.paircode") _actions.CloseInlineEdit(commit: false);
+    }
+
+    private bool CancelAdbPairing()
+    {
+        if (!AndroidConnectionVisible || !PairInProgress) return false;
+        CancelViewOperation();
+        StopQrPairing();
+        ClearPairCode();
+        _pairStage = AdbPairStage.Cancelled;
+        SetStatus(L10n.T("Phone.StatusCancelled"), false);
+        UpdateQrPairing();
+        return true;
+    }
+
+    private void StartCodePairing()
+    {
+        if (!CanWatchPairingCode || _busy) return;
+        _actions.CloseInlineEdit(commit: true);
+        string? address = AndroidWirelessConnection.NormalizeEndpoint(_pairAddress);
+        string? code = AndroidWirelessConnection.NormalizePairingCode(_pairCode);
+        if (address == null || code == null)
+        {
+            SetStatus(L10n.T(address == null ? "Phone.Err.InvalidAddress" : "Phone.Err.InvalidPairCode"), true);
+            return;
+        }
+        var phone = _actions.Host.Phone;
+        var request = phone.CapturePairing(_repairTargetProfileId);
+        bool verified = SnapshotCurrent && _pairingServices.Any(s => s.Address == address);
+        var known = CollectKnownConnectAddresses(phone);
+        AndroidPairingResult? paired = null;
+        _pairStage = AdbPairStage.Pairing;
+        RunBusy(ct => phone.PairAsync(request, address, code, known, verified, result =>
+        {
+            if (result == null) return;
+            paired = result;
+            PostPairingProgress(ct, result, request);
+        }, ct), "Phone.ConnectedStatus", openDevice: true, timeoutSeconds: 60, progressKey: "Phone.StatusPairing",
+            failed: error =>
+            {
+                _pairStage = error is OperationCanceledException ? AdbPairStage.Cancelled : AdbPairStage.Failed;
+                if (paired != null)
+                {
+                    ClearPairCode();
+                    PairConnectionFailed(error, request, paired);
+                    return;
+                }
+                if (AndroidError.TryGetCode(error, out var reason) && reason is AndroidErrorCode.PairWrongPassword
+                    or AndroidErrorCode.PairWindowClosed or AndroidErrorCode.PairTimedOut) ClearPairCode();
+                HandleAdbOperationFailure(error, address, fromPairing: true);
+                if (_statusAction == null && HasPairingInput)
+                    _statusAction = (L10n.T("Phone.RetrySharing"), StartCodePairing);
+            });
+    }
+
+    private void PostPairingProgress(CancellationToken token, AndroidPairingResult? paired, PhonePreview.PairingRequest request,
+        CancellationTokenSource? qr = null)
+    {
+        _actions.Host.PostContinuation(() =>
+        {
+            if (token.IsCancellationRequested || !AndroidConnectionVisible ||
+                (qr == null ? _operation?.Token != token : !ReferenceEquals(_qrCts, qr) || !CanShowQr)) return;
+            _pairStage = paired == null ? AdbPairStage.Pairing : AdbPairStage.Connecting;
+            if (paired == null) SetStatus(L10n.T("Phone.StatusPairing"), false);
+            else
+            {
+                ClearPairCode();
+                SetStatus(L10n.T("Phone.StatusPairedConnecting"), false,
+                    (L10n.T("Phone.EnterConnectPort"), () => OfferConnectionPort(request, paired)));
+            }
+        });
+    }
+
+    private void PairConnectionFailed(Exception error, PhonePreview.PairingRequest request, AndroidPairingResult paired)
+    {
+        if (!AndroidError.TryGetCode(error, out var reason) || reason is not
+            (AndroidErrorCode.PairedButNotConnected or AndroidErrorCode.ReconnectNoDeviceFound)) return;
+        OfferConnectionPort(request, paired);
+    }
+
+    private string? NormalizePairedAddress()
+    {
+        if (_pairedConnection is not { } pending) return null;
+        return AndroidWirelessConnection.NormalizePairedAddress(pending.Result, _connectAddress);
+    }
+
+    private void OfferConnectionPort(PhonePreview.PairingRequest request, AndroidPairingResult paired)
+    {
+        if (!AndroidConnectionVisible) return;
+        if (PairInProgress) CancelViewOperation();
+        StopQrPairing();
+        ResetSavedSearch();
+        _connectAddress = AndroidWirelessConnection.Host(paired.Address) + ":";
+        _pairedConnection = (request, paired);
+        SelectAdbTab(AdbConnectionTab.Direct);
+        _pairStage = AdbPairStage.Failed;
+        SetStatus("", false);
+    }
+
+    private void ResumePairedConnection(PhonePreview.PairingRequest request, AndroidPairingResult paired, string? address = null)
+    {
+        if (!AndroidConnectionVisible || _busy) return;
+        _actions.CloseInlineEdit(commit: false);
+        _pairStage = AdbPairStage.Connecting;
+        RunBusy(ct => _actions.Host.Phone.RetryPairConnectionAsync(request, paired, ct, address), "Phone.ConnectedStatus",
+            openDevice: true, progressKey: "Phone.StatusPairedConnecting", timeoutSeconds: 30, failed: next =>
+            {
+                _pairStage = AdbPairStage.Failed;
+                PairConnectionFailed(next, request, paired);
+            });
+    }
+
+    private HashSet<string> CollectKnownConnectAddresses(PhonePreview phone)
+    {
+        var set = new HashSet<string>(StringComparer.Ordinal);
+        if (SnapshotCurrent && _knownConnectAddresses != null) set.UnionWith(_knownConnectAddresses);
+        foreach (var device in phone.Discovery.CurrentDevices ?? [])
+        {
+            if (!device.IsWifi || device.State != "device") continue;
+            if (AndroidWirelessConnection.NormalizeEndpoint(device.Serial) is { } endpoint) set.Add(endpoint);
+        }
+        return set;
+    }
+
+    private void HandleAdbOperationFailure(Exception error, string? attemptedAddress, bool fromPairing, string? profileId = null)
+    {
+        if (!AndroidError.TryGetCode(error, out var code)) return;
+        switch (code)
+        {
+            case AndroidErrorCode.WifiTlsRejected:
+                _statusAction = (L10n.T("Phone.SrapPairAgain"), () =>
+                {
+                    ShowAdbRepairPage(profileId);
+                    SetStatus("", false);
+                });
+                _actions.Invalidate();
+                break;
+            case AndroidErrorCode.PairAddressIsConnectPort when fromPairing:
+                AndroidMdnsService? suggested = null;
+                if (!string.IsNullOrWhiteSpace(attemptedAddress))
+                {
+                    int colon = attemptedAddress.LastIndexOf(':');
+                    string host = colon > 0 ? attemptedAddress[..colon] : "";
+                    suggested = _pairingServices.FirstOrDefault(s => host.Length > 0 && s.Address.StartsWith(host + ":", StringComparison.OrdinalIgnoreCase));
+                }
+                if (suggested != null)
+                {
+                    var picked = suggested;
+                    _statusAction = (L10n.T("Phone.UseFoundPairAddress"), () =>
+                    {
+                        if (!_pairingServices.Contains(picked)) { RestartPairingWatch(); return; }
+                        _pairAddress = picked.Address;
+                        _pairChoice = _pairingServices.Count > 1 ? picked : null;
+                        _pairAddressAutoFilled = true;
+                        _pairAddressNotice = PairingNoticeFor(picked);
+                        SetStatus("", false);
+                    });
+                }
+                else if (!string.IsNullOrWhiteSpace(attemptedAddress))
+                {
+                    string connectAddr = attemptedAddress;
+                    _statusAction = (L10n.T("Phone.GoDirectConnect"), () =>
+                    {
+                        _connectAddress = connectAddr;
+                        _savedChoice = null;
+                        SelectAdbTab(AdbConnectionTab.Direct);
+                        SetStatus("", false);
+                    });
+                }
+                _actions.Invalidate();
+                break;
+            case AndroidErrorCode.ConnectAddressIsPairingPort when !fromPairing && !string.IsNullOrWhiteSpace(attemptedAddress):
+                string pairAddr = attemptedAddress;
+                _statusAction = (L10n.T("Phone.GoPairCode"), () =>
+                {
+                    _pairAddress = pairAddr;
+                    _pairAddressAutoFilled = false;
+                    _pairChoice = null;
+                    _pairAddressNotice = null;
+                    SelectAdbTab(AdbConnectionTab.Code);
+                    SetStatus("", false);
+                });
+                _actions.Invalidate();
+                break;
+        }
+    }
+
+    private string? MatchPairingDeviceName(AndroidMdnsService service)
+    {
+        string? hw = AndroidWirelessConnection.PairingServiceHardwareId(service);
+        if (hw == null) return null;
+        var store = _actions.Host.Phone.Store;
+        var profile = store.Profiles.FirstOrDefault(p => p.LastDevice is { IsApp: false } d
+            && string.Equals(d.HardwareId, hw, StringComparison.OrdinalIgnoreCase));
+        return profile == null ? null : store.GetProfileDisplayName(profile);
+    }
+
+    private string PairingServiceLabel(AndroidMdnsService service) =>
+        MatchPairingDeviceName(service) is { Length: > 0 } name ? name + " · " + service.Address : service.Address;
+
+    private string PairingNoticeFor(AndroidMdnsService service) =>
+        MatchPairingDeviceName(service) is { Length: > 0 } name
+            ? string.Format(L10n.T("Phone.PairAddressAutoFilledDevice"), name)
+            : L10n.T("Phone.PairAddressAutoFilled");
+
+    private void StartPairingWatch()
+    {
+        if (!CanWatchPairingCode || _pairingWatchCts != null) return;
+        var phone = _actions.Host.Phone;
+        var cts = CancellationTokenSource.CreateLinkedTokenSource(phone.Lifetime);
+        _pairingWatchCts = cts;
+        if (_pairStage == AdbPairStage.Idle) _pairStage = AdbPairStage.Discovering;
+        var token = cts.Token;
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await phone.WatchPairingAsync((pairing, connects) =>
+                {
+                    PostPairingSnapshot(cts, pairing, connects);
+                    return Task.CompletedTask;
+                }, token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+            catch (Exception ex) { ExceptionDiagnostics.Record("NativePhone.PairingWatch", ex); }
+            finally
+            {
+                if (!_actions.Host.PostContinuation(() =>
+                {
+                    if (ReferenceEquals(_pairingWatchCts, cts))
+                    {
+                        _pairingWatchCts = null;
+                        if (_pairStage == AdbPairStage.Discovering) _pairStage = AdbPairStage.Idle;
+                        if (_active) _actions.Invalidate();
+                    }
+                    cts.Dispose();
+                })) cts.Dispose();
+            }
+        });
+    }
+
+    private void RestartPairingWatch()
+    {
+        StopPairingWatch();
+        _snapshotTime = 0;
+        _pairStage = AdbPairStage.Discovering;
+        StartPairingWatch();
+    }
+
+    private void StopPairingWatch()
+    {
+        var old = _pairingWatchCts;
+        _pairingWatchCts = null;
+        if (old != null)
+        {
+            try { old.Cancel(); } catch { }
+        }
+    }
+
+    private void PostPairingSnapshot(CancellationTokenSource cts, IReadOnlyList<AndroidMdnsService> pairing, IReadOnlySet<string> connects)
+    {
+        _actions.Host.PostContinuation(() =>
+        {
+            if (!ReferenceEquals(_pairingWatchCts, cts) || !CanWatchPairingCode || cts.IsCancellationRequested) return;
+            if (_pairStage == AdbPairStage.Discovering) _pairStage = AdbPairStage.Idle;
+            _snapshotTime = Environment.TickCount64;
+            _pairingServices = pairing;
+            _knownConnectAddresses = connects;
+            bool editing = _actions.ActiveInlineEditTag == "phone.pairaddr";
+            if (pairing.Count == 0)
+            {
+                _pairChoice = null;
+                if (!editing && _pairAddressAutoFilled)
+                {
+                    ClearPairCode();
+                    _pairAddress = "";
+                    _pairAddressAutoFilled = false;
+                    _pairAddressNotice = null;
+                }
+                _actions.Invalidate();
+                return;
+            }
+
+            AndroidMdnsService? target = null;
+            if (_repairTargetProfileId != null)
+            {
+                var targetProfile = _actions.Host.Phone.Store.Profiles.FirstOrDefault(p => p.Id == _repairTargetProfileId);
+                string? targetHw = targetProfile?.LastDevice?.HardwareId;
+                if (!string.IsNullOrWhiteSpace(targetHw))
+                    target = pairing.FirstOrDefault(s => string.Equals(AndroidWirelessConnection.PairingServiceHardwareId(s), targetHw, StringComparison.OrdinalIgnoreCase));
+            }
+            var previous = _pairChoice;
+            var preferred = pairing.FirstOrDefault(s => s == previous)
+                ?? target ?? pairing.FirstOrDefault(s => previous != null && s.Name == previous.Name) ?? pairing[0];
+            // A manually confirmed address which exactly matches discovery can follow a port rotation too.
+            var exact = pairing.FirstOrDefault(s => s.Address == _pairAddress);
+            if (!editing && (string.IsNullOrWhiteSpace(_pairAddress) || _pairAddressAutoFilled || exact != null))
+            {
+                preferred = exact ?? preferred;
+                if (_pairAddressAutoFilled && previous != preferred) { ClearPairCode(); ClearPairFailure(); }
+                _pairAddress = preferred.Address;
+                _pairChoice = preferred;
+                _pairAddressAutoFilled = true;
+                _pairAddressNotice = PairingNoticeFor(preferred);
+            }
+            _actions.Invalidate();
+        });
     }
 
     private static string SavedLabel(AndroidSavedConnection saved) =>
@@ -2467,21 +3049,17 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         CancelCts(ref _searchSaved);
         _savedConnections = [];
         _savedChoice = null;
-        _searchedSaved = _manualSearch = false;
+        _manualSearchAddress = null;
         _savedSearchStatus = null;
     }
 
-    private void SearchSaved(bool manual)
+    private void SearchSaved()
     {
-        if (!CanAcceptSavedSearch || (!manual && _searchedSaved)) return;
-        _searchedSaved = true;
-        if (manual)
-        {
-            _manualSearch = true;
-            _savedSearchStatus = "Phone.ProcessingStatus";
-            _actions.Invalidate();
-        }
-        if (_searchSaved != null) return;
+        if (!CanAcceptSavedSearch || _pairedConnection != null || _searchSaved != null) return;
+        _actions.CloseInlineEdit(commit: true);
+        _manualSearchAddress = _connectAddress;
+        _savedSearchStatus = "Phone.ProcessingStatus";
+        _actions.Invalidate();
         var phone = _actions.Host.Phone;
         var cts = CancellationTokenSource.CreateLinkedTokenSource(phone.Lifetime);
         var token = cts.Token;
@@ -2497,23 +3075,40 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
             catch (Exception ex) { ExceptionDiagnostics.Record("NativePhone.SavedDeviceSearch", ex); }
-            _actions.Host.TryPost(() =>
+            if (!_actions.Host.PostContinuation(() =>
             {
+                cts.Dispose();
                 if (!ReferenceEquals(_searchSaved, cts)) return;
                 _searchSaved = null;
-                cts.Dispose();
-                bool requested = _manualSearch;
-                _manualSearch = false;
+                // An explicit search can replace an old address, but never a newer edit.
+                bool requested = _manualSearchAddress == _connectAddress;
+                _manualSearchAddress = null;
                 _savedSearchStatus = requested && found.Count == 0 ? "Phone.SavedDevicesNotFound" : null;
-                if (CanAcceptSavedSearch && _connectAddress.Length == 0 && _actions.ActiveInlineEditTag != "phone.connaddr")
+                if (CanAcceptSavedSearch && requested && _actions.ActiveInlineEditTag != "phone.connaddr")
                 {
                     _savedConnections = found;
                     _savedChoice = found.FirstOrDefault(item => _savedChoice is { } old &&
                         AndroidDeviceIdentity.MatchesSavedDevice(item.Device, old.Device)) ?? found.FirstOrDefault();
                 }
                 if (_active) _actions.Invalidate();
-            });
+            })) cts.Dispose();
         });
+    }
+
+    private void ClearPairingSnapshot()
+    {
+        if (_pairedConnection != null) _connectAddress = "";
+        _pairedConnection = null;
+        _pairStage = AdbPairStage.Idle;
+        _snapshotTime = 0;
+        _pairingServices = [];
+        _knownConnectAddresses = null;
+        _pairChoice = null;
+        _pairAddressNotice = null;
+        _repairTargetProfileId = null;
+        _pairCode = "";
+        if (_pairAddressAutoFilled) _pairAddress = "";
+        _pairAddressAutoFilled = false;
     }
 
     private void UpdateQrPairing()
@@ -2528,19 +3123,29 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             ClearNearbyPairing();
             _appSearchComplete = false;
             ResetSavedSearch();
+            StopPairingWatch();
+            ClearPairingSnapshot();
         }
-        else if (CanAcceptSavedSearch) SearchSaved(manual: false);
-        else if (_adbTab != AdbConnectionTab.Direct) ResetSavedSearch();
+        else
+        {
+            if (_adbTab != AdbConnectionTab.Direct) ResetSavedSearch();
+            if (CanWatchPairingCode) StartPairingWatch();
+            else StopPairingWatch();
+        }
         if (!CanShowQr)
         {
             StopQrPairing();
             return;
         }
-        if (_qrCts != null) return;
+        // Cancelling a scan that already reached the handshake must not start another scan.
+        if (_qrCts != null || QrStopped) return;
 
         var cts = CancellationTokenSource.CreateLinkedTokenSource(_actions.Host.Phone.Lifetime);
         _qrCts = cts;
-        _qrTask = WatchQrPairingAsync(cts);
+        _pairStage = AdbPairStage.Discovering;
+        var previous = _qrTask;
+        var request = _actions.Host.Phone.CapturePairing(_repairTargetProfileId);
+        _qrTask = WatchQrPairingAsync(cts, previous, request);
     }
 
     private void StopQrPairing()
@@ -2554,26 +3159,29 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _qrBgra = null;
         _qrSizePx = 0;
         _qrRetry = false;
+        _qrErrorMessage = null;
     }
 
-    private async Task WatchQrPairingAsync(CancellationTokenSource cts)
+    private async Task WatchQrPairingAsync(CancellationTokenSource cts, Task previous, PhonePreview.PairingRequest request)
     {
-        await Task.Yield();
         CancellationToken token = cts.Token;
         var phone = _actions.Host.Phone;
         int failures = 0;
 
         try
         {
-            while (CanShowQr && !token.IsCancellationRequested)
+            await previous.WaitAsync(token).ConfigureAwait(false);
+            while (!token.IsCancellationRequested)
             {
+                AndroidPairingResult? paired = null;
                 try
                 {
-                    _actions.Host.TryPost(() =>
+                    _actions.Host.PostContinuation(() =>
                     {
                         if (ReferenceEquals(_qrCts, cts))
                         {
                             _qrRetry = false;
+                            _qrErrorMessage = null;
                             _actions.Invalidate();
                         }
                     });
@@ -2612,9 +3220,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     }, token).ConfigureAwait(false);
 
                     token.ThrowIfCancellationRequested();
-                    if (!CanShowQr) return;
 
-                    _actions.Host.TryPost(() =>
+                    _actions.Host.PostContinuation(() =>
                     {
                         if (ReferenceEquals(_qrCts, cts) && CanShowQr)
                         {
@@ -2625,14 +3232,19 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                         }
                     });
 
-                    await phone.PairAsync(qr, token).ConfigureAwait(false);
+                    await phone.PairAsync(request, qr, result =>
+                    {
+                        paired = result;
+                        PostPairingProgress(token, result, request, cts);
+                    }, token).ConfigureAwait(false);
                     token.ThrowIfCancellationRequested();
 
-                    _actions.Host.TryPost(() =>
+                    _actions.Host.PostContinuation(() =>
                     {
-                        if (!ReferenceEquals(_qrCts, cts)) return;
+                        if (token.IsCancellationRequested || !ReferenceEquals(_qrCts, cts) || !CanShowQr) return;
                         _qrCts = null;
                         _qrBgra = null;
+                        _pairStage = AdbPairStage.Connected;
                         CloseCatalog();
                         CompleteDeviceConnection();
                         SetStatus(L10n.T("Phone.ConnectedStatus"), false);
@@ -2644,7 +3256,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                     && AndroidError.TryGetCode(ex, out var code) && code == AndroidErrorCode.QrExpired)
                 {
                     failures = 0;
-                    _actions.Host.TryPost(() =>
+                    _actions.Host.PostContinuation(() =>
                     {
                         if (ReferenceEquals(_qrCts, cts))
                         {
@@ -2661,15 +3273,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 {
                     System.Diagnostics.Trace.WriteLine("Phone QR pairing retry: " + ex.GetType().Name);
                     failures = Math.Min(failures + 1, 4);
-                    _actions.Host.TryPost(() =>
+                    if (token.IsCancellationRequested) return;
+                    bool stop = paired != null || ex is OperationCanceledException;
+                    _actions.Host.PostContinuation(() =>
                     {
                         if (ReferenceEquals(_qrCts, cts))
                         {
                             _qrBgra = null;
                             _qrRetry = true;
+                            _qrErrorMessage = ex is OperationCanceledException ? L10n.T("Phone.StatusCancelled") : PhonePreview.TranslateError(ex);
+                            _pairStage = stop ? AdbPairStage.Failed : AdbPairStage.Idle;
+                            SetStatus("", false);
+                            if (paired != null) PairConnectionFailed(ex, request, paired);
                             _actions.Invalidate();
                         }
                     });
+                    if (stop) return;
                     int delaySec = failures switch { 1 => 5, 2 => 15, 3 => 30, _ => 60 };
                     await Task.Delay(TimeSpan.FromSeconds(delaySec), token).ConfigureAwait(false);
                 }
@@ -2678,7 +3297,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         finally
         {
-            _actions.Host.TryPost(() =>
+            _actions.Host.PostContinuation(() =>
             {
                 if (ReferenceEquals(_qrCts, cts))
                 {

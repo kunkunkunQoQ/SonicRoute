@@ -20,13 +20,21 @@ internal sealed partial class AudioGroups
     // reads the published immutable index, never a config file, lock or UI object.
     internal static PcmGroupLevel ExternalLevel(string? preferenceKey)
     {
-        if (string.IsNullOrWhiteSpace(preferenceKey) ||
-            preferenceKey.StartsWith(ExternalAudioBridge.AirPlaySourcePrefix + "name:", StringComparison.Ordinal)) return new();
+        if (string.IsNullOrWhiteSpace(preferenceKey)) return new();
         // The Full host starts groups before receivers, but retires them before
         // the Android/AirPlay players. Do not bind an old stream to a new host.
         var owner = PcRoutingApi.Groups;
         string key = "ext:" + preferenceKey;
+#if SONICROUTE_PLUGINS
+        string analysisKey = PluginExternal.AnalysisKey(key);
+        return new(Read, CaptureForwardGainPreferences.PersistentOutputId)
+        {
+            Player = PluginExternal.Create,
+            Filter = (samples, edge) => PluginExternal.Filter(samples, owner, key, analysisKey, edge)
+        };
+#else
         return new(Read, CaptureForwardGainPreferences.PersistentOutputId);
+#endif
 
         (float Group, float? Mirror) Read(string? sink)
         {

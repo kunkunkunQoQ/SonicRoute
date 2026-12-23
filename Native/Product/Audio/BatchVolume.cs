@@ -70,6 +70,10 @@ internal sealed partial class ProductAudio
                         }
                     }
                 });
+#if SONICROUTE_PHONE
+                List<AudioAppInfo> systemApps = [];
+                if (flow == Flow.Render && pid == null) ExternalAudio?.AppendSystemApps(systemApps);
+#endif
                 bool? target = mute;
                 if (level == null && delta == null && mute == null)
                 {
@@ -86,6 +90,9 @@ internal sealed partial class ProductAudio
                             allMuted &= Groups.TryVolume(id, flow, null, null, 0, false, out var state, batch: instances)
                                 && state.Count == instances.Count && state.Muted;
                         }
+#if SONICROUTE_PHONE
+                    foreach (var app in systemApps) allMuted &= Volume(app).Muted;
+#endif
                     target = !allMuted;
                 }
                 void Propagate(int process, int before, VolumeState actual)
@@ -139,6 +146,19 @@ internal sealed partial class ProductAudio
                     catch (COMException) { /* A session may have closed during this operation. */ }
                 }
                 int total = volumes.Count + unknown;
+#if SONICROUTE_PHONE
+                foreach (var app in systemApps)
+                {
+                    token.ThrowIfCancellationRequested();
+                    total++;
+                    try
+                    {
+                        var result = Volume(app, level, target, Math.Clamp(delta ?? 0, -100, 100));
+                        if (result.Count > 0 && (!target.HasValue || result.Muted == target)) succeeded++;
+                    }
+                    catch (InvalidOperationException) { /* A stream may have ended during the batch. */ }
+                }
+#endif
                 if (managed != null)
                     foreach (var (id, instances) in managed)
                     {

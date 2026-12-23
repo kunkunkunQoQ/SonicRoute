@@ -1,4 +1,3 @@
-#if SONICROUTE_PHONE
 using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
@@ -323,4 +322,3 @@ internal sealed class AlreadyMutedOutputLeases(Func<bool> allMuted)
         }
     }
 }
-#endif

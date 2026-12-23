@@ -85,7 +85,8 @@ internal sealed partial class ApplicationHost
     }
 
     private OsdWindow? osdView;
-    private IDisposable? osdDeadline, osdIdleRelease, switchDeadline;
+    private IDisposable? osdDeadline, graphicsIdleRelease, switchDeadline;
+    private bool osdReleasePending;
     private long switchingSince;
     private bool panelDismissQueued;
     private bool micOsd;
@@ -101,6 +102,9 @@ internal sealed partial class ApplicationHost
     internal long AppVolumeRevision { get; private set; }
     internal bool HasPendingVolume(AudioAppInfo app)
     {
+#if SONICROUTE_PLUGINS
+        if (PluginHost.IsSource(app)) return _groupVolumeWriter.HasPending(app.Identity);
+#endif
         if (app.AudioGroupId is { } group) return _groupVolumeWriter.HasPending(group);
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source) return _externalVolumeWriter.HasPending(source);
@@ -114,7 +118,11 @@ internal sealed partial class ApplicationHost
         string identity = app.Identity;
         var drag = _volumeDrag;
         Func<int, (bool, int)>? apply = null;
+#if SONICROUTE_PLUGINS
+        if (drag != null || PluginHost.IsSource(app) || app.IsExternal && _config.PlaybackVolumeLinks != null)
+#else
         if (drag != null || app.IsExternal && _config.PlaybackVolumeLinks != null)
+#endif
             apply = value =>
             {
                 var actual = _audio.Volume(app, level: value, drag: drag);
@@ -141,6 +149,11 @@ internal sealed partial class ApplicationHost
             return;
         }
         int request = -1;
+#if SONICROUTE_PLUGINS
+        if (PluginHost.IsSource(app))
+            request = _groupVolumeWriter.Enqueue(identity, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
+        else
+#endif
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source)
             request = _externalVolumeWriter.Enqueue(source, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
@@ -238,6 +251,9 @@ internal sealed partial class ApplicationHost
             foreach (var update in updates)
             {
                 if (panelView is { IsPanelOpen: true }) panelView.ConfirmVolume(update);
+#if SONICROUTE_PLUGINS
+                if (PluginUi.Active) PluginUi.Volume(update.State, update.Identity ?? update.Output);
+#endif
                 mainView?.ConfirmVolume(update);
             }
         });
@@ -283,6 +299,9 @@ internal sealed partial class ApplicationHost
 
     internal void NotifyAudioVisualChanged()
     {
+#if SONICROUTE_PLUGINS
+        if (PluginUi.Active) PluginUi.Snapshot("route");
+#endif
         if (_disposed) return;
         _window.TryPost(() =>
         {
@@ -298,6 +317,14 @@ internal sealed partial class ApplicationHost
 
     private void StartViews()
     {
+        Ui.LayeredWindow.VisibilityChanged += OnDrawingWindowVisibilityChanged;
+#if SONICROUTE_PLUGINS
+        var palette = Ui.UiThemePalette.Resolve(_config);
+        _pluginLanguage = L10n.CurrentLanguage;
+        _pluginTheme = palette.IsDark ? "dark" : "light";
+        _pluginAccent = palette.Accent.ToHexRgb();
+        _pluginPrefs = CapturePluginPreferences();
+#endif
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
         ConfigService.SaveCompleted += OnQueuedConfigSaved;
@@ -306,11 +333,12 @@ internal sealed partial class ApplicationHost
 
     private void StopViews()
     {
+        Ui.LayeredWindow.VisibilityChanged -= OnDrawingWindowVisibilityChanged;
         _feedback.Changed -= ShowFeedback;
         L10n.Instance.PropertyChanged -= RefreshLanguage;
         ConfigService.SaveCompleted -= OnQueuedConfigSaved;
         osdDeadline?.Dispose();
-        osdIdleRelease?.Dispose();
+        graphicsIdleRelease?.Dispose();
         switchDeadline?.Dispose();
         TrayMenuController.Shared.CloseActive();
         mainView?.Dispose();
@@ -328,8 +356,67 @@ internal sealed partial class ApplicationHost
             });
     }
 
+#if SONICROUTE_PLUGINS
+    private readonly record struct PluginPreferenceSnapshot(
+        KeyValuePair<string, string>[] DeviceNames,
+        string[] HiddenOutputs,
+        string[] HiddenInputs,
+        KeyValuePair<string, string>[] AppNames,
+        KeyValuePair<string, string>[] AppIcons);
+
+    private string? _pluginLanguage;
+    private string? _pluginTheme;
+    private string? _pluginAccent;
+    private PluginPreferenceSnapshot? _pluginPrefs;
+
+    private PluginPreferenceSnapshot CapturePluginPreferences() => new(
+        _config.DeviceNames.ToArray(),
+        _config.HiddenOutputDevices.ToArray(),
+        _config.HiddenInputDevices.ToArray(),
+        _config.AppNames.ToArray(),
+        _config.AppIcons.ToArray());
+
+    private static bool SameMap(Dictionary<string, string> current, KeyValuePair<string, string>[] previous) =>
+        current.Count == previous.Length && previous.All(p => current.TryGetValue(p.Key, out var value) && value == p.Value);
+
+    private static bool SameList(List<string> current, string[] previous) =>
+        current.Count == previous.Length && current.SequenceEqual(previous, StringComparer.OrdinalIgnoreCase);
+
+    private void NotifyPluginPreferencesChanged()
+    {
+        var previous = _pluginPrefs;
+        bool deviceChanged = previous == null
+            || !SameMap(_config.DeviceNames, previous.Value.DeviceNames)
+            || !SameList(_config.HiddenOutputDevices, previous.Value.HiddenOutputs)
+            || !SameList(_config.HiddenInputDevices, previous.Value.HiddenInputs);
+        bool appChanged = previous == null
+            || !SameMap(_config.AppNames, previous.Value.AppNames)
+            || !SameMap(_config.AppIcons, previous.Value.AppIcons);
+        if (!deviceChanged && !appChanged) return;
+        _pluginPrefs = CapturePluginPreferences();
+        if (!PluginUi.Active) return;
+        if (deviceChanged)
+        {
+            PluginUi.Snapshot("device", change: "preferences");
+            PluginUi.Changed("preferences", "devices");
+        }
+        if (appChanged) PluginUi.Changed("preferences", "apps");
+        Ui.LayeredWindow.InvalidatePluginWindows();
+    }
+#endif
+
     private void RefreshLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
+#if SONICROUTE_PLUGINS
+        if (PluginHost.Current is { } plugins && _pluginLanguage != L10n.CurrentLanguage)
+        {
+            _pluginLanguage = L10n.CurrentLanguage;
+            foreach (var slot in plugins.Slots)
+                if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
+            PluginUi.Changed("language", _pluginLanguage);
+            if (PluginUi.Active) Ui.LayeredWindow.InvalidatePluginWindows();
+        }
+#endif
         mainView?.ExternalRefresh();
         if (panelView is { IsPanelOpen: true })
         {
@@ -390,7 +477,23 @@ internal sealed partial class ApplicationHost
 
     internal void ExitForUpdate() => _window.TryPost(() => _window.RequestExit());
 
-    internal void RefreshViewThemes() => Ui.LayeredWindow.RefreshVisibleThemes(() => Ui.UiThemePalette.Resolve(_config));
+    internal void RefreshViewThemes(bool notify = true)
+    {
+        var palette = Ui.UiThemePalette.Resolve(_config);
+        Ui.LayeredWindow.RefreshVisibleThemes(() => palette);
+#if SONICROUTE_PLUGINS
+        string theme = palette.IsDark ? "dark" : "light";
+        string accent = palette.Accent.ToHexRgb();
+        bool changed = _pluginTheme != null && (_pluginTheme != theme || _pluginAccent != accent);
+        _pluginTheme = theme;
+        _pluginAccent = accent;
+        if (!notify) return;
+        if (changed && PluginHost.Current is { } plugins)
+            foreach (var slot in plugins.Slots)
+                if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
+        if (PluginUi.Active) PluginUi.ThemeChanged(theme, accent);
+#endif
+    }
 
     internal void ViewSettingsChanged()
     {
@@ -399,6 +502,9 @@ internal sealed partial class ApplicationHost
         Windows?.Catalog.SettingsChanged();
 #endif
         _automation?.ReloadSettings();
+#if SONICROUTE_PLUGINS
+        NotifyPluginPreferencesChanged();
+#endif
         mainView?.ApplySettings();
         panelView?.ApplyThemeAndSettings();
     }
@@ -412,6 +518,7 @@ internal sealed partial class ApplicationHost
     internal void OpenProductMain() => _feedback.Publish(FeedbackKind.OpenMain);
 #if SONICROUTE_PHONE
     internal void OpenPhoneManagement(string? profileId, bool airPlay) => EnsureMainShell().OpenPhoneDevice(profileId, airPlay);
+    internal void OpenPhoneRepair(string? profileId) => EnsureMainShell().OpenPhoneRepair(profileId);
 #endif
     internal void PreviewOsd() => _feedback.Publish(FeedbackKind.Osd, "📍", L10n.T("Exp.OsdPreview"));
     internal void PublishOsd(string title, string text, int? volume = null, bool? muted = null, bool? success = null) =>
@@ -429,8 +536,7 @@ internal sealed partial class ApplicationHost
     {
         osdView ??= new OsdWindow(_config, NotifyAdjustmentChanged);
         osdDeadline?.Dispose();
-        osdIdleRelease?.Dispose();
-        osdDeadline = osdIdleRelease = null;
+        osdDeadline = null;
         osdView.BeginAdjust(_window.Handle);
     }
     internal void BeginQuickPanelAdjust() => EnsureQuickPanel().BeginAdjust();
@@ -445,6 +551,9 @@ internal sealed partial class ApplicationHost
         MainNavTab.Theme => new ThemePageView(actions),
         MainNavTab.Settings => new SettingsPageView(actions),
         MainNavTab.Automation => new AutomationPageView(actions),
+#if SONICROUTE_PLUGINS
+        MainNavTab.Plugins => new PluginsPageView(actions),
+#endif
         MainNavTab.Experimental => new ExperimentalPageView(actions),
         _ => new AppsPageView(actions),
     };
@@ -516,7 +625,7 @@ internal sealed partial class ApplicationHost
                         switchingSince = 0;
                         osdView?.CancelFade();
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
-                        else HideOsdWithIdleRelease();
+                        else osdView?.Hide();
                     }
                     break;
 
@@ -556,8 +665,7 @@ internal sealed partial class ApplicationHost
                     {
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
                         else if (osdView is { IsVisible: true })
-                            osdView.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
-                        else HideOsdWithIdleRelease();
+                            osdView.FadeTo(0, _config.OsdFadeOutMs, osdView.Hide);
                     }
                     break;
             }
@@ -586,8 +694,7 @@ internal sealed partial class ApplicationHost
         if (osdView == null || osdView.IsDisposed) osdView = new OsdWindow(_config, NotifyAdjustmentChanged);
         osdDeadline?.Dispose();
         osdView.CancelFade();
-        osdIdleRelease?.Dispose();
-        osdDeadline = osdIdleRelease = null;
+        osdDeadline = null;
         bool wasVisible = osdView.IsVisible;
         bool animate = !wasVisible && _config.OsdFadeInMs > 0;
         byte alpha = animate ? (byte)24 : (wasVisible ? osdView.CurrentAlpha : (byte)255);
@@ -619,28 +726,54 @@ internal sealed partial class ApplicationHost
                         else
                         {
                             micOsd = false;
-                            osdView?.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                            osdView?.FadeTo(0, _config.OsdFadeOutMs, osdView.Hide);
                         }
                     });
                 });
             }
             else
             {
-                osdView?.FadeTo(0, _config.OsdFadeOutMs, HideOsdWithIdleRelease);
+                osdView?.FadeTo(0, _config.OsdFadeOutMs, osdView.Hide);
             }
         });
     }
 
-    private void HideOsdWithIdleRelease()
+    private void OnDrawingWindowVisibilityChanged(Ui.LayeredWindow window, bool shown)
     {
-        if (osdView == null) return;
-        osdView.Hide();
-        osdIdleRelease?.Dispose();
-        osdIdleRelease = _window.ScheduleOnce(TimeSpan.FromSeconds(8), () =>
+        // A hidden OSD target still needs to retire if another window opens.
+        if (window == osdView) osdReleasePending = !shown;
+        if (shown)
         {
-            osdIdleRelease = null;
-            if (osdView is { IsVisible: false }) osdView.ReleaseIdleResources();
-        });
+            if (osdReleasePending) return;
+            graphicsIdleRelease?.Dispose();
+            graphicsIdleRelease = null;
+            return;
+        }
+        if (window != osdView && Ui.LayeredWindow.HasDrawingWindows()) return;
+        graphicsIdleRelease?.Dispose();
+        try
+        {
+            graphicsIdleRelease = _window.ScheduleOnce(TimeSpan.FromSeconds(25), ReleaseIdleGraphics);
+        }
+        catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            graphicsIdleRelease = null;
+            HandleError(error);
+        }
+    }
+
+    private void ReleaseIdleGraphics()
+    {
+        graphicsIdleRelease = null;
+        if (osdReleasePending)
+        {
+            osdReleasePending = false;
+            osdView?.ReleaseIdleResources();
+        }
+        if (Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
+        mainView?.ReleaseIdleResources();
+        Ui.NativeAppIconService.ReleaseIdleResources();
+        Ui.D2dSharedContext.ReleaseShared();
     }
 
     internal void SetTrayWheelPaused(bool paused)

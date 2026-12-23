@@ -1,6 +1,6 @@
 # 命令行直接执行自动化规则
 
-适用于当前 Full、Lite、Legacy 与商店构建；短命令最早于 v1.20 阶段 27 提供。各版本使用独立实例与命名管道；商店版的更新由 Microsoft Store 管理。下载见 [Wiki · 版本相关](https://github.com/kunkunkunQoQ/SonicRoute/wiki/08-%E7%89%88%E6%9C%AC%E7%9B%B8%E5%85%B3)。
+当前 Windows 产品有 Full 和 Lite 两个版型，都支持便携版与商店版。各版型和分发方式使用独立实例与命名管道。`--legacy` 只用于连接旧客户端。商店版的更新由 Microsoft Store 管理。下载见 [Wiki · 版本相关](https://github.com/kunkunkunQoQ/SonicRoute/wiki/08-%E7%89%88%E6%9C%AC%E7%9B%B8%E5%85%B3)。
 
 ## 基本用法
 
@@ -13,7 +13,7 @@ sr "规则ID"
 
 首次正常启动新版会自动登记用户级命令入口，请关闭并重新打开终端（Windows Terminal 需关闭旧进程，单开新标签可能仍沿用旧环境）。之后无需切换到软件所在目录，不需要管理员权限。登记只向用户 PATH 追加 `%LocalAppData%\SonicRoute\Command`，保留其他路径；文件内容及 PATH 未变化时不会反复写入。
 
-短命令直接连接运行中的实例，不会重新启动 SonicRoute；软件未运行时返回退出码 6。默认依次查找 Full、Lite、Legacy 和商店版；连接成功后仅在该实例执行。可以显式选择便携版本：
+短命令把请求发给已运行的实例。找不到实例时返回退出码 6。默认按 Full、Lite、Legacy、Store、StoreLite 的顺序查找。便携版登记的 `sr.cmd` 优先调用 `SonicRoute.exe --sr`。原生客户端指定 `--full` 或 `--lite` 时先找对应便携版，再找同版型商店版。商店版登记的入口和原生程序路径失效时使用的 PowerShell 客户端只执行规则，显式指定这两个选项时只找对应便携版。
 
 ```powershell
 sr --full "规则名称"
@@ -21,6 +21,8 @@ sr --lite "规则名称"
 sr --legacy "规则名称"
 sr --help
 ```
+
+原生客户端将 `status`、`route` 等[公开命令](../Native/Product/Protocol/NativeCliClient.cs)优先作为控制请求处理。规则与命令同名时请使用规则 ID。
 
 参数使用规则的完整名称或 JSON 内的 `Id`，忽略大小写。Id 优先匹配，也支持 GUID 的带连字符形式。名称重复时拒绝执行，请改用 Id。名称含空格时加引号，一次调用一条规则。
 

@@ -86,6 +86,22 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     private string? ResolveExternalDisplayName(string identifier)
     {
         if (string.IsNullOrWhiteSpace(identifier)) return null;
+        string trimmed = identifier.Trim();
+        if (string.Equals(trimmed, ExternalAudioSelectors.Any, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceAny");
+        if (string.Equals(trimmed, ExternalAudioSelectors.Bluetooth, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceBluetooth");
+        if (string.Equals(trimmed, ExternalAudioSelectors.Android, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceAndroid");
+        if (string.Equals(trimmed, ExternalAudioSelectors.AirPlay, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceAirPlay");
+        if (string.Equals(trimmed, ExternalAudioSelectors.WindowsLink, StringComparison.OrdinalIgnoreCase))
+            return L10n.T("Auto.ExtSourceWindows");
+        if (trimmed.StartsWith("ext:", StringComparison.OrdinalIgnoreCase))
+            trimmed = trimmed["ext:".Length..];
+        identifier = trimmed;
+
+        if (ExternalAudioPreference.IsSystemKey(identifier)) return L10n.T("Phone.SystemAudio");
         if (ExternalAudioPreference.IsBluetoothKey(identifier))
             return Bluetooth?.DeviceName(identifier) ?? _preferences?.FindExternalAudio(identifier)?.Name ?? L10n.T("Bluetooth.Tab");
         if (ExternalAudioPreference.IsWindowsKey(identifier))
@@ -93,6 +109,15 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 ?? _preferences?.FindExternalAudio(identifier)?.Name;
         if (string.Equals(identifier, "airplay:receiver", StringComparison.OrdinalIgnoreCase))
             return _tryGetAirPlay()?.Source?.Name ?? "AirPlay";
+        if (identifier.StartsWith(AirPlaySourcePrefix, StringComparison.Ordinal))
+        {
+            var liveAp = _tryGetAirPlay()?.Source;
+            if (liveAp != null && string.Equals(liveAp.PreferenceKey, identifier, StringComparison.Ordinal))
+                return liveAp.Name;
+            return _preferences?.FindExternalAudio(identifier)?.Name ?? "AirPlay";
+        }
+        if (identifier.IndexOf('\n') > 0 && _preferences?.FindExternalAudio(identifier) is { } directAndroid)
+            return directAndroid.Name;
         string pkg = identifier.StartsWith("android:", StringComparison.OrdinalIgnoreCase)
             ? identifier["android:".Length..]
             : identifier;
@@ -136,8 +161,43 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         return null;
     }
 
+    internal static bool IsSystemStream(string? id) => id?.StartsWith(ExternalAudioPreference.SystemPrefix, StringComparison.Ordinal) == true;
+
+    private static AudioAppInfo SystemApp(PhonePreview phone, SystemPhoneStream stream, bool live) => new()
+    {
+        ProcessId = 0, ExternalSourceId = stream.Id, ExternalPreferenceKey = stream.Key, ProcessName = stream.Key,
+        DisplayName = L10n.T("Phone.SystemAudio"), SourceLabel = phone.Store.GetDisplayName(stream.Device),
+        HasActiveSession = live, IsExternalOffline = !live
+    };
+
+    internal void AppendSystemApps(List<AudioAppInfo> result, bool includeStarting = false)
+    {
+        if (_tryGetPhone() is not { } phone) return;
+        foreach (var stream in phone.SystemStreams)
+        {
+            bool live = stream.Playing;
+            if (live || includeStarting) result.Insert(0, SystemApp(phone, stream, live));
+        }
+    }
+
+    internal async Task AddSystemPhoneAsync(SystemPhoneStream stream, AndroidDevice target)
+    {
+        if (_tryGetPhone() is not { } phone || !phone.Connections.IsCurrent(target) ||
+            !ReferenceEquals(FindSession(stream.Id), stream.Playback)) throw new SrapException("stale_session");
+        var app = SystemApp(phone, stream, true);
+        var outputs = GetExternalOutputs(app);
+        string key = AndroidDeviceIdentity.Key(target);
+        if (outputs.Any(id => AndroidOutputIdentity.TryParseDeviceId(id, out var device, out _) &&
+            string.Equals(device, key, StringComparison.OrdinalIgnoreCase))) return;
+        string endpoint = AndroidOutputIdentity.FormatDeviceId(key, AndroidOutputSink.Current.Key);
+        var result = await SetExternalOutputsAsync(app, [.. outputs, endpoint], outputs[0]).ConfigureAwait(false);
+        if (result.Text.StartsWith("error:", StringComparison.Ordinal))
+            throw new InvalidOperationException(RouteFeedback.Notice(result.Text) ?? result.Text);
+    }
+
     internal void AppendExternalApps(List<AudioAppInfo> result, bool includeOffline = true)
     {
+        AppendSystemApps(result, includeOffline);
         Bluetooth?.AppendLiveCards(result);
         if (Windows is { } link)
             foreach (var source in link.Sources) result.Add(source.Card());
@@ -158,10 +218,32 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             return;
         }
         var added = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var existing in result)
+        {
+            if (!string.IsNullOrWhiteSpace(existing.ExternalPreferenceKey)) added.Add(existing.ExternalPreferenceKey!);
+            if (!string.IsNullOrWhiteSpace(existing.ExternalSourceId)) added.Add(existing.ExternalSourceId!);
+        }
         foreach (var choice in _preferences?.ExternalAudio ?? phone?.Settings.ExternalAudio ?? [])
         {
+            if (ExternalAudioPreference.IsWindowsKey(choice.Key))
+            {
+                if (!added.Contains(choice.Key) && (choice.Visible || PcRoutingApi.Groups?.OwnsPlayback("ext:" + choice.Key) == true))
+                {
+                    result.Add(WindowsLinkCard(choice.Name, choice.Key));
+                    added.Add(choice.Key);
+                }
+                continue;
+            }
             if (!choice.Visible) continue;
-            if (choice.App is { } app)
+            if (ExternalAudioPreference.IsBluetoothKey(choice.Key))
+            {
+                if (!added.Contains(choice.Key))
+                {
+                    result.Add(BluetoothCard(Bluetooth?.DeviceName(choice.Key) ?? choice.Name, choice.Key));
+                    added.Add(choice.Key);
+                }
+            }
+            else if (choice.App is { } app)
             {
                 var profile = phone?.Store.Profiles.FirstOrDefault(p => AndroidDeviceIdentity.StableKey(p.LastDevice) == choice.DeviceKey);
                 if (profile == null || phone == null) continue;
@@ -195,6 +277,51 @@ internal sealed partial class ExternalAudioBridge : IDisposable
             result.Add(AirPlayCard(airPlay.Name, airPlay.PreferenceKey, airPlay));
     }
 
+    internal List<AudioAppInfo> GetKnownExternalSources()
+    {
+        var list = new List<AudioAppInfo>();
+        AppendExternalApps(list, includeOffline: true);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var app in list)
+        {
+            if (!string.IsNullOrWhiteSpace(app.ExternalPreferenceKey)) seen.Add(app.ExternalPreferenceKey!);
+            if (!string.IsNullOrWhiteSpace(app.ProcessName)) seen.Add(app.ProcessName!);
+        }
+        foreach (var choice in _preferences?.ExternalAudio ?? _tryGetPhone()?.Settings.ExternalAudio ?? [])
+        {
+            if (string.IsNullOrWhiteSpace(choice.Key) || !seen.Add(choice.Key)) continue;
+            if (ExternalAudioPreference.IsBluetoothKey(choice.Key))
+                list.Add(BluetoothCard(Bluetooth?.DeviceName(choice.Key) ?? choice.Name, choice.Key));
+            else if (ExternalAudioPreference.IsWindowsKey(choice.Key))
+                list.Add(WindowsLinkCard(choice.Name, choice.Key));
+            else if (choice.IsAirPlay)
+                list.Add(AirPlayCard(choice.Name, choice.Key, live: null));
+            else if (choice.App is { } savedApp)
+                list.Add(AndroidCard(savedApp, L10n.T("Auto.ExtSourceAndroid"), choice.Key, live: null));
+        }
+        if (Bluetooth != null)
+        {
+            foreach (var dev in Bluetooth.Devices)
+                if (seen.Add(dev.Key))
+                    list.Add(BluetoothCard(dev.Name, dev.Key));
+        }
+        return list;
+    }
+
+    private static AudioAppInfo BluetoothCard(string name, string key) => new()
+    {
+        ProcessId = 0, ExternalSourceId = key, ExternalPreferenceKey = key,
+        ProcessName = key, DisplayName = name, SourceLabel = L10n.T("Bluetooth.Tab"),
+        HasActiveSession = false, IsExternalOffline = true,
+    };
+
+    private static AudioAppInfo WindowsLinkCard(string name, string key) => new()
+    {
+        ProcessId = 0, ExternalSourceId = key, ExternalPreferenceKey = key,
+        ProcessName = key, DisplayName = name, SourceLabel = L10n.T("WindowsLink.Enable"),
+        HasActiveSession = false, IsExternalOffline = true,
+    };
+
     private static AudioAppInfo AndroidCard(AndroidApp app, string phoneName, string? key, AndroidAudioSource? live)
     {
         var targets = live?.CaptureTargets;
@@ -223,7 +350,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         };
 
     private ExternalAudioPreference? FindPreference(AudioAppInfo app) =>
-        IsWindowsSource(app.ExternalSourceId) ? null :
+        IsWindowsSource(app.ExternalSourceId) && !app.IsExternalOffline ? null :
             (_preferences ?? _tryGetPhone()?.Settings)?.FindExternalAudio(app.ExternalPreferenceKey);
 
     private static bool IsWindowsSource(string? id) => id?.StartsWith(WindowsLinkReceive.Prefix, StringComparison.Ordinal) == true;
@@ -234,19 +361,41 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     {
         if (app.ExternalSourceId is { Length: > 0 } extId && _tryGetPhone()?.Sources.FindSource(extId) is { CaptureTargets.DeviceMedia: true })
             return UiIcon.Phone;
-        return app.ProcessName switch
-        {
-            { } key when ExternalAudioPreference.IsBluetoothKey(key) => UiIcon.Bluetooth,
-            "airplay:receiver" => UiIcon.AirPlay,
-            "android:sonicroute:device-audio" => UiIcon.Phone,
-            _ => Windows?.FindSource(app.ExternalSourceId)?.App.DeviceAudio == true ? WindowsLinkUi.DeviceIcon : null
-        };
+        string? pref = app.ExternalPreferenceKey;
+        if (ExternalAudioPreference.IsBluetoothKey(pref) || ExternalAudioPreference.IsBluetoothKey(app.ProcessName))
+            return UiIcon.Bluetooth;
+        if (ExternalAudioPreference.IsSystemKey(pref) || ExternalAudioPreference.IsSystemKey(app.ProcessName))
+            return UiIcon.Speaker;
+        if (string.Equals(app.ProcessName, "airplay:receiver", StringComparison.OrdinalIgnoreCase) ||
+            pref?.StartsWith(AirPlaySourcePrefix, StringComparison.Ordinal) == true)
+            return UiIcon.AirPlay;
+        if (ExternalAudioPreference.IsWindowsKey(pref) || ExternalAudioPreference.IsWindowsKey(app.ProcessName))
+            return WindowsLinkUi.DeviceIcon;
+        if (string.Equals(app.ProcessName, "android:sonicroute:device-audio", StringComparison.OrdinalIgnoreCase))
+            return UiIcon.Phone;
+        if (Windows?.FindSource(app.ExternalSourceId)?.App.DeviceAudio == true)
+            return WindowsLinkUi.DeviceIcon;
+        if (app.IsExternalOffline && pref != null && pref.IndexOf('\n') > 0 &&
+            (pref.StartsWith("device:", StringComparison.Ordinal) ||
+             pref.StartsWith("app:", StringComparison.Ordinal) ||
+             pref.StartsWith("endpoint:", StringComparison.Ordinal)))
+            return UiIcon.Phone;
+        return null;
     }
 
     internal async Task StopExternalSourceAsync(AudioAppInfo app)
     {
         string? id = app.ExternalSourceId;
         if (id == null) return;
+        if (IsSystemStream(id))
+        {
+            if (_tryGetPhone()?.FindSystemSource(id) is { } stream)
+            {
+                stream.Stop();
+                await stream.Ended.ConfigureAwait(false);
+            }
+            return;
+        }
         if (ExternalAudioPreference.IsBluetoothKey(id))
         {
             if (Bluetooth is { } receiver) await receiver.DisconnectAsync(id, hideSource: true).ConfigureAwait(false);
@@ -256,6 +405,11 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         {
             if (Windows?.FindSource(id) is { } windows)
                 await windows.Peer.StopReceivingAsync(windows, notify: true).ConfigureAwait(false);
+            else if (app.ExternalPreferenceKey is { Length: > 0 } winKey)
+            {
+                _preferences?.StopExternalAudio(winKey);
+                _onChanged();
+            }
             return;
         }
         var phone = _tryGetPhone();
@@ -283,6 +437,12 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         foreach (string? id in desired)
         {
             if (id == null || id == AndroidAudioSession.SourcePhoneOutputId) active.Add(id);
+#if SONICROUTE_PLUGINS
+            else if (PluginHost.IsSink(id))
+            {
+                if (PluginHost.Available(id)) active.Add(id);
+            }
+#endif
             else if (AndroidOutputIdentity.IsPhoneOutput(id))
             {
                 if (PcRoutingApi.ResolvePersistentOutputId(id) is { } available) active.Add(available);
@@ -308,6 +468,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
     internal IPhoneAudioSession? FindSession(string? externalSourceId)
     {
         if (string.IsNullOrWhiteSpace(externalSourceId)) return null;
+        if (IsSystemStream(externalSourceId)) return _tryGetPhone()?.FindSystemSource(externalSourceId) is { Playing: true } stream ? stream.Playback : null;
         if (ExternalAudioPreference.IsBluetoothKey(externalSourceId)) return Bluetooth?.PlaybackFor(externalSourceId);
         if (IsWindowsSource(externalSourceId)) return Windows?.FindSource(externalSourceId)?.Playback;
         if (_tryGetPhone()?.Sources.FindSource(externalSourceId) is { } src)
@@ -437,6 +598,9 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal async Task<ControlReply> ApplyExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred)
     {
+#if SONICROUTE_PLUGINS
+        if (PluginHost.IsSource(app)) return new("error: unsupported_output");
+#endif
         if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
         var session = FindSession(app.ExternalSourceId);
         if (session is not IMultiOutputAudioSession multi)
@@ -525,14 +689,18 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         !string.Equals(preferred, AndroidAudioSession.SourcePhoneOutputId, StringComparison.OrdinalIgnoreCase) &&
         outputs.Length > 1 && outputs.Any(AudioService.IsSystemDefault);
 
-    private static bool RequiresConfirmedOutput(string? id) => IsWindowsSource(id) || ExternalAudioPreference.IsBluetoothKey(id);
+    private static bool RequiresConfirmedOutput(string? id) => IsWindowsSource(id) || IsSystemStream(id) || ExternalAudioPreference.IsBluetoothKey(id);
 
     internal Endpoint[] GetPhoneOutputs(AudioAppInfo? menuTarget = null, bool includeCurrent = false)
     {
         var phone = _tryGetPhone();
         if (phone == null) return [];
         var source = menuTarget?.ExternalSourceId is { } sourceId ? phone.Sources.FindSource(sourceId) : null;
+#if SONICROUTE_PLUGINS
+        if (menuTarget is { IsExternal: true } && !PluginHost.IsSource(menuTarget) && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
+#else
         if (menuTarget is { IsExternal: true } && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
+#endif
         var devices = phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
             .OfType<AndroidDevice>().Where(d => source == null || !d.IsApp).ToArray();
         var list = new List<Endpoint>();
@@ -589,6 +757,8 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         var connected = phone.Connections.ResolveFeatureKey(phoneKey, PhoneFeature.Playback);
         if (connected == null || !phone.Operations.CanPlayPcm(connected))
             return (false, -1, L10n.T("Phone.Err.PhoneOffline"));
+        if (connected.IsApp && phone.Store.FindProfile(connected) is { } profile && phone.SystemStream(profile.Id)?.Device.IsApp == true)
+            return (false, -1, L10n.T("Phone.SystemBusy"));
         var result = phone.Pc.RouteProcess(pid, targetDeviceId, connected, silenceLocal);
         if (result.Success) _onChanged();
         return result;
@@ -608,6 +778,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         var phone = _tryGetPhone();
         if (phone == null) return 0;
         int count = phone.Pc.StopAll(restorePreviousEndpoint);
+        foreach (var stream in phone.SystemStreams) { stream.Stop(); count++; }
         if (count > 0) _onChanged();
         return count;
     }

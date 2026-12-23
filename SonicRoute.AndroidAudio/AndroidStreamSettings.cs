@@ -15,6 +15,25 @@ public sealed record AndroidStreamSettings(string? AudioEncoder = null, int Audi
     public const string ConcentusDecoder = "concentus-opus";
     public const string RawPcmDecoder = ScrcpyAudioProtocol.RawPcmDecoderId;
     public static AndroidStreamSettings Default { get; } = new(AudioDecoder: RawPcmDecoder);
+    internal static AndroidStreamSettings AppDefault { get; } = Default with { VideoBitRate = 6_000_000, MaxFps = 60 };
+    internal const int AppMinBitRate = 500_000, AppMaxBitRate = 25_000_000, AppCreditMaxBitRate = 12_000_000;
+    internal const int AppMinFps = 15;
+
+    internal AndroidStreamSettings ForAppMirror(int maxBitRate, int maxFps) => this with
+    {
+        VideoBitRate = Math.Clamp(VideoBitRate, AppMinBitRate, maxBitRate),
+        MaxFps = Math.Clamp(MaxFps, AppMinFps, maxFps)
+    };
+
+    // The App card may show lower limits than the saved ADB or media_v2 preferences.
+    internal AndroidStreamSettings WithAppChanges(AndroidStreamSettings shown, AndroidStreamSettings next, bool preset) => this with
+    {
+        VideoDecoder = next.VideoDecoder,
+        AudioLatencyMode = next.AudioLatencyMode,
+        VideoBitRate = preset || shown.VideoBitRate != next.VideoBitRate ? next.VideoBitRate : VideoBitRate,
+        MaxFps = preset || shown.MaxFps != next.MaxFps ? next.MaxFps : MaxFps
+    };
+
     public const string WindowsVideoDecoder = "windows-h264-d3d11";
     public const string SoftwareVideoDecoder = "windows-h264-software";
     public const string WindowsHevcDecoder = "windows-h265";

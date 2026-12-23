@@ -108,7 +108,7 @@ internal static class WindowsFileBatch
                 throw new WindowsFileException(WindowsFileError.Changed);
             AddSelection(manifest, root, current, expected.Name, token);
         }
-        return await SendAsync(lane, manifest, progress, token).ConfigureAwait(false);
+        return await SendAsync(lane, manifest, progress, token, root.AllowedRootFinalPath).ConfigureAwait(false);
     }
 
     private static void AddSelection(Manifest manifest, WindowsFileTree.Folder parent, WindowsFileEntry entry,
@@ -177,7 +177,7 @@ internal static class WindowsFileBatch
     }
 
     private static async Task<AndroidFileProgress> SendAsync(WindowsFileLane lane, Manifest manifest,
-        Progress progress, CancellationToken token)
+        Progress progress, CancellationToken token, string? allowedRootFinalPath = null)
     {
         var plan = manifest.Plan;
         await lane.WriteJsonAsync(WindowsLinkMessage.FilePlan, plan, Json.WindowsFilePlan, token).ConfigureAwait(false);
@@ -200,7 +200,7 @@ internal static class WindowsFileBatch
                     if (!string.Equals(parent?.Path, item.Folder, StringComparison.Ordinal))
                     {
                         parent?.Dispose();
-                        parent = WindowsFileTree.OpenRoot(item.Folder);
+                        parent = WindowsFileTree.OpenRoot(item.Folder, allowedRootFinalPath: allowedRootFinalPath);
                     }
                     await using var source = parent!.ReadFile(item.Entry);
                     long remaining = item.Entry.Length;

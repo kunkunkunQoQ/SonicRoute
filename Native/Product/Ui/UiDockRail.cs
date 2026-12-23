@@ -25,7 +25,7 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
     internal const float IconInset = 5f;
     private const float RowHeight = 51f;
     private const float MinRowHeight = 44f;
-    private const float CornerRadius = 11f;
+    private static float CornerRadius => UiMetrics.ControlRadius(11f);
     private const float TileAngle = -12f * MathF.PI / 180f;
     private const float Slide = 10f;
     private const float IconSide = 23f;

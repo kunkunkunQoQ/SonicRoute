@@ -10,7 +10,9 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../Native/Audio/Audio.csproj" />
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" GeneratePathProperty="true" />
     <PackageReference Include="Concentus" Version="2.2.2" GeneratePathProperty="true" />
+    <EmbeddedResource Include="$(PkgBouncyCastle_Cryptography)/LICENSE.md" LogicalName="SonicRoute.Licenses.BouncyCastle" />
     <EmbeddedResource Include="$(PkgConcentus)/LICENSE" LogicalName="SonicRoute.Licenses.Concentus" />
     <!-- The final catalog and its generated checksum manifest are staged together. -->
     <EmbeddedResource Include="../AndroidRuntime/VirtualDisplay/phone-icon.png" LogicalName="SonicRoute.AndroidRuntime.VirtualDisplay.phone-icon.png" />
@@ -23,6 +25,7 @@
     <Compile Include="../shared/WindowsInterop/*.cs" Link="WindowsInterop/%(Filename)%(Extension)" />
     <Compile Include="../shared/WindowsAudio/ProcessCaptureIdentity.cs" Link="WindowsAudio/ProcessCaptureIdentity.cs" />
     <InternalsVisibleTo Include="AndroidAudioChecks" />
+    <InternalsVisibleTo Include="PluginChecks" />
     <InternalsVisibleTo Include="FullProbe" />
     <InternalsVisibleTo Include="WindowsLinkChecks" />
     <InternalsVisibleTo Include="SonicRoute" />

@@ -1,11 +1,11 @@
 # 自动化触发与动作查阅表
 
-核对日期：2026-12-15。对应源码及正式发布版 **2.10**（`v2.10`）：6 种触发方式与 41 项有效动作，编号 39、40 已停用；音频分组可作为 `TargetApp` 目标。本文记录当前源码实际能力；历史版本差异见 Wiki 版本历史。
+核对日期：2026-12-23。对应正式版 **SonicRoute 2.11**（`v2.11`，不含插件系统）：**8 种触发方式与 41 项有效动作**（编号 39、40 继续停用；音频分组可作为 `TargetApp` 目标；源码枚举中预留的插件触发 `8` 与插件动作 `43` 仅在开启 `SONICROUTE_PLUGINS` 时生效，Stable `2.11` 不启用）。本文记录当前正式版实际能力；历史版本差异见 Wiki 版本历史。
 
 ## 查阅入口
 
 - [术语与目标范围](#术语与目标范围)
-- [六种触发方式](#六种触发方式)
+- [八种触发方式](#八种触发方式)
 - [直接执行入口](#直接执行入口)
 - [四十一个动作](#四十一个动作)
 - [规则与步骤字段](#规则与步骤字段)
@@ -28,7 +28,7 @@
 | 全局麦克风静音 | 对本次发现的全部可用录音设备设置静音；没有为后续新接入设备建立持续拦截 |
 | 全部应用操作 | 处理执行时发现的现有播放会话，不是持续策略，不会自动应用于以后新出现的会话 |
 
-## 六种触发方式
+## 八种触发方式
 
 每条规则选择一种触发方式。规则启用后才参加自动触发；各类触发都可以调用同一组动作。
 
@@ -40,6 +40,8 @@
 | 3 | 应用退出 `AppExit` | `TriggerApp` 目标进程名 | 监测中此前存在的进程名消失 | 关闭窗口但仍留在托盘不算退出；还有同名进程时不算该进程名消失 |
 | 4 | 定时 `Schedule` | 模式、时间、每周所选星期 | 到达所配置的本机时间 | 不是持续限制音量；关机 / 睡眠错过后不补执行 |
 | 5 | SonicRoute 启动 `Startup` | 无额外触发参数 | 本次正常进程启动完成时派发一次 | 保存、刷新规则或重新打开界面不重触发；临时命令行执行不顺带运行它 |
+| 6 | 外部音频源接入 `ExternalAudioConnected` | `TriggerApp`：`ext:any` / `ext:bluetooth` / `ext:android` / `ext:airplay` / `ext:windows` 或具体外部源 ID | 仅 Full：匹配的外部音频源接入时触发 | Lite 不产生外部音频源；不是所有设备插拔的通用硬件触发器 |
+| 7 | 外部音频源断开 `ExternalAudioDisconnected` | 同编号 6 | 仅 Full：匹配的外部音频源断开时触发 | 仅 Full；断连后的清理动作无法恢复已断开的流 |
 
 应用启停按进程名集合变化判断，多进程软件应选实际需要监测的进程。运行期间的短暂事件和无法确认的进程状态不应当作可靠的通话开始 / 结束信号。
 
@@ -59,7 +61,7 @@
 
 ## 直接执行入口
 
-直接执行不是第七种触发类型。用户可以从规则列表运行、托盘收藏、命令行或“执行另一条规则”动作明确调用已有规则，无需等待其自动触发条件。`Enabled=false` 只关闭自动触发，不阻止这些明确调用。
+直接执行不是新增的触发类型。用户可以从规则列表运行、托盘收藏、命令行或“执行另一条规则”动作明确调用已有规则，无需等待其自动触发条件。`Enabled=false` 只关闭自动触发，不阻止这些明确调用。
 
 新建时仍需满足编辑器对所选触发方式的必填要求。把规则加入托盘收藏不会把它转换为独立的“手动触发”类型。
 
@@ -67,7 +69,7 @@
 
 ## 四十一个动作
 
-以下中文为功能说明，反引号内为稳定的源码枚举名。ID 用于查阅与兼容，不因显示名称调整而重新编号。所有动作均可设置步骤前延时和“失败后停止”。编号 39、40 已停用，当前有效编号为 0–38 与 41–42。
+以下中文为功能说明，反引号内为稳定的源码枚举名。ID 用于查阅与兼容，不因显示名称调整而重新编号。所有动作均可设置步骤前延时和“失败后停止”。编号 39、40 已停用，正式版 `2.11` 有效编号为 0–38 与 41–42（枚举 `43` 仅在开启插件编译时可用）。
 
 ### 系统默认播放设备：5 个
 
@@ -177,8 +179,8 @@
 | 规则 | `ScheduleMode` / `ScheduleTime` / `ScheduleWeekdays` / `LastRunKey` | 定时模式、时间、星期与防重复领取记录 |
 | 规则 | `Actions` | 按顺序保存的步骤列表；旧单动作字段只是兼容入口 / 首步骤镜像 |
 | 步骤 | `Action` | 本步动作 ID |
-| 步骤 | `TargetApp` | 指定目标进程名（不保存 PID），或音频分组 `group:<稳定ID>`（编号 4 / 5 / 6 / 7 / 12 / 14 / 41 / 42） |
-| 步骤 | `TargetDeviceId` | 目标设备 ID；只有应用路由动作允许选择“跟随系统默认”虚拟项 |
+| 步骤 | `TargetApp` | 指定目标进程名（不保存 PID）或音频分组 `group:<稳定ID>`（编号 4 / 5 / 6 / 7 / 12 / 14 / 41 / 42） |
+| 步骤 | `TargetDeviceId` | 目标设备 ID（应用路由可跟随系统默认） |
 | 步骤 | `TargetRuleId` | 被调用规则的 ID |
 | 步骤 | `Volume` / `VolumeDelta` | 绝对音量 0–100 / 相对变化 −100–100 个百分点，结果限制在 0–100 |
 | 步骤 | `Muted` | true=静音，false=取消静音；仅明确设置静音的动作使用 |
@@ -223,6 +225,6 @@
 | 定时等待、迟到与时间变化 | [AutoRuleScheduler.cs](../Native/Product/Automation/AutoRuleScheduler.cs) |
 | 规则保存、定时领取和停用 | [AutoRuleStore.cs](../SonicRoute.Core/AutoRuleStore.cs) |
 | 当前应用选择与规则模板 | [CurrentAppSelection.cs](../SonicRoute.Core/CurrentAppSelection.cs) · [ProductCurrentApp.cs](../Native/Product/CurrentApp/ProductCurrentApp.cs) · [AutoRuleTemplates.cs](../Native/Product/Automation/AutoRuleTemplates.cs) |
-| 触发执行与音频状态 | [AutoRuleService.cs](../Native/Product/Automation/AutoRuleService.cs) · [SessionVolumeService.cs](../SonicRoute.Core/SessionVolumeService.cs) · [GlobalMicMuteService.cs](../SonicRoute.Core/GlobalMicMuteService.cs) |
+| 触发执行与音频状态 | [AutoRuleService.cs](../Native/Product/Automation/AutoRuleService.cs) · [AutomationAudio.cs](../Native/Product/Automation/AutomationAudio.cs) · [ProductAudio.cs](../Native/Product/Audio/ProductAudio.cs) · [ProductMicMonitor.cs](../Native/Product/Automation/ProductMicMonitor.cs) |
 
 后续修改触发、动作、目标范围或执行语义时，先核对实际实现，再同步本文对应段落。场景仍在设计阶段的内容单独维护，不写成已实现模板。

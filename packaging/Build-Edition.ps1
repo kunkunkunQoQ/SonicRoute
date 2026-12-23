@@ -1,7 +1,9 @@
 param([ValidateSet('Full','Lite')][string]$Edition = 'Full',
       [ValidateSet('x64','arm64')][string]$Architecture = 'x64', [string]$DotnetPath,
       [string]$OutputRoot, [switch]$NoReadyToRun, [string]$LocalBindingDirectory,
-      [string]$VsRoot, [string]$ToolCache, [ValidateSet('Stable','Beta')][string]$Channel = 'Stable', [switch]$ExcludeHolidays)
+      [string]$VsRoot, [string]$ToolCache, [ValidateSet('Stable','Beta')][string]$Channel = 'Stable',
+      [switch]$ExcludeHolidays, [switch]$IncludeHolidays,
+      [switch]$ExcludePlugins, [switch]$IncludePlugins)
 $ErrorActionPreference = 'Stop'
 $repo = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 . (Join-Path $PSScriptRoot 'WorkspaceOutputs.ps1')
@@ -48,12 +50,13 @@ $active = @(Get-Process -Name 'SonicRoute*' -ErrorAction SilentlyContinue | Wher
 })
 if ($active.Count) { throw 'This edition output or named package is running; keep it unchanged until it exits.' }
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
-$logVariant = if ($ExcludeHolidays) { "$Edition-$Architecture-noholidays" } else { "$Edition-$Architecture" }
-$log = Join-Path $OutputRoot "build/$logVariant/publish.log"
+$log = Join-Path $OutputRoot "build/$Edition-$Architecture/publish.log"
 # -NoReadyToRun remains accepted for callers of the former managed build.
 # NuGet uses the common temp directory for locks on the shared package cache.
 & (Join-Path $repo 'Native/Build-Product.ps1') -Edition $Edition -Architecture $Architecture -Dotnet $dotnet `
-    -OutputRoot $OutputRoot -PublishDirectory $publishDirectory -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel -ExcludeHolidays:$ExcludeHolidays | Out-Null
+    -OutputRoot $OutputRoot -PublishDirectory $publishDirectory -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel `
+    -ExcludeHolidays:$ExcludeHolidays -IncludeHolidays:$IncludeHolidays `
+    -ExcludePlugins:$ExcludePlugins -IncludePlugins:$IncludePlugins | Out-Null
 $temporaryAsset = Join-Path $OutputRoot ($variant.Asset + '.' + [guid]::NewGuid().ToString('N') + '.tmp')
 if ($Edition -eq 'Lite' -and (Test-Path -LiteralPath (Join-Path $publishDirectory 'AndroidRuntime'))) { throw 'Lite output contains phone runtime files.' }
 # Only the single executable is distributed; legacy loose files in a reused Full build

@@ -130,7 +130,7 @@ internal sealed class SrapPcmOutput : Stream, IPhonePcmConnection
         }
     }
 
-    internal async Task<ulong> WaitForConsumptionAsync(CancellationToken token)
+    internal async Task<ulong> WaitForConsumptionAsync(CancellationToken token, bool firstPacketOnly = false)
     {
         using var operation = CancellationTokenSource.CreateLinkedTokenSource(token, stop.Token);
         while (true)
@@ -139,7 +139,7 @@ internal sealed class SrapPcmOutput : Stream, IPhonePcmConnection
             lock (gate)
             {
                 operation.Token.ThrowIfCancellationRequested();
-                if (sent == acknowledged) return acknowledged;
+                if (firstPacketOnly ? acknowledged > 0 : sent == acknowledged) return acknowledged;
                 wait = (credit ??= new(TaskCreationOptions.RunContinuationsAsynchronously)).Task;
             }
             await wait.WaitAsync(TimeSpan.FromSeconds(5), operation.Token).ConfigureAwait(false);

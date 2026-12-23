@@ -41,6 +41,22 @@ namespace SonicRoute.Core
             !string.IsNullOrWhiteSpace(processName) && config.AppIcons != null
                 && config.AppIcons.TryGetValue(processName, out var name) && IsFileName(name) ? name : null;
 
+        public static string? GetFileName(AppConfig config, string? primaryKey, string? fallbackKey)
+        {
+            if (config?.AppIcons == null) return null;
+            if (!string.IsNullOrWhiteSpace(primaryKey) &&
+                config.AppIcons.TryGetValue(primaryKey!, out var primary) && IsFileName(primary))
+                return primary;
+            if (!string.IsNullOrWhiteSpace(fallbackKey) &&
+                !string.Equals(primaryKey, fallbackKey, StringComparison.OrdinalIgnoreCase) &&
+                config.AppIcons.TryGetValue(fallbackKey!, out var legacy) && IsFileName(legacy))
+                return legacy;
+            return null;
+        }
+
+        public static string? GetFileName(AppConfig config, SonicRoute.Core.Models.AudioAppInfo app) =>
+            app == null ? null : GetFileName(config, app.IconKey ?? app.PersistenceKey, app.ProcessName);
+
         public static byte[] ReadPng(string name)
         {
             if (!IsFileName(name)) throw new InvalidDataException("Invalid icon name.");

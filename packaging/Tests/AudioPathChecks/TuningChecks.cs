@@ -53,7 +53,7 @@ internal static partial class Program
     // Controlled product-method benchmark with substituted OS boundaries, never user audio.
     private static int SessionPerformance(bool concurrent)
     {
-#if NET10_0_OR_GREATER
+#if NET10_0_OR_GREATER && !BASELINE
         Boundary.Reset();
         Boundary.Add(EDataFlow.eRender, new Session(998) { Volume = .5f });
         SessionVolumeService.Refresh(true);
@@ -74,7 +74,7 @@ internal static partial class Program
         Console.WriteLine(System.Text.Json.JsonSerializer.Serialize(new { Method = "SessionVolumeService.ReadState", Concurrent = concurrent, Iterations = count, ElapsedMs = watch.Elapsed.TotalMilliseconds, MainThreadAllocatedBytes = bytes, Runtime = Environment.Version.ToString(), OsBoundaries = "FAKES_ONLY" }));
         return 0;
 #else
-        throw new NotSupportedException("NET10 performance probe only");
+        throw new NotSupportedException("The performance probe requires the .NET 10 fixture build without BaselineRevision");
 #endif
     }
 }

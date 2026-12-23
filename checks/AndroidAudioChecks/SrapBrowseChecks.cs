@@ -72,11 +72,28 @@ internal static partial class Program
         Check(starts == 2 && ReferenceEquals(transport.Session(device), session) && (await reading).GetProperty("percent").GetInt32() == 20,
             "further network events preserve one browser and the original responsive mutual TLS session");
         var downgraded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Seed only the interrupted viewer marker. The connection and capability updates use real TLS.
+        var mirrors = (Dictionary<string, (string Pin, long Expires)>)typeof(SrapPhoneTransport)
+            .GetField("interruptedMirrors", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .GetValue(transport)!;
+        mirrors[profile.Id] = (pin, Environment.TickCount64 + 45_000);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device) && mirrors.ContainsKey(profile.Id),
+            "reconnect preserves the pending viewer while sharing.prompt is unavailable");
         session.CapabilitiesChanged += () => downgraded.TrySetResult();
         await SrapClient.WriteAsync(peer, "capabilities", new() { ["capabilityRevision"] = 2,
-            ["entries"] = new JsonArray(new JsonObject { ["id"] = "volume.device", ["state"] = "needs_authorization" }) },
+            ["entries"] = new JsonArray(new JsonObject { ["id"] = "volume.device", ["state"] = "needs_authorization" },
+                new JsonObject { ["id"] = "sharing.prompt", ["state"] = "available", ["scope"] = "local_confirmation" }) },
             ct, session: parent);
         await downgraded.Task.WaitAsync(ct);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device with { }) &&
+            transport.TakeMirrorRecovery(profile.Id, device) && !transport.TakeMirrorRecovery(profile.Id, device),
+            "only the live attachment can claim one recovery after a delayed sharing capability");
+        mirrors[profile.Id] = (pin, Environment.TickCount64 - 1);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device) && mirrors.Count == 0,
+            "expired mirror recovery never prompts the phone");
+        mirrors[profile.Id] = (new string('0', 64), Environment.TickCount64 + 45_000);
+        Check(!transport.TakeMirrorRecovery(profile.Id, device) && mirrors.Count == 0,
+            "a different phone fingerprint cannot inherit viewer recovery");
         bool declinedLocally = false;
         try { await session.ReadVolumeAsync(ct); }
         catch (SrapException error) when (error.Code == "unsupported") { declinedLocally = true; }
@@ -127,6 +144,23 @@ internal static partial class Program
                 "manual reconnect retries a freshly advertised saved endpoint after a transient failure");
         }
 
+        var searching = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shared = new TaskCompletionSource<IReadOnlyList<AndroidMdnsService>>(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using (var pending = new SrapPhoneTransport(store, directory, Watch, discoverServices: active =>
+            { searching.SetResult(); return shared.Task.WaitAsync(active); }))
+        {
+            var idle = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            pending.Changed += () => { if (!pending.IsDialing(profile.Id)) idle.TrySetResult(); };
+            pending.Start();
+            (await listener.AcceptSocketAsync(ct)).Dispose();
+            await searching.Task.WaitAsync(ct);
+            store.SetDisconnected(profile.LastDevice!, true);
+            await idle.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+            Check(!shared.Task.IsCompleted && pending.Resolve(store.Profile) == null,
+                "manual disconnect stops this profile's dial without waiting for shared SRAP discovery");
+            shared.SetResult([]);
+        }
+        store.SetDisconnected(profile.LastDevice!, false);
         using var moved = new TcpListener(IPAddress.Loopback, 0);
         moved.Start();
         var next = (IPEndPoint)moved.LocalEndpoint;

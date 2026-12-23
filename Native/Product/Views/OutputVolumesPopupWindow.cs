@@ -757,6 +757,9 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             });
         }
         var pt = DipToScreenPx(xDip, yDip);
+#if SONICROUTE_PLUGINS
+        UiMenuItem.AddPlugin(items, "device.presets", row.Id);
+#endif
         _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
     }
 

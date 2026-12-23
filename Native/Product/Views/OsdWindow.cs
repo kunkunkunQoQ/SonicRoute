@@ -302,11 +302,19 @@ internal sealed class OsdWindow : LayeredWindow
         if (alphaFrac <= 0.005f) return;
 
         float s = Math.Clamp((float)_config.OsdFontScale, 0.7f, 2f);
-        float radius = 10f * s;
+        float radius = UiMetrics.ControlRadius(10f) * s;
         float padX = 16f * s + 1f;
         float padY = 10f * s + 1f;
 
         var surface = new UiRect(0f, 0f, widthDip, heightDip);
+#if SONICROUTE_PLUGINS
+        if (!_adjusting && PluginUi.Find("osd.replace") is { } replacement)
+        {
+            g.PushOpacityLayer(surface,alphaFrac);
+            try { if (PluginPainter.Paint(this,g,_theme,surface,replacement,_title+" · "+_text)) return; }
+            finally { g.PopOpacityLayer(); }
+        }
+#endif
         g.FillRoundedRect(surface, radius, _theme.SurfaceBgAlpha.WithAlphaFraction(alphaFrac));
         UiColor borderColor = (_adjusting ? _theme.Accent : _theme.Border).WithAlphaFraction(alphaFrac);
         g.DrawRoundedRect(surface, radius, borderColor, _adjusting ? 1.5f : 1f);
@@ -330,7 +338,7 @@ internal sealed class OsdWindow : LayeredWindow
         if (!hasVol)
         {
             var textRect = new UiRect(padX, titleRect.Bottom + 3f * s, contentW, 27f * s);
-            g.DrawText(_text, textRect, _theme.Accent.WithAlphaFraction(alphaFrac),
+            g.DrawText(_text, textRect, _theme.OsdAccent.WithAlphaFraction(alphaFrac),
                 18f * s, 600, UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
             return;
         }

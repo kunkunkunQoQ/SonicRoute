@@ -631,7 +631,13 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         actions.CloseInlineEdit(commit: true);
         SetConfigBusy(true);
         string result = "Exp.ExportDone";
+#if SONICROUTE_PLUGINS
+        bool include = Directory.Exists(Path.Combine(ApplicationHost.PluginPath, "packages")) &&
+            NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Plugin.Title"), L10n.T("Plugin.Export"));
+        try { await actions.Host.ExportConfigurationAsync(path, include).ConfigureAwait(false); }
+#else
         try { await actions.Host.ExportConfigurationAsync(path).ConfigureAwait(false); }
+#endif
         catch (Exception error)
         {
             ExceptionDiagnostics.Record("Config.Transfer.Export", error);
@@ -690,6 +696,10 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             return;
         }
 
+#if SONICROUTE_PLUGINS
+        if (prepared.Plugins != null && !NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Plugin.Title"), L10n.T("Plugin.Restore")))
+            prepared = prepared with { Plugins = null };
+#endif
         bool allowScripts = prepared.ScriptRules > 0 && NativeDialogs.Confirm(actions.OwnerWindow.Handle, title,
             string.Format(L10n.T("Exp.ImportScripts"), prepared.ScriptRules));
         string? error = await actions.Host.RestoreConfigurationAsync(prepared, allowScripts).ConfigureAwait(false);

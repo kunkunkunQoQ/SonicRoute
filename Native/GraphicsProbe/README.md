@@ -4,7 +4,7 @@
 
 ## 原生边界
 
-`../Graphics/DirectDrawing.cs` 使用 Windows SDK 的固定 IUnknown、ID2D1Factory、ID2D1RenderTarget、IDWriteFactory ABI。窗口开启时建立绘制工厂；首次绘制建立目标和两支画刷，调整大小时复用，收到 `D2DERR_RECREATE_TARGET` 后释放该目标域，下次 WM_PAINT 再建。普通窗口使用 HWND render target；OSD 使用绑定顶向下 BGRA DIB 的 DC render target，按需把预乘 alpha 交给 UpdateLayeredWindow。应用窗口、两个公用控件和透明 OSD 分别由同一个 UI 线程销毁。
+探针专用的 [DirectDrawing.cs](DirectDrawing.cs) 使用 Windows SDK 的固定 IUnknown、ID2D1Factory、ID2D1RenderTarget、IDWriteFactory ABI。窗口开启时建立绘制工厂；首次绘制建立目标和两支画刷，调整大小时复用，收到 `D2DERR_RECREATE_TARGET` 后释放该目标域，下次 WM_PAINT 再建。普通窗口使用 HWND render target；OSD 使用绑定顶向下 BGRA DIB 的 DC render target，按需把预乘 alpha 交给 UpdateLayeredWindow。应用窗口、两个公用控件和透明 OSD 分别由同一个 UI 线程销毁。
 
 `ProbeWindow.cs` 处理绘制、消息、DPI、原生 EDIT/Trackbar、滑块音量消息和不激活 OSD。圆角、三根音阶图标、中文标题均由 D2D/DirectWrite 绘制。`AutomationCheck.cs` 通过系统 CUIAutomation 查到真实 HWND 并获取 Value/RangeValue。测试输出区分真实显示器、注入的 DPI 消息、真实 IME 消息经 IMM 调用的来源，以及手动才可确认的候选选择。
 

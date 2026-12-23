@@ -86,7 +86,8 @@ var filePort = audio.GetType("SonicRoute.AndroidAudio.IPhoneFileOperations", tru
     var port = (BlockedReceive)DispatchProxy.Create(filePort, typeof(BlockedReceive));
     object?[] arguments = [id, port, new[] { "example.txt" }, directory, "/sdcard/Download",
         (Func<bool>)(() => true), CancellationToken.None, null];
-    if (!(bool)transfersType.GetMethod("TryStart", methods)!.Invoke(transfers, arguments)!) throw new Exception("Transfer rejected");
+    var start = transfersType.GetMethods(methods).Single(m => m.Name == "TryStart" && m.GetParameters().Length == arguments.Length);
+    if (!(bool)start.Invoke(transfers, arguments)!) throw new Exception("Transfer rejected");
     var pending = (Task)arguments[^1]!;
     active.Add(id, Activator.CreateInstance(active.GetType().GetGenericArguments()[1], device, pending));
     queued.Add(id, Activator.CreateInstance(queued.GetType().GetGenericArguments()[1]));

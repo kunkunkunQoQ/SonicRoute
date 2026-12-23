@@ -303,7 +303,7 @@ function renderAI(knowledge, symbols) {
   ];
   table(['Portable process', 'Full', 'Lite'], metricRows.filter(([, values]) => values).map(([name, values]) => [name, ...values]));
   add('A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.');
-  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as v2.10 or any newer release. No v2.10 benchmark suite has been published.');
+  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as ' + version + ' or any newer release. No ' + version + ' benchmark suite has been published.');
   if (p.loopbackProtocol) {
     add(code(p.loopbackProtocol) + ' · ' + p.loopbackBoundary + '. Do not mix protocols or subtract the reference chain.');
     const audio = ['Full', 'Lite'].map((edition, i) => {
@@ -346,7 +346,7 @@ function renderAI(knowledge, symbols) {
   section('CLI');
   add(code(cli.shortCommand), '', 'Pipe: ' + code(cli.pipeEndpoint) + ' · lookup: ' + cli.pipeLookupOrder.join(' → ') + '. ' + cli.timeouts);
   table(['Switch', 'Behavior'], cli.executableFlags.map(row => [code(row.flag), row.desc]));
-  add('**Isolated candidates only** · ' + code('--control') + ' verbs:');
+  add('**' + code('--control') + ' scope** · The client and host both check ' + code('NativeCliClient.IsPublicSafeVerb') + '.');
   for (const [name, verbs] of Object.entries(cli.controlVerbs)) add(name + ': ' + verbs.map(code).join(' · '));
   table(['Exit', 'Name', 'Meaning'], cli.exitCodes.map(row => [row.code, code(row.name), row.desc]));
   table(['Environment', 'Scope'], cli.envVars.map(row => [code(row.name), prose(row.desc)]));
@@ -356,8 +356,11 @@ function renderAI(knowledge, symbols) {
   const sourceActionCount = Object.keys(knowledge.automationActionDocs).length;
   const actionSummary = sourceActionCount === shared.actionCount
     ? `${sourceActionCount} actions`
-    : `${sourceActionCount} source actions (published ${shared.release}: ${shared.actionCount}; IDs 39 and 40 retired)`;
-  add(link('AutoRule.cs', 'SonicRoute.Core/Models/AutoRule.cs') + ' · ' + sourceTriggerCount + ' triggers · ' + actionSummary + '. IDs below are enum values, not execution order.');
+    : `${shared.actionCount} actions in Stable ${version} (${sourceActionCount} enum entries incl. disabled/gated Plugin=43; IDs 39 and 40 retired)`;
+  const triggerSummary = sourceTriggerCount === shared.triggerCount
+    ? `${sourceTriggerCount} triggers`
+    : `${shared.triggerCount} triggers in Stable ${version} (${sourceTriggerCount} enum entries incl. gated Plugin=8)`;
+  add(link('AutoRule.cs', 'SonicRoute.Core/Models/AutoRule.cs') + ' · ' + triggerSummary + ' · ' + actionSummary + '. IDs below are enum values, not execution order.');
   table(['ID', 'Trigger', 'Scope', 'Meaning'], Object.entries(knowledge.automationTriggerDocs).map(([id, r]) => [id, r.name, r.scope, r.desc]));
   table(['ID', 'Action', 'Target', 'Parameters'], Object.entries(knowledge.automationActionDocs).map(([id, r]) => [id, r.name, r.target, r.param]));
   section('CONFIG');

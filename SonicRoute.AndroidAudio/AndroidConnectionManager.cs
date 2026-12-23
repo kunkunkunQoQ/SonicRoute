@@ -442,7 +442,8 @@ internal sealed class AndroidConnectionManager
         store.ObserveManagedDevices(safe, revision, () => ReferenceEquals(raw, CurrentRaw));
     }
 
-    internal bool Admit(AndroidConnectionResult result, long expectedRevision, string? expectedProfileId = null, bool requireCurrent = false, bool restoreAdbBinding = false)
+    internal bool Admit(AndroidConnectionResult result, long expectedRevision, string? expectedProfileId = null, bool requireCurrent = false, bool restoreAdbBinding = false,
+        Func<bool>? stillRequested = null)
     {
         var live = result.Device;
         if (live.State != "device" || IsRetiring(live) || IsAmbiguous(live, result.Devices)
@@ -461,7 +462,7 @@ internal sealed class AndroidConnectionManager
             if (unresolved.Length == 1) { expectedProfileId = unresolved[0].Profile.Id; alias = unresolved[0].Alias; }
         }
         return store.BindExplicit(live, expectedProfileId, expectedRevision, migrate, alias,
-            requireCurrent ? () => ReferenceEquals(result.Devices, CurrentRaw) && !IsRetiring(live)
+            requireCurrent ? () => stillRequested?.Invoke() != false && ReferenceEquals(result.Devices, CurrentRaw) && !IsRetiring(live)
                 && (selected == null || store.Profile.Id == selected) : null, result.WirelessAddress, restoreAdbBinding);
     }
 

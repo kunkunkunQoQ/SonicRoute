@@ -25,6 +25,9 @@ internal static partial class ConfigurationTransfer
         Dictionary<string, SavedPlaybackSelection>? Playback, Dictionary<string, byte[]>? Languages,
         Dictionary<string, byte[]> Icons, Dictionary<Guid, byte[]> Backgrounds, bool HasUnsupportedSection)
     {
+#if SONICROUTE_PLUGINS
+        internal PluginPreferences[]? Plugins { get; init; }
+#endif
 #if SONICROUTE_PHONE
         internal byte[]? AndroidAudio { get; init; }
         internal AndroidPhoneStore.TransferLibrary? AndroidPhones { get; init; }
@@ -43,7 +46,7 @@ internal static partial class ConfigurationTransfer
         settings.AdditionalFields?.Remove("AutoRules");
         settings.LastUpdateCheckUtc = default;
         settings.AutoStart = settings.AutoStartStore = false;
-        settings.AirPlayRequireCode = false;
+        settings.AirPlayRequireCode = true;
         var icons = AppIconFiles.ExportAssets(settings);
         var backgrounds = new Dictionary<Guid, byte[]>();
         foreach (bool shared in new[] { false, true })
@@ -142,6 +145,10 @@ internal static partial class ConfigurationTransfer
         if (portable && root.TryGetProperty("AndroidPhones", out var androidPhones))
             result = result with { AndroidPhones = AndroidPhoneStore.ReadTransfer(androidPhones) };
 #endif
+#if SONICROUTE_PLUGINS
+        if (portable && root.TryGetProperty("Plugins", out var plugins))
+            result = result with { Plugins = plugins.Deserialize(PluginJson.Default.PluginPreferencesArray) ?? throw new JsonException() };
+#endif
         if (portable) ValidateEditionSections(root);
         return result;
     }
@@ -154,6 +161,9 @@ internal static partial class ConfigurationTransfer
 #if !SONICROUTE_PHONE
         if (root.TryGetProperty("WindowsLink", out _)) return true;
 #endif
+#if !SONICROUTE_PLUGINS
+        if (root.TryGetProperty("Plugins", out _)) return true;
+#endif
         return false;
     }
 
@@ -164,7 +174,18 @@ internal static partial class ConfigurationTransfer
     {
         string path = StagedPath(id);
         Directory.CreateDirectory(ConfigurationFiles.BackupDirectory);
-        ConfigurationFiles.WriteAtomic(path, output => output.Write(source.Source));
+        ConfigurationFiles.WriteAtomic(path, output =>
+        {
+#if SONICROUTE_PLUGINS
+            if (source.Plugins != null) { output.Write(source.Source); return; }
+#endif
+            using var json = JsonDocument.Parse(WithoutBom(source.Source));
+            if (!json.RootElement.TryGetProperty("Plugins", out _)) { output.Write(source.Source); return; }
+            using var writer = new Utf8JsonWriter(output);
+            writer.WriteStartObject();
+            foreach (var field in json.RootElement.EnumerateObject()) if (field.Name != "Plugins") field.WriteTo(writer);
+            writer.WriteEndObject();
+        });
     }
 
     internal static void Discard(string id)
@@ -201,7 +222,8 @@ internal static partial class ConfigurationTransfer
         }
         else
         {
-            settings.AutoStart = settings.AutoStartStore = settings.AirPlayRequireCode = false;
+            settings.AutoStart = settings.AutoStartStore = false;
+            settings.AirPlayRequireCode = true;
             settings.LastUpdateCheckUtc = default;
         }
 
@@ -243,6 +265,9 @@ internal static partial class ConfigurationTransfer
                 if (unsafeIds?.Contains(rule.Id) == true) rule.Enabled = false;
             ReplaceJsonDirectory(replacements, "Automation", AutoRuleStore.SerializeTransfer(restored));
         }
+#if SONICROUTE_PLUGINS
+        if (source.Plugins != null) PluginPreferences.Restore(source.Plugins, replacements);
+#endif
         if (source.Playback != null) replacements.Add(PlaybackFile, SavedPlaybackStore.SerializeTransfer(source.Playback));
         if (source.Languages != null) ReplaceJsonDirectory(replacements, "Lang", source.Languages);
 #if SONICROUTE_PHONE
@@ -327,7 +352,7 @@ internal static partial class ConfigurationTransfer
         {
             foreach (var step in rule.CloneSteps())
             {
-                if ((step.Action is AutoRuleAction.LaunchProgram or AutoRuleAction.RunPowerShell) && unsafeIds.Add(rule.Id))
+                if ((step.Action is AutoRuleAction.LaunchProgram or AutoRuleAction.RunPowerShell or AutoRuleAction.Plugin) && unsafeIds.Add(rule.Id))
                     queue.Enqueue(rule.Id);
                 if (step.Action != AutoRuleAction.ExecuteRule) continue;
                 if (!dependents.TryGetValue(step.TargetRuleId, out var parents)) dependents.Add(step.TargetRuleId, parents = []);

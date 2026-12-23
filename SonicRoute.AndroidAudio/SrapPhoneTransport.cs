@@ -42,8 +42,10 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     private readonly Dictionary<string, ConnectionAttempt> attempts = new(StringComparer.Ordinal);
     private readonly Dictionary<string, CancellationTokenSource> retries = new(StringComparer.Ordinal);
     private readonly HashSet<string> pendingRecovery = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (string Pin, long Expires)> interruptedMirrors = new(StringComparer.Ordinal);
     internal bool IsDialing(string id) { lock (gate) return attempts.ContainsKey(id); }
     internal event Action? Changed;
+    internal event Action<string, SrapSession, string, string, string?>? SharingRequestStateChanged;
 
     internal SrapPhoneTransport(AndroidPhoneStore store, string directory,
         Func<CancellationToken, IAsyncEnumerable<bool>>? watchServices = null, Func<bool>? hasDiscoveryInterface = null,
@@ -232,7 +234,11 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
     internal void Close(string id, bool reconnect = false)
     {
         Attachment? attachment;
-        lock (gate) online.Remove(id, out attachment);
+        lock (gate)
+        {
+            interruptedMirrors.Remove(id);
+            online.Remove(id, out attachment);
+        }
         if (attachment != null)
         {
             attachment.Session.Dispose();
@@ -252,6 +258,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         lock (gate)
         {
             revoked.Add((id, fingerprint));
+            interruptedMirrors.Remove(id);
             if (online.TryGetValue(id, out var live) && live.Fingerprint == fingerprint) online.Remove(id, out removed);
         }
         removed?.Session.Dispose();
@@ -286,6 +293,9 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             BoundAdbKey = current.LastDevice.IsApp ? null : AndroidDeviceIdentity.Key(current.LastDevice)
         };
         var attachment = new Attachment(device, current.AppPublicKeySha256!, session);
+        string profileId = current.Id;
+        void OnSharingState(string kind, string state, string? reason) =>
+            SharingRequestStateChanged?.Invoke(profileId, session, kind, state, reason);
         Attachment? prior;
         lock (gate)
         {
@@ -296,8 +306,9 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             online.Add(current.Id, attachment);
             session.CapabilitiesChanged += OnCapabilities;
             session.CaptureTargetsChanged += OnCapabilities;
+            session.SharingRequestStateChanged += OnSharingState;
             monitors.RemoveWhere(t => t.IsCompleted);
-            monitors.Add(Task.Run(() => MonitorAsync(current.Id, attachment)));
+            monitors.Add(Task.Run(() => MonitorAsync(current.Id, attachment, OnSharingState)));
         }
         prior?.Session.Dispose();
         // An operation racing admission can only use the attachment if the current
@@ -314,7 +325,22 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
 
     private void OnCapabilities() => Changed?.Invoke();
 
-    private async Task MonitorAsync(string id, Attachment attachment)
+    internal bool TakeMirrorRecovery(string id, AndroidDevice device)
+    {
+        lock (gate)
+        {
+            if (!interruptedMirrors.TryGetValue(id, out var pending) || !online.TryGetValue(id, out var current) ||
+                !ReferenceEquals(current.Device, device) || current.Session.Token.IsCancellationRequested) return false;
+            bool valid = current.Fingerprint == pending.Pin && Environment.TickCount64 < pending.Expires &&
+                current.Session.ScreenGrant == null;
+            // A replacement session can advertise the prompt in a later capability update.
+            if (valid && !current.Session.CanPromptSharing) return false;
+            interruptedMirrors.Remove(id);
+            return valid;
+        }
+    }
+
+    private async Task MonitorAsync(string id, Attachment attachment, Action<string, string, string?> onSharingState)
     {
         try
         {
@@ -325,6 +351,9 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
                 {
                     if (!online.TryGetValue(id, out var current) || !ReferenceEquals(current, attachment)) return;
                     online.Remove(id);
+                    if (attachment.Session.InterruptedMirror && error is null or "io_failure" or "timeout")
+                        interruptedMirrors[id] = (attachment.Fingerprint, Environment.TickCount64 + 45_000);
+                    else if (error is not (null or "io_failure" or "timeout")) interruptedMirrors.Remove(id);
                 }
                 if (error == "permission_lost")
                 {
@@ -340,6 +369,7 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         {
             attachment.Session.CapabilitiesChanged -= OnCapabilities;
             attachment.Session.CaptureTargetsChanged -= OnCapabilities;
+            attachment.Session.SharingRequestStateChanged -= onSharingState;
         }
     }
 
@@ -352,7 +382,8 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
         var client = new SrapClient(identity.Value);
         IPEndPoint? last = profile.LastAppAddress == null ? null : IPEndPoint.Parse(profile.LastAppAddress);
         if (last?.Port > 0 && await TryEndpoint(last).ConfigureAwait(false) is { } direct) return (direct, last);
-        var candidates = await (discovery?.Invoke() ?? discoverServices(cancel)).ConfigureAwait(false);
+        // The first browse is shared by multiple profiles. Cancel only this dial's wait.
+        var candidates = await (discovery?.Invoke().WaitAsync(cancel) ?? discoverServices(cancel)).ConfigureAwait(false);
         // A fresh announcement can arrive after the saved port failed during startup.
         // Prefer a changed port on that host, then retry the advertised old port once.
         foreach (var endpoint in candidates.Take(16).Select(c => IPEndPoint.TryParse(c.Address, out var address) ? address : null)
@@ -394,6 +425,8 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
             trustSnapshotRevision = revision;
             if (trustedProfiles.SetEquals(trusted)) return;
             trustedProfiles = trusted;
+            foreach (var id in interruptedMirrors.Keys.ToArray())
+                if (!trusted.Any(p => p.Id == id && p.Pin == interruptedMirrors[id].Pin)) interruptedMirrors.Remove(id);
             foreach (var (id, retry) in retries)
                 if (!trusted.Any(p => p.Id == id)) retry.Cancel();
             var retiredIds = online.Where(pair => !trusted.Any(p => p.Id == pair.Key && p.Pin == pair.Value.Fingerprint))
@@ -424,13 +457,16 @@ internal sealed class SrapPhoneTransport : IAsyncDisposable
 
     internal void OnNetworkAddressChanged()
     {
+        Attachment[] connected;
         lock (gate)
         {
             if (closed || browsing == null) return;
             networkRevision++;
+            connected = online.Values.ToArray();
             if (browser == null && hasDiscoveryInterface()) StartBrowseLocked();
         }
         Signal();
+        foreach (var item in connected) _ = item.Session.CheckDisplayAfterNetworkChangeAsync();
     }
 
     private void StartBrowseLocked()

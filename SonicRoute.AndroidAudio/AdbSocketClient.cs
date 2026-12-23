@@ -49,8 +49,8 @@ public sealed class AdbSocketClient : IAdbTransport
             var stream = client.GetStream();
             await SendRequestAsync(stream, "host:version", probeTimeout.Token).ConfigureAwait(false);
             await ReadStatusAsync(stream, probeTimeout.Token).ConfigureAwait(false);
-            _ = await ReadLengthPrefixedUtf8Async(stream, 64, probeTimeout.Token).ConfigureAwait(false);
-            return true;
+            string version = await ReadLengthPrefixedUtf8Async(stream, 64, probeTimeout.Token).ConfigureAwait(false);
+            return int.TryParse(version, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int protocol) && protocol > 0;
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception ex) when (ex is SocketException or IOException or OperationCanceledException or InvalidDataException)
@@ -542,13 +542,21 @@ public sealed class AdbSocketClient : IAdbTransport
     {
         ArgumentException.ThrowIfNullOrEmpty(address);
         ArgumentException.ThrowIfNullOrEmpty(password);
-        using var client = await ConnectAsync(_endpoint, token).ConfigureAwait(false);
-        using var cancelReg = RegisterSocketAbort(client, token);
-        var stream = client.GetStream();
-        // AOSP ADB wire order places password first because IP:port / [IPv6]:port contains colons.
-        await SendRequestAsync(stream, $"host:pair:{password}:{address}", token).ConfigureAwait(false);
-        await ReadStatusAsync(stream, token).ConfigureAwait(false);
-        return await ReadTwoStageOrLengthStringAsync(stream, 64 * 1024, token).ConfigureAwait(false);
+        try
+        {
+            using var client = await ConnectAsync(_endpoint, token).ConfigureAwait(false);
+            using var cancelReg = RegisterSocketAbort(client, token);
+            var stream = client.GetStream();
+            // AOSP places the password first because IPv6 endpoints contain colons.
+            await SendRequestAsync(stream, $"host:pair:{password}:{address}", token).ConfigureAwait(false);
+            await ReadStatusAsync(stream, token).ConfigureAwait(false);
+            string result = await ReadTwoStageOrLengthStringAsync(stream, 64 * 1024, token).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (result.Contains('\uFFFD')) throw new InvalidDataException("Invalid UTF-8 in ADB pairing response.");
+            return result;
+        }
+        catch (Exception error) when (token.IsCancellationRequested && error is IOException or ObjectDisposedException or SocketException)
+        { throw new OperationCanceledException("ADB pairing cancelled.", error, token); }
     }
 
     public Task<string> ConnectAsync(string address, CancellationToken token)
@@ -641,7 +649,7 @@ public sealed class AdbSocketClient : IAdbTransport
         }
         finally
         {
-            ArrayPool<byte>.Shared.Return(packet);
+            ArrayPool<byte>.Shared.Return(packet, clearArray: request.StartsWith("host:pair:", StringComparison.Ordinal));
         }
     }
 

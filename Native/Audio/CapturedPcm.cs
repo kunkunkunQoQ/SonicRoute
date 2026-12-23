@@ -5,24 +5,25 @@ internal readonly record struct CaptureTiming(long Arrival, long SampleTime, lon
     internal long EarliestTime => Math.Min(Arrival, SampleTime);
 }
 
-// One copy from WASAPI. Each queued sink retains a reference and returns it after
-// use, so fan-out never copies a packet per device or borrows a WASAPI buffer.
+// One 32-bit IEEE Float copy from WASAPI. Each queued sink retains a reference and
+// returns it after use, so fan-out never copies a packet per device, borrows a WASAPI
+// buffer, or incurs intermediate 16-bit PCM quantization loss.
 internal sealed class CapturedPcmPool
 {
     private readonly CapturedPcm?[] _free = new CapturedPcm[12];
 
-    internal CapturedPcm Rent(int length, CaptureTiming timing, bool silent)
+    internal CapturedPcm Rent(int frames, CaptureTiming timing, bool silent)
     {
         for (int i = 0; i < _free.Length; i++)
         {
             if (Volatile.Read(ref _free[i]) == null) continue;
             if (Interlocked.Exchange(ref _free[i], null) is { } found)
             {
-                found.Initialize(length, timing, silent);
+                found.Initialize(frames, timing, silent);
                 return found;
             }
         }
-        return new CapturedPcm(this, length, timing, silent);
+        return new CapturedPcm(this, frames, timing, silent);
     }
 
     internal void Return(CapturedPcm packet)
@@ -35,26 +36,29 @@ internal sealed class CapturedPcmPool
 
 internal sealed class CapturedPcm
 {
-    internal const int SampleRate = 48_000, FrameBytes = 4;
+    internal const int SampleRate = 48_000, Channels = 2, FrameBytes = 8, Pcm16FrameBytes = 4;
     private readonly CapturedPcmPool _pool;
     private int _references;
-    private int _length;
-    internal byte[] Buffer { get; private set; } = [];
-    internal ReadOnlyMemory<byte> Bytes => Buffer.AsMemory(0, _length);
-    internal int Frames => _length / FrameBytes;
+    private int _sampleCount;
+    internal float[] Samples { get; private set; } = [];
+    internal ReadOnlySpan<float> Span => Samples.AsSpan(0, _sampleCount);
+    internal ReadOnlyMemory<float> Memory => Samples.AsMemory(0, _sampleCount);
+    internal int SampleCount => _sampleCount;
+    internal int Frames => _sampleCount / Channels;
     internal CaptureTiming Timing { get; private set; }
     internal bool Silent { get; private set; }
 
-    internal CapturedPcm(CapturedPcmPool pool, int length, CaptureTiming timing, bool silent)
+    internal CapturedPcm(CapturedPcmPool pool, int frames, CaptureTiming timing, bool silent)
     {
         _pool = pool;
-        Initialize(length, timing, silent);
+        Initialize(frames, timing, silent);
     }
 
-    internal void Initialize(int length, CaptureTiming timing, bool silent)
+    internal void Initialize(int frames, CaptureTiming timing, bool silent)
     {
-        if (Buffer.Length < length) Buffer = new byte[Math.Max(4096, length)];
-        (_length, Timing, Silent, _references) = (length, timing, silent, 1);
+        int sampleCount = checked(frames * Channels);
+        if (Samples.Length < sampleCount) Samples = new float[Math.Max(2048, sampleCount)];
+        (_sampleCount, Timing, Silent, _references) = (sampleCount, timing, silent, 1);
     }
 
     internal void MarkSilent() => Silent = true;

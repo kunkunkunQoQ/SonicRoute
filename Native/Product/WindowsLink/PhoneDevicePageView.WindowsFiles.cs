@@ -13,6 +13,7 @@ internal sealed partial class PhoneDevicePageView
     private CancellationTokenSource? _windowsFileInfoRequest;
     private WindowsRemoteBrowser? _windowsBrowser;
     private readonly Dictionary<string, WindowsFileEntry> _windowsEntries = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _windowsSharedRoots = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<AndroidStorageFile> _windowsRows = [];
     private bool _windowsMore;
 
@@ -79,13 +80,17 @@ internal sealed partial class PhoneDevicePageView
         y = RenderWindowsDevice(g, t, x, y, w, peer);
         if (_actions.Host.Windows is not { } link || link.FindTrust(peer.Id) == null) return y;
         bool online = _windowsFilePeer?.SupportsFiles == true;
+        bool remoteDisabled = online && _windowsFileInfo is { FileSharingEnabled: false };
+        bool canUseRemoteFiles = online && !remoteDisabled;
         string local;
         try { local = link.Files.ReceiveFolder(peer.Id); }
         catch (Exception) { local = WindowsFileText.Error(WindowsFileError.Folder); }
-        string remote = _windowsFileInfo?.ReceiveFolder is { Length: > 0 } known
-            ? AndroidFileTransfer.EscapeUnsafeCharacters(known, fullPath: true) : "—";
+        string remote = remoteDisabled
+            ? L10n.T("WindowsLink.Off")
+            : _windowsFileInfo?.ReceiveFolder is { Length: > 0 } known
+                ? AndroidFileTransfer.EscapeUnsafeCharacters(known, fullPath: true) : "—";
         var status = link.Files.Transfers.Get(peer.Id);
-        y = RenderFileTransferCard(g, t, x, y, w, new FileCardData(online ? "" : null, online, remote, local, status, Windows: true));
+        y = RenderFileTransferCard(g, t, x, y, w, new FileCardData(canUseRemoteFiles ? "" : null, canUseRemoteFiles, remote, local, status, Windows: true, RemoteDisabled: remoteDisabled));
         if (_showFileBrowser) return y;
         if (peer.Connected && !online)
         {
@@ -94,7 +99,107 @@ internal sealed partial class PhoneDevicePageView
             g.DrawText(unsupported, new UiRect(x + DeviceCardPadding, y, w - 2 * DeviceCardPadding, height), t.TextSecondary, 12f, wrap: true);
             y += height + DeviceCardGap;
         }
+        y = RenderWindowsFilePermissionsCard(g, t, link, x, y, w);
         return y;
+    }
+
+    private string[]? _shareDrives;
+
+    private void ToggleShare(WindowsLink link, string path, bool remove)
+    {
+        string normalized;
+        try { normalized = WindowsFileTree.LocalFolder(path); }
+        catch (WindowsFileException error) { _actions.ShowNotice(WindowsFileText.Error(error.Code)); return; }
+        if (link.SharedFolders.Contains(normalized, StringComparer.OrdinalIgnoreCase))
+        {
+            if (remove) RunWindows(() => Task.Run(() => link.RemoveSharedFolder(normalized)));
+            return;
+        }
+        if (normalized.Equals(Path.GetPathRoot(Environment.SystemDirectory), StringComparison.OrdinalIgnoreCase) &&
+            !NativeDialogs.Confirm(_actions.OwnerWindow.Handle, L10n.T("WindowsLink.File.AddSharedFolder"),
+                string.Format(L10n.T("WindowsLink.File.SystemDrive"), normalized))) return;
+        RunWindows(() => Task.Run(() => link.AddSharedFolder(normalized)));
+    }
+
+    private float RenderWindowsFilePermissionsCard(D2dTarget g, UiThemePalette theme, WindowsLink link, float x, float y, float w)
+    {
+        const float pad = DeviceCardPadding, switchW = 40f, folderRowH = 34f;
+        float inner = MathF.Max(1f, w - 2f * pad);
+        bool enabled = link.FileSharingEnabled;
+        var folders = link.SharedFolders;
+
+        string title = L10n.T("WindowsLink.File.PermissionsTitle");
+        string desc = L10n.T("WindowsLink.File.PermissionsHint");
+        float descH = PhoneTextHeight(desc, inner);
+
+        var drives = _shareDrives ??= Environment.GetLogicalDrives().Where(WindowsFileTree.LocalDrive).ToArray();
+        int perRow = Math.Max(1, (int)(inner / 58));
+        float driveHeight = 34 * ((drives.Length + perRow - 1) / perRow);
+        float listHeaderH = 28f;
+        string noFoldersText = L10n.T("WindowsLink.File.NoSharedFolders");
+        float foldersBodyH = folders.Length == 0
+            ? PhoneTextHeight(noFoldersText, inner)
+            : folders.Length * folderRowH;
+        float cardH = pad * 2f + 26f + 6f + descH + 12f + listHeaderH + 8f + driveHeight + foldersBodyH;
+
+        var card = new UiRect(x, y, w, cardH);
+        UiPrimitives.DrawCard(g, theme, card, DeviceCardRadius);
+
+        float cx = x + pad;
+        float cy = y + pad;
+        var toggle = new UiRect(card.Right - pad - switchW, cy + 1f, switchW, 24f);
+        UiPrimitives.DrawSwitch(g, theme, _hit, "windowslink.filesharing", toggle, enabled, !_windowsBusy);
+        _hit.DescribeControl("windowslink.filesharing", toggle, title, UiAccessibleRole.CheckBox, enabled, !_windowsBusy);
+        g.DrawText(title, new UiRect(cx, cy, MathF.Max(20f, toggle.X - cx - 10f), 26f),
+            theme.TextPrimary, DeviceHeadingSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        cy += 32f;
+
+        DrawHint(g, theme, "windowslink.filesharing.hint", new UiRect(cx, cy, inner, descH), desc);
+        cy += descH + 12f;
+
+        string listTitle = L10n.T("WindowsLink.File.SharedFoldersTitle") + (folders.Length > 0 ? $" ({folders.Length})" : "");
+        string addLabel = L10n.T("WindowsLink.File.AddSharedFolder");
+        float addW = MathF.Min(inner * 0.48f, UiPrimitives.MeasureSecondaryButtonWidth(addLabel, 11.5f, hasIcon: true, minWidth: 96f));
+        g.DrawText(listTitle, new UiRect(cx, cy, MathF.Max(20f, inner - addW - 8f), listHeaderH),
+            theme.TextPrimary, 12.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        UiPrimitives.DrawSecondaryButton(g, theme, _hit, "windowslink.addshare",
+            new UiRect(card.Right - pad - addW, cy, addW, listHeaderH), addLabel,
+            enabled: !_windowsBusy && folders.Length < WindowsLinkProtocol.MaxSharedFolders, fontSize: 11.5f, icon: UiIcon.Folder);
+        cy += listHeaderH + 8f;
+        for (int i = 0; i < drives.Length; i++)
+        {
+            var rect = new UiRect(cx + 58 * (i % perRow), cy + 34 * (i / perRow), 52, 27);
+            string id = "windowslink.drive:" + drives[i];
+            bool shared = folders.Contains(drives[i], StringComparer.OrdinalIgnoreCase);
+            bool canChange = !_windowsBusy && (shared || folders.Length < WindowsLinkProtocol.MaxSharedFolders);
+            UiPrimitives.DrawSecondaryButton(g, theme, _hit, id, rect, drives[i], active: shared, enabled: canChange);
+            _hit.DescribeControl(id, rect, listTitle + " " + drives[i], UiAccessibleRole.CheckBox, shared, canChange);
+        }
+        cy += driveHeight;
+
+        if (folders.Length == 0)
+        {
+            DrawHint(g, theme, "windowslink.sharedfolders.empty", new UiRect(cx, cy, inner, foldersBodyH), noFoldersText);
+        }
+        else
+        {
+            for (int i = 0; i < folders.Length; i++)
+            {
+                if (i > 0)
+                    g.DrawLine(cx, cy, card.Right - pad, cy, theme.Border.WithAlphaFraction(0.5f), 1f, roundCaps: false);
+                string folderPath = AndroidFileTransfer.EscapeUnsafeCharacters(folders[i], fullPath: true);
+                var removeRect = new UiRect(card.Right - pad - 28f, cy + 3f, 28f, 28f);
+                UiPrimitives.DrawGhostIconButton(g, theme, _hit, "windowslink.unshare:" + i, removeRect,
+                    UiIcon.Close, 12f, enabled: !_windowsBusy, tooltip: L10n.T("WindowsLink.File.RemoveSharedFolder"));
+                var pathRect = new UiRect(cx, cy, MathF.Max(20f, removeRect.X - cx - 8f), folderRowH);
+                g.DrawText(folderPath, pathRect, theme.TextPrimary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                if (PhoneTextWidth(folderPath, 12f) > pathRect.Width)
+                    _hit.Add("windowslink.sharedfolder.tip:" + i, pathRect, UiCursorKind.Arrow, folderPath);
+                cy += folderRowH;
+            }
+        }
+
+        return card.Bottom + DeviceCardGap;
     }
 
     private bool HandleWindowsFileAction(string id, UiRect bounds)
@@ -113,10 +218,7 @@ internal sealed partial class PhoneDevicePageView
                     SendWindowsFiles([send]);
                 return true;
             case "phone.browsefiles":
-                if (peer != null) OpenWindowsPicker(chooseFolder: false);
-                return true;
-            case "phone.remotefolder":
-                if (peer != null) OpenWindowsPicker(chooseFolder: true);
+                if (peer != null && _windowsFileInfo?.FileSharingEnabled != false) OpenWindowsPicker();
                 return true;
             case "phone.localfolder":
                 string? currentPath = record.ReceiveFolder;
@@ -152,20 +254,11 @@ internal sealed partial class PhoneDevicePageView
                     }, selectAll: true, maxLength: WindowsFileTree.MaxFolderPath);
                 return true;
             case "phone.rfileact":
-                if (peer != null && _showFileBrowser && !_remoteLoading && _remoteError == null)
+                if (peer != null && _showFileBrowser && !_remoteLoading && _remoteError == null && _selectedRemoteFiles.Count > 0)
                 {
-                    if (_choosingPhoneFolder)
-                    {
-                        string path = _remoteFolder;
-                        if (path.Length != 0)
-                            SetWindowsReceiveFolder(() => files.SetRemoteReceiveFolderAsync(peer, path, peer.Token), peer, _windowsBrowser);
-                    }
-                    else if (_selectedRemoteFiles.Count > 0)
-                    {
-                        var entries = _selectedRemoteFiles.Select(name => _windowsEntries[name]).ToArray();
-                        if (files.StartPull(peer, _remoteFolder, entries, out _)) CloseAndroidPicker();
-                        else _actions.ShowNotice(WindowsFileText.Error(WindowsFileError.Busy));
-                    }
+                    var entries = _selectedRemoteFiles.Select(name => _windowsEntries[name]).ToArray();
+                    if (files.StartPull(peer, _remoteFolder, entries, out _)) CloseAndroidPicker();
+                    else _actions.ShowNotice(WindowsFileText.Error(WindowsFileError.Busy));
                 }
                 return true;
         }
@@ -219,7 +312,7 @@ internal sealed partial class PhoneDevicePageView
     private void RenderWindowsBrowsePath(D2dTarget g, UiThemePalette t, UiRect box)
     {
         const string tag = "phone.filepath";
-        string path = _remoteFolder.Length == 0 ? L10n.T("WindowsLink.File.Computer")
+        string path = _remoteFolder.Length == 0 ? L10n.T("WindowsLink.File.SharedRoots")
             : AndroidFileTransfer.EscapeUnsafeCharacters(_remoteFolder, fullPath: true);
         UiPrimitives.DrawTextBox(g, t, _hit, tag, box, _actions.ActiveInlineEditTag == tag ? "" : path,
             focused: _actions.ActiveInlineEditTag == tag);
@@ -228,13 +321,18 @@ internal sealed partial class PhoneDevicePageView
 
     private void GoUpWindows()
     {
-        LoadWindowsFolder(_remoteFolder.Length <= 3 ? "" : Path.GetDirectoryName(_remoteFolder) ?? "");
+        if (_remoteFolder.Length <= 3 || _windowsSharedRoots.Contains(_remoteFolder))
+        {
+            LoadWindowsFolder("");
+            return;
+        }
+        LoadWindowsFolder(Path.GetDirectoryName(_remoteFolder) ?? "");
     }
 
-    private void OpenWindowsPicker(bool chooseFolder)
+    private void OpenWindowsPicker()
     {
-        _choosingPhoneFolder = chooseFolder;
-        LoadWindowsFolder(chooseFolder ? _windowsFileInfo?.ReceiveFolder ?? "" : "", useComputerOnInvalidPath: true);
+        _choosingPhoneFolder = false;
+        LoadWindowsFolder("", useComputerOnInvalidPath: true);
     }
 
     private void LoadWindowsFolder(string address, bool useComputerOnInvalidPath = false)
@@ -283,6 +381,13 @@ internal sealed partial class PhoneDevicePageView
                 else _remoteError = error;
                 _windowsMore = page?.More == true;
                 if (page != null)
+                {
+                    if (_remoteFolder.Length == 0)
+                    {
+                        _windowsSharedRoots.Clear();
+                        foreach (var rootEntry in page.Entries)
+                            if (rootEntry.Location is { Length: > 0 } loc) _windowsSharedRoots.Add(loc);
+                    }
                     foreach (var item in page.Entries.Where(item => !_choosingPhoneFolder || item.Directory)
                         .OrderBy(item => item.Location is { Length: 3 }).ThenBy(item => !item.Directory)
                         .ThenBy(item => item.Name, StringComparer.CurrentCultureIgnoreCase))
@@ -293,11 +398,12 @@ internal sealed partial class PhoneDevicePageView
                                 {
                                     "Desktop" => L10n.T("WindowsLink.File.Desktop"),
                                     "Downloads" => L10n.T("WindowsLink.File.Downloads"),
-                                    _ => item.Name
+                                    _ => AndroidFileTransfer.EscapeUnsafeCharacters(item.Name)
                                 },
                                 Size = (ulong)item.Length,
                                 Modified = item.Modified
                             });
+                }
                 if (_active) _actions.Invalidate();
             });
         });

@@ -56,10 +56,9 @@ namespace SonicRoute.Updates
         {
             get
             {
-                if (Release == null || NotificationsDismissed) return false;
-                var version = UpdateProtocol.ParseReleaseVersion(Release.Tag);
-                return version > UpdateProtocol.ParseVersion(_version) &&
-                    version != UpdateProtocol.ParseReleaseVersion(ConfigService.Load().IgnoredUpdateVersion ?? "");
+                if (Release == null || NotificationsDismissed || UpdateProtocol.IsBeta(Release.Tag)) return false;
+                return UpdateProtocol.IsNewer(Release.Tag, _version) &&
+                    UpdateProtocol.ParseVersion(Release.Tag) != UpdateProtocol.ParseVersion(ConfigService.Load().IgnoredUpdateVersion ?? "");
             }
         }
 
@@ -102,17 +101,17 @@ namespace SonicRoute.Updates
             try
             {
                 _stopping.ThrowIfCancellationRequested();
+                Release = null; _payload = null;
                 State = UpdateState.Checking; Error = ""; Notify();
                 await RecordCheckAsync(manual).ConfigureAwait(false);
                 using var transport = new UpdateTransport(_handlerFactory?.Invoke());
                 var release = await transport.CheckAsync(_edition, UpdateBootstrap.Architecture,
-                    _version, manual ? _stopping : automaticToken).ConfigureAwait(false);
-                bool newer = UpdateProtocol.ParseReleaseVersion(release.Tag) > UpdateProtocol.ParseVersion(_version);
+                    _version, manual ? _stopping : automaticToken, includeBeta: manual).ConfigureAwait(false);
+                bool newer = UpdateProtocol.IsNewer(release.Tag, _version);
                 notes = newer ? release.Notes : "";
                 // Application state retains only install metadata. Notes belong to the open UI;
                 // its existing WindowUiLifetime/ReleaseDeferredPages release all owning references.
                 Release = new UpdateRelease { Tag = release.Tag, Url = release.Url, Package = release.Package, Asset = release.Asset };
-                _payload = null;
                 State = !newer ? UpdateState.Latest
                     : Release.Package == null ? UpdateState.MissingPackage : UpdateState.Available;
                 if (State == UpdateState.Available && Release.Package != null)

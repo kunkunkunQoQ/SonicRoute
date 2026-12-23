@@ -1,11 +1,16 @@
 namespace SonicRoute.AndroidAudio;
 
+// A filter may rent a replacement packet. Null keeps the original span untouched.
+internal delegate float[]? PcmFilter(ReadOnlySpan<float> samples, string? edge);
+
 // One level per logical source, not per decoder. A host with a live group index
 // supplies a lock-free read; standalone sessions can update the shared scalar.
 internal sealed class PcmGroupLevel(Func<string?, (float Group, float? Mirror)>? read = null,
     Func<string, string?>? stableSink = null)
 {
     private volatile float _value = 1;
+    internal PcmFilter? Filter { get; init; }
+    internal Func<AndroidPcmSource, string?, IPcmPlayer?>? Player { get; init; }
     internal (float Group, float? Mirror) Read(string? sink) => read?.Invoke(sink) ?? (_value, null);
     internal string? Bind(string id) => stableSink == null ? id : stableSink(id);
     internal float Value
@@ -99,12 +104,12 @@ internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeF
         Volatile.Write(ref _audible, audible);
     }
     internal void ClearBuffers() { foreach (var o in Volatile.Read(ref _outputs)) o.Pcm.Clear(); }
-    internal void Write(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics, AndroidPcmSource primary)
+    internal void Write(ReadOnlySpan<float> samples, (int NonSilent, float Peak) metrics, AndroidPcmSource primary, ReadOnlySpan<float> raw = default)
     {
         foreach (var output in Volatile.Read(ref _audible))
         {
             output.Pcm.HeaderGain = primary.HeaderGain;
-            output.Pcm.WriteMeasured(samples, metrics);
+            output.Pcm.WriteMeasured(samples, metrics, raw);
         }
     }
     internal async Task ApplyAsync(string[] desired, Func<AndroidPcmSource, string, CancellationToken, IPcmPlayer> create,
@@ -141,6 +146,7 @@ internal sealed class PcmOutputMirrors(Func<Predicate<IPcmPlayer>, Task> removeF
                         Volume = volume,
                         GroupLevel = GroupLevel,
                         GroupSink = GroupLevel.Bind(id),
+                        OutputId = id,
                         MirrorGain = mirrorGain,
                         SmartVolume = smart,
                         HeaderGain = headerGain

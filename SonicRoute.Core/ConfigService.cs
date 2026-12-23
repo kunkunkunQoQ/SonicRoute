@@ -36,6 +36,24 @@ namespace SonicRoute.Core
         internal BackgroundPanelPositions Clamped() => new(Quick?.Clamped(), Extra?.Clamped(), Device?.Clamped());
     }
 
+    public readonly record struct MainWindowPlacement(int Left, int Top, int Width, int Height, bool Maximized = false)
+    {
+        public const int MinDimension = 100;
+        public const int MaxDimension = 16384;
+        public const int MinCoordinate = -100000;
+        public const int MaxCoordinate = 100000;
+
+        public MainWindowPlacement? Normalized() =>
+            Width > 0 && Height > 0
+                ? new MainWindowPlacement(
+                    MathEx.Clamp(Left, MinCoordinate, MaxCoordinate),
+                    MathEx.Clamp(Top, MinCoordinate, MaxCoordinate),
+                    MathEx.Clamp(Width, MinDimension, MaxDimension),
+                    MathEx.Clamp(Height, MinDimension, MaxDimension),
+                    Maximized)
+                : null;
+    }
+
     public sealed class CanvasPoint
     {
         public float X { get; set; }
@@ -143,8 +161,6 @@ namespace SonicRoute.Core
         private static bool SameVisibilityId(string hidden, string id) =>
             string.Equals(hidden, id, StringComparison.OrdinalIgnoreCase)
             || (AudioService.IsSystemDefault(id) && AudioService.IsSystemDefault(hidden));
-
-        public bool StartMinimized { get; set; } = true;
 
         /// <summary>Portable editions check once at startup when the last attempt is at least 24 hours old.</summary>
         public bool AutoCheckUpdates { get; set; } = false;
@@ -313,6 +329,10 @@ namespace SonicRoute.Core
         /// <summary>主窗口左侧导航栏默认折叠；启动时恢复上次保存的状态。</summary>
         public bool MainSidebarCollapsed { get; set; } = true;
 
+        /// <summary>主窗口正常位置（物理像素）、尺寸（DIP）与最大化状态；null 时居中显示默认大小。</summary>
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public MainWindowPlacement? MainWindowPlacement { get; set; }
+
         /// <summary>快速面板固定高度（px，350–850，默认 450）：展开/收起不改变；内容超出在应用区域滚动。</summary>
         public int QuickPanelHeight { get; set; } = 450;
 
@@ -324,7 +344,7 @@ namespace SonicRoute.Core
 
         public string AirPlayReceiverName { get; set; } = "";
         public int AirPlayVideoDecoder { get; set; }
-        public bool AirPlayRequireCode { get; set; }
+        public bool AirPlayRequireCode { get; set; } = true;
 
         /// <summary>额外音量面板仅显示保留的输出设备；独立于顶部切换系统默认设备开关。</summary>
         public bool PanelOutputVolumesRetainedOnly { get; set; } = false;
@@ -461,6 +481,7 @@ namespace SonicRoute.Core
             FixedAppName ??= "";
             AirPlayReceiverName ??= "";
             QuickPanelPosMode ??= "default";
+            MainWindowPlacement = MainWindowPlacement?.Normalized();
             MainBackgroundPosition = MainBackgroundPosition.Clamped();
             SharedBackgroundPosition = SharedBackgroundPosition.Clamped();
             SharedBackgroundPanelPositions = SharedBackgroundPanelPositions.Clamped();
@@ -841,8 +862,15 @@ namespace SonicRoute.Core
 #if NET10_0_OR_GREATER
             if (string.Equals(path, ConfigPath, StringComparison.Ordinal)) RememberDiskConfig(json);
 #endif
-            var cfg = JsonSerializer.Deserialize<AppConfig>(json, ReadContract)
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+                throw new JsonException("The configuration root must be an object.");
+            var cfg = document.RootElement.Deserialize<AppConfig>(ReadContract)
                 ?? throw new JsonException("The configuration root must be an object.");
+            // Existing profiles predating AirPlay PIN-by-default omit AirPlayRequireCode;
+            // keep their prior no-PIN setting untouched while new configs default to true.
+            if (!document.RootElement.TryGetProperty(nameof(AppConfig.AirPlayRequireCode), out _))
+                cfg.AirPlayRequireCode = false;
             return cfg;
         }
 

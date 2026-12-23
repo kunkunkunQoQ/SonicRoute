@@ -1,0 +1,22 @@
+{
+  "api": 1,
+  "id": "example.probe",
+  "name": "Route Probe",
+  "names": { "zh-CN": "路由探针" },
+  "version": "1.1",
+  "runtime": "process",
+  "entry": "Probe.exe",
+  "permissions": ["automation_action", "automation_trigger", "audio_sink", "osd.show"],
+  "settingsSchema": [
+    { "key": "mode", "name": "Report", "choices": ["Peak", "Frames"], "default": "Peak" }
+  ],
+  "nodes": [
+    { "id": "meter", "kind": "audio_sink", "name": "Probe · Monitor" },
+    { "id": "report", "kind": "automation_action", "name": "Report", "parameters": [
+      { "key": "scope", "name": "Scope", "choices": ["Audio", "Hello"], "default": "Audio" },
+      { "key": "prefix", "name": "Prefix", "type": "string", "maxLength": 32, "default": "" },
+      { "key": "notify", "name": "OSD", "type": "bool", "default": false }
+    ] },
+    { "id": "ready", "kind": "automation_trigger", "name": "Probe ready" }
+  ]
+}

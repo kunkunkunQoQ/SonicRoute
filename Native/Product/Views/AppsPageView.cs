@@ -76,8 +76,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private string? _pendingInput;
     private string DisplayedInput => _pendingInput ?? _nativeInput;
     private int _inputEditGen;
-#if SONICROUTE_PHONE
     private Task _externalOutputs = Task.CompletedTask;
+#if SONICROUTE_PHONE
     private bool _phoneSubscribed;
     private string? _externalPeakSourceId;
     private float _externalPeak;
@@ -161,6 +161,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     {
         if (_active) return;
         _active = true;
+        AudioDiagnostics.Changed += OnAudioDiagnosticsChanged;
 #if SONICROUTE_PHONE
         if (!_phoneSubscribed)
         {
@@ -178,6 +179,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     public void OnDeactivated()
     {
         _active = false;
+        AudioDiagnostics.Changed -= OnAudioDiagnosticsChanged;
         _pendingGroupRename = null;
         StopGroupPeak();
         if (_groupPress != null) EndGroupDrag(null);
@@ -199,6 +201,12 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             _actions.Host.Phone.Changed -= OnPhoneStoreChanged;
         }
 #endif
+    }
+
+    private void OnAudioDiagnosticsChanged()
+    {
+        if (!_active) return;
+        _actions.Host.TryPost(() => { if (_active) _actions.Invalidate(); });
     }
 
     public void ClosePopups()
@@ -345,6 +353,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         var cfg = _actions.Config;
         string stableKey = GetStableAppKey(app);
         if (cfg.AppCanvasLayouts.ContainsKey(stableKey) || Groups.For(app) != null) return true;
+        if (!string.IsNullOrWhiteSpace(app.AppIdentityKey) &&
+            (cfg.AppNames.ContainsKey(app.AppIdentityKey!) || AppIconFiles.GetFileName(cfg, app.AppIdentityKey!) != null))
+            return true;
         if (!string.IsNullOrWhiteSpace(app.ProcessName))
         {
             string proc = app.ProcessName!;
@@ -411,14 +422,14 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             if (Groups.CustomIcon(group) is not { } file) return new(null, Initial: group.Icon);
             return new(NativeAppIconService.GetCustomIcon(file, _appIconLoaded), UiIcon.Templates);
         }
-        bool hasCustomIcon = !string.IsNullOrWhiteSpace(app.ProcessName)
-            && AppIconFiles.GetFileName(_actions.Config, app.ProcessName!) != null;
+        bool hasCustomIcon = AppIconFiles.GetFileName(_actions.Config, app) != null;
         if (hasCustomIcon && NativeAppIconService.GetAppIcon(
             _actions.Config,
             (int)app.ProcessId,
             app.IconPath,
             app.ProcessName,
-            _appIconLoaded) is { } customBitmap)
+            _appIconLoaded,
+            app.IconKey) is { } customBitmap)
             return new(customBitmap);
 #if SONICROUTE_PHONE
         if (app.IsExternal && _actions.Host.Audio.ExternalAudio?.GetExternalIcon(app) is { } externalBitmap)
@@ -434,7 +445,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 (int)app.ProcessId,
                 app.IconPath,
                 app.ProcessName,
-                _appIconLoaded);
+                _appIconLoaded,
+                app.IconKey);
             if (resolved is { } nb) return new(nb);
         }
 
@@ -492,6 +504,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
                 // Read shared device endpoint volumes & mute states
                 var devVols = new Dictionary<string, (int Volume, bool Muted, bool Available)>(IdCmp);
+#if SONICROUTE_PLUGINS
+                foreach (var ep in outs)
+                    if (PluginHost.IsSink(ep.Id)) ReadEndpointVolumeInto(devVols, Flow.Render, ep.Id);
+#endif
                 if (winRender.Length > 0)
                 {
                     ReadEndpointVolumeInto(devVols, Flow.Render, AudioService.SystemDefaultDeviceId);
@@ -900,18 +916,25 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
 
 #if SONICROUTE_PHONE
+#if SONICROUTE_PLUGINS
+        if (!multi && primary.IsExternal && !PluginHost.IsSource(primary))
+#else
         if (!multi && primary.IsExternal)
+#endif
         {
             items.Add(UiMenuItem.Separator());
             items.Add(new UiMenuItem
             {
-                Text = L10n.T("Phone.StopReceivingApp"),
+                Text = L10n.T(ExternalAudioBridge.IsSystemStream(primary.ExternalSourceId) ? "Phone.StopPcAudioOnPhone" : "Phone.StopReceivingApp"),
                 Icon = UiIcon.Exit,
                 Click = () => _ = StopExternalAppAsync(primary),
             });
         }
 #endif
 
+#if SONICROUTE_PLUGINS
+        UiMenuItem.AddPlugin(items,"canvas.context_menu",primary.Identity);
+#endif
         _actions.ShowMenu(anchor, items);
     }
 
@@ -939,19 +962,20 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         });
     }
 
-    private void AddIconMenuItems(List<UiMenuItem> items, string key)
+    private void AddIconMenuItems(List<UiMenuItem> items, string key, string? legacyKey = null)
     {
         items.Add(new() { Text = L10n.T("AppIcons.Import"), Icon = UiIcon.Apps, Click = () => ImportCustomIcon(key) });
         items.Add(new() { Text = L10n.T("AppIcons.Reset"), Icon = UiIcon.Reset,
-            Enabled = AppIconFiles.GetFileName(_actions.Config, key) != null, Click = () => ResetCustomIcon(key) });
+            Enabled = AppIconFiles.GetFileName(_actions.Config, key, legacyKey) != null, Click = () => ResetCustomIcon(key, legacyKey: legacyKey) });
     }
 
     private void ShowAppIconContextMenu(AudioAppInfo app, UiRect anchor)
     {
         if (Groups.Find(app.AudioGroupId) is { } group) { ShowGroupMenu(group, anchor); return; }
-        if (string.IsNullOrWhiteSpace(app.ProcessName)) return;
+        string? iconKey = app.IconKey ?? app.ProcessName;
+        if (string.IsNullOrWhiteSpace(iconKey)) return;
         var items = new List<UiMenuItem>();
-        AddIconMenuItems(items, app.ProcessName);
+        AddIconMenuItems(items, iconKey, app.ProcessName);
         AddGroupOutputMenu(items, [app]);
         _actions.ShowMenu(anchor, items);
     }
@@ -1023,11 +1047,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             try
             {
                 Task<ControlReply> output;
-#if SONICROUTE_PHONE
                 if (app.IsExternal)
                     output = QueueExternalOutputs(app, [AudioService.SystemDefaultDeviceId]);
                 else
-#endif
                     output = _actions.Host.CurrentApp.SetOutputsAsync((int)app.ProcessId, AudioService.SystemDefaultDeviceId, [], FeedbackKind.AppsWarning);
                 var input = !app.IsExternal && resetMic ? QueueInputRoute((int)app.ProcessId, null) : Task.FromResult<string?>(null);
                 var reply = await output.ConfigureAwait(false);
@@ -1058,11 +1080,11 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private void BeginInlineRename()
     {
         if (_selectedApp?.AudioGroupId is { } group) { EditGroupName(group); return; }
-        if (_selectedApp == null || string.IsNullOrWhiteSpace(_selectedApp.ProcessName)) return;
-        string proc = _selectedApp.ProcessName!;
+        string? key = _selectedApp?.PersistenceKey;
+        if (_selectedApp == null || string.IsNullOrWhiteSpace(key)) return;
         var screenRect = WorldToScreen(_mainPorts.Rename);
         if (screenRect.IsEmpty) return;
-        _aliasEditor.Open("apps.rename", screenRect, proc, device: false, displayName: GetAppDisplayLabel(_selectedApp));
+        _aliasEditor.Open("apps.rename", screenRect, key, device: false, displayName: GetAppDisplayLabel(_selectedApp), legacyKey: _selectedApp.ProcessName);
     }
 
     private void BeginDeviceInlineRename(CanvasDeviceNode node)
@@ -1143,11 +1165,13 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
     }
 
-    private bool ResetCustomIcon(string key, bool notify = true)
+    private bool ResetCustomIcon(string key, bool notify = true, string? legacyKey = null)
     {
         string? previous = AppIconFiles.GetFileName(_actions.Config, key);
-        if (previous == null) return true;
-        if (!ConfigService.TrySetAppIcon(key, null))
+        string? targetKey = previous != null ? key : (!string.IsNullOrWhiteSpace(legacyKey) && AppIconFiles.GetFileName(_actions.Config, legacyKey!) != null ? legacyKey : null);
+        previous ??= targetKey != null ? AppIconFiles.GetFileName(_actions.Config, targetKey) : null;
+        if (previous == null || targetKey == null) return true;
+        if (!ConfigService.TrySetAppIcon(targetKey, null))
         {
             _actions.ShowNotice(L10n.T("AppIcons.SaveFailed"));
             return false;
@@ -1170,7 +1194,11 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         if (normalized.Length == 0) normalized = [AudioService.SystemDefaultDeviceId];
 
 #if SONICROUTE_PHONE
+#if SONICROUTE_PLUGINS
+        if (app.IsExternal && !PluginHost.IsSource(app) && ExternalAudioBridge.DefaultPrimaryConflict(app.ExternalSourceId, preferred, normalized))
+#else
         if (app.IsExternal && ExternalAudioBridge.DefaultPrimaryConflict(app.ExternalSourceId, preferred, normalized))
+#endif
         {
             _actions.ShowNotice(L10n.T("Group.DefaultPrimaryOnly"));
             return;
@@ -1212,11 +1240,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         if (app.AudioGroupId is { } groupId)
             write = Groups.Select(groupId, effectivePrimary, primaryOnly ? null : normalized);
         else
-#if SONICROUTE_PHONE
         if (app.IsExternal)
             write = QueueExternalOutputs(app, normalized, effectivePrimary);
         else
-#endif
         {
             int pid = (int)app.ProcessId;
             write = singleNativeSwitch && normalized.Length == 1
@@ -1287,7 +1313,6 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         SubmitOutputsChange(app, next, preferred, singleNativeSwitch: false);
     }
 
-#if SONICROUTE_PHONE
     private Task<ControlReply> QueueExternalOutputs(AudioAppInfo app, string[] outputs, string? preferred = null)
     {
         var previous = _externalOutputs;
@@ -1300,7 +1325,6 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _externalOutputs = write;
         return write;
     }
-#endif
 
     private const string OutputReadbackMismatch = "error: output_readback_mismatch";
 
@@ -1441,12 +1465,6 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private MirrorGainState GetForwardGain(string targetDeviceId) =>
         _mirrorGains.GetValueOrDefault(targetDeviceId, MirrorGainState.Default);
-
-    private void ApplyForwardVolume(string targetDeviceId, int percent, bool persist = true) =>
-        ChangeForwardGain(targetDeviceId, percent, persist: persist);
-
-    private void ToggleForwardMute(string targetDeviceId) =>
-        ChangeForwardGain(targetDeviceId, toggleMute: true);
 
     private void ChangeForwardGain(string targetDeviceId, int? percent = null, bool toggleMute = false,
         int? maximumVolumePercent = null, bool persist = true)
@@ -1647,7 +1665,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         return true;
     }
 
-    private static byte[] EncodePng64(byte[] bgra, int w, int h)
+    internal static byte[] EncodePng64(byte[] bgra, int w, int h)
     {
         int stride = w * 4;
         byte[] raw = new byte[(stride + 1) * h];

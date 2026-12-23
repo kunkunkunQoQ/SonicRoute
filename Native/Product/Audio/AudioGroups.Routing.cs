@@ -236,7 +236,7 @@ internal sealed partial class AudioGroups
     // A group is valid only as the primary. Never hand its address to audio policy,
     // phone output resolution, or a capture-forward sink.
     internal async Task<ControlReply?> SelectAppAsync(AudioAppInfo app, string preferred, string[]? selected,
-        GroupMember? offline = null)
+        GroupMember? offline = null, string? expectedGroup = null)
     {
         bool logical = AudioGroup.IsTarget(preferred);
         if (app.AudioGroupId != null || selected?.Any(s => AudioGroup.IsTarget(s) && !Ids.Equals(s, preferred)) == true)
@@ -245,6 +245,7 @@ internal sealed partial class AudioGroups
         string? key = offline?.Key ?? Key(app);
         if (key == null) return logical ? new("error: " + L10n.T("Group.Unstable")) : null;
         var (current, member) = _members.GetValueOrDefault(key);
+        if (expectedGroup != null && current?.Id != expectedGroup) return new("error: not_member");
         var pending = Direct(key);
         if (!logical && current == null && pending == null) return null;
         if (logical && Target(preferred) == null) return new("error: " + L10n.T("Group.Missing"));
@@ -513,6 +514,9 @@ internal sealed partial class AudioGroups
         // Resolve each phone once. A disconnect between two lookups must not
         // substitute a different primary or pass a null sink to the route writer.
         string? Resolve(string id) => AudioService.IsSystemDefault(id) ? outputs.Count != 0 ? id : null
+#if SONICROUTE_PLUGINS
+            : PluginHost.IsSink(id) ? PluginHost.Available(id) ? id : null
+#endif
             : PcRoutingApi.IsPhoneOutputDevice(id) ? Runtime(id) : outputs.Contains(id) ? id : null;
         var resolved = desired.Select(Resolve).ToArray();
         string? primary = resolved[0];

@@ -929,9 +929,9 @@ if ($Stage -in @('Preflight', 'Publish', 'FullPipeline')) {
 # Stage: Build
 if ($Stage -in @('Build', 'FullPipeline')) {
     if (!$SkipBuild) {
-        Write-Host "==> [Build] Invoking Build-PortableRelease.ps1 for the v$version release matrix..." -ForegroundColor Cyan
+        Write-Host "==> [Build] Invoking Build-PortableRelease.ps1 for the v$version Stable release matrix (plugins excluded)..." -ForegroundColor Cyan
         $buildScript = Join-Path $PSScriptRoot 'Build-PortableRelease.ps1'
-        & $buildScript -OutputDirectory $OutputDirectory
+        & $buildScript -OutputDirectory $OutputDirectory -Channel Stable
         if ($LASTEXITCODE -ne 0) {
             throw "Build-PortableRelease.ps1 failed with exit code $LASTEXITCODE"
         }

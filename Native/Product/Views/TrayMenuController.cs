@@ -77,6 +77,12 @@ internal sealed class TrayMenuController
         items.Add(output);
         items.Add(mic);
         items.Add(favorites);
+#if SONICROUTE_PLUGINS
+        UiMenuItem.AddPlugin(items,"tray.menu");
+        if (PluginUi.Active)
+            foreach (var page in PluginUi.Sidebar().Where(v => v.TrayShortcut))
+                items.Add(new() { Text = page.PageLabel, Icon = page.Nav.Icon, IconPath = page.Nav.Path, Click = () => page.Client.OpenPage(page.Id) });
+#endif
         items.Add(UiMenuItem.Separator());
         items.Add(new UiMenuItem
         {

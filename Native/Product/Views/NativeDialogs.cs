@@ -39,45 +39,59 @@ internal static unsafe class NativeDialogs
         }
     }
 
-    internal static string? BrowseFolder(nint owner, string title, string? initialPath = null)
+    internal static string? BrowseFolder(nint owner, string title, string? initialPath = null) =>
+        BrowseFolders(owner, title, multiple: false).FirstOrDefault();
+
+    internal static string[] BrowseFolders(nint owner, string title, bool multiple = true)
     {
         var clsid = new Guid("DC1C5A9C-E88A-4dde-A5A1-60F82A20AEF7");
         var iid = new Guid("d57c7288-d4ad-4768-be02-9d969532d960"); // IFileOpenDialog
-        if (CoCreateInstance(ref clsid, 0, 1 /*CLSCTX_INPROC_SERVER*/, ref iid, out nint dlg) < 0 || dlg == 0)
-            return null;
+        if (CoCreateInstance(ref clsid, 0, 1, ref iid, out nint dlg) < 0 || dlg == 0) return [];
+        nint results = 0;
         try
         {
-            // IFileDialog slots: GetOptions(10), SetOptions(9), SetTitle(17), Show(3), GetResult(20)
-            uint opts = 0;
-            ((delegate* unmanaged[Stdcall]<nint, uint*, int>)(*((void***)dlg))[10])(dlg, &opts);
-            opts |= 0x00000020u /*FOS_PICKFOLDERS*/ | 0x00000040u /*FOS_FORCEFILESYSTEM*/ | 0x00000008u /*FOS_NOCHANGEDIR*/;
-            ((delegate* unmanaged[Stdcall]<nint, uint, int>)(*((void***)dlg))[9])(dlg, opts);
-            if (!string.IsNullOrEmpty(title))
+            var dialog = *(void***)dlg;
+            uint opts;
+            if (((delegate* unmanaged[Stdcall]<nint, uint*, int>)dialog[10])(dlg, &opts) < 0) return [];
+            opts |= 0x20u /*PICKFOLDERS*/ | 0x40u /*FORCEFILESYSTEM*/ | 8u /*NOCHANGEDIR*/;
+            if (multiple) opts |= 0x200u; // FOS_ALLOWMULTISELECT
+            if (((delegate* unmanaged[Stdcall]<nint, uint, int>)dialog[9])(dlg, opts) < 0) return [];
+            fixed (char* pTitle = title)
+                ((delegate* unmanaged[Stdcall]<nint, char*, int>)dialog[17])(dlg, pTitle);
+            if (((delegate* unmanaged[Stdcall]<nint, nint, int>)dialog[3])(dlg, owner) != 0 ||
+                ((delegate* unmanaged[Stdcall]<nint, nint*, int>)dialog[27])(dlg, &results) < 0 || results == 0) return [];
+
+            var items = *(void***)results; // IShellItemArray::GetCount, GetItemAt
+            uint count;
+            if (((delegate* unmanaged[Stdcall]<nint, uint*, int>)items[7])(results, &count) < 0) return [];
+            var paths = new List<string>();
+            for (uint i = 0; i < count; i++)
             {
-                fixed (char* pTitle = title)
-                    ((delegate* unmanaged[Stdcall]<nint, char*, int>)(*((void***)dlg))[17])(dlg, pTitle);
-            }
-            if (((delegate* unmanaged[Stdcall]<nint, nint, int>)(*((void***)dlg))[3])(dlg, owner) != 0)
-                return null;
-            nint item = 0;
-            if (((delegate* unmanaged[Stdcall]<nint, nint*, int>)(*((void***)dlg))[20])(dlg, &item) != 0 || item == 0)
-                return null;
-            try
-            {
-                // IShellItem::GetDisplayName(slot 5, SIGDN_FILESYSPATH = 0x80058000)
-                nint pszName = 0;
-                if (((delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)(*((void***)item))[5])(item, 0x80058000u, &pszName) == 0 && pszName != 0)
+                nint item = 0, name = 0;
+                try
                 {
-                    try { return Marshal.PtrToStringUni(pszName); }
-                    finally { Marshal.FreeCoTaskMem(pszName); }
+                    if (((delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)items[8])(results, i, &item) < 0 || item == 0) continue;
+                    // IShellItem::GetDisplayName(SIGDN_FILESYSPATH)
+                    if (((delegate* unmanaged[Stdcall]<nint, uint, nint*, int>)(*(void***)item)[5])(item, 0x80058000u, &name) >= 0 &&
+                        Marshal.PtrToStringUni(name) is { Length: > 0 } path) paths.Add(path);
                 }
-                return null;
+                finally
+                {
+                    Marshal.FreeCoTaskMem(name);
+                    Release(item);
+                }
             }
-            finally { ((delegate* unmanaged[Stdcall]<nint, uint>)(*((void***)item))[2])(item); }
+            return paths.ToArray();
         }
         finally
         {
-            ((delegate* unmanaged[Stdcall]<nint, uint>)(*((void***)dlg))[2])(dlg);
+            Release(results);
+            Release(dlg);
+        }
+
+        static void Release(nint value)
+        {
+            if (value != 0) ((delegate* unmanaged[Stdcall]<nint, uint>)(*(void***)value)[2])(value);
         }
     }
 
@@ -98,7 +112,7 @@ internal static unsafe class NativeDialogs
         }
     }
 
-    internal static void ShowWarning(nint owner, string title, string message) => MessageBoxW(owner, message, title, 0x30);
+    internal static void ShowWarning(nint owner, string title, string message) => MessageBoxW(owner, message, title, 0x00010030);
 
     internal static void ShowError(nint owner, string title, string message) => MessageBoxW(owner, message, title, 0x10);
 

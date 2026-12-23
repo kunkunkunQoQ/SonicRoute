@@ -367,6 +367,31 @@ internal static partial class Program
         var cachedRow = (await operations.AppsAsync(peer, ct, [package])).Single();
         Check(cachedRow.Name == "Fixture player" && ReferenceEquals(cachedRow.IconPng, row.IconPng),
             "repeat single-package lookup reuses the session icon cache without another catalog.icon request");
+        store.SelectProfile(profile.Id);
+        store.Retain((await full).Single(a => a.Package == package) with { Uid = 10234, Category = "audio" });
+        store.SelectProfile(secondProfile.Id);
+        store.Retain(new AndroidApp(package, "Other phone", 10235, ""));
+        store.RememberAppIcon(peer, row, new CancellationToken(true));
+        Check(store.FindProfile(peer)!.RetainedApps.Single().IconPng == null,
+            "a canceled App attachment cannot persist an icon");
+        store.RememberAppIcon(peer, row, session.Token);
+        long savedIconRevision = store.LibraryRevision;
+        store.RememberAppIcon(peer, row with { IconPng = row.IconPng!.ToArray() }, session.Token);
+        store.RememberAppIcon(peer, row with { Package = "example.notpinned" }, session.Token);
+        Check(store.LibraryRevision == savedIconRevision && store.Profile.RetainedApps.Single().IconPng == null,
+            "equal PNG, unpinned app and matching package on another phone do not change the library");
+        store.SetDisconnected(peer, true);
+        await store.FlushAsync();
+        var offline = new AndroidPhoneStore(store.FilePath).FindProfile(peer)!;
+        var pinned = offline.RetainedApps.Single();
+        Check(offline.ManuallyDisconnected && pinned is { Uid: 10234, Category: "audio" } &&
+            pinned.IconPng.AsSpan().SequenceEqual(row.IconPng) && offline.QuickPanelApps.Single().IconPng.AsSpan().SequenceEqual(row.IconPng),
+            "App icon survives disconnect and reload in device settings and quick panel without changing ADB metadata");
+        store.SetDisconnected(peer, false);
+        store.SelectProfile(profile.Id);
+        store.Remove(package);
+        store.RememberAppIcon(peer, row, session.Token);
+        Check(store.Profile.QuickPanelApps.Count == 0, "a late icon response cannot restore a removed pin");
         long epoch = session.CatalogEpoch;
         var catalogCapability = new JsonObject { ["id"] = "catalog.apps", ["state"] = "available", ["scope"] = "launcher_apps" };
         await Publish([catalogCapability.DeepClone(), new JsonObject { ["id"] = "volume.device", ["state"] = "available" }]);
@@ -411,7 +436,7 @@ internal static partial class Program
                 }
             },
             new JsonObject { ["id"] = "audio.capture.app", ["state"] = "needs_authorization", ["reason"] = "local_playback_capture_consent" },
-            new JsonObject { ["id"] = "sharing.prompt", ["state"] = "available", ["scope"] = "local_confirmation", ["limits"] = new JsonObject { ["targets"] = "1" } },
+            new JsonObject { ["id"] = "sharing.prompt", ["state"] = "available", ["scope"] = "local_confirmation", ["limits"] = new JsonObject { ["targets"] = "1", ["status"] = "1", ["cancel"] = "1" } },
             new JsonObject { ["id"] = "display.mirror", ["state"] = "available", ["scope"] = "one_projection", ["limits"] = new JsonObject { ["codec"] = "h264", ["maxUnit"] = "524288", ["grant"] = "1", ["reusable"] = "1" } }
         };
         await Publish(dynamicCaps);
@@ -419,7 +444,9 @@ internal static partial class Program
             && session.Capabilities.Capture.AllowsPackage(AndroidApp.DeviceAudioPackage)
             && session.Capabilities.Capture.AllowsPackage(package)
             && session.Capabilities.Capture.AllowsPackage("example.another")
-            && session.SupportsSharingTargets,
+            && session.SupportsSharingTargets
+            && session.SupportsSharingStatus
+            && session.SupportsSharingCancel,
             "dynamic multi-app capability advertises reusable device capture without conflicting with capture.app");
 
         // sharing.request includes appKeys when sharing.prompt advertises targets=1
@@ -431,6 +458,30 @@ internal static partial class Program
             "sharing.request forwards multi-app targets when peer advertises targets=1");
         await Reply(shareReq, new() { ["kind"] = "audio", ["state"] = "awaiting_local_consent" });
         await shareTask;
+
+        // sharing.request.state push event & sharing.cancel round-trip
+        var stateEvent = new TaskCompletionSource<(string Kind, string State, string? Reason)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnShareState(string kind, string state, string? reason) => stateEvent.TrySetResult((kind, state, reason));
+        session.SharingRequestStateChanged += OnShareState;
+        try
+        {
+            var reviewEv = new JsonObject
+            {
+                ["type"] = "event", ["seq"] = 99, ["session"] = parent,
+                ["body"] = new JsonObject { ["name"] = "sharing.request.state", ["kind"] = "audio", ["state"] = "reviewing" }
+            };
+            await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Control, 0, JsonSerializer.SerializeToUtf8Bytes(reviewEv))), ct);
+            var gotState = await stateEvent.Task.WaitAsync(ct);
+            Check(gotState.Kind == "audio" && gotState.State == "reviewing", "sharing.request.state event dispatches to session listeners");
+        }
+        finally { session.SharingRequestStateChanged -= OnShareState; }
+
+        var cancelTask = session.CancelSharingAsync("audio", ct);
+        var cancelReq = await Request("sharing.cancel");
+        Check(SrapClient.Text(SrapClient.Body(cancelReq).GetProperty("params"), "kind") == "audio",
+            "sharing.cancel sends target kind when peer advertises cancel=1");
+        await Reply(cancelReq, new() { ["kind"] = "audio", ["canceled"] = true });
+        Check(await cancelTask, "sharing.cancel returns canceled=true from phone");
 
         // Open multi-app capture stream directly via appKeys, then hot-swap targets while PCM stays continuous
         var multiStart = directCapture.StartAsync(device, app, keepPhoneAudio: true, token: ct, targetPackages: [package, "example.another"]);
@@ -476,6 +527,41 @@ internal static partial class Program
         }
         finally { session.CaptureTargetsChanged -= OnTargetEvent; }
         Check(session.CaptureTargets?.DeviceMedia == true, "audio.capture.targets.changed event updates session targets live");
+
+        // Receive audio.capture.silenced event while streaming -> surfaces AudioCaptureSilenced error code and clears when restored
+        var silencedSeen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnSilenced(bool s) { if (s) silencedSeen.TrySetResult(true); }
+        session.CaptureSilencedChanged += OnSilenced;
+        try
+        {
+            var silEv = new JsonObject
+            {
+                ["type"] = "event", ["seq"] = 101, ["session"] = parent,
+                ["body"] = new JsonObject { ["name"] = "audio.capture.silenced", ["silenced"] = true }
+            };
+            await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Control, 0, JsonSerializer.SerializeToUtf8Bytes(silEv))), ct);
+            await silencedSeen.Task.WaitAsync(ct);
+        }
+        finally { session.CaptureSilencedChanged -= OnSilenced; }
+        Check(session.CaptureSilenced && directCapture.State.ErrorCode == AndroidErrorCode.AudioCaptureSilenced,
+            "audio.capture.silenced=true surfaces silenced warning on active capture");
+
+        var unsilencedSeen = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        void OnUnsilenced(bool s) { if (!s) unsilencedSeen.TrySetResult(true); }
+        session.CaptureSilencedChanged += OnUnsilenced;
+        try
+        {
+            var unsilEv = new JsonObject
+            {
+                ["type"] = "event", ["seq"] = 102, ["session"] = parent,
+                ["body"] = new JsonObject { ["name"] = "audio.capture.silenced", ["silenced"] = false }
+            };
+            await remote.WriteAsync(SrapProtocol.Encode(new(SrapFrameType.Control, 0, JsonSerializer.SerializeToUtf8Bytes(unsilEv))), ct);
+            await unsilencedSeen.Task.WaitAsync(ct);
+        }
+        finally { session.CaptureSilencedChanged -= OnUnsilenced; }
+        Check(!session.CaptureSilenced && directCapture.State.ErrorCode == null,
+            "audio.capture.silenced=false clears silenced warning on active capture");
 
         // Unrelated display.mirror update (parallel screen toggle) preserves active audio stream & PCM!
         var withAutoview = (JsonArray)dynamicCaps.DeepClone();

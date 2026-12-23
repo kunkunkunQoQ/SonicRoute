@@ -309,7 +309,7 @@ internal static partial class Program
         finally { Marshal.Release(heldBuffer); }
         renderer.Resize(320, 260);
         Check(renderer.SwapWidth == 320 && renderer.SwapHeight == 260, "resizing recovers once the temporary back-buffer reference is released");
-        using (var decoder = new MediaFoundationH264Decoder(renderer.DeviceHandle, 64, 64))
+        using (var decoder = new MediaFoundationH264Decoder(renderer.DeviceHandle, 64, 64) { TrackOutputTime = true })
         {
             var (config, idr) = BuildTestBaselineH264_64x64();
             var merger = new ScrcpyPacketMerger(); merger.Process(config, true);
@@ -333,6 +333,8 @@ internal static partial class Program
             if (hardwareFrames + softwareFrames == 0) decoder.Drain(Hardware, Software);
             Check(hardwareFrames + softwareFrames > 0 && renderer.HasPresentedFrame,
                 $"device-bound H.264 decode presents a synthetic frame (hardware={hardwareFrames}, software={softwareFrames})");
+            Check(decoder.OutputPtsUs is >= 0 and <= 99999 && decoder.OutputPtsUs % 33333 == 0,
+                "MFT reports the decoded sample timestamp in microseconds");
             if (hardwareFrames > 0)
             {
                 bool Empty(params string[] names) => names.All(name =>

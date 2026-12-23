@@ -2,9 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.IO;
 using System.Runtime.InteropServices;
-using AudioService = SonicRoute.Native.Product.PcRoutingApi;
-using PhoneRoutingHost = SonicRoute.Native.Product.PcRoutingApi;
-using ApplicationAudio = SonicRoute.Native.Product.PcRoutingApi;
 using SonicRoute.Native.Product;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
@@ -12,8 +9,6 @@ using SonicRoute.Core.Compat;
 #if SONICROUTE_PHONE
 using System.Buffers;
 #endif
-using AudioPolicyConfig = SonicRoute.Core.Interop.AudioPolicyConfig;
-
 
 namespace SonicRoute;
 
@@ -28,6 +23,27 @@ internal static partial class LocalAppOutputMirrors
     private static readonly CancellationTokenSource Shutdown = new();
 
     internal static bool HasActiveRoutes => !Routes.IsEmpty;
+
+    internal static bool HasAncestorRoute(int childPid)
+    {
+        if (childPid <= 0 || Routes.IsEmpty) return false;
+        return ProcessTreeDeduplicator.IsCoveredByAny(childPid, Routes.Keys);
+    }
+
+    internal static string[] GetEffectiveExtraOutputs(int pid, string? appKey)
+    {
+        if (Routes.TryGetValue(pid, out var direct))
+            return direct.Sinks.Select(s => s.Id).ToArray();
+        if (!string.IsNullOrWhiteSpace(appKey))
+        {
+            foreach (var pair in Routes)
+            {
+                if (Ids.Equals(pair.Value.GainAppKey, appKey) && AudioProcessTree.DescendsFrom(pid, pair.Key))
+                    return pair.Value.Sinks.Select(s => s.Id).ToArray();
+            }
+        }
+        return [];
+    }
 
     private static string OwnerName(int pid) =>
         PcRoutingApi.MirrorOwnerName(pid);
@@ -62,6 +78,18 @@ internal static partial class LocalAppOutputMirrors
             {
                 if (processId <= 0 || AudioProcessTree.ContainsProcess(processId, AppInfo.CurrentProcessId))
                     throw new InvalidOperationException(L10n.T("Tray.AppUnavailable"));
+                // Prevent duplicate capture when an ancestor process already mirrors this process tree.
+                if (HasAncestorRoute(processId))
+                {
+                    if (Routes.TryGetValue(processId, out var redundant)) await ReplaceLocalAsync(redundant, []).ConfigureAwait(false);
+                    return;
+                }
+                // If this process is an ancestor of existing child routes, retire redundant child captures.
+                foreach (var childRoute in Routes.Values.ToArray())
+                {
+                    if (childRoute.ProcessId != processId && AudioProcessTree.DescendsFrom(childRoute.ProcessId, processId))
+                        await ReplaceLocalAsync(childRoute, []).ConfigureAwait(false);
+                }
                 _deviceWatch ??= ProductAudio.WatchDevices(QueueRefresh);
                 var endpoints = ResolveOutputs(requested, strict: true);
                 Routes.TryGetValue(processId, out var route);
@@ -74,7 +102,7 @@ internal static partial class LocalAppOutputMirrors
                     if (starting) await route.StartAsync(lifetime.Token).ConfigureAwait(false);
                     await route.UpdateAsync(endpoints, phoneOnly, allowSpeakerMute, starting, lifetime.Token, authorized).ConfigureAwait(false);
                     if (starting) _ = RetireAfterCaptureAsync(route);
-                    ApplicationAudio.NotifyRouteChanged(route.ProcessId);
+                    PcRoutingApi.NotifyRouteChanged(route.ProcessId);
                 }
                 catch
                 {
@@ -108,9 +136,6 @@ internal static partial class LocalAppOutputMirrors
         try { foreach (var route in Routes.Values) await RemoveAsync(route).ConfigureAwait(false); }
         finally { ReleaseChanges(); }
     }
-
-    private static bool HasSystemDefaultMirror() =>
-        Routes.Values.Any(route => route.Sinks.Any(sink => AudioService.IsSystemDefault(sink.Id)));
 
     private static void ReleaseChanges()
     {
@@ -149,21 +174,26 @@ internal static partial class LocalAppOutputMirrors
             }
         }
         route.Replace(retained);
-        ApplicationAudio.NotifyRouteChanged(route.ProcessId);
+        PcRoutingApi.NotifyRouteChanged(route.ProcessId);
     }
 
     private static async Task RemoveAsync(Route route)
     {
         Routes.TryRemove(route.ProcessId, out _);
         await route.StopAsync().ConfigureAwait(false);
-        ApplicationAudio.NotifyRouteChanged(route.ProcessId);
+        PcRoutingApi.NotifyRouteChanged(route.ProcessId);
     }
 
     private static async Task RetireAfterCaptureAsync(Route route)
     {
         try { await route.Capture.ConfigureAwait(false); }
         catch (OperationCanceledException) { }
-        catch (Exception ex) { ExceptionDiagnostics.Record("LocalAppOutputMirrors.Capture", ex); }
+        catch (Exception ex)
+        {
+            if (AudioDiagnostics.IsExclusiveUseError(ex))
+                AudioDiagnostics.ReportProcessFlag(route.ProcessId, AudioDiagnosticFlags.DeviceInExclusiveUse, ex.HResult);
+            ExceptionDiagnostics.Record("LocalAppOutputMirrors.Capture", ex);
+        }
         await Changes.WaitAsync().ConfigureAwait(false);
         try
         {
@@ -229,13 +259,13 @@ internal static partial class LocalAppOutputMirrors
                     foreach (var sink in current)
                     {
                         if (!allowed.Contains(sink.Id)) { changed = true; continue; }
-                        if (!AudioService.IsSystemDefault(sink.Id)) { next.Add(sink); continue; }
+                        if (!PcRoutingApi.IsSystemDefault(sink.Id)) { next.Add(sink); continue; }
                         string? defaultId = CurrentDefaultId();
                         if (defaultId == null) { changed = true; continue; }
                         if (Ids.Equals(sink.DesktopPlayer?.EndpointId, defaultId)) { next.Add(sink); continue; }
                         try
                         {
-                            next.Add(route.CreateDesktopSink(AudioService.SystemDefaultDeviceId));
+                            next.Add(route.CreateDesktopSink(PcRoutingApi.SystemDefaultDeviceId));
                             changed = true;
                         }
                         catch (Exception ex)
@@ -267,10 +297,8 @@ internal static partial class LocalAppOutputMirrors
         internal readonly string? GainOutputId = CaptureForwardGainPreferences.PersistentOutputId(id);
 #if SONICROUTE_PHONE
         internal AndroidPcmSource? Pcm { get; init; }
-        internal DesktopMirrorPlayer? DesktopPlayer => Player as DesktopMirrorPlayer;
-#else
-        internal DesktopMirrorPlayer DesktopPlayer => (DesktopMirrorPlayer)Player;
 #endif
+        internal DesktopMirrorPlayer? DesktopPlayer => Player as DesktopMirrorPlayer;
         internal readonly IDisposable Player = player;
 
         internal void Dispose()
@@ -330,17 +358,30 @@ internal static partial class LocalAppOutputMirrors
                 {
                     var existing = previous.FirstOrDefault(s => Ids.Equals(s.Id, id));
                     if (existing != null) { next.Add(existing); continue; }
+#if SONICROUTE_PLUGINS
+                    if (PluginHost.IsSink(id))
+                    {
+                        string? label = null;
+                        try { label = _process.ProcessName; } catch { }
+                        var key = GainAppKey ?? PlaybackAppIdentity.Read(ProcessId)?.Key;
+                        var group = PcRoutingApi.Groups?.EffectGroup(SonicRoute.Core.Models.AudioGroup.StableKey(key));
+                        var plugin = new Sink(id, new PluginSink(id, new("app:" + ProcessId, "app", label, group)));
+                        staged.Add(plugin);
+                        next.Add(plugin);
+                        continue;
+                    }
+#endif
 #if SONICROUTE_PHONE
                     if (AndroidOutputIdentity.IsPhoneOutput(id))
                     {
                         var pcm = new AndroidPcmSource();
-                        var phone = PhoneRoutingHost.CreatePhonePcmPlayer(pcm, id, change.Token);
+                        var phone = PcRoutingApi.CreatePhonePcmPlayer(pcm, id, change.Token);
                         var sink = new Sink(id, phone) { Pcm = pcm };
                         staged.Add(sink);
                         phone.Failed += error =>
                         {
                             RecordAndPruneFailed(sink, error);
-                            PhoneRoutingHost.PhonePlaybackFailed(phone.Device);
+                            PcRoutingApi.PhonePlaybackFailed(phone.Device);
                         };
                         await phone.VerifyBeforePlaybackAsync(change.Token).ConfigureAwait(false);
                         phone.Play();
@@ -376,10 +417,14 @@ internal static partial class LocalAppOutputMirrors
         // replacement/removal, forwarding and isolation transitions use the existing path.
         private bool CanOpenTogether(string[] desired, Sink[] previous, bool phoneOnly)
         {
-            if (phoneOnly || desired.Length < previous.Length + 2 || desired.Any(AudioService.IsSystemDefault))
+#if SONICROUTE_PLUGINS
+            if (phoneOnly || PhoneOnly || desired.Any(PluginHost.IsSink) || desired.Length < previous.Length + 2 || desired.Any(PcRoutingApi.IsSystemDefault))
+#else
+            if (phoneOnly || PhoneOnly || desired.Length < previous.Length + 2 || desired.Any(PcRoutingApi.IsSystemDefault))
+#endif
                 return false;
 #if SONICROUTE_PHONE
-            if (PhoneOnly || HasWindowsSinks || desired.Any(AndroidOutputIdentity.IsPhoneOutput)) return false;
+            if (HasWindowsSinks || desired.Any(AndroidOutputIdentity.IsPhoneOutput)) return false;
 #endif
             return previous.All(s => s.DesktopPlayer is { Failure: null } player &&
                 Ids.Equals(player.EndpointId, s.Id) && desired.Contains(s.Id, Ids));
@@ -400,7 +445,7 @@ internal static partial class LocalAppOutputMirrors
                     change.Token.ThrowIfCancellationRequested();
                     var existing = previous.FirstOrDefault(s => Ids.Equals(s.Id, id));
                     if (existing != null) { next.Add(existing); continue; }
-                    var (player, ready) = DesktopMirrorPlayer.BeginOpen(id, _measurement, change.Token);
+                    var (player, ready) = DesktopMirrorPlayer.BeginOpen(id, _measurement, change.Token, ownerPid: ProcessId);
                     pending.Add(ready);
                     Sink sink;
                     try { sink = BindDesktopSink(id, player, false); }
@@ -444,8 +489,8 @@ internal static partial class LocalAppOutputMirrors
 
         internal Sink CreateDesktopSink(string id, bool reopening = false)
         {
-            var player = new DesktopMirrorPlayer(AudioService.IsSystemDefault(id) ? null : id
-                , _measurement
+            var player = new DesktopMirrorPlayer(PcRoutingApi.IsSystemDefault(id) ? null : id
+                , _measurement, ownerPid: ProcessId
             );
             return BindDesktopSink(id, player, reopening);
         }
@@ -466,6 +511,8 @@ internal static partial class LocalAppOutputMirrors
 
         private void RecordAndPruneFailed(Sink sink, Exception error)
         {
+            if (AudioDiagnostics.IsExclusiveUseError(error))
+                AudioDiagnostics.ReportSinkFlag(ProcessId, sink.Id, AudioDiagnosticFlags.DeviceInExclusiveUse, error.HResult);
             long failedAt = Stopwatch.GetTimestamp();
             _ = Task.Run(async () =>
             {
@@ -529,6 +576,34 @@ internal static partial class LocalAppOutputMirrors
 
         partial void UpdateIsolation(bool phoneOnly, bool allowSpeakerMute);
         partial void ReleaseIsolation();
+        private IPcProcessSilenceLease? _silence;
+        private CancellationTokenRegistration _invalidated;
+        internal bool PhoneOnly => Volatile.Read(ref _silence) != null;
+        internal bool MutedSpeaker { get; private set; }
+
+        partial void UpdateIsolation(bool phoneOnly, bool allowSpeakerMute)
+        {
+            if (!phoneOnly) { ReleaseIsolation(); return; }
+            if (PhoneOnly) return;
+            var lease = PhoneMirrorIsolation.Acquire(ProcessId, allowSpeakerMute, out bool muteSpeaker);
+            if (lease == null) throw new IOException(L10n.T(allowSpeakerMute ? "Phone.AppKeptOutput" : "Plugin.Isolation"));
+            try
+            {
+                _invalidated = lease.Invalidated.Register(() => _ = PruneAsync((route, _) => route == this && _silence == lease));
+                lease.Invalidated.ThrowIfCancellationRequested();
+                MutedSpeaker = muteSpeaker;
+                Volatile.Write(ref _silence, lease);
+            }
+            catch { _invalidated.Dispose(); lease.Dispose(); throw; }
+        }
+
+        partial void ReleaseIsolation()
+        {
+            if (!PhoneOnly) return;
+            _invalidated.Dispose();
+            Interlocked.Exchange(ref _silence, null)?.Dispose();
+            MutedSpeaker = false;
+        }
 #if SONICROUTE_PHONE
         internal void ClearLocalIsolation() => ReleaseIsolation();
 #endif
@@ -539,7 +614,14 @@ internal static partial class LocalAppOutputMirrors
             CancellationToken token = default)
         {
             var previous = PublishSinks(next, register, authorized, token);
-            foreach (var sink in previous) if (!next.Contains(sink)) sink.Dispose();
+            foreach (var sink in previous)
+                if (!next.Contains(sink))
+                {
+#if SONICROUTE_PLUGINS
+                    PluginHost.ReleaseDspStream((uint)HashCode.Combine(ProcessId, sink.Id));
+#endif
+                    sink.Dispose();
+                }
         }
 
 

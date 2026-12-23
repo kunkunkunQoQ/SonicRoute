@@ -101,5 +101,15 @@
   "WindowsLink.Settings": "名前とリレー",
   "WindowsLink.Off": "オフ",
   "WindowsLink.On": "オン",
-  "WindowsLink.ConnectedCount": "{0} 台接続中"
+  "WindowsLink.ConnectedCount": "{0} 台接続中",
+  "WindowsLink.File.PermissionsTitle": "ローカルファイル共有の権限",
+  "WindowsLink.File.PermissionsHint": "音声共有とは独立しており、既定ではオフです。オンにするとペアリング済み PC はローカル受信フォルダへ送信でき、下で許可したローカルフォルダのみ閲覧できます。",
+  "WindowsLink.File.SystemDrive": "システムドライブ {0} を共有すると、ペアリングした PC から、個人データを含む読み取り可能なファイルを閲覧、コピーできます。ドライブ全体を共有しますか？",
+  "WindowsLink.File.SharedFoldersTitle": "許可済み共有フォルダ",
+  "WindowsLink.File.AddSharedFolder": "フォルダを追加",
+  "WindowsLink.File.RemoveSharedFolder": "共有フォルダを削除",
+  "WindowsLink.File.NoSharedFolders": "共有フォルダが未登録です（相手 PC は受信フォルダへの送信のみ可能です）。",
+  "WindowsLink.File.SharedRoots": "共有フォルダ",
+  "WindowsLink.File.RemoteDisabled": "相手 PC でファイル共有がオフになっています。",
+  "WindowsLink.File.RemoteNoSharedFolders": "相手 PC はまだ共有フォルダを追加していません。"
 }

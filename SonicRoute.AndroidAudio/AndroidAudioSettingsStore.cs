@@ -148,14 +148,20 @@ public sealed partial class AndroidAudioSettingsStore
     }
 
     private static bool IsBoundExternalAudio(ExternalAudioPreference preference) =>
-        ExternalAudioPreference.IsWindowsKey(preference.Key) || ExternalAudioPreference.IsBluetoothKey(preference.Key);
+        ExternalAudioPreference.IsWindowsKey(preference.Key) || ExternalAudioPreference.IsBluetoothKey(preference.Key)
+        || ExternalAudioPreference.IsSystemKey(preference.Key);
 
     public AndroidAppAudioSettings Get(string package)
     { lock (_gate) return _apps.TryGetValue(package, out var value) ? value : new(); }
 
     public AndroidStreamSettings GetStreaming(AndroidDevice device)
     {
-        lock (_gate) return _streams.GetValueOrDefault(AndroidDeviceIdentity.Key(device)) ?? AndroidStreamSettings.Default;
+        return TryGetStreaming(device) ?? (device.IsApp ? AndroidStreamSettings.AppDefault : AndroidStreamSettings.Default);
+    }
+
+    public AndroidStreamSettings? TryGetStreaming(AndroidDevice device)
+    {
+        lock (_gate) return _streams.GetValueOrDefault(AndroidDeviceIdentity.Key(device));
     }
 
     public void RememberStreaming(AndroidDevice device, AndroidStreamSettings settings)

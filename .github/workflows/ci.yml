@@ -1,0 +1,98 @@
+name: CI Build & Offline Checks
+
+on:
+  pull_request:
+  push:
+    branches: [master, Beta, 'release/**']
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: powershell
+
+jobs:
+  build-and-check:
+    name: Native AOT Full & Lite + Offline Checks
+    runs-on: windows-2025
+    timeout-minutes: 35
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v6
+        with:
+          global-json-file: global.json
+
+      - name: Check build contracts (Full/Lite edition boundaries & 9 locales)
+        shell: pwsh
+        run: |
+          ./checks/EditionChecks/Check-BuildContracts.ps1 -DotnetPath (Get-Command dotnet).Source
+
+      - name: Run EditionChecks and ReliabilityChecks (Full & Lite)
+        shell: pwsh
+        run: |
+          foreach ($edition in 'Full','Lite') {
+            foreach ($suite in 'EditionChecks','ReliabilityChecks') {
+              dotnet run --project "checks/$suite" -c Release "-p:SonicRouteEdition=$edition" -- "$env:RUNNER_TEMP/$suite-$edition"
+              if ($LASTEXITCODE) { throw "$suite failed for $edition" }
+            }
+          }
+
+      - name: Run SerializationChecks, PersistenceChecks, UpdateValidationChecks, AudioIdentityChecks
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet run --project packaging/Tests/SerializationChecks/Checks.csproj -c Release -f net10.0-windows
+          if ($LASTEXITCODE) { throw "SerializationChecks failed ($LASTEXITCODE)." }
+          $env:SONICROUTE_DATA_DIRECTORY = "$env:RUNNER_TEMP/persistence-checks"
+          dotnet run --project packaging/Tests/PersistenceChecks/Checks.csproj -c Release -f net10.0-windows
+          $persistenceExit = $LASTEXITCODE
+          Remove-Item Env:\SONICROUTE_DATA_DIRECTORY -ErrorAction SilentlyContinue
+          if ($persistenceExit) { throw "PersistenceChecks failed ($persistenceExit)." }
+          dotnet run --project packaging/Tests/UpdateValidationChecks/Checks.csproj -c Release -- "$env:RUNNER_TEMP/update-validation"
+          if ($LASTEXITCODE) { throw "UpdateValidationChecks failed ($LASTEXITCODE)." }
+          dotnet run --project Native/ProductChecks/AudioIdentityChecks/AudioIdentityChecks.csproj -c Release
+          if ($LASTEXITCODE) { throw "AudioIdentityChecks failed ($LASTEXITCODE)." }
+
+      - name: Run WindowsLinkChecks offline suites (frames, presentation, relay, files, bluetooth)
+        run: |
+          $ErrorActionPreference = 'Stop'
+          dotnet build Native/FullProbe/WindowsLinkChecks/WindowsLinkChecks.csproj -c Release -p:SonicRouteEdition=Full
+          if ($LASTEXITCODE) { throw "WindowsLinkChecks build failed ($LASTEXITCODE)." }
+          dotnet run --no-build --project Native/FullProbe/WindowsLinkChecks/WindowsLinkChecks.csproj -c Release -p:SonicRouteEdition=Full -- --frames
+          if ($LASTEXITCODE) { throw "WindowsLinkChecks --frames failed ($LASTEXITCODE)." }
+          dotnet run --no-build --project Native/FullProbe/WindowsLinkChecks/WindowsLinkChecks.csproj -c Release -p:SonicRouteEdition=Full -- --presentation "$env:RUNNER_TEMP/wl-presentation"
+          if ($LASTEXITCODE) { throw "WindowsLinkChecks --presentation failed ($LASTEXITCODE)." }
+          dotnet run --no-build --project Native/FullProbe/WindowsLinkChecks/WindowsLinkChecks.csproj -c Release -p:SonicRouteEdition=Full -- --relay "$env:RUNNER_TEMP/wl-relay"
+          if ($LASTEXITCODE) { throw "WindowsLinkChecks --relay failed ($LASTEXITCODE)." }
+          dotnet run --no-build --project Native/FullProbe/WindowsLinkChecks/WindowsLinkChecks.csproj -c Release -p:SonicRouteEdition=Full -- --files "$env:RUNNER_TEMP/wl-files"
+          if ($LASTEXITCODE) { throw "WindowsLinkChecks --files failed ($LASTEXITCODE)." }
+          dotnet run --no-build --project Native/FullProbe/WindowsLinkChecks/WindowsLinkChecks.csproj -c Release -p:SonicRouteEdition=Full -- --bluetooth "$env:RUNNER_TEMP/wl-bluetooth"
+          if ($LASTEXITCODE) { throw "WindowsLinkChecks --bluetooth failed ($LASTEXITCODE)." }
+
+      - name: Publish Native AOT Release Full & Lite (x64) with zero IL2xxx/IL3xxx gate
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $channel = if ($env:GITHUB_REF_NAME -eq 'master' -or $env:GITHUB_BASE_REF -eq 'master') { 'Stable' } else { 'Beta' }
+          foreach ($edition in 'Full','Lite') {
+            .\Native\Build-Product.ps1 -Edition $edition -Architecture x64 -Channel $channel -OutputRoot "$env:RUNNER_TEMP/ci-publish"
+            if ($LASTEXITCODE) { throw "Native AOT publish failed for $edition ($LASTEXITCODE)." }
+          }
+
+      - name: Upload publish logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-publish-logs-${{ github.run_attempt }}
+          retention-days: 7
+          path: ${{ runner.temp }}/ci-publish/build/*/publish.log
+          if-no-files-found: warn

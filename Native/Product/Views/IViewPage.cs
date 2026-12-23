@@ -14,6 +14,9 @@ internal enum MainNavTab
     Theme,
     Settings,
     Automation,
+#if SONICROUTE_PLUGINS
+    Plugins,
+#endif
     Experimental,
 }
 
@@ -141,7 +144,7 @@ internal sealed class AliasEditor(IViewHostActions actions) : IDisposable
     private IDisposable? _timer;
     private int _version;
 
-    public void Open(string tag, UiRect rect, string key, bool device, string? displayName = null)
+    public void Open(string tag, UiRect rect, string key, bool device, string? displayName = null, string? legacyKey = null)
     {
         Dispose();
         int version = _version;
@@ -151,6 +154,13 @@ internal sealed class AliasEditor(IViewHostActions actions) : IDisposable
             var names = Names();
             string value = text.Trim();
             string previous = names.GetValueOrDefault(key, "");
+            if (value.Length == 0 && previous.Length == 0 && !string.IsNullOrWhiteSpace(legacyKey) &&
+                !string.Equals(legacyKey, key, StringComparison.OrdinalIgnoreCase) && names.ContainsKey(legacyKey!))
+            {
+                names.Remove(legacyKey!);
+                actions.CommitSettings(notify: true);
+                return;
+            }
             if (value == previous) return;
             if (value.Length == 0) names.Remove(key);
             else names[key] = value;

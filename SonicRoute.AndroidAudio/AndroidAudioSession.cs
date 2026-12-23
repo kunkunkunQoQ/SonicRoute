@@ -88,7 +88,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         if (id == SourcePhoneOutputId) return NativePhonePlayback.Instance;
         using var phase = timing?.Measure("player_prepare");
         if (AndroidOutputIdentity.IsPhoneOutput(id)) device = ResolvePhoneOutput(device, id!).Device;
-        return _playerFactory(device, pcm, id, token, timing);
+        return pcm.GroupLevel.Player?.Invoke(pcm, id) ?? _playerFactory(device, pcm, id, token, timing);
     }
 
     private sealed class NativePhonePlayback : IPcmPlayer
@@ -174,6 +174,9 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
                 var session = AppSession?.Invoke(device) ?? throw new SrapException("unsupported");
                 AppCapturePermission.Require(session.Capabilities.Capture, app, keepPhoneAudio);
                 _appCapture = new SrapPcmCapture(session, app, _appTargetPackages);
+                _appCapture.CaptureSilencingChanged += silenced => Update(s =>
+                    generation == Volatile.Read(ref _generation) && s.State is (CaptureState.Starting or CaptureState.Receiving)
+                        ? s with { ErrorCode = silenced ? AndroidErrorCode.AudioCaptureSilenced : null } : s);
                 Log($"Start {app.Package}, playback capture, {SrapSession.PcmEncoding}, latency {streaming.AudioLatencyMode}");
             }
             else
@@ -207,6 +210,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             Stream? stream = connecting == null ? null : await connecting.ConfigureAwait(false);
             _player = await (preparingOutput ?? Task.Run(() => CreatePlayer(device, _pcm, endpointId, runToken, timing), runToken)).ConfigureAwait(false);
             AttachOutputFailure(_player, generation);
+            _pcm.OutputId = endpointId;
             _player.Play();
             _mirrors.SetPrimary(_player);
             if (!preserveMirrors && _extraIds.Length != 0)
@@ -585,6 +589,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             var token = _run?.Token ?? default;
             using (timing?.Measure("phone_route")) await phone.SwitchTargetAsync(output.Sink, token).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
+            if (_pcm != null) _pcm.OutputId = endpointId;
             using (timing?.Measure("endpoint_commit")) Update(s => s with { OutputId = endpointId });
             return;
         }
@@ -644,6 +649,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
         }
         var previous = _player;
         _player = next;
+        _pcm!.OutputId = endpointId;
         _mirrors.SetPrimary(next);
         AttachOutputFailure(next, _generation);
         // The new renderer already owns playback. A driver failure while retiring

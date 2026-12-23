@@ -21,8 +21,18 @@ namespace SonicRoute.Core.Models
         /// <summary>进程名（不含扩展名）</summary>
         public string? ProcessName { get; init; }
 
+        /// <summary>稳定应用身份键（app:&lt;AUMID&gt; 或 exe:&lt;FullPath&gt;），用于区分同名不同路径应用并统一聚合多进程会话。</summary>
+        public string? AppIdentityKey { get; set; }
+
+        /// <summary>应用别名/图标的统一持久化键：优先使用稳定身份键，回退到外部键或进程名。</summary>
+        public string? PersistenceKey => AudioGroupId != null ? Identity
+            : !string.IsNullOrWhiteSpace(AppIdentityKey) ? AppIdentityKey
+            : ExternalPreferenceKey ?? ExternalSourceId ?? ProcessName;
+
         // Group icons share the managed icon store without posing as running processes.
-        public string? IconKey => AudioGroupId != null ? Identity : ProcessName;
+        public string? IconKey => AudioGroupId != null ? Identity
+            : !string.IsNullOrWhiteSpace(AppIdentityKey) ? AppIdentityKey
+            : ProcessName;
 
         /// <summary>音频会话提供的图标文件路径；不要求调用方能够打开目标进程。</summary>
         public string? IconPath { get; set; }

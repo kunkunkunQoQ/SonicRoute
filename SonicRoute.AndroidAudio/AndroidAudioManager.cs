@@ -31,7 +31,7 @@ public sealed class AndroidAudioSource
         CancellationToken attachment = default)
     {
         Device = device; _app = app; Session = session; KeepPhoneAudio = keepPhoneAudio;
-        Id = $"android:{device.Serial}:{app.Package}:{app.Uid}";
+        Id = SourceId(device, app);
         Lifetime = CancellationTokenSource.CreateLinkedTokenSource(lifetime, attachment);
         if (device.IsApp)
         {
@@ -40,6 +40,8 @@ public sealed class AndroidAudioSource
                 : new SrapCaptureTargets(false, [app.Package]);
         }
     }
+
+    internal static string SourceId(AndroidDevice device, AndroidApp app) => $"android:{device.Serial}:{app.Package}:{app.Uid}";
 
     internal bool UpdateCaptureTargets(SrapCaptureTargets targets, string? displayName, byte[]? iconPng)
     {

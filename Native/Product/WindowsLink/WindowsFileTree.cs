@@ -24,22 +24,58 @@ internal static unsafe class WindowsFileTree
             throw new WindowsFileException(WindowsFileError.Path);
         string normal = Path.TrimEndingDirectorySeparator(path.Replace('/', '\\'));
         if (normal.StartsWith(@"\\", StringComparison.Ordinal))
-        {
-            normal = normal.TrimEnd('\\');
-            if (normal.Length < 5) throw new WindowsFileException(WindowsFileError.Path);
-            var parts = normal[2..].Split('\\');
-            if (parts.Length < 2 || parts[0] is "." or "?" || parts[1].Equals("IPC$", StringComparison.OrdinalIgnoreCase) ||
-                parts[1].Equals("PIPE", StringComparison.OrdinalIgnoreCase) ||
-                parts[1].Equals("MAILSLOT", StringComparison.OrdinalIgnoreCase))
-                throw new WindowsFileException(WindowsFileError.Path);
-            foreach (string name in parts) RequireName(name);
-            return normal;
-        }
+            throw new WindowsFileException(WindowsFileError.Path);
         if (normal.Length < 3 || !char.IsAsciiLetter(normal[0]) || normal[1] != ':' || normal[2] != '\\')
             throw new WindowsFileException(WindowsFileError.Path);
         if (normal.Length > 3)
             foreach (string name in normal[3..].Split('\\')) RequireName(name);
         return char.ToUpperInvariant(normal[0]) + normal[1..];
+    }
+
+    internal static string SharedFolder(string? path)
+    {
+        string clean = LocalFolder(path);
+        if (!LocalDrive(clean[..3])) throw new WindowsFileException(WindowsFileError.Access);
+        return clean;
+    }
+
+    internal static bool LocalDrive(string root) => new DriveInfo(root).DriveType is
+        DriveType.Fixed or DriveType.Removable or DriveType.Ram or DriveType.CDRom;
+
+    // A share must not silently change to a junction after local approval.
+    internal static string VerifyShare(SafeFileHandle handle, string path)
+    {
+        string final = FinalDiskPath(handle);
+        if (!final.Equals(path, StringComparison.OrdinalIgnoreCase))
+            throw new WindowsFileException(WindowsFileError.Access);
+        return final;
+    }
+
+    internal static bool IsPathWithin(string candidate, string root)
+    {
+        string normCandidate = Path.TrimEndingDirectorySeparator(candidate);
+        string normRoot = Path.TrimEndingDirectorySeparator(root);
+        if (normCandidate.Equals(normRoot, StringComparison.OrdinalIgnoreCase)) return true;
+        return normCandidate.Length > normRoot.Length &&
+            (normRoot.EndsWith('\\') || normCandidate[normRoot.Length] == '\\') &&
+            normCandidate.StartsWith(normRoot, StringComparison.OrdinalIgnoreCase);
+    }
+
+    internal static string FinalDiskPath(SafeFileHandle handle)
+    {
+        var buffer = new char[MaxFolderPath + 32];
+        int length;
+        fixed (char* output = buffer) length = GetFinalPathNameByHandle(handle, output, buffer.Length, 0);
+        if (length is <= 0 || length >= buffer.Length)
+            throw new WindowsFileException(WindowsFileError.Path, inner: Error(Marshal.GetLastPInvokeError()));
+        string raw = new(buffer, 0, length);
+        if (raw.StartsWith(@"\\?\UNC\", StringComparison.OrdinalIgnoreCase) ||
+            raw.StartsWith(@"\\UNC\", StringComparison.OrdinalIgnoreCase))
+            throw new WindowsFileException(WindowsFileError.Access);
+        if (raw.StartsWith(@"\\?\", StringComparison.Ordinal)) raw = raw[4..];
+        if (raw.Length < 3 || !char.IsAsciiLetter(raw[0]) || raw[1] != ':' || raw[2] != '\\')
+            throw new WindowsFileException(WindowsFileError.Access);
+        return Path.TrimEndingDirectorySeparator(char.ToUpperInvariant(raw[0]) + raw[1..]);
     }
 
     internal static void RequireName(string? name)
@@ -67,7 +103,7 @@ internal static unsafe class WindowsFileTree
         return parts;
     }
 
-    internal static Folder OpenRoot(string? path, bool write = false, bool readIdentity = false)
+    internal static Folder OpenRoot(string? path, bool write = false, bool readIdentity = false, string? allowedRootFinalPath = null)
     {
         path = LocalFolder(path);
         uint access = write ? AddFile : List;
@@ -77,14 +113,17 @@ internal static unsafe class WindowsFileTree
         try
         {
             RequireDisk(root);
-            return new Folder(path, [root]);
+            if (allowedRootFinalPath != null && !IsPathWithin(FinalDiskPath(root), allowedRootFinalPath))
+                throw new WindowsFileException(WindowsFileError.Access);
+            return new Folder(path, [root], allowedRootFinalPath);
         }
         catch { root.Dispose(); throw; }
     }
 
-    internal sealed class Folder(string path, List<SafeFileHandle> handles) : IDisposable
+    internal sealed class Folder(string path, List<SafeFileHandle> handles, string? allowedRootFinalPath = null) : IDisposable
     {
         internal string Path { get; } = path;
+        internal string? AllowedRootFinalPath { get; } = allowedRootFinalPath;
         private readonly List<SafeFileHandle> _handles = handles;
         internal SafeFileHandle Handle => _handles[^1];
 
@@ -120,7 +159,7 @@ internal static unsafe class WindowsFileTree
         internal Folder Descend(string relative, bool write = false)
         {
             string[] names = Parts(relative);
-            var next = new Folder(System.IO.Path.Combine(Path, relative.Replace('/', '\\')), []);
+            var next = new Folder(System.IO.Path.Combine(Path, relative.Replace('/', '\\')), [], AllowedRootFinalPath);
             try
             {
                 for (int i = 0; i < names.Length; i++)
@@ -134,6 +173,8 @@ internal static unsafe class WindowsFileTree
                         RequireDisk(child);
                         if (write && (ReadInfo(child).Attributes & ReparseAttribute) != 0)
                             throw new WindowsFileException(WindowsFileError.Path);
+                        if (!write && AllowedRootFinalPath != null && !IsPathWithin(FinalDiskPath(child), AllowedRootFinalPath))
+                            throw new WindowsFileException(WindowsFileError.Access);
                         next._handles.Add(child);
                     }
                     catch { child.Dispose(); throw; }
@@ -149,6 +190,8 @@ internal static unsafe class WindowsFileTree
             {
                 using var child = OpenEntry(Handle, name, Sync | ReadAttributes, ShareRead | ShareWrite | ShareDelete,
                     Open, Synchronous, followLinks: true);
+                if (AllowedRootFinalPath != null && !IsPathWithin(FinalDiskPath(child), AllowedRootFinalPath))
+                    throw new WindowsFileException(WindowsFileError.Access);
                 return Entry(name, ReadInfo(child));
             }
             catch (Exception error) { WindowsFileDiagnostics.Path(error, System.IO.Path.Combine(Path, name)); throw; }
@@ -161,6 +204,8 @@ internal static unsafe class WindowsFileTree
                 var file = OpenEntry(Handle, expected.Name, 0x80100000, ShareRead, Open, RegularFile, followLinks: true);
                 try
                 {
+                    if (AllowedRootFinalPath != null && !IsPathWithin(FinalDiskPath(file), AllowedRootFinalPath))
+                        throw new WindowsFileException(WindowsFileError.Access);
                     if (Entry(expected.Name, ReadInfo(file)) != expected)
                         throw new WindowsFileException(WindowsFileError.Changed);
                     return new FileStream(file, FileAccess.Read, 1, isAsync: true);
@@ -272,6 +317,9 @@ internal static unsafe class WindowsFileTree
                 }
                 catch (Exception error) when (!strict && error is Win32Exception or IOException)
                 {
+                    // Skip entries whose link target escapes the authorized root rather than failing the whole directory listing.
+                    if (error is WindowsFileException { Code: WindowsFileError.Access } && directory.AllowedRootFinalPath != null)
+                        continue;
                     WindowsFileDiagnostics.Record("DirectoryEntry", error, System.IO.Path.Combine(directory.Path, item.Name), request);
                     if ((item.Attributes & FileAttributes.ReparsePoint) == 0 && WindowsFileException.From(error) is WindowsFileError.Access or WindowsFileError.Locked)
                         return new(item.Name, (item.Attributes & FileAttributes.Directory) != 0, Math.Max(0, item.Length), item.Modified, 0);

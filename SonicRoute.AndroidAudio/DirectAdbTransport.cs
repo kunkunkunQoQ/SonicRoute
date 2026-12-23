@@ -24,6 +24,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     private readonly ConcurrentDictionary<string, UsbDeviceSlot> _usbDevices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, TcpDeviceSlot> _tcpDevices = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<string, ForwardSession> _forwards = new(StringComparer.Ordinal);
+    private readonly CancellationTokenSource _shutdown = new();
     private readonly ConcurrentDictionary<long, Action> _deviceWatchSubscribers = new();
     private static long _nextTransportId;
     private long _nextSubscriberId;
@@ -51,6 +52,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
 
     private sealed class ForwardSession : IAsyncDisposable
     {
+        public required AdbMuxConnection Connection { get; init; }
         public required string Serial { get; init; }
         public required string LocalSpec { get; init; }
         public required string RemoteSpec { get; init; }
@@ -84,7 +86,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         _enumerateUsb = enumerateUsb ?? WinUsbAdbLink.EnumeratePresentDevices;
         _openUsbLink = openUsbLink ?? (path => WinUsbAdbLink.TryOpen(path));
         _watchUsb = watchUsb ?? (onChanged => new WinUsbDeviceWatcher(onChanged));
-        _pairImpl = pairImpl ?? ((host, port, password, token) => SspiPairingTls.PairAsync(host, port, password, _keyStore, token));
+        _pairImpl = pairImpl ?? ((host, port, password, token) => AdbPairingTls.PairAsync(host, port, password, _keyStore, token));
         _mdnsImpl = mdnsImpl ?? ((duration, token) => AndroidMdnsDiscovery.DiscoverAllAsync(duration, token));
         _openTcpLink = openTcpLink ?? OpenDefaultTcpLinkAsync;
     }
@@ -92,7 +94,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     private readonly bool _ownsKeyStore;
 
     public event Action<string>? UsbAccessDenied;
-    internal event Action? WifiChanged;
+    internal event Action? DevicesChanged;
     internal event Action<string>? WifiTransportLost;
 
     private const string UsbInUse = "usb_in_use";
@@ -126,6 +128,8 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     {
         ArgumentNullException.ThrowIfNull(onChanged);
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        token = lifetime.Token;
 
         var signal = Channel.CreateBounded<bool>(new BoundedChannelOptions(1)
         {
@@ -137,9 +141,10 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         long subId = Interlocked.Increment(ref _nextSubscriberId);
         _deviceWatchSubscribers[subId] = () => signal.Writer.TryWrite(true);
         IDisposable? usbWatcher = null;
+        int usbChanged = 0;
         try
         {
-            try { usbWatcher = _watchUsb(() => signal.Writer.TryWrite(true)); }
+            try { usbWatcher = _watchUsb(() => { Interlocked.Exchange(ref usbChanged, 1); signal.Writer.TryWrite(true); }); }
             catch { /* Headless/virtual environments can still wake via internal connect/disconnect events. */ }
 
             IReadOnlyList<AndroidDevice>? previous = null;
@@ -154,7 +159,9 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
                 await Task.Delay(50, token).ConfigureAwait(false);
                 while (signal.Reader.TryRead(out _)) { }
 
-                IReadOnlyList<AndroidDevice> current = await DevicesAsync(token, retryFailedHandshakes: false).ConfigureAwait(false);
+                // A fast replug can reuse the same path. Only a real USB notification
+                // can retry a failed slot here, never the handshake's own notification.
+                var current = await DevicesAsync(token, retryFailedHandshakes: Interlocked.Exchange(ref usbChanged, 0) != 0).ConfigureAwait(false);
                 if (previous == null || !DeviceListsEqual(previous, current))
                 {
                     onChanged(current);
@@ -225,22 +232,36 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         string localSpec = "tcp:" + port.ToString(CultureInfo.InvariantCulture);
         string remoteSpec = "localabstract:" + localAbstractName;
         var cts = new CancellationTokenSource();
-        Task acceptTask = Task.Run(() => RunForwardLoopAsync(listener, conn, localAbstractName, cts.Token));
         var session = new ForwardSession
         {
+            Connection = conn,
             Serial = serial,
             LocalSpec = localSpec,
             RemoteSpec = remoteSpec,
             Listener = listener,
             Lifetime = cts,
-            AcceptTask = acceptTask
+            AcceptTask = RunForwardLoopAsync(listener, conn, localAbstractName, cts.Token)
         };
         if (!_forwards.TryAdd(localSpec, session))
         {
             await session.DisposeAsync().ConfigureAwait(false);
             throw new IOException("Duplicate local forward port allocation.");
         }
+        // The disconnect callback may have run just before TryAdd.
+        if (!conn.IsConnected || Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
+        {
+            if (_forwards.TryRemove(new(localSpec, session))) await session.DisposeAsync().ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            throw new IOException("ADB transport closed during forward setup.");
+        }
         return port;
+    }
+
+    private void RetireForwards(AdbMuxConnection connection)
+    {
+        foreach (var entry in _forwards)
+            if (entry.Value.Connection == connection && _forwards.TryRemove(entry))
+                _ = entry.Value.DisposeAsync(); // Stops the listener before awaiting the accept loop.
     }
 
     public async Task RemoveForwardAsync(string serial, string localSpec, CancellationToken token)
@@ -263,11 +284,20 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         return Task.FromResult(rules);
     }
 
-    public Task<string> PairAsync(string address, string password, CancellationToken token)
+    public async Task<string> PairAsync(string address, string password, CancellationToken token)
     {
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        scope.Token.ThrowIfCancellationRequested();
         string normalized = AndroidWirelessConnection.ValidateAddress(address);
         var (host, port) = SplitHostPort(normalized);
-        return _pairImpl(host, port, password, token);
+        try
+        {
+            string result = await _pairImpl(host, port, password, scope.Token).ConfigureAwait(false);
+            scope.Token.ThrowIfCancellationRequested();
+            return result;
+        }
+        catch (Exception error) when (scope.IsCancellationRequested && error is IOException or ObjectDisposedException or SocketException)
+        { throw new OperationCanceledException("ADB pairing cancelled.", error, scope.Token); }
     }
 
     Task<string?> IAdbPairingIdentityProvider.GetPairingFingerprintAsync(CancellationToken token)
@@ -280,6 +310,9 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     public async Task<string> ConnectAsync(string address, CancellationToken token)
     {
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        using var scope = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        token = scope.Token;
+        token.ThrowIfCancellationRequested();
         string normalized = AndroidWirelessConnection.ValidateAddress(address);
         if (_tcpDevices.TryGetValue(normalized, out var existing))
         {
@@ -301,8 +334,9 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
             var slot = new TcpDeviceSlot(normalized, tid, conn);
             conn.Disconnected += () =>
             {
+                RetireForwards(slot.Connection);
                 if (_tcpDevices.TryRemove(new KeyValuePair<string, TcpDeviceSlot>(normalized, slot)))
-                    NotifyWifiChanged();
+                    NotifyDevicesChanged();
                 WifiTransportLost?.Invoke(AdbTransportTarget.CreateDirect(slot.TransportId));
                 _ = slot.Connection.DisposeAsync();
             };
@@ -311,13 +345,14 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
                 await conn.DisposeAsync().ConfigureAwait(false);
                 return "already connected to " + normalized;
             }
-            if (!conn.IsConnected)
+            if (!conn.IsConnected || Volatile.Read(ref _disposed) != 0 || token.IsCancellationRequested)
             {
                 _tcpDevices.TryRemove(new KeyValuePair<string, TcpDeviceSlot>(normalized, slot));
+                token.ThrowIfCancellationRequested();
                 throw new EndOfStreamException("Wi-Fi ADB closed during connection setup.");
             }
             conn = null;
-            NotifyWifiChanged();
+            NotifyDevicesChanged();
             return "connected to " + normalized;
         }
         finally
@@ -336,7 +371,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
             if (!direct) throw new IOException("ADB transport changed.");
             var admitted = _tcpDevices.Values.FirstOrDefault(s => s.TransportId == id);
             if (admitted != null && _tcpDevices.TryRemove(new KeyValuePair<string, TcpDeviceSlot>(admitted.Address, admitted)))
-            { await admitted.Connection.DisposeAsync().ConfigureAwait(false); NotifyWifiChanged(); }
+            { await admitted.Connection.DisposeAsync().ConfigureAwait(false); NotifyDevicesChanged(); }
             return "disconnected admitted transport";
         }
         if (address.Equals("all", StringComparison.OrdinalIgnoreCase))
@@ -346,7 +381,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
                 if (_tcpDevices.TryRemove(key, out var slot))
                     await slot.Connection.DisposeAsync().ConfigureAwait(false);
             }
-            NotifyWifiChanged();
+            NotifyDevicesChanged();
             return "disconnected everything";
         }
 
@@ -354,7 +389,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         if (_tcpDevices.TryRemove(normalized, out var removed))
         {
             await removed.Connection.DisposeAsync().ConfigureAwait(false);
-            NotifyWifiChanged();
+            NotifyDevicesChanged();
             return "disconnected " + normalized;
         }
         return "";
@@ -392,7 +427,8 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     {
         if (Volatile.Read(ref _disposed) != 0) return;
 
-        if (!_usbDevices.IsEmpty)
+        // An enumeration can already own the gate before publishing its first slot.
+        if (!_usbDevices.IsEmpty || _usbSyncGate.CurrentCount == 0)
         {
             await _usbSyncGate.WaitAsync().ConfigureAwait(false);
             try
@@ -403,7 +439,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
                         continue;
                     if (slot.PendingHandshake is { IsCompleted: false }
                         || slot.Connection is { HasActiveStreams: true }
-                        || HasActiveForward(slot.EffectiveSerial, slot.FallbackSerial, slot.TransportId))
+                        || HasActiveForward(slot.Connection))
                     {
                         continue;
                     }
@@ -421,7 +457,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         {
             if (!_tcpDevices.TryGetValue(tcpKey, out var tcp))
                 continue;
-            if (HasActiveForwardForTcp(tcp.Address, tcp.TransportId))
+            if (HasActiveForward(tcp.Connection))
                 continue;
             if (tcp.Connection.IsConnected && (!includeIdleTcp || tcp.Connection.HasActiveStreams))
                 continue;
@@ -430,35 +466,8 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         }
     }
 
-    private bool HasActiveForward(string primarySerial, string? alternateSerial = null, string? transportId = null)
-    {
-        foreach (var fwd in _forwards.Values)
-        {
-            if (fwd.Serial.Equals(primarySerial, StringComparison.Ordinal)
-                || (transportId != null && AdbTransportTarget.TryParse(fwd.Serial, out bool direct, out string id) && direct && id == transportId)
-                || (alternateSerial != null && fwd.Serial.Equals(alternateSerial, StringComparison.Ordinal)))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private bool HasActiveForwardForTcp(string normalizedAddress, string transportId)
-    {
-        foreach (var fwd in _forwards.Values)
-        {
-            if (fwd.Serial.Equals(normalizedAddress, StringComparison.OrdinalIgnoreCase))
-                return true;
-            if (AdbTransportTarget.TryParse(fwd.Serial, out bool direct, out string id) && direct && id == transportId) return true;
-            if (TryNormalizeAddress(fwd.Serial, out string? norm)
-                && norm!.Equals(normalizedAddress, StringComparison.OrdinalIgnoreCase))
-            {
-                return true;
-            }
-        }
-        return false;
-    }
+    private bool HasActiveForward(AdbMuxConnection? connection) =>
+        connection != null && _forwards.Values.Any(f => f.Connection == connection);
 
     private async Task<AdbMuxConnection> ResolveConnectionAsync(string serial, CancellationToken token)
     {
@@ -476,7 +485,8 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         if (_tcpDevices.TryGetValue(serial, out var tcp) && tcp.Connection.IsConnected)
             return tcp.Connection;
 
-        if (TryNormalizeAddress(serial, out string? norm) && _tcpDevices.TryGetValue(norm!, out var normTcp) && normTcp.Connection.IsConnected)
+        if (AndroidWirelessConnection.NormalizeEndpoint(serial) is { } norm &&
+            _tcpDevices.TryGetValue(norm, out var normTcp) && normTcp.Connection.IsConnected)
             return normTcp.Connection;
 
         var usbMatch = FindUsbSlotBySerial(serial);
@@ -521,6 +531,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         {
             ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
             var present = _enumerateUsb();
+            token.ThrowIfCancellationRequested();
             var presentMap = new Dictionary<string, WinUsbDeviceDescriptor>(StringComparer.OrdinalIgnoreCase);
             foreach (var d in present)
                 presentMap[d.DevicePath] = d;
@@ -608,9 +619,12 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
             slot.Connection = conn;
             conn.Disconnected += () =>
             {
+                RetireForwards(conn);
                 if (_usbDevices.TryRemove(new KeyValuePair<string, UsbDeviceSlot>(slot.DevicePath, slot)))
+                {
+                    _ = DisposeUsbSlotAsync(slot);
                     NotifyDevicesChanged();
-                _ = conn.DisposeAsync();
+                }
             };
             NotifyDevicesChanged();
         }
@@ -643,7 +657,10 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
             {
                 string state = slot.AuthFailure == null && slot.PendingHandshake is { IsCompleted: false }
                     ? "unauthorized" : "offline";
-                list.Add(new AndroidDevice(slot.EffectiveSerial, slot.EffectiveSerial, state, IsWifi: false, TransportId: slot.TransportId) { UsbInterfacePath = slot.DevicePath });
+                // A failed handshake has no live selector. A new attempt ID alone
+                // must not wake tracking and trigger another UI scan.
+                list.Add(new AndroidDevice(slot.EffectiveSerial, slot.EffectiveSerial, state, IsWifi: false,
+                    TransportId: state == "offline" ? null : slot.TransportId) { UsbInterfacePath = slot.DevicePath });
             }
         }
 
@@ -654,13 +671,14 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     internal bool OwnsWifiConnection(string serial) =>
         _tcpDevices.TryGetValue(serial, out var slot) && slot.Connection.IsConnected;
 
-    internal IReadOnlyList<AndroidDevice> IncludeOwnedWifi(IReadOnlyList<AndroidDevice> external)
+    internal IReadOnlyList<AndroidDevice> IncludeOwnedDevices(IReadOnlyList<AndroidDevice> external)
     {
-        if (_tcpDevices.IsEmpty) return external;
-        var list = new List<AndroidDevice>();
-        AddWifiDevices(list);
-        var owned = list.Select(d => d.Serial).ToHashSet(StringComparer.OrdinalIgnoreCase);
-        list.AddRange(external.Where(d => !owned.Contains(d.Serial)));
+        if (_tcpDevices.IsEmpty && _usbDevices.IsEmpty) return external;
+        // ReleaseIdleConnectionsAsync deliberately retains USB streams and forwards.
+        // Preserve their selectors without opening any new WinUSB handles.
+        var list = SnapshotDevices(null).Where(d => d.State == "device").ToList();
+        var owned = list.Where(d => d.IsWifi).Select(d => d.Serial).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        list.AddRange(external.Where(d => !d.IsWifi || !owned.Contains(d.Serial)));
         return list;
     }
 
@@ -746,12 +764,7 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     {
         foreach (var cb in _deviceWatchSubscribers.Values)
             cb();
-    }
-
-    private void NotifyWifiChanged()
-    {
-        NotifyDevicesChanged();
-        WifiChanged?.Invoke();
+        DevicesChanged?.Invoke();
     }
 
     private static (string Host, int Port) SplitHostPort(string normalizedAddress)
@@ -760,12 +773,6 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
         string host = normalizedAddress[..colon].Trim('[', ']');
         int port = int.Parse(normalizedAddress[(colon + 1)..], CultureInfo.InvariantCulture);
         return (host, port);
-    }
-
-    private static bool TryNormalizeAddress(string value, out string? normalized)
-    {
-        try { normalized = AndroidWirelessConnection.ValidateAddress(value); return true; }
-        catch (ArgumentException) { normalized = null; return false; }
     }
 
     private static string ExtractFallbackSerial(string? instanceId, string devicePath)
@@ -802,6 +809,8 @@ internal sealed class DirectAdbTransport : IAdbTransport, IAsyncDisposable, IAdb
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _shutdown.Cancel();
+        _shutdown.Dispose();
 
         foreach (string fwdKey in _forwards.Keys.ToList())
         {
@@ -830,6 +839,8 @@ internal sealed class ArbitratedAdbTransport : IAdbTransport, IAsyncDisposable
 {
     internal async Task WatchPanelWirelessAsync(Action<string> lost, Action changed, CancellationToken token)
     {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        token = lifetime.Token;
         string[] shadowed = [];
         void ObserveAliases(IReadOnlyList<AndroidDevice> external, IReadOnlyList<AndroidDevice> merged)
         {
@@ -866,7 +877,9 @@ internal sealed class ArbitratedAdbTransport : IAdbTransport, IAsyncDisposable
     private readonly IAdbTransport _socketTransport;
     private readonly DirectAdbTransport _directTransport;
     private readonly bool _ownsDirect;
+    private readonly CancellationTokenSource _shutdown = new();
     private int _disposed;
+    private event Action? SocketSelected;
     private event Action<IReadOnlyList<AndroidDevice>, IReadOnlyList<AndroidDevice>>? MergedExternalDevices;
 
     public ArbitratedAdbTransport(IPEndPoint? socketEndpoint = null)
@@ -894,6 +907,7 @@ internal sealed class ArbitratedAdbTransport : IAdbTransport, IAsyncDisposable
         ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
         if (await _isSocketActiveAsync(token).ConfigureAwait(false))
         {
+            SocketSelected?.Invoke();
             await _directTransport.ReleaseIdleConnectionsAsync().ConfigureAwait(false);
             return _socketTransport;
         }
@@ -924,19 +938,47 @@ internal sealed class ArbitratedAdbTransport : IAdbTransport, IAsyncDisposable
     {
         var transport = await SelectAsync(token).ConfigureAwait(false);
         var devices = await transport.DevicesAsync(token).ConfigureAwait(false);
-        var merged = transport == _socketTransport ? _directTransport.IncludeOwnedWifi(devices) : devices;
+        var merged = transport == _socketTransport ? _directTransport.IncludeOwnedDevices(devices) : devices;
         MergedExternalDevices?.Invoke(devices, merged);
         return merged;
     }
 
     public async Task TrackDevicesAsync(Action<IReadOnlyList<AndroidDevice>> onChanged, CancellationToken token)
     {
-        var transport = await SelectAsync(token).ConfigureAwait(false);
-        if (transport != _socketTransport)
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token, _shutdown.Token);
+        token = lifetime.Token;
+        while (true)
         {
-            await transport.TrackDevicesAsync(onChanged, token).ConfigureAwait(false);
-            return;
+            token.ThrowIfCancellationRequested();
+            // Reuse normal arbitration probes to hand off an existing direct watch.
+            using var direct = CancellationTokenSource.CreateLinkedTokenSource(token);
+            void HandOff() { try { direct.Cancel(); } catch (ObjectDisposedException) { } }
+            SocketSelected += HandOff;
+            try
+            {
+                if (await SelectAsync(token).ConfigureAwait(false) == _directTransport)
+                {
+                    await _directTransport.TrackDevicesAsync(onChanged, direct.Token).ConfigureAwait(false);
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (direct.IsCancellationRequested && !token.IsCancellationRequested) { }
+            finally { SocketSelected -= HandOff; }
+
+            try { await TrackDaemonAsync(onChanged, token).ConfigureAwait(false); }
+            catch (Exception error) when (error is IOException or SocketException)
+            {
+                if (await _isSocketActiveAsync(token).ConfigureAwait(false)) throw;
+                continue;
+            }
+            // EOF on shutdown must publish a fresh direct snapshot. Do not loop
+            // on a live daemon which does not support tracking.
+            if (await _isSocketActiveAsync(token).ConfigureAwait(false)) return;
         }
+    }
+
+    private async Task TrackDaemonAsync(Action<IReadOnlyList<AndroidDevice>> onChanged, CancellationToken token)
+    {
         using var watch = CancellationTokenSource.CreateLinkedTokenSource(token);
         var changed = Channel.CreateBounded<bool>(1);
         IReadOnlyList<AndroidDevice>? external = null;
@@ -945,20 +987,20 @@ internal sealed class ArbitratedAdbTransport : IAdbTransport, IAsyncDisposable
         {
             try
             {
-                await transport.TrackDevicesAsync(list => { Volatile.Write(ref external, list); Signal(); }, watch.Token).ConfigureAwait(false);
+                await _socketTransport.TrackDevicesAsync(list => { Volatile.Write(ref external, list); Signal(); }, watch.Token).ConfigureAwait(false);
             }
             finally { changed.Writer.TryComplete(); }
         }
-        _directTransport.WifiChanged += Signal;
+        _directTransport.DevicesChanged += Signal;
         var daemon = WatchDaemonAsync();
         try
         {
             await foreach (var _ in changed.Reader.ReadAllAsync(token).ConfigureAwait(false))
-                if (Volatile.Read(ref external) is { } list) onChanged(_directTransport.IncludeOwnedWifi(list));
+                if (Volatile.Read(ref external) is { } list) onChanged(_directTransport.IncludeOwnedDevices(list));
         }
         finally
         {
-            _directTransport.WifiChanged -= Signal;
+            _directTransport.DevicesChanged -= Signal;
             watch.Cancel();
             await daemon.ConfigureAwait(false);
         }
@@ -1020,6 +1062,8 @@ internal sealed class ArbitratedAdbTransport : IAdbTransport, IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _shutdown.Cancel();
+        _shutdown.Dispose();
         if (_ownsDirect) await _directTransport.DisposeAsync().ConfigureAwait(false);
     }
 }

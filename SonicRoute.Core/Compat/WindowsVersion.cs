@@ -11,10 +11,7 @@ namespace SonicRoute.Core.Compat
     ///   &lt;supportedOS&gt; 声明限制**——若未声明 Windows 10，在 Win10/Win11 上会返回兼容性版本
     ///   （6.2 / Build 9200），导致按应用音频路由的 Win11 分支判断失败（静默失效）。
     ///   .NET 8 内部已改用 RtlGetVersion，不受 manifest 影响。
-    ///   这里统一显式调用 RtlGetVersion，使两个 TFM 的判断结果完全一致，且不再依赖 manifest。
-    ///
-    /// 注意：本类只提供"真实 Build 号"，不改变任何上层判断阈值
-    /// （例如 AudioPolicyConfig 的 Win11 判定阈值 22000 保持不变）。
+    ///   兼容目标通过 RtlGetVersion 读取实际系统版本，供进程回环支持判断使用。
     /// </summary>
     public static class WindowsVersion
     {

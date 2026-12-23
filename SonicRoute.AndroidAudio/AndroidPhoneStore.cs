@@ -24,16 +24,18 @@ public sealed record AndroidPhoneProfile(string Name, AndroidDevice? LastDevice,
     internal bool PreferAppTransport => ConnectionPolicy is AndroidConnectionPolicy.PreferApp or AndroidConnectionPolicy.AppOnly;
     internal bool? DefaultSmartVolume { get; init; }
     public bool AdbBindingRevoked { get; init; }
+    public bool AdbWirelessPairingRequired { get; init; }
     public bool CompatibilityReporting { get; init; }
 
     internal static string? WirelessAddress(string? serial) =>
-        serial != null && IPEndPoint.TryParse(serial, out var endpoint) && endpoint.Port > 0 ? endpoint.ToString() : null;
+        serial != null ? AndroidWirelessConnection.NormalizeEndpoint(serial) : null;
 
     internal AndroidPhoneProfile WithDevice(AndroidDevice device, string? wirelessAddress = null) => this with
     {
         LastDevice = device,
         LastWirelessAddress = (device.IsWifi ? WirelessAddress(device.Serial) ?? WirelessAddress(wirelessAddress) : null)
-            ?? LastWirelessAddress ?? (LastDevice is { IsWifi: true } prior ? WirelessAddress(prior.Serial) : null)
+            ?? LastWirelessAddress ?? (LastDevice is { IsWifi: true } prior ? WirelessAddress(prior.Serial) : null),
+        AdbWirelessPairingRequired = !(device.IsWifi && device.State == "device") && AdbWirelessPairingRequired
     };
 
     // An address is only a hint. Keep the selected phone's identity for the
@@ -63,7 +65,8 @@ public sealed partial class AndroidPhoneStore
     private Task _save = Task.CompletedTask;
     private bool _writing;
     private long _revision;
-    private long _managementRevision;
+    private long _managementRevision, _selectionRevision;
+    internal long SelectionRevision { get { lock (_gate) return _selectionRevision; } }
     private readonly Dictionary<string, long> _profileRevisions = new(StringComparer.Ordinal);
     private bool _loadedSafely = true;
     private bool _legacyFormat;
@@ -194,6 +197,7 @@ public sealed partial class AndroidPhoneStore
             DefaultSmartVolume = saved.DefaultSmartVolume ?? (appFingerprint != null ? legacyAppSmartVolume : null),
             CompatibilityReporting = saved.CompatibilityReporting,
             AdbBindingRevoked = saved.AdbBindingRevoked,
+            AdbWirelessPairingRequired = saved.AdbWirelessPairingRequired,
             ManuallyDisconnected = saved.ManuallyDisconnected,
             LastWirelessAddress = AndroidPhoneProfile.WirelessAddress(saved.LastWirelessAddress)
                 ?? (saved.Device is { IsWifi: true } wifi ? AndroidPhoneProfile.WirelessAddress(wifi.Serial) : null),
@@ -433,7 +437,16 @@ public sealed partial class AndroidPhoneStore
     }
 
     internal void SetAdbBindingRevoked(string id, bool revoked) =>
-        ChangeManagementProfile(id, p => p with { AdbBindingRevoked = revoked });
+        ChangeManagementProfile(id, p => p with { AdbBindingRevoked = revoked, AdbWirelessPairingRequired = !revoked && p.AdbWirelessPairingRequired });
+
+    internal void SetAdbWirelessPairingRequired(string id, bool required, long? expectedRevision = null) => Change(state =>
+    {
+        if (expectedRevision is { } revision && !IsProfileCurrentAt(id, revision)) return state;
+        var previous = state.Profiles.FirstOrDefault(p => p.Id == id);
+        if (previous == null || previous.AdbWirelessPairingRequired == required) return state;
+        var next = previous with { AdbWirelessPairingRequired = required };
+        return state with { Profiles = Array.AsReadOnly(state.Profiles.Select(p => p.Id == id ? next : p).ToArray()) };
+    }, durable: true, management: true);
 
     private void ChangeManagementProfile(string id, Func<AndroidPhoneProfile, AndroidPhoneProfile> update) =>
         Change(state =>
@@ -559,6 +572,7 @@ public sealed partial class AndroidPhoneStore
             var connected = primary.WithDevice(device, wirelessAddress);
             var merged = WithQuickPanelApps(connected with {
                 AdbBindingRevoked = !restoreAdbBinding && connected.AdbBindingRevoked,
+                AdbWirelessPairingRequired = !device.IsWifi && connected.AdbWirelessPairingRequired,
                 AppPublicKeySha256 = appAliases.FirstOrDefault(),
                 AppTrustRevoked = appRevoked, LastAppAddress = appRevoked ? null : appOwner?.LastAppAddress,
                 Name = primary.Name.Length != 0 ? primary.Name : combined.FirstOrDefault(p => p.Name.Length != 0)?.Name ?? "",
@@ -727,6 +741,27 @@ public sealed partial class AndroidPhoneStore
     private static AndroidPhoneProfile WithQuickPanelApps(AndroidPhoneProfile profile) =>
         profile with { QuickPanelApps = profile.RetainedApps };
     public void UpdateMetadata(IReadOnlyList<AndroidApp> apps) => UpdateMetadataCore(null, apps);
+    internal void RememberAppIcon(AndroidDevice device, AndroidApp app, CancellationToken attachment)
+    {
+        if (!device.IsApp || attachment.IsCancellationRequested || app.IconPng is not { Length: > 0 and <= 16384 } png ||
+            FindProfile(device) is not { } owner || !owner.RetainedApps.Any(a => a.Package == app.Package)) return;
+        ChangeProfile(owner.Id, profile =>
+        {
+            if (attachment.IsCancellationRequested || profile.AppTrustRevoked || profile.ManuallyDisconnected ||
+                !OwnsDevice(profile, device)) return profile;
+            for (int i = 0; i < profile.RetainedApps.Count; i++)
+            {
+                var kept = profile.RetainedApps[i];
+                if (kept.Package != app.Package) continue;
+                if (png.AsSpan().SequenceEqual(kept.IconPng)) return profile;
+                var apps = profile.RetainedApps.ToArray();
+                apps[i] = kept with { IconPng = png };
+                return profile with { RetainedApps = Array.AsReadOnly(apps) };
+            }
+            return profile;
+        });
+    }
+
     public void UpdateMetadata(AndroidDevice device, IReadOnlyList<AndroidApp> apps)
     {
         string? id = FindProfile(device)?.Id;
@@ -823,6 +858,7 @@ public sealed partial class AndroidPhoneStore
                     if (!ReferenceEquals(profile, _state.Profiles.FirstOrDefault(p => p.Id == profile.Id)))
                         _profileRevisions[profile.Id] = _managementRevision;
             }
+            if (next.SelectedId != _state.SelectedId) ++_selectionRevision;
             _state = next; ++_revision;
             if (!durable && !_writing) { _writing = true; _save = Task.Run(SaveAsync); }
         }
@@ -871,7 +907,7 @@ public sealed partial class AndroidPhoneStore
         {
             AdditionalFields = profile.AdditionalFields, AppPublicKeySha256 = profile.AppPublicKeySha256,
             LastAppAddress = profile.LastAppAddress, AppTrustRevoked = profile.AppTrustRevoked, PreferAppTransport = profile.PreferAppTransport,
-            CompatibilityReporting = profile.CompatibilityReporting, ConnectionPolicy = profile.ConnectionPolicy, DefaultSmartVolume = profile.DefaultSmartVolume, AdbBindingRevoked = profile.AdbBindingRevoked
+            CompatibilityReporting = profile.CompatibilityReporting, ConnectionPolicy = profile.ConnectionPolicy, DefaultSmartVolume = profile.DefaultSmartVolume, AdbBindingRevoked = profile.AdbBindingRevoked, AdbWirelessPairingRequired = profile.AdbWirelessPairingRequired
         };
     internal sealed record LegacyFile(int Version, string Name, AndroidDevice? Device, AndroidApp[] Apps, string[]? DisabledSmartVolumePackages = null)
     {
@@ -894,6 +930,8 @@ public sealed partial class AndroidPhoneStore
         public bool? DefaultSmartVolume { get; set; }
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
         public bool AdbBindingRevoked { get; set; }
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+        public bool AdbWirelessPairingRequired { get; set; }
         [System.Text.Json.Serialization.JsonExtensionData]
         public Dictionary<string, JsonElement>? AdditionalFields { get; set; }
     }

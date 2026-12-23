@@ -104,6 +104,18 @@ internal sealed partial class SrapSession
             throw new SrapException("invalid_argument");
     }
 
+    internal async Task<bool> CancelSharingAsync(string kind, CancellationToken token)
+    {
+        if (kind is not ("screen" or "audio")) throw new SrapException("invalid_argument");
+        if (!SupportsSharingCancel) return false;
+        var result = await RequestAsync("sharing.cancel", "sharing.prompt", new() { ["kind"] = kind }, token).ConfigureAwait(false);
+        if (SrapClient.Text(result, "kind") != kind
+            || !result.TryGetProperty("canceled", out var canceled)
+            || canceled.ValueKind is not (JsonValueKind.True or JsonValueKind.False))
+            throw new SrapException("invalid_argument");
+        return canceled.ValueKind == JsonValueKind.True;
+    }
+
     internal async Task WriteDataFrameAsync(uint streamId, ReadOnlyMemory<byte> payload, CancellationToken cancel)
     {
         if (payload.Length is < 1 or > SrapProtocol.MaxPayload) throw new SrapException("invalid_argument");

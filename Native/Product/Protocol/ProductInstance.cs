@@ -26,7 +26,6 @@ internal sealed class ProductInstance : IDisposable
     {
         if (!IsPrimary || _rules != null) throw new InvalidOperationException("Listener requires the primary instance.");
         _rules = new PipeListener(_profile.RulePipeName, async s => new ControlReply(await executeRule(s).ConfigureAwait(false)));
-        if (!_profile.IsIsolated) return;
         try { _control = new PipeListener(_profile.ControlPipeName, executeControl); }
         catch { _rules.Dispose(); _rules = null; throw; }
     }
@@ -39,7 +38,6 @@ internal sealed class ProductInstance : IDisposable
             return RuleCommandLine.EncodeResult(new() { ExitCode = 6, Code = "server_unavailable" });
         }
     }
-    internal Task<string> SendControlAsync(string command) => SendAsync(_profile.ControlPipeName, command);
 
     private static async Task<string> SendAsync(string name, string command)
     {

@@ -120,13 +120,7 @@ internal sealed partial class AppsPageView
             }
             foreach (var m in group.Members)
             {
-                var app = members.GetValueOrDefault(m.Key) ?? new AudioAppInfo
-                {
-                    ProcessId = 0, DisplayName = m.Label, IsExternalOffline = true,
-                    ExternalSourceId = m.Key.StartsWith("ext:", StringComparison.Ordinal) ? m.Key[4..] : null,
-                    ExternalPreferenceKey = m.Key.StartsWith("ext:", StringComparison.Ordinal) ? m.Key[4..] : null,
-                    IconPath = m.Key.StartsWith("EXE:", StringComparison.Ordinal) ? m.Key[4..] : null
-                };
+                var app = members.GetValueOrDefault(m.Key) ?? BuildOfflineGroupMemberCard(m);
                 Add(app, m.Key, m);
             }
         }
@@ -134,6 +128,54 @@ internal sealed partial class AppsPageView
         Add(selected.AudioGroupId == group.Id ? selected : AudioGroups.Node(group), group.Target, null);
         if (_dragSource != null && !_sources.Contains(_dragSource)) CancelCanvasInteraction(false);
         if (_popupSource != null && !_sources.Contains(_popupSource)) ClosePopups();
+    }
+
+    private static AudioAppInfo BuildOfflineGroupMemberCard(GroupMember m)
+    {
+        bool isExt = m.Key.StartsWith("ext:", StringComparison.Ordinal);
+        string? extKey = isExt ? m.Key[4..] : null;
+        string? proc = null;
+        string? sourceLabel = null;
+        if (extKey != null)
+        {
+            string cat = ExternalAudioSelectors.DetectCategory(null, extKey, extKey);
+            if (cat == ExternalAudioSelectors.Bluetooth)
+            {
+                proc = extKey;
+                sourceLabel = L10n.T("Auto.ExtSourceBluetooth");
+            }
+            else if (cat == ExternalAudioSelectors.WindowsLink)
+            {
+                proc = extKey;
+                sourceLabel = L10n.T("Auto.ExtSourceWindows");
+            }
+            else if (cat == ExternalAudioSelectors.AirPlay)
+            {
+                proc = "airplay:receiver";
+                sourceLabel = "AirPlay";
+            }
+            else if (cat == ExternalAudioSelectors.Android)
+            {
+                int nl = extKey.IndexOf('\n');
+                proc = nl > 0 && nl < extKey.Length - 1 ? "android:" + extKey[(nl + 1)..] : extKey;
+                sourceLabel = L10n.T("Auto.ExtSourceAndroid");
+            }
+            else
+            {
+                proc = extKey;
+            }
+        }
+        return new AudioAppInfo
+        {
+            ProcessId = 0,
+            DisplayName = m.Label,
+            ProcessName = proc,
+            SourceLabel = sourceLabel,
+            IsExternalOffline = true,
+            ExternalSourceId = extKey,
+            ExternalPreferenceKey = extKey,
+            IconPath = m.Key.StartsWith("EXE:", StringComparison.Ordinal) ? m.Key[4..] : null
+        };
     }
 
     private void RefreshVisibleScalars()
@@ -153,8 +195,9 @@ internal sealed partial class AppsPageView
     {
         if (app.AudioGroupId != null) { EditGroupName(app.AudioGroupId); return; }
         if (_sources.Find(c => c.App.Identity == app.Identity) is not { } card) { BeginInlineRename(); return; }
-        if (string.IsNullOrWhiteSpace(app.ProcessName)) return;
-        _aliasEditor.Open(card.Id("apps.rename"), WorldToScreen(card.Ports.Rename), app.ProcessName,
+        string? persistKey = app.PersistenceKey;
+        if (string.IsNullOrWhiteSpace(persistKey)) return;
+        _aliasEditor.Open(card.Id("apps.rename"), WorldToScreen(card.Ports.Rename), persistKey,
             device: false, displayName: GetAppDisplayLabel(app));
     }
 
@@ -234,6 +277,10 @@ internal sealed partial class AppsPageView
         if (app.AudioGroupId != null) return;
         if (app.IsExternalOffline && saved != null)
             ObservePrimary(Task.Run(async () => await Groups.SelectAppAsync(app, target, null, saved) ?? new ControlReply("error: stale_route")));
+#if SONICROUTE_PLUGINS
+        else if (PluginHost.IsSource(app))
+            ObservePrimary(QueueExternalOutputs(app, [target], target));
+#endif
 #if SONICROUTE_PHONE
         else if (app.IsExternal && _actions.Host.Audio.ExternalAudio is { } bridge)
             ObservePrimary(Task.Run(() => bridge.SetExternalOutputAsync(app, target)));
@@ -431,7 +478,7 @@ internal sealed partial class AppsPageView
     private void AddGroupOutputMenu(List<UiMenuItem> items, IReadOnlyList<AudioAppInfo> apps, SourceCard? offline = null)
     {
         if (Groups.All.Length == 0 || apps.Count == 0 ||
-            offline == null && apps.Any(app => app.IsExternalOffline || Groups.Key(app) == null)) return;
+            offline == null && apps.Any(app => Groups.Key(app) == null || (app.IsExternalOffline && !app.IsExternal))) return;
 
         var current = offline?.Group ?? Groups.For(apps[0]);
         bool mixed = apps.Count > 1 && apps.Any(app => Groups.For(app)?.Id != current?.Id);
