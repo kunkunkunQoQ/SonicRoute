@@ -2802,7 +2802,7 @@
   "appConfigDefaults": {
     "startupAndUi": "StartPanelOnStart=false (default tray startup, --panel or --main overrides), MainSidebarCollapsed=true, Language=\"\" (auto), ThemeMode=\"system\", Accent=\"blue\", BackgroundOpacity=85 (60..100), AutoStart=false, AutoStartStore=false",
     "audioAndPanel": "DefaultAppMode=\"recent\" (recent|last|fixed), VolumeStep=4 (1..20), TrayWheelEverywhere=false, TrayWheelPaused=false, PanelChangeSystemDefault=true, ExperimentalMic=true, MicInPanel=false, QuickPanelHeight=450 (350..850), QuickPanelShowAllOutputVolumes=false, PanelOutputVolumesRetainedOnly=false, ShowAppPeakMeter=true",
-    "osd": "OsdPosition=\"TR\", OsdWidth=240 (180..600), OsdVolumeVisualEnabled=true, OsdFadeInMs=100, OsdFadeOutMs=200, OsdFontScale=1.0. MicMuteOsdPersistent=false; MicMuteOsdDefaultInputPersistent defaults off on fresh profiles (legacy MicMuteOsdTrackInputMuted participates in fallback).",
+    "osd": "OsdPosition=\"TR\", OsdWidth=240 (180..600), OsdFadeInMs=100, OsdFadeOutMs=200, OsdFontScale=1.0. MicMuteOsdPersistent=false; MicMuteOsdDefaultInputPersistent defaults on (default mic only) on fresh profiles (legacy MicMuteOsdTrackInputMuted participates in fallback when MicMuteOsdPersistent=true).",
     "updatesAndAirPlay": "AutoCheckUpdates=false, AirPlayReceiverName=\"\", AirPlayVideoDecoder=0, AirPlayRequireCode=true (existing config missing this field: false)",
     "experimentalAndBounds": "ExperimentalUnlocked=false, ExperimentalMode=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)"
   },

@@ -89,7 +89,9 @@ internal static partial class Program
                                 table[pair.Key] = pair.Value;
                     }
                     Check(!table.Keys.Any(key => key is "St.StartMinimized" or "Settings.StartMinimizedHint" or "Qp.GlobalMute"
-                        or "Qp.GlobalUnmute" or "Qp.GlobalMuted" or "Qp.GlobalUnmuted" or "Qp.AllApps"), code + " omits retired controls");
+                        or "Qp.GlobalUnmute" or "Qp.GlobalMuted" or "Qp.GlobalUnmuted" or "Qp.AllApps"
+                        or "Theme.OsdVolumeVisual" or "Theme.OsdVolumeVisualHint"
+                        or "Th.OsdVolumeStyle" or "Th.OsdVolumeBar" or "Th.OsdVolumeText"), code + " omits retired controls");
                     L10n.Instance.SetLanguage(code);
                     Check(table.Count > 0 && table.Where(pair => pair.Key is not ("Lang.Code" or "Lang.NativeName" or "Lang.Custom"))
                         .All(pair => L10n.T(pair.Key) == pair.Value), code + " localization lookup");

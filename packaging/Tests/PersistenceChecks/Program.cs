@@ -156,6 +156,20 @@ internal static partial class Program
         Check(!JsonSerializer.Deserialize<AppConfig>("{\"TrayWheelEverywhere\":false}", ProductJson)!.TrayWheelEverywhere, "saved own-icon choice remains disabled");
         Check(JsonSerializer.Deserialize<AppConfig>("{}", ProductJson)!.ExperimentalMic, "missing microphone field defaults on");
         Check(!JsonSerializer.Deserialize<AppConfig>("{\"ExperimentalMic\":false}", ProductJson)!.ExperimentalMic, "explicit saved microphone opt-out remains off");
+        var freshMicCfg = new AppConfig();
+        Check(!freshMicCfg.MicMuteOsdPersistent && freshMicCfg.MicMuteOsdDefaultInputPersistent, "mic mute OSD persistence defaults to default input only");
+        var missingMicCfg = JsonSerializer.Deserialize<AppConfig>("{}", ProductJson)!;
+        Check(!missingMicCfg.MicMuteOsdPersistent && missingMicCfg.MicMuteOsdDefaultInputPersistent, "missing mic mute OSD fields default to default input only");
+        var optOutMicCfg = JsonSerializer.Deserialize<AppConfig>("{\"MicMuteOsdDefaultInputPersistent\":false}", ProductJson)!;
+        Check(!optOutMicCfg.MicMuteOsdPersistent && !optOutMicCfg.MicMuteOsdDefaultInputPersistent, "explicit saved mic mute OSD opt-out remains off");
+        var allMicCfg = JsonSerializer.Deserialize<AppConfig>("{\"MicMuteOsdPersistent\":true,\"MicMuteOsdDefaultInputPersistent\":false}", ProductJson)!;
+        Check(allMicCfg.MicMuteOsdPersistent && !allMicCfg.MicMuteOsdDefaultInputPersistent, "explicit saved all-mic OSD persistence remains all-mics only");
+        var legacyAllOnlyMicCfg = JsonSerializer.Deserialize<AppConfig>("{\"MicMuteOsdPersistent\":true,\"MicMuteOsdTrackInputMuted\":false}", ProductJson)!;
+        Check(legacyAllOnlyMicCfg.MicMuteOsdPersistent && !legacyAllOnlyMicCfg.MicMuteOsdDefaultInputPersistent, "legacy all-mic-only profile does not enable default-input persistence");
+        var legacyDefaultMicCfg = JsonSerializer.Deserialize<AppConfig>("{\"MicMuteOsdPersistent\":true}", ProductJson)!;
+        Check(legacyDefaultMicCfg.MicMuteOsdPersistent && legacyDefaultMicCfg.MicMuteOsdDefaultInputPersistent, "legacy mic persistence profile retains default-input persistence");
+        var legacyTextOsdCfg = JsonSerializer.Deserialize<AppConfig>("{\"OsdVolumeVisualEnabled\":false,\"OsdWidth\":310}", ProductJson)!;
+        Check(legacyTextOsdCfg.OsdWidth == 310, "legacy OsdVolumeVisualEnabled=false config loads cleanly");
         Check(new AppConfig().MainWindowPlacement == null, "default config omits saved main window placement");
         var normalizedInvalidPlacement = JsonSerializer.Deserialize<AppConfig>(
             "{\"MainWindowPlacement\":{\"Left\":12,\"Top\":24,\"Width\":0,\"Height\":-10,\"Maximized\":true}}", ProductJson)!;

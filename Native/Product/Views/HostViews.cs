@@ -866,13 +866,26 @@ internal sealed partial class ApplicationHost
                 string restoreTitle = micOsdTitle;
                 string restoreText = micOsdText;
                 bool? restoreMuted = micOsdMuted;
+                bool allPersistent = _config.MicMuteOsdPersistent;
+                bool defaultPersistent = _config.MicMuteOsdDefaultInputPersistent;
                 _ = Task.Run(() =>
                 {
                     bool stillMuted = false;
                     try
                     {
                         var devs = ProductAudio.Devices(Flow.Capture);
-                        stillMuted = devs.Length > 0 && devs.All(d => _audio.Volume(Flow.Capture, d.Id).Muted);
+                        if (devs.Length > 0)
+                        {
+                            if (allPersistent && devs.All(d => _audio.Volume(Flow.Capture, d.Id).Muted))
+                                stillMuted = true;
+                            else if (defaultPersistent)
+                            {
+                                string? defId = ProductAudio.DefaultId(Flow.Capture, Role.Multimedia);
+                                stillMuted = !string.IsNullOrEmpty(defId) &&
+                                    devs.Any(d => d.Id.Equals(defId, StringComparison.OrdinalIgnoreCase)) &&
+                                    _audio.Volume(Flow.Capture, defId).Muted;
+                            }
+                        }
                     }
                     catch { }
                     _window.TryPost(() =>
