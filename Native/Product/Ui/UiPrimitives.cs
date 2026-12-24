@@ -537,6 +537,15 @@ internal static class UiPrimitives
         g.DrawIcon(icon, box, fg, 1.8f);
     }
 
+    public static void DrawMuteIconButton(
+        D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, UiIcon icon,
+        bool muted, float iconSize = 15f, bool enabled = true, string? tooltip = null, float radius = 6f)
+    {
+        UiColor ink = muted ? t.Accent : hit.IsHover(id) ? t.TextPrimary : t.TextSecondary;
+        DrawGhostIconButton(g, t, hit, id, rect, icon, iconSize, iconColor: ink, active: muted,
+            enabled: enabled, tooltip: tooltip, radius: radius);
+    }
+
     /// <summary>Verbatim ToggleControls.xaml AutomationSwitch (34x20 track, 16px thumb).</summary>
     public static void DrawSwitch(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, bool isChecked, bool enabled = true,
         float? position = null, string? tooltip = null)

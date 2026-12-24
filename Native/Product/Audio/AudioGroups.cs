@@ -335,7 +335,7 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
             if (catalog) AppPlaybackRestore.RefreshDevices();
             if (gains)
             {
-                Schedule(id: id, gains: true, scalarOnly: linked);
+                Schedule(id: id, gains: true, scalarOnly: true);
                 return;
             }
             if (!catalog && !routes)
@@ -364,9 +364,9 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
     }
 
     internal VolumeState Level(string id, int? level = null, bool? mute = null, int delta = 0, bool toggle = false) =>
-        config.PlaybackVolumeLinks != null && Find(id) is { } group
+        Find(id) is { } group
             ? audio.Volume(Node(group), level, mute, delta, toggle)
-            : LevelCore(id, level, mute, delta, toggle);
+            : throw new InvalidOperationException(L10n.T("Group.Missing"));
 
     internal VolumeState LevelCore(string id, int? level, bool? mute, int delta, bool toggle)
     {

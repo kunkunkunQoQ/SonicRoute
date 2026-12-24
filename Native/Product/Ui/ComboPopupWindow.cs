@@ -34,7 +34,9 @@ internal sealed class ComboPopupWindow : LayeredWindow
     private int _pressedIndex = -1;
     private string _typeAhead = "";
     private long _lastTypeTick;
+    private bool _closing;
 
+    public UiRect Anchor { get; private init; }
     public static long LastClosedTick { get; private set; }
     public event Action? Closed;
 
@@ -64,8 +66,16 @@ internal sealed class ComboPopupWindow : LayeredWindow
         var popup = current;
         current = null;
         if (popup == null || popup.IsDisposed) return;
+        popup._closing = true;
         popup.CloseWindow();
         popup.Dispose();
+    }
+
+    internal void RequestClose()
+    {
+        if (_closing || IsDisposed) return;
+        _closing = true;
+        PostCloseWindow();
     }
 
     public static ComboPopupWindow ShowFor(
@@ -78,7 +88,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
         Func<Action, bool>? tryPost = null,
         bool fitChoices = false)
     {
-        var pop = new ComboPopupWindow(theme, choices, selectedKey, onSelected, owner, tryPost);
+        var pop = new ComboPopupWindow(theme, choices, selectedKey, onSelected, owner, tryPost) { Anchor = comboRectDip };
         var topLeft = owner.DipToScreenPx(comboRectDip.X, comboRectDip.Y);
         var bottomRight = owner.DipToScreenPx(comboRectDip.Right, comboRectDip.Bottom);
         var center = owner.DipToScreenPx(comboRectDip.CenterX, comboRectDip.CenterY);
@@ -214,7 +224,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override void OnPointerDown(UiPointerEventArgs e)
     {
-        if (e.Button != UiMouseButton.Left) return;
+        if (_closing || e.Button != UiMouseButton.Left) return;
         if (_scroll.TrackRect.Contains(e.X, e.Y) && _scroll.BeginDrag(e.Y))
         {
             Invalidate();
@@ -225,7 +235,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override void OnPointerUp(UiPointerEventArgs e)
     {
-        if (e.Button != UiMouseButton.Left) return;
+        if (_closing || e.Button != UiMouseButton.Left) return;
         if (_scroll.Dragging)
         {
             _scroll.EndDrag();
@@ -255,6 +265,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
     {
+        if (_closing) return false;
         if (vk == 0x1B /*ESC*/) { CloseToOwner(); return true; }
         if (_choices.Count == 0) return false;
 
@@ -336,11 +347,13 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
-        if (!active) CloseWindow();
+        // Defer teardown out of WM_ACTIVATE so Win32 completes activating the clicked owner/companion window.
+        if (!active) RequestClose();
     }
 
     protected override void OnClosed()
     {
+        _closing = true;
         LastClosedTick = Environment.TickCount64;
         base.OnClosed();
         Closed?.Invoke();
@@ -348,6 +361,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     private void CommitIndex(int idx)
     {
+        if (_closing) return;
         var picked = _choices[idx];
         CloseToOwner();
         _onSelected(picked);
@@ -355,6 +369,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override void PerformAccessibleItem(string id, bool activate)
     {
+        if (_closing) return;
         for (int i = 0; i < _choices.Count; i++)
         {
             if (_choices[i].Key != id) continue;
@@ -369,8 +384,11 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     private void CloseToOwner()
     {
-        CloseWindow();
+        if (_closing) return;
+        _closing = true;
+        // Transfer foreground to the owner before destroying the active popup HWND.
         if (_owner.IsVisible) _owner.RequestFocus();
+        CloseWindow();
     }
 
     private int HitChoiceIndex(float x, float y)

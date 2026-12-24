@@ -72,7 +72,6 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
     private string? _rightPressId;
     private bool _loading;
     private bool _refreshQueued;
-    private bool _audioSubscribed;
 
     internal bool HasOpenModal => _presetMenu is { IsDisposed: false, IsVisible: true };
 
@@ -216,24 +215,32 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         });
     }
 
+    internal void RefreshFromHost()
+    {
+        if (!IsVisible || IsDisposed) return;
+        if (_app == null) RefreshData();
+    }
+
     internal void SyncAppState(string identity, string? output, VolumeState state)
     {
         if (_app?.Identity != identity) return;
         var row = _rows.Find(r => output == null ? r.Role == PlaybackRole.Native :
             string.Equals(output, r.Id, StringComparison.OrdinalIgnoreCase));
         if (row == null) return;
-        if (_draggingId != row.Id) row.Volume = state.Percent;
+        if (row.Role == PlaybackRole.Mirror && state.Maximum > 0) row.Maximum = state.Maximum;
+        if (_draggingId != row.Id) row.Volume = Math.Clamp(state.Percent, 0, row.Maximum);
         row.Muted = state.Muted;
         if (IsVisible) Invalidate();
     }
 
     internal void SyncEndpointState(string? deviceId, int? volume = null, bool? muted = null)
     {
-        if (_app != null || _rows.Count == 0) return;
+        if (_app != null || _rows.Count == 0 || string.IsNullOrWhiteSpace(deviceId)) return;
+        bool isSysDefault = AudioService.IsSystemDefault(deviceId);
         bool changed = false;
         foreach (var row in _rows)
         {
-            if (deviceId != null && !string.Equals(row.Id, deviceId, StringComparison.OrdinalIgnoreCase))
+            if (isSysDefault ? !row.IsDefault : !string.Equals(row.Id, deviceId, StringComparison.OrdinalIgnoreCase))
                 continue;
             if (volume.HasValue && _draggingId != row.Id && row.Volume != volume.Value)
             {
@@ -319,7 +326,10 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 foreach (var next in nextRows)
                     if ((readRevision != _host.EndpointWriteRevision || _host.EndpointVolumePending(next.Id)) &&
                         _rows.Find(row => string.Equals(row.Id, next.Id, StringComparison.OrdinalIgnoreCase)) is { } previous)
+                    {
                         next.Volume = previous.Volume;
+                        next.Muted = previous.Muted;
+                    }
 
                 int prevCount = _rows.Count;
                 _rows = nextRows;
@@ -338,7 +348,6 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
     protected override void OnShown()
     {
         base.OnShown();
-        SubscribeAudio(true);
     }
 
     protected override void OnPanelClosing() => ClosePresetMenu();
@@ -347,7 +356,6 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     protected override void OnHidden()
     {
-        SubscribeAudio(false);
         ClosePresetMenu();
         CancelActiveDrags();
         base.OnHidden();
@@ -359,7 +367,6 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     protected override void OnClosed()
     {
-        SubscribeAudio(false);
         ClosePresetMenu();
         CancelActiveDrags();
         base.OnClosed();
@@ -498,7 +505,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 if (_rows[idx].Volume != val)
                 {
                     _rows[idx].Volume = val;
-                    QueueDeviceVolume(_rows[idx].Id, val);
+                    QueueDeviceVolume(_rows[idx].Id, val, persist: false);
                     if (_app == null) _onEndpointStateChanged?.Invoke(_rows[idx].Id, val, null);
                     Invalidate();
                 }
@@ -562,7 +569,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 _draggingRect = hit.Value.Bounds;
                 int val = UiPrimitives.VolumeSliderValueFromX(_draggingRect, e.X, compact: true, maximum: _rows[vIdx].Maximum);
                 _rows[vIdx].Volume = val;
-                QueueDeviceVolume(_rows[vIdx].Id, val);
+                QueueDeviceVolume(_rows[vIdx].Id, val, persist: false);
                 if (_app == null) _onEndpointStateChanged?.Invoke(_rows[vIdx].Id, val, null);
                 Invalidate();
             }
@@ -601,6 +608,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         }
         if (_draggingId != null)
         {
+            CommitDraggedForwardIfNeeded();
             _draggingId = null;
             _hit.ActiveId = null;
             _host.FlushVolumeWrites();
@@ -655,38 +663,11 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 Invalidate();
                 if (_app is { } app)
                 {
-                    _host.SubmitPanelAudio(() =>
-                    {
-                        if (row.Role == PlaybackRole.Native)
-                        {
-                            var actual = _host.Audio.Volume(app, toggle: true);
-                            _host.TryPost(() => _panel?.ConfirmVolume(new(app.Identity, null, actual)));
-                        }
-                        else
-                        {
-                            var gain = _host.Audio.SetMirrorGain(app, row.Id, toggleMute: true);
-                            _host.TryPost(() => SyncAppState(app.Identity, row.Id,
-                                new(gain.VolumePercent, gain.Muted, 1)));
-                        }
-                    });
+                    if (row.Role == PlaybackRole.Native) _host.ToggleAppMute(app);
+                    else _host.ToggleForwardMute(app, row.Id);
                     return true;
                 }
-                string id = row.Id;
-                _host.SubmitPanelAudio(() =>
-                {
-                    try
-                    {
-                        var st = _host.Audio.Volume(Flow.Render, id, 0, toggle: true);
-                        _host.TryPost(() =>
-                        {
-                            if (IsDisposed) return;
-                            SyncEndpointState(id, st.Percent, st.Muted);
-                            if (_app == null) _onEndpointStateChanged?.Invoke(id, st.Percent, st.Muted);
-                            if (IsVisible) Invalidate();
-                        });
-                    }
-                    catch { _host.PostContinuation(_host.ReportAudioWriteFailure); }
-                });
+                _host.ToggleEndpointMute(Flow.Render, row.Id);
             }
         }
         return true;
@@ -770,9 +751,19 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         }
     }
 
+    private void CommitDraggedForwardIfNeeded()
+    {
+        if (_app != null && _draggingId != null && _rows.Find(r => r.Id == _draggingId) is { Role: PlaybackRole.Mirror } row)
+            _host.QueueForwardVolume(_app, row.Id, row.Volume, persist: true);
+    }
+
     private void CancelActiveDrags()
     {
-        if (_draggingId != null) _host.FlushVolumeWrites();
+        if (_draggingId != null)
+        {
+            CommitDraggedForwardIfNeeded();
+            _host.FlushVolumeWrites();
+        }
         _draggingId = null;
         _linkPress = null;
         _rightPressId = null;
@@ -780,28 +771,11 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         _hit.ActiveId = null;
     }
 
-    private void QueueDeviceVolume(string deviceId, int level)
+    private void QueueDeviceVolume(string deviceId, int level, bool persist = true)
     {
         if (_app == null) _host.QueueEndpointVolume(deviceId, level);
         else if (_rows.Find(r => r.Id == deviceId)?.Role == PlaybackRole.Native) _host.QueueAppVolume(_app, level);
-        else _host.QueueForwardVolume(_app, deviceId, level);
-    }
-
-    private void SubscribeAudio(bool enable)
-    {
-        if (enable == _audioSubscribed) return;
-        _audioSubscribed = enable;
-        if (enable) _host.Audio.AudioChanged += OnAudioChanged;
-        else _host.Audio.AudioChanged -= OnAudioChanged;
-    }
-
-    private void OnAudioChanged()
-    {
-        if (!IsVisible || IsDisposed) return;
-        _host.TryPost(() =>
-        {
-            if (IsVisible && !IsDisposed) RefreshData();
-        });
+        else _host.QueueForwardVolume(_app, deviceId, level, persist: persist);
     }
 
     internal static UiRect ArrangeLayout(UiRect owner, UiRect work, float contentHeight, UiRect? occupied)

@@ -471,6 +471,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         if (Handle != 0) DestroyWindow(Handle);
     }
 
+    public void PostCloseWindow()
+    {
+        if (Handle != 0) PostMessageW(Handle, WmClose, 0, 0);
+    }
+
     public void MinimizeWindow()
     {
         if (Handle != 0) ShowWindow(Handle, SwMinimize);

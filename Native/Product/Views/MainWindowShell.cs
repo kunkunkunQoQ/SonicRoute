@@ -177,6 +177,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     }
 #endif
 
+    internal bool IsAppsCanvasVisible => !IsDisposed && IsVisible && !IsMinimized && _activePage is AppsPageView { IsActive: true };
+
     internal void UpdateGroupScalars()
     {
         if (!IsDisposed && _activePage is AppsPageView apps) apps.UpdateGroupScalars();
@@ -184,19 +186,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     internal void ConfirmVolume(VolumeUpdate update)
     {
-        if (!IsDisposed && IsVisible && _activePage is AppsPageView apps) apps.ConfirmVolume(update);
-    }
-
-    internal void ConfirmAppVolume(string identity, int actual)
-    {
-        if (!IsDisposed && IsVisible && _activePage is AppsPageView apps)
-            apps.ConfirmAppVolume(identity, actual);
-    }
-
-    internal void ConfirmEndpointVolume(SonicRoute.Native.Audio.Flow flow, string endpointId, int actual)
-    {
-        if (!IsDisposed && IsVisible && _activePage is AppsPageView apps)
-            apps.ConfirmEndpointVolume(flow, endpointId, actual);
+        if (!IsDisposed && IsVisible && !IsMinimized && _activePage is AppsPageView apps) apps.ConfirmVolume(update);
     }
 
     public void ExternalRefresh()
@@ -430,6 +420,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         _windowActive = true;
 #endif
         _activePage?.OnActivated();
+        _host.UpdateVisibleEndpointWatch();
 #if SONICROUTE_HOLIDAYS
         if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
 #endif
@@ -447,6 +438,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         CloseInlineEdit(commit: true);
         ClosePopups();
         _activePage?.OnDeactivated();
+        _host.UpdateVisibleEndpointWatch();
         ResetNavigationMotion();
         _modeSlide.Set(SelectedMode);
         _pageAnimationAt = 0;
@@ -478,6 +470,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             CloseInlineEdit(commit: true);
             ClosePopups();
             _activePage?.OnDeactivated();
+            _host.UpdateVisibleEndpointWatch();
             _pageAnimationAt = 0;
             _modeSlide.Set(SelectedMode);
             ResetNavigationMotion();
@@ -488,6 +481,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         {
             InvalidateTheme();
             _activePage?.OnActivated();
+            _host.UpdateVisibleEndpointWatch();
             _activePage?.RefreshData();
             SyncPageAnimation();
 #if SONICROUTE_HOLIDAYS
@@ -1030,13 +1024,20 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override bool ConsumeMouseActivationClick(int mouseMessage)
     {
-        if (mouseMessage is not (0x0201 or 0x0203) || _activeNumericCombo is not { IsVisible: true } popup ||
-            !GetCursorPos(out var cursor)) return false;
+        if (mouseMessage is not (0x0201 or 0x0203) || !GetCursorPos(out var cursor)) return false;
         var (x, y) = ScreenToDip(cursor.X, cursor.Y);
-        if (!popup.Anchor.Contains(x, y)) return false;
-        // Consume the opening field's click so activation cannot reopen the dropdown on release.
-        popup.CloseWindow();
-        return true;
+        if (_activeNumericCombo is { IsDisposed: false, IsVisible: true } numeric && numeric.Anchor.Contains(x, y))
+        {
+            // Consume the opening field's click so activation cannot reopen the dropdown on release.
+            numeric.RequestClose();
+            return true;
+        }
+        if (_activeCombo is { IsDisposed: false, IsVisible: true } combo && combo.Anchor.Contains(x, y))
+        {
+            combo.RequestClose();
+            return true;
+        }
+        return false;
     }
 
     protected override void OnPointerDown(UiPointerEventArgs e)
@@ -1342,6 +1343,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             page.Dispose();
         _pages.Clear();
         _activePage = null;
+        _host.UpdateVisibleEndpointWatch();
         if (_appIconHandle != 0)
         {
             DestroyIcon(_appIconHandle);

@@ -227,7 +227,7 @@ internal sealed partial class ProductAutomation
         return succeeded > 0 && succeeded == matches.Count;
     }
 
-    private sealed record InputFeedback(string Title, string Text, int? Volume = null, bool? Muted = null, bool Success = true);
+    private sealed record InputFeedback(string Title, string Text, int? Volume = null, bool? Muted = null, bool Success = true, bool TopologyChanged = true);
     private readonly Queue<(string Action, int Pid, nint Hwnd, int Steps)> inputs = new(32);
     private bool processingInputs;
 
@@ -281,7 +281,7 @@ internal sealed partial class ProductAutomation
                     if (!stopped)
                     {
                         feedback.Publish(FeedbackKind.Osd, result.Title, result.Text, result.Volume, result.Muted, result.Success);
-                        host.NotifyAudioVisualChanged();
+                        if (result.TopologyChanged) host.NotifyAudioVisualChanged();
                     }
                 }
                 catch (Exception error)
@@ -299,7 +299,7 @@ internal sealed partial class ProductAutomation
         if (action == HotkeyActions.ActMuteInput)
         {
             bool muted = audio.GlobalMicMute(null);
-            return new(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Ov.MicMuted" : "Ov.MicUnmuted"), Muted: muted);
+            return new(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Ov.MicMuted" : "Ov.MicUnmuted"), Muted: muted, TopologyChanged: false);
         }
         if (action == HotkeyActions.ActResetAllApps)
         {
@@ -407,7 +407,7 @@ internal sealed partial class ProductAutomation
                 delta: toggle ? 0 : action is HotkeyActions.ActVolUp or HotkeyActions.ActSystemVolUp ? step : -step, toggle: toggle);
         string volTitle = targetApp != null ? AppDisplayName.Get(targetApp) : HotkeyActions.DisplayName(action);
         string volText = state.Muted ? L10n.T("Ov.AppMuted") : $"{state.Percent}%";
-        return new(volTitle, volText, Volume: state.Percent, Muted: state.Muted);
+        return new(volTitle, volText, Volume: state.Percent, Muted: state.Muted, TopologyChanged: false);
     }
 
     [System.Runtime.InteropServices.LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint hwnd,out uint pid);

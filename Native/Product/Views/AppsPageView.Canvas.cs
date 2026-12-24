@@ -1405,9 +1405,9 @@ internal sealed partial class AppsPageView
             float ctrlY = subRow.Y + 21f;
             var fMuteR = new UiRect(subRow.X + 6f, ctrlY + 2f, 24f, 22f);
             string fMuteId = Id("canvas.fwd.mute:" + fid);
-            UiPrimitives.DrawGhostIconButton(g, t, hit, fMuteId, fMuteR,
-                gain.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker, 12.5f,
-                iconColor: gain.Muted ? t.Fail : t.TextSecondary, active: gain.Muted, enabled: fwdReady,
+            UiPrimitives.DrawMuteIconButton(g, t, hit, fMuteId, fMuteR,
+                gain.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker,
+                muted: gain.Muted, iconSize: 12.5f, enabled: fwdReady,
                 tooltip: L10n.T(gain.Muted ? "Auto.MuteOff" : "Auto.MuteOn"));
             if (fwdReady) _clicks[fMuteId] = () => SetCardGain(source, capturedFid, toggle: true);
 
@@ -1627,8 +1627,8 @@ internal sealed partial class AppsPageView
             UiIcon spkIcon = node.Flow == Flow.Capture
                 ? (node.Muted ? UiIcon.MicMuted : UiIcon.Microphone)
                 : (node.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker);
-            UiPrimitives.DrawGhostIconButton(g, t, hit, muteId, muteR, spkIcon, 13.5f,
-                iconColor: node.Muted ? t.Fail : t.TextSecondary, active: node.Muted, enabled: node.IsAvailable,
+            UiPrimitives.DrawMuteIconButton(g, t, hit, muteId, muteR, spkIcon,
+                muted: node.Muted, iconSize: 13.5f, enabled: node.IsAvailable,
                 tooltip: L10n.T(node.Muted ? "Auto.MuteOff" : "Auto.MuteOn"));
             if (node.IsAvailable) _clicks[muteId] = () => ToggleDeviceMute(node);
 
@@ -2929,8 +2929,7 @@ internal sealed partial class AppsPageView
             _actions.Host.FlushVolumeWrites();
         else if (_interaction == InteractionMode.DraggingForwardVolume && _dragForwardDeviceId is { } target)
         {
-            if (!_actions.Host.Audio.HasAppLinks)
-                SetCardGain(_dragSource, target, (_dragSource?.Gain(target) ?? GetForwardGain(target)).VolumePercent);
+            SetCardGain(_dragSource, target, _dragVolumeVal, persist: true);
             _actions.Host.FlushVolumeWrites();
         }
         if (!commitLayout)

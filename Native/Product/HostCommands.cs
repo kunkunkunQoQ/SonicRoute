@@ -20,6 +20,7 @@ internal sealed partial class ApplicationHost
     private CoalescedVolumeWriter<string> _groupVolumeWriter = null!;
     private CoalescedVolumeWriter _volumeWriter = null!;
     private CoalescedVolumeWriter<EndpointVolumeKey> _endpointVolumeWriter = null!;
+    private VisibleEndpointWatcher? _endpointWatcher;
     private readonly object _deviceRefreshGate = new();
     private Task _deviceRefresh = Task.CompletedTask;
     private bool _deviceRefreshRunning, _deviceRefreshPending;
@@ -54,6 +55,7 @@ internal sealed partial class ApplicationHost
         _audio.GroupScalarsChanged += NotifyGroupScalars;
         _audio.AudioChanged += NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged += NotifyAudioVisualChanged;
+        if (resident) _endpointWatcher = new VisibleEndpointWatcher(_audio.PublishVolumeUpdate);
 #if SONICROUTE_PHONE
         _externalVolumeWriter = new(PostContinuation, ScheduleOnce, (sourceId, percent) =>
         {
@@ -84,6 +86,7 @@ internal sealed partial class ApplicationHost
     internal void HandleDeviceSignal()
     {
         Interlocked.Increment(ref _outputTopologyRevision);
+        _endpointWatcher?.InvalidateTopology();
         PluginDisplay.DevicesChanged();
         lock (_deviceRefreshGate)
         {
@@ -141,6 +144,8 @@ internal sealed partial class ApplicationHost
         _audio.GroupScalarsChanged -= NotifyGroupScalars;
         _audio.AudioChanged -= NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged -= NotifyAudioVisualChanged;
+        _endpointWatcher?.Dispose();
+        _endpointWatcher = null;
         _automation?.Dispose();
         CurrentApp?.Dispose();
         _deviceRefresh.GetAwaiter().GetResult();
@@ -166,7 +171,10 @@ internal sealed partial class ApplicationHost
     private void BusinessSignal(ShellSignal signal)
     {
         if (signal.Kind == ShellSignalKind.Power && signal.Value == 18)
+        {
             WasapiRecovery.NotifyResume();
+            _endpointWatcher?.InvalidateTopology();
+        }
         if (_automation == null || !_resident) return;
         if (PluginUi.Active && PluginUi.Signal(signal)) return;
         if (signal.Kind == ShellSignalKind.Foreground) CurrentApp.OnForegroundChanged(signal.Window);

@@ -99,9 +99,14 @@ internal sealed partial class ApplicationHost
     internal UpdateService Updates => _updates;
     internal IReadOnlyDictionary<string, string> HotkeyStatuses => _automation.HotkeyStatuses;
     internal ProductAudio Audio => _audio;
+    private readonly Dictionary<EndpointVolumeKey, int> _pendingEndpointMutes = new();
+    private readonly Dictionary<string, int> _pendingAppMutes = new(StringComparer.Ordinal);
+    private int _pendingGlobalMicMutes;
+
     internal long AppVolumeRevision { get; private set; }
     internal bool HasPendingVolume(AudioAppInfo app)
     {
+        if (_pendingAppMutes.GetValueOrDefault(app.Identity) > 0) return true;
         if (PluginHost.IsSource(app)) return _groupVolumeWriter.HasPending(app.Identity);
         if (app.AudioGroupId is { } group) return _groupVolumeWriter.HasPending(group);
 #if SONICROUTE_PHONE
@@ -116,7 +121,7 @@ internal sealed partial class ApplicationHost
         string identity = app.Identity;
         var drag = _volumeDrag;
         Func<int, (bool, int)>? apply = null;
-        if (drag != null || PluginHost.IsSource(app) || app.IsExternal && _config.PlaybackVolumeLinks != null)
+        if (drag != null || PluginHost.IsSource(app) || app.IsExternal)
             apply = value =>
             {
                 var actual = _audio.Volume(app, level: value, drag: drag);
@@ -130,9 +135,7 @@ internal sealed partial class ApplicationHost
             if (app.ExternalSourceId is { } id && id.StartsWith(WindowsLinkReceive.Prefix, StringComparison.Ordinal)
                 && Windows?.FindSource(id) == null) return;
 #endif
-            if (!applied || actual < 0) { ReportAudioWriteFailure(failureFeedback); return; }
-            mainView?.ConfirmAppVolume(identity, actual);
-            panelView?.ConfirmAppVolume(identity, actual);
+            if (!applied || actual < 0) ReportAudioWriteFailure(failureFeedback);
         }
 
         if (app.AudioGroupId is { } id)
@@ -174,25 +177,177 @@ internal sealed partial class ApplicationHost
     }
 
     internal long EndpointWriteRevision { get; private set; }
+    internal bool GlobalMicMutePending => _pendingGlobalMicMutes > 0;
     internal bool EndpointVolumePending(string? id) => EndpointVolumePending(Flow.Render, id);
-    internal bool EndpointVolumePending(Flow flow, string? id) => id != null && _endpointVolumeWriter.HasPending(new(flow, id));
-    internal void QueueEndpointVolume(string? id, int level) => QueueEndpointVolume(Flow.Render, id, level);
-    internal void QueueEndpointVolume(Flow flow, string? id, int level)
+    internal bool EndpointVolumePending(Flow flow, string? id)
     {
-        if (id == null) { ReportAudioWriteFailure(); return; }
+        if (flow == Flow.Capture && _pendingGlobalMicMutes > 0) return true;
+        if (id == null) return false;
+        var key = new EndpointVolumeKey(flow, id);
+        return _endpointVolumeWriter.HasPending(key) || _pendingEndpointMutes.GetValueOrDefault(key) > 0;
+    }
+
+    private static string ResolveEndpointWriteId(Flow flow, string? id, string? resolvedDefaultId)
+    {
+        if (!string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id)) return id;
+        if (!string.IsNullOrWhiteSpace(resolvedDefaultId)) return resolvedDefaultId;
+        return flow == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
+    }
+
+    internal void QueueEndpointVolume(string? id, int level, string? resolvedDefaultId = null) =>
+        QueueEndpointVolume(Flow.Render, id, level, resolvedDefaultId);
+    internal void QueueEndpointVolume(Flow flow, string? id, int level, string? resolvedDefaultId = null)
+    {
+        string targetId = ResolveEndpointWriteId(flow, id, resolvedDefaultId);
         ++EndpointWriteRevision;
         var drag = _volumeDrag;
-        if (_endpointVolumeWriter.Enqueue(new(flow, id), level, (key, _, applied, actual) =>
+        if (_endpointVolumeWriter.Enqueue(new(flow, targetId), level, (_, _, applied, _) =>
         {
             ++EndpointWriteRevision;
-            if (!applied) { ReportAudioWriteFailure(); return; }
-            if (key.Flow == Flow.Render) panelView?.ConfirmEndpointVolume(key.Id, actual);
-            mainView?.ConfirmEndpointVolume(key.Flow, key.Id, actual);
+            if (!applied) ReportAudioWriteFailure();
         }, drag == null ? null : value =>
         {
-            var actual = _audio.Volume(flow, id, level: value, drag: drag);
+            var actual = _audio.Volume(flow, targetId, level: value, drag: drag);
             return (actual.Count > 0, actual.Percent);
         }) < 0) ReportAudioWriteFailure();
+    }
+
+    internal void ToggleEndpointMute(Flow flow, string? endpointId, string? resolvedDefaultId = null,
+        string? osdTitle = null, bool showOsd = false, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        string targetId = ResolveEndpointWriteId(flow, endpointId, resolvedDefaultId);
+        var key = new EndpointVolumeKey(flow, targetId);
+        ++EndpointWriteRevision;
+        _pendingEndpointMutes[key] = _pendingEndpointMutes.GetValueOrDefault(key) + 1;
+        void FinishPending()
+        {
+            if (_pendingEndpointMutes.TryGetValue(key, out int count))
+            {
+                if (count <= 1) _pendingEndpointMutes.Remove(key);
+                else _pendingEndpointMutes[key] = count - 1;
+            }
+            ++EndpointWriteRevision;
+        }
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                var st = _audio.Volume(flow, targetId, 0, toggle: true);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                    if (showOsd && !string.IsNullOrEmpty(osdTitle))
+                        PublishOsd(osdTitle, L10n.T(st.Muted ? "Qp.Muted" : "Qp.Unmuted"),
+                            volume: st.Percent, muted: st.Muted, success: true);
+                });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleEndpointMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
+    }
+
+    internal void ToggleGlobalMicMute(bool showOsd = true, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        ++EndpointWriteRevision;
+        ++_pendingGlobalMicMutes;
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                bool muted = _audio.GlobalMicMute(null);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    if (_pendingGlobalMicMutes > 0) --_pendingGlobalMicMutes;
+                    ++EndpointWriteRevision;
+                    if (showOsd)
+                        PublishOsd(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Qp.MicMuted" : "Qp.MicUnmuted"),
+                            muted: muted, success: true);
+                });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleGlobalMicMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    if (_pendingGlobalMicMutes > 0) --_pendingGlobalMicMutes;
+                    ++EndpointWriteRevision;
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
+    }
+
+    internal void ToggleAppMute(AudioAppInfo app, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        string identity = app.Identity;
+        ++AppVolumeRevision;
+        _pendingAppMutes[identity] = _pendingAppMutes.GetValueOrDefault(identity) + 1;
+        void FinishPending()
+        {
+            if (_pendingAppMutes.TryGetValue(identity, out int count))
+            {
+                if (count <= 1) _pendingAppMutes.Remove(identity);
+                else _pendingAppMutes[identity] = count - 1;
+            }
+            ++AppVolumeRevision;
+        }
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                var st = _audio.Volume(app, toggle: true);
+                if (st.Count == 0) throw new InvalidOperationException(L10n.T("Tray.AudioActionFailed"));
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleAppMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
+    }
+
+    internal void ToggleForwardMute(AudioAppInfo app, string sinkId, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        ++AppVolumeRevision;
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                _audio.SetMirrorGain(app, sinkId, toggleMute: true);
+                PostContinuation(() => { if (!_disposed) ++AppVolumeRevision; });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleForwardMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    ++AppVolumeRevision;
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
     }
 
     internal void ReportAudioWriteFailure() => ReportAudioWriteFailure(FeedbackKind.Osd);
@@ -221,25 +376,42 @@ internal sealed partial class ApplicationHost
     }
     private CoalescedVolumeWriter<ForwardKey>? _forwardWriter;
 
-    internal void QueueForwardVolume(AudioAppInfo app, string sink, int value)
+    internal void QueueForwardVolume(AudioAppInfo app, string sink, int value, bool persist = true,
+        FeedbackKind failureFeedback = FeedbackKind.Osd)
     {
+        ++AppVolumeRevision;
+        var drag = _volumeDrag;
         _forwardWriter ??= new(PostContinuation, ScheduleOnce, (key, level) =>
         {
             var result = _audio.SetMirrorGain(key.App, key.Sink, level, drag: key.Drag);
             return (result.VolumePercent == level, result.VolumePercent);
         });
-        if (_forwardWriter.Enqueue(new(app, sink, _volumeDrag), value, (_, _, ok, _) =>
-            { if (!ok) ReportAudioWriteFailure(); }) < 0) ReportAudioWriteFailure();
+        Func<int, (bool, int)> write = level =>
+        {
+            var result = _audio.SetMirrorGain(app, sink, level, persist: persist, drag: drag);
+            return (result.VolumePercent == level, result.VolumePercent);
+        };
+        if (_forwardWriter.Enqueue(new(app, sink, drag), value, (_, _, ok, _) =>
+        {
+            ++AppVolumeRevision;
+            if (!ok) ReportAudioWriteFailure(failureFeedback);
+        }, write) < 0) ReportAudioWriteFailure(failureFeedback);
     }
 
     private void PostVolumeUpdate(List<VolumeUpdate> updates)
     {
-        if (_disposed) return;
+        if (_disposed || updates.Count == 0) return;
         TryPost(() =>
         {
             if (_disposed) return;
-            if (updates[0].Identity == null) ++EndpointWriteRevision;
-            else ++AppVolumeRevision;
+            bool endpointChanged = false, appChanged = false;
+            foreach (var update in updates)
+            {
+                if (update.Kind == VolumeTargetKind.Endpoint) endpointChanged = true;
+                else appChanged = true;
+            }
+            if (endpointChanged) ++EndpointWriteRevision;
+            if (appChanged) ++AppVolumeRevision;
             foreach (var update in updates)
             {
                 if (panelView is { IsPanelOpen: true }) panelView.ConfirmVolume(update);
@@ -287,6 +459,13 @@ internal sealed partial class ApplicationHost
         });
     }
 
+    internal void UpdateVisibleEndpointWatch()
+    {
+        bool watch = !_disposed && _resident &&
+            (panelView is { IsPanelOpen: true } || mainView is { IsAppsCanvasVisible: true });
+        _endpointWatcher?.SetActive(watch);
+    }
+
     internal void NotifyAudioVisualChanged()
     {
         if (PluginUi.Active) PluginUi.Snapshot("route");
@@ -297,7 +476,7 @@ internal sealed partial class ApplicationHost
             mainView?.ExternalRefresh();
             if (panelView is { IsPanelOpen: true })
             {
-                panelView.RefreshData();
+                panelView.RefreshFromHost();
                 panelView.Invalidate();
             }
         });

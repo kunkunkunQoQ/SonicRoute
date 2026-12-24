@@ -6,7 +6,7 @@ namespace SonicRoute.Native.Product;
 
 // UI requests and WASAPI notifications share one serialized worker in the MTA.
 // The UI reads published scalar values without taking the worker's COM locks.
-internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool catalogOnly = false) : IDisposable
+internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool catalogOnly = false, Action<VolumeUpdate>? sessionVolume = null) : IDisposable
 {
     [Flags]
     private enum Work { None = 0, Sample = 1, Sessions = 2, Topology = 4, State = 8, Catalog = 16, Stop = 32 }
@@ -164,7 +164,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
                 device = devices.Open(id);
                 var watch = new SessionCreationWatch(device, pid =>
                     Request(_targets?.ContainsKey(pid) == true ? Work.Sessions : Work.Catalog));
-                _outputs.Add(id, new Output(device, watch, () => Request(Work.State)));
+                _outputs.Add(id, new Output(device, watch, () => Request(Work.State), sessionVolume));
                 device = null;
             }
             catch (COMException error) { ExceptionDiagnostics.Record("PanelPeakMeter.Endpoint", error); }
@@ -180,7 +180,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
         catch (COMException error) { ExceptionDiagnostics.Record("PanelPeakMeter.Unregister", error); }
     }
 
-    private sealed class Output(Com device, SessionCreationWatch creation, Action stateChanged) : IDisposable
+    private sealed class Output(Com device, SessionCreationWatch creation, Action stateChanged, Action<VolumeUpdate>? sessionVolume) : IDisposable
     {
         private readonly Dictionary<string, Session> _sessions = new(StringComparer.Ordinal);
 
@@ -198,7 +198,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
                             using var identity = borrowed.Query(Endpoints.SessionControl2);
                             string key = Endpoints.SessionId(identity, instance: true);
                             if (!_sessions.ContainsKey(key))
-                                _sessions.Add(key, new Session((int)pid, borrowed, stateChanged, catalogOnly));
+                                _sessions.Add(key, new Session((int)pid, borrowed, stateChanged, catalogOnly, sessionVolume));
                             live.Add(key);
                         }
                         catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("PanelPeakMeter.AttachSession", ex); } // The session can disappear while being attached.
@@ -219,7 +219,8 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
                     if (state != 2 && targets.TryGetValue(session.Pid, out var value))
                     {
                         var volume = Endpoints.ReadVolume(session.Volume!, false);
-                        catalogChanged |= session.Muted.HasValue && session.Muted.Value != volume.Muted;
+                        if (sessionVolume == null)
+                            catalogChanged |= session.Muted.HasValue && session.Muted.Value != volume.Muted;
                         session.Muted = volume.Muted;
                         if (state == 1 && !volume.Muted && volume.Level > 0f) active.Add((session, value));
                         continue;
@@ -255,7 +256,7 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
         internal bool? Muted;
         internal bool Failed;
 
-        internal Session(int pid, Com borrowed, Action stateChanged, bool catalogOnly)
+        internal Session(int pid, Com borrowed, Action stateChanged, bool catalogOnly, Action<VolumeUpdate>? sessionVolume)
         {
             Pid = pid;
             Control = borrowed.Query(Endpoints.SessionControl2);
@@ -266,7 +267,13 @@ internal sealed class PanelPeakMeter(Action<PanelPeakMeter, bool> changed, bool 
                     Meter = borrowed.Query(ProductAudio.SessionPeakMeter);
                     Volume = borrowed.Query(Endpoints.SimpleVolume);
                 }
-                _subscription = Subscription.ForSession(Control, new Notice(stateChanged, stateOnly: catalogOnly, metadata: catalogOnly));
+                Action<int, bool, Guid>? onVolume = catalogOnly || sessionVolume == null ? null : (percent, muted, ctx) =>
+                {
+                    if (ctx == ProductAudio.EventContext || ctx == AudioGroups.GroupEventContext) return;
+                    try { sessionVolume(VolumeUpdate.App("windows:" + pid, new(percent, muted, 1))); }
+                    catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("PanelPeakMeter.VolumeNotify", ex); }
+                };
+                _subscription = Subscription.ForSession(Control, new Notice(stateChanged, stateOnly: catalogOnly, metadata: catalogOnly, sessionVolume: onVolume));
             }
             catch
             {

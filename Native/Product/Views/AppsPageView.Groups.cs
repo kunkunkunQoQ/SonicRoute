@@ -70,7 +70,7 @@ internal sealed partial class AppsPageView
                 if (!_active || meter != _groupMeter) return;
                 if (catalog) TriggerRefresh(true);
                 if (_groupPeakTick == null) ReadGroupPeak();
-            }));
+            }), sessionVolume: _actions.Host.Audio.PublishVolumeUpdate);
             _groupMeter.SetTargets(pids);
         }
         else { _groupMeter?.Dispose(); _groupMeter = null; }

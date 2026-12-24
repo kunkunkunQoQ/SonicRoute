@@ -57,6 +57,7 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
     private int _fixedTopPx;
     private float _fixedHeightDip;
     private bool _placed;
+    private bool _closing;
 
     internal event Action? Closed;
     protected override UiHitMap InputMap => _hit;
@@ -472,11 +473,16 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
-        if (!active) CloseWindow();
+        if (!active && !_closing)
+        {
+            _closing = true;
+            PostCloseWindow();
+        }
     }
 
     protected override void OnClosed()
     {
+        _closing = true;
         base.OnClosed();
         var cb = Closed;
         Closed = null;
@@ -485,6 +491,7 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
 
     private void TriggerItem(OutputConnectionItem item)
     {
+        if (_closing) return;
         // Keep popup open! Callback updates optimistic state & calls RefreshItems in-place.
         if (!item.Connected) _onConnect(item.DeviceId);
         else if (item.CanDisconnect) _onDisconnect(item.DeviceId);
@@ -492,8 +499,10 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
 
     private void CloseToOwner()
     {
-        CloseWindow();
+        if (_closing) return;
+        _closing = true;
         if (_owner.IsVisible) _owner.RequestFocus();
+        CloseWindow();
     }
 
     private bool IsClickableEntry(int index) =>

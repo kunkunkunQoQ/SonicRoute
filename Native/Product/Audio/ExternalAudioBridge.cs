@@ -517,12 +517,9 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 session.SetMute(targetMute);
             }
             var after = session.State;
-            if (RequiresConfirmedOutput(sourceId))
-            {
-                if (!ReferenceEquals(session, FindSession(sourceId)))
-                    throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
-            }
-            else if (notify) _onChanged();
+            if (RequiresConfirmedOutput(sourceId) && !ReferenceEquals(session, FindSession(sourceId)))
+                throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
+            if (notify) _onChanged();
             return new(after.Volume, after.Muted, 1);
         }
     }

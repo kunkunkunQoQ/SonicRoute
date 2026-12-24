@@ -86,6 +86,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 #endif
 
     public bool HasOpenModal => _outputPopup is { IsDisposed: false, IsVisible: true };
+    internal bool IsActive => _active;
 
     internal AppsPageView(IViewHostActions actions)
     {
@@ -161,6 +162,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     {
         if (_active) return;
         _active = true;
+        _actions.Host.UpdateVisibleEndpointWatch();
         AudioDiagnostics.Changed += OnAudioDiagnosticsChanged;
 #if SONICROUTE_PHONE
         if (!_phoneSubscribed)
@@ -179,6 +181,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     public void OnDeactivated()
     {
         _active = false;
+        _actions.Host.UpdateVisibleEndpointWatch();
         AudioDiagnostics.Changed -= OnAudioDiagnosticsChanged;
         _pendingGroupRename = null;
         StopGroupPeak();
@@ -607,6 +610,12 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
                     SortAppsStably(apps);
                     _apps = apps;
+                    if (appVolAtRead != _actions.Host.AppVolumeRevision)
+                    {
+                        foreach (var app in apps)
+                            if (_actions.Host.HasPendingVolume(app) && _mutedByIdentity.TryGetValue(app.Identity, out bool prevMuted))
+                                mutedMap[app.Identity] = prevMuted;
+                    }
                     _mutedByIdentity = mutedMap;
                     if (appVolAtRead != _actions.Host.AppVolumeRevision)
                         foreach (var c in _sources)
@@ -627,10 +636,11 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         if (!devVols.ContainsKey(key)) _deviceVolumes.Remove(key);
                     foreach (var pair in devVols)
                     {
-                        bool keepLocal = (_interaction == InteractionMode.DraggingDeviceVolume && IdCmp.Equals(_dragDeviceNodeKey, pair.Key))
-                            || IsEndpointWritePendingByNodeKey(pair.Key, epVolAtRead);
-                        if (keepLocal && _deviceVolumes.TryGetValue(pair.Key, out var existing))
-                            _deviceVolumes[pair.Key] = (existing.Volume, pair.Value.Muted, pair.Value.Available);
+                        bool draggingThis = _interaction == InteractionMode.DraggingDeviceVolume
+                            && IsSameOrEquivalentDeviceNodeKey(_dragDeviceNodeKey, pair.Key);
+                        bool pendingWrite = IsEndpointWritePendingByNodeKey(pair.Key, epVolAtRead);
+                        if ((draggingThis || pendingWrite) && _deviceVolumes.TryGetValue(pair.Key, out var existing))
+                            _deviceVolumes[pair.Key] = (existing.Volume, pendingWrite ? existing.Muted : pair.Value.Muted, pair.Value.Available);
                         else
                             _deviceVolumes[pair.Key] = pair.Value;
                     }
@@ -739,6 +749,21 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         {
             map[key] = (0, false, false);
         }
+    }
+
+    private bool IsSameOrEquivalentDeviceNodeKey(string? leftKey, string rightKey)
+    {
+        if (string.IsNullOrEmpty(leftKey)) return false;
+        if (IdCmp.Equals(leftKey, rightKey)) return true;
+        bool capture = rightKey.StartsWith("capture:", StringComparison.OrdinalIgnoreCase);
+        if (capture != leftKey.StartsWith("capture:", StringComparison.OrdinalIgnoreCase)) return false;
+        int prefixLen = capture ? 8 : 7;
+        string leftId = leftKey[prefixLen..];
+        string rightId = rightKey[prefixLen..];
+        string sysId = capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
+        string? actualId = capture ? _windowsDefaultCaptureId : _windowsDefaultRenderId;
+        return actualId != null && ((IdCmp.Equals(leftId, sysId) && IdCmp.Equals(rightId, actualId))
+            || (IdCmp.Equals(leftId, actualId) && IdCmp.Equals(rightId, sysId)));
     }
 
     private bool IsEndpointWritePendingByNodeKey(string nodeKey, long epVolAtRead)
@@ -1000,6 +1025,13 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private void BatchToggleMute(List<AudioAppInfo> targets, bool targetMute)
     {
+        foreach (var app in targets)
+        {
+            _mutedByIdentity[app.Identity] = targetMute;
+            if (_selectedIdentity == app.Identity) _selectedMuted = targetMute;
+            if (_sources.Find(c => c.App.Identity == app.Identity) is { } card) card.Muted = targetMute;
+        }
+        _actions.Invalidate();
         _actions.Host.SubmitPanelAudio(() =>
         {
             int failed = 0;
@@ -1016,7 +1048,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     failed++;
                 }
             }
-            CompleteAudioBatch(targets.Count, failed);
+            if (failed > 0) CompleteAudioBatch(targets.Count, failed);
         });
     }
 
@@ -1427,20 +1459,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private void ToggleSelectedAppMute()
     {
         if (_selectedApp is not { IsExternalOffline: false } app || _selectedVolume < 0) return;
-        _actions.Host.SubmitPanelAudio(() =>
-        {
-            int failed = 0;
-            try
-            {
-                if (_actions.Host.Audio.Volume(app, toggle: true).Count == 0) failed++;
-            }
-            catch (Exception ex)
-            {
-                ExceptionDiagnostics.Record("Native.Apps.Mute", ex);
-                failed++;
-            }
-            CompleteAudioBatch(1, failed);
-        });
+        _selectedMuted = !_selectedMuted;
+        _mutedByIdentity[app.Identity] = _selectedMuted;
+        _actions.Invalidate();
+        _actions.Host.ToggleAppMute(app, FeedbackKind.AppsWarning);
     }
 
     private void ApplyAppSliderVolume(int percent)
@@ -1461,6 +1483,17 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             || !DisplayedOutputs.Contains(targetDeviceId, IdCmp)
             || IdCmp.Equals(GetDisplayedNativeOutputId(app), targetDeviceId)) return;
         _mirrorGainRevision++;
+        if (maximumVolumePercent == null)
+        {
+            var pending = GetForwardGain(targetDeviceId).WithChange(percent, null, toggleMute, null);
+            _mirrorGains[targetDeviceId] = pending;
+            if (percent.HasValue)
+                _actions.Host.QueueForwardVolume(app, targetDeviceId, pending.VolumePercent, persist: persist, FeedbackKind.AppsWarning);
+            else if (toggleMute)
+                _actions.Host.ToggleForwardMute(app, targetDeviceId, FeedbackKind.AppsWarning);
+            _actions.Invalidate();
+            return;
+        }
         try
         {
             _mirrorGains[targetDeviceId] = _actions.Host.Audio.SetMirrorGain(app, targetDeviceId,
@@ -1479,34 +1512,18 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     {
         if (node.IsPhoneOutput || !node.IsAvailable) return;
         SetLocalDeviceVolumeAndMirrorDefault(node, percent, muted: null);
-        _actions.Host.QueueEndpointVolume(node.Flow, node.DeviceId, percent);
+        string? actualDefault = node.Flow == Flow.Capture ? _windowsDefaultCaptureId : _windowsDefaultRenderId;
+        _actions.Host.QueueEndpointVolume(node.Flow, node.DeviceId, percent, actualDefault);
         _actions.Invalidate();
     }
 
     private void ToggleDeviceMute(CanvasDeviceNode node)
     {
         if (node.IsPhoneOutput || !node.IsAvailable) return;
-        var flow = node.Flow;
-        string devId = node.DeviceId;
-        _actions.Host.SubmitPanelAudio(() =>
-        {
-            try
-            {
-                var st = _actions.Host.Audio.Volume(flow, devId, 0, toggle: true);
-                _actions.Host.TryPost(() =>
-                {
-                    if (!_active) return;
-                    if (_deviceNodes.TryGetValue(DeviceNodeKey(flow, devId), out var live))
-                        SetLocalDeviceVolumeAndMirrorDefault(live, volume: null, muted: st.Muted);
-                    _actions.Host.NotifyAudioVisualChanged();
-                    _actions.Invalidate();
-                });
-            }
-            catch
-            {
-                _actions.Host.PostContinuation(_actions.Host.ReportAudioWriteFailure);
-            }
-        });
+        SetLocalDeviceVolumeAndMirrorDefault(node, volume: null, muted: !node.Muted);
+        _actions.Invalidate();
+        string? actualDefault = node.Flow == Flow.Capture ? _windowsDefaultCaptureId : _windowsDefaultRenderId;
+        _actions.Host.ToggleEndpointMute(node.Flow, node.DeviceId, actualDefault, failureFeedback: FeedbackKind.AppsWarning);
     }
 
     private void SetLocalDeviceVolumeAndMirrorDefault(CanvasDeviceNode node, int? volume, bool? muted)
@@ -1521,68 +1538,102 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         // Keep SystemDefault node and the actual Windows default physical device node synchronized!
         string sysId = node.Flow == Flow.Render ? AudioService.SystemDefaultDeviceId : AudioService.SystemDefaultInputDeviceId;
         string? actualDefId = node.Flow == Flow.Render ? _windowsDefaultRenderId : _windowsDefaultCaptureId;
-        if (node.IsSystemDefault && actualDefId != null && _deviceNodes.TryGetValue(DeviceNodeKey(node.Flow, actualDefId), out var phys))
-            Apply(phys);
-        else if (node.IsActualWindowsDefault && _deviceNodes.TryGetValue(DeviceNodeKey(node.Flow, sysId), out var sysNode))
-            Apply(sysNode);
+        if (node.IsSystemDefault && actualDefId != null)
+        {
+            string physKey = DeviceNodeKey(node.Flow, actualDefId);
+            if (_deviceNodes.TryGetValue(physKey, out var phys)) Apply(phys);
+            else if (_deviceVolumes.TryGetValue(physKey, out var cached))
+                _deviceVolumes[physKey] = (volume.HasValue ? Math.Clamp(volume.Value, 0, 100) : cached.Volume, muted ?? cached.Muted, cached.Available);
+        }
+        else if (node.IsActualWindowsDefault)
+        {
+            string sysKey = DeviceNodeKey(node.Flow, sysId);
+            if (_deviceNodes.TryGetValue(sysKey, out var sysNode)) Apply(sysNode);
+            else if (_deviceVolumes.TryGetValue(sysKey, out var cached))
+                _deviceVolumes[sysKey] = (volume.HasValue ? Math.Clamp(volume.Value, 0, 100) : cached.Volume, muted ?? cached.Muted, cached.Available);
+        }
     }
 
     internal void ConfirmVolume(VolumeUpdate update)
     {
         if (!_active) return;
-        var (identity, output, state) = update;
-        if (identity == null)
+        var (kind, flow, identity, output, state) = update;
+        if (kind == VolumeTargetKind.Endpoint)
         {
-            if (!_deviceNodes.TryGetValue(DeviceNodeKey(Flow.Render, output!), out var node)) return;
-            SetLocalDeviceVolumeAndMirrorDefault(node,
-                _interaction == InteractionMode.DraggingDeviceVolume && _dragDeviceNodeKey == node.NodeKey ? null : state.Percent,
-                state.Muted);
+            if (string.IsNullOrEmpty(output)) return;
+            ApplyEndpointVolumeUpdate(flow, output, state.Percent, state.Muted);
+            _actions.Invalidate();
+            return;
         }
-        else
+        if (identity == null) return;
+        if (kind == VolumeTargetKind.App)
         {
-            var card = _sources.Find(c => c.App.Identity == identity);
-            if (card == null && _selectedIdentity != identity) return;
-            if (output == null)
+            _mutedByIdentity[identity] = state.Muted;
+            bool draggingThis = _interaction == InteractionMode.DraggingAppVolume &&
+                (_dragSource?.App.Identity ?? _selectedIdentity) == identity;
+            var card = _sources.Find(c => c.App.Identity == identity && !c.App.IsExternalOffline);
+            if (card != null)
             {
-                ConfirmAppVolume(identity, state.Percent);
-                _mutedByIdentity[identity] = state.Muted;
-                if (card != null) card.Muted = state.Muted;
-                if (_selectedIdentity == identity) _selectedMuted = state.Muted;
+                if (!draggingThis) { card.Volume = state.Percent; _visibleLevels[identity] = state.Percent; }
+                card.Muted = state.Muted;
+            }
+            if (_selectedIdentity == identity)
+            {
+                if (!draggingThis) _selectedVolume = state.Percent;
+                _selectedMuted = state.Muted;
+            }
+            else if (card == null) return;
+            _actions.Invalidate();
+            return;
+        }
+        if (output == null) return;
+        bool draggingForward = _interaction == InteractionMode.DraggingForwardVolume && IdCmp.Equals(output, _dragForwardDeviceId)
+            && (_dragSource?.App.Identity ?? _selectedIdentity) == identity;
+        var fwdCard = _sources.Find(c => c.App.Identity == identity);
+        if (fwdCard == null && _selectedIdentity != identity) return;
+        int pct = draggingForward ? (fwdCard?.Gain(output) ?? GetForwardGain(output)).VolumePercent : state.Percent;
+        var gain = new MirrorGainState(pct, state.Muted, state.Maximum);
+        bool updated = false;
+        if (fwdCard != null && fwdCard.Gains.ContainsKey(output)) { fwdCard.Gains[output] = gain; updated = true; }
+        if (_selectedIdentity == identity && _mirrorGains.ContainsKey(output)) { _mirrorGains[output] = gain; updated = true; }
+        if (!updated) return;
+        ++_mirrorGainRevision;
+        _actions.Invalidate();
+    }
+
+    private void ApplyEndpointVolumeUpdate(Flow flow, string endpointId, int percent, bool muted)
+    {
+        string sysId = flow == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
+        string? actualDefId = flow == Flow.Capture ? _windowsDefaultCaptureId : _windowsDefaultRenderId;
+        bool isSys = AudioService.IsSystemDefault(endpointId);
+        string primaryKey = DeviceNodeKey(flow, endpointId);
+        string? mirrorKey = isSys && actualDefId != null ? DeviceNodeKey(flow, actualDefId)
+            : !isSys && actualDefId != null && IdCmp.Equals(endpointId, actualDefId) ? DeviceNodeKey(flow, sysId)
+            : null;
+        bool dragging = _interaction == InteractionMode.DraggingDeviceVolume &&
+            (IdCmp.Equals(_dragDeviceNodeKey, primaryKey) || (mirrorKey != null && IdCmp.Equals(_dragDeviceNodeKey, mirrorKey)));
+        int clamped = Math.Clamp(percent, 0, 100);
+
+        void UpdateKey(string key)
+        {
+            if (_deviceNodes.TryGetValue(key, out var node))
+            {
+                if (!dragging) node.Volume = clamped;
+                node.Muted = muted;
+                _deviceVolumes[key] = (node.Volume, node.Muted, node.IsAvailable);
+            }
+            else if (_deviceVolumes.TryGetValue(key, out var cached))
+            {
+                _deviceVolumes[key] = (dragging ? cached.Volume : clamped, muted, cached.Available);
             }
             else
             {
-                if (_interaction == InteractionMode.DraggingForwardVolume && IdCmp.Equals(output, _dragForwardDeviceId)
-                    && (_dragSource?.App.Identity ?? _selectedIdentity) == identity) return;
-                var gain = new MirrorGainState(state.Percent, state.Muted, state.Maximum);
-                if (card != null && card.Gains.ContainsKey(output)) card.Gains[output] = gain;
-                if (_selectedIdentity == identity && _mirrorGains.ContainsKey(output)) _mirrorGains[output] = gain;
-                ++_mirrorGainRevision;
+                _deviceVolumes[key] = (clamped, muted, true);
             }
         }
-        _actions.Invalidate();
-    }
 
-    internal void ConfirmAppVolume(string identity, int actual)
-    {
-        if (!_active || _interaction == InteractionMode.DraggingAppVolume &&
-            (_dragSource?.App.Identity ?? _selectedIdentity) == identity) return;
-        var card = _sources.Find(c => c.App.Identity == identity && !c.App.IsExternalOffline);
-        if (card != null) { card.Volume = actual; _visibleLevels[identity] = actual; }
-        if (_selectedIdentity == identity) _selectedVolume = actual;
-        else if (card == null) return;
-        _actions.Invalidate();
-    }
-
-    internal void ConfirmEndpointVolume(Flow flow, string endpointId, int actual)
-    {
-        if (!_active) return;
-        string key = DeviceNodeKey(flow, endpointId);
-        if (_interaction == InteractionMode.DraggingDeviceVolume && IdCmp.Equals(_dragDeviceNodeKey, key)) return;
-        if (_deviceNodes.TryGetValue(key, out var node) && node.Volume != actual)
-        {
-            SetLocalDeviceVolumeAndMirrorDefault(node, actual, muted: null);
-            _actions.Invalidate();
-        }
+        UpdateKey(primaryKey);
+        if (mirrorKey != null && !IdCmp.Equals(mirrorKey, primaryKey)) UpdateKey(mirrorKey);
     }
 
     private void ToggleDisableAutoSwitch(AudioAppInfo? target = null)

@@ -577,7 +577,11 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
-        if (!active && _parentMenu == null && !_closingAll) CloseChain();
+        if (!active && _parentMenu == null && !_closingAll)
+        {
+            _closingAll = true;
+            PostCloseWindow();
+        }
     }
 
     protected override void PerformAccessibleItem(string id, bool activate)
@@ -619,7 +623,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     private void ActivateItem(int idx)
     {
-        if (idx < 0 || idx >= _items.Count) return;
+        if (_closingAll || idx < 0 || idx >= _items.Count) return;
         var item = _items[idx];
         if (!item.CanSelect) return;
         if (item.HasSubmenu)

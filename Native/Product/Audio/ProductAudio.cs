@@ -24,8 +24,14 @@ internal sealed partial class ProductAudio : IDisposable
     private bool _disposed;
     private readonly Dictionary<(int Pid, Flow Flow), VolumeGroup> _groups = new();
     private static readonly Guid Context = new("2CF052AA-46C6-4158-AEF3-C279D17FBC22");
+    internal static Guid EventContext => Context;
     internal event Action? AudioChanged, GroupScalarsChanged;
     internal void NotifyGroupScalars() => GroupScalarsChanged?.Invoke();
+    internal void PublishVolumeUpdates(List<VolumeUpdate> updates)
+    {
+        if (updates.Count != 0) VolumeChanged?.Invoke(updates);
+    }
+    internal void PublishVolumeUpdate(VolumeUpdate update) => VolumeChanged?.Invoke([update]);
 #if SONICROUTE_PHONE
     internal ExternalAudioBridge? ExternalAudio
     {
@@ -327,13 +333,18 @@ internal sealed partial class ProductAudio : IDisposable
     internal MirrorGainState SetMirrorGain(AudioAppInfo app, string sinkId, int? volumePercent = null, bool? muted = null,
         bool toggleMute = false, int? maximumVolumePercent = null, bool persist = true, VolumeDrag? drag = null)
     {
+        bool write = volumePercent.HasValue || muted.HasValue || toggleMute || maximumVolumePercent.HasValue;
         if (maximumVolumePercent == null && AppLinks(app) is { } selection &&
             AudioGroups.StableOutput(sinkId) is { } stable && selection.Contains(stable, StringComparer.OrdinalIgnoreCase))
         {
             var result = LinkedApp(app, selection, stable, volumePercent, muted, 0, toggleMute, drag);
             return new(result.Percent, result.Muted, result.Maximum);
         }
-        return WriteMirror(app, sinkId, volumePercent, muted, toggleMute, maximumVolumePercent, persist, drag);
+        var applied = WriteMirror(app, sinkId, volumePercent, muted, toggleMute, maximumVolumePercent, persist, drag);
+        if (write && !string.IsNullOrWhiteSpace(sinkId))
+            PublishVolumeUpdate(VolumeUpdate.Forward(app.Identity, sinkId,
+                new(applied.VolumePercent, applied.Muted, 1) { Maximum = applied.MaximumVolumePercent }));
+        return applied;
     }
 
     private MirrorGainState WriteMirror(AudioAppInfo app, string sinkId, int? volumePercent, bool? muted,
@@ -421,11 +432,12 @@ internal sealed partial class ProductAudio : IDisposable
     internal VolumeState Volume(AudioAppInfo app, int? level = null, bool? mute = null, int delta = 0,
         bool toggle = false, VolumeDrag? drag = null)
     {
-        if ((level.HasValue || mute.HasValue || delta != 0 || toggle) && AppLinks(app) is { } selection)
+        bool write = level.HasValue || mute.HasValue || delta != 0 || toggle;
+        if (write && AppLinks(app) is { } selection)
             return LinkedApp(app, selection, null, level, mute, delta, toggle, drag);
         var result = Primary(app, level, mute, delta, toggle);
-        if (PluginUi.Active && (level.HasValue || mute.HasValue || delta!=0 || toggle))
-            PluginUi.Volume(result, app.Identity);
+        if (write && result.Count > 0)
+            PublishVolumeUpdate(VolumeUpdate.App(app.Identity, result));
         return result;
     }
 
@@ -439,38 +451,47 @@ internal sealed partial class ProductAudio : IDisposable
             if (ExternalAudio == null) throw new InvalidOperationException("No active external audio session.");
             if (level == null && !mute.HasValue && delta == 0 && !toggle)
                 return ExternalAudio.ReadExternalVolume(app);
-            return ExternalAudio.SetExternalVolume(app.ExternalSourceId, level, mute, delta, toggle, notify: known == null);
+            return ExternalAudio.SetExternalVolume(app.ExternalSourceId, level, mute, delta, toggle, notify: false);
         }
 #endif
-        return VolumeCore(Flow.Render, null, checked((int)app.ProcessId), level, mute, delta, toggle, known);
+        return VolumeCore(Flow.Render, null, checked((int)app.ProcessId), level, mute, delta, toggle, out _, known);
     }
 
     internal VolumeState Volume(Flow flow, string? endpoint, int pid = 0, int? level = null,
         bool? mute = null, int delta = 0, bool toggle = false, VolumeDrag? drag = null)
     {
+        bool write = level.HasValue || mute.HasValue || delta != 0 || toggle;
         if (flow == Flow.Render && pid == 0 && PluginHost.IsSink(endpoint))
         {
             if (PluginHost.Current is { } plugins)
                 foreach (var slot in plugins.Slots)
                     if (slot.Online && slot.Levels.TryGetValue(endpoint!, out var output))
-                        return output.Volume(level, mute, delta, toggle);
+                    {
+                        var sinkResult = output.Volume(level, mute, delta, toggle);
+                        if (write) PublishVolumeUpdate(VolumeUpdate.Endpoint(Flow.Render, endpoint!, sinkResult));
+                        return sinkResult;
+                    }
             throw new IOException(L10n.T("Ov.CurrentUnavailable"));
         }
-        if (flow == Flow.Render && _config?.PlaybackVolumeLinks is { } links &&
-            (level.HasValue || mute.HasValue || delta != 0 || toggle))
+        if (flow == Flow.Render && _config?.PlaybackVolumeLinks is { } links && write)
         {
             if (pid > 0 && HasAppLinks) return Volume(new AudioAppInfo { ProcessId = (uint)pid }, level, mute, delta, toggle, drag);
             if (pid == 0 && links.GetValueOrDefault(SystemScope) is { Length: > 1 } selection)
                 return LinkedEndpoints(selection, endpoint, level, mute, delta, toggle, drag);
         }
-        var result = VolumeCore(flow, endpoint, pid, level, mute, delta, toggle);
-        if (PluginUi.Active && (level.HasValue || mute.HasValue || delta!=0 || toggle))
-            PluginUi.Volume(result, pid > 0 ? pid.ToString() : endpoint);
+        var result = VolumeCore(flow, endpoint, pid, level, mute, delta, toggle, out string? resolvedEndpoint);
+        if (write && result.Count > 0)
+        {
+            if (pid > 0) PublishVolumeUpdate(VolumeUpdate.App("windows:" + pid, result, flow));
+            else if (!string.IsNullOrEmpty(resolvedEndpoint)) PublishVolumeUpdate(VolumeUpdate.Endpoint(flow, resolvedEndpoint, result));
+        }
         return result;
     }
 
-    private VolumeState VolumeCore(Flow flow, string? endpoint, int pid, int? level, bool? mute, int delta, bool toggle, VolumeState? known = null)
+    private VolumeState VolumeCore(Flow flow, string? endpoint, int pid, int? level, bool? mute, int delta, bool toggle,
+        out string? resolvedEndpoint, VolumeState? known = null)
     {
+        resolvedEndpoint = null;
         if (pid < 0) throw new ArgumentOutOfRangeException(nameof(pid));
         using var apartment = new MtaScope();
         if (pid > 0 && Groups != null && Groups.TryVolume(pid, flow, level, mute, delta, toggle, out var groupVolume))
@@ -481,8 +502,10 @@ internal sealed partial class ProductAudio : IDisposable
             if (pid == 0)
             {
                 using var devices = new Endpoints();
-                using var device = string.IsNullOrEmpty(endpoint) || Core.AudioService.IsSystemDefault(endpoint)
-                    ? devices.Default(flow, Role.Console) : devices.Open(AudioPolicyConfig.UnpackDeviceId(endpoint));
+                string? explicitId = string.IsNullOrEmpty(endpoint) || Core.AudioService.IsSystemDefault(endpoint)
+                    ? null : AudioPolicyConfig.UnpackDeviceId(endpoint);
+                using var device = explicitId == null ? devices.Default(flow, Role.Console) : devices.Open(explicitId);
+                resolvedEndpoint = explicitId ?? Endpoints.Id(device);
                 using var volume = Endpoints.Activate(device, Endpoints.VolumeInterface);
                 return Change([volume], true, level, mute, delta, toggle);
             }
@@ -568,24 +591,37 @@ internal sealed partial class ProductAudio : IDisposable
 
     internal bool GlobalMicMute(bool? set)
     {
-        lock (_volumeGate)
+        bool target;
+        List<VolumeUpdate> updates = [];
+        try
         {
-            var devices = Devices(Flow.Capture);
-            if (devices.Length == 0) throw new InvalidOperationException("No capture endpoints.");
-            bool target = set ?? !devices.All(d => Volume(Flow.Capture, d.Id).Muted);
-            Exception? failure = null;
-            foreach (var d in devices)
+            lock (_volumeGate)
             {
-                try { Volume(Flow.Capture, d.Id, mute: target); }
-                catch (Exception error) { failure ??= error; }
+                var devices = Devices(Flow.Capture);
+                if (devices.Length == 0) throw new InvalidOperationException("No capture endpoints.");
+                target = set ?? !devices.All(d => VolumeCore(Flow.Capture, d.Id, 0, null, null, 0, false, out _).Muted);
+                Exception? failure = null;
+                foreach (var d in devices)
+                {
+                    try
+                    {
+                        var applied = VolumeCore(Flow.Capture, d.Id, 0, null, target, 0, false, out string? resolved);
+                        updates.Add(VolumeUpdate.Endpoint(Flow.Capture, resolved ?? d.Id, applied));
+                    }
+                    catch (Exception error) { failure ??= error; }
+                }
+                if (failure != null) throw new InvalidOperationException("One or more microphone writes failed.", failure);
+                var final = Devices(Flow.Capture);
+                if (final.Length == 0 || !final.All(d => VolumeCore(Flow.Capture, d.Id, 0, null, null, 0, false, out _).Muted == target))
+                    throw new InvalidOperationException("Microphone state changed during operation.");
             }
-            if (failure != null) throw new InvalidOperationException("One or more microphone writes failed.", failure);
-            var final = Devices(Flow.Capture);
-            if (final.Length == 0 || !final.All(d => Volume(Flow.Capture, d.Id).Muted == target))
-                throw new InvalidOperationException("Microphone state changed during operation.");
-            if (PluginUi.Active) PluginUi.Publish("mic.mute", target ? "true" : "false", data: new(Muted: target));
-            return target;
         }
+        finally
+        {
+            PublishVolumeUpdates(updates);
+        }
+        if (PluginUi.Active) PluginUi.Publish("mic.mute", target ? "true" : "false", data: new(Muted: target));
+        return target;
     }
 
     private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);

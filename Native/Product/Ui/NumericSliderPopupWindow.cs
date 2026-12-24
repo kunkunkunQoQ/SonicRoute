@@ -34,8 +34,16 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
     private int _pressedTick = -1, _snappedTick = -1, _detachedTick = -1;
     private int _committed, _preview;
     private string _valueText;
+    private bool _closing;
 
     public UiRect Anchor { get; private init; }
+
+    internal void RequestClose()
+    {
+        if (_closing || IsDisposed) return;
+        _closing = true;
+        PostCloseWindow();
+    }
 
     private NumericSliderPopupWindow(UiThemePalette theme, LayeredWindow owner, string label, UiNumericRange range,
         int value, Func<int, int> onCommit, bool keyboardFocus)
@@ -239,6 +247,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
     {
         if (vk == 0x1B || (vk == 0x26 && alt) || vk == 0x09)
         {
+            _closing = true;
             CloseWindow();
             ReturnPopupFocus(_owner.Handle, advance: vk == 0x09, reverse: shift);
             return true;
@@ -311,7 +320,13 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
-        if (!active) CloseWindow();
+        if (!active) RequestClose();
+    }
+
+    protected override void OnClosed()
+    {
+        _closing = true;
+        base.OnClosed();
     }
 
     private void SetPreview(int value)
