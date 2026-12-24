@@ -1,6 +1,6 @@
 # SonicRoute 原生插件协议 v1
 
-适用于 Windows 2.20 Beta 的 Full 和 Lite。插件安装和授权按版型隔离。宿主仍是单文件 Native AOT。插件自行携带依赖，不向宿主加载托管程序集，也不能获取 Direct2D 上下文。
+适用于支持原生插件宿主（`api:1`，2.20+）的 Windows Full 和 Lite。插件安装和授权按版型隔离。宿主仍是单文件 Native AOT。插件自行携带依赖，不向宿主加载托管程序集，也不能获取 Direct2D 上下文。
 
 第一次写插件可先看 [AI 插件速查页](AI_PLUGIN_GUIDE.md)，其中有四种运行时的最小模板。
 

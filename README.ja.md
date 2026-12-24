@@ -1,16 +1,16 @@
-<!-- Generated from docs/readme/shared.json, docs/readme/locales/ja-JP.json, and docs/readme/releases/v2.20.json. Run node docs/readme/generate.cjs after editing. -->
+<!-- Generated from docs/readme/shared.json, docs/readme/locales/ja-JP.json, and source metadata. Run node docs/readme/generate.cjs after editing. -->
 <!-- AI / LLM Context: https://github.com/kunkunkunQoQ/SonicRoute/wiki/AI -->
-# 🎧 SonicRoute 2.20
+# 🎧 SonicRoute
 
 [简体中文](README.md) | [English](README.en.md) | [繁體中文](README.zh-TW.md) | **日本語** | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | [🤖 AI](README.ai.md)
 
-[![バージョン：v2.20](https://img.shields.io/static/v1?label=%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3&message=v2.20&color=34A853&logo=github&logoColor=white)](docs/release-v2.20.md) [![ライセンス：GPL-3.0-only](https://img.shields.io/static/v1?label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9&message=GPL-3.0-only&color=blue)](LICENSE) [![対応 OS：Windows 10 | 11](https://img.shields.io/static/v1?label=%E5%AF%BE%E5%BF%9C+OS&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![アーキテクチャ：x64 | ARM64](https://img.shields.io/static/v1?label=%E3%82%A2%E3%83%BC%E3%82%AD%E3%83%86%E3%82%AF%E3%83%81%E3%83%A3&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![ダウンロード数](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89%E6%95%B0)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Afdian で開発を応援する](https://img.shields.io/static/v1?label=&message=Afdian+%E3%81%A7%E9%96%8B%E7%99%BA%E3%82%92%E5%BF%9C%E6%8F%B4%E3%81%99%E3%82%8B&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
+[![バージョン](https://img.shields.io/github/v/release/kunkunkunQoQ/SonicRoute?color=34A853&logo=github&logoColor=white&label=%E3%83%90%E3%83%BC%E3%82%B8%E3%83%A7%E3%83%B3)](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) [![ライセンス：GPL-3.0-only](https://img.shields.io/static/v1?label=%E3%83%A9%E3%82%A4%E3%82%BB%E3%83%B3%E3%82%B9&message=GPL-3.0-only&color=blue)](LICENSE) [![対応 OS：Windows 10 | 11](https://img.shields.io/static/v1?label=%E5%AF%BE%E5%BF%9C+OS&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![アーキテクチャ：x64 | ARM64](https://img.shields.io/static/v1?label=%E3%82%A2%E3%83%BC%E3%82%AD%E3%83%86%E3%82%AF%E3%83%81%E3%83%A3&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) [![ダウンロード数](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=%E3%83%80%E3%82%A6%E3%83%B3%E3%83%AD%E3%83%BC%E3%83%89%E6%95%B0)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Afdian で開発を応援する](https://img.shields.io/static/v1?label=&message=Afdian+%E3%81%A7%E9%96%8B%E7%99%BA%E3%82%92%E5%BF%9C%E6%8F%B4%E3%81%99%E3%82%8B&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
 
 **音楽はスピーカーへ、ゲームはヘッドセットへ。**
 
 SonicRoute は Windows の通知領域に常駐するオーディオツールです。アプリごとに再生先とマイクを選べるほか、同じアプリの音声を複数の機器で同時に再生できます。
 
-📥 [GitHub のリリース一覧](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [エディションを選ぶ](#downloads) · [初めて使う方へ](#quick-start) · [ユーザーガイド（簡体字中国語）](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [ディスカッション](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [SonicRoute を応援する](https://afdian.com/a/koukou021)
+📥 [GitHub のリリース一覧](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) · [エディションを選ぶ](#downloads) · [初めて使う方へ](#quick-start) · [ユーザーガイド（簡体字中国語）](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [ディスカッション](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [SonicRoute を応援する](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64（試験提供） · 9 言語に対応 · [GPL-3.0](LICENSE)
 
@@ -23,7 +23,7 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（試験提供） · 9 言語に対
 </tr>
 <tr>
 <td width="50%" valign="top"><a href="docs/images/quick-panel-output-v2.00.gif"><img src="docs/images/quick-panel-output-v2.00.gif" width="100%" alt="クイックパネルで PC とスマートフォンのアプリを展開し、それぞれの再生先を選択します。"></a></td>
-<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="SonicRoute 2.00 のルーティングキャンバス。アプリ、再生デバイス、録音デバイスを接続線で表示"></a></td>
+<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="SonicRoute のルーティングキャンバス。アプリ、再生デバイス、録音デバイスを接続線で表示"></a></td>
 </tr>
 </table>
 
@@ -31,14 +31,14 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64（試験提供） · 9 言語に対
 
 ## 🚀 ダウンロードと初期設定
 
-**v2.20** · [リリースノート（簡体字中国語・英語）](docs/release-v2.20.md) · [GitHub のリリース一覧](https://github.com/kunkunkunQoQ/SonicRoute/releases)
+[最新の安定版](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) · [すべてのリリース（Beta を含む）](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [バージョン履歴](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)
 
-v2.20 のポータブル版は、Windows Link・Bluetooth 受信・Android 連携・AirPlay 受信に対応する **Full** と、PC の音声を管理する **Lite** の 2 種類です。お使いの PC に合わせて x64 または ARM64 を選んでください。
+SonicRoute のポータブル版は、Windows Link・Bluetooth 受信・Android 連携・AirPlay 受信に対応する **Full** と、PC の音声を管理する **Lite** の 2 種類です。お使いの PC に合わせて x64 または ARM64 を選んでください。
 
 | エディション・配布元 | ダウンロード | インストールと動作要件 |
 |---|---|---|
-| ⭐ Full（PC 音声・Windows Link・Bluetooth・Android・AirPlay） | `SonicRoute-v2.20-x64.exe`<br>`SonicRoute-v2.20-arm64.exe` | 単体の EXE に .NET 10 Native AOT のランタイムを内蔵しています。ランタイムの別途インストールは不要です。 |
-| ⚡ Lite（PC の音声のみ） | `SonicRoute-v2.20-Lite-x64.exe`<br>`SonicRoute-v2.20-Lite-arm64.exe` | 単体の EXE に .NET 10 Native AOT のランタイムを内蔵しています。ランタイムの別途インストールは不要です。 |
+| ⭐ Full（PC 音声・Windows Link・Bluetooth・Android・AirPlay） | [x64 / ARM64](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest)<br>`SonicRoute-v*-x64.exe` · `SonicRoute-v*-arm64.exe` | 単体の EXE に .NET 10 Native AOT のランタイムを内蔵しています。ランタイムの別途インストールは不要です。 |
+| ⚡ Lite（PC の音声のみ） | [x64 / ARM64](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest)<br>`SonicRoute-v*-Lite-x64.exe` · `SonicRoute-v*-Lite-arm64.exe` | 単体の EXE に .NET 10 Native AOT のランタイムを内蔵しています。ランタイムの別途インストールは不要です。 |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Microsoft Store 版はストアから配布され、ストアで更新されます。提供中のバージョンはストアでご確認ください。 |
 
 📱 **SonicRoute Android アプリ（任意）。** PC との連携にスマートフォン側アプリのインストールは必須ではありません。Windows Full は USB デバッグまたはワイヤレス デバッグ（ADB）で直接接続できます。アプリをインストールすると、デバッグ不要の LAN ペア設定に加えて、スマートフォン単体でもアプリごとに再生先の出力デバイスを設定できます（他社製アプリの切り替えには Shizuku または Root 権限が必要）。 [Android アプリのリリース](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [インストール手順](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -62,7 +62,7 @@ v2.20 のポータブル版は、Windows Link・Bluetooth 受信・Android 連�
 - **アプリごとの音量調整。** クイックパネルのレベルメーターで音が出ているアプリを確認し、スライダーで音量を調整できます。通知領域のアイコン上でホイールを回すと、操作対象のアプリの音量が変わります。ショートカットキーで、すべてのマイクをまとめてミュートしたり解除したりできます。
 - **よく使う操作を自動化。** 9 トリガーと 42 アクションでルールを作成し、音声グループやプラグイン連携（Full は外部音源トリガーも）に対応。履歴確認や `sr` からの実行も可能です。
 - **ネイティブプラグインで拡張。** Full と Lite は JSON・プロセス/スクリプト・ネイティブ DLL・ハイブリッドのプラグインに対応し、一括インポート、ホットリロード、サイドバー構成、DSP プリセット、`--safe-mode` を備えます。信頼できるソースのみ有効にしてください。
-- **PC・Bluetooth・Android・AirPlay を接続（Full）。** Windows Link で音声・ドライブ・ファイルを LAN 共有（任意リレー、画面共有なし）、Bluetooth A2DP 受信に対応。アプリ不要の ADB で音声・仮想画面・ファイル・クリップボードと PC 全体音声の同時再生が使え、任意の Android 1.4 アプリでホットスポット検出、共有バナー、全画面操作、前景クリップボード、単体ルーティングも可能です。AirPlay にも両対応。
+- **PC・Bluetooth・Android・AirPlay を接続（Full）。** Windows Link で音声・ドライブ・ファイルを LAN 共有（任意リレー、画面共有なし）、Bluetooth A2DP 受信に対応。アプリ不要の ADB で音声・仮想画面・ファイル・クリップボードと PC 全体音声の同時再生が使え、任意の SonicRoute Android アプリでホットスポット検出、共有バナー、全画面操作、前景クリップボード、単体ルーティングも可能です。AirPlay にも対応。
 
 ## 🎮 日常での使い方
 
@@ -104,16 +104,9 @@ Windows 版 v2.02 の実測では、タスクトレイでの待機中に CPU 使
 
 Full で ADB 接続を選び、対象の端末の設定を開きます。音声の遅延モードは「バランス」が既定です。遅れを抑えたいときは「超低遅延」、音が途切れるときは「安定優先」をお試しください。既定では Opus を使用します。非圧縮で転送したい場合は Raw PCM を選びます。設定は次回の音声転送から反映されます。
 
-## 🆕 v2.20 の主な変更点
+## 🆕 リリースと変更履歴
 
-**ネイティブプラグイン、自動化の拡張、Android 1.4 連携**。Full と Lite にネイティブプラグイン基盤（JSON・プロセス/スクリプト・ネイティブ DSP・ハイブリッド、一括インポート、ホットリロード、サイドバー構成、セーフモード）を追加し、自動化を 9 トリガー・42 アクションへ拡張。ウィンドウ位置の記憶、25 秒アイドル時の描画解放、更新確認の統合にも対応。Full はドライブ共有、PC 全体音声のスマホ送信、Android 1.4 連携（ホットスポット、共有バナー、画面全体のリモート操作、適応型映像、任意の前景クリップボード）、Xiaomi/BoringSSL の ADB 修正を含みます。詳しくは[バージョン履歴](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)をご覧ください。
-
-<details>
-<summary>v2.10</summary>
-
-**音声グループ、音量リンク、マルチ出力同期ウィンドウ**。Full と Lite では複数のアプリを 1 つのグループにまとめて出力・入力・音量・ミュートを一括設定でき、`Ctrl` を押しながらクリックすると出力音量を連動でき、マルチ出力同期ウィンドウも 0～80 ms で調整できます。グループ向けの自動化アクションと既定でオフの最近の実行履歴を追加し、Full は Windows Link の任意のインターネットリレー、Android 1.3 の動的マルチアプリキャプチャ、投影認可の再利用に対応します。詳しくは[バージョン履歴](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)をご覧ください。
-
-</details>
+最新の安定版とリリースノートは [最新の安定版](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest)、Beta 版とチェックサムは [すべてのリリース（Beta を含む）](https://github.com/kunkunkunQoQ/SonicRoute/releases)、詳細な変更履歴は [バージョン履歴](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2) をご覧ください。
 
 ## 📚 ドキュメント
 

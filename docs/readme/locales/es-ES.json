@@ -19,7 +19,7 @@
   "featuresTitle": "Qué ofrece SonicRoute",
   "downloadTitle": "Descarga y primeros pasos",
   "releaseNotes": "Notas de la versión (en chino e inglés)",
-  "downloadIntro": "SonicRoute {release} tiene dos ediciones. Elige **Full** para usar el audio del PC, Windows Link, recepción Bluetooth, Android y AirPlay, o **Lite** para gestionar el audio del PC. Selecciona x64 o ARM64 según la arquitectura de tu equipo.",
+  "downloadIntro": "SonicRoute tiene dos ediciones. Elige **Full** para usar el audio del PC, Windows Link, recepción Bluetooth, Android y AirPlay, o **Lite** para gestionar el audio del PC. Selecciona x64 o ARM64 según la arquitectura de tu equipo.",
   "edition": "Edición o canal",
   "requirements": "Instalación y requisitos",
   "singleExe": "Un solo EXE",
@@ -51,7 +51,6 @@
   "configureAutomation": "Configurar automatización",
   "automationExample": "Con una regla puedes seleccionar los auriculares y abrir el chat de voz al iniciar un juego.",
   "currentRelease": "Versión",
-  "releaseSummary": "La edición Full de la versión 1.33 incorpora un receptor AirPlay escrito en C# para el audio (PCM, ALAC, AAC-LC y AAC-ELD) y la duplicación de pantalla sin alterar la relación de aspecto. Puedes proteger la transmisión con un código opcional, mantener la ventana en primer plano o verla a pantalla completa con F11. Arrastra el audio para enviarlo a una salida del PC, al altavoz de un dispositivo Android conectado o a su salida Bluetooth.\n\nFull también admite H.265 (HEVC). En Android puedes elegir los decodificadores de audio y vídeo. Los codificadores disponibles se consultan solo mientras está abierta la página del dispositivo. El mando actúa únicamente en la ventana de vídeo que tiene el foco. El código QR, que se renueva cada dos minutos, y el código de emparejamiento manual aparecen en la misma tarjeta. Al reconectar o actualizar desde el panel rápido o la barra lateral, SonicRoute localiza los dispositivos inalámbricos guardados en la red local, descarta puertos obsoletos y reconoce el dispositivo si cambia de dirección IP o puerto. Si falla el intento, conserva la dirección introducida a mano. También permite restaurar los ajustes del dispositivo.\n\nTodas las ediciones permiten configurar por separado dos avisos permanentes de micrófonos silenciados, reúnen la gestión de perfiles en una fila y virtualizan la lista de aplicaciones cuando supera las 20 entradas. Se agrupan las actualizaciones de los avisos en pantalla y se liberan los datos PNG originales y las texturas en desuso. Al cerrar una ventana, Full deja la recuperación de memoria en manos de .NET. También se añaden la copia de seguridad `config.json.bak`, diagnósticos en caso de error, una edición Lite independiente en Microsoft Store y la consulta sin conexión de la licencia GPL-3.0-only. Encontrarás más detalles en «{history}».",
   "docTopic": "Tema",
   "docGuides": "Guías",
   "docTopics": [
@@ -95,7 +94,7 @@
     "**Ajusta el volumen sin salir del juego o de la llamada.** Los medidores del panel rápido muestran qué aplicaciones están sonando. Ajusta cada una con su control deslizante o usa la rueda sobre el icono de SonicRoute para regular la aplicación actual. Un atajo global permite silenciar o reactivar todos los micrófonos.",
     "**Automatiza tus ajustes.** Combina {triggerCount} disparadores y {actionCount} acciones, con grupos de audio, complementos y (Full) fuentes externas; historial opcional y ejecución con `sr`.",
     "**Amplía con complementos nativos.** Full y Lite admiten JSON, proceso/script, DLL nativa e híbrido con importación por lotes, recarga en caliente, barra lateral personalizable, preajustes DSP y `--safe-mode`. Activa solo fuentes de confianza.",
-    "**Conecta PC Windows, Bluetooth, Android o AirPlay (Full).** Windows Link comparte audio, unidades y archivos en LAN (relé opcional, sin pantalla); Bluetooth añade A2DP (Win10 2004+). ADB funciona sin app móvil para audio, pantalla virtual, archivos, portapapeles y todo el audio del PC; la app opcional Android 1.4 añade punto de acceso, avisos, control de pantalla completa, portapapeles en primer plano y enrutamiento propio. También recibe AirPlay."
+    "**Conecta PC Windows, Bluetooth, Android o AirPlay (Full).** Windows Link comparte audio, unidades y archivos en LAN (relé opcional, sin pantalla); Bluetooth añade A2DP (Win10 2004+). ADB funciona sin app móvil para audio, pantalla virtual, archivos, portapapeles y todo el audio del PC; la app opcional SonicRoute Android añade punto de acceso, avisos, control de pantalla completa, portapapeles en primer plano y enrutamiento propio. También recibe AirPlay."
   ],
   "developmentTitle": "Novedades de la versión de desarrollo de Full",
   "developmentNotes": [],
@@ -139,7 +138,7 @@
   "aiPromptBody": "{aiDoc} reúne en un formato estructurado la arquitectura, los comandos y las pautas de diagnóstico. Puedes usarlo como referencia con Cursor, Copilot, ChatGPT o Claude para investigar un fallo o escribir un script.",
   "quickStartTitle": "Primeros pasos",
   "cliTitle": "Ejecutar reglas desde la línea de comandos",
-  "releaseHighlightsTitle": "Aspectos destacados de la versión {release}",
+  "releaseHighlightsTitle": "Versiones e historial de cambios",
   "fullRequirement": "EXE portátil con .NET 10 Native AOT integrado. No requiere instalar un entorno de ejecución aparte.",
   "editionFull": "Full (PC, Windows Link, Bluetooth, Android y AirPlay)",
   "editionLite": "Lite (solo audio de PC)",
@@ -147,7 +146,10 @@
   "architectureLabel": "Arquitectura",
   "downloadCountLabel": "Descargas",
   "aiWikiLabel": "Referencia para asistentes de IA",
-  "canvasAlt": "Ventana de SonicRoute 2.00 con una línea continua hasta la salida principal de una aplicación y una línea discontinua de reenvío hacia otro dispositivo.",
+  "canvasAlt": "Ventana de SonicRoute con una línea continua hasta la salida principal de una aplicación y una línea discontinua de reenvío hacia otro dispositivo.",
   "deviceGuide": "Conexión de dispositivos",
-  "discussions": "Debates"
+  "discussions": "Debates",
+  "latestRelease": "Última versión estable",
+  "allReleases": "Todas las versiones (incl. Beta)",
+  "releaseHistoryBody": "Descarga la última versión estable y consulta sus notas en {latestRelease}, explora las versiones Beta y sumas de verificación en {allReleases}, o revisa el historial completo en {history}."
 }

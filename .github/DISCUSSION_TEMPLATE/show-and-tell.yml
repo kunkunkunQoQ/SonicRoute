@@ -8,7 +8,7 @@ body:
         无论是**透明背景 PNG 主题搭配**、**`.srconfig` 便携配置**、**应用路由画布**、**自动化与 `sr` 脚本**，还是**多设备互联玩法 / 衍生工具**，都欢迎在这里晒出来！
 
         > [!TIP]
-        > v2.02 导出的 `.srconfig` 配置文件会自动隔离本机开机自启、Windows Link 信任证书与接收端 PIN，可放心分享主题与规则结构（含脚本动作的规则导入时也会给出安全提示）。
+        > v2.02+ 导出的 `.srconfig` 配置文件会自动隔离本机开机自启、Windows Link 信任证书与接收端 PIN，可放心分享主题与规则结构（含脚本或插件动作的规则导入时也会给出安全提示）。
 
   - type: dropdown
     id: category
@@ -21,7 +21,7 @@ body:
         - 🤖 自动化规则、快捷键与 sr 脚本 / Automation Recipes, Hotkeys & CLI (sr)
         - 🖥️ 跨设备互联玩法（Windows Link / 蓝牙 / Android / AirPlay）/ Cross-Device Workflow
         - 🎮 游戏开黑、语音隔离与 OBS 分轨 / Gaming, Voice & Streaming Setup
-        - 🛠️ 社区周边工具、版本整理与衍生项目 / Community Tools & Projects
+        - 🛠️ 社区插件、周边工具与衍生项目 / Community Plugins, Tools & Projects
     validations:
       required: true
 

@@ -467,7 +467,7 @@ function Get-OrGenerateChangelog {
     [void]$sb.AppendLine("| --- | --- | --- |")
     $runtimeRequirement = if ($includesLegacy) { '需匹配架构的 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)' } else { '内置 .NET 10 Native AOT 运行时' }
     foreach ($edition in @('Full','Lite')) {
-        $feature = if ($edition -eq 'Full') { 'Windows 本机音频、Android 互联与 AirPlay' } else { 'Windows 本机音频' }
+        $feature = if ($edition -eq 'Full') { 'Windows 本机音频、Windows Link、蓝牙接收、Android 互联与 AirPlay' } else { 'Windows 本机音频' }
         $links = foreach ($variant in ($matrix | Where-Object { $_.Edition -ceq $edition })) {
             $architecture = if ($variant.Architecture -eq 'arm64') { 'ARM64（实验）' } else { $variant.Architecture }
             "[$architecture]($downloadUrl/$($variant.Asset))"

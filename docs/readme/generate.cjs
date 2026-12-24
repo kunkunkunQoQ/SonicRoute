@@ -1,83 +1,177 @@
 #!/usr/bin/env node
-// Shared layout and links; translations contain only reader-facing text.
+// Shared evergreen README layout + source-derived README.ai.md generator.
+// Single source of truth:
+// - build/Version.props -> current source version & channel
+// - SonicRoute.Core/Models/AutoRule.cs -> automation trigger & action counts
+// - docs/readme/shared.json -> published release baseline, links, locales, wiki pages
+// - docs/readme/locales/*.json -> evergreen localized copy (no per-version edits required)
+// - docs/readme/ai-knowledge.json -> structured AI facts with {stable}/{source}/{android} tokens
 const fs = require('node:fs');
 const { isDeepStrictEqual } = require('node:util');
 const path = require('node:path');
+
 const root = path.resolve(__dirname, '../..');
 const shared = JSON.parse(fs.readFileSync(path.join(__dirname, 'shared.json'), 'utf8'));
 const reference = JSON.parse(fs.readFileSync(path.join(__dirname, 'locales/en-US.json'), 'utf8'));
 const performance = JSON.parse(fs.readFileSync(path.join(root, 'docs/performance/generated/latest.json'), 'utf8'));
-if (!Array.isArray(performance.panelMemoryMb) || performance.panelMemoryMb.length !== 2) throw new Error('Missing measured Full/Lite quick-panel memory');
+if (!Array.isArray(performance.panelMemoryMb) || performance.panelMemoryMb.length !== 2) {
+  throw new Error('Missing measured Full/Lite quick-panel memory');
+}
+
 const args = process.argv.slice(2);
-if (args.length > 1 || (args.length && args[0] !== '--check')) throw new Error('Usage: node docs/readme/generate.cjs [--check]');
+if (args.length > 1 || (args.length && args[0] !== '--check')) {
+  throw new Error('Usage: node docs/readme/generate.cjs [--check]');
+}
 const check = args[0] === '--check';
+
 const keys = Object.keys(reference).sort();
 const placeholders = text => [...text.matchAll(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g)].map(match => match[1]).sort();
 const wiki = name => shared.repository + '/wiki/' + encodeURIComponent(name);
 const pages = shared.wikiPages;
+const latestReleaseUrl = shared.repository + '/releases/latest';
+const allReleasesUrl = shared.repository + '/releases';
 const androidReleases = shared.androidRepository + '/releases';
 const androidInstall = shared.androidRepository + '/blob/main/README.md#install';
 const link = (label, url) => `[${label}](${url})`;
 const attr = text => text.replaceAll('&', '&amp;').replaceAll('"', '&quot;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const tableCell = text => text.replaceAll('|', '\\|');
-if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.release) || !/^\d{4}-\d{2}-\d{2}$/.test(shared.releaseDate)) throw new Error('Invalid shared release metadata');
-const version = shared.documentationVersion;
-if (!/^v\d+\.\d+(?:\.\d+)?$/.test(version)) throw new Error('Invalid README documentation version');
-const versionNotes = 'docs/release-' + version + '.md';
-if (!fs.existsSync(path.join(root, versionNotes))) throw new Error('Missing README version notes: ' + versionNotes);
-if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.arm64LastRelease)) throw new Error('Invalid last ARM64 release metadata');
-if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.nextRelease) || !Number.isInteger(shared.triggerCount) || !Number.isInteger(shared.actionCount) || shared.triggerCount < 1 || shared.actionCount < 1) throw new Error('Invalid shared roadmap or feature counts');
-const interfaceLocales = fs.readdirSync(path.join(root, 'shared/Localization/Lang')).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5)).sort();
-if (JSON.stringify(interfaceLocales) !== JSON.stringify(shared.languages.map(language => language.locale).sort())) throw new Error('README languages differ from built-in interface languages');
-if (new Set(shared.languages.map(language => language.file)).size !== shared.languages.length) throw new Error('Duplicate README output');
-const sourceVersion = fs.readFileSync(path.join(root, 'build/Version.props'), 'utf8').match(/<SonicRouteVersion>(\d+\.\d+(?:\.\d+)?)<\/SonicRouteVersion>/)?.[1];
-if (!sourceVersion) throw new Error('Missing source version in build/Version.props');
-// v1.33 is the last release whose summary lives in the locale files.
-const inlineSummaryVersion = 'v1.33';
-const summariesDir = path.join(__dirname, 'releases');
-const versions = [inlineSummaryVersion, ...fs.readdirSync(summariesDir)
-  .filter(file => /^v\d+\.\d+(?:\.\d+)?\.json$/.test(file))
-  .map(file => path.basename(file, '.json'))];
-versions.sort(new Intl.Collator('en', { numeric: true }).compare);
-const releaseIndex = versions.indexOf(version);
-if (releaseIndex < 0) throw new Error('Missing README summaries for ' + version);
-const previousSummaryVersion = versions[releaseIndex - 1];
-function readSummaries(version) {
-  if (!version || version === inlineSummaryVersion) return null;
-  const summaries = JSON.parse(fs.readFileSync(path.join(summariesDir, version + '.json'), 'utf8'));
-  if (JSON.stringify(Object.keys(summaries).sort()) !== JSON.stringify(interfaceLocales)) throw new Error('Incomplete README summaries for ' + version);
-  return summaries;
+
+if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.release) || !/^\d{4}-\d{2}-\d{2}$/.test(shared.releaseDate)) {
+  throw new Error('Invalid shared published release metadata');
 }
-const releaseSummaries = readSummaries(version);
-const previousReleaseSummaries = readSummaries(previousSummaryVersion);
+if (!/^[a-f0-9]{40}$/.test(shared.releaseCommit)) {
+  throw new Error('Invalid shared.releaseCommit (expected 40-char lowercase SHA)');
+}
+if (!/^v\d+\.\d+(?:\.\d+)?$/.test(shared.androidRelease) || !/^\d{4}-\d{2}-\d{2}$/.test(shared.androidReleaseDate) || !Number.isInteger(shared.androidVersionCode)) {
+  throw new Error('Invalid shared Android release metadata');
+}
+const arm64LastRelease = shared.arm64LastRelease || shared.release;
+if (!/^v\d+\.\d+(?:\.\d+)?$/.test(arm64LastRelease)) {
+  throw new Error('Invalid arm64LastRelease metadata');
+}
+
+const interfaceLocales = fs.readdirSync(path.join(root, 'shared/Localization/Lang'))
+  .filter(name => name.endsWith('.json'))
+  .map(name => name.slice(0, -5))
+  .sort();
+if (JSON.stringify(interfaceLocales) !== JSON.stringify(shared.languages.map(language => language.locale).sort())) {
+  throw new Error('README languages differ from built-in interface languages');
+}
+if (new Set(shared.languages.map(language => language.file)).size !== shared.languages.length) {
+  throw new Error('Duplicate README output');
+}
+
+// Single source of truth for desktop version & channel: build/Version.props
+const versionProps = fs.readFileSync(path.join(root, 'build/Version.props'), 'utf8');
+const sourceVersion = versionProps.match(/<SonicRouteVersion>(\d+\.\d+(?:\.\d+)?)<\/SonicRouteVersion>/)?.[1];
+if (!sourceVersion) throw new Error('Missing source version in build/Version.props');
+const sourceChannel = versionProps.match(/<SonicRouteReleaseChannel\b[^>]*>(\w+)<\/SonicRouteReleaseChannel>/)?.[1] || 'Stable';
+const sourceTag = 'v' + sourceVersion;
+const sourceNotesRel = 'docs/release-' + sourceTag + '.md';
+const hasSourceNotes = fs.existsSync(path.join(root, sourceNotesRel));
+
+// Single source of truth for automation trigger/action counts: SonicRoute.Core/Models/AutoRule.cs
+function parseAutoRuleCounts() {
+  const source = fs.readFileSync(path.join(root, 'SonicRoute.Core/Models/AutoRule.cs'), 'utf8').replace(/\/\/[^\n]*/g, '');
+  const countEnum = (name, retired = []) => {
+    const body = source.match(new RegExp('enum\\s+' + name + '\\s*\\{([^}]*)\\}'))?.[1] || '';
+    const members = body.split(',').map(item => item.trim()).filter(Boolean);
+    const ids = new Set();
+    for (const member of members) {
+      const m = member.match(/^(\w+)\s*=\s*(\d+)$/);
+      if (!m) throw new Error('Unexpected AutoRule enum member: ' + member);
+      const id = Number(m[2]);
+      if (retired.includes(id)) throw new Error('Retired enum ID re-used: ' + id);
+      ids.add(id);
+    }
+    return ids.size;
+  };
+  const triggerCount = countEnum('AutoRuleTrigger');
+  const actionCount = countEnum('AutoRuleAction', [39, 40]);
+  if (triggerCount < 1 || actionCount < 1) throw new Error('Failed to parse AutoRule counts');
+  return { triggerCount, actionCount };
+}
+const { triggerCount, actionCount } = parseAutoRuleCounts();
+
+const aiTokens = {
+  stable: shared.release,
+  stableVersion: shared.release.slice(1),
+  stableDate: shared.releaseDate,
+  stableCommit: shared.releaseCommit,
+  source: sourceTag,
+  sourceVersion,
+  channel: sourceChannel,
+  android: shared.androidRelease,
+  androidVersion: shared.androidRelease.slice(1),
+  androidDate: shared.androidReleaseDate,
+  androidVersionCode: String(shared.androidVersionCode),
+  triggerCount: String(triggerCount),
+  actionCount: String(actionCount)
+};
+
+function expandAiTokens(value) {
+  if (typeof value === 'string') {
+    return value.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (whole, key) => {
+      if (key in aiTokens) return aiTokens[key];
+      return whole;
+    });
+  }
+  if (Array.isArray(value)) return value.map(expandAiTokens);
+  if (value && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = expandAiTokens(v);
+    return out;
+  }
+  return value;
+}
+
 function validate(locale, text) {
-  if (JSON.stringify(Object.keys(text).sort()) !== JSON.stringify(keys)) throw new Error(locale + ': translation keys differ');
+  if (JSON.stringify(Object.keys(text).sort()) !== JSON.stringify(keys)) {
+    throw new Error(locale + ': translation keys differ');
+  }
   for (const key of keys) {
     const values = Array.isArray(reference[key]) ? text[key] : [text[key]];
     const expected = Array.isArray(reference[key]) ? reference[key] : [reference[key]];
-    if (!Array.isArray(values) || values.length !== expected.length) throw new Error(locale + ': invalid item count for ' + key);
+    if (!Array.isArray(values) || values.length !== expected.length) {
+      throw new Error(locale + ': invalid item count for ' + key);
+    }
     values.forEach((value, index) => {
-      if (typeof value !== 'string' || (!value.trim() && !(locale === 'zh-CN' && key === 'wikiNote')) || /[\r\n]/.test(key === 'releaseSummary' ? value.replaceAll('\n\n', ' ') : value) || /https?:\/\/|<\/?[a-z]/i.test(value)) throw new Error(locale + ': invalid text for ' + key);
-      if (JSON.stringify(placeholders(value)) !== JSON.stringify(placeholders(expected[index]))) throw new Error(locale + ': placeholders differ for ' + key);
+      if (typeof value !== 'string' || (!value.trim() && !(locale === 'zh-CN' && key === 'wikiNote')) || /[\r\n]/.test(value) || /https?:\/\/|<\/?[a-z]/i.test(value)) {
+        throw new Error(locale + ': invalid text for ' + key);
+      }
+      if (JSON.stringify(placeholders(value)) !== JSON.stringify(placeholders(expected[index]))) {
+        throw new Error(locale + ': placeholders differ for ' + key);
+      }
     });
   }
 }
-function portableFile(edition, arch, tag = version) {
+
+function portableFile(edition, arch, tag) {
   const file = 'SonicRoute-' + tag + '-' + (edition === 'Lite' ? 'Lite-' : '') + arch + '.exe';
   const name = '`' + file + '`';
-  return tag === shared.release && (arch === 'x64' || tag === shared.arm64LastRelease)
+  return tag === shared.release && (arch === 'x64' || tag === arm64LastRelease)
     ? link(name, shared.repository + '/releases/download/' + tag + '/' + file) : name;
 }
-function render(language, text, releaseSummary = text.releaseSummary, previousReleaseSummary = text.releaseSummary) {
+
+function evergreenPortableCell(edition) {
+  const prefix = edition === 'Lite' ? 'SonicRoute-v*-Lite-' : 'SonicRoute-v*-';
+  return link('x64 / ARM64', latestReleaseUrl) + '<br>`' + prefix + 'x64.exe` · `' + prefix + 'arm64.exe`';
+}
+
+function render(language, text) {
   const cjk = ['zh-CN', 'zh-TW', 'ja-JP'].includes(language.locale);
   const colon = cjk ? '：' : language.locale === 'fr-FR' ? '\u00a0: ' : ': ';
   const period = cjk ? '。' : '.';
   const experimentalSuffix = cjk ? '（' + text.experimental + '）' : ' (' + text.experimental + ')';
-  const releaseUrl = shared.repository + '/releases';
   const delays = performance.loopback || performance.routePolicy;
-  const variables = { release: version, version: version.slice(1), nextRelease: shared.nextRelease,
-    triggerCount: shared.triggerCount, actionCount: shared.actionCount, ruleCommand: 'sr "' + text.ruleExample + '"',
-    faq: link(text.faq, wiki(pages.faq)), history: link(text.history, wiki(pages.history)),
+  const variables = {
+    triggerCount,
+    actionCount,
+    ruleCommand: 'sr "' + text.ruleExample + '"',
+    faq: link(text.faq, wiki(pages.faq)),
+    history: link(text.history, wiki(pages.history)),
+    latestRelease: link(text.latestRelease, latestReleaseUrl),
+    allReleases: link(text.allReleases, allReleasesUrl),
     aiDoc: link('README.ai.md', 'README.ai.md'),
     afdian: link(text.afdian, shared.author.afdian),
     windowsIssues: link('Windows', shared.repository + '/issues'),
@@ -87,10 +181,12 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     noticesLink: link(text.thirdPartyNotices, 'packaging/AndroidLab/THIRD-PARTY-NOTICES.md'),
     runtime: link('.NET 10 Desktop Runtime', shared.runtime),
     performanceRelease: performance.release,
-    fullMemory: performance.panelMemoryMb[0], liteMemory: performance.panelMemoryMb[1],
+    fullMemory: performance.panelMemoryMb[0],
+    liteMemory: performance.panelMemoryMb[1],
     trayCpu: [...new Set(performance.cpu.map(percent => percent.replace(/\.0+%$/, '%')))].join(' / '),
     audioDelay: delays && [...new Set(delays.map(Number.parseFloat))].sort((a, b) => a - b).join('–'),
-    performanceDetails: ' ' + link(text.performanceDetails, 'docs/performance/README.md') };
+    performanceDetails: ' ' + link(text.performanceDetails, 'docs/performance/README.md')
+  };
   const fill = value => value.replace(/\{([a-zA-Z][a-zA-Z0-9]*)\}/g, (_, key) => {
     if (!(key in variables)) throw new Error('Unknown shared placeholder: ' + key);
     return variables[key];
@@ -99,8 +195,8 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
   variables.performanceLatency = latency ? (cjk ? '' : ' ') + fill(latency) : '';
   const scenarioIcons = ['🎮 ', '🎵 ', '⚡ ', '🎙️ ', '📹 ', '📱 '];
   const rows = [
-    ['⭐ ' + text.editionFull, portableFile('Full', 'x64') + '<br>' + portableFile('Full', 'arm64'), text.fullRequirement],
-    ['⚡ ' + text.editionLite, portableFile('Lite', 'x64') + '<br>' + portableFile('Lite', 'arm64'), text.liteRequirement],
+    ['⭐ ' + text.editionFull, evergreenPortableCell('Full'), text.fullRequirement],
+    ['⚡ ' + text.editionLite, evergreenPortableCell('Lite'), text.liteRequirement],
     ['🔄 **' + text.editionStore + '**', link('Full', shared.store) + ' / ' + link('Lite', shared.storeLite), text.storeRequirement]
   ];
   const navigation = shared.languages.map(item => item.locale === language.locale ? `**${item.name}**` : link(item.name, item.file)).join(' | ') + ' | ' + link('🤖 AI', 'README.ai.md');
@@ -113,23 +209,40 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     }
     return badge([label, message].filter(Boolean).join(colon), 'https://img.shields.io/static/v1?' + query, target);
   };
-  const automationImage = `<a href="${wiki(pages.automationGuide)}" title="${attr(text.automationGuide)}"><img src="docs/images/${attr(language.automationMascot)}" width="48" align="middle" alt="${attr(text.automationAlt)}"></a>`;
-  const docGroups = [ ['guide', 'featuresGuide', 'deviceGuide', 'pluginsGuide'], ['hotkeysGuide'], ['automationGuide', 'commandGuide'], ['faq'], ['technical', 'native', 'releaseInfo', 'history'] ];
+  const liveReleaseBadge = badge(
+    text.currentRelease,
+    `https://img.shields.io/github/v/release/kunkunkunQoQ/SonicRoute?color=34A853&logo=github&logoColor=white&label=${encodeURIComponent(text.currentRelease)}`,
+    latestReleaseUrl
+  );
+  const docGroups = [
+    ['guide', 'featuresGuide', 'deviceGuide', 'pluginsGuide'],
+    ['hotkeysGuide'],
+    ['automationGuide', 'commandGuide'],
+    ['faq'],
+    ['technical', 'native', 'releaseInfo', 'history']
+  ];
   const documentLink = key => key === 'native' ? link('Native AOT', 'Native/Product/README.md') : link(text[key], wiki(key === 'releaseInfo' ? pages.roadmap : pages[key]));
   return [
-    '<!-- Generated from docs/readme/shared.json, docs/readme/locales/' + language.locale + '.json' + (releaseSummaries ? ', and docs/readme/releases/' + version + '.json' : '') + '. Run node docs/readme/generate.cjs after editing. -->',
+    '<!-- Generated from docs/readme/shared.json, docs/readme/locales/' + language.locale + '.json, and source metadata. Run node docs/readme/generate.cjs after editing. -->',
     '<!-- AI / LLM Context: ' + wiki(pages.ai) + ' -->',
-    '# 🎧 ' + text.title + ' ' + version.slice(1), '', navigation, '',
+    '# 🎧 ' + text.title, '', navigation, '',
     [
-      staticBadge(text.currentRelease, version, '34A853', versionNotes, 'github'),
+      liveReleaseBadge,
       staticBadge(text.licenseTitle, 'GPL-3.0-only', 'blue', 'LICENSE'),
       staticBadge(text.platformLabel, 'Windows 10 | 11', 'blue', shared.repository),
-      staticBadge(text.architectureLabel, 'x64 | ARM64', 'orange', releaseUrl),
-      badge(text.downloadCountLabel, `https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=${encodeURIComponent(text.downloadCountLabel)}`, releaseUrl),
+      staticBadge(text.architectureLabel, 'x64 | ARM64', 'orange', latestReleaseUrl),
+      badge(text.downloadCountLabel, `https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=${encodeURIComponent(text.downloadCountLabel)}`, allReleasesUrl),
       staticBadge('', text.support, '946CE6', shared.author.afdian, 'afdian')
     ].join(' '), '',
     '**' + text.tagline + '**', '', text.intro, '',
-    '📥 ' + [link(text.download, releaseUrl), link(text.editionChoice, '#downloads'), link(text.quickStartTitle, '#quick-start'), link(text.guideTitle, wiki(pages.guide)), link(text.discussions, shared.repository + '/discussions'), link(text.sponsorTitle, shared.author.afdian)].join(' · '), '',
+    '📥 ' + [
+      link(text.download, latestReleaseUrl),
+      link(text.editionChoice, '#downloads'),
+      link(text.quickStartTitle, '#quick-start'),
+      link(text.guideTitle, wiki(pages.guide)),
+      link(text.discussions, shared.repository + '/discussions'),
+      link(text.sponsorTitle, shared.author.afdian)
+    ].join(' · '), '',
     shared.minimumWindows + ' · x64 / ARM64' + experimentalSuffix + ' · ' + text.languages + ' · ' + link(text.license, 'LICENSE'), '',
     '<a name="interface-preview"></a>', '',
     '<table width="100%">',
@@ -144,7 +257,7 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     '</table>', '',
     '<a name="downloads"></a>', '',
     '## 🚀 ' + text.downloadTitle, '',
-    '**' + version + '** · ' + link(text.releaseNotes, versionNotes) + ' · ' + link(text.download, releaseUrl), '',
+    link(text.latestRelease, latestReleaseUrl) + ' · ' + link(text.allReleases, allReleasesUrl) + ' · ' + link(text.history, wiki(pages.history)), '',
     fill(text.downloadIntro), '',
     '| ' + [text.edition, text.downloadColumn, text.requirements].join(' | ') + ' |', '|---|---|---|',
     ...rows.map(row => '| ' + row.map(tableCell).join(' | ') + ' |'), '',
@@ -173,12 +286,8 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
       fill(text.faqAnswers[index]),
       ''
     ]),
-    '## 🆕 ' + fill(text.releaseHighlightsTitle), '',
-    fill(releaseSummary), '',
-    ...(previousSummaryVersion ? [
-      '<details>', `<summary>${previousSummaryVersion}</summary>`, '',
-      fill(previousReleaseSummary), '', '</details>', ''
-    ] : []),
+    '## 🆕 ' + text.releaseHighlightsTitle, '',
+    fill(text.releaseHistoryBody), '',
     ...(text.developmentNotes.length ? [
       '## ' + text.developmentTitle, '',
       ...text.developmentNotes.map(note => '- ' + fill(note)), ''
@@ -200,6 +309,7 @@ function render(language, text, releaseSummary = text.releaseSummary, previousRe
     `<div align="right"><sub><a href="${wiki(pages.ai)}">🤖 ${attr(text.aiWikiLabel)}</a></sub></div>`, ''
   ].join('\n');
 }
+
 // One knowledge graph, three reading depths. The IDs also serve as stable GitHub anchors.
 function renderAI(knowledge, symbols) {
   const { product, statusBoundary: status, modules, cliSpec: cli, buildAndTest: build } = knowledge;
@@ -218,7 +328,6 @@ function renderAI(knowledge, symbols) {
     add(row(columns), row(columns.map(() => '---')), ...rows.map(row));
   };
   const androidBlob = shared.androidRepository + '/blob/' + shared.androidRelease + '/';
-  // Wiki URLs are long percent-encoded strings. Define each once for Markdown shortcut references.
   const wikiRefs = new Set();
   const ref = file => {
     if (file.startsWith('wiki:')) {
@@ -231,12 +340,16 @@ function renderAI(knowledge, symbols) {
   const topics = ['STATUS', 'VERIFICATION', 'PERFORMANCE', 'TOPOLOGY', 'HOST', 'NETWORK', 'CLI',
     'AUTOMATION', 'CONFIG', 'TROUBLESHOOTING', 'BUILD', 'HISTORY', 'SUPPORT', 'SOURCE'];
 
-  add('<!-- Generated by docs/readme/generate.cjs from docs/readme/ai-knowledge.json, shared.json, source and published measurements. -->',
+  add('<!-- Generated by docs/readme/generate.cjs from build/Version.props, docs/readme/shared.json, docs/readme/ai-knowledge.json, source and published measurements. -->',
     '# ' + knowledge.specName + ' · schema ' + knowledge.schemaVersion);
   add('## L0', '', product.summary);
+  const sourceNotesSegment = hasSourceNotes
+    ? ' · ' + link('Notes ' + sourceTag, sourceNotesRel)
+    : '';
   add('**Windows** · ' + product.windowsMinBuild + '. ' +
-    link('Stable ' + shared.release, shared.repository + '/releases/tag/' + shared.release) + ' (' + shared.releaseDate + ') · ' +
-    link('Manual ' + version, versionNotes) + ' · ' + link('Source version ' + sourceVersion, 'build/Version.props') + ' · ' + link('License', 'LICENSE') + '.',
+    link('Stable ' + shared.release, shared.repository + '/releases/tag/' + shared.release) + ' (' + shared.releaseDate + ')' +
+    sourceNotesSegment + ' · ' +
+    link('Source ' + sourceTag + ' (' + sourceChannel + ')', 'build/Version.props') + ' · ' + link('License', 'LICENSE') + '.',
     '', '**Android** · ' + product.androidMinOs + ' ' + link(shared.androidRelease + ' APK', androidReleases + '/tag/' + shared.androidRelease) +
       ' · ' + link('Install', androidBlob + 'README.md#install') + '.');
   add('**Quick start.** Run the self-contained portable EXE or install from Microsoft Store (' + link('Full', shared.store) +
@@ -270,16 +383,16 @@ function renderAI(knowledge, symbols) {
 
   add('## L2');
   section('STATUS');
-  group('Published ' + stable.tag + ' · ' + link(stable.commit, shared.repository + '/commit/' + stable.commit), stable.scope);
+  group('Published ' + shared.release + ' · ' + link(shared.releaseCommit, shared.repository + '/commit/' + shared.releaseCommit), stable.scope);
   table(['Stable', 'Portable x64', 'ARM64 (experimental)', 'Store manifest identity (source)'], ['Full', 'Lite'].map(edition => {
     const file = 'packaging/Store/AppxManifest' + (edition === 'Lite' ? '.Lite' : '') + '.xml';
     const identity = fs.readFileSync(path.join(root, file), 'utf8').match(/<Identity\b[^>]*\bName="([^"]+)"/)?.[1];
     if (!identity) throw new Error('Missing Store identity: ' + file);
-    return [edition, portableFile(edition, 'x64', stable.tag),
-      stable.tag === shared.arm64LastRelease ? portableFile(edition, 'arm64', stable.tag) : 'n/a', link(identity, file)];
+    return [edition, portableFile(edition, 'x64', shared.release),
+      shared.release === arm64LastRelease ? portableFile(edition, 'arm64', shared.release) : 'n/a', link(identity, file)];
   }));
-  group('Beta preview ' + link(beta.betaTag, shared.repository + '/tree/' + beta.betaTag) + ' (older snapshot; superseded by Stable ' + stable.tag + ')', beta.scope);
-  group(link('Android ' + android.version, shared.androidRepository + '/tree/' + android.version) + ' · ' + android.date, android.scope);
+  group('Beta & source channel · ' + sourceTag + ' (' + sourceChannel + ', superseded historical preview ' + link(beta.betaTag, shared.repository + '/tree/' + beta.betaTag) + ')', beta.scope);
+  group(link('Android ' + shared.androidRelease, shared.androidRepository + '/tree/' + shared.androidRelease) + ' · ' + shared.androidReleaseDate, android.scope);
   group('Experimental', status.experimental);
   group('Historical / discontinued', status.historicalAndDiscontinued);
   section('VERIFICATION');
@@ -303,7 +416,7 @@ function renderAI(knowledge, symbols) {
   ];
   table(['Portable process', 'Full', 'Lite'], metricRows.filter(([, values]) => values).map(([name, values]) => [name, ...values]));
   add('A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.');
-  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as ' + version + ' or any newer release. No ' + version + ' benchmark suite has been published.');
+  add('All published performance measurements above were collected on the published ' + p.release + ' x64 binaries; they are historical evidence and must not be relabeled as ' + sourceTag + ' or any newer release. No ' + sourceTag + ' benchmark suite has been published.');
   if (p.loopbackProtocol) {
     add(code(p.loopbackProtocol) + ' · ' + p.loopbackBoundary + '. Do not mix protocols or subtract the reference chain.');
     const audio = ['Full', 'Lite'].map((edition, i) => {
@@ -319,7 +432,7 @@ function renderAI(knowledge, symbols) {
 
   section('TOPOLOGY');
   table(['Project', 'Target', 'Role', 'Notes'], knowledge.projectTopology.map(p => [ref(p.path), p.target, p.role, prose(p.notes)]));
-  add('**Android** ' + code(app.packageId) + ' · versionCode ' + app.versionCode + ' · min/target/compile SDK ' +
+  add('**Android** ' + code(app.packageId) + ' · versionCode ' + shared.androidVersionCode + ' · min/target/compile SDK ' +
     [app.minSdk, app.targetSdk, app.compileSdk].join('/') + ' · ' + app.license + '. ' + app.stack);
   add('**Windows baselines:** ' + product.wpfBaselineTag + '. Built-in locales: ' +
     shared.languages.map(item => link(item.locale, item.file)).join(' · ') + '.');
@@ -352,17 +465,12 @@ function renderAI(knowledge, symbols) {
   table(['Environment', 'Scope'], cli.envVars.map(row => [code(row.name), prose(row.desc)]));
 
   section('AUTOMATION');
-  const sourceTriggerCount = Object.keys(knowledge.automationTriggerDocs).length;
-  const sourceActionCount = Object.keys(knowledge.automationActionDocs).length;
-  const actionSummary = sourceActionCount === shared.actionCount
-    ? `${sourceActionCount} actions`
-    : `${sourceActionCount} source actions (published ${shared.release}: ${shared.actionCount}; IDs 39 and 40 retired)`;
-  add(link('AutoRule.cs', 'SonicRoute.Core/Models/AutoRule.cs') + ' · ' + sourceTriggerCount + ' triggers · ' + actionSummary + '. IDs below are enum values, not execution order.');
+  add(link('AutoRule.cs', 'SonicRoute.Core/Models/AutoRule.cs') + ' · ' + triggerCount + ' triggers · ' + actionCount + ' active actions (IDs 39 and 40 retired). IDs below are enum values, not execution order.');
   table(['ID', 'Trigger', 'Scope', 'Meaning'], Object.entries(knowledge.automationTriggerDocs).map(([id, r]) => [id, r.name, r.scope, r.desc]));
   table(['ID', 'Action', 'Target', 'Parameters'], Object.entries(knowledge.automationActionDocs).map(([id, r]) => [id, r.name, r.target, r.param]));
   section('CONFIG');
   table(['Key', 'Path / behavior'], Object.entries(knowledge.dataPaths).map(([key, value]) => [key, code(value)]));
-  for (const [group, value] of Object.entries(knowledge.appConfigDefaults)) add('**' + group + '**: ' + code(value));
+  for (const [groupName, value] of Object.entries(knowledge.appConfigDefaults)) add('**' + groupName + '**: ' + code(value));
 
   section('TROUBLESHOOTING');
   for (const [scenario, checks] of Object.entries(knowledge.troubleshootingMatrix)) {
@@ -409,24 +517,36 @@ function renderAI(knowledge, symbols) {
   for (const key of wikiRefs) lines.push('[' + key + ']: ' + wiki(key.slice(5)));
   return lines.join('\n') + '\n';
 }
+
 // Validate and render every locale before writing any output.
 const outputs = shared.languages.map(language => {
-  if (!/^README(?:\.[a-zA-Z-]+)?\.md$/.test(language.file) || !/^[a-z]{2}-[A-Z]{2}$/.test(language.locale)) throw new Error('Invalid README filename or locale');
-  if (!/^mascot-automation(?:-[a-z]{2})?\.png$/.test(language.automationMascot)) throw new Error('Invalid automation mascot filename for ' + language.locale);
+  if (!/^README(?:\.[a-zA-Z-]+)?\.md$/.test(language.file) || !/^[a-z]{2}-[A-Z]{2}$/.test(language.locale)) {
+    throw new Error('Invalid README filename or locale');
+  }
+  if (!/^mascot-automation(?:-[a-z]{2})?\.png$/.test(language.automationMascot)) {
+    throw new Error('Invalid automation mascot filename for ' + language.locale);
+  }
   const text = JSON.parse(fs.readFileSync(path.join(__dirname, 'locales', language.locale + '.json'), 'utf8'));
   validate(language.locale, text);
-  const releaseSummary = releaseSummaries?.[language.locale];
-  const previousReleaseSummary = previousReleaseSummaries?.[language.locale];
-  if (releaseSummaries) validate(language.locale, { ...text, releaseSummary });
-  if (previousReleaseSummaries) validate(language.locale, { ...text, releaseSummary: previousReleaseSummary });
-  return { file: language.file, body: render(language, text, releaseSummary, previousReleaseSummary) };
+  return { file: language.file, body: render(language, text) };
 });
-const knowledge = JSON.parse(fs.readFileSync(path.join(__dirname, 'ai-knowledge.json'), 'utf8'));
+
+const rawKnowledge = JSON.parse(fs.readFileSync(path.join(__dirname, 'ai-knowledge.json'), 'utf8'));
+const knowledge = expandAiTokens(rawKnowledge);
 const { validateAI, validateRenderedAI } = require('./validate-ai.cjs');
-const { symbols } = validateAI({ knowledge, shared, sourceVersion, root });
+const { symbols } = validateAI({
+  knowledge,
+  shared,
+  sourceVersion,
+  sourceChannel,
+  triggerCount,
+  actionCount,
+  root
+});
 const markdown = renderAI(knowledge, symbols);
-validateRenderedAI({ knowledge, shared, sourceVersion, markdown });
+validateRenderedAI({ knowledge, shared, sourceVersion, sourceChannel, markdown });
 outputs.push({ file: 'README.ai.md', body: markdown });
+
 const stale = [];
 for (const output of outputs) {
   const file = path.join(root, output.file);
@@ -434,5 +554,9 @@ for (const output of outputs) {
   if (check) stale.push(output.file);
   else fs.writeFileSync(file, output.body);
 }
-if (stale.length) { console.error('README output is out of date: ' + stale.join(', ') + '. Run node docs/readme/generate.cjs.'); process.exitCode = 1; }
-else console.log((check ? 'Checked ' : 'Generated ') + outputs.length + ' README files.');
+if (stale.length) {
+  console.error('README output is out of date: ' + stale.join(', ') + '. Run node docs/readme/generate.cjs.');
+  process.exitCode = 1;
+} else {
+  console.log((check ? 'Checked ' : 'Generated ') + outputs.length + ' README files.');
+}

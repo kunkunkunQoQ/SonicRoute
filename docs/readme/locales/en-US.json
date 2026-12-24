@@ -19,7 +19,7 @@
   "featuresTitle": "What SonicRoute offers",
   "downloadTitle": "Download and get started",
   "releaseNotes": "Release notes (English and Chinese)",
-  "downloadIntro": "{release} comes in two portable editions. Choose **Full** for Windows audio, Windows Link, Bluetooth reception, Android, and AirPlay, or **Lite** for Windows audio. Pick x64 or ARM64 to match your PC.",
+  "downloadIntro": "SonicRoute comes in two portable editions. Choose **Full** for Windows audio, Windows Link, Bluetooth reception, Android, and AirPlay, or **Lite** for Windows audio. Pick x64 or ARM64 to match your PC.",
   "edition": "Edition or channel",
   "requirements": "Installation and requirements",
   "singleExe": "Single EXE",
@@ -51,7 +51,6 @@
   "configureAutomation": "Set up automation",
   "automationExample": "For example, one rule can switch to your headset and open voice chat when you launch a game.",
   "currentRelease": "Version",
-  "releaseSummary": "Full can now receive AirPlay audio (PCM, ALAC, AAC-LC and AAC-ELD) and mirror a screen at its original aspect ratio using a receiver written in C#. Set an optional pairing code, keep the mirror on top or press F11 for full screen. Drag audio to a PC output, an Android phone’s speaker or a Bluetooth device connected to the phone. Android and AirPlay support H.265 (HEVC). Android falls back to H.264 if the encoder cannot start. You can choose Android audio and video decoders. SonicRoute checks the available encoders when you open the device settings and sends gamepad input only to the focused video window.\n\nAndroid pairing now puts the QR code (refreshed every two minutes) beside the manual pairing code. Reconnecting or refreshing a device checks its identity and looks for its current address and port on the local network. SonicRoute preserves a manually entered address if the search fails and can restore settings for a previously paired device.\n\nAll editions now have separate options to keep the mic indicator on screen when all microphones are muted or when the default recording device is muted. Configuration tools share one row. Long app lists render only the visible rows once the list exceeds 20 entries. SonicRoute combines on-screen updates and frees decoded PNG source data, backs up settings to `config.json.bak` and records diagnostics when errors occur. Full also releases unused video textures and leaves garbage collection to the runtime when a window closes. Lite is available separately in the Microsoft Store, and all editions include an offline copy of the GPL-3.0-only license. See {history} for details.",
   "docTopic": "Topic",
   "docGuides": "Guides",
   "docTopics": [
@@ -95,7 +94,7 @@
     "**See what’s playing and adjust its volume.** Live level meters show which apps are playing, each with its own volume slider. Scroll over the tray icon to adjust the current app’s volume, or use a hotkey to mute and unmute your microphones.",
     "**Automate routine changes.** Combine {triggerCount} triggers and {actionCount} actions, including audio groups, plugin events/actions, and (Full) external audio triggers. Optional history logs outcomes and durations; run saved rules via `sr`.",
     "**Extend with native plugins.** Full and Lite support declarative JSON, process/script, native DLL, and hybrid plugins with batch import, hot reload, customizable sidebar pages, DSP presets, and `--safe-mode` recovery. Enable only trusted sources.",
-    "**Connect Windows PCs, Bluetooth, Android, or AirPlay (Full).** Windows Link shares audio, drives, and files over LAN (optional relay; no screen sharing), and Bluetooth adds A2DP reception (Win10 2004+). ADB works with no phone app for audio, virtual displays, files, clipboard sync, and whole-PC audio to phones; the optional Android 1.4 app adds hotspot pairing, sharing alerts, whole-screen remote control, opt-in foreground clipboard, and standalone routing. Full also receives AirPlay."
+    "**Connect Windows PCs, Bluetooth, Android, or AirPlay (Full).** Windows Link shares audio, drives, and files over LAN (optional relay; no screen sharing), and Bluetooth adds A2DP reception (Win10 2004+). ADB works with no phone app for audio, virtual displays, files, clipboard sync, and whole-PC audio to phones; the optional SonicRoute Android app adds hotspot pairing, sharing alerts, whole-screen remote control, opt-in foreground clipboard, and standalone routing. Full also receives AirPlay."
   ],
   "developmentTitle": "In development for Full",
   "developmentNotes": [],
@@ -139,7 +138,7 @@
   "aiPromptBody": "For help with a script or a technical issue, give your assistant {aiDoc}. It summarizes the architecture, commands and troubleshooting steps in a compact format for tools such as Cursor, Copilot, ChatGPT and Claude.",
   "quickStartTitle": "Quick start",
   "cliTitle": "Run an automation rule from the command line",
-  "releaseHighlightsTitle": "What’s new in {release}",
+  "releaseHighlightsTitle": "Releases and changelog",
   "fullRequirement": "Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required.",
   "editionFull": "Full (PC, Windows Link, Bluetooth, Android & AirPlay)",
   "editionLite": "Lite (PC audio)",
@@ -147,7 +146,10 @@
   "architectureLabel": "Architecture",
   "downloadCountLabel": "Downloads",
   "aiWikiLabel": "Reference for AI assistants",
-  "canvasAlt": "SonicRoute 2.00 routing canvas with a solid line to the primary playback device and dashed lines to additional outputs.",
+  "canvasAlt": "SonicRoute routing canvas with a solid line to the primary playback device and dashed lines to additional outputs.",
   "deviceGuide": "Device connections (Chinese)",
-  "discussions": "Discussions"
+  "discussions": "Discussions",
+  "latestRelease": "Latest release",
+  "allReleases": "All releases (including Beta)",
+  "releaseHistoryBody": "Download the latest stable release and read its release notes at {latestRelease}, browse Beta prereleases and checksums in {allReleases}, or view the full timeline in {history}."
 }

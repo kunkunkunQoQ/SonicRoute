@@ -1,10 +1,12 @@
 # SonicRoute 发布操作清单
 
+> **AI 自动化执行入口**：面向 AI 助手的分场景完整发版与版本同步 SOP 见 [AI-RELEASE-GUIDE.md](AI-RELEASE-GUIDE.md)；日常升版、起草发布说明与同步基线统一使用 [Sync-ReleaseVersion.ps1](Sync-ReleaseVersion.ps1)。
+
 本文用于 SonicRoute 2.00 及后续便携版的发布。发布工作流单独生成 Full x64 的未签名 Microsoft Store 候选。商店签名、安装验证和提交按 [Store 打包说明](../Store/README.md) 执行。
 
 ## 固定发布约定
 
-- `build/Version.props` 中的 `SonicRouteVersion` 是版本号唯一来源。发布前将它更新为目标稳定版本（如 `2.00`），不要在命令或资产名中另设版本号。
+- **`build/Version.props` 是当前版本号唯一来源**；`docs/readme/shared.json` 仅记录“已发布的最新正式版基线”。日常升版、生成单版发布说明草稿和同步 `README.ai.md` 统一使用 `.\packaging\Updates\Sync-ReleaseVersion.ps1`（9 语 `README*.md`、GitHub 模板与 Wiki 正文页均为常青结构，常规发版无需逐页改版本号）。
 - Full 与 Lite 通过仓库 `global.json` 选择稳定 .NET 10 SDK，使用对应架构的 MSVC 生成内置 .NET 10 Native AOT 运行时的单文件 EXE。
 - 四个便携包为 Full x64、Full ARM64、Lite x64 和 Lite ARM64 EXE。再加上 `SonicRoute-update.json` 和 `SHA256SUMS.txt`，共六项公开资产。Legacy 仅匹配相应的历史发布包。构建区分见 [EDITIONS.md](../EDITIONS.md)。
 - 日常开发 `dotnet build` 与正式候选发布分开。普通编译成功不等于候选包已验证。
@@ -67,15 +69,30 @@ $candidate = 'E:\releases\SonicRoute-candidate-<commit>'
 
 发布失败后使用 **Re-run failed jobs**，保留成功验证 job 的输出，发布 job 按该 job 输出的 artifact ID 下载原候选，并核对归档 SHA-256。候选按验证 attempt 分名保存 14 天。**Re-run all jobs** 或重新 dispatch 会重建；不要把它们称为复用同一候选。验证中途失败时，能取得的资产、收据和检查结果进入单独的 failure artifact，仅用于诊断，不能拿它当正式候选；尚未生成有效收据的文件不得发布。
 
-## 新版本操作顺序
+## 简化版新版本操作顺序
 
-每个版本单独执行以下步骤，不共用或改写候选目录：
+每个版本只需 4 步（告别逐页改 README / Wiki / 模板版本号与发版后再改下载链接）：
 
-1. 更新 `Version.props` 为拟发布的下一数值版本，确认准备发布的完整 commit 和干净工作树；不得改写已经发布的版本。
-2. 为该版本和 commit 选一个从未存在过的绝对候选路径，例如 `E:\releases\SonicRoute-candidate-<commit>`；执行 Build，按当前完整矩阵核对六项资产与资产目录外的 receipt。
-3. 对该目录执行 `VerifyLocal`，再执行完整 `FullPipeline -SkipBuild -DryRun`；通过后冻结候选内容。
-4. 仅在确认 `master`、commit、候选、receipt 和 GitHub CLI 写权限无误后，对同一候选执行 `-Stage Publish`。
-5. 发布完成后确认 Release 页面为正式发布状态且资产齐全。失败则保留 Draft 和候选，针对同一 commit/资产排查及重试。
-6. 下一版本从新的 commit、新的版本号和全新的候选目录重新开始；不得沿用上一版本的候选或验证结论。
+1. **一键升版并起草发布说明**：
+   ```powershell
+   .\packaging\Updates\Sync-ReleaseVersion.ps1 -Version <目标版本> -Channel Stable -InitReleaseNotes
+   ```
+   核对并润色 `docs/release-v<目标版本>.md`（小版本也可以省略该文件，由发布流水线自动从提交生成），确认工作树干净后提交到目标发布分支。
+2. **构建并验证正式候选**（或在 GitHub Actions 手动运行 `Build and Release`，默认先走 Dry Run）：
+   ```powershell
+   $candidate = 'E:\releases\SonicRoute-candidate-<commit>'
+   .\packaging\Updates\Build-PortableRelease.ps1 -OutputDirectory $candidate
+   .\packaging\Updates\Invoke-ReleasePipeline.ps1 -Stage FullPipeline -SkipBuild -DryRun -OutputDirectory $candidate
+   ```
+3. **正式发布**（仅限 `master`，本地 `-Stage Publish` 或在 GitHub Actions 取消勾选 `dry_run`）：
+   ```powershell
+   .\packaging\Updates\Invoke-ReleasePipeline.ps1 -Stage Publish -OutputDirectory $candidate
+   ```
+   确认 Release 页面已公开、六项资产齐全。9 语 README 的动态版本徽章和 `/releases/latest` 下载入口会立即生效，**无需再补一笔“激活链接”提交**。
+4. **（可选）同步已发布基线与 Wiki 历史**：
+   ```powershell
+   .\packaging\Updates\Sync-ReleaseVersion.ps1 -MarkPublished -FromGitHub -AppendWikiHistory
+   ```
+   仅刷新 `docs/readme/shared.json`、`README.ai.md`（19 个模块自动展开，无需手改）以及 `SonicRoute.wiki/09-版本历史.md` 顶部一条记录（其余 13 个 Wiki 页面 0 改动）。
 
 上述步骤用于后续新版本；同版本已公开时，正式发布必须被拒绝。只读复验不创建新 Release，也不提审 Microsoft Store。

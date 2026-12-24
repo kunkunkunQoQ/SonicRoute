@@ -10,14 +10,12 @@ function expect(ok, message) {
 const text = value => typeof value === 'string' && value.trim().length > 0;
 const external = file => file.startsWith('SonicRoute-App/');
 
-function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
+function validateAI({ knowledge: kb, shared, sourceVersion, sourceChannel, triggerCount, actionCount, root }) {
   expect(kb.schemaVersion === '3.0' && kb.product?.name === 'SonicRoute', 'unexpected schema or product');
   const { publishedStable, androidCompanion, betaAndCommittedMaster } = kb.statusBoundary;
-  // A newer source snapshot, the published release and the last measured release may legitimately differ.
-  expect(publishedStable.tag === shared.release && publishedStable.date === shared.releaseDate, 'stable tag/date differs from shared.json');
-  expect(androidCompanion.version === shared.androidRelease && androidCompanion.date === kb.product.androidApp.releaseDate,
-    'companion tag/date mismatch');
-  expect(text(sourceVersion) && text(betaAndCommittedMaster.betaTag), 'missing source or beta version');
+  expect(Array.isArray(publishedStable?.scope) && publishedStable.scope.length && publishedStable.scope.every(text), 'missing publishedStable.scope');
+  expect(Array.isArray(androidCompanion?.scope) && androidCompanion.scope.length && androidCompanion.scope.every(text), 'missing androidCompanion.scope');
+  expect(text(sourceVersion) && text(sourceChannel) && text(betaAndCommittedMaster?.betaTag), 'missing source or beta metadata');
   for (const key of ['verifiedHardwareAndSuite', 'unverifiedHardwareAndGaps', 'notImplementedOrExcluded']) {
     const items = kb.verificationScope?.[key];
     expect(Array.isArray(items) && items.length && items.every(text), 'missing verification scope: ' + key);
@@ -26,7 +24,12 @@ function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
   const ids = new Set(kb.modules.map(m => m.id));
   const names = new Set();
   const wiki = new Set(Object.values(shared.wikiPages));
-  const versions = { released: shared.release, android_app: shared.androidRelease, source_head_and_beta: betaAndCommittedMaster.betaTag };
+  const versions = {
+    released: shared.release,
+    android_app: shared.androidRelease,
+    source_head_and_beta: betaAndCommittedMaster.betaTag,
+    beta: 'v' + sourceVersion
+  };
 
   // Check each path with its actual case even on Windows. Never follow references outside the checkout.
   const dirs = new Map();
@@ -66,7 +69,7 @@ function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
       names.add(id);
     }
     for (const key of ['title', 'intent', 'status', 'perf']) expect(text(m[key]), m.id + ': missing ' + key);
-    for (const [, label, version] of m.status.matchAll(/\b(released|android_app|source_head_and_beta):([\w.-]+)/g)) {
+    for (const [, label, version] of m.status.matchAll(/\b(released|android_app|source_head_and_beta|beta):([\w.-]+)/g)) {
       expect(version === versions[label], m.id + ': stale status ' + label + ':' + version);
     }
     for (const key of ['keywords', 'editions', 'usage', 'mechanism', 'limits', 'config', 'source', 'symbols', 'troubleshooting', 'related', 'authorities']) {
@@ -104,12 +107,12 @@ function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
 
   // Counts alone cannot catch a swapped action ID or incorrect CLI exit code.
   const rules = fs.readFileSync(path.join(root, 'SonicRoute.Core/Models/AutoRule.cs'), 'utf8').replace(/\/\/[^\n]*/g, '');
-  for (const [name, entries, minCount, retired] of [['AutoRuleTrigger', kb.automationTriggerDocs, shared.triggerCount, []],
-                                                    ['AutoRuleAction', kb.automationActionDocs, shared.actionCount, [39, 40]]]) {
+  for (const [name, entries, expectedCount, retired] of [['AutoRuleTrigger', kb.automationTriggerDocs, triggerCount, []],
+                                                         ['AutoRuleAction', kb.automationActionDocs, actionCount, [39, 40]]]) {
     const body = rules.match(new RegExp('enum\\s+' + name + '\\s*\\{([^}]*)\\}'))?.[1] || '';
     const members = body.split(',').map(item => item.trim()).filter(Boolean);
     const seen = new Set();
-    expect(members.length >= minCount && Object.keys(entries).length === members.length, name + ' count mismatch');
+    expect(members.length === expectedCount && Object.keys(entries).length === members.length, name + ' count mismatch');
     for (const member of members) {
       const match = member.match(/^(\w+)\s*=\s*(\d+)$/);
       const id = match ? Number(match[2]) : NaN;
@@ -134,13 +137,14 @@ function validateAI({ knowledge: kb, shared, sourceVersion, root }) {
   return { symbols };
 }
 
-function validateRenderedAI({ knowledge: kb, shared, sourceVersion, markdown }) {
+function validateRenderedAI({ knowledge: kb, shared, sourceVersion, sourceChannel, markdown }) {
   markdown = markdown.replaceAll('\r\n', '\n');
   expect(!/\[object Object\]|\bundefined\b/.test(markdown), 'unrendered data');
+  expect(!/\{(?:stable|stableVersion|stableDate|stableCommit|source|sourceVersion|channel|android|androidVersion|androidDate|androidVersionCode|triggerCount|actionCount)\}/.test(markdown), 'unexpanded AI template token');
   const levels = Array.from(markdown.matchAll(/^## (L[012])\b.*$/gm));
   expect(levels.map(m => m[1]).join() === 'L0,L1,L2', 'missing, duplicated or misordered levels');
   const [l0, l1, l2] = levels.map((m, i) => markdown.slice(m.index, levels[i + 1]?.index));
-  for (const label of ['Stable ' + shared.release, 'Manual ' + shared.documentationVersion, 'Source version ' + sourceVersion, shared.androidRelease + ' APK']) {
+  for (const label of ['Stable ' + shared.release, 'Source v' + sourceVersion + ' (' + sourceChannel + ')', shared.androidRelease + ' APK']) {
     expect(l0.includes(label), 'L0 missing version label: ' + label);
   }
   const sections = new Map(levels.map(m => [m[0].slice(3).toLowerCase(), m[0]]));

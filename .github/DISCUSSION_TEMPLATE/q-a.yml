@@ -32,6 +32,7 @@ body:
         - ⌨️ 全局快捷键与鼠标侧键 / Global Hotkeys & Mouse Bindings
         - 🎙️ 麦克风控制与全局静音 / Microphone Routing & Global Mute
         - 🤖 自动化规则与 sr 命令行 / Automation Rules & CLI (sr)
+        - 🧩 原生插件系统与扩展 / Native Plugins & Extensions
         - 🖥️ Windows Link 电脑互联与蓝牙 A2DP 接收 / Windows Link & Bluetooth A2DP Reception
         - 📱 Android 互联（ADB / 虚拟屏 / 伴侣 App）/ Android Integration (ADB / Virtual Display / Companion App)
         - 🍎 AirPlay 音频与屏幕镜像接收 / AirPlay Audio & Screen Mirroring
@@ -64,7 +65,7 @@ body:
     attributes:
       label: 系统与版本环境（可选）/ OS & Version (Optional)
       description: 建议注明 Windows 内部版本（Win+R 输入 winver）与 SonicRoute 版本号 / Windows build (`winver`) and SonicRoute version
-      placeholder: "e.g., Windows 11 24H2 (26100) + SonicRoute v2.02 Full x64"
+      placeholder: "e.g., Windows 11 24H2 (26100) + SonicRoute Full x64 (v2.x)"
     validations:
       required: false
 
