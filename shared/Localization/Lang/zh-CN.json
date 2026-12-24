@@ -840,6 +840,7 @@
   "Phone.MediaPlaybackPosition": "播放进度（秒）",
   "Phone.AdbMethod": "无线调试（ADB）",
   "Phone.SrapPairTitle": "SonicRoute App 配对",
+  "Phone.SrapTab": "SonicRoute App",
   "Phone.SrapFindNearby": "查找附近手机",
   "Phone.SrapOutput": "手机播放输出",
   "Phone.SrapSelectOutput": "选择输出并测试",

@@ -840,6 +840,7 @@
   "Phone.MediaPlaybackPosition": "Позиция воспроизведения (секунды)",
   "Phone.AdbMethod": "Беспроводная отладка (ADB)",
   "Phone.SrapPairTitle": "Сопряжение с SonicRoute App",
+  "Phone.SrapTab": "SonicRoute App",
   "Phone.SrapFindNearby": "Найти телефоны рядом",
   "Phone.SrapOutput": "Аудиовыход телефона",
   "Phone.SrapSelectOutput": "Выбрать и проверить выход",

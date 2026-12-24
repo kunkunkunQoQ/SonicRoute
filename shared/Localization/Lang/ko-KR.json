@@ -840,6 +840,7 @@
   "Phone.MediaPlaybackPosition": "재생 위치(초)",
   "Phone.AdbMethod": "무선 디버깅(ADB)",
   "Phone.SrapPairTitle": "SonicRoute App과 페어링",
+  "Phone.SrapTab": "SonicRoute App",
   "Phone.SrapFindNearby": "주변 휴대전화 찾기",
   "Phone.SrapOutput": "휴대전화 오디오 출력",
   "Phone.SrapSelectOutput": "출력 선택 및 테스트",

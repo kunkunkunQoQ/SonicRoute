@@ -840,6 +840,7 @@
   "Phone.MediaPlaybackPosition": "Playback position (seconds)",
   "Phone.AdbMethod": "Wireless debugging (ADB)",
   "Phone.SrapPairTitle": "Pair with SonicRoute App",
+  "Phone.SrapTab": "SonicRoute App",
   "Phone.SrapFindNearby": "Find nearby phones",
   "Phone.SrapOutput": "Phone audio output",
   "Phone.SrapSelectOutput": "Choose and test output",
