@@ -117,6 +117,8 @@ public static class BenchmarkExecutionService
             SourceEndpoint = config.SourceEndpoint,
             SinkEndpoints = config.SinkEndpoints,
             SkipReferenceChain = config.SkipReferenceChain,
+            ExperimentalEndpointLoopback = config.ExperimentalEndpointLoopback,
+            InSourceLoopback = config.InSourceLoopback,
             CpuThresholdPercent = config.ThresholdCpuPercent,
             MemoryThresholdPercent = config.ThresholdMemPercent,
             LatencyThresholdPercent = config.ThresholdLatencyPercent,

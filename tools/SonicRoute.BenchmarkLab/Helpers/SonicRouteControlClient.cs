@@ -61,6 +61,15 @@ public sealed class MirrorStatusSnapshot
     public double? P99DispatchMs { get; set; }
     public long? DispatchAllocatedBytes { get; set; }
     public List<MirrorSinkStatusSnapshot> Sinks { get; set; } = new();
+    public string? CapturePath { get; set; }
+    public string? FallbackReason { get; set; }
+    public int? SourceSampleRate { get; set; }
+    public bool? NativeRatePassthrough { get; set; }
+    public long? EndpointSwitches { get; set; }
+    public long? AlignedHandoffs { get; set; }
+    public long? SilentHandoffs { get; set; }
+    public long? UnalignedFallbacks { get; set; }
+    public long? PacedOverflowEvents { get; set; }
 }
 
 public sealed class AudioReleaseReceipt

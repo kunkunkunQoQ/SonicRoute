@@ -178,6 +178,133 @@ public sealed class IsolatedAudioSourceHandle : IDisposable
         }
     }
 
+    public async Task<ILoopbackPulseProbe> CreateInProcessLoopbackProbeAsync(string endpointId, CancellationToken token)
+    {
+        var probe = new RemoteSourceLoopbackProbe(this, endpointId);
+        await probe.InitializeAsync(token).ConfigureAwait(false);
+        return probe;
+    }
+
+    internal async Task<string?> SendLoopbackCommandAsync(string commandLine, string okPrefix, string? errPrefix, int timeoutMs, CancellationToken token)
+    {
+        if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return null;
+        await _ioGate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            if (Volatile.Read(ref _disposed) != 0 || _process.HasExited) return null;
+            await _process.StandardInput.WriteLineAsync(commandLine).ConfigureAwait(false);
+            await _process.StandardInput.FlushAsync().ConfigureAwait(false);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token);
+            cts.CancelAfter(timeoutMs);
+            while (true)
+            {
+                string? line = await _process.StandardOutput.ReadLineAsync(cts.Token).ConfigureAwait(false);
+                if (line == null) return null;
+                if (line.StartsWith(okPrefix, StringComparison.Ordinal)) return line;
+                if (errPrefix != null && line.StartsWith(errPrefix, StringComparison.Ordinal)) return line;
+            }
+        }
+        catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
+        catch (ObjectDisposedException) { return null; }
+        finally { try { _ioGate.Release(); } catch (ObjectDisposedException) { } }
+    }
+
+    internal int NextSeq() => Interlocked.Increment(ref _seqCounter);
+
+    private sealed class RemoteSourceLoopbackProbe : ILoopbackPulseProbe
+    {
+        private readonly IsolatedAudioSourceHandle _owner;
+        private readonly string _endpointId;
+        private bool _ready;
+
+        public int? SampleRate => StreamDiagnostics?.SampleRate;
+        public AudioStreamDiagnostics? StreamDiagnostics { get; private set; }
+        public string? InitError { get; private set; }
+        public long CapturedPackets { get; private set; }
+        public int RejectedTimestampPackets { get; private set; }
+        public int DiscontinuityPackets { get; private set; }
+        public int SilentPackets { get; private set; }
+
+        public RemoteSourceLoopbackProbe(IsolatedAudioSourceHandle owner, string endpointId)
+        {
+            _owner = owner;
+            _endpointId = endpointId;
+        }
+
+        public async Task InitializeAsync(CancellationToken token)
+        {
+            int seq = _owner.NextSeq();
+            string okPrefix = $"LB_READY {seq} ";
+            string errPrefix = $"LB_ERR {seq} ";
+            string? line = await _owner.SendLoopbackCommandAsync($"LB_INIT {seq} {_endpointId}", okPrefix, errPrefix, 5500, token).ConfigureAwait(false);
+            if (line != null && line.StartsWith(okPrefix, StringComparison.Ordinal))
+            {
+                var p = line.Substring(okPrefix.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                if (p.Length >= 9
+                    && int.TryParse(p[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rate)
+                    && int.TryParse(p[1], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int ch)
+                    && int.TryParse(p[2], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int bits)
+                    && uint.TryParse(p[4], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out uint buf)
+                    && double.TryParse(p[5], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double defP)
+                    && double.TryParse(p[6], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double minP)
+                    && double.TryParse(p[7], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double lat))
+                {
+                    StreamDiagnostics = new AudioStreamDiagnostics(rate, ch, bits, p[3], buf, defP, minP, lat, p[8] == "1");
+                    _ready = true;
+                    return;
+                }
+            }
+            InitError = line != null && line.StartsWith(errPrefix, StringComparison.Ordinal)
+                ? line.Substring(errPrefix.Length)
+                : "In-source loopback probe failed to initialize.";
+        }
+
+        public Task<bool> WaitReadyAsync(int timeoutMs = 4000, CancellationToken token = default) => Task.FromResult(_ready);
+
+        public async Task<long> ArmAsync(long minQpc, int expectedDirection, CancellationToken token)
+        {
+            int seq = _owner.NextSeq();
+            string okPrefix = $"LB_ARMED {seq} ";
+            string? line = await _owner.SendLoopbackCommandAsync($"LB_ARM {seq} {minQpc} {expectedDirection}", okPrefix, null, 2000, token).ConfigureAwait(false);
+            if (line != null && line.StartsWith(okPrefix, StringComparison.Ordinal)
+                && long.TryParse(line.Substring(okPrefix.Length).Trim(), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long pkts))
+            {
+                CapturedPackets = pkts;
+                return pkts;
+            }
+            return CapturedPackets;
+        }
+
+        public void Disarm() { }
+
+        public async Task<LoopbackDetectionResult?> WaitForDetectionAsync(int timeoutMs, CancellationToken token)
+        {
+            int seq = _owner.NextSeq();
+            string okPrefix = $"LB_DET {seq} ";
+            string? line = await _owner.SendLoopbackCommandAsync($"LB_WAIT {seq} {timeoutMs}", okPrefix, null, timeoutMs + 2500, token).ConfigureAwait(false);
+            if (line == null || !line.StartsWith(okPrefix, StringComparison.Ordinal)) return null;
+            var p = line.Substring(okPrefix.Length).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            if (p.Length >= 8)
+            {
+                if (long.TryParse(p[4], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long pkts)) CapturedPackets = pkts;
+                if (int.TryParse(p[5], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int rej)) RejectedTimestampPackets = rej;
+                if (int.TryParse(p[6], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int disc)) DiscontinuityPackets = disc;
+                if (int.TryParse(p[7], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int sil)) SilentPackets = sil;
+                if (p[0] != "NONE"
+                    && long.TryParse(p[0], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out long onset)
+                    && double.TryParse(p[1], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double corr)
+                    && float.TryParse(p[2], System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out float amp)
+                    && int.TryParse(p[3], System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out int dir))
+                {
+                    return new LoopbackDetectionResult(onset, corr, amp, dir);
+                }
+            }
+            return null;
+        }
+
+        public void Dispose() { }
+    }
+
     public async Task<long?> EmitPulseAsync(CancellationToken token)
     {
         var emitted = await EmitPulseDetailedAsync(0, token).ConfigureAwait(false);

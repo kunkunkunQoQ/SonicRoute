@@ -4,7 +4,7 @@
 
 [完整对比与原始 JSON / All results and raw JSON](generated/comparison.md) · [机器可读汇总 / Machine-readable summary](generated/summary.json) · [托盘历史 / Tray history](generated/history.json)
 
-[首轮采样器验证与原始记录 / Initial sampler validation](results/validation-v2.02/README.md)
+[首轮采样器验证与原始记录 / Initial sampler validation](results/validation-v2.02/README.md) · [实验性 Endpoint Loopback 专项对比（v2.20-beta）/ Experimental EL benchmark](results/validation-v2.20-beta-el/README.md)
 
 ![同一环境和采样规则下的 Full 与 Lite 托盘内存和 CPU 历史](generated/tray-history.svg)
 
@@ -37,6 +37,21 @@
   - **双路同步偏差**：同时保留**带方向时间差 (`SyncSkewSigned = T_sink2 - T_sink1`)**（含 OLS 时钟漂移 `ms/min`、`ppm`、`R²`）与**绝对偏差 (`SyncSkew`)**，并与源端回采解耦；
   - **对照与截尾**：每阶段前执行 1,000 ms 阴性对照并核验真实包流计数，超时样本（>500 ms）显式保留为右截尾观测，不静默丢弃；物理 DAC、扬声器、空气传播、蓝牙射频与麦克风声学延迟明确标记为未测量。
 - **隐私脱敏**：所有公开 JSON 经 `anonymize.cjs` 严格白名单过滤与幂等校验（`verify()`），移除 CPU 型号、主机名、用户名、绝对路径、真实音频设备名称/GUID/哈希、真实 PID、绝对启动时间、原始 QPC 刻度与 `QpcFrequencyHz`；脉冲原始证据转化为相对毫秒偏移与单次运行内一致的匿名端点编号（`Endpoint-01` 等）。
+
+## 实验性 Endpoint Loopback 专项对比（v2.20-beta，不替代正式版基线）
+
+> [!NOTE]
+> 以下数据来自 `v2.20-beta` 本地 `Full-x64` 候选包的 ABBA 对照实测（2 轮 × 50 脉冲/阶段，每模式 100 次单路 + 100 次双路，同协议 `benchmarklab-2.2-calibrated-v4`），仅反映在实验设置中手动开启 **Endpoint Loopback** 且目标应用独占输出设备时的数字转发延迟变化；正式版默认配置仍为 `StrictProcessIsolation`，`generated/latest.json` 与 README 基准未改动。完整过程、参考链路与脱敏 JSON 见 [v2.20-beta EL 专项记录](results/validation-v2.20-beta-el/README.md)。
+
+| 指标（WASAPI 数字边界，`v2.20-beta` `Full-x64`） | 默认进程隔离 (`StrictProcess`) | 实验性 EL (`EndpointLoopback`) | 实测变化 |
+| --- | --- | --- | --- |
+| 单路转发 P50 / P95 (`PairedDigitalOnsets`, Stage 2→8) | `52.22 / 57.39 ms` (`100 / 100`) | **`19.64 / 24.79 ms`** (`100 / 100`) | **-32.58 / -32.60 ms (-62.4%)** |
+| 单路端到端 P50 / P95 (`Stage1To8`, 源提交 → 目标回采) | `75.32 / 80.32 ms` (`100 / 100`) | **`42.81 / 47.56 ms`** (`100 / 100`) | **-32.51 / -32.76 ms (-43.2%)** |
+| 双路 Sink 1 / Sink 2 转发 P50 (Stage 2→8) | `57.02 / 57.26 ms` (`100 / 100`) | **`19.86 / 16.45 ms`** (`100 / 100`, `99 / 100`*) | **-37.16 / -40.81 ms** |
+| 双路同步绝对偏差 P50 / P95 (`SyncSkew`) | `2.63 / 5.53 ms` (`100 / 100`) | `2.87 / 5.43 ms` (`99 / 100`*) | `+0.24 ms`（持平） |
+| 单路内部回调分发 P99 / 稳态分配 / 溢出 | `0.007–0.018 ms` / `0 B` / `0` | `0.005 ms` / `0 B` / `0` | 零分配、零溢出 |
+
+*\* 注：EL 组双路第 1 轮存在 1 次 Sink 2 右截尾超时（`99 / 100`），已按 Protocol v2 规范显式保留；非独占设备或有其他应用/系统音切入时会自动回退到进程隔离模式。*
 
 ## 新正式版复测 / Repeat for a new release
 

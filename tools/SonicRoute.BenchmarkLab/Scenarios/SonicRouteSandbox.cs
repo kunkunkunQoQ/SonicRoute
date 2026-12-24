@@ -31,7 +31,7 @@ public sealed class SonicRouteSandbox : IDisposable
     private string? _cachedExePath;
     private string[]? _cachedEditionCandidates;
 
-    public SonicRouteSandbox(string? customBasePath = null, bool enableCandidateMetrics = true)
+    public SonicRouteSandbox(string? customBasePath = null, bool enableCandidateMetrics = true, bool experimentalEndpointLoopback = false)
     {
         using var identity = WindowsIdentity.GetCurrent();
         _userSid = identity.User?.Value ?? throw new InvalidOperationException("Unable to determine current Windows user SID.");
@@ -61,6 +61,7 @@ public sealed class SonicRouteSandbox : IDisposable
             ThemeMode = "light",
             Accent = "blue",
             ExperimentalMode = true,
+            ExperimentalEndpointLoopback = experimentalEndpointLoopback,
             ExecutionHistoryEnabled = true,
             BackgroundPollingFallbackEnabled = false,
             TrayWheelPaused = true,

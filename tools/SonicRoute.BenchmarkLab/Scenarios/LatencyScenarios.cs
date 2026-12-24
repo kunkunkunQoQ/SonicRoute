@@ -578,7 +578,7 @@ public sealed class AudioForwardingLatencyScenario : BaseLatencyScenario
             return UnsupportedResult(context, "Requires at least 2 active render audio endpoints (source + >=1 secondary) for forwarding latency.", "multi_audio_endpoints");
 
         int pulses = Math.Max(4, ResolveIterations(context));
-        using var sandbox = new SonicRouteSandbox();
+        using var sandbox = new SonicRouteSandbox(experimentalEndpointLoopback: context.ExperimentalEndpointLoopback);
         var control = sandbox.CreateControlClient(context.TargetExecutable);
         double warmup = ResolveWarmup(context);
 
@@ -707,7 +707,9 @@ public sealed class AudioForwardingLatencyScenario : BaseLatencyScenario
         var endpointDiags = new Dictionary<string, object>();
         bool quiet = true;
 
-        using var sourceDetector = new WasapiAudioHarness.LoopbackPulseDetector(origin.Id, 0.0025f);
+        using ILoopbackPulseProbe sourceDetector = (context.InSourceLoopback || context.ExperimentalEndpointLoopback)
+            ? await source.CreateInProcessLoopbackProbeAsync(origin.Id, context.CancellationToken).ConfigureAwait(false)
+            : new WasapiAudioHarness.LoopbackPulseDetector(origin.Id, 0.0025f);
         if (!await sourceDetector.WaitReadyAsync(4000, context.CancellationToken).ConfigureAwait(false))
             return UnsupportedResult(context, "Source WASAPI loopback unavailable: " + sourceDetector.InitError, "audio_render_endpoint");
         endpointDiags["Source"] = new { Endpoint = origin.Name, Ready = source.ReadyDiagnostics, Loopback = sourceDetector.StreamDiagnostics };
@@ -858,14 +860,15 @@ public sealed class AudioForwardingLatencyScenario : BaseLatencyScenario
         {
             var token = context.CancellationToken;
             bool multi = phase == "Multi";
-            var probes = new WasapiAudioHarness.LoopbackPulseDetector[1 + targetDetectors.Length];
+            var probes = new ILoopbackPulseProbe[1 + targetDetectors.Length];
             probes[0] = sourceDetector;
             Array.Copy(targetDetectors, 0, probes, 1, targetDetectors.Length);
 
             // Strengthened 1,000 ms negative control verifying packets actually flow during quiet carrier (no vacuous pass!).
-            long[] pktBefore = probes.Select(p => p.CapturedPackets).ToArray();
             long negStart = Stopwatch.GetTimestamp();
-            foreach (var probe in probes) probe.Arm(negStart, expectedDirection: 0);
+            long[] pktBefore = new long[probes.Length];
+            for (int idx = 0; idx < probes.Length; idx++)
+                pktBefore[idx] = await probes[idx].ArmAsync(negStart, expectedDirection: 0, token).ConfigureAwait(false);
             var ambient = await Task.WhenAll(probes.Select(p => p.WaitForDetectionAsync(NegativeControlMs, token))).ConfigureAwait(false);
             foreach (var probe in probes) probe.Disarm();
             long[] pktDelta = probes.Select((p, idx) => p.CapturedPackets - pktBefore[idx]).ToArray();
@@ -902,7 +905,7 @@ public sealed class AudioForwardingLatencyScenario : BaseLatencyScenario
                 if (multi) dualAttempts++; else singleAttempts++;
                 int dir = i % 2 == 0 ? 1 : -1;
                 long arm = Stopwatch.GetTimestamp();
-                foreach (var probe in probes) probe.Arm(arm, expectedDirection: dir);
+                foreach (var probe in probes) await probe.ArmAsync(arm, expectedDirection: dir, token).ConfigureAwait(false);
                 var emitted = await source.EmitPulseDetailedAsync(dir, token).ConfigureAwait(false);
                 var detections = await Task.WhenAll(probes.Select(p => p.WaitForDetectionAsync(PulseObservationMs + 60, token))).ConfigureAwait(false);
                 foreach (var probe in probes) probe.Disarm();
