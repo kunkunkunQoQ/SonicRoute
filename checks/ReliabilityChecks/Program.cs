@@ -31,6 +31,7 @@ internal static partial class Program
         {
             if (args.Length > 1 && args[1].StartsWith("--restart-", StringComparison.Ordinal)) return RestartHelper(output, args);
             CheckConfiguration();
+            CheckCaptureIsolation();
             CheckDiagnostics(output); CheckRestart(output);
             File.WriteAllText(Path.Combine(output, "reliability.json"), JsonSerializer.Serialize(new
             { Success = true, Assertions = _checks, ProductStartup = false, RealPhone = false, UserKeys = false,

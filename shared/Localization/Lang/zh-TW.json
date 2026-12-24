@@ -323,6 +323,8 @@
   "St.ExperimentalModeHint": "啟用實驗功能（部分功能需重新啟動才會生效）",
   "St.ExperimentalMic": "麥克風選項",
   "St.ExperimentalMicHint": "啟用錄音裝置設定與切換快速鍵。",
+  "St.EndpointLoopback": "Endpoint Loopback（實驗性）",
+  "St.EndpointLoopbackHint": "當目標應用程式獨佔輸出裝置時，嘗試透過 Endpoint Loopback 降低轉發延遲。受 Windows 非同步工作階段通知限制，其他應用程式或系統提示音切入瞬間可能短暫串音，或自動退回處理程序隔離模式。",
   "St.ExpAuthorTip": "在作者名稱上連按 5 下，即可解鎖並啟用實驗模式。",
   "St.ExpUnlocked": "✓ 已解鎖實驗模式（設定頁已顯示實驗模式開關）",
   "St.ExpClicked": "實驗模式解鎖進度 {0}/{1}",

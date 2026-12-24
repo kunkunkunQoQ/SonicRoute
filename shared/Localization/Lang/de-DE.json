@@ -322,6 +322,8 @@
   "St.ExperimentalModeHint": "Aktiviert experimentelle Funktionen. Einige Änderungen erfordern einen Neustart.",
   "St.ExperimentalMic": "Mikrofonoptionen",
   "St.ExperimentalMicHint": "Aktiviert die Einstellungen für Aufnahmegeräte und die Tastenkürzel zum Wechseln des Aufnahmegeräts.",
+  "St.EndpointLoopback": "Endpoint Loopback (experimentell)",
+  "St.EndpointLoopbackHint": "Wenn die Zielanwendung ein Ausgabegerät exklusiv nutzt, versucht Endpoint Loopback die Weiterleitungslatenz zu senken. Wegen asynchroner Windows-Sitzungsbenachrichtigungen können beim Einsetzen anderer Anwendungen oder Systemtöne kurzzeitig Signale gemischt werden oder es erfolgt automatisch der Rückfall auf die Prozessisolierung.",
   "St.ExpAuthorTip": "Klicken Sie fünfmal auf den Namen des Autors, um den experimentellen Modus freizuschalten und zu aktivieren.",
   "St.ExpUnlocked": "✓ Experimenteller Modus freigeschaltet (Schalter in den Einstellungen)",
   "St.ExpClicked": "Klicks zum Freischalten: {0}/{1}",

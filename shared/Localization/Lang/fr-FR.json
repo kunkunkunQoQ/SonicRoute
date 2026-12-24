@@ -322,6 +322,8 @@
   "St.ExperimentalModeHint": "Activer les fonctions expérimentales (certaines s’appliquent après redémarrage)",
   "St.ExperimentalMic": "Options micro",
   "St.ExperimentalMicHint": "Active les réglages des périphériques d’enregistrement et les raccourcis qui permettent de passer de l’un à l’autre.",
+  "St.EndpointLoopback": "Endpoint Loopback (expérimental)",
+  "St.EndpointLoopbackHint": "Lorsque l’application cible utilise un périphérique de sortie en exclusivité, Endpoint Loopback tente de réduire la latence de transfert. En raison des notifications de session asynchrones de Windows, une autre application ou un son système peut brièvement se mélanger à l’arrivée ou déclencher un retour automatique à l’isolation par processus.",
   "St.ExpAuthorTip": "Cliquez cinq fois sur le nom de l’auteur pour déverrouiller et activer le mode expérimental.",
   "St.ExpUnlocked": "✓ Mode expérimental déverrouillé. L’option est disponible dans les paramètres.",
   "St.ExpClicked": "Clics pour déverrouiller le mode expérimental : {0}/{1}",

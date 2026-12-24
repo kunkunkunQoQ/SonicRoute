@@ -20,9 +20,32 @@ internal static partial class LocalAppOutputMirrors
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
     private static IDisposable? _deviceWatch;
     private static int _refreshQueued;
+    private static int _endpointLoopbackState = -1;
     private static readonly CancellationTokenSource Shutdown = new();
 
     internal static bool HasActiveRoutes => !Routes.IsEmpty;
+
+    internal static bool ExperimentalEndpointLoopbackEnabled
+    {
+        get
+        {
+            int state = Volatile.Read(ref _endpointLoopbackState);
+            if (state >= 0) return state != 0;
+            var cfg = ConfigService.Load();
+            return cfg.ExperimentalMode && cfg.ExperimentalEndpointLoopback;
+        }
+    }
+
+    internal static void ApplyCaptureIsolationSetting(bool allowEndpointLoopback)
+    {
+        int next = allowEndpointLoopback ? 1 : 0;
+        if (Interlocked.Exchange(ref _endpointLoopbackState, next) == next) return;
+        foreach (var route in Routes.Values)
+            route.ApplyCaptureIsolationSetting(allowEndpointLoopback);
+        ApplyCaptureIsolationToOpening(allowEndpointLoopback);
+    }
+
+    static partial void ApplyCaptureIsolationToOpening(bool allowEndpointLoopback);
 
     internal static bool HasAncestorRoute(int childPid)
     {
@@ -318,6 +341,7 @@ internal static partial class LocalAppOutputMirrors
         internal bool HasExited => _process.HasExited;
         internal int ProcessId => processId;
         internal Task Capture { get; private set; } = Task.CompletedTask;
+        internal void AttachCapture(Task capture) => Capture = capture;
 
         internal async Task StartAsync(CancellationToken token)
         {

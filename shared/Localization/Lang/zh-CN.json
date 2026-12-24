@@ -323,6 +323,8 @@
   "St.ExperimentalModeHint": "开启实验功能（部分功能重启生效）",
   "St.ExperimentalMic": "麦克风选项",
   "St.ExperimentalMicHint": "启用录音设备设置与切换快捷键。",
+  "St.EndpointLoopback": "Endpoint Loopback（实验性）",
+  "St.EndpointLoopbackHint": "当目标应用独占输出设备时，尝试通过 Endpoint Loopback 降低转发延迟。受 Windows 异步会话通知限制，其他应用或系统提示音切入瞬间可能短暂串音，或自动回退到进程隔离模式。",
   "St.ExpAuthorTip": "单击作者名 5 次，即可解锁并开启实验模式。",
   "St.ExpUnlocked": "✓ 已解锁实验模式（设置页已显示实验模式开关）",
   "St.ExpClicked": "实验模式解锁进度 {0}/{1}",

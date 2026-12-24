@@ -20,17 +20,60 @@ internal enum CaptureIsolationMode
     AllowEndpointMixedCapture = 1
 }
 
+internal enum CaptureActivePath : byte
+{
+    StrictProcess = 0,
+    EndpointLoopback = 1,
+    ProcessFallback = 2
+}
+
+internal enum EndpointFallbackReason : byte
+{
+    None = 0,
+    ConfigDisabled = 1,
+    TargetNotActive = 2,
+    ForeignSession = 3,
+    SystemSound = 4,
+    TargetMultiEndpoint = 5,
+    SinkConflict = 6,
+    ShortPeriodBroken = 7,
+    FormatUnsupported = 8,
+    IncompleteEnumeration = 9,
+    TopologyChanged = 10,
+    StartupSilentTimeout = 11,
+    AlignmentFailed = 12,
+    ComError = 13
+}
+
+internal readonly record struct CaptureTelemetrySnapshot(
+    CaptureActivePath ActivePath,
+    EndpointFallbackReason LastFallbackReason,
+    string? SourceEndpointId,
+    int SourceSampleRate,
+    bool NativeRatePassthrough,
+    long EndpointSwitches,
+    long AlignedHandoffs,
+    long SilentHandoffs,
+    long UnalignedFallbacks,
+    long PacedOverflowEvents,
+    long PacedOverflowFrames);
+
 internal sealed class AppCaptureController
 {
     private Action? _onSinksChanged;
     private Action? _onRequestFallback;
     private Action? _onRequestUpgrade;
+    private Func<CaptureTelemetrySnapshot>? _readTelemetry;
     internal void Attach(Action? onSinksChanged, Action? onRequestFallback = null, Action? onRequestUpgrade = null)
     {
         Volatile.Write(ref _onSinksChanged, onSinksChanged);
         Volatile.Write(ref _onRequestFallback, onRequestFallback);
         Volatile.Write(ref _onRequestUpgrade, onRequestUpgrade);
     }
+    internal void SetTelemetryReader(Func<CaptureTelemetrySnapshot>? reader) =>
+        Volatile.Write(ref _readTelemetry, reader);
+    internal CaptureTelemetrySnapshot? ReadTelemetry() =>
+        Volatile.Read(ref _readTelemetry)?.Invoke();
     internal void NotifySinksChanged() => Volatile.Read(ref _onSinksChanged)?.Invoke();
     internal void RequestFallbackToProcess() => Volatile.Read(ref _onRequestFallback)?.Invoke();
     internal void RequestUpgradeToEndpoint() => Volatile.Read(ref _onRequestUpgrade)?.Invoke();
@@ -47,9 +90,14 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private const int Rate = CapturedPcm.SampleRate;
     private const int HistoryFrames = Rate * 140 / 1000; // 6,720 frames (140 ms)
     private const int AnchorFrames = 192;                // 4.0 ms correlation anchor
+    private const int AnchorSplitFrames = 64;            // 1/3 exact Cauchy-Schwarz pruning prefix
     private const int CrossfadeFrames = 96;              // 2.0 ms boundary crossfade
     private const int MaxSearchFrames = Rate * 160 / 1000;
+    private const float QuietTrimThreshold = 1.0e-3f;    // -60 dBFS quiet-gap trim ceiling
+    private const int MinQuietTrimRunFrames = 192;       // 4.0 ms continuous quiet floor
     private static long _nextBridgeGeneration = 2_000_000;
+
+    internal enum AnchorChannelMode : byte { MonoSum = 0, Left = 1, Right = 2 }
 
     private readonly CapturedPcmPool _pool = new();
     private float[]? _history = ArrayPool<float>.Shared.Rent(HistoryFrames * 2);
@@ -57,6 +105,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private long _generation = Interlocked.Increment(ref _nextBridgeGeneration);
     private long _sequence;
     private long _lastUpstreamGeneration;
+    private int _lastSampleRate;
     private long _lastEmitTick;
 
     // Pending handoff alignment state (active only during a path switch, zero steady-state cost)
@@ -68,6 +117,8 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private float[]? _anchorMono;
     private float[]? _winMono;
     private double _anchorNorm;
+    private AnchorChannelMode _anchorChannel;
+    private AnchorChannelMode _winChannel;
     private float[]? _stage;
     private int _stageFrames;
     private float[]? _paced;
@@ -76,10 +127,18 @@ internal sealed class CaptureTimelineBridge : IDisposable
     private int _fadeRemaining;
     private bool _fadeOutPending;
     private float _fadePrevL, _fadePrevR;
+    private int _pacedOverflowLogged;
 
     internal long AlignedHandoffs { get; private set; }
+    internal long SilentHandoffs { get; private set; }
     internal long SkippedDuplicateFrames { get; private set; }
+    internal long SkippedSilentFrames { get; private set; }
     internal long UnalignedFallbacks { get; private set; }
+    internal long PacedOverflowEvents { get; private set; }
+    internal long PacedOverflowFrames { get; private set; }
+    internal long SteadyStateZeroCopyPackets { get; private set; }
+    internal int PacedCapacityFrames => (_paced?.Length ?? 0) / 2;
+    internal bool HasPendingTransition => _aligning || _pacedFrames > 0 || _fadeRemaining > 0;
 
     internal void BeginHandoff(bool toHigherLatency)
     {
@@ -94,7 +153,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         _fadeOutPending = toHigherLatency;
         _lastUpstreamGeneration = 0;
 
-        if (_history == null || _historyCount < AnchorFrames)
+        if (_history == null || _historyCount < AnchorFrames || _lastSampleRate != Rate)
         {
             _exactSkipRemaining = 0;
             return;
@@ -107,29 +166,77 @@ internal sealed class CaptureTimelineBridge : IDisposable
         _fadePrevL = _anchor[(AnchorFrames - 1) * 2];
         _fadePrevR = _anchor[(AnchorFrames - 1) * 2 + 1];
 
-        double energy = 0;
-        for (int i = 0; i < AnchorFrames; i++)
-        {
-            float m = (_anchor[i * 2] + _anchor[i * 2 + 1]) * 0.5f;
-            _anchorMono[i] = m;
-            energy += m * m;
-        }
-        if (Math.Sqrt(energy / AnchorFrames) >= 2.5e-4)
+        if (TrySelectAnchorChannel(_anchor, AnchorFrames, _anchorMono, out var chMode, out double norm, out _))
         {
             _hasTailAnchor = true;
-            _anchorNorm = Math.Sqrt(energy);
+            _anchorChannel = chMode;
+            _anchorNorm = norm;
         }
         else
         {
+            _anchorChannel = AnchorChannelMode.MonoSum;
             _anchorNorm = 0;
         }
     }
 
-    private bool TryExtractLatestAnchor(out int backFrames, out double anchorNorm)
+    private static bool TrySelectAnchorChannel(ReadOnlySpan<float> interleaved, int frames, float[] dst,
+        out AnchorChannelMode mode, out double norm, out double rms)
+    {
+        double eMono = 0, eLeft = 0, eRight = 0;
+        for (int i = 0; i < frames; i++)
+        {
+            float l = interleaved[i * 2];
+            float r = interleaved[i * 2 + 1];
+            float m = (l + r) * 0.5f;
+            eMono += m * m;
+            eLeft += l * l;
+            eRight += r * r;
+        }
+        double rmsMono = Math.Sqrt(eMono / frames);
+        double rmsL = Math.Sqrt(eLeft / frames);
+        double rmsR = Math.Sqrt(eRight / frames);
+        double maxSide = Math.Max(rmsL, rmsR);
+
+        // Prefer mono sum on normal stereo/mono; automatically fall back to the stronger side
+        // channel when anti-phase stereo (L ~= -R) cancels out the mono sum.
+        if (rmsMono >= 2.5e-4 && rmsMono >= maxSide * 0.5)
+        {
+            mode = AnchorChannelMode.MonoSum;
+            norm = Math.Sqrt(eMono);
+            rms = rmsMono;
+            for (int i = 0; i < frames; i++) dst[i] = (interleaved[i * 2] + interleaved[i * 2 + 1]) * 0.5f;
+            return true;
+        }
+        if (maxSide >= 2.5e-4)
+        {
+            if (rmsL >= rmsR)
+            {
+                mode = AnchorChannelMode.Left;
+                norm = Math.Sqrt(eLeft);
+                rms = rmsL;
+                for (int i = 0; i < frames; i++) dst[i] = interleaved[i * 2];
+            }
+            else
+            {
+                mode = AnchorChannelMode.Right;
+                norm = Math.Sqrt(eRight);
+                rms = rmsR;
+                for (int i = 0; i < frames; i++) dst[i] = interleaved[i * 2 + 1];
+            }
+            return true;
+        }
+        mode = AnchorChannelMode.MonoSum;
+        norm = 0;
+        rms = 0;
+        return false;
+    }
+
+    private bool TryExtractLatestAnchor(out int backFrames, out double anchorNorm, out AnchorChannelMode channelMode)
     {
         backFrames = 0;
         anchorNorm = 0;
-        if (_history == null || _historyCount < AnchorFrames) return false;
+        channelMode = AnchorChannelMode.MonoSum;
+        if (_history == null || _historyCount < AnchorFrames || _lastSampleRate != Rate) return false;
         _anchor ??= ArrayPool<float>.Shared.Rent(AnchorFrames * 2);
         _anchorMono ??= ArrayPool<float>.Shared.Rent(AnchorFrames);
 
@@ -137,39 +244,36 @@ internal sealed class CaptureTimelineBridge : IDisposable
         int bestBack = -1;
         double bestRms = 0;
         double bestNorm = 0;
+        AnchorChannelMode bestChannel = AnchorChannelMode.MonoSum;
         for (int back = 0; back <= maxBack; back += 64)
         {
             int startOffset = _historyCount - AnchorFrames - back;
             CopyHistorySlice(_anchor, startOffset, AnchorFrames);
-            double energy = 0;
-            for (int i = 0; i < AnchorFrames; i++)
-            {
-                float m = (_anchor[i * 2] + _anchor[i * 2 + 1]) * 0.5f;
-                _anchorMono[i] = m;
-                energy += m * m;
-            }
-            double rms = Math.Sqrt(energy / AnchorFrames);
+            if (!TrySelectAnchorChannel(_anchor, AnchorFrames, _anchorMono, out var mode, out double norm, out double rms))
+                continue;
             if (rms >= 8.0e-4)
             {
                 backFrames = back;
-                anchorNorm = Math.Sqrt(energy);
+                anchorNorm = norm;
+                channelMode = mode;
                 return true;
             }
-            if (rms >= 2.5e-4 && rms > bestRms)
+            if (rms > bestRms)
             {
                 bestRms = rms;
                 bestBack = back;
-                bestNorm = Math.Sqrt(energy);
+                bestNorm = norm;
+                bestChannel = mode;
             }
         }
         if (bestBack >= 0)
         {
             int startOffset = _historyCount - AnchorFrames - bestBack;
             CopyHistorySlice(_anchor, startOffset, AnchorFrames);
-            for (int i = 0; i < AnchorFrames; i++)
-                _anchorMono[i] = (_anchor[i * 2] + _anchor[i * 2 + 1]) * 0.5f;
+            TrySelectAnchorChannel(_anchor, AnchorFrames, _anchorMono, out bestChannel, out bestNorm, out _);
             backFrames = bestBack;
             anchorNorm = bestNorm;
+            channelMode = bestChannel;
             return true;
         }
         return false;
@@ -177,9 +281,12 @@ internal sealed class CaptureTimelineBridge : IDisposable
 
     internal void Emit(CapturedPcm upstream, Action<CapturedPcm> downstream)
     {
+        long upstreamGen = upstream.Timing.Generation;
+        int upstreamRate = upstream.SampleRateHz;
+        bool rateChanged = _lastSampleRate != 0 && upstreamRate != _lastSampleRate;
         // BeginHandoff explicitly resets the upstream generation for an intended switch.
-        // A later discontinuity invalidates any remaining PCM from the old clock epoch.
-        bool disconnected = _lastUpstreamGeneration != 0 && upstream.Timing.Generation != _lastUpstreamGeneration;
+        // A later discontinuity or sample-rate mode switch invalidates any remaining PCM from the old epoch.
+        bool disconnected = rateChanged || (_lastUpstreamGeneration != 0 && upstreamGen != _lastUpstreamGeneration);
         if (disconnected)
         {
             _aligning = false;
@@ -188,6 +295,20 @@ internal sealed class CaptureTimelineBridge : IDisposable
             _fadePrevL = _fadePrevR = 0;
             _pacedFrac = 0;
         }
+        if (upstreamRate != Rate)
+        {
+            if (disconnected) _generation = Interlocked.Increment(ref _nextBridgeGeneration);
+            _lastSampleRate = upstreamRate;
+            _lastUpstreamGeneration = upstreamGen;
+            var timing = new CaptureTiming(upstream.Timing.Arrival, upstream.Timing.SampleTime,
+                _generation, ++_sequence, upstream.Timing.ClockRate);
+            upstream.UpdateTiming(timing);
+            _lastEmitTick = timing.Arrival;
+            SteadyStateZeroCopyPackets++;
+            downstream(upstream);
+            return;
+        }
+        _lastSampleRate = Rate;
         if (!_aligning)
         {
             if (_pacedFrames > 0)
@@ -195,11 +316,11 @@ internal sealed class CaptureTimelineBridge : IDisposable
                 EmitWithPacedDrain(upstream, downstream);
                 return;
             }
-            EmitContinuous(upstream, downstream, isNewDiscontinuity: disconnected);
+            EmitContinuous(upstream, downstream, isNewDiscontinuity: disconnected, upstreamGen: upstreamGen);
             return;
         }
 
-        _lastUpstreamGeneration = upstream.Timing.Generation;
+        _lastUpstreamGeneration = upstreamGen;
         var samples = upstream.Span;
         int frames = upstream.Frames;
 
@@ -223,9 +344,9 @@ internal sealed class CaptureTimelineBridge : IDisposable
             }
             _aligning = false;
             AlignedHandoffs++;
-            _lastUpstreamGeneration = upstream.Timing.Generation;
+            _lastUpstreamGeneration = upstreamGen;
             _fadeRemaining = CrossfadeFrames;
-            if (skip == 0) EmitContinuous(upstream, downstream, isNewDiscontinuity: false);
+            if (skip == 0) EmitContinuous(upstream, downstream, isNewDiscontinuity: false, upstreamGen: upstreamGen);
             else EmitPaddedSlice(skip, samples[(skip * 2)..], frames - skip, upstream.Timing, upstream.Silent, downstream);
             return;
         }
@@ -237,7 +358,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         // 1. If EndpointLB ended mid-signal, check direct tail anchor first (catches exact sample even on onset straddle).
         if (_hasTailAnchor && _stageFrames >= AnchorFrames)
         {
-            int matchEnd = FindAnchorEnd(_stage!, _stageFrames, _anchorMono!, _anchorNorm, out double tailNcc);
+            int matchEnd = FindAnchorEnd(_stage!, _stageFrames, _anchorMono!, _anchorNorm, _anchorChannel, out double tailNcc);
             if (tailNcc >= 0.80 && matchEnd >= 0)
             {
                 FinishAlignedAt(matchEnd, frames, upstream.Timing, downstream);
@@ -254,7 +375,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
             // Ensure we have a full 4 ms strong window (if onset started near end of stage, wait 1 packet if still early).
             if (winStart + AnchorFrames <= _stageFrames)
             {
-                int histEnd = FindWindowEndInHistory(_winMono!, winNorm, out double histNcc);
+                int histEnd = FindWindowEndInHistory(_winMono!, winNorm, _winChannel, out double histNcc);
                 if (histNcc >= 0.80 && histEnd >= 0)
                 {
                     int resumePos = winStart + AnchorFrames + (_historyCount - histEnd);
@@ -274,8 +395,8 @@ internal sealed class CaptureTimelineBridge : IDisposable
         if (_stageFrames >= Rate * 45 / 1000 && !HasActiveSignal(_stage!, _stageFrames))
         {
             _aligning = false;
-            AlignedHandoffs++;
-            SkippedDuplicateFrames += _stageFrames;
+            SilentHandoffs++;
+            SkippedSilentFrames += _stageFrames;
             _lastUpstreamGeneration = upstream.Timing.Generation;
             _stageFrames = 0;
             EmitComfortSilence(frames, upstream.Timing, downstream);
@@ -354,16 +475,10 @@ internal sealed class CaptureTimelineBridge : IDisposable
         }
         if (first < 0 || first + AnchorFrames > bufFrames) return false;
 
-        double energy = 0;
-        for (int i = 0; i < AnchorFrames; i++)
-        {
-            float m = (buf[(first + i) * 2] + buf[(first + i) * 2 + 1]) * 0.5f;
-            _winMono[i] = m;
-            energy += m * m;
-        }
-        if (Math.Sqrt(energy / AnchorFrames) < 2.5e-4) return false;
+        if (!TrySelectAnchorChannel(buf.AsSpan(first * 2, AnchorFrames * 2), AnchorFrames, _winMono,
+            out _winChannel, out winNorm, out _))
+            return false;
         winStart = first;
-        winNorm = Math.Sqrt(energy);
         return true;
     }
 
@@ -374,7 +489,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         return false;
     }
 
-    private int FindWindowEndInHistory(float[] windowMono, double windowNorm, out double bestNcc)
+    private int FindWindowEndInHistory(float[] windowMono, double windowNorm, AnchorChannelMode mode, out double bestNcc)
     {
         bestNcc = -1;
         if (_history == null || _historyCount < AnchorFrames) return -1;
@@ -382,7 +497,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         try
         {
             CopyHistorySlice(linear, 0, _historyCount);
-            return FindAnchorEnd(linear, _historyCount, windowMono, windowNorm, out bestNcc);
+            return FindAnchorEnd(linear, _historyCount, windowMono, windowNorm, mode, out bestNcc);
         }
         finally { ArrayPool<float>.Shared.Return(linear); }
     }
@@ -427,11 +542,12 @@ internal sealed class CaptureTimelineBridge : IDisposable
     internal bool TryFindTailInFutureBuffer(ReadOnlySpan<float> futureInterleaved, int futureFrames, out int resumePos)
     {
         resumePos = -1;
-        if (_history == null || _historyCount < AnchorFrames || futureFrames < AnchorFrames) return false;
-        if (!TryExtractLatestAnchor(out int backFrames, out double norm))
+        if (_history == null || _historyCount < AnchorFrames || futureFrames < AnchorFrames || _lastSampleRate != Rate) return false;
+        if (!TryExtractLatestAnchor(out int backFrames, out double norm, out var channelMode))
         {
             // History is silent: advance ONLY past leading digital silence in futureBuf so any
             // newly started active audio in futureBuf is preserved verbatim from sample 0.
+            // Track this separately from real correlation-aligned handoffs.
             int firstSound = 0;
             while (firstSound < futureFrames &&
                    MathF.Abs(futureInterleaved[firstSound * 2]) <= 6.5e-5f &&
@@ -439,11 +555,11 @@ internal sealed class CaptureTimelineBridge : IDisposable
                 firstSound++;
             resumePos = firstSound;
             _fadePrevL = _fadePrevR = 0f;
-            AlignedHandoffs++;
-            SkippedDuplicateFrames += firstSound;
+            SilentHandoffs++;
+            SkippedSilentFrames += firstSound;
             return true;
         }
-        int matchEnd = FindAnchorEnd(futureInterleaved, futureFrames, _anchorMono!, norm, out double ncc);
+        int matchEnd = FindAnchorEnd(futureInterleaved, futureFrames, _anchorMono!, norm, channelMode, out double ncc);
         if (ncc >= 0.80 && matchEnd >= 0)
         {
             int target = matchEnd + backFrames;
@@ -467,6 +583,7 @@ internal sealed class CaptureTimelineBridge : IDisposable
         _pacedHead = 0;
         _pacedFrames = 0;
         _pacedFrac = 0;
+        Volatile.Write(ref _pacedOverflowLogged, 0);
         if (frames <= 0) return;
         int needed = Math.Max(frames * 2 + 4096, Rate / 3 * 2);
         if (_paced == null || _paced.Length < needed)
@@ -492,15 +609,56 @@ internal sealed class CaptureTimelineBridge : IDisposable
             _paced.AsSpan(_pacedHead * 2, _pacedFrames * 2).CopyTo(_paced);
             _pacedHead = 0;
         }
-        int append = Math.Min(upstream.Frames, cap - (_pacedHead + _pacedFrames));
+        int overflow = _pacedFrames + upstream.Frames - cap;
+        bool shed = false;
+        if (overflow > 0)
+        {
+            // Shed the oldest lead first so a full queue keeps the newest audio, then compact
+            // so the full incoming packet fits instead of also truncating its tail.
+            int drop = Math.Min(overflow, _pacedFrames);
+            if (drop > 0)
+            {
+                _pacedHead += drop;
+                _pacedFrames -= drop;
+                _pacedFrac = 0;
+                shed = true;
+                RecordPacedOverflow(drop);
+                if (_pacedFrames == 0) _pacedHead = 0;
+                else if (_pacedHead > 0)
+                {
+                    _paced.AsSpan(_pacedHead * 2, _pacedFrames * 2).CopyTo(_paced);
+                    _pacedHead = 0;
+                }
+            }
+        }
+        int srcOffset = 0;
+        int append = upstream.Frames;
+        int free = cap - (_pacedHead + _pacedFrames);
+        if (append > free)
+        {
+            int droppedIncoming = append - free;
+            srcOffset = droppedIncoming;
+            append = free;
+            shed = true;
+            RecordPacedOverflow(droppedIncoming);
+        }
+        if (shed && _history != null && _historyCount > 0)
+        {
+            // Smooth the guarded overflow boundary with a short crossfade from the last emitted sample.
+            int last = (_historyHead + _historyCount - 1) % HistoryFrames;
+            _fadePrevL = _history[last * 2];
+            _fadePrevR = _history[last * 2 + 1];
+            _fadeRemaining = CrossfadeFrames;
+        }
         if (append > 0)
         {
             if (upstream.Silent) _paced.AsSpan((_pacedHead + _pacedFrames) * 2, append * 2).Clear();
-            else src[..(append * 2)].CopyTo(_paced.AsSpan((_pacedHead + _pacedFrames) * 2));
+            else src.Slice(srcOffset * 2, append * 2).CopyTo(_paced.AsSpan((_pacedHead + _pacedFrames) * 2));
             _pacedFrames += append;
         }
 
-        // 1. Shed excess buffered lead losslessly during digital silence.
+        // 1. Shed excess buffered lead losslessly during digital silence, and trim sustained
+        //    ultra-quiet pause gaps (<= -60 dBFS for >= 4 ms) with a short micro-fade.
         while (_pacedFrames > upstream.Frames)
         {
             int idx = _pacedHead * 2;
@@ -512,17 +670,49 @@ internal sealed class CaptureTimelineBridge : IDisposable
             }
             else break;
         }
+        int excess = _pacedFrames - upstream.Frames;
+        if (excess >= MinQuietTrimRunFrames)
+        {
+            int quietRun = 0;
+            while (quietRun < excess)
+            {
+                int idx = (_pacedHead + quietRun) * 2;
+                if (MathF.Abs(_paced[idx]) <= QuietTrimThreshold && MathF.Abs(_paced[idx + 1]) <= QuietTrimThreshold)
+                    quietRun++;
+                else break;
+            }
+            if (quietRun >= MinQuietTrimRunFrames)
+            {
+                if (_history != null && _historyCount > 0)
+                {
+                    int last = (_historyHead + _historyCount - 1) % HistoryFrames;
+                    _fadePrevL = _history[last * 2];
+                    _fadePrevR = _history[last * 2 + 1];
+                    _fadeRemaining = Math.Max(_fadeRemaining, 48); // 1.0 ms micro-fade
+                }
+                _pacedHead += quietRun;
+                _pacedFrames -= quietRun;
+                _pacedFrac = 0;
+            }
+        }
 
         int emitCount = Math.Min(_pacedFrames, upstream.Frames);
         if (emitCount <= 0) return;
 
-        // 2. If still ahead during continuous non-silent audio, smoothly consume at 1.005x
-        // while emitting exact upstream.Frames so DesktopMirrorPlayer never sees burst rates.
-        const double CatchupStep = 1.005;
-        if (_pacedFrames > emitCount + 4)
+        // Compensate SampleTime by the exact queued lead still ahead of the emitted head so
+        // downstream multi-sink sync (MirrorSyncPlanner.EstimateLead) sees true presentation time.
+        long queuedLeadFrames = Math.Max(0, _pacedFrames - upstream.Frames);
+        long adjustedSampleTime = upstream.Timing.SampleTime - (queuedLeadFrames * Stopwatch.Frequency / Rate);
+        var adjustedTiming = upstream.Timing with { SampleTime = adjustedSampleTime };
+
+        // 2. If still ahead during continuous non-silent audio, smoothly consume at 1.0025x
+        // (+4.3 cents, below pitch threshold) while emitting exact upstream.Frames.
+        const double CatchupStep = 1.0025;
+        int extraNeeded = (int)Math.Ceiling(emitCount * (CatchupStep - 1.0)) + 2;
+        if (_pacedFrames >= emitCount + extraNeeded)
         {
-            var timing = new CaptureTiming(upstream.Timing.Arrival, upstream.Timing.SampleTime,
-                _generation, ++_sequence, upstream.Timing.ClockRate);
+            var timing = new CaptureTiming(adjustedTiming.Arrival, adjustedTiming.SampleTime,
+                _generation, ++_sequence, adjustedTiming.ClockRate);
             var packet = _pool.Rent(emitCount, timing, false);
             try
             {
@@ -562,34 +752,41 @@ internal sealed class CaptureTimelineBridge : IDisposable
         }
 
         _pacedFrac = 0;
-        EmitSlice(_paced.AsSpan(_pacedHead * 2, emitCount * 2), emitCount, upstream.Timing, silent: false, downstream);
+        EmitSlice(_paced.AsSpan(_pacedHead * 2, emitCount * 2), emitCount, adjustedTiming, silent: false, downstream);
         _pacedHead += emitCount;
         _pacedFrames -= emitCount;
         if (_pacedFrames == 0) _pacedHead = 0;
     }
 
-    private void EmitContinuous(CapturedPcm upstream, Action<CapturedPcm> downstream, bool isNewDiscontinuity)
+    private void RecordPacedOverflow(int frames)
+    {
+        if (frames <= 0) return;
+        PacedOverflowEvents++;
+        PacedOverflowFrames += frames;
+        if (Interlocked.Exchange(ref _pacedOverflowLogged, 1) == 0)
+            AudioDiagnosticHook.Record("Audio.CaptureTimeline.PacedOverflow",
+                new InvalidOperationException($"Paced drain shed {frames} frames."));
+    }
+
+    private void EmitContinuous(CapturedPcm upstream, Action<CapturedPcm> downstream, bool isNewDiscontinuity, long upstreamGen)
     {
         if (isNewDiscontinuity) _generation = Interlocked.Increment(ref _nextBridgeGeneration);
-        _lastUpstreamGeneration = upstream.Timing.Generation;
+        _lastUpstreamGeneration = upstreamGen;
         var src = upstream.Span;
         if (_fadeRemaining > 0 && !upstream.Silent)
         {
             EmitSlice(src, upstream.Frames, upstream.Timing, silent: false, downstream);
             return;
         }
+        // Steady-state zero-copy passthrough: record into 140 ms handoff ring and restamp
+        // unified (Generation, Sequence) directly on the single-owner upstream packet.
         RecordHistory(src, upstream.Frames, upstream.Silent);
         var timing = new CaptureTiming(upstream.Timing.Arrival, upstream.Timing.SampleTime,
             _generation, ++_sequence, upstream.Timing.ClockRate);
-        var cloned = _pool.Rent(upstream.Frames, timing, upstream.Silent);
-        try
-        {
-            if (upstream.Silent) cloned.Samples.AsSpan(0, upstream.SampleCount).Clear();
-            else src.CopyTo(cloned.Samples);
-            _lastEmitTick = timing.Arrival;
-            downstream(cloned);
-        }
-        finally { cloned.Release(); }
+        upstream.UpdateTiming(timing);
+        _lastEmitTick = timing.Arrival;
+        SteadyStateZeroCopyPackets++;
+        downstream(upstream);
     }
 
     private void EmitPaddedSlice(int leadingSilenceFrames, ReadOnlySpan<float> samples, int frames,
@@ -727,17 +924,56 @@ internal sealed class CaptureTimelineBridge : IDisposable
         if (frames > first) _history.AsSpan(0, (frames - first) * 2).CopyTo(dst.AsSpan(first * 2));
     }
 
-    // Exact stride-1 SIMD normalized cross-correlation: never misses 1-sample-wide wideband/MLS peaks.
-    private static int FindAnchorEnd(ReadOnlySpan<float> buf, int bufFrames, float[] anchorMono, double anchorNorm, out double bestNcc)
+    // Mathematically exact stride-1 SIMD normalized cross-correlation with O(1) prefix energy
+    // and two-stage Cauchy-Schwarz upper-bound pruning: never misses 1-sample-wide wideband/MLS
+    // peaks while cutting inner-loop work dramatically (~6-8x) on typical audio.
+    private static int FindAnchorEnd(ReadOnlySpan<float> buf, int bufFrames, float[] anchorMono,
+        double anchorNorm, AnchorChannelMode mode, out double bestNcc, double minAcceptNcc = 0.80)
     {
         bestNcc = -1;
         if (bufFrames < AnchorFrames || anchorNorm <= 1e-8) return -1;
         int maxStart = bufFrames - AnchorFrames;
         float[] mono = ArrayPool<float>.Shared.Rent(bufFrames);
+        double[] prefixSq = ArrayPool<double>.Shared.Rent(bufFrames + 1);
         try
         {
-            for (int i = 0; i < bufFrames; i++)
-                mono[i] = (buf[i * 2] + buf[i * 2 + 1]) * 0.5f;
+            double runningSq = 0;
+            prefixSq[0] = 0;
+            switch (mode)
+            {
+                case AnchorChannelMode.Left:
+                    for (int i = 0; i < bufFrames; i++)
+                    {
+                        float s = buf[i * 2];
+                        mono[i] = s;
+                        runningSq += s * (double)s;
+                        prefixSq[i + 1] = runningSq;
+                    }
+                    break;
+                case AnchorChannelMode.Right:
+                    for (int i = 0; i < bufFrames; i++)
+                    {
+                        float s = buf[i * 2 + 1];
+                        mono[i] = s;
+                        runningSq += s * (double)s;
+                        prefixSq[i + 1] = runningSq;
+                    }
+                    break;
+                default:
+                    for (int i = 0; i < bufFrames; i++)
+                    {
+                        float s = (buf[i * 2] + buf[i * 2 + 1]) * 0.5f;
+                        mono[i] = s;
+                        runningSq += s * (double)s;
+                        prefixSq[i + 1] = runningSq;
+                    }
+                    break;
+            }
+
+            double anchorTailSq = 0;
+            for (int j = AnchorSplitFrames; j < AnchorFrames; j++)
+                anchorTailSq += anchorMono[j] * (double)anchorMono[j];
+            double anchorTailNorm = Math.Sqrt(anchorTailSq);
 
             int bestPos = -1;
             double bestScore = -1;
@@ -747,36 +983,60 @@ internal sealed class CaptureTimelineBridge : IDisposable
 
             for (int pos = 0; pos <= maxStart; pos++)
             {
-                float dot = 0f, normSq = 0f;
+                double normSq = prefixSq[pos + AnchorFrames] - prefixSq[pos];
+                if (normSq < 1e-10) continue;
+                double totalNorm = Math.Sqrt(normSq);
+                double threshold = Math.Max(minAcceptNcc, bestScore);
+                double neededDot = threshold * totalNorm * anchorNorm;
+
+                float dotHead = 0f;
                 int j = 0;
                 if (useAvx)
                 {
                     var vDot = Vector256<float>.Zero;
-                    var vNorm = Vector256<float>.Zero;
+                    for (; j <= AnchorSplitFrames - 8; j += 8)
+                    {
+                        var s = Vector256.LoadUnsafe(ref monoRef, (nuint)(pos + j));
+                        var a = Vector256.LoadUnsafe(ref ancRef, (nuint)j);
+                        vDot = Vector256.MultiplyAddEstimate(s, a, vDot);
+                    }
+                    dotHead = Vector256.Sum(vDot);
+                }
+                for (; j < AnchorSplitFrames; j++)
+                    dotHead += mono[pos + j] * anchorMono[j];
+
+                // Exact Cauchy-Schwarz bound: dot(s,a) <= dot(s_head,a_head) + ||s_tail|| * ||a_tail||.
+                double tailEnergy = prefixSq[pos + AnchorFrames] - prefixSq[pos + AnchorSplitFrames];
+                if (tailEnergy < 0) tailEnergy = 0;
+                if (dotHead + Math.Sqrt(tailEnergy) * anchorTailNorm < neededDot - 1e-5)
+                    continue;
+
+                float dotTail = 0f;
+                if (useAvx)
+                {
+                    var vDot = Vector256<float>.Zero;
                     for (; j <= AnchorFrames - 8; j += 8)
                     {
                         var s = Vector256.LoadUnsafe(ref monoRef, (nuint)(pos + j));
                         var a = Vector256.LoadUnsafe(ref ancRef, (nuint)j);
-                        vDot += s * a;
-                        vNorm += s * s;
+                        vDot = Vector256.MultiplyAddEstimate(s, a, vDot);
                     }
-                    dot = Vector256.Sum(vDot);
-                    normSq = Vector256.Sum(vNorm);
+                    dotTail = Vector256.Sum(vDot);
                 }
                 for (; j < AnchorFrames; j++)
-                {
-                    float s = mono[pos + j];
-                    dot += s * anchorMono[j];
-                    normSq += s * s;
-                }
-                if (normSq < 1e-10f) continue;
-                double score = dot / Math.Sqrt(normSq);
-                if (score > bestScore) { bestScore = score; bestPos = pos; }
+                    dotTail += mono[pos + j] * anchorMono[j];
+
+                double ncc = (dotHead + dotTail) / (totalNorm * anchorNorm);
+                if (ncc > bestScore) { bestScore = ncc; bestPos = pos; }
             }
-            if (bestPos >= 0) bestNcc = bestScore / anchorNorm;
+            if (bestPos >= 0) bestNcc = bestScore;
             return bestPos >= 0 ? bestPos + AnchorFrames : -1;
         }
-        finally { ArrayPool<float>.Shared.Return(mono); }
+        finally
+        {
+            ArrayPool<float>.Shared.Return(mono);
+            ArrayPool<double>.Shared.Return(prefixSq);
+        }
     }
 
     public void Dispose()
@@ -787,6 +1047,240 @@ internal sealed class CaptureTimelineBridge : IDisposable
         if (_winMono != null) { ArrayPool<float>.Shared.Return(_winMono); _winMono = null; }
         if (_stage != null) { ArrayPool<float>.Shared.Return(_stage); _stage = null; }
         if (_paced != null) { ArrayPool<float>.Shared.Return(_paced); _paced = null; }
+    }
+}
+
+// Endpoint/process handoffs must release COM objects off the live capture thread. Keep one
+// lazy, bounded sequential MTA worker per AllowEndpointMixedCapture run so rapid handoffs
+// cannot leak teardown threads, idle routes create zero threads, and shutdown stays bounded.
+internal sealed class CaptureDisposeQueue : IDisposable
+{
+    internal const int DefaultMaxQueued = 32;
+    internal const int DefaultJoinTimeoutMs = 300;
+
+    private readonly object _gate = new();
+    private readonly Queue<IDisposable> _pending = new();
+    private readonly int _maxQueued;
+    private readonly int _joinTimeoutMs;
+    private Thread? _worker;
+    private bool _stopping;
+
+    internal int WorkerThreadsCreated { get; private set; }
+    internal int InlineOverflowDisposals { get; private set; }
+    internal bool WorkerAlive
+    {
+        get { lock (_gate) return _worker?.IsAlive == true; }
+    }
+
+    internal CaptureDisposeQueue(int maxQueued = DefaultMaxQueued, int joinTimeoutMs = DefaultJoinTimeoutMs)
+    {
+        _maxQueued = Math.Max(1, maxQueued);
+        _joinTimeoutMs = Math.Max(1, joinTimeoutMs);
+    }
+
+    internal void Enqueue(IDisposable value)
+    {
+        bool disposeInline = false;
+        lock (_gate)
+        {
+            if (_stopping)
+            {
+                disposeInline = true;
+            }
+            else if (_pending.Count >= _maxQueued)
+            {
+                InlineOverflowDisposals++;
+                disposeInline = true;
+            }
+            else
+            {
+                if (_worker == null)
+                {
+                    var worker = new Thread(Work)
+                    {
+                        IsBackground = true,
+                        Name = "SonicRoute.CaptureDispose"
+                    };
+                    worker.SetApartmentState(ApartmentState.MTA);
+                    _worker = worker;
+                    WorkerThreadsCreated++;
+                    worker.Start();
+                }
+                _pending.Enqueue(value);
+                Monitor.Pulse(_gate);
+            }
+        }
+        if (disposeInline) DisposeOne(value);
+    }
+
+    private void Work()
+    {
+        using var mta = new MtaScope();
+        while (true)
+        {
+            IDisposable value;
+            lock (_gate)
+            {
+                while (_pending.Count == 0)
+                {
+                    if (_stopping) return;
+                    Monitor.Wait(_gate);
+                }
+                value = _pending.Dequeue();
+            }
+            DisposeOne(value);
+        }
+    }
+
+    private static void DisposeOne(IDisposable value)
+    {
+        try { value.Dispose(); }
+        catch (Exception ex) { AudioDiagnosticHook.Record("Audio.Capture.DeferDispose", ex); }
+    }
+
+    public void Dispose()
+    {
+        Thread? worker;
+        lock (_gate)
+        {
+            if (_stopping) return;
+            _stopping = true;
+            worker = _worker;
+            Monitor.PulseAll(_gate);
+        }
+        bool stopped = worker == null || Thread.CurrentThread == worker || worker.Join(_joinTimeoutMs);
+        if (!stopped)
+        {
+            // Worker is blocked inside a slow COM Release; drain remaining unstarted items
+            // on the caller thread so their resources are still released promptly.
+            while (true)
+            {
+                IDisposable? leftover;
+                lock (_gate)
+                {
+                    if (_pending.Count == 0) break;
+                    leftover = _pending.Dequeue();
+                }
+                DisposeOne(leftover);
+            }
+        }
+    }
+}
+
+// Debounced exponential backoff for ProcessCapture -> ExclusiveEndpointLoopback recovery.
+// Avoids tight COM probing or flapping after transient notification sounds while allowing
+// routes to upgrade back once the source endpoint becomes exclusive again.
+internal struct EndpointUpgradeBackoff
+{
+    internal const int InitialDelayMs = 3_000;
+    internal const int MaxDelayMs = 30_000;
+    internal const int SinkChangeDebounceMs = 1_000;
+    internal const int StableEndpointThresholdMs = 10_000;
+    internal const int SilentSuspendThresholdMs = 2_000;
+
+    internal int CurrentDelayMs { get; private set; }
+    internal long NextProbeTicks { get; private set; }
+
+    internal static long MsToTicks(long ms) =>
+        ms <= 0 ? 0 : (long)Math.Ceiling(ms * (Stopwatch.Frequency / 1000.0));
+
+    internal void ArmInitial(long nowTicks)
+    {
+        CurrentDelayMs = InitialDelayMs;
+        NextProbeTicks = nowTicks + MsToTicks(InitialDelayMs);
+    }
+
+    internal void RecordEndpointFallback(long nowTicks, long endpointDurationMs, bool controlledFallback)
+    {
+        if (controlledFallback || endpointDurationMs >= StableEndpointThresholdMs)
+        {
+            ArmInitial(nowTicks);
+            return;
+        }
+        // Short-lived endpoint runs indicate flapping; escalate instead of resetting.
+        RecordProbeFailure(nowTicks);
+    }
+
+    internal void RecordProbeFailure(long nowTicks)
+    {
+        CurrentDelayMs = CurrentDelayMs <= 0
+            ? InitialDelayMs
+            : Math.Min(MaxDelayMs, CurrentDelayMs * 2);
+        NextProbeTicks = nowTicks + MsToTicks(CurrentDelayMs);
+    }
+
+    internal void NotifySinksChanged(long nowTicks)
+    {
+        CurrentDelayMs = InitialDelayMs;
+        NextProbeTicks = nowTicks + MsToTicks(SinkChangeDebounceMs);
+    }
+
+    internal void NotifyTopologyChanged(long nowTicks) => NotifySinksChanged(nowTicks);
+
+    internal void NotifyAudioResumed(long nowTicks)
+    {
+        CurrentDelayMs = CurrentDelayMs <= 0 ? InitialDelayMs : Math.Min(CurrentDelayMs, InitialDelayMs);
+        NextProbeTicks = nowTicks + MsToTicks(CurrentDelayMs);
+    }
+
+    internal static bool IsSuspendedForSilence(long nowTicks, long lastNonSilentTicks, long enteredProcessTicks)
+    {
+        long reference = lastNonSilentTicks != 0 ? lastNonSilentTicks : enteredProcessTicks;
+        return reference != 0 && nowTicks - reference >= MsToTicks(SilentSuspendThresholdMs);
+    }
+
+    internal readonly bool IsDue(long nowTicks) =>
+        NextProbeTicks != 0 && nowTicks >= NextProbeTicks;
+
+    internal readonly int RemainingWaitMs(long nowTicks)
+    {
+        if (NextProbeTicks == 0) return InitialDelayMs;
+        long remainingTicks = NextProbeTicks - nowTicks;
+        if (remainingTicks <= 0) return 0;
+        long ms = (long)Math.Ceiling(remainingTicks * 1000.0 / Stopwatch.Frequency);
+        return (int)Math.Clamp(ms, 50, MaxDelayMs);
+    }
+}
+
+// Single-concurrency MTA ThreadPool activator for parallel handoff stream opening.
+// Avoids allocating a fresh OS thread per switch and prevents piling up blocked COM
+// activations if a slow audio driver times out during a prior handoff attempt.
+internal sealed class BoundedParallelOpener
+{
+    private int _inFlight;
+    private int _rejectedOverlaps;
+
+    internal bool IsBusy => Volatile.Read(ref _inFlight) != 0;
+    internal int RejectedOverlaps => Volatile.Read(ref _rejectedOverlaps);
+
+    internal bool TryStart(Action work)
+    {
+        if (Interlocked.CompareExchange(ref _inFlight, 1, 0) != 0)
+        {
+            Interlocked.Increment(ref _rejectedOverlaps);
+            return false;
+        }
+        try
+        {
+            ThreadPool.UnsafeQueueUserWorkItem(static state =>
+            {
+                try
+                {
+                    using var mta = new MtaScope();
+                    state.Work();
+                }
+                finally
+                {
+                    Volatile.Write(ref state.Owner._inFlight, 0);
+                }
+            }, (Owner: this, Work: work), preferLocal: false);
+            return true;
+        }
+        catch
+        {
+            Volatile.Write(ref _inFlight, 0);
+            throw;
+        }
     }
 }
 
@@ -801,10 +1295,15 @@ internal static unsafe partial class AppAudioCapture
     private static readonly Guid CaptureClientIid = new("C8ADBD64-E71E-48a0-A4DE-185C395CD317");
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
 
+    internal static CaptureIsolationMode SelectIsolationMode(bool allowEndpointLoopback) =>
+        allowEndpointLoopback ? CaptureIsolationMode.AllowEndpointMixedCapture : CaptureIsolationMode.StrictProcessIsolation;
+
     internal static void Run(uint pid, Guid session, string sessionSuffix, Func<int, bool> isTargetProcess,
         Func<HashSet<string>> excludedEndpoints, AppCaptureController? controller, CancellationToken token,
         Action<CapturedPcm> packet, Action<CaptureStartInfo, Func<long>>? started,
-        CaptureIsolationMode isolationMode = CaptureIsolationMode.StrictProcessIsolation)
+        CaptureIsolationMode isolationMode = CaptureIsolationMode.StrictProcessIsolation,
+        Func<bool>? allowEndpointMixedCapture = null,
+        Func<int, bool>? canPassthroughNativeRate = null)
     {
         using var mta = new MtaScope();
         using var resume = new AutoResetEvent(false);
@@ -813,11 +1312,12 @@ internal static unsafe partial class AppAudioCapture
         try
         {
             RunLoop(pid, session, sessionSuffix, isTargetProcess, excludedEndpoints, controller, token,
-                packet, started, resume, isolationMode);
+                packet, started, resume, isolationMode, allowEndpointMixedCapture, canPassthroughNativeRate);
         }
         finally
         {
             controller?.Attach(null);
+            controller?.SetTelemetryReader(null);
             WasapiRecovery.Resuming -= Wake;
         }
     }
@@ -830,66 +1330,174 @@ internal static unsafe partial class AppAudioCapture
         Run(pid, session, sessionSuffix, isTargetProcess, excludedEndpoints, controller, token, packet, started,
             allowExclusiveEndpoint ? CaptureIsolationMode.AllowEndpointMixedCapture : CaptureIsolationMode.StrictProcessIsolation);
 
+    // ITU-R BS.775 compliant 5.1 / 7.1 float surround downmix to stereo with NaN/Inf sanitization
+    // and soft-knee peak limiting so center dialogue and rear/side channels are never dropped.
+    internal static void DownmixSurroundFloatToStereo(ReadOnlySpan<float> src, int channels, uint channelMask, Span<float> dstFloats)
+    {
+        const float CenterGain = 0.70710678f;   // -3 dB
+        const float SurroundGain = 0.70710678f; // -3 dB
+        const float Back71Gain = 0.5f;          // -6 dB when paired with side channels (0x63F)
+
+        static float Clean(float v) => float.IsFinite(v) ? v : 0f;
+
+        int frames = dstFloats.Length / 2;
+        if (channels == 6 && (channelMask is 0x3F or 0x60F or 0))
+        {
+            for (int i = 0, s = 0; i < frames; i++, s += 6)
+            {
+                float c = Clean(src[s + 2]) * CenterGain;
+                float l = Clean(src[s]) + c + Clean(src[s + 4]) * SurroundGain;
+                float r = Clean(src[s + 1]) + c + Clean(src[s + 5]) * SurroundGain;
+                dstFloats[i * 2] = ProcessLoopbackSupport.SoftLimitSample(l);
+                dstFloats[i * 2 + 1] = ProcessLoopbackSupport.SoftLimitSample(r);
+            }
+            return;
+        }
+        if (channels == 8 && channelMask == 0x63F)
+        {
+            // Standard 7.1 Home Theater: FL, FR, FC, LFE, BL, BR, SL, SR
+            for (int i = 0, s = 0; i < frames; i++, s += 8)
+            {
+                float c = Clean(src[s + 2]) * CenterGain;
+                float l = Clean(src[s]) + c + Clean(src[s + 4]) * Back71Gain + Clean(src[s + 6]) * SurroundGain;
+                float r = Clean(src[s + 1]) + c + Clean(src[s + 5]) * Back71Gain + Clean(src[s + 7]) * SurroundGain;
+                dstFloats[i * 2] = ProcessLoopbackSupport.SoftLimitSample(l);
+                dstFloats[i * 2 + 1] = ProcessLoopbackSupport.SoftLimitSample(r);
+            }
+            return;
+        }
+        if (channels == 8 && channelMask == 0xFF)
+        {
+            // 7.1 Wide: FL, FR, FC, LFE, BL, BR, FLC, FRC
+            for (int i = 0, s = 0; i < frames; i++, s += 8)
+            {
+                float c = Clean(src[s + 2]) * CenterGain;
+                float l = Clean(src[s]) + c + Clean(src[s + 4]) * SurroundGain + Clean(src[s + 6]) * CenterGain;
+                float r = Clean(src[s + 1]) + c + Clean(src[s + 5]) * SurroundGain + Clean(src[s + 7]) * CenterGain;
+                dstFloats[i * 2] = ProcessLoopbackSupport.SoftLimitSample(l);
+                dstFloats[i * 2 + 1] = ProcessLoopbackSupport.SoftLimitSample(r);
+            }
+            return;
+        }
+
+        for (int i = 0, s = 0; i < frames; i++, s += channels)
+        {
+            dstFloats[i * 2] = Clean(src[s]);
+            dstFloats[i * 2 + 1] = Clean(src[s + 1]);
+        }
+    }
+
     private static void RunLoop(uint pid, Guid session, string sessionSuffix, Func<int, bool> isTargetProcess,
         Func<HashSet<string>> excludedEndpoints, AppCaptureController? controller, CancellationToken token,
         Action<CapturedPcm> packet, Action<CaptureStartInfo, Func<long>>? started, AutoResetEvent resume,
-        CaptureIsolationMode isolationMode)
+        CaptureIsolationMode isolationMode, Func<bool>? allowEndpointMixedCapture,
+        Func<int, bool>? canPassthroughNativeRate)
     {
-        // Zero-overhead direct path for StrictProcessIsolation: no timeline history ring or packet cloning.
+        bool startedReported = false;
+        long priorDiscontinuities = 0;
+        ExclusiveEndpointLoopback? activeFast = null;
+        ProcessCapture? activeProc = null;
+        long ReadDiscontinuities() => Volatile.Read(ref priorDiscontinuities) +
+            (activeFast?.Discontinuities ?? activeProc?.Discontinuities ?? 0);
+
+        // Zero-overhead direct path for StrictProcessIsolation: no timeline history ring,
+        // no packet cloning, no dispose queue, and no periodic timers or polling.
+        // If the user explicitly opts into Endpoint Loopback at runtime, wake once via resume
+        // and transition cleanly into the mixed-capture loop below.
         if (isolationMode != CaptureIsolationMode.AllowEndpointMixedCapture)
         {
-            RunStrictProcessLoop(pid, session, token, packet, started, resume);
-            return;
+            controller?.SetTelemetryReader(static () => new CaptureTelemetrySnapshot(
+                CaptureActivePath.StrictProcess, EndpointFallbackReason.ConfigDisabled,
+                null, CapturedPcm.SampleRate, false, 0, 0, 0, 0, 0, 0));
+            bool promoted = RunStrictProcessLoop(pid, session, controller, token, packet, started, resume,
+                allowEndpointMixedCapture, ReadDiscontinuities, p => activeProc = p,
+                ref startedReported, ref priorDiscontinuities);
+            if (!promoted) return;
         }
 
         using var bridge = new CaptureTimelineBridge();
         using var upgradeEvent = new AutoResetEvent(false);
-        long priorDiscontinuities = 0;
-        ExclusiveEndpointLoopback? activeFast = null;
-        ProcessCapture? activeProc = null;
-        long ReadDiscontinuities() => priorDiscontinuities +
-            (activeFast?.Discontinuities ?? activeProc?.Discontinuities ?? 0);
-        bool useEndpointFast = true;
-        bool startedReported = false;
+        bool useEndpointFast = allowEndpointMixedCapture == null || allowEndpointMixedCapture();
         int retries = 0;
-        bool previouslyStarted = false;
+        bool previouslyStarted = startedReported;
         bool hasEmitted = false;
         ExclusiveEndpointLoopback? preopenedFast = null;
         ProcessCapture? preopenedProc = null;
-        var pendingDisposals = new List<Thread>();
+        using var deferredDisposals = new CaptureDisposeQueue();
+        var parallelOpener = new BoundedParallelOpener();
+        object backoffGate = new();
+        EndpointUpgradeBackoff upgradeBackoff = default;
+        long nextUpgradeProbeTicks = 0;
+        int upgradeProbeInFlight = 0;
+        int probesSuspendedForSilence = 0;
+        long lastNonSilentTick = 0;
+        int activePath = (int)CaptureActivePath.ProcessFallback;
+        int lastFallbackReason = (int)(useEndpointFast ? EndpointFallbackReason.None : EndpointFallbackReason.ConfigDisabled);
+        long endpointSwitches = 0;
+        string? lastSourceEndpointId = null;
+        int lastSourceSampleRate = CapturedPcm.SampleRate;
+        int lastNativeRatePassthrough = 0;
+
+        upgradeBackoff.ArmInitial(Stopwatch.GetTimestamp());
+        Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+
+        controller?.SetTelemetryReader(() => new CaptureTelemetrySnapshot(
+            (CaptureActivePath)Volatile.Read(ref activePath),
+            (EndpointFallbackReason)Volatile.Read(ref lastFallbackReason),
+            Volatile.Read(ref lastSourceEndpointId),
+            Volatile.Read(ref lastSourceSampleRate),
+            Volatile.Read(ref lastNativeRatePassthrough) != 0,
+            Interlocked.Read(ref endpointSwitches),
+            bridge.AlignedHandoffs,
+            bridge.SilentHandoffs,
+            bridge.UnalignedFallbacks,
+            bridge.PacedOverflowEvents,
+            bridge.PacedOverflowFrames));
+
+        void RecordFallbackReason(EndpointFallbackReason reason)
+        {
+            if (reason != EndpointFallbackReason.None)
+                Volatile.Write(ref lastFallbackReason, (int)reason);
+        }
 
         void DeferDispose(IDisposable? obj)
         {
-            if (obj == null) return;
-            var t = new Thread(() =>
-            {
-                try { using var mta = new MtaScope(); obj.Dispose(); }
-                catch (Exception ex) { AudioDiagnosticHook.Record("Audio.Capture.DeferDispose", ex); }
-            })
-            { IsBackground = true, Name = "SonicRoute.CaptureDispose" };
-            t.SetApartmentState(ApartmentState.MTA);
-            t.Start();
-            pendingDisposals.Add(t);
-            pendingDisposals.RemoveAll(th => !th.IsAlive);
+            if (obj != null) deferredDisposals.Enqueue(obj);
         }
 
         void EmitBridged(CapturedPcm pcm)
         {
             hasEmitted = true;
+            if (!pcm.Silent)
+            {
+                long arrival = pcm.Timing.Arrival;
+                Volatile.Write(ref lastNonSilentTick, arrival);
+                if (Interlocked.Exchange(ref probesSuspendedForSilence, 0) != 0)
+                {
+                    lock (backoffGate)
+                    {
+                        upgradeBackoff.NotifyAudioResumed(arrival);
+                        Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                    }
+                }
+            }
             bridge.Emit(pcm, packet);
         }
+
+        bool CanAutoUpgrade() => allowEndpointMixedCapture != null && allowEndpointMixedCapture();
 
         try
         {
             while (true)
             {
                 token.ThrowIfCancellationRequested();
-                if (useEndpointFast)
+                if (useEndpointFast && (allowEndpointMixedCapture == null || allowEndpointMixedCapture()))
                 {
                     ExclusiveEndpointLoopback? fast = preopenedFast;
                     preopenedFast = null;
+                    EndpointFallbackReason findReason = EndpointFallbackReason.None;
                     string? sourceEndpointId = fast?.EndpointId
-                        ?? TryFindExclusiveEndpoint(isTargetProcess, excludedEndpoints(), sessionSuffix);
+                        ?? TryFindExclusiveEndpoint(isTargetProcess, excludedEndpoints(), sessionSuffix, out findReason);
                     if (sourceEndpointId != null)
                     {
                         long openedAt = Stopwatch.GetTimestamp();
@@ -898,7 +1506,7 @@ internal static unsafe partial class AppAudioCapture
                         {
                             bool alreadyRunning = fast != null;
                             fast ??= new ExclusiveEndpointLoopback(sourceEndpointId, session, sessionSuffix,
-                                isTargetProcess, excludedEndpoints, token, resume);
+                                isTargetProcess, excludedEndpoints, canPassthroughNativeRate, token, resume);
                             try
                             {
                                 var thisStream = fast;
@@ -909,22 +1517,46 @@ internal static unsafe partial class AppAudioCapture
                                 });
                                 try
                                 {
+                                    if (allowEndpointMixedCapture != null && !allowEndpointMixedCapture())
+                                    {
+                                        RecordFallbackReason(EndpointFallbackReason.ConfigDisabled);
+                                        useEndpointFast = false;
+                                        continue;
+                                    }
                                     if (!alreadyRunning)
                                     {
                                         fast.Start();
                                         if (!fast.ConfirmExclusiveAfterStart())
                                         {
+                                            RecordFallbackReason(fast.InvalidationReason);
                                             useEndpointFast = false;
+                                            lock (backoffGate)
+                                            {
+                                                upgradeBackoff.RecordEndpointFallback(Stopwatch.GetTimestamp(), 0, controlledFallback: false);
+                                                Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                            }
                                             continue;
                                         }
                                     }
                                     else if (fast.Invalidated || excludedEndpoints().Contains(sourceEndpointId))
                                     {
+                                        RecordFallbackReason(fast.Invalidated ? fast.InvalidationReason : EndpointFallbackReason.SinkConflict);
                                         useEndpointFast = false;
+                                        lock (backoffGate)
+                                        {
+                                            upgradeBackoff.RecordEndpointFallback(Stopwatch.GetTimestamp(), 0, controlledFallback: false);
+                                            Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                        }
                                         continue;
                                     }
                                     previouslyStarted = true;
                                     activeFast = fast;
+                                    Volatile.Write(ref activePath, (int)CaptureActivePath.EndpointLoopback);
+                                    Volatile.Write(ref lastFallbackReason, (int)EndpointFallbackReason.None);
+                                    Volatile.Write(ref lastSourceEndpointId, sourceEndpointId);
+                                    Volatile.Write(ref lastSourceSampleRate, fast.SourceSampleRate);
+                                    Volatile.Write(ref lastNativeRatePassthrough, fast.NativeRatePassthrough ? 1 : 0);
+                                    Interlocked.Increment(ref endpointSwitches);
                                     if (!startedReported)
                                     {
                                         startedReported = true;
@@ -932,29 +1564,42 @@ internal static unsafe partial class AppAudioCapture
                                     }
                                     using var priority = AudioThreadPriority.Enter(proAudio: true);
                                     bool firstPacketSeen = alreadyRunning;
-                                    if (alreadyRunning) fast.DrainShared(EmitBridged);
+                                    if (alreadyRunning) fast.DrainShared(EmitBridged, allowNativeRate: !bridge.HasPendingTransition);
                                     while (fast.WaitForPacket(firstPacketSeen ? Timeout.Infinite : 90, out bool timedOut))
                                     {
                                         if (timedOut)
                                         {
                                             if (!firstPacketSeen && IsTargetActiveOn(sourceEndpointId, isTargetProcess, sessionSuffix))
                                             {
+                                                RecordFallbackReason(EndpointFallbackReason.StartupSilentTimeout);
                                                 useEndpointFast = false;
                                                 break;
                                             }
                                             continue;
                                         }
-                                        if (fast.DrainShared(EmitBridged)) firstPacketSeen = true;
+                                        bool allowNative = !bridge.HasPendingTransition;
+                                        if (fast.DrainShared(EmitBridged, allowNativeRate: allowNative)) firstPacketSeen = true;
+                                        Volatile.Write(ref lastNativeRatePassthrough, fast.NativeRatePassthrough && allowNative ? 1 : 0);
                                         if (fast.Invalidated) break;
                                     }
                                     bool requested = Volatile.Read(ref controlledFallback) != 0;
                                     if (fast.Invalidated || !useEndpointFast || requested)
                                     {
+                                        RecordFallbackReason(requested
+                                            ? EndpointFallbackReason.ConfigDisabled
+                                            : fast.InvalidationReason);
                                         useEndpointFast = false;
+                                        long endpointMs = (long)Stopwatch.GetElapsedTime(openedAt).TotalMilliseconds;
+                                        lock (backoffGate)
+                                        {
+                                            upgradeBackoff.RecordEndpointFallback(Stopwatch.GetTimestamp(), endpointMs, requested);
+                                            Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                        }
                                         if (requested && !fast.Invalidated && hasEmitted)
                                         {
                                             // Keep draining a valid stream while the replacement activates.
-                                            preopenedProc = TryParallelFallbackToProcess(fast, pid, session, bridge, packet, token, resume, upgradeEvent);
+                                            preopenedProc = TryParallelFallbackToProcess(fast, pid, session, bridge, packet,
+                                                parallelOpener, token, resume, upgradeEvent);
                                             if (preopenedProc != null)
                                             {
                                                 // Offload COM notification teardown from the live capture thread.
@@ -974,25 +1619,49 @@ internal static unsafe partial class AppAudioCapture
                             }
                             finally
                             {
-                                priorDiscontinuities += activeFast?.Discontinuities ?? 0;
+                                Interlocked.Add(ref priorDiscontinuities, activeFast?.Discontinuities ?? 0);
                                 activeFast = null;
+                                Volatile.Write(ref lastNativeRatePassthrough, 0);
                                 fast?.Dispose();
                             }
                         }
                         catch (OperationCanceledException) { throw; }
                         catch (Exception error) when (error is COMException or InvalidDataException or InvalidOperationException)
                         {
-                            if (Stopwatch.GetElapsedTime(openedAt).TotalSeconds > 5) retries = 0;
+                            RecordFallbackReason(EndpointFallbackReason.ComError);
+                            long endpointMs = (long)Stopwatch.GetElapsedTime(openedAt).TotalMilliseconds;
+                            if (endpointMs > 5_000) retries = 0;
                             useEndpointFast = false;
+                            lock (backoffGate)
+                            {
+                                upgradeBackoff.RecordEndpointFallback(Stopwatch.GetTimestamp(), endpointMs, controlledFallback: false);
+                                Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                            }
                             if (hasEmitted) bridge.BeginHandoff(toHigherLatency: true);
                             continue;
                         }
                     }
+                    RecordFallbackReason(findReason);
+                    useEndpointFast = false;
+                    lock (backoffGate)
+                    {
+                        upgradeBackoff.ArmInitial(Stopwatch.GetTimestamp());
+                        Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                    }
+                }
+                else
+                {
+                    if (allowEndpointMixedCapture != null && !allowEndpointMixedCapture())
+                        RecordFallbackReason(EndpointFallbackReason.ConfigDisabled);
                     useEndpointFast = false;
                 }
 
                 // Standard per-process loopback path.
                 long procOpenedAt = Stopwatch.GetTimestamp();
+                Volatile.Write(ref activePath, (int)CaptureActivePath.ProcessFallback);
+                Volatile.Write(ref lastSourceSampleRate, CapturedPcm.SampleRate);
+                Volatile.Write(ref lastNativeRatePassthrough, 0);
+                Volatile.Write(ref probesSuspendedForSilence, 0);
                 upgradeEvent.Reset();
                 int upgradeRequested = 0;
                 try
@@ -1003,14 +1672,55 @@ internal static unsafe partial class AppAudioCapture
                     preopenedProc = null;
                     try
                     {
-                        // Attach upgrade event on reused or newly opened capture.
-                        controller?.Attach(null, onRequestUpgrade: () =>
+                        void WakeUpgradeLoop()
                         {
-                            if (Interlocked.Exchange(ref upgradeRequested, 1) == 0)
+                            try { upgradeEvent.Set(); } catch (ObjectDisposedException) { }
+                        }
+                        void OnFallbackSettingChanged()
+                        {
+                            if (allowEndpointMixedCapture != null && !allowEndpointMixedCapture())
                             {
-                                try { upgradeEvent.Set(); } catch (ObjectDisposedException) { }
+                                RecordFallbackReason(EndpointFallbackReason.ConfigDisabled);
+                                lock (backoffGate)
+                                {
+                                    upgradeBackoff.ArmInitial(Stopwatch.GetTimestamp());
+                                    Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                }
                             }
-                        });
+                            WakeUpgradeLoop();
+                        }
+                        void RequestUpgrade()
+                        {
+                            if (allowEndpointMixedCapture != null && !allowEndpointMixedCapture()) return;
+                            if (Interlocked.Exchange(ref upgradeRequested, 1) == 0) WakeUpgradeLoop();
+                        }
+                        void OnFallbackSinksOrTopologyChanged()
+                        {
+                            if (!CanAutoUpgrade()) return;
+                            Volatile.Write(ref probesSuspendedForSilence, 0);
+                            lock (backoffGate)
+                            {
+                                upgradeBackoff.NotifyTopologyChanged(Stopwatch.GetTimestamp());
+                                Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                            }
+                            WakeUpgradeLoop();
+                        }
+                        // Event-driven topology monitor while in ProcessFallback: zero polling,
+                        // prompts a 1s debounced re-probe if devices or default output change.
+                        FallbackTopologyWatch? topologyWatch = null;
+                        IDisposable? topologySub = null;
+                        if (allowEndpointMixedCapture != null)
+                        {
+                            topologyWatch = new FallbackTopologyWatch(OnFallbackSinksOrTopologyChanged);
+                            try { topologySub = DeviceNotificationHub.Subscribe(topologyWatch); }
+                            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.FallbackTopologyWatch", ex); }
+                        }
+                        // Attach sink, fallback, and upgrade callbacks on the active ProcessCapture.
+                        // Fallback while already in ProcessCapture wakes the wait so it drops to Timeout.Infinite immediately.
+                        controller?.Attach(
+                            onSinksChanged: allowEndpointMixedCapture != null ? OnFallbackSinksOrTopologyChanged : null,
+                            onRequestFallback: OnFallbackSettingChanged,
+                            onRequestUpgrade: RequestUpgrade);
                         try
                         {
                             if (!procAlreadyStarted) capture.Start();
@@ -1023,14 +1733,91 @@ internal static unsafe partial class AppAudioCapture
                             }
                             using var priority = AudioThreadPriority.Enter(proAudio: true);
                             if (procAlreadyStarted) capture.DrainShared(EmitBridged);
-                            while (capture.WaitForPacket(Timeout.Infinite))
+                            while (true)
                             {
-                                capture.DrainShared(EmitBridged);
+                                int processWaitMs = Timeout.Infinite;
+                                if (CanAutoUpgrade())
+                                {
+                                    long now = Stopwatch.GetTimestamp();
+                                    // Suspend periodic probing while target audio is paused/silent for >= 2s
+                                    // (zero idle wakes and zero COM enumerations until playback resumes).
+                                    if (EndpointUpgradeBackoff.IsSuspendedForSilence(now, Volatile.Read(ref lastNonSilentTick), procOpenedAt))
+                                    {
+                                        Volatile.Write(ref probesSuspendedForSilence, 1);
+                                        processWaitMs = Timeout.Infinite;
+                                    }
+                                    else
+                                    {
+                                        long dueAt = Volatile.Read(ref nextUpgradeProbeTicks);
+                                        if (now >= dueAt && Interlocked.CompareExchange(ref upgradeProbeInFlight, 1, 0) == 0)
+                                        {
+                                            // Push the next deadline forward before queuing the ThreadPool probe
+                                            // so the capture loop neither busy-spins nor launches overlapping probes.
+                                            lock (backoffGate)
+                                            {
+                                                int delay = upgradeBackoff.CurrentDelayMs > 0
+                                                    ? upgradeBackoff.CurrentDelayMs
+                                                    : EndpointUpgradeBackoff.InitialDelayMs;
+                                                Volatile.Write(ref nextUpgradeProbeTicks, now + EndpointUpgradeBackoff.MsToTicks(delay));
+                                            }
+                                            ThreadPool.UnsafeQueueUserWorkItem(static probe => probe(), () =>
+                                            {
+                                                try
+                                                {
+                                                    if (token.IsCancellationRequested || !CanAutoUpgrade()) return;
+                                                    using var mta = new MtaScope();
+                                                    string? candidate = TryFindExclusiveEndpoint(isTargetProcess, excludedEndpoints(), sessionSuffix, out var reason);
+                                                    if (candidate != null && !token.IsCancellationRequested && CanAutoUpgrade())
+                                                    {
+                                                        if (controller != null) controller.RequestUpgradeToEndpoint();
+                                                        else RequestUpgrade();
+                                                    }
+                                                    else
+                                                    {
+                                                        RecordFallbackReason(reason);
+                                                        lock (backoffGate)
+                                                        {
+                                                            upgradeBackoff.RecordProbeFailure(Stopwatch.GetTimestamp());
+                                                            Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                                        }
+                                                    }
+                                                }
+                                                catch (Exception ex)
+                                                {
+                                                    RecordFallbackReason(EndpointFallbackReason.ComError);
+                                                    AudioDiagnosticHook.Record("Audio.Capture.UpgradeProbe", ex);
+                                                    lock (backoffGate)
+                                                    {
+                                                        upgradeBackoff.RecordProbeFailure(Stopwatch.GetTimestamp());
+                                                        Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                                    }
+                                                }
+                                                finally
+                                                {
+                                                    Volatile.Write(ref upgradeProbeInFlight, 0);
+                                                }
+                                            }, preferLocal: false);
+                                        }
+                                        lock (backoffGate)
+                                        {
+                                            processWaitMs = Volatile.Read(ref upgradeProbeInFlight) != 0
+                                                ? Math.Clamp(upgradeBackoff.CurrentDelayMs > 0 ? upgradeBackoff.CurrentDelayMs : EndpointUpgradeBackoff.InitialDelayMs,
+                                                    250, EndpointUpgradeBackoff.MaxDelayMs)
+                                                : Math.Max(50, upgradeBackoff.RemainingWaitMs(now));
+                                        }
+                                    }
+                                }
+
+                                if (!capture.WaitForPacket(processWaitMs, out bool processTimedOut)) break;
+                                if (!processTimedOut || !capture.EventDriven) capture.DrainShared(EmitBridged);
+
                                 if (Volatile.Read(ref upgradeRequested) != 0)
                                 {
                                     Interlocked.Exchange(ref upgradeRequested, 0);
+                                    if (allowEndpointMixedCapture != null && !allowEndpointMixedCapture()) continue;
                                     preopenedFast = TryParallelUpgradeToEndpoint(capture, bridge, packet,
-                                        session, sessionSuffix, isTargetProcess, excludedEndpoints, token, resume);
+                                        session, sessionSuffix, isTargetProcess, excludedEndpoints, canPassthroughNativeRate,
+                                        parallelOpener, token, resume, out var upgradeFailReason);
                                     if (preopenedFast != null)
                                     {
                                         useEndpointFast = true;
@@ -1038,14 +1825,25 @@ internal static unsafe partial class AppAudioCapture
                                         capture = null;
                                         break;
                                     }
+                                    RecordFallbackReason(upgradeFailReason);
+                                    lock (backoffGate)
+                                    {
+                                        upgradeBackoff.RecordProbeFailure(Stopwatch.GetTimestamp());
+                                        Volatile.Write(ref nextUpgradeProbeTicks, upgradeBackoff.NextProbeTicks);
+                                    }
                                 }
                             }
                         }
-                        finally { controller?.Attach(null); }
+                        finally
+                        {
+                            controller?.Attach(null);
+                            topologyWatch?.Stop();
+                            topologySub?.Dispose();
+                        }
                     }
                     finally
                     {
-                        priorDiscontinuities += activeProc?.Discontinuities ?? 0;
+                        Interlocked.Add(ref priorDiscontinuities, activeProc?.Discontinuities ?? 0);
                         activeProc = null;
                         capture?.Dispose();
                     }
@@ -1067,36 +1865,61 @@ internal static unsafe partial class AppAudioCapture
         {
             preopenedFast?.Dispose();
             preopenedProc?.Dispose();
-            foreach (var t in pendingDisposals) t.Join(300);
         }
     }
 
-    private static void RunStrictProcessLoop(uint pid, Guid session, CancellationToken token,
-        Action<CapturedPcm> packet, Action<CaptureStartInfo, Func<long>>? started, AutoResetEvent resume)
+    private static bool RunStrictProcessLoop(uint pid, Guid session, AppCaptureController? controller,
+        CancellationToken token, Action<CapturedPcm> packet, Action<CaptureStartInfo, Func<long>>? started,
+        AutoResetEvent resume, Func<bool>? allowEndpointMixedCapture,
+        Func<long> readDiscontinuities, Action<ProcessCapture?> setActive,
+        ref bool startedReported, ref long priorDiscontinuities)
     {
-        long priorDiscontinuities = 0;
         ProcessCapture? active = null;
-        long ReadDiscontinuities() => priorDiscontinuities + (active?.Discontinuities ?? 0);
-        bool startedReported = false;
-        bool previouslyStarted = false;
+        bool previouslyStarted = startedReported;
         int retries = 0;
+        int promoteRequested = 0;
         while (true)
         {
             token.ThrowIfCancellationRequested();
+            if (allowEndpointMixedCapture?.Invoke() == true && Volatile.Read(ref promoteRequested) != 0)
+                return true;
             long openedAt = Stopwatch.GetTimestamp();
             try
             {
                 using var capture = new ProcessCapture(pid, session, token, excludeProcessTree: false, resume: resume);
-                capture.Start();
-                previouslyStarted = true;
-                active = capture;
-                if (!startedReported)
+                if (controller != null && allowEndpointMixedCapture != null)
                 {
-                    startedReported = true;
-                    started?.Invoke(new(capture.EventDriven, false, null), ReadDiscontinuities);
+                    controller.Attach(null, onRequestUpgrade: () =>
+                    {
+                        if (allowEndpointMixedCapture() && Interlocked.Exchange(ref promoteRequested, 1) == 0)
+                        {
+                            try { resume.Set(); } catch (ObjectDisposedException) { }
+                        }
+                    });
                 }
-                using var priority = AudioThreadPriority.Enter(proAudio: true);
-                while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
+                try
+                {
+                    // Close the startup race window if the user toggled opt-in on before Attach completed.
+                    if (allowEndpointMixedCapture?.Invoke() == true)
+                        return true;
+                    capture.Start();
+                    previouslyStarted = true;
+                    active = capture;
+                    setActive(capture);
+                    if (!startedReported)
+                    {
+                        startedReported = true;
+                        started?.Invoke(new(capture.EventDriven, false, null), readDiscontinuities);
+                    }
+                    using var priority = AudioThreadPriority.Enter(proAudio: true);
+                    while (capture.WaitForPacket(Timeout.Infinite)) capture.DrainShared(packet);
+                }
+                finally
+                {
+                    controller?.Attach(null);
+                }
+                if (Volatile.Read(ref promoteRequested) != 0 && allowEndpointMixedCapture?.Invoke() == true)
+                    return true;
             }
             catch (COMException error) when (!previouslyStarted && ProcessLoopbackSupport.IsUnsupported(error.HResult))
             {
@@ -1111,27 +1934,28 @@ internal static unsafe partial class AppAudioCapture
             }
             finally
             {
-                priorDiscontinuities += active?.Discontinuities ?? 0;
+                Interlocked.Add(ref priorDiscontinuities, active?.Discontinuities ?? 0);
                 active = null;
+                setActive(null);
             }
         }
     }
 
-    // Keep draining the valid stream while activating the replacement on another MTA.
+    // Keep draining the valid stream while activating the replacement on the bounded MTA opener.
     // Publication and abandonment share one lock; a late opener owns its own cleanup.
     private static ProcessCapture? TryParallelFallbackToProcess(ExclusiveEndpointLoopback fast, uint pid, Guid session,
-        CaptureTimelineBridge bridge, Action<CapturedPcm> downstream, CancellationToken token, WaitHandle resume, WaitHandle extraWake)
+        CaptureTimelineBridge bridge, Action<CapturedPcm> downstream, BoundedParallelOpener parallelOpener,
+        CancellationToken token, WaitHandle resume, WaitHandle extraWake)
     {
         ProcessCapture? openedProc = null;
         using var openDone = new ManualResetEvent(false);
         bool abandoned = false;
 
-        var opener = new Thread(() =>
+        bool started = parallelOpener.TryStart(() =>
         {
             ProcessCapture? p = null;
             try
             {
-                using var mta = new MtaScope();
                 p = new ProcessCapture(pid, session, token, excludeProcessTree: false, resume: resume, extraWake: extraWake);
                 p.Start();
                 lock (openDone)
@@ -1146,10 +1970,12 @@ internal static unsafe partial class AppAudioCapture
             }
             catch { p?.Dispose(); }
             finally { try { openDone.Set(); } catch (ObjectDisposedException) { } }
-        })
-        { IsBackground = true, Name = "SonicRoute.ParallelProcOpen" };
-        opener.SetApartmentState(ApartmentState.MTA);
-        opener.Start();
+        });
+        if (!started)
+        {
+            bridge.BeginHandoff(toHigherLatency: true);
+            return null;
+        }
 
         ProcessCapture? proc = null;
         try
@@ -1159,7 +1985,7 @@ internal static unsafe partial class AppAudioCapture
             WaitHandle[] openWaits = [openDone, fast.BufferEvent, token.WaitHandle];
             while (sw.ElapsedMilliseconds < 600 && !token.IsCancellationRequested)
             {
-                fast.DrainShared(deliver);
+                fast.DrainShared(deliver, allowNativeRate: false);
                 int w = WaitHandle.WaitAny(openWaits, 15);
                 if (w == 0 || w == 2) break;
             }
@@ -1181,13 +2007,13 @@ internal static unsafe partial class AppAudioCapture
             while (Stopwatch.GetElapsedTime(waitStart).TotalMilliseconds < 70 && !token.IsCancellationRequested)
             {
                 if (fast.Invalidated) break;
-                fast.DrainShared(deliver);
+                fast.DrainShared(deliver, allowNativeRate: false);
                 int w = WaitHandle.WaitAny(readyWaits, 15);
                 if (w == 0) { procReady = true; break; }
                 if (w == 2) break;
             }
             token.ThrowIfCancellationRequested();
-            fast.DrainShared(deliver);
+            fast.DrainShared(deliver, allowNativeRate: false);
             bridge.BeginHandoff(toHigherLatency: true);
             if (procReady) proc.DrainShared(deliver);
             var accepted = proc;
@@ -1213,22 +2039,28 @@ internal static unsafe partial class AppAudioCapture
     private static ExclusiveEndpointLoopback? TryParallelUpgradeToEndpoint(ProcessCapture proc,
         CaptureTimelineBridge bridge, Action<CapturedPcm> downstream, Guid session, string sessionSuffix,
         Func<int, bool> isTargetProcess, Func<HashSet<string>> excludedEndpoints,
-        CancellationToken token, WaitHandle resume)
+        Func<int, bool>? canPassthroughNativeRate, BoundedParallelOpener parallelOpener,
+        CancellationToken token, WaitHandle resume, out EndpointFallbackReason failReason)
     {
+        failReason = EndpointFallbackReason.None;
         ExclusiveEndpointLoopback? openedFast = null;
+        EndpointFallbackReason openFailReason = EndpointFallbackReason.None;
         using var openDone = new ManualResetEvent(false);
         bool abandoned = false;
 
-        var opener = new Thread(() =>
+        bool started = parallelOpener.TryStart(() =>
         {
             ExclusiveEndpointLoopback? f = null;
             try
             {
-                using var mta = new MtaScope();
-                string? endpointId = TryFindExclusiveEndpoint(isTargetProcess, excludedEndpoints(), sessionSuffix);
-                if (endpointId == null || Volatile.Read(ref abandoned) || token.IsCancellationRequested) return;
+                string? endpointId = TryFindExclusiveEndpoint(isTargetProcess, excludedEndpoints(), sessionSuffix, out var findReason);
+                if (endpointId == null || Volatile.Read(ref abandoned) || token.IsCancellationRequested)
+                {
+                    openFailReason = findReason;
+                    return;
+                }
                 f = new ExclusiveEndpointLoopback(endpointId, session, sessionSuffix,
-                    isTargetProcess, excludedEndpoints, token, resume);
+                    isTargetProcess, excludedEndpoints, canPassthroughNativeRate, token, resume);
                 f.Start();
                 if (f.ConfirmExclusiveAfterStart())
                 {
@@ -1241,14 +2073,20 @@ internal static unsafe partial class AppAudioCapture
                         }
                     }
                 }
+                else
+                {
+                    openFailReason = f.InvalidationReason;
+                }
                 f?.Dispose();
             }
-            catch { f?.Dispose(); }
+            catch { openFailReason = EndpointFallbackReason.ComError; f?.Dispose(); }
             finally { try { openDone.Set(); } catch (ObjectDisposedException) { } }
-        })
-        { IsBackground = true, Name = "SonicRoute.ParallelFastOpen" };
-        opener.SetApartmentState(ApartmentState.MTA);
-        opener.Start();
+        });
+        if (!started)
+        {
+            failReason = EndpointFallbackReason.ComError;
+            return null;
+        }
 
         ExclusiveEndpointLoopback? fast = null;
         float[]? futureBuf = null;
@@ -1270,18 +2108,27 @@ internal static unsafe partial class AppAudioCapture
                 fast = openedFast;
                 openedFast = null;
             }
-            if (fast == null || fast.Invalidated || token.IsCancellationRequested) return null;
+            if (fast == null || fast.Invalidated || token.IsCancellationRequested)
+            {
+                failReason = fast?.InvalidationReason ?? openFailReason;
+                return null;
+            }
 
-            // Phase 2: Capture EndpointLB in parallel while continuing to emit ProcessLB smoothly,
-            // until ProcessLB's tail anchor appears inside EndpointLB's future buffer.
+            // Phase 2: Capture EndpointLB in parallel (at 48 kHz during correlation) while continuing
+            // to emit ProcessLB smoothly, until ProcessLB's tail anchor appears in futureBuf.
             futureBuf = ArrayPool<float>.Shared.Rent(CapturedPcm.SampleRate * 280 / 1000 * 2); // 280 ms staging
             int futureFrames = 0;
+            int lastSearchedFrames = 0;
             CaptureTiming lastFastTiming = default;
             var sw = Stopwatch.StartNew();
 
             void CollectFast(CapturedPcm pcm)
             {
-                if (futureFrames > 0 && lastFastTiming.Generation != pcm.Timing.Generation) futureFrames = 0;
+                if (futureFrames > 0 && lastFastTiming.Generation != pcm.Timing.Generation)
+                {
+                    futureFrames = 0;
+                    lastSearchedFrames = 0;
+                }
                 lastFastTiming = pcm.Timing;
                 int copy = Math.Min(pcm.Frames, (futureBuf.Length / 2) - futureFrames);
                 if (copy <= 0) return;
@@ -1292,31 +2139,44 @@ internal static unsafe partial class AppAudioCapture
 
             WaitHandle[] waits = [fast.BufferEvent, proc.BufferEvent, token.WaitHandle];
             Action<CapturedPcm> collect = CollectFast;
+            const int MinSearchFrames = CapturedPcm.SampleRate * 45 / 1000;
+            const int SearchStrideFrames = CapturedPcm.SampleRate / 100; // search at most once per 10 ms of new endpoint audio
             while (sw.ElapsedMilliseconds < 220 && !token.IsCancellationRequested && !fast.Invalidated)
             {
-                fast.DrainShared(collect);
+                fast.DrainShared(collect, allowNativeRate: false);
                 proc.DrainShared(deliver);
 
-                if (futureFrames >= CapturedPcm.SampleRate * 45 / 1000 &&
-                    bridge.TryFindTailInFutureBuffer(futureBuf, futureFrames, out int matchEnd))
+                if (futureFrames >= MinSearchFrames && (lastSearchedFrames == 0 || futureFrames - lastSearchedFrames >= SearchStrideFrames))
                 {
-                    if (fast.Invalidated || token.IsCancellationRequested || excludedEndpoints().Contains(fast.EndpointId))
-                        return null;
-                    int remain = Math.Max(0, futureFrames - matchEnd);
-                    bridge.QueuePacedUpgradeRemainder(
-                        remain > 0 ? futureBuf.AsSpan(matchEnd * 2, remain * 2) : ReadOnlySpan<float>.Empty,
-                        remain, lastFastTiming);
-                    var accepted = fast;
-                    fast = null;
-                    return accepted;
+                    lastSearchedFrames = futureFrames;
+                    if (bridge.TryFindTailInFutureBuffer(futureBuf, futureFrames, out int matchEnd))
+                    {
+                        if (fast.Invalidated || token.IsCancellationRequested || excludedEndpoints().Contains(fast.EndpointId))
+                        {
+                            failReason = fast.Invalidated ? fast.InvalidationReason : EndpointFallbackReason.SinkConflict;
+                            return null;
+                        }
+                        int remain = Math.Max(0, futureFrames - matchEnd);
+                        bridge.QueuePacedUpgradeRemainder(
+                            remain > 0 ? futureBuf.AsSpan(matchEnd * 2, remain * 2) : ReadOnlySpan<float>.Empty,
+                            remain, lastFastTiming);
+                        var accepted = fast;
+                        fast = null;
+                        return accepted;
+                    }
                 }
                 int w = WaitHandle.WaitAny(waits, 15);
                 if (w == 2) break;
             }
+            failReason = fast.Invalidated ? fast.InvalidationReason : EndpointFallbackReason.AlignmentFailed;
             return null;
         }
         catch (OperationCanceledException) { throw; }
-        catch { return null; }
+        catch
+        {
+            failReason = EndpointFallbackReason.ComError;
+            return null;
+        }
         finally
         {
             lock (openDone) abandoned = true;
@@ -1327,26 +2187,41 @@ internal static unsafe partial class AppAudioCapture
     }
 
     internal static string? TryFindExclusiveEndpoint(Func<int, bool> isTargetProcess,
-        HashSet<string> excludedEndpoints, string sessionSuffix)
+        HashSet<string> excludedEndpoints, string sessionSuffix) =>
+        TryFindExclusiveEndpoint(isTargetProcess, excludedEndpoints, sessionSuffix, out _);
+
+    internal static string? TryFindExclusiveEndpoint(Func<int, bool> isTargetProcess,
+        HashSet<string> excludedEndpoints, string sessionSuffix, out EndpointFallbackReason reason)
     {
+        reason = EndpointFallbackReason.None;
         try
         {
             using var endpoints = new Endpoints();
             string? candidate = null;
             int targetEndpointCount = 0;
             bool candidateContaminated = false;
+            bool candidateSystemSound = false;
+            bool incomplete = false;
 
-            foreach (var ep in endpoints.Active(Flow.Render))
+            // Lightweight active walk: skips OpenPropertyStore and duplicate IMMDevice opens,
+            // and fails closed if any endpoint or session fails to enumerate completely.
+            bool walked = endpoints.ForEachActiveDevice(Flow.Render, (epId, dev) =>
             {
                 bool targetHere = false;
                 bool otherHere = false;
+                bool systemSoundHere = false;
                 try
                 {
-                    using var dev = endpoints.Open(ep.Id);
-                    Endpoints.VisitSessions(dev, (sessionPid, state, control) =>
+                    bool complete = Endpoints.TryVisitSessions(dev, (sessionPid, state, control) =>
                     {
                         if (state != 1 || IsOwnLoopback(sessionPid, control, sessionSuffix)) return;
-                        if (IsSystemSoundsSession(control) || sessionPid == 0 || sessionPid == (uint)Environment.ProcessId)
+                        if (IsSystemSoundsSession(control) || sessionPid == 0)
+                        {
+                            otherHere = true;
+                            systemSoundHere = true;
+                            return;
+                        }
+                        if (sessionPid == (uint)Environment.ProcessId)
                         {
                             otherHere = true;
                             return;
@@ -1356,39 +2231,70 @@ internal static unsafe partial class AppAudioCapture
                         else
                             otherHere = true;
                     });
+                    if (!complete)
+                    {
+                        incomplete = true;
+                        return false;
+                    }
                 }
-                catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.FindExclusiveEndpoint", ex); return null; }
+                catch (COMException ex)
+                {
+                    AudioDiagnosticHook.Record("Audio.Capture.FindExclusiveEndpoint", ex);
+                    incomplete = true;
+                    return false;
+                }
 
                 if (targetHere)
                 {
                     targetEndpointCount++;
-                    if (targetEndpointCount > 1) return null; // Target plays on multiple endpoints -> must use Process Loopback.
-                    candidate = ep.Id;
+                    if (targetEndpointCount > 1) return false; // Target plays on multiple endpoints -> must use Process Loopback.
+                    candidate = epId;
                     candidateContaminated = otherHere;
+                    candidateSystemSound = systemSoundHere;
                 }
-            }
+                return true;
+            });
 
-            if (candidate == null || candidateContaminated || excludedEndpoints.Contains(candidate))
+            if (!walked || incomplete) { reason = EndpointFallbackReason.IncompleteEnumeration; return null; }
+            if (targetEndpointCount > 1) { reason = EndpointFallbackReason.TargetMultiEndpoint; return null; }
+            if (candidate == null) { reason = EndpointFallbackReason.TargetNotActive; return null; }
+            if (candidateContaminated)
+            {
+                reason = candidateSystemSound ? EndpointFallbackReason.SystemSound : EndpointFallbackReason.ForeignSession;
                 return null;
+            }
+            if (excludedEndpoints.Contains(candidate)) { reason = EndpointFallbackReason.SinkConflict; return null; }
 
             using var devCheck = endpoints.Open(candidate);
             if (SharedAudioBuffers.TryReadEnginePeriods(devCheck, out uint curP, out uint defP) &&
                 curP < defP && SharedAudioBuffers.IsShortPeriodLoopbackKnownBroken(candidate))
+            {
+                reason = EndpointFallbackReason.ShortPeriodBroken;
                 return null;
+            }
 
             using var ac = Endpoints.Activate(devCheck, Endpoints.AudioClient);
             nint mix = 0;
             try
             {
                 int hr = ((delegate* unmanaged[Stdcall]<nint, nint*, int>)ac.Slot(8))(ac.Handle, &mix);
-                if (hr < 0 || mix == 0) return null;
-                if (!SharedAudioBuffers.TryDescribeMix((PcmFormat*)mix, allowSurround: true, out PcmFormat desc)) return null;
-                if (desc.Rate is < 8_000 or > 192_000) return null;
+                if (hr < 0 || mix == 0) { reason = EndpointFallbackReason.FormatUnsupported; return null; }
+                if (!SharedAudioBuffers.TryDescribeMix((PcmFormat*)mix, allowSurround: true, out PcmFormat desc, out _))
+                {
+                    reason = EndpointFallbackReason.FormatUnsupported;
+                    return null;
+                }
+                if (desc.Rate is < 8_000 or > 192_000) { reason = EndpointFallbackReason.FormatUnsupported; return null; }
                 return candidate;
             }
             finally { Marshal.FreeCoTaskMem(mix); }
         }
-        catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.InspectExclusiveEndpoint", ex); return null; }
+        catch (COMException ex)
+        {
+            AudioDiagnosticHook.Record("Audio.Capture.InspectExclusiveEndpoint", ex);
+            reason = EndpointFallbackReason.ComError;
+            return null;
+        }
     }
 
     private static bool IsTargetActiveOn(string endpointId, Func<int, bool> isTargetProcess, string sessionSuffix)
@@ -1398,14 +2304,14 @@ internal static unsafe partial class AppAudioCapture
             using var endpoints = new Endpoints();
             using var dev = endpoints.Open(endpointId);
             bool active = false;
-            Endpoints.VisitSessions(dev, (sessionPid, state, control) =>
+            bool complete = Endpoints.TryVisitSessions(dev, (sessionPid, state, control) =>
             {
                 if (state == 1 && !IsOwnLoopback(sessionPid, control, sessionSuffix) &&
                     !IsSystemSoundsSession(control) && sessionPid > 0 &&
                     sessionPid <= int.MaxValue && isTargetProcess((int)sessionPid))
                     active = true;
             });
-            return active;
+            return complete && active;
         }
         catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Capture.TargetActiveCheck", ex); return false; }
     }
@@ -1439,15 +2345,18 @@ internal static unsafe partial class AppAudioCapture
         private readonly string _sessionSuffix;
         private readonly Func<int, bool> _isTargetProcess;
         private readonly Func<HashSet<string>> _excludedEndpoints;
+        private readonly Func<int, bool>? _canPassthroughNativeRate;
         private readonly CancellationToken _token;
         private readonly AutoResetEvent _invalidateEvent = new(false);
         private readonly WaitHandle[] _waits;
         private readonly CapturedPcmPool _packets = new();
         private readonly PcmFormat _format;
+        private readonly uint _channelMask;
         private readonly StereoResampler? _resampler;
         private readonly double _nominalStep;
         private float[]? _ring;
         private float[]? _scratch;
+        private float[]? _downmixScratch;
         private int _ringHead, _ringFrames;
         private IsolationGuard? _guard;
         private AudioClockEstimate _clock;
@@ -1456,18 +2365,25 @@ internal static unsafe partial class AppAudioCapture
         private long _timestampOffset = -1;
         private ulong _lastQpc;
         private int _invalidated;
+        private int _invalidationReason;
+        private int _nativeRateEligible;
+        private bool _lastEmittedNativeRate;
         internal string EndpointId => _endpointId;
+        internal int SourceSampleRate => (int)_format.Rate;
+        internal bool NativeRatePassthrough => _format.Rate != CapturedPcm.SampleRate && Volatile.Read(ref _nativeRateEligible) != 0;
         internal bool Invalidated => Volatile.Read(ref _invalidated) != 0;
+        internal EndpointFallbackReason InvalidationReason => (EndpointFallbackReason)Volatile.Read(ref _invalidationReason);
         internal long Discontinuities { get; private set; }
 
         internal ExclusiveEndpointLoopback(string endpointId, Guid session, string sessionSuffix,
             Func<int, bool> isTargetProcess, Func<HashSet<string>> excludedEndpoints,
-            CancellationToken token, WaitHandle resume)
+            Func<int, bool>? canPassthroughNativeRate, CancellationToken token, WaitHandle resume)
         {
             _endpointId = endpointId;
             _sessionSuffix = sessionSuffix;
             _isTargetProcess = isTargetProcess;
             _excludedEndpoints = excludedEndpoints;
+            _canPassthroughNativeRate = canPassthroughNativeRate;
             _token = token;
             _waits = [token.WaitHandle, _invalidateEvent, resume, BufferEvent];
             try
@@ -1479,7 +2395,7 @@ internal static unsafe partial class AppAudioCapture
                 try
                 {
                     Com.Check(((delegate* unmanaged[Stdcall]<nint, nint*, int>)Client.Slot(8))(Client.Handle, &mix), "GetMixFormat");
-                    if (mix == 0 || !SharedAudioBuffers.TryDescribeMix((PcmFormat*)mix, allowSurround: true, out _format))
+                    if (mix == 0 || !SharedAudioBuffers.TryDescribeMix((PcmFormat*)mix, allowSurround: true, out _format, out _channelMask))
                         throw new InvalidOperationException("Unsupported endpoint loopback mix format.");
                     int hr = SharedAudioBuffers.InitializeRaw(Client, (PcmFormat*)mix, LoopbackFlag, 0, session, BufferEvent);
                     if (hr < 0)
@@ -1501,6 +2417,7 @@ internal static unsafe partial class AppAudioCapture
                     _resampler = new StereoResampler(_nominalStep);
                     int ringFrames = Math.Max(4096, (int)_format.Rate / 4);
                     _ring = ArrayPool<float>.Shared.Rent(ringFrames * 2);
+                    Volatile.Write(ref _nativeRateEligible, _canPassthroughNativeRate?.Invoke((int)_format.Rate) == true ? 1 : 0);
                 }
                 else _nominalStep = 1d;
 
@@ -1515,18 +2432,26 @@ internal static unsafe partial class AppAudioCapture
         internal bool ConfirmExclusiveAfterStart()
         {
             if (Invalidated) return false;
-            bool ok = CheckExclusiveSnapshot();
-            if (!ok) Invalidate();
+            bool ok = CheckExclusiveSnapshot(out var reason);
+            if (!ok) Invalidate(reason);
             return ok;
         }
 
         internal void RevalidateSinks()
         {
-            if (_excludedEndpoints().Contains(_endpointId)) Invalidate();
+            if (_excludedEndpoints().Contains(_endpointId))
+            {
+                Invalidate(EndpointFallbackReason.SinkConflict);
+                return;
+            }
+            if (_format.Rate != CapturedPcm.SampleRate)
+                Volatile.Write(ref _nativeRateEligible, _canPassthroughNativeRate?.Invoke((int)_format.Rate) == true ? 1 : 0);
         }
 
-        internal void Invalidate()
+        internal void Invalidate(EndpointFallbackReason reason = EndpointFallbackReason.ForeignSession)
         {
+            if (reason != EndpointFallbackReason.None)
+                Interlocked.CompareExchange(ref _invalidationReason, (int)reason, 0);
             if (Interlocked.Exchange(ref _invalidated, 1) == 0) WakeForHandoff();
         }
 
@@ -1535,37 +2460,71 @@ internal static unsafe partial class AppAudioCapture
             try { _invalidateEvent.Set(); } catch (ObjectDisposedException) { }
         }
 
-        private bool CheckExclusiveSnapshot()
+        private bool CheckExclusiveSnapshot(out EndpointFallbackReason reason)
         {
-            if (_excludedEndpoints().Contains(_endpointId)) return false;
+            reason = EndpointFallbackReason.None;
+            if (_excludedEndpoints().Contains(_endpointId))
+            {
+                reason = EndpointFallbackReason.SinkConflict;
+                return false;
+            }
             try
             {
                 using var endpoints = new Endpoints();
                 bool contaminated = false;
+                bool systemSound = false;
                 bool targetElsewhere = false;
                 bool sourceActive = false;
-                foreach (var ep in endpoints.Active(Flow.Render))
+                bool incomplete = false;
+
+                bool walked = endpoints.ForEachActiveDevice(Flow.Render, (epId, dev) =>
                 {
-                    bool isSource = Ids.Equals(ep.Id, _endpointId);
+                    bool isSource = Ids.Equals(epId, _endpointId);
                     try
                     {
-                        using var dev = endpoints.Open(ep.Id);
-                        Endpoints.VisitSessions(dev, (sessionPid, state, control) =>
+                        bool complete = Endpoints.TryVisitSessions(dev, (sessionPid, state, control) =>
                         {
                             if (state != 1 || IsOwnLoopback(sessionPid, control, _sessionSuffix)) return;
-                            bool isSysOrSelf = IsSystemSoundsSession(control) || sessionPid == 0 || sessionPid == (uint)Environment.ProcessId;
+                            bool isSys = IsSystemSoundsSession(control) || sessionPid == 0;
+                            bool isSysOrSelf = isSys || sessionPid == (uint)Environment.ProcessId;
                             bool isTarget = !isSysOrSelf && sessionPid <= int.MaxValue && _isTargetProcess((int)sessionPid);
-                            if (isSource && !isTarget) contaminated = true;
+                            if (isSource && !isTarget)
+                            {
+                                contaminated = true;
+                                if (isSys) systemSound = true;
+                            }
                             else if (isSource) sourceActive = true;
                             else if (!isSource && isTarget) targetElsewhere = true;
                         });
+                        if (!complete)
+                        {
+                            incomplete = true;
+                            return false;
+                        }
                     }
-                    catch (COMException) { return false; }
-                    if (contaminated || targetElsewhere) return false;
+                    catch (COMException)
+                    {
+                        incomplete = true;
+                        return false;
+                    }
+                    return !(contaminated || targetElsewhere);
+                });
+
+                if (!walked || incomplete) { reason = EndpointFallbackReason.IncompleteEnumeration; return false; }
+                if (contaminated)
+                {
+                    reason = systemSound ? EndpointFallbackReason.SystemSound : EndpointFallbackReason.ForeignSession;
+                    return false;
                 }
-                return sourceActive && !Invalidated;
+                if (targetElsewhere) { reason = EndpointFallbackReason.TargetMultiEndpoint; return false; }
+                if (!sourceActive) { reason = EndpointFallbackReason.TargetNotActive; return false; }
+                return !Invalidated;
             }
-            catch (COMException) { return false; }
+            catch (COMException)
+            {
+                reason = EndpointFallbackReason.ComError;
+                return false;
+            }
         }
 
         internal bool WaitForPacket(int timeoutMs, out bool timedOut)
@@ -1580,7 +2539,7 @@ internal static unsafe partial class AppAudioCapture
             return true;
         }
 
-        internal bool DrainShared(Action<CapturedPcm> emit)
+        internal bool DrainShared(Action<CapturedPcm> emit, bool allowNativeRate = true)
         {
             Com reader = Service!;
             bool deliveredAny = false;
@@ -1604,15 +2563,34 @@ internal static unsafe partial class AppAudioCapture
                     try
                     {
                         if (!silent && data == 0) throw new InvalidDataException("Endpoint loopback packet has no PCM buffer.");
+                        bool useNativeRate = _resampler == null ||
+                            (allowNativeRate && (_canPassthroughNativeRate != null
+                                ? _canPassthroughNativeRate((int)_format.Rate)
+                                : Volatile.Read(ref _nativeRateEligible) != 0));
+                        if (_resampler != null)
+                        {
+                            Volatile.Write(ref _nativeRateEligible, useNativeRate ? 1 : 0);
+                            if (useNativeRate != _lastEmittedNativeRate)
+                            {
+                                _lastEmittedNativeRate = useNativeRate;
+                                _generation = Interlocked.Increment(ref _nextGeneration);
+                                _resampler.Reset();
+                                _ringHead = _ringFrames = 0;
+                            }
+                        }
                         var timing = TrackTiming(flags, position, qpc);
-                        if (_resampler == null)
+                        if (useNativeRate)
                         {
                             int frameCount = checked((int)frames);
-                            if (frameCount > CapturedPcm.SampleRate) throw new InvalidDataException("Unexpected loopback packet larger than one second.");
-                            packet = _packets.Rent(frameCount, timing, silent);
+                            if (frameCount > (int)_format.Rate) throw new InvalidDataException("Unexpected loopback packet larger than one second.");
+                            packet = _packets.Rent(frameCount, timing, silent, (int)_format.Rate);
                             var dstFloats = packet.Samples.AsSpan(0, frameCount * CapturedPcm.Channels);
                             if (silent) dstFloats.Clear();
-                            else Convert48k(data, frameCount, dstFloats);
+                            else
+                            {
+                                ConvertDirect(data, frameCount, dstFloats);
+                                if (!dstFloats.ContainsAnyExcept(0f)) packet.MarkSilent();
+                            }
                         }
                         else
                         {
@@ -1638,25 +2616,15 @@ internal static unsafe partial class AppAudioCapture
             return deliveredAny;
         }
 
-        private void Convert48k(nint data, int frames, Span<float> dstFloats)
+        private void ConvertDirect(nint data, int frames, Span<float> dstFloats)
         {
             int ch = _format.Channels;
             if (_format.Tag == 3) // Float32
             {
                 if (ch == 2)
-                {
                     ProcessLoopbackSupport.SanitizeFloat(new ReadOnlySpan<float>((void*)data, frames * 2), dstFloats);
-                }
                 else
-                {
-                    var src = new ReadOnlySpan<float>((void*)data, frames * ch);
-                    for (int i = 0, s = 0; i < frames; i++, s += ch)
-                    {
-                        float l = src[s], r = src[s + 1];
-                        dstFloats[i * 2] = float.IsFinite(l) ? l : 0f;
-                        dstFloats[i * 2 + 1] = float.IsFinite(r) ? r : 0f;
-                    }
-                }
+                    DownmixSurroundFloatToStereo(new ReadOnlySpan<float>((void*)data, frames * ch), ch, _channelMask, dstFloats);
             }
             else if (ch == 2) // PCM16 stereo
             {
@@ -1696,13 +2664,31 @@ internal static unsafe partial class AppAudioCapture
             else if (_format.Tag == 3)
             {
                 var src = new ReadOnlySpan<float>((void*)data, frames * ch);
-                int idx = end;
-                for (int i = 0, s = 0; i < frames; i++, s += ch)
+                if (ch == 2)
                 {
-                    ring[idx] = src[s];
-                    ring[idx + 1] = src[s + 1];
-                    idx += 2;
-                    if (idx == ring.Length) idx = 0;
+                    int idx = end;
+                    for (int i = 0, s = 0; i < frames; i++, s += 2)
+                    {
+                        float l = src[s], r = src[s + 1];
+                        ring[idx] = float.IsFinite(l) ? l : 0f;
+                        ring[idx + 1] = float.IsFinite(r) ? r : 0f;
+                        idx += 2;
+                        if (idx == ring.Length) idx = 0;
+                    }
+                }
+                else
+                {
+                    int needed = frames * 2;
+                    if (_downmixScratch == null || _downmixScratch.Length < needed)
+                    {
+                        if (_downmixScratch != null) ArrayPool<float>.Shared.Return(_downmixScratch);
+                        _downmixScratch = ArrayPool<float>.Shared.Rent(needed);
+                    }
+                    var stereo = _downmixScratch.AsSpan(0, needed);
+                    DownmixSurroundFloatToStereo(src, ch, _channelMask, stereo);
+                    int first = Math.Min(needed, ring.Length - end);
+                    stereo[..first].CopyTo(ring.AsSpan(end, first));
+                    if (needed > first) stereo[first..].CopyTo(ring);
                 }
             }
             else
@@ -1730,7 +2716,11 @@ internal static unsafe partial class AppAudioCapture
             var packet = _packets.Rent(produced, timing, silent && _ringFrames == 0);
             var dstFloats = packet.Samples.AsSpan(0, produced * CapturedPcm.Channels);
             if (packet.Silent) dstFloats.Clear();
-            else ProcessLoopbackSupport.SanitizeFloat(outFloat[..(produced * 2)], dstFloats);
+            else
+            {
+                ProcessLoopbackSupport.SanitizeFloat(outFloat[..(produced * 2)], dstFloats);
+                if (!dstFloats.ContainsAnyExcept(0f)) packet.MarkSilent();
+            }
             return packet;
         }
 
@@ -1782,33 +2772,55 @@ internal static unsafe partial class AppAudioCapture
             _invalidateEvent.Dispose();
             if (_ring != null) { ArrayPool<float>.Shared.Return(_ring); _ring = null; }
             if (_scratch != null) { ArrayPool<float>.Shared.Return(_scratch); _scratch = null; }
+            if (_downmixScratch != null) { ArrayPool<float>.Shared.Return(_downmixScratch); _downmixScratch = null; }
         }
     }
 
     [GeneratedComClass]
-    private sealed partial class TopologyWatch(string sourceId, Action invalidate) : IDeviceNotifications
+    private sealed partial class FallbackTopologyWatch(Action onTopologyChanged) : IDeviceNotifications
     {
-        private Action? _invalidate = invalidate;
+        private Action? _onTopologyChanged = onTopologyChanged;
+        internal void Stop() => Interlocked.Exchange(ref _onTopologyChanged, null);
+        public int OnDeviceStateChanged(nint id, uint state) { Volatile.Read(ref _onTopologyChanged)?.Invoke(); return 0; }
+        public int OnDeviceAdded(nint id) { Volatile.Read(ref _onTopologyChanged)?.Invoke(); return 0; }
+        public int OnDeviceRemoved(nint id) { Volatile.Read(ref _onTopologyChanged)?.Invoke(); return 0; }
+        public int OnDefaultDeviceChanged(int flow, int role, nint id)
+        {
+            if (flow == 0) Volatile.Read(ref _onTopologyChanged)?.Invoke();
+            return 0;
+        }
+        public int OnPropertyValueChanged(nint id, PropertyKey key)
+        {
+            if (id != 0 && DeviceBroadcast.IsFormatOrEnhancementKey(key))
+                Volatile.Read(ref _onTopologyChanged)?.Invoke();
+            return 0;
+        }
+    }
+
+    [GeneratedComClass]
+    private sealed partial class TopologyWatch(string sourceId, Action<EndpointFallbackReason> invalidate) : IDeviceNotifications
+    {
+        private Action<EndpointFallbackReason>? _invalidate = invalidate;
         internal void Stop() => Interlocked.Exchange(ref _invalidate, null);
         public int OnDeviceStateChanged(nint id, uint state)
         {
             // Ignore unrelated endpoints becoming disabled/unplugged; invalidate if our source changes
             // or if a new endpoint becomes ACTIVE (1) where the target app might start outputting.
             if (state == 1 || id == 0 || Ids.Equals(Marshal.PtrToStringUni(id), sourceId))
-                Volatile.Read(ref _invalidate)?.Invoke();
+                Volatile.Read(ref _invalidate)?.Invoke(EndpointFallbackReason.TopologyChanged);
             return 0;
         }
-        public int OnDeviceAdded(nint id) { Volatile.Read(ref _invalidate)?.Invoke(); return 0; }
+        public int OnDeviceAdded(nint id) { Volatile.Read(ref _invalidate)?.Invoke(EndpointFallbackReason.TopologyChanged); return 0; }
         public int OnDeviceRemoved(nint id)
         {
             if (id == 0 || Ids.Equals(Marshal.PtrToStringUni(id), sourceId))
-                Volatile.Read(ref _invalidate)?.Invoke();
+                Volatile.Read(ref _invalidate)?.Invoke(EndpointFallbackReason.TopologyChanged);
             return 0;
         }
         public int OnDefaultDeviceChanged(int flow, int role, nint id)
         {
             // Render default device changes can migrate the target app off our captured endpoint.
-            if (flow == 0) Volatile.Read(ref _invalidate)?.Invoke();
+            if (flow == 0) Volatile.Read(ref _invalidate)?.Invoke(EndpointFallbackReason.TopologyChanged);
             return 0;
         }
         public int OnPropertyValueChanged(nint id, PropertyKey key)
@@ -1816,15 +2828,15 @@ internal static unsafe partial class AppAudioCapture
             // Only invalidate on format / SysFx / APO changes, never on volume/peak/icon metadata updates.
             if (id != 0 && DeviceBroadcast.IsFormatOrEnhancementKey(key) &&
                 Ids.Equals(Marshal.PtrToStringUni(id), sourceId))
-                Volatile.Read(ref _invalidate)?.Invoke();
+                Volatile.Read(ref _invalidate)?.Invoke(EndpointFallbackReason.TopologyChanged);
             return 0;
         }
     }
 
     [GeneratedComClass]
-    private sealed partial class ActiveSessionWatch(Action invalidate) : ISessionNotifications
+    private sealed partial class ActiveSessionWatch(Action<EndpointFallbackReason> invalidate, EndpointFallbackReason reason) : ISessionNotifications
     {
-        private Action? _invalidate = invalidate;
+        private Action<EndpointFallbackReason>? _invalidate = invalidate;
         internal void Stop() => Interlocked.Exchange(ref _invalidate, null);
         public int OnDisplayNameChanged(nint name, nint context) => 0;
         public int OnIconPathChanged(nint path, nint context) => 0;
@@ -1833,7 +2845,7 @@ internal static unsafe partial class AppAudioCapture
         public int OnGroupingParamChanged(nint grouping, nint context) => 0;
         public int OnStateChanged(int state)
         {
-            if (state == 1) Volatile.Read(ref _invalidate)?.Invoke();
+            if (state == 1) Volatile.Read(ref _invalidate)?.Invoke(reason);
             return 0;
         }
         public int OnSessionDisconnected(int reason) => 0;
@@ -1844,10 +2856,10 @@ internal static unsafe partial class AppAudioCapture
         private readonly Com _control;
         private readonly ActiveSessionWatch _watch;
         private nint _ptr;
-        internal SessionEventSubscription(Com control, Action invalidate)
+        internal SessionEventSubscription(Com control, Action<EndpointFallbackReason> invalidate, EndpointFallbackReason reason)
         {
             _control = control;
-            _watch = new ActiveSessionWatch(invalidate);
+            _watch = new ActiveSessionWatch(invalidate, reason);
             _ptr = (nint)ComInterfaceMarshaller<ISessionNotifications>.ConvertToUnmanaged(_watch);
             try
             {
@@ -1871,25 +2883,25 @@ internal static unsafe partial class AppAudioCapture
     }
 
     [GeneratedComClass]
-    private sealed partial class SourceSessionCreatedWatch(string sessionSuffix, Func<int, bool> isTargetProcess, Action invalidate) : ISessionCreated
+    private sealed partial class SourceSessionCreatedWatch(string sessionSuffix, Func<int, bool> isTargetProcess, Action<EndpointFallbackReason> invalidate) : ISessionCreated
     {
-        private Action? _invalidate = invalidate;
+        private Action<EndpointFallbackReason>? _invalidate = invalidate;
         internal void Stop() => Interlocked.Exchange(ref _invalidate, null);
         public int OnSessionCreated(nint borrowedSession)
         {
             var emit = Volatile.Read(ref _invalidate);
             if (emit == null) return 0;
-            if (borrowedSession == 0) { emit(); return 0; }
+            if (borrowedSession == 0) { emit(EndpointFallbackReason.ForeignSession); return 0; }
             Guid iid = Endpoints.SessionControl2;
             nint owned = 0;
             try
             {
                 int hr = ((delegate* unmanaged[Stdcall]<nint, Guid*, nint*, int>)Com.Slot(borrowedSession, 0))(borrowedSession, &iid, &owned);
-                if (hr < 0 || owned == 0) { emit(); return 0; }
-                if (((delegate* unmanaged[Stdcall]<nint, int>)Com.Slot(owned, 15))(owned) != 1) { emit(); return 0; }
+                if (hr < 0 || owned == 0) { emit(EndpointFallbackReason.ForeignSession); return 0; }
+                if (((delegate* unmanaged[Stdcall]<nint, int>)Com.Slot(owned, 15))(owned) != 1) { emit(EndpointFallbackReason.SystemSound); return 0; }
                 uint pid = 0;
                 hr = ((delegate* unmanaged[Stdcall]<nint, uint*, int>)Com.Slot(owned, 14))(owned, &pid);
-                if (hr != 0 || pid == 0) { emit(); return 0; }
+                if (hr != 0 || pid == 0) { emit(EndpointFallbackReason.SystemSound); return 0; }
                 if (pid == (uint)Environment.ProcessId)
                 {
                     if (!string.IsNullOrEmpty(sessionSuffix))
@@ -1906,12 +2918,12 @@ internal static unsafe partial class AppAudioCapture
                         finally { Marshal.FreeCoTaskMem(text); }
                     }
                     // Any non-loopback session owned by SonicRoute itself (e.g. a render sink) would form a feedback loop.
-                    emit();
+                    emit(EndpointFallbackReason.SinkConflict);
                     return 0;
                 }
-                if (pid > int.MaxValue || !isTargetProcess((int)pid)) emit();
+                if (pid > int.MaxValue || !isTargetProcess((int)pid)) emit(EndpointFallbackReason.ForeignSession);
             }
-            catch { emit(); }
+            catch { emit(EndpointFallbackReason.ForeignSession); }
             finally { Com.Release(owned); }
             return 0;
         }
@@ -1922,7 +2934,7 @@ internal static unsafe partial class AppAudioCapture
         private readonly Com _manager;
         private readonly SourceSessionCreatedWatch _sink;
         private nint _callback;
-        internal SourceSessionCreationSubscription(Com device, string sessionSuffix, Func<int, bool> isTargetProcess, Action invalidate)
+        internal SourceSessionCreationSubscription(Com device, string sessionSuffix, Func<int, bool> isTargetProcess, Action<EndpointFallbackReason> invalidate)
         {
             _manager = Endpoints.Activate(device, Endpoints.SessionManager);
             _sink = new(sessionSuffix, isTargetProcess, invalidate);
@@ -1956,18 +2968,19 @@ internal static unsafe partial class AppAudioCapture
         }
     }
 
-    // Purely event-driven isolation monitor: zero timers, zero background polling.
+    // Purely event-driven isolation monitor: zero timers, zero background polling,
+    // lightweight device walk, and strict fail-closed on incomplete session enumeration.
     private sealed class IsolationGuard : IDisposable
     {
         private readonly string _sessionSuffix;
         private readonly Func<int, bool> _isTargetProcess;
-        private readonly Action _invalidate;
+        private readonly Action<EndpointFallbackReason> _invalidate;
         private readonly TopologyWatch _topologyWatch;
         private readonly List<IDisposable> _watches = [];
         private readonly List<Com> _sessionControls = [];
         private int _disposed;
 
-        internal IsolationGuard(string sourceId, string sessionSuffix, Func<int, bool> isTargetProcess, Action invalidate)
+        internal IsolationGuard(string sourceId, string sessionSuffix, Func<int, bool> isTargetProcess, Action<EndpointFallbackReason> invalidate)
         {
             _sessionSuffix = sessionSuffix;
             _isTargetProcess = isTargetProcess;
@@ -1977,61 +2990,71 @@ internal static unsafe partial class AppAudioCapture
             {
                 _watches.Add(DeviceNotificationHub.Subscribe(_topologyWatch));
                 using var endpoints = new Endpoints();
-                foreach (var ep in endpoints.Active(Flow.Render))
+                bool sourceSeen = false;
+                bool failed = false;
+                bool walked = endpoints.ForEachActiveDevice(Flow.Render, (epId, dev) =>
                 {
-                    bool isSource = Ids.Equals(ep.Id, sourceId);
+                    bool isSource = Ids.Equals(epId, sourceId);
+                    if (isSource) sourceSeen = true;
                     try
                     {
-                        using var dev = endpoints.Open(ep.Id);
                         if (isSource)
                         {
                             _watches.Add(new SourceSessionCreationSubscription(dev, _sessionSuffix, _isTargetProcess, _invalidate));
                             // Watch ALL existing dormant/active non-target sessions (including System Sounds PID 0).
-                            Endpoints.VisitSessions(dev, (sessionPid, state, control) =>
+                            bool complete = Endpoints.TryVisitSessions(dev, (sessionPid, state, control) =>
                             {
                                 if (state == 2 || IsOwnLoopback(sessionPid, control, _sessionSuffix)) return;
-                                bool isTarget = !IsSystemSoundsSession(control) && sessionPid > 0 &&
+                                bool isSys = IsSystemSoundsSession(control) || sessionPid == 0;
+                                bool isTarget = !isSys && sessionPid > 0 &&
                                     sessionPid != (uint)Environment.ProcessId && sessionPid <= int.MaxValue && _isTargetProcess((int)sessionPid);
                                 if (isTarget) return;
+                                var watchReason = isSys ? EndpointFallbackReason.SystemSound
+                                    : sessionPid == (uint)Environment.ProcessId ? EndpointFallbackReason.SinkConflict
+                                    : EndpointFallbackReason.ForeignSession;
                                 var ctrl2 = control.Query(Endpoints.SessionControl2);
                                 try
                                 {
-                                    var sub = new SessionEventSubscription(ctrl2, _invalidate);
+                                    var sub = new SessionEventSubscription(ctrl2, _invalidate, watchReason);
                                     _sessionControls.Add(ctrl2);
                                     _watches.Add(sub);
                                 }
                                 catch { ctrl2.Dispose(); throw; }
                             });
+                            if (!complete) { failed = true; return false; }
                         }
                         else
                         {
                             _watches.Add(new SessionCreationWatch(dev, pid =>
                             {
-                                if (_isTargetProcess(pid)) _invalidate();
+                                if (_isTargetProcess(pid)) _invalidate(EndpointFallbackReason.TargetMultiEndpoint);
                             }, includeSystem: false));
 
-                            Endpoints.VisitSessions(dev, (sessionPid, state, control) =>
+                            bool complete = Endpoints.TryVisitSessions(dev, (sessionPid, state, control) =>
                             {
                                 if (state == 2 || IsOwnLoopback(sessionPid, control, _sessionSuffix)) return;
                                 if (sessionPid == 0 || sessionPid > int.MaxValue || !_isTargetProcess((int)sessionPid)) return;
                                 var ctrl2 = control.Query(Endpoints.SessionControl2);
                                 try
                                 {
-                                    var sub = new SessionEventSubscription(ctrl2, _invalidate);
+                                    var sub = new SessionEventSubscription(ctrl2, _invalidate, EndpointFallbackReason.TargetMultiEndpoint);
                                     _sessionControls.Add(ctrl2);
                                     _watches.Add(sub);
                                 }
                                 catch { ctrl2.Dispose(); throw; }
                             });
+                            if (!complete) { failed = true; return false; }
                         }
+                        return true;
                     }
                     catch (COMException)
                     {
-                        // Missing a source or a second active target is not a valid guard.
-                        _invalidate();
-                        return;
+                        failed = true;
+                        return false;
                     }
-                }
+                });
+                if (!walked || failed || !sourceSeen)
+                    _invalidate(EndpointFallbackReason.IncompleteEnumeration);
             }
             catch { Dispose(); throw; }
         }

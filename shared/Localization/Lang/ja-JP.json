@@ -322,6 +322,8 @@
   "St.ExperimentalModeHint": "実験機能を有効化（一部は再起動後に反映）",
   "St.ExperimentalMic": "マイクオプション",
   "St.ExperimentalMicHint": "録音デバイスの設定と、デバイスを切り替えるショートカットを有効にします。",
+  "St.EndpointLoopback": "Endpoint Loopback（実験的）",
+  "St.EndpointLoopbackHint": "対象アプリが排他出力デバイスを使用するとき、Endpoint Loopback で転送遅延の低減を試みます。Windows の非同期セッション通知の制限により、別のアプリやシステム音が切り替わる瞬間に短時間混音したり、プロセス分離モードへ自動的に戻ることがあります。",
   "St.ExpAuthorTip": "作者名を 5 回クリックすると、実験モードが使えるようになり、自動でオンになります。",
   "St.ExpUnlocked": "✓ 実験モードが使えるようになりました。設定画面に切り替えスイッチが表示されます。",
   "St.ExpClicked": "実験モードを使うためのクリック回数：{0}/{1}",

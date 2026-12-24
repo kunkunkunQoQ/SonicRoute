@@ -322,6 +322,8 @@
   "St.ExperimentalModeHint": "실험 기능 활성화(일부는 재시작 후 적용)",
   "St.ExperimentalMic": "마이크 옵션",
   "St.ExperimentalMicHint": "녹음 장치 설정과 녹음 장치 전환 단축키를 사용할 수 있습니다.",
+  "St.EndpointLoopback": "Endpoint Loopback(실험적)",
+  "St.EndpointLoopbackHint": "대상 앱이 출력 장치를 독점 사용할 때 Endpoint Loopback으로 전달 지연을 줄이도록 시도합니다. Windows 비동기 세션 알림의 제한으로 다른 앱이나 시스템 알림음이 전환되는 순간 잠시 섞이거나 프로세스 격리 모드로 자동 복귀할 수 있습니다.",
   "St.ExpAuthorTip": "개발자 이름을 다섯 번 클릭하면 실험 모드의 잠금이 풀리고 자동으로 켜집니다.",
   "St.ExpUnlocked": "✓ 실험 모드의 잠금이 풀렸습니다. 설정에서 실험 모드를 켜거나 끌 수 있습니다.",
   "St.ExpClicked": "실험 모드 잠금 해제를 위한 클릭 횟수: {0}/{1}",

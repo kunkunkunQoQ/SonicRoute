@@ -12,18 +12,18 @@ internal sealed class CapturedPcmPool
 {
     private readonly CapturedPcm?[] _free = new CapturedPcm[12];
 
-    internal CapturedPcm Rent(int frames, CaptureTiming timing, bool silent)
+    internal CapturedPcm Rent(int frames, CaptureTiming timing, bool silent, int sampleRate = CapturedPcm.SampleRate)
     {
         for (int i = 0; i < _free.Length; i++)
         {
             if (Volatile.Read(ref _free[i]) == null) continue;
             if (Interlocked.Exchange(ref _free[i], null) is { } found)
             {
-                found.Initialize(frames, timing, silent);
+                found.Initialize(frames, timing, silent, sampleRate);
                 return found;
             }
         }
-        return new CapturedPcm(this, frames, timing, silent);
+        return new CapturedPcm(this, frames, timing, silent, sampleRate);
     }
 
     internal void Return(CapturedPcm packet)
@@ -45,21 +45,26 @@ internal sealed class CapturedPcm
     internal ReadOnlyMemory<float> Memory => Samples.AsMemory(0, _sampleCount);
     internal int SampleCount => _sampleCount;
     internal int Frames => _sampleCount / Channels;
+    internal int SampleRateHz { get; private set; } = SampleRate;
     internal CaptureTiming Timing { get; private set; }
     internal bool Silent { get; private set; }
 
-    internal CapturedPcm(CapturedPcmPool pool, int frames, CaptureTiming timing, bool silent)
+    internal CapturedPcm(CapturedPcmPool pool, int frames, CaptureTiming timing, bool silent, int sampleRate = SampleRate)
     {
         _pool = pool;
-        Initialize(frames, timing, silent);
+        Initialize(frames, timing, silent, sampleRate);
     }
 
-    internal void Initialize(int frames, CaptureTiming timing, bool silent)
+    internal void Initialize(int frames, CaptureTiming timing, bool silent, int sampleRate = SampleRate)
     {
         int sampleCount = checked(frames * Channels);
         if (Samples.Length < sampleCount) Samples = new float[Math.Max(2048, sampleCount)];
-        (_sampleCount, Timing, Silent, _references) = (sampleCount, timing, silent, 1);
+        (_sampleCount, SampleRateHz, Timing, Silent, _references) = (sampleCount, sampleRate, timing, silent, 1);
     }
+
+    // Allows the single capture owner (CaptureTimelineBridge steady-state passthrough) to
+    // restamp unified (Generation, Sequence) in place before any downstream sink retains it.
+    internal void UpdateTiming(CaptureTiming timing) => Timing = timing;
 
     internal void MarkSilent() => Silent = true;
 

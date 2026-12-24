@@ -322,6 +322,8 @@
   "St.ExperimentalModeHint": "Activar funciones experimentales (algunas se aplican al reiniciar)",
   "St.ExperimentalMic": "Opciones de micrófono",
   "St.ExperimentalMicHint": "Activa los ajustes de los dispositivos de grabación y los atajos para cambiar de uno a otro.",
+  "St.EndpointLoopback": "Endpoint Loopback (experimental)",
+  "St.EndpointLoopbackHint": "Cuando la aplicación de destino usa un dispositivo de salida de forma exclusiva, Endpoint Loopback intenta reducir la latencia de reenvío. Debido a las notificaciones de sesión asíncronas de Windows, otra aplicación o un sonido del sistema puede mezclarse brevemente al entrar o provocar un retorno automático al aislamiento por proceso.",
   "St.ExpAuthorTip": "Haz clic cinco veces en el nombre del autor para desbloquear y activar el modo experimental.",
   "St.ExpUnlocked": "✓ Modo experimental desbloqueado. La opción ya está en Ajustes.",
   "St.ExpClicked": "Clics para desbloquear el modo experimental: {0}/{1}",

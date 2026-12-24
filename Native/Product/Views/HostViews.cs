@@ -478,6 +478,7 @@ internal sealed partial class ApplicationHost
     internal void ViewSettingsChanged()
     {
         SonicRoute.AndroidAudio.MirrorSyncPlanner.ConfigureSpreadMs(_config.MirrorSyncClusterSpreadMs);
+        SonicRoute.LocalAppOutputMirrors.ApplyCaptureIsolationSetting(_config.ExperimentalMode && _config.ExperimentalEndpointLoopback);
 #if SONICROUTE_PHONE
         Windows?.Catalog.SettingsChanged();
 #endif

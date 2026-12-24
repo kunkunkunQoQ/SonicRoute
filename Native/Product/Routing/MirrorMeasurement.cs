@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text.Json.Serialization;
+using SonicRoute.Native.Audio;
 
 namespace SonicRoute.Native.Product;
 
@@ -7,7 +8,10 @@ internal sealed record MirrorSinkStatus(string Endpoint, long SubmittedFrames, l
     long EmptyAfterStart, double? FirstSignalMs, long NonSilentPacketFrames);
 internal sealed record MirrorStatus(int Pid, bool Active, bool EventDriven, long Packets, long CapturedFrames,
     long Discontinuities, double? FirstPacketMs, double? StartToFirstPacketMs, double? P99DispatchMs,
-    long? DispatchAllocatedBytes, MirrorSinkStatus[] Sinks);
+    long? DispatchAllocatedBytes, MirrorSinkStatus[] Sinks,
+    string? CapturePath = null, string? FallbackReason = null, int? SourceSampleRate = null,
+    bool? NativeRatePassthrough = null, long? EndpointSwitches = null, long? AlignedHandoffs = null,
+    long? SilentHandoffs = null, long? UnalignedFallbacks = null, long? PacedOverflowEvents = null);
 [JsonSerializable(typeof(MirrorStatus))]
 [JsonSerializable(typeof(string[]))]
 internal partial class RoutingJson : JsonSerializerContext { }
@@ -31,12 +35,21 @@ internal sealed class MirrorMeasurement
         ++_packets;
         _allocated += allocated;
     }
-    internal MirrorStatus Snapshot(int pid,MirrorSinkStatus[] sinks)
+    internal MirrorStatus Snapshot(int pid, MirrorSinkStatus[] sinks, CaptureTelemetrySnapshot? telemetry = null)
     {
         var copy = _durations?.Take((int)Math.Min(Volatile.Read(ref _packets), _durations.Length)).ToArray();
         double? p99 = null;
         if (copy is {Length:>0}) { Array.Sort(copy); p99 = copy[(int)Math.Ceiling(copy.Length*.99)-1]*1000d / Stopwatch.Frequency; }
         return new(pid,true,_eventDriven,_packets,_frames,_discontinuities,Milliseconds(_first),
-            _first == 0 ? null : (_first-_started)*1000d / Stopwatch.Frequency, p99, Enabled ? _allocated : null, sinks);
+            _first == 0 ? null : (_first-_started)*1000d / Stopwatch.Frequency, p99, Enabled ? _allocated : null, sinks,
+            telemetry?.ActivePath.ToString(),
+            telemetry?.LastFallbackReason.ToString(),
+            telemetry?.SourceSampleRate,
+            telemetry?.NativeRatePassthrough,
+            telemetry?.EndpointSwitches,
+            telemetry?.AlignedHandoffs,
+            telemetry?.SilentHandoffs,
+            telemetry?.UnalignedFallbacks,
+            telemetry?.PacedOverflowEvents);
     }
 }
