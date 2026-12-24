@@ -563,7 +563,7 @@ Choose and install the right Windows build, verify portable releases, troublesho
 
 **Use**
 
-- Use packaging/Updates/Sync-ReleaseVersion.ps1 for one-command version bumps (-Version / -Channel / -InitReleaseNotes), post-publish baseline + Wiki history sync (-MarkPublished -FromGitHub -AppendWikiHistory), and read-only version hygiene checks (-Check). Follow packaging/Updates/AI-RELEASE-GUIDE.md for AI-assisted releases.
+- Use packaging/Updates/Sync-ReleaseVersion.ps1 for one-command version bumps, post-publish sync, and hygiene checks. For AI-assisted releases, read the thin router packaging/Updates/AI-RELEASE-GUIDE.md first and load only the matching card under packaging/Updates/guides/ (beta-push.md, stable-release.md, post-publish-sync.md, or store-package.md).
 - For local Windows audio choose Lite; for device links choose Full. Match x64 or ARM64, compare the downloaded file hash (Get-FileHash -Algorithm SHA256) with SHA256SUMS.txt, then run the EXE. No separate desktop runtime is required. To upgrade manually, exit through the tray before replacing the EXE.
 - Portable: Settings → Check for updates. Auto-check defaults off; approve the download and install. Store Full and Lite update through Microsoft Store, not the portable updater.
 - Build from the Windows repository root; see BUILD for Native AOT, portable release and Store MSIX entry points.
