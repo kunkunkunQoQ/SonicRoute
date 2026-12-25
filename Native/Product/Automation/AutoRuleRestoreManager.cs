@@ -53,12 +53,8 @@ internal static class AutoRuleConditionEvaluator
             switch (cond.Kind)
             {
                 case AutoRuleConditionKind.Plugin:
-#if SONICROUTE_PLUGINS
                     if (!PluginHost.Condition(cond.Target)) return false;
                     break;
-#else
-                    return false;
-#endif
                 case AutoRuleConditionKind.TimeWindow:
                     cachedNow ??= DateTime.Now.TimeOfDay;
                     if (!EvaluateTimeWindow(cond.StartTime, cond.EndTime, cachedNow.Value))

@@ -8,7 +8,19 @@ internal sealed unsafe partial class PluginDsp : IDisposable
 {
     // Serialized host management owns module changes. Keep this list only
     // when a callback failed to drain, even if the settings page is closed.
-    private static volatile string[]? _quarantined;
+    private static readonly object QuarantineGate = new();
+    private static readonly HashSet<string> _quarantined = new(StringComparer.OrdinalIgnoreCase);
+    internal static bool IsQuarantined(string path)
+    {
+        string full = Path.GetFullPath(path);
+        lock (QuarantineGate) return _quarantined.Contains(full);
+    }
+    private static void Quarantine(string path)
+    {
+        lock (QuarantineGate) _quarantined.Add(path);
+    }
+    internal static bool IsCaptureTarget(string? target) =>
+        target?.StartsWith("capture:", StringComparison.OrdinalIgnoreCase) == true;
     private static int _nextInstance;
     private readonly string _path;
     private nint _library;
@@ -17,8 +29,10 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     private delegate* unmanaged[Cdecl]<long, void> _reset;
     private delegate* unmanaged[Cdecl]<long, void> _releaseStream;
     private delegate* unmanaged[Cdecl]<long, byte*, int, int> _telemetry;
+    private delegate* unmanaged[Cdecl]<void> _shutdown;
+    private readonly bool _isParent;
     internal bool HasTelemetry => _telemetry != null;
-    private int _closed, _active, _bypass;
+    private int _closed, _active, _bypass, _overruns;
     private long _last;
     private readonly long _instance;
     internal volatile string? FaultReason;
@@ -31,8 +45,8 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     {
         var prior = _binding;
         var next = new Binding(state.Target, state.Edge,
-            state.Target?.StartsWith("group:", StringComparison.Ordinal) == true ? state.Target[6..] : null, state.DspBypass, state.DspOrder,
-            state.Target?.StartsWith("device:", StringComparison.Ordinal) == true ? state.Target[7..] : null);
+            state.Target?.StartsWith("group:", StringComparison.OrdinalIgnoreCase) == true ? state.Target[6..] : null, state.DspBypass, state.DspOrder,
+            state.Target?.StartsWith("device:", StringComparison.OrdinalIgnoreCase) == true ? state.Target[7..] : null);
         _binding = next;
         if (prior != null && (prior.Target != next.Target || prior.Edge != next.Edge || !prior.Bypass && next.Bypass))
             Reset();
@@ -42,10 +56,12 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     internal bool Bypassed => Volatile.Read(ref _bypass) != 0;
     internal double LastMs => Interlocked.Read(ref _last) * 1000d / Stopwatch.Frequency;
 
-    internal PluginDsp(string path, PluginState state, PluginDsp? parent = null, string? instance = null)
+    internal PluginDsp(string path, PluginState state, PluginDsp? parent = null, string? instance = null,
+        string? packageDirectory = null, string? dataDirectory = null)
     {
+        _isParent = parent == null;
         _path = Path.GetFullPath(path);
-        if (_quarantined?.Contains(_path, StringComparer.OrdinalIgnoreCase) == true)
+        if (IsQuarantined(_path))
             throw new IOException(L10n.T("Plugin.Quarantined"));
         Bind(state);
         _library = NativeLibrary.Load(_path, typeof(PluginDsp).Assembly,
@@ -70,6 +86,15 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                 Publish(state.Parameters);
                 return;
             }
+            if (NativeLibrary.TryGetExport(_library, "sr_set_paths_v1", out var setPathsAddr))
+            {
+                var setPaths = (delegate* unmanaged[Cdecl]<byte*, int, byte*, int, void>)setPathsAddr;
+                byte[] pkgBytes = System.Text.Encoding.UTF8.GetBytes(packageDirectory ?? Path.GetDirectoryName(_path) ?? "");
+                byte[] dataBytes = System.Text.Encoding.UTF8.GetBytes(dataDirectory ?? "");
+                fixed (byte* pPkg = pkgBytes)
+                fixed (byte* pData = dataBytes)
+                    setPaths(pPkg, pkgBytes.Length, pData, dataBytes.Length);
+            }
             var init = (delegate* unmanaged[Cdecl]<byte*, int, int>)NativeLibrary.GetExport(_library, "sr_init_v1");
             var bytes = JsonSerializer.SerializeToUtf8Bytes(state.Settings, PluginJson.Default.DictionaryStringString);
             fixed (byte* settings = bytes) Latency = init(settings, bytes.Length);
@@ -80,6 +105,8 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                 _releaseStream = (delegate* unmanaged[Cdecl]<long, void>)releaseStream;
             if (NativeLibrary.TryGetExport(_library, "sr_telemetry_v1", out var telemetry))
                 _telemetry = (delegate* unmanaged[Cdecl]<long, byte*, int, int>)telemetry;
+            if (NativeLibrary.TryGetExport(_library, "sr_shutdown_v1", out var shutdown))
+                _shutdown = (delegate* unmanaged[Cdecl]<void>)shutdown;
             InitializeControls(state);
         }
         catch { Dispose(); throw; }
@@ -133,12 +160,26 @@ internal sealed unsafe partial class PluginDsp : IDisposable
                         : _processV2(aligned, block.Length / 2, stream, parameters, values.Length);
                 long elapsed = Stopwatch.GetTimestamp() - before;
                 bool invalid = block.ContainsAnyExceptInRange(float.MinValue, float.MaxValue);
-                if (result != 0 || invalid || elapsed > Math.Max(Stopwatch.Frequency / 1000, block.Length * Stopwatch.Frequency / 192000))
+                long softDeadline = Math.Max(Stopwatch.Frequency / 1000, block.Length * Stopwatch.Frequency / 192000);
+                long hardDeadline = Math.Max(Stopwatch.Frequency * 15 / 1000, block.Length * Stopwatch.Frequency / 48000);
+                if (result != 0 || invalid || elapsed > hardDeadline)
                 {
                     FaultReason = result != 0 ? "process_error" : invalid ? "non_finite" : "deadline";
                     Volatile.Write(ref _bypass, 1);
                     break;
                 }
+                if (elapsed > softDeadline)
+                {
+                    // Single OS scheduling jitter drops wet audio for this block without killing the DSP;
+                    // 3 consecutive soft overruns trigger persistent fault bypass.
+                    if (Interlocked.Increment(ref _overruns) >= 3)
+                    {
+                        FaultReason = "deadline";
+                        Volatile.Write(ref _bypass, 1);
+                    }
+                    break;
+                }
+                if (Volatile.Read(ref _overruns) != 0) Volatile.Write(ref _overruns, 0);
                 block.CopyTo(audio);
                 audio = audio[block.Length..];
             }
@@ -151,6 +192,7 @@ internal sealed unsafe partial class PluginDsp : IDisposable
 
     internal void Reset()
     {
+        Volatile.Write(ref _overruns, 0);
         if (_reset == null || !Enter()) return;
         try { _reset(_instance); }
         catch (Exception) { FaultReason = "exception"; Volatile.Write(ref _bypass, 1); }
@@ -168,14 +210,24 @@ internal sealed unsafe partial class PluginDsp : IDisposable
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _closed, 1) != 0) return;
-        // Never unload code beneath a native call; quarantine a hung module.
+        // Never unload code or run sr_shutdown_v1 beneath an active native call (including a quarantined sibling instance).
         if (!SpinWait.SpinUntil(() => Volatile.Read(ref _active) == 0, 500))
         {
             // Also prevent clean shutdown from reauthorizing a stalled DLL.
             Volatile.Write(ref _bypass, 1);
             FaultReason = "drain_timeout";
-            _quarantined = [.. _quarantined ?? [], _path];
+            Quarantine(_path);
             return;
+        }
+        if (IsQuarantined(_path))
+        {
+            Volatile.Write(ref _bypass, 1);
+            return;
+        }
+        if (_isParent && _shutdown != null)
+        {
+            try { _shutdown(); }
+            catch (Exception e) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.DspShutdown", e); }
         }
         if (Interlocked.Exchange(ref _library, 0) is var handle && handle != 0) NativeLibrary.Free(handle);
     }

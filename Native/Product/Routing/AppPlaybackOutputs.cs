@@ -20,9 +20,7 @@ internal static partial class AppPlaybackOutputs
         if (directExtras.Length == 0 && LocalAppOutputMirrors.HasActiveRoutes && PlaybackAppIdentity.Read(pid) is { } id)
             directExtras = LocalAppOutputMirrors.GetEffectiveExtraOutputs(pid, id.Key);
         var outputs = directExtras.ToHashSet(Ids);
-#if SONICROUTE_PLUGINS
         if (LocalAppOutputMirrors.PluginOnly(pid)) return outputs;
-#endif
 #if SONICROUTE_PHONE
         if (LocalAppOutputMirrors.GetExclusivePhone(pid, out _) != null) return outputs;
         persistedEndpoint = PcRoutingApi.TryGetPcAppPhoneOutput(pid) ?? persistedEndpoint;
@@ -62,10 +60,7 @@ internal static partial class AppPlaybackOutputs
             string preferred = preferredFinal;
             // A simple app switch stays on the native OS path. Test saved/mirrored
             // ownership inside the same per-process gate used for explicit selections.
-            if (nativeIfUnmanaged && outputs.Length == 1 && !PcRoutingApi.IsPhoneOutputDevice(outputs[0])
-#if SONICROUTE_PLUGINS
-                && !PluginHost.IsSink(outputs[0])
-#endif
+            if (nativeIfUnmanaged && outputs.Length == 1 && !PcRoutingApi.IsPhoneOutputDevice(outputs[0]) && !PluginHost.IsSink(outputs[0])
                 && LocalAppOutputMirrors.GetExtraOutputs(pid).Length == 0 && !AppPlaybackRestore.HasSavedChoice(pid)
 #if SONICROUTE_PHONE
                 && !IsManaged(pid) && PcRoutingApi.TryGetPcAppPhoneOutput(pid) == null
@@ -135,11 +130,7 @@ internal static partial class AppPlaybackOutputs
             allGroupPids.AddRange(siblings);
             var captureRoots = ProcessTreeDeduplicator.SelectCaptureRoots(allGroupPids).ToHashSet();
 
-#if SONICROUTE_PLUGINS
             var physical = outputs.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id) && !PluginHost.IsSink(id)).ToArray();
-#else
-            var physical = outputs.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id)).ToArray();
-#endif
             string? primary = PreferredPrimary(physical, preferred);
             var extras = outputs.Where(id => !Ids.Equals(id, primary)).ToArray();
 
@@ -177,11 +168,7 @@ internal static partial class AppPlaybackOutputs
             if (!stillWanted() || PlaybackAppIdentity.Read(pid) != app) return false;
             string? saved = PcRoutingApi.GetPersistedEndpoint(pid, EDataFlow.eRender);
             var before = GetSelected(pid, saved);
-#if SONICROUTE_PLUGINS
             if (before.SetEquals(outputs) && (outputs.All(PcRoutingApi.IsPhoneOutputDevice) || Ids.Equals(LocalAppOutputMirrors.LogicalPrimary(pid) ?? Endpoint(saved), preferred)))
-#else
-            if (before.SetEquals(outputs) && (outputs.All(PcRoutingApi.IsPhoneOutputDevice) || Ids.Equals(Endpoint(saved), preferred)))
-#endif
                 return true;
             var result = await ApplyAsync(pid, outputs, preferred, allowSpeakerMute: true).ConfigureAwait(false);
 #if SONICROUTE_PHONE
@@ -219,26 +206,19 @@ internal static partial class AppPlaybackOutputs
         int pid, string[] outputs, string preferred, bool allowSpeakerMute, PlaybackAppIdentity? authorized = null)
     {
         var undo = new Stack<Func<Task>>();
-#if SONICROUTE_PLUGINS
         var physical = outputs.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id) && !PluginHost.IsSink(id)).ToArray();
-#else
-        var physical = outputs.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id)).ToArray();
-#endif
         string? primary = PreferredPrimary(physical, preferred);
         var extras = outputs.Where(id => !Ids.Equals(id, primary)).ToArray();
         string[] oldExtras = LocalAppOutputMirrors.GetExtraOutputs(pid);
         if (oldExtras.Length != 0 || extras.Length != 2) authorized = null;
-#if SONICROUTE_PLUGINS
         bool previousPluginOnly = LocalAppOutputMirrors.PluginOnly(pid);
         string? previousLogical = LocalAppOutputMirrors.LogicalPrimary(pid);
-#endif
 #if SONICROUTE_PHONE
         string? previousPhone = PcRoutingApi.TryGetPcAppPhoneOutput(pid);
         bool previousPhoneOnly = LocalAppOutputMirrors.GetExclusivePhone(pid, out bool previousSpeakerMute) != null;
 #endif
         try
         {
-#if SONICROUTE_PLUGINS
             using var reservation = outputs.Length > 1 || extras.Any(PluginHost.IsSink) ? LocalAppOutputMirrors.Reserve(pid) : null;
             if (previousPluginOnly && primary != null)
             {
@@ -250,17 +230,10 @@ internal static partial class AppPlaybackOutputs
                     LocalAppOutputMirrors.SetLogicalPrimary(pid, previousLogical ?? oldExtras[0]);
                 });
             }
-#else
-            using var reservation = outputs.Length > 1 ? LocalAppOutputMirrors.Reserve(pid) : null;
-#endif
 #if SONICROUTE_PHONE
             if (previousPhone != null || previousPhoneOnly) authorized = null;
             if (previousPhone != null) StopPhone();
-#if SONICROUTE_PLUGINS
             if (previousPhoneOnly && !previousPluginOnly && primary != null)
-#else
-            if (previousPhoneOnly && primary != null)
-#endif
             {
                 await LocalAppOutputMirrors.SetExtraOutputsAsync(pid, oldExtras).ConfigureAwait(false);
                 undo.Push(RestoreMirrors);
@@ -290,22 +263,13 @@ internal static partial class AppPlaybackOutputs
             if (extras.Length != 0 || oldExtras.Length != 0)
             {
 #if SONICROUTE_PHONE
-#if SONICROUTE_PLUGINS
                 if (primary == null && !extras.Any(PluginHost.IsSink)) await LocalAppOutputMirrors.SetExclusivePhoneOutputsAsync(pid, extras, allowSpeakerMute).ConfigureAwait(false);
-#else
-                if (primary == null) await LocalAppOutputMirrors.SetExclusivePhoneOutputsAsync(pid, extras, allowSpeakerMute).ConfigureAwait(false);
-#endif
                 else
 #endif
-#if SONICROUTE_PLUGINS
                 if (primary == null && extras.Any(PluginHost.IsSink))
                     await LocalAppOutputMirrors.SetPluginOnlyAsync(pid, extras).ConfigureAwait(false);
-                else
-#endif
-                await LocalAppOutputMirrors.SetExtraOutputsAsync(pid, extras, authorized: authorized).ConfigureAwait(false);
-#if SONICROUTE_PLUGINS
+                else await LocalAppOutputMirrors.SetExtraOutputsAsync(pid, extras, authorized: authorized).ConfigureAwait(false);
                 LocalAppOutputMirrors.SetLogicalPrimary(pid, preferred);
-#endif
             }
             return (true, 0, L10n.T("History.Status.success"));
         }

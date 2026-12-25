@@ -740,10 +740,8 @@ namespace SonicRoute
             => (await ExecuteWithResultAsync(rule, rule?.Trigger.ToString() ?? "manual")).Succeeded > 0;
 
         /// <summary>各入口共享单飞、步骤快照、失败策略及结果计数。</summary>
-#if SONICROUTE_PLUGINS
         internal static Task<ExecutionResult> ExecutePluginAsync(AutoRule rule, CancellationToken token)
             => ExecuteCoreAsync(rule, new HashSet<string>(StringComparer.OrdinalIgnoreCase), "Plugin", null, token);
-#endif
 
         internal static Task<ExecutionResult> ExecuteWithResultAsync(AutoRule rule, string source = "manual")
             => ExecuteCoreAsync(rule, new HashSet<string>(StringComparer.OrdinalIgnoreCase), source, null);
@@ -770,9 +768,7 @@ namespace SonicRoute
                     return new ExecutionResult(0, 0, skipped: 1);
                 }
             }
-#if SONICROUTE_PLUGINS
             if (PluginHost.Current != null) PluginRun.Current.Value ??= new(null);
-#endif
             var history = BeginHistory(rule, source, parentRunId);
             ExecutionResult outcome = new(0, 1);
             ExecutionResult Finish(ExecutionResult value) { outcome = value; return value; }
@@ -858,10 +854,8 @@ namespace SonicRoute
             }
             finally
             {
-#if SONICROUTE_PLUGINS
                 if (PluginUi.Active) PluginUi.Publish("rule", DescribeResult(outcome), rule.Id,
                     new(rule.Id, Change: outcome.Canceled ? "canceled" : outcome.Failed > 0 ? "failed" : outcome.Busy ? "busy" : outcome.Skipped > 0 ? "skipped" : "completed"));
-#endif
                 // Never insert diagnostic disk latency between parent/child rule steps.
                 if (history != null)
                     try { _ = history.CompleteAsync(outcome); } catch { }
@@ -886,14 +880,9 @@ namespace SonicRoute
                 switch (step.Action)
                 {
                     case AutoRuleAction.Plugin:
-#if SONICROUTE_PLUGINS
                         bool ok = await PluginHost.InvokeAsync(step, token).ConfigureAwait(false);
                         if (!ok && detail != null) detail.Reason = PluginRun.Current.Value?.Reason ?? "plugin_unavailable";
                         return ok;
-#else
-                        if (detail != null) detail.Reason = "plugin_unavailable";
-                        return false;
-#endif
                     case AutoRuleAction.ExecuteRule:
                         {
                             var target = await Task.Run(() => AutoRuleStore.Find(step.TargetRuleId));

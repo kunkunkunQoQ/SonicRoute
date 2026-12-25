@@ -28,20 +28,29 @@ internal sealed partial class AudioGroups
         }
     }
 
-    private void ReconcilePlugins(PluginHost plugins)
+    private void ReconcilePlugins(PluginHost? plugins)
     {
-        foreach (var source in plugins.Sources)
+        HashSet<string>? live = null;
+        if (plugins != null)
         {
-            string key = "ext:" + source.Id;
-            var (group, member) = _members.GetValueOrDefault(key);
-            var pending = Direct(key);
-            try
+            foreach (var source in plugins.Sources)
             {
-                source.Group(group, member, pending);
-                if (pending != null && group == null) FinishDirect(pending);
-                _errors.TryRemove(key, out _);
+                string key = "ext:" + source.Id;
+                (live ??= new(Ids)).Add(key);
+                var (group, member) = _members.GetValueOrDefault(key);
+                var pending = Direct(key);
+                try
+                {
+                    source.Group(group, member, pending);
+                    if (pending != null && group == null) FinishDirect(pending);
+                    if (group != null) _errors[key] = "";
+                    else _errors.TryRemove(key, out _);
+                }
+                catch (Exception ex) { _errors[key] = ex.Message; }
             }
-            catch (Exception ex) { _errors[key] = ex.Message; }
         }
+        foreach (string key in _errors.Keys)
+            if (key.StartsWith("ext:plugin:", StringComparison.OrdinalIgnoreCase) && (live == null || !live.Contains(key)))
+                _errors.TryRemove(key, out _);
     }
 }

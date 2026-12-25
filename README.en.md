@@ -1,16 +1,16 @@
-<!-- Generated from docs/readme/shared.json, docs/readme/locales/en-US.json, and docs/readme/releases/v2.11.json. Run node docs/readme/generate.cjs after editing. -->
+<!-- Generated from docs/readme/shared.json, docs/readme/locales/en-US.json, and source metadata. Run node docs/readme/generate.cjs after editing. -->
 <!-- AI / LLM Context: https://github.com/kunkunkunQoQ/SonicRoute/wiki/AI -->
-# 🎧 SonicRoute 2.11
+# 🎧 SonicRoute
 
 [简体中文](README.md) | **English** | [繁體中文](README.zh-TW.md) | [日本語](README.ja.md) | [한국어](README.ko.md) | [Deutsch](README.de.md) | [Français](README.fr.md) | [Español](README.es.md) | [Русский](README.ru.md) | [🤖 AI](README.ai.md)
 
-[![Version: v2.11](https://img.shields.io/static/v1?label=Version&message=v2.11&color=34A853&logo=github&logoColor=white)](docs/release-v2.11.md) [![License: GPL-3.0-only](https://img.shields.io/static/v1?label=License&message=GPL-3.0-only&color=blue)](LICENSE) [![Platform: Windows 10 | 11](https://img.shields.io/static/v1?label=Platform&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![Architecture: x64 | ARM64](https://img.shields.io/static/v1?label=Architecture&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Downloads](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=Downloads)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Support on Afdian](https://img.shields.io/static/v1?label=&message=Support+on+Afdian&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
+[![Version](https://img.shields.io/github/v/release/kunkunkunQoQ/SonicRoute?color=34A853&logo=github&logoColor=white&label=Version)](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) [![License: GPL-3.0-only](https://img.shields.io/static/v1?label=License&message=GPL-3.0-only&color=blue)](LICENSE) [![Platform: Windows 10 | 11](https://img.shields.io/static/v1?label=Platform&message=Windows+10+%7C+11&color=blue)](https://github.com/kunkunkunQoQ/SonicRoute) [![Architecture: x64 | ARM64](https://img.shields.io/static/v1?label=Architecture&message=x64+%7C+ARM64&color=orange)](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) [![Downloads](https://img.shields.io/github/downloads/kunkunkunQoQ/SonicRoute/total?color=blue&label=Downloads)](https://github.com/kunkunkunQoQ/SonicRoute/releases) [![Support on Afdian](https://img.shields.io/static/v1?label=&message=Support+on+Afdian&color=946CE6&logo=afdian&logoColor=white)](https://afdian.com/a/koukou021)
 
 **Send each app's audio to the device you choose.**
 
 Play music through your speakers while games and calls use your headset. From the Windows system tray, SonicRoute lets you choose a playback device and microphone for each app and adjust its volume.
 
-📥 [GitHub releases](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Compare editions](#downloads) · [Quick start](#quick-start) · [User guide (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Discussions](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Support SonicRoute](https://afdian.com/a/koukou021)
+📥 [GitHub releases](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) · [Compare editions](#downloads) · [Quick start](#quick-start) · [User guide (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Discussions](https://github.com/kunkunkunQoQ/SonicRoute/discussions) · [Support SonicRoute](https://afdian.com/a/koukou021)
 
 Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimental) · Nine languages · [GPL-3.0](LICENSE)
 
@@ -23,7 +23,7 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimental) · Nine languages ·
 </tr>
 <tr>
 <td width="50%" valign="top"><a href="docs/images/quick-panel-output-v2.00.gif"><img src="docs/images/quick-panel-output-v2.00.gif" width="100%" alt="Quick Panel showing playback output choices for a PC app and a phone app."></a></td>
-<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="SonicRoute 2.00 routing canvas with a solid line to the primary playback device and dashed lines to additional outputs."></a></td>
+<td width="50%" valign="top"><a href="https://raw.githubusercontent.com/wiki/kunkunkunQoQ/SonicRoute/images/routing-canvas-v2.00.png"><img src="docs/images/routing-canvas-v2.00-preview.png" width="100%" alt="SonicRoute routing canvas with a solid line to the primary playback device and dashed lines to additional outputs."></a></td>
 </tr>
 </table>
 
@@ -31,14 +31,14 @@ Windows 10 2004+ / Windows 11 · x64 / ARM64 (experimental) · Nine languages ·
 
 ## 🚀 Download and get started
 
-**v2.11** · [Release notes (English and Chinese)](docs/release-v2.11.md) · [GitHub releases](https://github.com/kunkunkunQoQ/SonicRoute/releases)
+[Latest release](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest) · [All releases (including Beta)](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2)
 
-v2.11 comes in two portable editions. Choose **Full** for Windows audio, Windows Link, Bluetooth reception, Android, and AirPlay, or **Lite** for Windows audio. Pick x64 or ARM64 to match your PC.
+SonicRoute comes in two portable editions. Choose **Full** for Windows audio, Windows Link, Bluetooth reception, Android, and AirPlay, or **Lite** for Windows audio. Pick x64 or ARM64 to match your PC.
 
 | Edition or channel | Download | Installation and requirements |
 |---|---|---|
-| ⭐ Full (PC, Windows Link, Bluetooth, Android & AirPlay) | [`SonicRoute-v2.11-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-x64.exe)<br>[`SonicRoute-v2.11-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-arm64.exe) | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
-| ⚡ Lite (PC audio) | [`SonicRoute-v2.11-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-Lite-x64.exe)<br>[`SonicRoute-v2.11-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-Lite-arm64.exe) | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
+| ⭐ Full (PC, Windows Link, Bluetooth, Android & AirPlay) | [x64 / ARM64](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest)<br>`SonicRoute-v*-x64.exe` · `SonicRoute-v*-arm64.exe` | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
+| ⚡ Lite (PC audio) | [x64 / ARM64](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest)<br>`SonicRoute-v*-Lite-x64.exe` · `SonicRoute-v*-Lite-arm64.exe` | Single EXE with the .NET 10 Native AOT runtime built in. No separate .NET installation required. |
 | 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | Install and update through the Microsoft Store. See the Store listing for the available version. |
 
 📱 **SonicRoute Android app (optional).** You don’t need to install a phone app to connect Android to your PC—Windows Full works directly over USB or wireless debugging (ADB). Installing the app adds debugging-free local network pairing and also lets you use it standalone on Android 10+ to set playback outputs per app (routing third-party apps requires Shizuku or direct Root). [Android app releases](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Installation instructions](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/main/README.md#install)
@@ -60,8 +60,9 @@ v2.11 comes in two portable editions. Choose **Full** for Windows audio, Windows
 - **Save volume settings for each forwarded output.** On the Apps canvas, drag the solid line to change the primary output or click + to add a forwarded output. SonicRoute saves the volume, mute state and volume limit for each combination of app and output device. Right-click a forwarded output’s volume slider to set its limit from 1% to 300%.
 - **Group apps and link their volume.** Group several apps into one audio group on the routing canvas to set a shared primary output, input, volume, and mute state. In the Output Volumes popup, Ctrl+click to link or unlink volume and mute across outputs for an app or group. The Multi-output sync window is adjustable from 0–80 ms (default 45 ms); set it to 0 to disable alignment.
 - **See what’s playing and adjust its volume.** Live level meters show which apps are playing, each with its own volume slider. Scroll over the tray icon to adjust the current app’s volume, or use a hotkey to mute and unmute your microphones.
-- **Automate routine changes.** Combine 8 triggers and 41 actions, including audio groups and (Full) external audio triggers. Optional history logs outcomes and durations; run saved rules via `sr`.
-- **Connect Windows PCs, Bluetooth, Android, or AirPlay (Full).** Windows Link shares audio, drives, and files over LAN (optional relay; no screen sharing), and Bluetooth adds A2DP reception (Win10 2004+). ADB works with no phone app for audio, virtual displays, files, clipboard sync, and whole-PC audio to phones; the optional Android 1.4 app adds hotspot pairing, sharing alerts, whole-screen remote control, opt-in foreground clipboard, and standalone routing. Full also receives AirPlay.
+- **Automate routine changes.** Combine 9 triggers and 42 actions, including audio groups, plugin events/actions, and (Full) external audio triggers. Optional history logs outcomes and durations; run saved rules via `sr`.
+- **Extend with native plugins.** Full and Lite support declarative JSON, process/script, native DLL, and hybrid plugins with batch import, hot reload, customizable sidebar pages, DSP presets, and `--safe-mode` recovery. Enable only trusted sources.
+- **Connect Windows PCs, Bluetooth, Android, or AirPlay (Full).** Windows Link shares audio, drives, and files over LAN (optional relay; no screen sharing), and Bluetooth adds A2DP reception (Win10 2004+). ADB works with no phone app for audio, virtual displays, files, clipboard sync, and whole-PC audio to phones; the optional SonicRoute Android app adds hotspot pairing, sharing alerts, whole-screen remote control, opt-in foreground clipboard, and standalone routing. Full also receives AirPlay.
 
 ## 🎮 Everyday uses
 
@@ -103,16 +104,9 @@ In our Windows test of v2.02, CPU use was about 0% while idle in the tray. With 
 
 In Full, connect the phone over ADB and open its audio settings. The default latency mode is Balanced. Try Ultra-low latency for a shorter delay or Stable if you hear dropouts. Opus is the default. Choose Raw PCM for uncompressed audio. Settings are saved per phone and apply the next time you start an audio stream.
 
-## 🆕 What’s new in v2.11
+## 🆕 Releases and changelog
 
-**External audio automation, window placement persistence, 25s idle graphics release, and Android 1.4 integration.** Full and Lite expand automation to 8 triggers (adding external audio connect/disconnect on Full) and 41 actions, persist main-window placement across monitors and DPI, release shared idle graphics after 25 seconds, simplify startup and Quick Panel controls, and unify update checks. Full adds Windows Link drive sharing, whole-PC audio to phones, Android 1.4 integration (hotspot discovery, sharing alerts and grant keep-alive, whole-screen remote control, adaptive video, and opt-in foreground clipboard), and Xiaomi/BoringSSL ADB pairing fixes. See [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
-
-<details>
-<summary>v2.10</summary>
-
-**Audio groups, volume links, and a multi-output sync window.** Full and Lite can group apps for shared output, input, volume, and mute settings, Ctrl+click outputs to link volume and mute, and tune multi-output sync from 0–80 ms. Rules gain group actions and a default-off execution history; Full adds an optional Windows Link Internet relay plus Android 1.3 dynamic multi-app capture and reusable projection grants. See [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
-
-</details>
+Download the latest stable release and read its release notes at [Latest release](https://github.com/kunkunkunQoQ/SonicRoute/releases/latest), browse Beta prereleases and checksums in [All releases (including Beta)](https://github.com/kunkunkunQoQ/SonicRoute/releases), or view the full timeline in [Version history](https://github.com/kunkunkunQoQ/SonicRoute/wiki/09-%E7%89%88%E6%9C%AC%E5%8E%86%E5%8F%B2).
 
 ## 📚 Documentation
 
@@ -120,7 +114,7 @@ The Wiki is currently in Chinese.
 
 | Topic | Guides |
 |---|---|
-| Installation, panels and everyday controls | [User guide (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Features](https://github.com/kunkunkunQoQ/SonicRoute/wiki/02-%E5%8A%9F%E8%83%BD%E7%89%B9%E6%80%A7) · [Device connections (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94) |
+| Installation, panels and everyday controls | [User guide (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97) · [Features](https://github.com/kunkunkunQoQ/SonicRoute/wiki/02-%E5%8A%9F%E8%83%BD%E7%89%B9%E6%80%A7) · [Device connections (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/10-%E8%AE%BE%E5%A4%87%E4%BA%92%E8%81%94) · [Plugins (Chinese)](https://github.com/kunkunkunQoQ/SonicRoute/wiki/11-%E6%8F%92%E4%BB%B6%E7%B3%BB%E7%BB%9F) |
 | Default keys, bindings and control targets | [Hotkeys](https://github.com/kunkunkunQoQ/SonicRoute/wiki/03-%E5%BF%AB%E6%8D%B7%E9%94%AE) |
 | Triggers, actions and script integration | [Automation](https://github.com/kunkunkunQoQ/SonicRoute/wiki/04-%E8%87%AA%E5%8A%A8%E5%8C%96%E8%A7%84%E5%88%99) · [Command line](https://github.com/kunkunkunQoQ/SonicRoute/wiki/05-%E5%91%BD%E4%BB%A4%E8%A1%8C%E6%89%A7%E8%A1%8C%E8%A7%84%E5%88%99) |
 | Installation and troubleshooting | [FAQ](https://github.com/kunkunkunQoQ/SonicRoute/wiki/06-%E5%B8%B8%E8%A7%81%E9%97%AE%E9%A2%98) |

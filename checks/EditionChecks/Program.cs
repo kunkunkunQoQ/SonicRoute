@@ -40,10 +40,6 @@ internal static partial class Program
             string[] phoneTypes = { "PhonePreview", "BluetoothReceiver", "WindowsLink" };
             Check(phoneTypes.All(t => (assembly.GetType("SonicRoute.Native.Product." + t) != null) == phone),
                 "native phone, Bluetooth and Windows Link types follow the edition");
-            bool pluginsEnabled = (bool)identityType.GetField("PluginsEnabled", Hidden)!.GetRawConstantValue()!;
-            Check((assembly.GetType("SonicRoute.Native.Product.PluginHost") != null) == pluginsEnabled &&
-                (assembly.GetType("SonicRoute.Native.Product.Views.PluginsPageView") != null) == pluginsEnabled,
-                "native plugin host and page follow the build switch (PluginsEnabled=" + pluginsEnabled + ")");
             Check(assembly.GetType("SonicRoute.Native.Product.Views.QuickPanelWindow") != null,
                 "desktop panel is available in both editions");
             Check(!assembly.GetReferencedAssemblies().Any(a => a.Name is "PresentationFramework" or "PresentationCore" or "System.Windows.Forms" or "System.Management" || a.Name!.StartsWith("NAudio")),
@@ -93,7 +89,9 @@ internal static partial class Program
                                 table[pair.Key] = pair.Value;
                     }
                     Check(!table.Keys.Any(key => key is "St.StartMinimized" or "Settings.StartMinimizedHint" or "Qp.GlobalMute"
-                        or "Qp.GlobalUnmute" or "Qp.GlobalMuted" or "Qp.GlobalUnmuted" or "Qp.AllApps"), code + " omits retired controls");
+                        or "Qp.GlobalUnmute" or "Qp.GlobalMuted" or "Qp.GlobalUnmuted" or "Qp.AllApps"
+                        or "Theme.OsdVolumeVisual" or "Theme.OsdVolumeVisualHint"
+                        or "Th.OsdVolumeStyle" or "Th.OsdVolumeBar" or "Th.OsdVolumeText"), code + " omits retired controls");
                     L10n.Instance.SetLanguage(code);
                     Check(table.Count > 0 && table.Where(pair => pair.Key is not ("Lang.Code" or "Lang.NativeName" or "Lang.Custom"))
                         .All(pair => L10n.T(pair.Key) == pair.Value), code + " localization lookup");

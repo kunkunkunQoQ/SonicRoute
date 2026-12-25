@@ -94,6 +94,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     protected override bool ShowOwnedWindowTooltips => false;
     private readonly UiHitMap _hit = new();
     private readonly UiScrollState _scroll = new();
+    private string? _displayedMasterId;
 #if SONICROUTE_PHONE
     private readonly PhoneAppIconCache _phoneIcons;
 #endif
@@ -114,6 +115,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private string? _panelOutputId;
     private int _masterVolume = 100;
     private bool _masterMuted;
+    private Dictionary<string, bool> _captureMuted = new(IdCmp);
     private bool _globalMicMuted;
     private bool _micKnown;
 
@@ -195,6 +197,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         (_comboPopup is { IsDisposed: false, IsVisible: true })
         || (_presetMenu is { IsDisposed: false, IsVisible: true })
         || (_outputVolumesPopup is { IsPanelOpen: true, HasOpenModal: true })
+        || (PluginInput?.HasOpenPopup == true)
 #if SONICROUTE_PHONE
         || (_phoneCompanion is { IsPanelOpen: true, HasOpenModal: true })
 #endif
@@ -296,6 +299,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             : _config.QuickPanelShowOutputName;
         bool includeInputs = _config.ExperimentalMic && _config.MicInPanel;
         string? expandedId = _expandedAppId;
+        string? panelOutputSnapshot = _panelOutputId;
         long readRevision = _host.EndpointWriteRevision;
         long routesAtRead = _routeRevision;
         long volumeAtRead = _host.AppVolumeRevision;
@@ -308,8 +312,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             string? defId = null;
             int masterVol = 100;
             bool masterMute = false;
-            bool micMuted = false;
-            bool micKnown = false;
+            var nextCaptureMuted = new Dictionary<string, bool>(IdCmp);
             var newRows = new List<AppRowState>();
 
             try
@@ -317,7 +320,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 render = ProductAudio.Devices(Flow.Render);
                 allRenderWithPhone = _host.Audio.RenderDevicesWithPhone(windows: render, includePhoneCurrent: true);
                 defId = render.Length > 0 ? ProductAudio.DefaultId(Flow.Render) : null;
-                string? targetEndpoint = _config.PanelChangeSystemDefault ? null : (_panelOutputId ?? defId);
+                string? validPanelId = panelOutputSnapshot != null && render.Any(d => IdCmp.Equals(d.Id, panelOutputSnapshot))
+                    ? panelOutputSnapshot : defId;
+                string? targetEndpoint = _config.PanelChangeSystemDefault ? defId : validPanelId;
                 try
                 {
                     var mv = _host.Audio.Volume(Flow.Render, targetEndpoint, 0);
@@ -330,11 +335,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 try
                 {
                     capture = ProductAudio.Devices(Flow.Capture);
-                    if (capture.Length > 0)
-                    {
-                        micKnown = true;
-                        micMuted = capture.All(d => _host.Audio.Volume(Flow.Capture, d.Id).Muted);
-                    }
+                    foreach (var d in capture)
+                        nextCaptureMuted[d.Id] = _host.Audio.Volume(Flow.Capture, d.Id).Muted;
                 }
                 catch { }
 
@@ -344,11 +346,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     if (!app.IsExternal && !ProductAudio.IsLocalQuickPanelApp(app, _config))
                         continue;
 #if SONICROUTE_PHONE
-#if SONICROUTE_PLUGINS
                     if (app.IsExternal && !PluginHost.IsSource(app) && _host.Audio.ExternalAudio?.IsQuickPanelSourceVisible(app, _config) != true)
-#else
-                    if (app.IsExternal && _host.Audio.ExternalAudio?.IsQuickPanelSourceVisible(app, _config) != true)
-#endif
                         continue;
 #endif
 
@@ -467,11 +465,24 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 if (_panelOutputId == null || !render.Any(d => IdCmp.Equals(d.Id, _panelOutputId)))
                     _panelOutputId = defId;
                 string? masterId = _config.PanelChangeSystemDefault ? defId : _panelOutputId;
-                if (!_draggingMaster && readRevision == _host.EndpointWriteRevision && !_host.EndpointVolumePending(masterId))
+                bool sameMaster = IdCmp.Equals(_displayedMasterId, masterId);
+                bool keepMaster = (sameMaster && (_draggingMaster || readRevision != _host.EndpointWriteRevision))
+                    || _host.EndpointVolumePending(masterId);
+                _displayedMasterId = masterId;
+                if (!keepMaster)
+                {
                     _masterVolume = masterVol;
-                _masterMuted = masterMute;
-                _globalMicMuted = micMuted;
-                _micKnown = micKnown;
+                    _masterMuted = masterMute;
+                }
+                var mergedCapture = new Dictionary<string, bool>(nextCaptureMuted.Count, IdCmp);
+                foreach (var (id, muted) in nextCaptureMuted)
+                    mergedCapture[id] = _host.EndpointVolumePending(Flow.Capture, id) && _captureMuted.TryGetValue(id, out bool prevMuted)
+                        ? prevMuted : muted;
+                _captureMuted = mergedCapture;
+                _micKnown = mergedCapture.Count > 0;
+                if (!_host.GlobalMicMutePending && (readRevision == _host.EndpointWriteRevision ||
+                    !mergedCapture.Keys.Any(id => _host.EndpointVolumePending(Flow.Capture, id))))
+                    _globalMicMuted = _micKnown && mergedCapture.Values.All(m => m);
                 _smoothedPeaks.Clear();
                 foreach (var previous in _rows)
                     if (previous.Peak > 0f) _smoothedPeaks[previous.Identity] = previous.Peak;
@@ -490,7 +501,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     if (routesAtRead != _routeRevision || _pendingRoutes.ContainsKey((next.Identity, Flow.Capture)))
                         next.NativeInputId = previous.NativeInputId;
                     if (volumeAtRead != _host.AppVolumeRevision || _host.HasPendingVolume(next.App))
+                    {
                         next.Volume = previous.Volume;
+                        next.Muted = previous.Muted;
+                    }
                 }
                 _rows = newRows;
                 if (expandedId == _expandedAppId) SyncOutputContext();
@@ -564,7 +578,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
         }
 
-        (_peakMeter ??= new PanelPeakMeter(OnLocalPeakChanged)).SetTargets(_peakTargets);
+        (_peakMeter ??= new PanelPeakMeter(OnLocalPeakChanged, sessionVolume: _host.Audio.PublishExternalSessionVolume)).SetTargets(_peakTargets);
 #if SONICROUTE_PHONE
         SubscribeExternalPeak(hasExternal);
 #endif
@@ -673,6 +687,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         _windowActive = true;
 #endif
         SubscribeEvents(true);
+        _host.UpdateVisibleEndpointWatch();
 #if SONICROUTE_HOLIDAYS
         if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
 #endif
@@ -694,6 +709,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         StopPanelActivity();
         HideCompanions();
         base.OnHidden();
+        _host.UpdateVisibleEndpointWatch();
         _host.ReleaseSharedBackgroundIfUnused();
     }
 
@@ -702,6 +718,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         StopPanelActivity();
         DisposeCompanions();
         base.OnClosed();
+        _host.UpdateVisibleEndpointWatch();
         _host.ReleaseSharedBackgroundIfUnused();
     }
 
@@ -789,20 +806,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var surface = new UiRect(0f, 0f, surfaceW, heightDip);
 #if SONICROUTE_HOLIDAYS
         var holiday = SyncHoliday(IsVisible);
-#if SONICROUTE_PLUGINS
         bool canCacheUi = !PluginUi.Active && holiday != null && !_adjustMode && ActiveEditor is not { IsOpen: true };
-#else
-        bool canCacheUi = holiday != null && !_adjustMode && ActiveEditor is not { IsOpen: true };
-#endif
         if (canCacheUi && IsHolidayOnlyFrame && g.HasValidUiCache(surface.Width, surface.Height, DpiScale))
         {
             nint fastLayer = g.PushRoundedLayer(surface, UiMetrics.QuickPanelCornerRadius);
             try
             {
                 g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: fastLayer != 0), _theme);
-#if SONICROUTE_PLUGINS
                 if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
-#endif
                 holiday!.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
                 g.DrawUiCache(surface);
                 _hit.TruncateItems(_staticHitCount);
@@ -831,9 +842,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         try
         {
             g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: roundedLayer != 0), _theme);
-#if SONICROUTE_PLUGINS
             if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
-#endif
             holiday?.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
 
             D2dTarget uiTarget = g;
@@ -869,9 +878,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
 #else
         g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme), _theme);
-#if SONICROUTE_PLUGINS
         if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, UiMetrics.QuickPanelCornerRadius);
-#endif
         RenderPanelUi(g, _theme, surfaceW, heightDip);
         g.DrawRoundedRect(surface, UiMetrics.QuickPanelCornerRadius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
 #endif
@@ -916,9 +923,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #endif
 
         var statusRect = new UiRect(titleRect.Right + 4f, y, MathF.Max(0f, rx - titleRect.Right - 4f), 28f);
-#if SONICROUTE_PLUGINS
         if (_deviceError != null || !PluginPainter.Shared(this, g, theme, statusRect, "quickpanel.header"))
-#endif
         {
             if (_deviceError != null) _hit.Add("qp.deviceError", statusRect, UiCursorKind.Arrow, _deviceError);
             g.DrawText(_deviceError ?? VersionLabel, statusRect, _deviceError == null ? theme.TextSecondary : theme.TextPrimary,
@@ -963,11 +968,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (_phoneCompanion is { IsPanelOpen: true, IsAndroidPanel: true })
             masterMuteLabel += " · " + L10n.T("Phone.SystemDrag");
 #endif
-        UiColor masterMuteInk = _masterMuted ? theme.Accent
-            : _hit.IsHover("qp.mastermute") ? theme.TextPrimary : theme.TextSecondary;
-        UiPrimitives.DrawGhostIconButton(g, theme, _hit, "qp.mastermute", masterMuteRect,
+        UiPrimitives.DrawMuteIconButton(g, theme, _hit, "qp.mastermute", masterMuteRect,
             _masterMuted ? UiIcon.SpeakerMuted : UiIcon.Speaker,
-            iconSize: 16f, iconColor: masterMuteInk, active: _masterMuted, tooltip: masterMuteLabel, radius: 8f);
+            muted: _masterMuted, iconSize: 16f, tooltip: masterMuteLabel, radius: 8f);
 
         var pctRect = new UiRect(padX + innerW - 42f, y, 42f, 32f);
         g.DrawText($"{_masterVolume}%", pctRect, theme.TextPrimary,
@@ -1276,11 +1279,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         // Output group label + wrapped pills
         y += 20f;
         var outChoices = BuildOutputChoicesForRow(row);
-#if SONICROUTE_PLUGINS
         float outH = LayoutWrappedPills(outChoices, hasTrailingExit: row.IsExternal && !PluginHost.IsSource(row.App), devX, y, deviceWidth, outPills);
-#else
-        float outH = LayoutWrappedPills(outChoices, hasTrailingExit: row.IsExternal, devX, y, deviceWidth, outPills);
-#endif
         y += outH;
 
         // Input group when ExperimentalMic && MicInPanel && !IsExternal
@@ -1509,12 +1508,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             g.FillEllipse(iconBtnRect.Right - 5f, iconBtnRect.Y + 6f, 4f, 4f, theme.AccentInverse);
         }
 
-#if SONICROUTE_PLUGINS
         float trailing = Math.Min(headerRect.Width * .35f, 36 * PluginUi.Shared("quickpanel.app_row.trailing").Count());
         if (trailing > 0 && PluginPainter.Shared(this, g, theme, new(headerRect.Right - trailing - 2, headerRect.Y, trailing, headerH),
             "quickpanel.app_row.trailing", row.App.Identity, _listViewport))
             headerRect = headerRect.Deflate(0, 0, trailing + 4, 0);
-#endif
         // Expand button on right
         bool showCompactOutName = legacyLayout && _config.QuickPanelCompactShowOutputName;
         float expandW = showCompactOutName ? 80f : 32f;
@@ -1701,11 +1698,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private void RenderFooterBar(D2dTarget g, UiThemePalette theme, UiRect rect)
     {
         const float gap = 6f;
-#if SONICROUTE_PLUGINS
         float extra = Math.Min(rect.Width * .35f, 48 * PluginUi.Shared("quickpanel.footer").Count());
         if (extra > 0 && PluginPainter.Shared(this, g, theme, new(rect.Right - extra, rect.Y, extra, rect.Height), "quickpanel.footer"))
             rect = rect.Deflate(0, 0, extra + 4, 0);
-#endif
         string micLabel = L10n.T("Qp.MicMute");
         string mainLabel = L10n.T("Qp.FullUi");
         float available = MathF.Max(0f, rect.Width - gap);
@@ -1910,6 +1905,17 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         Invalidate();
     }
 
+    protected override bool ConsumeMouseActivationClick(int mouseMessage)
+    {
+        if (mouseMessage is not (0x0201 or 0x0203) || _comboPopup is not { IsDisposed: false, IsVisible: true } popup
+            || ViewNative.GetCursorPos(out var cursor) == 0) return false;
+        var (x, y) = ScreenToDip(cursor.X, cursor.Y);
+        if (!popup.Anchor.Contains(x, y)) return false;
+        // Consume the trigger click so activating QuickPanel closes the dropdown without reopening it on release.
+        popup.RequestClose();
+        return true;
+    }
+
     protected override void OnPointerDown(UiPointerEventArgs e)
     {
         if (e.Button == UiMouseButton.Right)
@@ -2043,7 +2049,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     List<UiMenuItem> items = _phoneCompanion is { IsPanelOpen: true, IsAndroidPanel: true } panel
                         ? panel.SystemMenu() : [new() { Text = L10n.T("Phone.Title"), Icon = UiIcon.Phone,
                             Click = () => { if (_phoneCompanion?.IsPanelOpen != true) TogglePhoneCompanion(); } }];
-                    _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+                    AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
                     return;
                 }
 #endif
@@ -2330,7 +2336,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             });
         }
         var pt = DipToScreenPx(xDip, yDip);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+        AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
     }
 
     private void ShowRowOptionsMenu(AppRowState row, float xDip, float yDip)
@@ -2363,7 +2369,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
         else return;
         var pt = DipToScreenPx(xDip, yDip);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, [option], Handle, pt.X, pt.Y, schedule: _host.ScheduleOnce);
+        AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, [option], Handle, pt.X, pt.Y, schedule: _host.ScheduleOnce));
     }
 
     private void ShowAppPresetsMenu(AppRowState row, float xDip, float yDip)
@@ -2387,7 +2393,17 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             });
         }
         var pt = DipToScreenPx(xDip, yDip);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+        AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
+    }
+
+    private void AttachPresetMenu(PopupMenuWindow menu)
+    {
+        _presetMenu = menu;
+        menu.Closed += () =>
+        {
+            if (ReferenceEquals(_presetMenu, menu)) _presetMenu = null;
+            CheckAutoDismiss();
+        };
     }
 
     private void ClosePresetMenu()
@@ -2401,46 +2417,64 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private void QueueAppVolume(AppRowState row, int value) => _host.QueueAppVolume(row.App, value);
 
+    internal void RefreshFromHost()
+    {
+        RefreshData();
+        if (_outputVolumesPopup is { IsPanelOpen: true }) _outputVolumesPopup.RefreshFromHost();
+    }
+
     internal void ConfirmVolume(VolumeUpdate update)
     {
-        var (identity, output, state) = update;
-        if (identity == null)
+        var (kind, flow, identity, output, state) = update;
+        if (kind == VolumeTargetKind.Endpoint)
         {
+            if (flow == Flow.Capture)
+            {
+                if (!string.IsNullOrEmpty(output))
+                {
+                    _captureMuted[output] = state.Muted;
+                    _micKnown = _captureMuted.Count > 0;
+                    _globalMicMuted = _micKnown && _captureMuted.Values.All(m => m);
+                    if (IsVisible) Invalidate();
+                }
+                return;
+            }
             OnOutputPopupEndpointChanged(output, state.Percent, state.Muted);
             _outputVolumesPopup?.SyncEndpointState(output, state.Percent, state.Muted);
             return;
         }
+        if (flow == Flow.Capture || identity == null) return;
         _outputVolumesPopup?.SyncAppState(identity, output, state);
-        if (output != null) return;
-        int index = _rows.FindIndex(r => r.Identity == identity);
-        if (index < 0) return;
-        if (index != _draggingRowIdx) _rows[index].Volume = state.Percent;
-        _rows[index].Muted = state.Muted;
-        Invalidate();
-    }
-
-    internal void ConfirmAppVolume(string identity, int actual)
-    {
-        if (IsDisposed || !IsVisible) return;
-        var row = _rows.Find(item => item.Identity == identity);
-        if (row == null) return;
-        _outputVolumesPopup?.SyncAppState(identity, null, new(actual, row.Muted, 1));
-        if (row.Volume == actual) return;
-        row.Volume = actual;
-        Invalidate();
+        if (kind != VolumeTargetKind.App) return;
+        bool changed = false;
+        for (int i = 0; i < _rows.Count; i++)
+        {
+            var row = _rows[i];
+            if (row.Identity == identity)
+            {
+                if (i != _draggingRowIdx) row.Volume = state.Percent;
+                row.Muted = state.Muted;
+                changed = true;
+            }
+            if (row.Children != null)
+            {
+                foreach (var child in row.Children)
+                {
+                    if (child.Identity == identity)
+                    {
+                        child.Volume = state.Percent;
+                        child.Muted = state.Muted;
+                    }
+                }
+            }
+        }
+        if (changed && IsVisible) Invalidate();
     }
 
     private void QueueMasterVolume(int level)
     {
         string? target = _config.PanelChangeSystemDefault ? _defaultOutputId : (_panelOutputId ?? _defaultOutputId);
-        _host.QueueEndpointVolume(target, level);
-    }
-
-    internal void ConfirmEndpointVolume(string endpoint, int volume)
-    {
-        if (IsDisposed) return;
-        OnOutputPopupEndpointChanged(endpoint, volume, null);
-        _outputVolumesPopup?.SyncEndpointState(endpoint, volume);
+        _host.QueueEndpointVolume(Flow.Render, target, level, _defaultOutputId);
     }
 
     private void ToggleMasterMute()
@@ -2451,50 +2485,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         string? target = _config.PanelChangeSystemDefault ? _defaultOutputId : (_panelOutputId ?? _defaultOutputId);
         string title = ResolveDeviceDisplayName(_outputs, target);
-        _host.SubmitPanelAudio(() =>
-        {
-            try
-            {
-                var st = _host.Audio.Volume(Flow.Render, target, 0, toggle: true);
-                _host.PostContinuation(() =>
-                {
-                    if (IsDisposed) return;
-                    OnOutputPopupEndpointChanged(target, st.Percent, st.Muted);
-                    _outputVolumesPopup?.SyncEndpointState(target, st.Percent, st.Muted);
-                    _host.PublishOsd(title, L10n.T(st.Muted ? "Qp.Muted" : "Qp.Unmuted"),
-                        volume: st.Percent, muted: st.Muted, success: true);
-                    if (IsVisible) Invalidate();
-                });
-            }
-            catch
-            {
-                _host.PostContinuation(_host.ReportAudioWriteFailure);
-            }
-        });
+        _host.ToggleEndpointMute(Flow.Render, target, _defaultOutputId, title, showOsd: true);
     }
 
     private void ToggleGlobalMicMute()
     {
-        _host.SubmitPanelAudio(() =>
-        {
-            try
-            {
-                bool muted = _host.Audio.GlobalMicMute(null);
-                _host.PostContinuation(() =>
-                {
-                    if (IsDisposed) return;
-                    _globalMicMuted = muted;
-                    _micKnown = true;
-                    _host.PublishOsd(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Qp.MicMuted" : "Qp.MicUnmuted"),
-                        muted: muted, success: true);
-                    if (IsVisible) Invalidate();
-                });
-            }
-            catch
-            {
-                _host.PostContinuation(_host.ReportAudioWriteFailure);
-            }
-        });
+        _globalMicMuted = !_globalMicMuted;
+        Invalidate();
+        _host.ToggleGlobalMicMute(showOsd: true);
     }
 
     private void ToggleAppMute(int rowIdx)
@@ -2504,26 +2502,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (!row.Available) return;
 
         row.Muted = !row.Muted;
+        _outputVolumesPopup?.SyncAppState(row.Identity, null, new(row.Volume, row.Muted, 1));
         Invalidate();
-        var app = row.App;
-        _host.SubmitPanelAudio(() =>
-        {
-            try
-            {
-                var st = _host.Audio.Volume(app, toggle: true);
-                _host.PostContinuation(() =>
-                {
-                    if (IsDisposed) return;
-                    var current = _rows.Find(r => r.Identity == row.Identity);
-                    if (current == null) return;
-                    current.Muted = st.Muted;
-                    _outputVolumesPopup?.SyncAppState(current.Identity, null, st);
-                    if (st.Percent >= 0) current.Volume = st.Percent;
-                    if (IsVisible) Invalidate();
-                });
-            }
-            catch { _host.PostContinuation(_host.ReportAudioWriteFailure); }
-        });
+        _host.ToggleAppMute(row.App);
     }
 
     private void ToggleRowExpand(int rowIdx)
@@ -2637,11 +2618,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         string? explicitPrimary = ctrl == shift ? devId
             : row.SelectedOutputs.Contains(row.NativeOutputId) && nextOutputs.Contains(row.NativeOutputId, IdCmp) ? row.NativeOutputId : null;
 #if SONICROUTE_PHONE
-#if SONICROUTE_PLUGINS
         if (row.IsExternal && !PluginHost.IsSource(row.App) && ExternalAudioBridge.DefaultPrimaryConflict(row.App.ExternalSourceId, explicitPrimary, nextOutputs))
-#else
-        if (row.IsExternal && ExternalAudioBridge.DefaultPrimaryConflict(row.App.ExternalSourceId, explicitPrimary, nextOutputs))
-#endif
         {
             ShowDeviceError(L10n.T("Group.DefaultPrimaryOnly"));
             return;
@@ -2677,11 +2654,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 try { await previous.ConfigureAwait(false); } catch { /* A failed selection does not cancel the next. */ }
 
 #if SONICROUTE_PHONE
-#if SONICROUTE_PLUGINS
                 if (primarySwitch && !PluginHost.IsSource(row.App) && _host.Audio.ExternalAudio is { } bridge)
-#else
-                if (primarySwitch && _host.Audio.ExternalAudio is { } bridge)
-#endif
                     return await bridge.SetExternalOutputAsync(row.App, devId).ConfigureAwait(false);
 #endif
                 return await _host.Audio.SetExternalOutputsAsync(row.App, nextOutputs, preferred).ConfigureAwait(false);
@@ -2819,12 +2792,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
         });
         _comboPopup.Closed += OnComboClosed;
+        if (IsVisible) Invalidate();
     }
 
     private void OnComboClosed()
     {
         if (_comboPopup != null) _comboPopup.Closed -= OnComboClosed;
         _comboPopup = null;
+        if (IsVisible) Invalidate();
         CheckAutoDismiss();
     }
 
@@ -2890,9 +2865,12 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private void OnOutputPopupEndpointChanged(string? deviceId, int? volume, bool? muted)
     {
+        if (string.IsNullOrWhiteSpace(deviceId)) return;
         string? masterTarget = _config.PanelChangeSystemDefault ? _defaultOutputId : (_panelOutputId ?? _defaultOutputId);
-        if (deviceId != null && masterTarget != null && !IdCmp.Equals(deviceId, masterTarget))
-            return;
+        bool matches = AudioService.IsSystemDefault(deviceId)
+            ? _config.PanelChangeSystemDefault || (masterTarget != null && IdCmp.Equals(masterTarget, _defaultOutputId))
+            : masterTarget != null && IdCmp.Equals(deviceId, masterTarget);
+        if (!matches) return;
 
         if (volume.HasValue && !_draggingMaster) _masterVolume = volume.Value;
         if (muted.HasValue) _masterMuted = muted.Value;
@@ -3074,13 +3052,11 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (enable)
         {
             _host.CurrentApp.CurrentChanged += OnCurrentAppChanged;
-            _host.Audio.AudioChanged += OnAudioChanged;
             AudioDiagnostics.Changed += OnAudioDiagnosticsChanged;
         }
         else
         {
             _host.CurrentApp.CurrentChanged -= OnCurrentAppChanged;
-            _host.Audio.AudioChanged -= OnAudioChanged;
             AudioDiagnostics.Changed -= OnAudioDiagnosticsChanged;
         }
     }
@@ -3097,15 +3073,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         _host.TryPost(() =>
         {
             if (IsVisible && !IsDisposed) Invalidate();
-        });
-    }
-
-    private void OnAudioChanged()
-    {
-        if (!IsVisible || IsDisposed) return;
-        _host.TryPost(() =>
-        {
-            if (IsVisible && !IsDisposed) RefreshData();
         });
     }
 

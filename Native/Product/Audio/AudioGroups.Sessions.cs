@@ -24,6 +24,7 @@ internal sealed partial class AudioGroups
     private readonly Dictionary<string, GroupRoute> _original = new();
     private readonly HashSet<string> _recoveringSessions = new();
     private static readonly Guid GroupContext = new("D355DFE1-2FEA-45E2-925F-CCCD06C38FB7");
+    internal static Guid GroupEventContext => GroupContext;
     private static readonly string RecoveryPath = Path.Combine(AppDataRoot.DirectoryPath, "audio-groups.runtime.json");
     private MtaLifetime? _apartment;
     private volatile bool _hasRecovery;

@@ -69,9 +69,7 @@ internal static class PlaybackSelection
     {
         if (outputs.Count == 0) return AudioService.SystemDefaultDeviceId;
         if (outputs.FirstOrDefault(AudioGroup.IsTarget) is { } target) return target;
-#if SONICROUTE_PLUGINS
         if (PluginHost.IsSink(currentOutputId) && outputs.Contains(currentOutputId!, IdCmp)) return currentOutputId!;
-#endif
 
         string? Pick(bool filtered)
         {
@@ -97,9 +95,7 @@ internal static class PlaybackSelection
 
     internal static bool IsMultiOutputExternal(ProductAudio audio, AudioAppInfo app)
     {
-#if SONICROUTE_PLUGINS
         if (PluginHost.IsSource(app)) return true;
-#endif
 #if SONICROUTE_PHONE
         return app.IsExternal && audio.ExternalAudio?.FindSession(app.ExternalSourceId) is IMultiOutputAudioSession;
 #else

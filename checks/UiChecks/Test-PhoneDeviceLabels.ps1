@@ -9,7 +9,7 @@ $navigation = Join-Path $ProjectRoot 'Native/Product/Views/PhoneDevicePageView.N
 $files = Get-ChildItem -LiteralPath $langDir -Filter '*.json' | Sort-Object Name
 if ($files.Count -ne 9) { throw "Expected 9 product language files, found $($files.Count)." }
 foreach ($file in $files) {
-    $json = Get-Content -LiteralPath $file.FullName -Raw | ConvertFrom-Json
+    $json = Get-Content -LiteralPath $file.FullName -Raw -Encoding UTF8 | ConvertFrom-Json
     if ([string]::IsNullOrWhiteSpace($json.'Phone.SrapTab')) {
         throw "Missing Phone.SrapTab in $($file.Name)."
     }

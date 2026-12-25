@@ -598,6 +598,7 @@ internal sealed class AirPlayAudioOutput : IPhoneAudioSession, IMultiOutputAudio
             Volatile.Write(ref _failedPlayer, null);
             DisposeQuietly(Interlocked.Exchange(ref _player, null));
             _pcm.Clear();
+            _mirrors.GroupLevel.Release?.Invoke();
             _converted = null;
         }
         finally { _routes.Release(); }

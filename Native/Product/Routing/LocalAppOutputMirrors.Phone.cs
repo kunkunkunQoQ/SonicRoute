@@ -17,11 +17,7 @@ internal static partial class LocalAppOutputMirrors
     internal static string? GetExclusivePhone(int pid, out bool mutedSpeaker)
     {
         mutedSpeaker = false;
-#if SONICROUTE_PLUGINS
         if (!Routes.TryGetValue(pid, out var route) || !route.PhoneOnly || route.Sinks.Any(s => s.Player is PluginSink)) return null;
-#else
-        if (!Routes.TryGetValue(pid, out var route) || !route.PhoneOnly) return null;
-#endif
         mutedSpeaker = route.MutedSpeaker;
         return route.Sinks.FirstOrDefault()?.Id;
     }

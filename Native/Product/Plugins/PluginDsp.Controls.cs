@@ -10,7 +10,8 @@ internal sealed unsafe partial class PluginDsp
     private volatile int[] _values = [];
     private int _samplingCurve, _samplingTelemetry;
     internal PluginField[] Fields { get; private set; } = [];
-    internal volatile Lazy<Task<float[]>>? Preview;
+    private Lazy<Task<float[]>>? _preview;
+    internal Lazy<Task<float[]>>? Preview => Volatile.Read(ref _preview);
 
     private void InitializeControls(PluginState state)
     {
@@ -54,7 +55,12 @@ internal sealed unsafe partial class PluginDsp
             };
         }
         _values = values;
-        if (_curve != null) Preview = new(() => Task.Run(() => SampleCurve(values)));
+        if (_curve != null)
+        {
+            Lazy<Task<float[]>>? lazy = null;
+            lazy = new(() => Task.Run(() => SampleCurve(values, retryTarget: lazy)));
+            Volatile.Write(ref _preview, lazy);
+        }
     }
 
     internal string Display(int index)
@@ -68,13 +74,31 @@ internal sealed unsafe partial class PluginDsp
         };
     }
 
-    private float[] SampleCurve(int[] values, int length = 128, bool normalized = true)
+    private float[] SampleCurve(int[] values, int length = 128, bool normalized = true, Lazy<Task<float[]>>? retryTarget = null)
     {
-        if (!Enter()) return [];
-        // A stuck or slow visual callback must not accumulate thread-pool work.
-        if (Interlocked.Exchange(ref _samplingCurve, 1) != 0)
+        if (Bypassed || Volatile.Read(ref _closed) != 0) return [];
+        bool acquired = Interlocked.CompareExchange(ref _samplingCurve, 1, 0) == 0;
+        if (!acquired && retryTarget != null)
         {
-            Interlocked.Decrement(ref _active);
+            for (int attempt = 0; attempt < 30 && !acquired && !Bypassed && Volatile.Read(ref _closed) == 0; attempt++)
+            {
+                Thread.Sleep(5);
+                acquired = Interlocked.CompareExchange(ref _samplingCurve, 1, 0) == 0;
+            }
+        }
+        if (!acquired)
+        {
+            if (retryTarget != null && !Bypassed && Volatile.Read(ref _closed) == 0)
+            {
+                Lazy<Task<float[]>>? retry = null;
+                retry = new(() => Task.Run(() => SampleCurve(values, length, normalized, retryTarget: retry)));
+                Interlocked.CompareExchange(ref _preview, retry, retryTarget);
+            }
+            return [];
+        }
+        if (!Enter())
+        {
+            Volatile.Write(ref _samplingCurve, 0);
             return [];
         }
         try
@@ -87,6 +111,12 @@ internal sealed unsafe partial class PluginDsp
             for (int i = 0; i < count; i++)
                 if (!float.IsFinite(samples[i]) || normalized && samples[i] is < 0 or > 1) return [];
             return count == samples.Length ? samples : samples[..count];
+        }
+        catch (Exception)
+        {
+            FaultReason = "exception";
+            Volatile.Write(ref _bypass, 1);
+            return [];
         }
         finally
         {

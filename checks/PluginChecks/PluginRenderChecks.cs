@@ -64,7 +64,16 @@ internal static class PluginRenderChecks
                  {"op":"path","stroke":1,"dashed":true,"path":"M 1 1 C 2 1 2 3 3 4","color":"#FF0000"}]
                 """));
             check(Draw() && Read(32,32)==unchecked((int)0xff22dd88), "D2D filled arc and quadratic plus dashed cubic path");
+            // Verify compiled draw list renders polyline, ellipse, gradient & bound text cleanly
+            view.SetCommands(view.Tree.Root.Id, System.Text.Json.JsonElement.Parse("""
+                [{"op":"gradient","colors":["#112233","#334455","#556677"],"horizontal":true,"w":64,"h":64},
+                 {"op":"polyline","p":[0,32,32,16,64,48],"color":"#FFFF00","stroke":2},
+                 {"op":"ellipse","x":24,"y":24,"w":16,"h":16,"color":"#00FFAA"}]
+                """));
+            check(view.CompiledLists.ContainsKey(view.Tree.Root.Id) && Draw() && Read(32, 32) == unchecked((int)0xff00ffaa),
+                "compiled draw list renders multi-stop gradient, polyline and ellipse");
             view.Lists.Clear();
+            check(!Draw(), "clearing view.Lists invalidates compiled canvas");
             view.SurfaceId=view.Tree.Root.Id;
             view.Surface=new(64,64);
             using var map=System.IO.MemoryMappedFiles.MemoryMappedFile.OpenExisting(view.Surface.Name);
@@ -95,6 +104,154 @@ internal static class PluginRenderChecks
                 bool active = PluginPainter.Paint(window,target,theme,new(0,0,64,64),native);
                 input.End();
                 check(target.EndDraw() && active && native.Visible, "native control " + type);
+            }
+            // Test relative knob drag (down does not jump; upward drag increases ratio) + stereo meter & log spectrum rendering
+            using (var knobDoc = System.Text.Json.JsonDocument.Parse("""
+                {"state":{"k":"50","opts":"[\"X\",\"Y\"]"},
+                 "root":{"type":"column","children":[
+                    {"type":"knob","id":"k","height":32,"min":0,"max":100,"$bind":"k"},
+                    {"type":"tabs","id":"t","height":24,"optionsBind":"opts","value":"X"}]}}
+                """))
+            {
+                using var kv = new PluginView(view.Client, "knobtest", "main.sidebar", new PluginUiTree(knobDoc.RootElement, false));
+                input.Begin();
+                target.BeginDraw(dc, 64, 64, 96);
+                bool ok = PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), kv);
+                input.End();
+                check(target.EndDraw() && ok, "knob and dynamic tabs rendered");
+                input.Down(new() { X = 32, Y = 28, Button = UiMouseButton.Left });
+                check(kv.Tree.State["k"] == "50", "knob mouse-down preserves value without jumping");
+                input.Move(32, 0); // drag up 28px -> +28/140 = +0.20 => ~70
+                input.Up(new() { X = 32, Y = 0, Button = UiMouseButton.Left });
+                check(float.TryParse(kv.Tree.State["k"], System.Globalization.CultureInfo.InvariantCulture, out float kval) && kval > 65f && kval < 75f,
+                    "knob relative drag adjusts smoothly (" + kv.Tree.State["k"] + ")");
+            }
+            // Test logarithmic range_slider clicks near high thumb grab high thumb (visual ratio space)
+            using (var rngDoc = System.Text.Json.JsonDocument.Parse("""
+                {"state":{"band":"100,5000"},
+                 "root":{"type":"range_slider","id":"rs","height":32,"min":20,"max":20000,"scale":"log","$bind":"band"}}
+                """))
+            {
+                using var rv = new PluginView(view.Client, "rangetest", "main.sidebar", new PluginUiTree(rngDoc.RootElement, false));
+                input.Begin();
+                target.BeginDraw(dc, 64, 64, 96);
+                bool ok = PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), rv);
+                input.End();
+                check(target.EndDraw() && ok, "log range_slider rendered");
+                // Track is x=10..54 (width=44); x=41 => trackU~=0.705 (near hi=5000 at ratio 0.799, far from lo=100 at 0.233)
+                input.Down(new() { X = 41, Y = 16, Button = UiMouseButton.Left });
+                input.Up(new() { X = 41, Y = 16, Button = UiMouseButton.Left });
+                var (newLo, newHi) = PluginInput.ParseRange(rv.Tree.State["band"], 20, 20000);
+                check(MathF.Abs(newLo - 100f) < 1f && newHi > 2000f && newHi < 3200f,
+                    $"log range_slider selects visually nearest high handle ({rv.Tree.State["band"]})");
+            }
+            using (var avDoc = System.Text.Json.JsonDocument.Parse("""
+                {"root":{"type":"column","children":[
+                    {"type":"meter","height":20,"stereo":true},
+                    {"type":"spectrum","height":32,"scale":"log","fftSize":1024,"bands":16}]}}
+                """))
+            {
+                using var av = new PluginView(view.Client, "avtest", "main.sidebar", new PluginUiTree(avDoc.RootElement, true));
+                input.Begin();
+                target.BeginDraw(dc, 64, 64, 96);
+                bool ok = PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), av);
+                input.End();
+                check(target.EndDraw() && ok, "stereo meter and log spectrum render cleanly");
+            }
+            // Audit regression: nested PushRoundedLayer (PluginSkin.Backdrop + multi-stop rounded canvas gradient) inside outer window rounded layer
+            var savedSkin = PluginSkin.Current;
+            try
+            {
+                PluginSkin.Current = new PluginSkin { Background = new NativeAppIconService.IconBitmap(new byte[16], 2, 2) };
+                using var gradDoc = System.Text.Json.JsonDocument.Parse("""{"root":{"type":"canvas","id":"c"}}""");
+                using var gv = new PluginView(view.Client, "grad_layer", "main.sidebar", new PluginUiTree(gradDoc.RootElement, false));
+                gv.SetCommands("c", System.Text.Json.JsonElement.Parse("""
+                    [{"op":"gradient","colors":["#112233","#334455","#556677"],"radius":6,"horizontal":true,"w":64,"h":64}]
+                    """));
+                input.Begin();
+                target.BeginDraw(dc, 64, 64, 96);
+                nint outerLayer = target.PushRoundedLayer(new(0, 0, 64, 64), 8);
+                try
+                {
+                    PluginSkin.Backdrop(target, new(0, 0, 64, 64), 8);
+                    bool painted = PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), gv);
+                    check(painted, "nested backdrop and rounded gradient painted");
+                }
+                finally { if (outerLayer != 0) target.PopRoundedLayer(outerLayer); }
+                input.End();
+                check(target.EndDraw(), "nested PushRoundedLayer with backdrop and multi-stop gradient ends draw without D2DERR_LAYER_ALREADY_IN_USE");
+            }
+            finally { PluginSkin.Current = savedSkin; }
+            // Audit regression: PluginInput.End refreshes Focus after structural rebuild; right-click doesn't focus/drag and Leave clears non-left Press
+            using (var focusDoc = System.Text.Json.JsonDocument.Parse("""
+                {"state":{"flag":"false","v":"50"},
+                 "root":{"type":"column","children":[
+                    {"type":"slider","id":"s","height":24,"min":0,"max":100,"$bind":"v"},
+                    {"type":"text","id":"extra","when":"flag","height":16,"text":"Hi"}]}}
+                """))
+            {
+                using var fv = new PluginView(view.Client, "focustest", "main.sidebar", new PluginUiTree(focusDoc.RootElement, false));
+                void PaintFocus()
+                {
+                    input.Begin();
+                    target.BeginDraw(dc, 64, 64, 96);
+                    PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), fv);
+                    input.End();
+                    check(target.EndDraw(), "focus test paint");
+                }
+                PaintFocus();
+                input.Down(new() { X = 32, Y = 12, Button = UiMouseButton.Left });
+                input.Up(new() { X = 32, Y = 12, Button = UiMouseButton.Left });
+                check(input.Focus?.Element.Id == "s", "left click focuses slider");
+                var oldElem = input.Focus!.Element;
+                fv.SetStateValue("flag", "true"); // structural rebuild replaces UiElement instances
+                PaintFocus();
+                check(input.Focus != null && !ReferenceEquals(input.Focus.Element, oldElem) &&
+                    ReferenceEquals(input.Focus.Element, fv.Tree.Root.Find("s")),
+                    "PluginInput.End refreshes Focus to live UiElement after structural rebuild");
+                string beforeRight = fv.Tree.State["v"];
+                input.Down(new() { X = 32, Y = 12, Button = UiMouseButton.Right });
+                check(input.Focus == null && input.Press != null, "right-click does not focus control");
+                input.Move(60, 12);
+                check(fv.Tree.State["v"] == beforeRight, "right-click drag does not mutate slider");
+                input.Leave();
+                check(input.Press == null, "Leave clears non-left Press without stuck drag");
+            }
+            // Audit regression: horizontal wheel does not scroll vertical scroll container
+            using (var scrollDoc = System.Text.Json.JsonDocument.Parse("""
+                {"root":{"type":"scroll","id":"sc","children":[
+                    {"type":"box","height":200}]}}
+                """))
+            {
+                using var sv = new PluginView(view.Client, "scrolltest", "main.sidebar", new PluginUiTree(scrollDoc.RootElement, false));
+                input.Begin();
+                target.BeginDraw(dc, 64, 64, 96);
+                PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), sv);
+                input.End();
+                check(target.EndDraw(), "scroll test paint");
+                input.Wheel(32, 32, -1, horizontal: true);
+                check(sv.Tree.Root.Scroll == 0, "horizontal wheel does not scroll vertical scroll container");
+                input.Wheel(32, 32, -1, horizontal: false);
+                check(sv.Tree.Root.Scroll > 0, "vertical wheel scrolls vertical scroll container");
+            }
+            // Audit regression: reorder_list scrollbar drag scrolls list instead of reordering
+            using (var listDoc = System.Text.Json.JsonDocument.Parse("""
+                {"state":{"ord":"0,1,2,3,4,5"},
+                 "root":{"type":"reorder_list","id":"rl","itemHeight":30,"options":["A","B","C","D","E","F"],"$bind":"ord"}}
+                """))
+            {
+                using var lv = new PluginView(view.Client, "listtest", "main.sidebar", new PluginUiTree(listDoc.RootElement, false));
+                input.Begin();
+                target.BeginDraw(dc, 64, 64, 96);
+                PluginPainter.Paint(window, target, theme, new(0, 0, 64, 64), lv);
+                input.End();
+                check(target.EndDraw(), "reorder_list scrollbar paint");
+                input.Down(new() { X = 60, Y = 10, Button = UiMouseButton.Left });
+                check(input.Press?.Region == "@list_scroll", "clicking reorder_list track hits @list_scroll");
+                input.Move(60, 50);
+                input.Up(new() { X = 60, Y = 50, Button = UiMouseButton.Left });
+                check(lv.Tree.Root.MotionFor("").List!.Scroll.Offset > 0 && lv.Tree.State["ord"] == "0,1,2,3,4,5",
+                    "dragging reorder_list scrollbar scrolls without reordering");
             }
             input.Clear();
             window.PluginInput=null;

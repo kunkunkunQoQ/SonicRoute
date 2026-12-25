@@ -88,6 +88,27 @@ internal static class Program
             "canvas save preserves legacy settings");
     }
 
+    private static void CaptureIsolationConfig()
+    {
+        var config = new AppConfig();
+        Check(!config.ExperimentalEndpointLoopback,
+            "Endpoint Loopback is disabled in a new configuration");
+
+        using (var disabled = JsonDocument.Parse(ConfigService.SerializeTransferConfig(config)))
+            Check(disabled.RootElement.GetProperty(nameof(AppConfig.ExperimentalEndpointLoopback)).GetBoolean() == false,
+                "disabled Endpoint Loopback survives generated configuration serialization");
+
+        config.ExperimentalEndpointLoopback = true;
+        using (var enabled = JsonDocument.Parse(ConfigService.SerializeTransferConfig(config)))
+        {
+            Check(enabled.RootElement.GetProperty(nameof(AppConfig.ExperimentalEndpointLoopback)).GetBoolean(),
+                "enabled Endpoint Loopback survives generated configuration serialization");
+            var imported = ConfigService.ReadTransferConfig(enabled.RootElement);
+            Check(imported.ExperimentalEndpointLoopback,
+                "configuration transfer retains Endpoint Loopback opt-in");
+        }
+    }
+
     private static void Languages()
     {
         var special = LanguageFiles.Read("{\"Dup\":\"first\",\"Dup\":\"last\",\"Null\":null,\"Case\":\"UP\",\"case\":\"down\"}")!;
@@ -190,6 +211,7 @@ internal static class Program
             Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", _directory);
             Directory.CreateDirectory(_directory);
             CanvasLayouts();
+            CaptureIsolationConfig();
             if (args.Length == 0 || args[0] != "--canvas-layouts")
             {
                 History().GetAwaiter().GetResult();

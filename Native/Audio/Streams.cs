@@ -559,6 +559,18 @@ internal sealed unsafe class ProcessCapture : AudioStream
         if (_resumeIndex >= 0 && signaled == _resumeIndex) return false;
         return !EventDriven || signaled != WaitHandle.WaitTimeout;
     }
+
+    internal bool WaitForPacket(int timeoutMs, out bool timedOut)
+    {
+        timedOut = false;
+        _token.ThrowIfCancellationRequested();
+        int wait = EventDriven ? timeoutMs : timeoutMs < 0 ? _pollMilliseconds : Math.Min(_pollMilliseconds, timeoutMs);
+        int signaled = WaitHandle.WaitAny(_waits, wait);
+        _token.ThrowIfCancellationRequested();
+        if (_resumeIndex >= 0 && signaled == _resumeIndex) return false;
+        timedOut = signaled == WaitHandle.WaitTimeout;
+        return true;
+    }
     internal void Drain(PcmPacket packet) => DrainCore(packet, null);
     internal void DrainShared(Action<CapturedPcm> packet) => DrainCore(null, packet);
 

@@ -51,9 +51,7 @@ internal static partial class Program
     {
         if (args.Length > 0 && args[0] == "--control")
             return NativeCliClient.RunControlCommand(env, args[1..]);
-#if SONICROUTE_PLUGINS
         bool safeMode = args.Contains("--safe-mode", StringComparer.OrdinalIgnoreCase);
-#endif
         bool handoff = RestartCoordinator.IsHandoff(args);
         if (!ProductProtocol.BeforeStartup(env, ref args)) return 0;
         (string Id, bool AllowScripts)? restore = null;
@@ -78,7 +76,6 @@ internal static partial class Program
         if (!instance.IsPrimary)
         {
             if (mode == RuleMode.Run) return WriteRule(instance.SendRuleAsync(selector).GetAwaiter().GetResult());
-#if SONICROUTE_PLUGINS
             if (safeMode)
             {
                 SetEarlyLanguage();
@@ -87,7 +84,6 @@ internal static partial class Program
                 else NativeDialogs.ShowWarning(0, BuildIdentity.DisplayName, message);
                 return 6;
             }
-#endif
             // WPF and Native publish the same activation HWND after acquiring their mutex.
             for (int attempt = 0; attempt < 50; attempt++)
             {
@@ -137,11 +133,7 @@ internal static partial class Program
         var config = ApplicationHost.LoadSettings(env.IsIsolated);
         bool temporary = mode == RuleMode.Run;
         using var window = new NativeApplicationWindow(env.ActivationTitle, env.ActivationMessage, "", trayEnabled: !temporary);
-#if SONICROUTE_PLUGINS
         using var host = new ApplicationHost(env, window, instance, config) { PluginSafeMode = safeMode };
-#else
-        using var host = new ApplicationHost(env, window, instance, config);
-#endif
         return host.Run(args, temporary ? selector : null, importMessage);
     }
 

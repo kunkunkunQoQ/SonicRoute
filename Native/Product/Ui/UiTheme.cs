@@ -148,13 +148,9 @@ internal sealed class UiThemePalette
             }
         }
 #endif
-#if SONICROUTE_PLUGINS
         var skin = useContrast ? null : PluginSkin.Current;
         if (skin != null) accentColor = skin.Color("accent", accentColor);
         int opacity = skin?.Opacity ?? Math.Clamp(cfg.BackgroundOpacity, 0, 100);
-#else
-        int opacity = Math.Clamp(cfg.BackgroundOpacity, 0, 100);
-#endif
         byte alpha = (byte)(255 * opacity / 100);
 
         UiColor hover = UiColor.Blend(accentColor, dark ? UiColor.White : UiColor.Black, dark ? 0.14 : 0.10);
@@ -184,7 +180,6 @@ internal sealed class UiThemePalette
             : UiColor.Blend(accentColor, UiColor.White, 0.90);
         UiColor surfaceCard = dark ? UiColor.FromRgb(0x23, 0x23, 0x23) : UiColor.FromRgb(0xFA, 0xFB, 0xFC);
 
-#if SONICROUTE_PLUGINS
         if (skin != null)
         {
             windowBg = skin.Color("surface.window", windowBg);
@@ -203,7 +198,6 @@ internal sealed class UiThemePalette
             sliderBg = skin.Color("slider.bg", sliderBg);
             overlay = skin.Color("overlay", overlay);
         }
-#endif
         UiColor osdBg = surfaceBg;
         bool osdDark = Luminance(osdBg) < .179;
         UiColor osdTitle = UiColor.Blend(textPrimary, osdBg, 0.18);
@@ -247,18 +241,11 @@ internal sealed class UiThemePalette
             AccentDisabled = disabled,
             AccentPeak = peak,
             AccentInverse = UiColor.FromRgb((byte)(255 - accentColor.R), (byte)(255 - accentColor.G), (byte)(255 - accentColor.B)),
-#if SONICROUTE_PLUGINS
             OnAccent = skin?.Color("text.onAccent", Luminance(accentColor) > .179 ? UiColor.Black : UiColor.White) ?? UiColor.White,
             AccentIconInk = skin?.Color("accent.iconInk", skin.Color("text.onAccent", Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White))
                 ?? (Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White),
             Success = skin?.Colors.TryGetValue("success", out var success) == true ? success : UiColor.FromRgb(0x16, 0xA3, 0x4A),
             Fail = skin?.Colors.TryGetValue("fail", out var fail) == true ? fail : UiColor.FromRgb(0xDC, 0x26, 0x26),
-#else
-            OnAccent = UiColor.White,
-            AccentIconInk = Luminance(accentColor) > 0.179 ? UiColor.Black : UiColor.White,
-            Success = UiColor.FromRgb(0x16, 0xA3, 0x4A),
-            Fail = UiColor.FromRgb(0xDC, 0x26, 0x26),
-#endif
             DeviceNativeBg = deviceNativeBg,
             DeviceNativeFg = deviceNativeFg,
             DeviceMirrorBorder = deviceMirrorBorder,
@@ -345,20 +332,12 @@ internal static class UiMetrics
     public const float MainDefaultHeight = 620f;
     public const float MainMinWidth = 780f;
     public const float MainMinHeight = 540f;
-#if SONICROUTE_PLUGINS
     public static float MainCornerRadius => PluginSkin.Current?.Radius ?? 10f;
-#else
-    public const float MainCornerRadius = 10f;
-#endif
     public const float TitleBarHeight = 42f;
     public const float NavExpandedWidth = 196f;
     public const float NavCollapsedWidth = 64f;
     public const float NavItemHeight = 40f;
-#if SONICROUTE_PLUGINS
     internal static float ControlRadius(float fallback) => PluginSkin.Current?.Radius ?? fallback;
-#else
-    internal static float ControlRadius(float fallback) => fallback;
-#endif
     public static float NavItemRadius => ControlRadius(8f);
     public const float NavFontSize = 13.5f;
     public const float MainContentPaddingH = 22f;

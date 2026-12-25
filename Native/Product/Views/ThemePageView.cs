@@ -495,7 +495,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     private readonly record struct BehaviorSizing(
         float TabsWidth, float AdjustWidth, float ResetWidth, bool HeaderWrapped,
         float BannerHeight, bool SideBySide, float SchematicWidth, bool TwoColSliders,
-        bool OsdVolStacked, bool OsdMicStacked, bool PanelLayoutStacked,
+        bool OsdMicStacked, bool PanelLayoutStacked,
         float LeftHeight, float Height);
 
     private static float MeasureThemeText(string text, float size, int weight = 400) =>
@@ -537,25 +537,19 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float leftWidth = sideBySide ? MathF.Max(1f, width - schematicWidth - BehaviorSchematicGap) : width;
 
         bool twoColSliders = leftWidth >= 400f;
-        bool osdVolStacked = false, osdMicStacked = false, panelLayoutStacked = false;
+        bool osdMicStacked = false, panelLayoutStacked = false;
         float leftHeight;
 
         if (!isPanel)
         {
-            ReadOnlySpan<UiTextSegment> visSegs = [new("a", L10n.T("Th.OsdVolumeBar")), new("b", L10n.T("Th.OsdVolumeText"))];
-            Span<float> visW = stackalloc float[2];
-            float visBarW = UiSegmentedSwitch.MeasureTextSegments(visSegs, visW, 11.5f, 16f, 46f);
-            osdVolStacked = MeasureThemeText(L10n.T("Th.OsdVolumeStyle"), 12.5f, 500) + 12f + visBarW > leftWidth;
-
             ReadOnlySpan<UiTextSegment> micSegs = [new("a", L10n.T("Th.MicMuteOff")), new("b", L10n.T("Th.MicMuteAll")), new("c", L10n.T("Th.MicMuteDefault"))];
             Span<float> micW = stackalloc float[3];
             float micBarW = UiSegmentedSwitch.MeasureTextSegments(micSegs, micW, 11.5f, 14f, 40f);
             osdMicStacked = MeasureThemeText(L10n.T("Th.MicMutePersist"), 12.5f, 500) + 12f + micBarW > leftWidth;
 
-            float row1H = osdVolStacked ? 20f + 4f + BehaviorCtrlHeight : BehaviorCtrlHeight;
-            float row2H = osdMicStacked ? 20f + 4f + BehaviorCtrlHeight : BehaviorCtrlHeight;
+            float micRowH = osdMicStacked ? 20f + 4f + BehaviorCtrlHeight : BehaviorCtrlHeight;
             float slidersH = twoColSliders ? 28f * 2f + 6f : 28f * 4f + 6f * 3f;
-            leftHeight = row1H + 10f + row2H + 19f + slidersH;
+            leftHeight = micRowH + 19f + slidersH;
         }
         else
         {
@@ -571,7 +565,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float bodyHeight = sideBySide ? MathF.Max(leftHeight, 146f) : leftHeight + 14f + BehaviorSchematicBelowHeight;
         float total = headerH + 20f + (bannerHeight > 0f ? bannerHeight + 10f : 0f) + bodyHeight;
         return new(tabsWidth, adjustWidth, resetWidth, headerWrapped, bannerHeight, sideBySide, schematicWidth,
-            twoColSliders, osdVolStacked, osdMicStacked, panelLayoutStacked, leftHeight, total);
+            twoColSliders, osdMicStacked, panelLayoutStacked, leftHeight, total);
     }
 
     private void RenderBehaviorCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, BehaviorSizing sizing, AppConfig cfg)
@@ -680,21 +674,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     {
         float y = area.Y;
 
-        // Row 1: Volume Display [ Volume bar | Text ]
-        ReadOnlySpan<UiTextSegment> visSegs =
-        [
-            new("th.osd.vis.bar", L10n.T("Th.OsdVolumeBar")),
-            new("th.osd.vis.text", L10n.T("Th.OsdVolumeText")),
-        ];
-        Span<float> visW = stackalloc float[2];
-        float visBarW = MathF.Min(area.Width, UiSegmentedSwitch.MeasureTextSegments(visSegs, visW, 11.5f, 16f, 46f));
-        y += DrawSegmentedSettingRow(g, t, hit, area.X, y, area.Width, L10n.T("Th.OsdVolumeStyle"), L10n.T("Theme.OsdVolumeVisualHint"),
-            visSegs, visW, visBarW, cfg.OsdVolumeVisualEnabled ? 0 : 1, sizing.OsdVolStacked);
-        _clicks["th.osd.vis.bar"] = () => SetOsdVolumeVisual(true);
-        _clicks["th.osd.vis.text"] = () => SetOsdVolumeVisual(false);
-        y += 10f;
-
-        // Row 2: Mic Mute Persistence [ Off | All muted | Default mic ]
+        // Row 1: Mic Mute Persistence [ Off | All muted | Default mic ]
         ReadOnlySpan<UiTextSegment> micSegs =
         [
             new("th.osd.mic.off", L10n.T("Th.MicMuteOff")),
@@ -865,7 +845,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             fontFamily: UiMetrics.MonoFontFamily);
 
         // Mirrors OsdWindow.OnRender verbatim in miniature:
-        // Title (OsdTitleText) -> [Speaker icon + big Accent % + full-width OsdAccent track] or [big Accent % text]
+        // Title (OsdTitleText) -> Speaker icon + big Accent % + full-width OsdAccent track
         float contentTop = inner.Y + 22f;
         float badgeSpace = 24f;
         float availableH = MathF.Max(40f, inner.Bottom - contentTop - badgeSpace);
@@ -874,7 +854,6 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float cardW = inner.Width * (0.60f + widthRatio * 0.38f);
         float rawFontScale = (float)Math.Clamp(cfg.OsdFontScale, 0.7, 2.0);
         float s = Math.Clamp(0.62f * rawFontScale, 0.46f, 0.96f);
-        bool hasVol = cfg.OsdVolumeVisualEnabled;
 
         void ComputeOsdMetrics(float scale, out float padX, out float padY, out float titleH, out float rowGap, out float valueRowH, out float trackGap, out float trackH, out float totalH)
         {
@@ -885,7 +864,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             valueRowH = MathF.Max(15f, 24f * scale);
             trackGap = MathF.Max(3.5f, 6f * scale);
             trackH = MathF.Max(2.5f, 4f * scale);
-            totalH = padY * 2f + titleH + rowGap + valueRowH + (hasVol ? trackGap + trackH : 0f);
+            totalH = padY * 2f + titleH + rowGap + valueRowH + trackGap + trackH;
         }
 
         ComputeOsdMetrics(s, out float padX, out float padY, out float titleH, out float rowGap, out float valueRowH, out float trackGap, out float trackH, out float desiredH);
@@ -909,28 +888,20 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             MathF.Max(8.5f, 12f * s), 400, UiTextAlign.Leading, UiVertAlign.Center);
 
         float volTop = titleRect.Bottom + rowGap;
-        if (!hasVol)
-        {
-            g.DrawText("74%", new UiRect(card.X + padX, volTop, contentW, valueRowH), t.Accent,
-                MathF.Max(11f, 18f * s), 600, UiTextAlign.Leading, UiVertAlign.Center);
-        }
-        else
-        {
-            float iconColW = MathF.Min(26f * s, contentW * 0.26f);
-            float iconSize = MathF.Min(17f * s, iconColW / 1.25f);
-            var iconBox = new UiRect(card.X + padX, volTop + (valueRowH - iconSize) * 0.5f, iconSize, iconSize);
-            g.DrawIcon(UiIcon.Speaker, iconBox, t.Accent, 1.6f);
+        float iconColW = MathF.Min(26f * s, contentW * 0.26f);
+        float iconSize = MathF.Min(17f * s, iconColW / 1.25f);
+        var iconBox = new UiRect(card.X + padX, volTop + (valueRowH - iconSize) * 0.5f, iconSize, iconSize);
+        g.DrawIcon(UiIcon.Speaker, iconBox, t.Accent, 1.6f);
 
-            float numSize = MathF.Min(18f * s, MathF.Max(10f, (contentW - iconColW) / 3.4f));
-            var pctRect = new UiRect(card.X + padX + iconColW, volTop, MathF.Max(10f, contentW - iconColW), valueRowH);
-            g.DrawText("74%", pctRect, t.Accent, numSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        float numSize = MathF.Min(18f * s, MathF.Max(10f, (contentW - iconColW) / 3.4f));
+        var pctRect = new UiRect(card.X + padX + iconColW, volTop, MathF.Max(10f, contentW - iconColW), valueRowH);
+        g.DrawText("74%", pctRect, t.Accent, numSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
-            float trackY = MathF.Min(card.Bottom - padY - trackH, volTop + valueRowH + trackGap);
-            float trackR = trackH * 0.5f;
-            var trackRect = new UiRect(card.X + padX, trackY, contentW, trackH);
-            g.FillRoundedRect(trackRect, trackR, t.SliderBg);
-            g.FillRoundedRect(trackRect with { Width = contentW * 0.74f }, trackR, t.OsdAccent);
-        }
+        float trackY = MathF.Min(card.Bottom - padY - trackH, volTop + valueRowH + trackGap);
+        float trackR = trackH * 0.5f;
+        var trackRect = new UiRect(card.X + padX, trackY, contentW, trackH);
+        g.FillRoundedRect(trackRect, trackR, t.SliderBg);
+        g.FillRoundedRect(trackRect with { Width = contentW * 0.74f }, trackR, t.OsdAccent);
         g.PopClip();
 
         // Mic-mute persistence indicator below the OSD preview
@@ -1049,14 +1020,6 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             g.FillRoundedRect(track with { Width = fillW * Math.Clamp(peak01, 0f, 1f) }, 2f, t.AccentPeak);
 
         g.FillEllipse(track.X + fillW, rect.CenterY, 6.5f, 6.5f, t.Accent);
-    }
-
-    private void SetOsdVolumeVisual(bool visual)
-    {
-        var cfg = _actions.Config;
-        if (cfg.OsdVolumeVisualEnabled == visual) return;
-        cfg.OsdVolumeVisualEnabled = visual;
-        _actions.CommitSettings(notify: true);
     }
 
     private void SetMicMuteMode(int mode)

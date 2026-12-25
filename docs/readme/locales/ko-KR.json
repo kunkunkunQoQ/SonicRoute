@@ -16,12 +16,12 @@
   "quickPanelPreviewTitle": "빠른 패널 · PC와 휴대폰 앱의 재생 출력",
   "canvasPreviewTitle": "앱 라우팅 캔버스 · 기본 출력과 추가 전달",
   "quickPanelPreviewAlt": "빠른 패널에서 PC와 휴대폰 앱을 펼쳐 각각의 재생 출력을 선택합니다.",
-  "canvasAlt": "SonicRoute 2.00 라우팅 캔버스에 앱과 재생·녹음 장치의 연결이 표시된 화면",
+  "canvasAlt": "SonicRoute 라우팅 캔버스에 앱과 재생·녹음 장치의 연결이 표시된 화면",
   "mascotAlt": "마스코트의 이스터 에그 열기",
   "featuresTitle": "SonicRoute의 주요 기능",
   "downloadTitle": "다운로드 및 첫 설정",
   "releaseNotes": "릴리스 노트(중국어·영어)",
-  "downloadIntro": "{release} 포터블 패키지는 Windows Link, Bluetooth 수신, Android 연동, AirPlay 수신을 지원하는 **Full**과 PC 오디오를 관리하는 **Lite**로 제공됩니다. PC에 맞는 x64 또는 ARM64 패키지를 선택하세요.",
+  "downloadIntro": "SonicRoute 포터블 패키지는 Windows Link, Bluetooth 수신, Android 연동, AirPlay 수신을 지원하는 **Full**과 PC 오디오를 관리하는 **Lite**로 제공됩니다. PC에 맞는 x64 또는 ARM64 패키지를 선택하세요.",
   "edition": "에디션 또는 배포 경로",
   "requirements": "설치 및 실행 환경",
   "singleExe": "단일 EXE",
@@ -39,6 +39,7 @@
   "docsTitle": "문서",
   "wikiNote": "자세한 Wiki는 현재 중국어 간체로 제공됩니다.",
   "featuresGuide": "기능",
+  "pluginsGuide": "플러그인(중국어 간체)",
   "hotkeysGuide": "단축키",
   "automationGuide": "자동화",
   "commandGuide": "명령줄",
@@ -52,7 +53,6 @@
   "configureAutomation": "자동화 설정",
   "automationExample": "게임을 시작하거나 종료할 때 규칙을 실행해 출력 장치와 볼륨을 자동으로 바꿀 수 있습니다.",
   "currentRelease": "버전",
-  "releaseSummary": "Full에 C#으로 구현한 AirPlay 수신 기능이 추가되었습니다. PCM, ALAC, AAC-LC, AAC-ELD 오디오를 재생하고 원래 화면 비율로 미러링할 수 있습니다. 연결 PIN, 창을 항상 위에 표시하는 옵션, F11 전체 화면을 지원하며, 드래그하여 소리를 PC나 Android 휴대폰의 스피커 또는 휴대폰에 연결된 Bluetooth 장치로 보낼 수 있습니다.\n\nAndroid 연동에서는 H.265(HEVC)를 지원하며 오디오 및 비디오 디코더를 선택할 수 있습니다. 인코더 목록은 기기 설정 화면이 열려 있을 때만 조회하며 게임패드 입력은 현재 사용 중인 가상 디스플레이 창으로만 보냅니다. 페어링 화면에는 2분마다 갱신되는 QR 코드와 수동 페어링 코드 입력란이 함께 표시됩니다. 기기 설정에서 다시 연결하거나 빠른 패널과 사이드바를 새로 고치면 로컬 네트워크에서 저장된 기기를 찾습니다. 유효하지 않은 포트를 거르고 기기 식별 정보로 새 IP 주소와 포트를 확인합니다. 기기를 찾지 못하거나 연결에 실패해도 직접 입력한 주소는 유지되며, 다시 연결할 때 기기 설정을 복원할 수 있습니다.\n\n모든 에디션에서 마이크 전체를 음소거했을 때와 기본 녹음 장치를 음소거했을 때의 화면 표시(OSD)를 각각 설정할 수 있습니다. 설정 파일 관리 기능은 한 줄에 모았습니다. 목록에 앱이 20개를 넘으면 화면에 표시할 행을 재사용하고 연속된 OSD 업데이트는 한 번에 처리합니다. PNG 디코딩이 끝나면 원본 데이터를 해제합니다. Full에서는 더 이상 사용하지 않는 텍스처도 해제하며, 창을 닫을 때 메모리를 회수할 시점은 런타임이 결정합니다. 설정 파일의 .bak 백업, 오류가 발생했을 때의 진단 로그, 별도의 Microsoft Store용 Lite 버전, 오프라인 GPL-3.0-only 라이선스 열람도 지원합니다. 자세한 내용은 {history}에서 확인하세요.",
   "docTopic": "주제",
   "docGuides": "가이드",
   "docTopics": [
@@ -94,8 +94,9 @@
     "**전달 출력마다 음량 설정을 저장하세요.** 캔버스에서는 실선을 끌어 기본 출력을 바꾸거나 ‘+’로 전달 출력을 추가할 수 있습니다. 음량, 음소거 상태, 음량 상한은 앱과 출력 장치의 조합별로 저장됩니다. 각 전달 출력의 음량 슬라이더를 마우스 오른쪽 버튼으로 클릭하면 상한을 1%에서 300%까지 설정할 수 있습니다.",
     "**앱을 그룹으로 묶고 볼륨을 연동하세요.** 앱 라우팅 캔버스에서 여러 앱을 하나의 오디오 그룹으로 묶어 기본 출력, 입력, 볼륨, 음소거를 통합 설정할 수 있습니다. 출력 볼륨 팝업에서 `Ctrl` 키를 누르고 클릭하면 앱 또는 그룹의 여러 출력 간 볼륨과 음소거를 연동하거나 해제할 수 있습니다. 다중 출력 동기화 창은 0–80 ms에서 조정하며(기본 45 ms), 0으로 설정하면 동기화 정렬을 끕니다.",
     "**앱별 볼륨을 바로 조절하세요.** 빠른 패널의 레벨 미터로 소리가 나는 앱을 확인하고 슬라이더로 볼륨을 조절하세요. 알림 영역의 SonicRoute 아이콘 위에서 휠을 굴리면 현재 앱의 볼륨이 바뀝니다. 전역 단축키로 모든 마이크의 음소거를 한꺼번에 켜거나 끌 수도 있습니다.",
-    "**자주 쓰는 작업을 자동화하세요.** {triggerCount}개 트리거와 {actionCount}개 작업으로 오디오 그룹(Full은 외부 오디오 트리거 포함)을 조합하고 기록 확인 및 `sr` 실행을 지원합니다.",
-    "**Windows PC·Bluetooth·Android·AirPlay 연결(Full).** Windows Link로 오디오·드라이브·파일을 LAN 공유하며(선택형 릴레이, 화면 공유 제외) Bluetooth A2DP 수신을 지원합니다. 앱 없이 ADB로 오디오·가상 화면·파일·클립보드와 PC 전체 소리 전송이 가능하고, 선택형 Android 1.4 앱은 핫스팟 페어링, 공유 배너, 전체 화면 제어, 포그라운드 클립보드, 단독 라우팅을 제공합니다. AirPlay도 수신합니다."
+    "**자주 쓰는 작업을 자동화하세요.** {triggerCount}개 트리거와 {actionCount}개 작업으로 오디오 그룹, 플러그인 이벤트/작업(Full은 외부 오디오 트리거 포함)을 조합하고 기록 확인 및 `sr` 실행을 지원합니다.",
+    "**네이티브 플러그인으로 확장하세요.** Full과 Lite는 JSON, 프로세스/스크립트, 네이티브 DLL, 하이브리드 플러그인과 일괄 가져오기, 핫 리로드, 사이드바 구성, DSP 프리셋, `--safe-mode`를 제공합니다. 신뢰할 수 있는 출처만 활성화하세요.",
+    "**Windows PC·Bluetooth·Android·AirPlay 연결(Full).** Windows Link로 오디오·드라이브·파일을 LAN 공유하며(선택형 릴레이, 화면 공유 제외) Bluetooth A2DP 수신을 지원합니다. 앱 없이 ADB로 오디오·가상 화면·파일·클립보드와 PC 전체 소리 전송이 가능하고, 선택형 SonicRoute Android 앱은 핫스팟 페어링, 공유 배너, 전체 화면 제어, 포그라운드 클립보드, 단독 라우팅을 제공합니다. AirPlay도 수신합니다."
   ],
   "developmentTitle": "Full에서 사용할 수 있는 기능",
   "developmentNotes": [],
@@ -139,7 +140,7 @@
   "aiPromptBody": "Cursor, Copilot, ChatGPT, Claude 등으로 문제를 진단하거나 프로그램 구조를 파악하고 스크립트를 작성할 때는 {aiDoc}를 참고하세요. 주요 동작과 문제 해결 절차가 AI가 참조하기 쉬운 형식으로 정리되어 있습니다.",
   "quickStartTitle": "세 단계로 시작하기",
   "cliTitle": "명령줄에서 자동화 규칙 실행",
-  "releaseHighlightsTitle": "{release} 주요 변경 사항",
+  "releaseHighlightsTitle": "릴리스 및 변경 기록",
   "fullRequirement": "단일 EXE에 .NET 10 Native AOT 런타임이 포함되어 있어 런타임을 별도로 설치할 필요가 없습니다.",
   "editionFull": "Full(PC 오디오·Windows Link·Bluetooth·Android·AirPlay)",
   "editionLite": "Lite(PC 오디오 전용)",
@@ -147,5 +148,8 @@
   "architectureLabel": "아키텍처",
   "downloadCountLabel": "다운로드 수",
   "aiWikiLabel": "AI 도우미용 참고 자료",
-  "discussions": "커뮤니티 토론"
+  "discussions": "커뮤니티 토론",
+  "latestRelease": "최신 정식 버전",
+  "allReleases": "모든 릴리스(Beta 포함)",
+  "releaseHistoryBody": "최신 정식 버전과 릴리스 노트는 {latestRelease}에서, Beta 프리릴리스와 체크섬은 {allReleases}에서, 전체 버전 기록은 {history}에서 확인할 수 있습니다."
 }

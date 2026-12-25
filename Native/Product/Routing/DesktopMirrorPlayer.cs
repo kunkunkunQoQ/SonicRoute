@@ -357,7 +357,7 @@ internal struct ShortPeriodRecoveryTracker
 internal sealed class DesktopMirrorPlayer : IDisposable
 {
     private const int Rate = CapturedPcm.SampleRate, MuteBit = 1 << 9;
-    private readonly CapturedPcmQueue _packets = new(Rate / 8);
+    private readonly CapturedPcmQueue _packets = new(Rate / 2);
     // Single capture producer, one render consumer. Keep queued duration in 48 kHz
     // input frames, including the unconsumed shared FIFO in the water level.
     private const int SharedPacketLimit = 12;
@@ -567,6 +567,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     playbackStart = Stopwatch.GetTimestamp();
                     playback.Run(clock);
                     long nowMs = Environment.TickCount64;
+                    recovery.ObserveHealthyPlayback(nowMs, periodStep);
                     if (playback.NeedsLongerPeriod && periodStep < 2)
                     {
                         recovery.RecordDegraded(nowMs);
@@ -658,20 +659,23 @@ internal sealed class DesktopMirrorPlayer : IDisposable
 
     private sealed class Playback : IDisposable
     {
-        private const int MaximumFrames = Rate / 8;
+        private const int BaseMaximumFrames = Rate / 8;
         private readonly DesktopMirrorPlayer _sink;
         private readonly PcmRender _output;
         private readonly WaitHandle[] _wait;
-        private readonly int _maxLead, _periodIn, _fadeFrames, _idleStopFrames;
+        private readonly int _maxLead, _fadeFrames, _idleStopFrames;
         private readonly long _bufferTicks, _periodTicks, _recoveryThresholdTicks;
+        private int _inputRate = Rate;
+        private int _maximumFrames = BaseMaximumFrames;
+        private int _periodIn;
         private long _lateWindow, _missWindow, _lastBufferEventTick, _lastPredictiveBump, _stableActiveStartTick;
         private long _emptyAtStableStart;
         private int _lateWakes, _shortageBurst;
         internal bool NeedsLongerPeriod { get; private set; }
         internal bool ReadyForShorterPeriod { get; private set; }
-        private readonly double _nominalStep;
-        private readonly StereoResampler _resampler;
-        private readonly float[] _ring = ArrayPool<float>.Shared.Rent(MaximumFrames * 2);
+        private double _nominalStep;
+        private StereoResampler _resampler;
+        private float[] _ring = ArrayPool<float>.Shared.Rent(BaseMaximumFrames * 2);
         private readonly float[] _scratch;
         private AudioDrift _drift;
         private CapturedPcm? _current;
@@ -696,23 +700,46 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             _writtenAtReset = sink._written;
             Volatile.Write(ref sink._idle, 0);
             _wait = [sink._wake, output.BufferEvent];
-            _nominalStep = Rate / (double)output.SampleRate;
+            _nominalStep = _inputRate / (double)output.SampleRate;
             _maxLead = Math.Min(checked((int)output.Capacity), output.PeriodFrames * 2);
             _periodIn = Math.Max(1, (int)Math.Round(output.PeriodFrames * _nominalStep));
             _periodTicks = Math.Max(1, output.PeriodFrames * (long)Stopwatch.Frequency / output.SampleRate);
-            if (periodStep < 2 && output.Settings.NegotiatedPeriod && !output.Settings.IsEngineDefault && _periodIn < Rate / 100)
+            if (periodStep < 2 && output.Settings.NegotiatedPeriod && !output.Settings.IsEngineDefault && _periodIn < _inputRate / 100)
                 _bufferTicks = output.Capacity * Stopwatch.Frequency / output.SampleRate;
             _packetFrames = _periodIn;
             _fadeFrames = Math.Max(1, output.SampleRate / 1000);
             _idleStopFrames = Math.Max(output.PeriodFrames * 2, output.SampleRate / 2);
-            _resampling = output.SampleRate != Rate;
-            Volatile.Write(ref sink._acceptsSharedResample, _resampling ? 1 : 0);
+            _resampling = output.SampleRate != _inputRate;
+            Volatile.Write(ref sink._acceptsSharedResample, _inputRate == Rate && _resampling ? 1 : 0);
             _resampler = new StereoResampler(_nominalStep);
             _scratch = ArrayPool<float>.Shared.Rent(Math.Max(_maxLead, _fadeFrames) * 2);
 
             // Lead includes this stream's scheduling phase and queue. A previous
             // stream must not steer other outputs before this clock is valid.
             Volatile.Write(ref sink._leadUpdated, 0);
+        }
+
+        private void SwitchInputRate(int newInputRate)
+        {
+            if (newInputRate <= 0 || newInputRate == _inputRate) return;
+            _inputRate = newInputRate;
+            _maximumFrames = Math.Max(BaseMaximumFrames, newInputRate / 8);
+            if (_ring.Length < _maximumFrames * 2)
+            {
+                ArrayPool<float>.Shared.Return(_ring);
+                _ring = ArrayPool<float>.Shared.Rent(_maximumFrames * 2);
+            }
+            _nominalStep = _inputRate / (double)_output.SampleRate;
+            _periodIn = Math.Max(1, (int)Math.Round(_output.PeriodFrames * _nominalStep));
+            _packetFrames = _periodIn;
+            _resampler = new StereoResampler(_nominalStep);
+            _resampling = _output.SampleRate != _inputRate;
+            Volatile.Write(ref _sink._acceptsSharedResample, _inputRate == Rate && _resampling ? 1 : 0);
+            _sink._dropped += _frames;
+            _frames = _head = 0;
+            _ringSilent = true;
+            _capJitterFrames = 0;
+            BreakContinuity();
         }
 
         private int SharedBufferedIn => _sharedCurrent == null ? 0
@@ -737,8 +764,8 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 return false;
             long age = now - _lastArrival;
             if (age <= 0 || age > _periodTicks * 5 / 4) return false;
-            double guard = Math.Max(_periodIn / 4d, _capJitterFrames + _renJitterFrames + Rate / 1000d);
-            return age * (double)Rate / Stopwatch.Frequency > guard;
+            double guard = Math.Max(_periodIn / 4d, _capJitterFrames + _renJitterFrames + _inputRate / 1000d);
+            return age * (double)_inputRate / Stopwatch.Frequency > guard;
         }
 
         private void UpdateAdaptiveMargin()
@@ -746,11 +773,11 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             // Zero static extra margin on smooth 10 ms streams (WASAPI 1-period double-buffer
             // already covers smooth phase); mixed short-period sinks (e.g. 3 ms render fed by
             // 10 ms capture) keep a small 2.5 ms phase floor so normal capture jitter never dries out.
-            double jitterFloor = _periodIn < _packetFrames ? Rate * 0.0025 : 0d;
-            double excessCap = Math.Max(0d, _capJitterFrames - Rate * 0.0012);
-            double excessRen = Math.Max(0d, _renJitterFrames - Rate * 0.0008);
+            double jitterFloor = _periodIn < _packetFrames ? _inputRate * 0.0025 : 0d;
+            double excessCap = Math.Max(0d, _capJitterFrames - _inputRate * 0.0012);
+            double excessRen = Math.Max(0d, _renJitterFrames - _inputRate * 0.0008);
             double raw = 1.10 * excessCap + 1.25 * excessRen + jitterFloor;
-            _adaptiveMargin = Math.Clamp((int)Math.Ceiling(raw), 0, Rate * 12 / 1000);
+            _adaptiveMargin = Math.Clamp((int)Math.Ceiling(raw), 0, _inputRate * 12 / 1000);
         }
 
         internal void Run(AudioClockReader? clock)
@@ -760,12 +787,12 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 long now = Stopwatch.GetTimestamp();
                 Volatile.Write(ref _sink._lastService, now);
                 int cadence = Math.Max(_packetFrames, _periodIn);
-                int keep = Math.Min(MaximumFrames, cadence * 2 + _adaptiveMargin + _reserve + _syncFrames + Lookahead);
+                int keep = Math.Min(_maximumFrames, cadence * 2 + _adaptiveMargin + _reserve + _syncFrames + Lookahead);
                 // Keep steady-state water level tight via targetFrames, while giving the emergency
                 // overflow ceiling enough headroom (>= 65 ms) to absorb virtual-driver wake bursts
                 // (e.g. Steam / Sonar) without destructive frame drops.
-                int high = Math.Min(MaximumFrames, Math.Max(Rate * 65 / 1000, keep + cadence * 3));
-                long oldest = now - Math.Max(Stopwatch.Frequency * 80 / 1000, high * 2L * Stopwatch.Frequency / Rate);
+                int high = Math.Min(_maximumFrames, Math.Max(_inputRate * 65 / 1000, keep + cadence * 3));
+                long oldest = now - Math.Max(Stopwatch.Frequency * 80 / 1000, high * 2L * Stopwatch.Frequency / _inputRate);
                 bool resuming = Interlocked.Exchange(ref _sink._resuming, 0) != 0;
 
                 // Track render wake jitter inline on BufferEvent wakes (zero polling).
@@ -776,7 +803,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                         long wakeDelta = now - _lastBufferEventTick;
                         if (wakeDelta > _periodTicks)
                         {
-                            double excessFrames = Math.Min(Rate / 40d, (wakeDelta - _periodTicks) * (double)Rate / Stopwatch.Frequency);
+                            double excessFrames = Math.Min(_inputRate / 40d, (wakeDelta - _periodTicks) * (double)_inputRate / Stopwatch.Frequency);
                             _renJitterFrames = excessFrames > _renJitterFrames
                                 ? _renJitterFrames + 0.35 * (excessFrames - _renJitterFrames)
                                 : _renJitterFrames + 0.015 * (excessFrames - _renJitterFrames);
@@ -870,7 +897,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 UpdateAdaptiveMargin();
                 int padding = _running ? (int)_output.Padding : 0;
                 long freshTicks = Math.Max(Stopwatch.Frequency * 3 / 100,
-                    cadence * 3L * Stopwatch.Frequency / Rate);
+                    cadence * 3L * Stopwatch.Frequency / _inputRate);
                 bool fresh = _current != null || _sharedCurrent != null || (_lastArrival != 0 && now - _lastArrival < freshTicks);
 
                 // Stepped short-period stall fallback (3 -> 5 ms -> default) on genuine persistent hardware dryout bursts.
@@ -901,8 +928,8 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                         padding == 0 && Buffered == 0 && !HasInputSlack(now) &&
                         now - _lastPredictiveBump > Stopwatch.Frequency / 2)
                     {
-                        int bump = Math.Max(Rate / 800, _periodIn / 4); // ~1.25-2.5 ms
-                        int ceiling = Math.Max(Rate / 40, cadence);
+                        int bump = Math.Max(_inputRate / 800, _periodIn / 4); // ~1.25-2.5 ms
+                        int ceiling = Math.Max(_inputRate / 40, cadence);
                         _reserve = Math.Min(ceiling, _reserve + bump);
                         _lastPredictiveBump = now;
                         _lastShortage = now;
@@ -935,9 +962,9 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 if (!_running && _reserve > 0 && Buffered < _reserve + Math.Min(_packetFrames, _periodIn))
                 {
                     _primingSince = _primingSince == 0 ? now : _primingSince;
-                    if (now - _primingSince < Math.Max(_periodIn, _reserve) * (long)Stopwatch.Frequency / Rate)
+                    if (now - _primingSince < Math.Max(_periodIn, _reserve) * (long)Stopwatch.Frequency / _inputRate)
                     {
-                        WaitForInput(Math.Clamp(_periodIn * 1000 / Rate, 2, 40), priming: true);
+                        WaitForInput(Math.Clamp(_periodIn * 1000 / _inputRate, 2, 40), priming: true);
                         continue;
                     }
                 }
@@ -957,7 +984,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 // Direct silent alignment before first audible signal arrives so multi-sink sync
                 // locks immediately without step-jumping mid-stream once signal starts.
                 int silentAligned = 0;
-                if (_running && !_hadSignal && _clockLocked && _syncFrames > Rate / 400 && writable > 0)
+                if (_running && !_hadSignal && _clockLocked && _syncFrames > _inputRate / 400 && writable > 0)
                 {
                     if (IsOutputSilent())
                     {
@@ -965,7 +992,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                             + Math.Max(0, (int)Math.Round((padding - _output.PeriodFrames) * _nominalStep));
                         int wantWater = _adaptiveMargin + _reserve + _syncFrames;
                         int deficitIn = wantWater - currentWater;
-                        if (deficitIn > Rate / 500)
+                        if (deficitIn > _inputRate / 500)
                         {
                             int padOut = Math.Min(writable, Math.Max(1, (int)Math.Round(deficitIn / _nominalStep)));
                             _output.WriteSilence(padOut);
@@ -981,10 +1008,11 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 }
 
                 double correction = _drift.Ratio;
-                if (_output.SampleRate != Rate || Math.Abs(correction - 1d) > 0.00015)
+                bool nativeMatch = _output.SampleRate == _inputRate;
+                if (!nativeMatch || Math.Abs(correction - 1d) > 0.00015)
                     _resampling = true;
-                // Advertise whether this sink can consume route-shared nominal-rate resampled audio.
-                bool canUseShared = _output.SampleRate != Rate && Math.Abs(correction - 1d) <= 0.00015 &&
+                // Advertise whether this sink can consume route-shared nominal-rate resampled audio (48 kHz input only).
+                bool canUseShared = _inputRate == Rate && _output.SampleRate != Rate && Math.Abs(correction - 1d) <= 0.00015 &&
                     _syncFrames == 0 && _frames == 0 && _current == null && _sink._packets.Frames == 0;
                 Volatile.Write(ref _sink._acceptsSharedResample, canUseShared ? 1 : 0);
 
@@ -1047,13 +1075,13 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     }
                     double targetFrames = _adaptiveMargin + _reserve + _syncFrames;
                     double clockRatio = _clockRate / renderRate;
-                    bool skipDrift = _output.SampleRate == Rate && !_resampling && _syncFrames == 0 &&
-                        Math.Abs(clockRatio - 1d) < 0.0001 && Math.Abs(queued - targetFrames) < Rate * 0.0015;
+                    bool skipDrift = nativeMatch && !_resampling && _syncFrames == 0 &&
+                        Math.Abs(clockRatio - 1d) < 0.0001 && Math.Abs(queued - targetFrames) < _inputRate * 0.0015;
                     if (!skipDrift)
                     {
-                        bool fastConverge = (_syncFrames > 0 || queued > targetFrames + Rate * 0.004) &&
+                        bool fastConverge = (_syncFrames > 0 || queued > targetFrames + _inputRate * 0.004) &&
                             _startedAt != 0 && now - _startedAt < 4 * Stopwatch.Frequency;
-                        _drift.Observe(now, queued / Rate, targetFrames / Rate, clockRatio,
+                        _drift.Observe(now, queued / _inputRate, targetFrames / _inputRate, clockRatio,
                             integrate: _syncFrames == 0 && (_adaptiveMargin > 0 || _reserve > 0 || _periodIn < _packetFrames),
                             fastConverge: fastConverge);
                     }
@@ -1094,7 +1122,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     _lastWait = WaitHandle.WaitAny(_wait);
                 }
                 else if (sent == 0)
-                    WaitForInput(Buffered > 0 ? Math.Clamp(_periodIn * 1000 / Rate, 2, 40) : Timeout.Infinite);
+                    WaitForInput(Buffered > 0 ? Math.Clamp(_periodIn * 1000 / _inputRate, 2, 40) : Timeout.Infinite);
             }
         }
 
@@ -1125,16 +1153,19 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         private void UpdateSync(long now, double playedSeconds, ulong positionQpc, double queued)
         {
             // Only include input represented by _lastArrival; later packets are still in the
-            // producer queues. This estimates the render clock, not acoustic/DAC latency.
+            // producer queues. Express lead in canonical 48 kHz frames for MirrorSyncPlanner.
             int pending = _frames + (_current == null ? 0 : _current.Frames - _offset) + SharedBufferedIn;
-            double endFrame = (_sink._written - _writtenAtReset) * _nominalStep + Math.Max(0, pending - Lookahead);
-            double totalDelay = MirrorSyncPlanner.EstimateLead(now, _lastArrival, positionQpc, playedSeconds, endFrame);
-            if (!double.IsFinite(totalDelay) || totalDelay < -_periodIn || totalDelay > MaximumFrames * 2) return;
+            double canonicalOutScale = Rate / (double)_output.SampleRate;
+            double canonicalInScale = Rate / (double)_inputRate;
+            double endFrame48k = (_sink._written - _writtenAtReset) * canonicalOutScale
+                + Math.Max(0, pending - Lookahead) * canonicalInScale;
+            double totalDelay = MirrorSyncPlanner.EstimateLead(now, _lastArrival, positionQpc, playedSeconds, endFrame48k);
+            if (!double.IsFinite(totalDelay) || totalDelay < -_periodIn * canonicalInScale || totalDelay > BaseMaximumFrames * 2) return;
 
             // Subtract ONLY this sink's currently realized sync delay so compensating a faster
             // sink never pushes the cluster target upward (zero compensation ratcheting).
             double realizedSync = _syncFrames > 0
-                ? Math.Min(_syncFrames, Math.Max(0, queued - _adaptiveMargin - _reserve))
+                ? Math.Min(_syncFrames, Math.Max(0, queued - _adaptiveMargin - _reserve)) * canonicalInScale
                 : 0d;
             int lead = Math.Max(0, (int)Math.Round(totalDelay - realizedSync));
             if (_clockLocked)
@@ -1151,7 +1182,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             UpdateSyncTarget(groupLead - lead);
         }
 
-        private void UpdateSyncTarget(int difference)
+        private void UpdateSyncTarget(int difference48k)
         {
             int maxSpread = MirrorSyncPlanner.MaxSyncClusterSpreadFrames;
             if (maxSpread <= 0)
@@ -1164,13 +1195,14 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             // Hysteresis deadband prevents needless intervention on naturally-synced devices.
             if (!_syncEngaged)
             {
-                if (difference > Rate / 400) _syncEngaged = true; // > 2.5 ms
+                if (difference48k > Rate / 400) _syncEngaged = true; // > 2.5 ms
             }
-            else if (difference < Rate / 800) _syncEngaged = false; // < 1.25 ms
+            else if (difference48k < Rate / 800) _syncEngaged = false; // < 1.25 ms
 
-            _syncFrames = _syncEngaged
-                ? Math.Min(maxSpread, Math.Max(0, difference))
+            int sync48k = _syncEngaged
+                ? Math.Min(maxSpread, Math.Max(0, difference48k))
                 : 0;
+            _syncFrames = sync48k == 0 ? 0 : (int)Math.Round(sync48k * (_inputRate / (double)Rate));
         }
 
         private void AlignOpening(int padding)
@@ -1234,7 +1266,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             ClearFade();
             _resampler.Reset();
             _drift = default;
-            _resampling = _output.SampleRate != Rate;
+            _resampling = _output.SampleRate != _inputRate;
             _generation = 0;
             _sequence = 0;
             _lastArrival = 0;
@@ -1253,7 +1285,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
         private static float ApplyGainSingle(float sample, float gain) =>
             gain > 1f ? ProcessLoopbackSupport.SoftLimitSample(sample * gain) : Math.Clamp(sample * gain, -1f, 1f);
 
-        private int PacketLimit => Math.Min(MaximumFrames, Math.Max(_packetFrames, _periodIn) * 2
+        private int PacketLimit => Math.Min(_maximumFrames, Math.Max(_packetFrames, _periodIn) * 2
             + _adaptiveMargin + _reserve + _syncFrames + Lookahead);
 
         private void TakePacket()
@@ -1262,7 +1294,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             // Snapshot raw availability first: the producer publishes shared packets before
             // the raw fallback. Close the handoff gate before removing the last raw packet.
             bool rawWaiting = _sink._packets.Frames != 0;
-            if (rawWaiting && _output.SampleRate != Rate) Volatile.Write(ref _sink._acceptsSharedResample, 0);
+            if (rawWaiting && _output.SampleRate != _inputRate) Volatile.Write(ref _sink._acceptsSharedResample, 0);
             while (_sink.TakeShared() is { } shared)
             {
                 if (shared.SampleRate != _output.SampleRate || shared.Timing.EarliestTime < _sink._inputCutoff)
@@ -1284,7 +1316,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 bool cold = _frames != 0 || skipped || missingWindow || _lastArrival < _sink._inputCutoff || _fadeLeft > 0;
                 _sharedCurrent = shared;
                 _sharedOffset = 0;
-                TrackArrival(shared.Timing, shared.InputFrames);
+                TrackArrival(shared.Timing, shared.InputFrames, Rate);
                 int excess = shared.InputFrames - PacketLimit;
                 if (cold || excess > 0)
                 {
@@ -1304,14 +1336,16 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 ReleasePacket();
             }
             if (_current == null) return;
-            TrackArrival(_current.Timing, _current.Frames);
+            TrackArrival(_current.Timing, _current.Frames, _current.SampleRateHz);
             _offset = Math.Max(0, _current.Frames - PacketLimit);
             _sink._dropped += _offset;
             if (_offset != 0) BreakContinuity();
         }
 
-        private void TrackArrival(CaptureTiming timing, int packetFramesIn)
+        private void TrackArrival(CaptureTiming timing, int packetFramesIn, int sampleRateHz)
         {
+            if (sampleRateHz > 0 && sampleRateHz != _inputRate)
+                SwitchInputRate(sampleRateHz);
             bool continuous = _generation == timing.Generation && timing.Sequence == _sequence + 1;
             // A stopped sink reopening after a capture epoch break has no old packet
             // deadline to protect. Keep learned safety margins for short gaps and live streams.
@@ -1322,7 +1356,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 _capJitterFrames = _renJitterFrames = 0;
                 _openingUntil = _primingSince = _pendingShortage = 0;
                 _lastShortage = _lastPredictiveBump = 0;
-                _resampling = _output.SampleRate != Rate;
+                _resampling = _output.SampleRate != _inputRate;
             }
             if (_generation != 0 && !continuous)
             {
@@ -1333,8 +1367,8 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             }
             else if (continuous && _lastArrival != 0 && timing.Arrival >= _lastArrival)
             {
-                double actualFrames = (timing.Arrival - _lastArrival) * (double)Rate / Stopwatch.Frequency;
-                double jitter = Math.Min(Rate / 25d, Math.Abs(actualFrames - _packetFrames));
+                double actualFrames = (timing.Arrival - _lastArrival) * (double)_inputRate / Stopwatch.Frequency;
+                double jitter = Math.Min(_inputRate / 25d, Math.Abs(actualFrames - _packetFrames));
                 _capJitterFrames = jitter > _capJitterFrames
                     ? _capJitterFrames + 0.35 * (jitter - _capJitterFrames)
                     : _capJitterFrames + 0.015 * (jitter - _capJitterFrames);
@@ -1344,14 +1378,14 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 if (continuous && timing.Arrival - _lastArrival < Stopwatch.Frequency / 12
                     && _pendingShortage - _lastShortage > Stopwatch.Frequency / 2)
                 {
-                    int ceiling = Math.Max(Rate / 40, Math.Max(_packetFrames, _periodIn));
+                    int ceiling = Math.Max(_inputRate / 40, Math.Max(_packetFrames, _periodIn));
                     _reserve = Math.Min(ceiling, _reserve + Math.Max(1, _periodIn / 2));
                     _lastShortage = _pendingShortage;
                 }
                 _pendingShortage = 0;
             }
             (_generation, _sequence, _lastArrival, _clockRate) = (timing.Generation, timing.Sequence, timing.Arrival, timing.ClockRate);
-            _packetFrames = Math.Clamp(packetFramesIn, 1, Rate / 20);
+            _packetFrames = Math.Clamp(packetFramesIn, 1, _inputRate / 20);
         }
 
         private int Fill(int frames, double correction)
@@ -1423,7 +1457,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     _sharedTailFrames = 0;
                     _ringSilent = !_ring.AsSpan(0, _frames * 2).ContainsAnyExcept(0f);
                 }
-                for (int count = 0; count < 32 && _current != null; count++)
+                for (int count = 0; count < 32 && _current != null && _resampling; count++)
                 {
                     Append(_current, _offset);
                     ReleasePacket();
@@ -1440,7 +1474,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             }
 
             int remaining = frames;
-            while (remaining > 0 && _current != null)
+            while (remaining > 0 && _current != null && !_resampling)
             {
                 int take = Math.Min(remaining, _current.Frames - _offset);
                 var source = _current.Span.Slice(_offset * 2, take * 2);
@@ -1474,13 +1508,13 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 ReleasePacket();
                 TakePacket();
             }
-            return frames - remaining;
+            return sharedSent + (frames - remaining);
         }
 
         private void Append(CapturedPcm packet, int offset)
         {
             int length = packet.Frames - offset;
-            int drop = Math.Max(0, _frames + length - MaximumFrames);
+            int drop = Math.Max(0, _frames + length - _maximumFrames);
             if (drop > 0)
             {
                 // A coalesced packet can exceed the whole ring. Discard its oldest

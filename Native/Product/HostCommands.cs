@@ -20,6 +20,7 @@ internal sealed partial class ApplicationHost
     private CoalescedVolumeWriter<string> _groupVolumeWriter = null!;
     private CoalescedVolumeWriter _volumeWriter = null!;
     private CoalescedVolumeWriter<EndpointVolumeKey> _endpointVolumeWriter = null!;
+    private VisibleEndpointWatcher? _endpointWatcher;
     private readonly object _deviceRefreshGate = new();
     private Task _deviceRefresh = Task.CompletedTask;
     private bool _deviceRefreshRunning, _deviceRefreshPending;
@@ -54,6 +55,7 @@ internal sealed partial class ApplicationHost
         _audio.GroupScalarsChanged += NotifyGroupScalars;
         _audio.AudioChanged += NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged += NotifyAudioVisualChanged;
+        if (resident) _endpointWatcher = new VisibleEndpointWatcher(_audio.PublishVolumeUpdate);
 #if SONICROUTE_PHONE
         _externalVolumeWriter = new(PostContinuation, ScheduleOnce, (sourceId, percent) =>
         {
@@ -84,9 +86,8 @@ internal sealed partial class ApplicationHost
     internal void HandleDeviceSignal()
     {
         Interlocked.Increment(ref _outputTopologyRevision);
-#if SONICROUTE_PLUGINS
+        _endpointWatcher?.InvalidateTopology();
         PluginDisplay.DevicesChanged();
-#endif
         lock (_deviceRefreshGate)
         {
             _deviceRefreshPending = true;
@@ -129,11 +130,7 @@ internal sealed partial class ApplicationHost
     {
         if (!_resident) return;
         var interest = _window.Interest;
-#if SONICROUTE_PLUGINS
         bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground || PluginUi.Foreground;
-#else
-        bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground;
-#endif
         _window.SetInterest(demand
             ? interest | ShellInterest.Foreground : interest & ~ShellInterest.Foreground);
         CurrentApp.WatchHealth(demand, _window.Interest.HasFlag(ShellInterest.Foreground), RefreshForegroundInterest);
@@ -147,6 +144,8 @@ internal sealed partial class ApplicationHost
         _audio.GroupScalarsChanged -= NotifyGroupScalars;
         _audio.AudioChanged -= NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged -= NotifyAudioVisualChanged;
+        _endpointWatcher?.Dispose();
+        _endpointWatcher = null;
         _automation?.Dispose();
         CurrentApp?.Dispose();
         _deviceRefresh.GetAwaiter().GetResult();
@@ -172,11 +171,12 @@ internal sealed partial class ApplicationHost
     private void BusinessSignal(ShellSignal signal)
     {
         if (signal.Kind == ShellSignalKind.Power && signal.Value == 18)
+        {
             WasapiRecovery.NotifyResume();
+            _endpointWatcher?.InvalidateTopology();
+        }
         if (_automation == null || !_resident) return;
-#if SONICROUTE_PLUGINS
         if (PluginUi.Active && PluginUi.Signal(signal)) return;
-#endif
         if (signal.Kind == ShellSignalKind.Foreground) CurrentApp.OnForegroundChanged(signal.Window);
         if ((signal.Kind == ShellSignalKind.Power && signal.Value is 7 or 18)
             || (signal.Kind == ShellSignalKind.Session && signal.Value is 1 or 3 or 8))

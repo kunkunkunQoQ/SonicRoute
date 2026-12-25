@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
@@ -59,6 +60,7 @@ internal sealed class PluginSource : IDisposable
     private readonly string _key, _stream = Guid.NewGuid().ToString("N");
     private readonly PluginRing _ring;
     private readonly object _gate = new();
+    private readonly ConcurrentQueue<Output> _retired = new();
     private volatile PluginRoute _route;
     private volatile Output[] _outputs = [];
     private volatile bool _closed;
@@ -98,7 +100,9 @@ internal sealed class PluginSource : IDisposable
         {
             while (!_closed)
             {
+                DrainRetired();
                 _ring.Event.WaitOne();
+                DrainRetired();
                 while (!_closed)
                 {
                     long now = Stopwatch.GetTimestamp();
@@ -191,13 +195,17 @@ internal sealed class PluginSource : IDisposable
     {
         if (_closed) throw new ObjectDisposedException(Id);
         PluginManifest.Check(ids.Length is > 0 and <= 32 && !ids.Any(AudioGroup.IsTarget));
+#if !SONICROUTE_PHONE
+        PluginManifest.Check(!ids.Any(PcRoutingApi.IsPhoneOutputDevice));
+#endif
         var previous = _outputs;
         List<Output> next = [];
         try
         {
             foreach (var id in ids.Distinct(StringComparer.OrdinalIgnoreCase))
             {
-                var existing = previous.FirstOrDefault(o => o.Id == id && o.Plugin?.Online != false && o.Player?.Failure == null);
+                var existing = previous.FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.OrdinalIgnoreCase) &&
+                    o.Plugin?.Online != false && o.Player?.Failure == null);
                 var meta = PluginHost.IsSink(id) ? new PluginStreamMeta(Id, "plugin", _node.Label, _group) : null;
                 var output = existing ?? new Output(id, meta) { DspStream = HashCode.Combine(Id, id) };
 #if SONICROUTE_PHONE
@@ -211,7 +219,18 @@ internal sealed class PluginSource : IDisposable
         _outputs = next.ToArray();
         ApplyLevels();
         _pump ??= Task.Factory.StartNew(Pump, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        bool retired = false;
         foreach (var item in previous.Except(next))
+        {
+            _retired.Enqueue(item);
+            retired = true;
+        }
+        if (retired) _ring.Event.Set();
+    }
+
+    private void DrainRetired()
+    {
+        while (_retired.TryDequeue(out var item))
         {
             PluginHost.ReleaseDspStream((uint)item.DspStream);
             item.Dispose();
@@ -264,9 +283,17 @@ internal sealed class PluginSource : IDisposable
 
     public void Dispose()
     {
-        lock (_gate) { _closed = true; _ring.Event.Set(); }
-        _ = (_pump ?? Task.CompletedTask).ContinueWith(_ =>
+        Task? pump;
+        lock (_gate)
         {
+            if (_closed) return;
+            _closed = true;
+            pump = _pump;
+            _ring.Event.Set();
+        }
+        void Cleanup()
+        {
+            DrainRetired();
             PluginHost.ReleaseDspStream((uint)Id.GetHashCode());
             foreach (var output in _outputs)
             {
@@ -274,6 +301,13 @@ internal sealed class PluginSource : IDisposable
                 output.Dispose();
             }
             Session.Close(_stream);
-        }, TaskScheduler.Default);
+        }
+        if (pump == null || pump.IsCompleted) { Cleanup(); return; }
+        try
+        {
+            if (pump.Wait(500)) { Cleanup(); return; }
+        }
+        catch { Cleanup(); return; }
+        _ = pump.ContinueWith(_ => Cleanup(), TaskScheduler.Default);
     }
 }

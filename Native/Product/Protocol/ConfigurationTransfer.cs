@@ -25,9 +25,7 @@ internal static partial class ConfigurationTransfer
         Dictionary<string, SavedPlaybackSelection>? Playback, Dictionary<string, byte[]>? Languages,
         Dictionary<string, byte[]> Icons, Dictionary<Guid, byte[]> Backgrounds, bool HasUnsupportedSection)
     {
-#if SONICROUTE_PLUGINS
         internal PluginPreferences[]? Plugins { get; init; }
-#endif
 #if SONICROUTE_PHONE
         internal byte[]? AndroidAudio { get; init; }
         internal AndroidPhoneStore.TransferLibrary? AndroidPhones { get; init; }
@@ -145,10 +143,12 @@ internal static partial class ConfigurationTransfer
         if (portable && root.TryGetProperty("AndroidPhones", out var androidPhones))
             result = result with { AndroidPhones = AndroidPhoneStore.ReadTransfer(androidPhones) };
 #endif
-#if SONICROUTE_PLUGINS
         if (portable && root.TryGetProperty("Plugins", out var plugins))
-            result = result with { Plugins = plugins.Deserialize(PluginJson.Default.PluginPreferencesArray) ?? throw new JsonException() };
-#endif
+        {
+            var items = plugins.Deserialize(PluginJson.Default.PluginPreferencesArray) ?? throw new JsonException();
+            PluginPreferences.Validate(items);
+            result = result with { Plugins = items };
+        }
         if (portable) ValidateEditionSections(root);
         return result;
     }
@@ -160,9 +160,6 @@ internal static partial class ConfigurationTransfer
 #endif
 #if !SONICROUTE_PHONE
         if (root.TryGetProperty("WindowsLink", out _)) return true;
-#endif
-#if !SONICROUTE_PLUGINS
-        if (root.TryGetProperty("Plugins", out _)) return true;
 #endif
         return false;
     }
@@ -176,9 +173,7 @@ internal static partial class ConfigurationTransfer
         Directory.CreateDirectory(ConfigurationFiles.BackupDirectory);
         ConfigurationFiles.WriteAtomic(path, output =>
         {
-#if SONICROUTE_PLUGINS
             if (source.Plugins != null) { output.Write(source.Source); return; }
-#endif
             using var json = JsonDocument.Parse(WithoutBom(source.Source));
             if (!json.RootElement.TryGetProperty("Plugins", out _)) { output.Write(source.Source); return; }
             using var writer = new Utf8JsonWriter(output);
@@ -265,9 +260,7 @@ internal static partial class ConfigurationTransfer
                 if (unsafeIds?.Contains(rule.Id) == true) rule.Enabled = false;
             ReplaceJsonDirectory(replacements, "Automation", AutoRuleStore.SerializeTransfer(restored));
         }
-#if SONICROUTE_PLUGINS
         if (source.Plugins != null) PluginPreferences.Restore(source.Plugins, replacements);
-#endif
         if (source.Playback != null) replacements.Add(PlaybackFile, SavedPlaybackStore.SerializeTransfer(source.Playback));
         if (source.Languages != null) ReplaceJsonDirectory(replacements, "Lang", source.Languages);
 #if SONICROUTE_PHONE

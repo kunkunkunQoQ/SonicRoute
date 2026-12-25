@@ -39,13 +39,11 @@ internal sealed class ProductRouting : IDisposable
 
     internal string? ReadPlaybackRoute(int pid, bool includeSelection, out HashSet<string>? selected)
     {
-#if SONICROUTE_PLUGINS
         if (LocalAppOutputMirrors.LogicalPrimary(pid) is { } plugin)
         {
             selected = includeSelection ? AppPlaybackOutputs.GetSelected(pid, LocalAppOutputMirrors.PluginOnly(pid) ? plugin : PcRoutingApi.GetPersistedEndpoint(pid, EDataFlow.eRender)) : null;
             return plugin;
         }
-#endif
 #if SONICROUTE_PHONE
         if (LocalAppOutputMirrors.GetExclusivePhone(pid, out _) is { } phone)
         {

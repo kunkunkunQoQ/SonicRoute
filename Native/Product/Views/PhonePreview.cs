@@ -1556,18 +1556,14 @@ internal sealed partial class ApplicationHost
     private void OnExternalSourcesChanged()
     {
         _audio.Groups?.ExternalChanged();
-#if SONICROUTE_PLUGINS
         PluginUi.Snapshot("external");
-#endif
         NotifyAudioVisualChanged();
     }
 
     private void NotifyExternalAudioChanged()
     {
         _audio.Groups?.ExternalChanged();
-#if SONICROUTE_PLUGINS
         PluginUi.Snapshot("external");
-#endif
         NotifyAudioVisualChanged();
         AutoRuleService.ExternalSessionsChanged();
     }

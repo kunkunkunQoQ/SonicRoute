@@ -70,7 +70,7 @@ internal sealed partial class AppsPageView
                 if (!_active || meter != _groupMeter) return;
                 if (catalog) TriggerRefresh(true);
                 if (_groupPeakTick == null) ReadGroupPeak();
-            }));
+            }), sessionVolume: _actions.Host.Audio.PublishExternalSessionVolume);
             _groupMeter.SetTargets(pids);
         }
         else { _groupMeter?.Dispose(); _groupMeter = null; }
@@ -198,9 +198,7 @@ internal sealed partial class AppsPageView
             UiMenuItem.Information(Groups.Status(id).Text),
             new() { Text = L10n.T("Apps.Rename"), Icon = UiIcon.Edit, Click = () => EditGroupName(id) }
         };
-#if SONICROUTE_PLUGINS
         UiMenuItem.AddPlugin(items, "group.context_menu", id);
-#endif
         AddIconMenuItems(items, group.Target);
         bool custom = Groups.CustomIcon(group) != null;
         items.AddRange([

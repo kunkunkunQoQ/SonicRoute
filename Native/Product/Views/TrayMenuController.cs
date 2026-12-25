@@ -77,12 +77,10 @@ internal sealed class TrayMenuController
         items.Add(output);
         items.Add(mic);
         items.Add(favorites);
-#if SONICROUTE_PLUGINS
         UiMenuItem.AddPlugin(items,"tray.menu");
         if (PluginUi.Active)
             foreach (var page in PluginUi.Sidebar().Where(v => v.TrayShortcut))
-                items.Add(new() { Text = page.PageLabel, Icon = page.Nav.Icon, IconPath = page.Nav.Path, Click = () => page.Client.OpenPage(page.Id) });
-#endif
+                items.Add(new() { Text = page.PageLabel, PluginSource = page, Icon = page.Nav.Icon, IconPath = page.Nav.Path, Click = () => page.Client.OpenPage(page.Id) });
         items.Add(UiMenuItem.Separator());
         items.Add(new UiMenuItem
         {
@@ -355,6 +353,13 @@ internal sealed class TrayMenuController
         {
             if (!host.Audio.SetDefault(Flow.Render, id) || !SameDevice(id, ProductAudio.DefaultId(Flow.Render)) ||
                 !SameDevice(id, ProductAudio.DefaultId(Flow.Render, Role.Multimedia))) throw new InvalidOperationException();
+            return new(name);
+        }
+        if (PluginHost.IsSource(target.App))
+        {
+            var plugin = await host.Audio.SetExternalOutputsAsync(target.App, [id], id).ConfigureAwait(false);
+            if (plugin.Text.StartsWith("error:", StringComparison.Ordinal))
+                throw new InvalidOperationException(plugin.Text);
             return new(name);
         }
 #if SONICROUTE_PHONE

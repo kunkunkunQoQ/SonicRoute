@@ -442,6 +442,9 @@ internal static class AudioDiagnostics
                   .Append(" hr=0x").AppendLine(ep.Value.LastHResult.ToString("X8"));
             }
         }
+        string? captureSummary = LocalAppOutputMirrors.FormatCaptureTelemetrySummary();
+        if (!string.IsNullOrEmpty(captureSummary))
+            sb.Append(captureSummary);
         return sb.Length == 0 ? "(no active audio diagnostic warnings)" : sb.ToString();
     }
 

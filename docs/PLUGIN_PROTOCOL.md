@@ -1,6 +1,6 @@
 # SonicRoute 原生插件协议 v1
 
-适用于 Windows 2.20 Beta 的 Full 和 Lite。插件安装和授权按版型隔离。宿主仍是单文件 Native AOT。插件自行携带依赖，不向宿主加载托管程序集，也不能获取 Direct2D 上下文。
+适用于支持原生插件宿主（`api:1`，2.20+）的 Windows Full 和 Lite。插件安装和授权按版型隔离。宿主仍是单文件 Native AOT。插件自行携带依赖，不向宿主加载托管程序集，也不能获取 Direct2D 上下文。
 
 第一次写插件可先看 [AI 插件速查页](AI_PLUGIN_GUIDE.md)，其中有四种运行时的最小模板。
 
@@ -73,7 +73,8 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 | `id`、节点 ID、配置键 | 1–64 字符，以小写英文字母开头，只含小写字母、数字、点、连字符和下划线。不可重名。持久 ID 保持稳定。 |
 | `name`、`version`、选项 | 非空文本，最多 96 个 UTF-16 代码单元。插件和节点的 `names` 按当前语言、en-US、name 回退。 |
 | `runtime`、`entry`、`interpreter` | `process` 使用 `.exe`、`.ps1`、`.py`、`.js` 或 `.mjs` 入口。`.ps1` 默认用 Windows PowerShell 5.1，可选 `"interpreter":"pwsh"` 切换 PowerShell 7（修改 `interpreter` 需重新授权）。`native_dsp` 对应与宿主架构一致的 DLL。`hybrid` 使用上述进程入口和额外的 `dspEntry` DLL。`declarative` 只提供 `ui`，省略入口。 |
-| `nodes` | 最多 256 个。进程支持 `audio_sink`、`audio_source`、`automation_action`、`automation_trigger`、`automation_condition`。纯 DSP 只声明一个 `audio_dsp`。混合包在进程节点之外必须声明一个 `audio_dsp`。纯声明式省略节点或用空数组。 |
+| `nodes` | 最多 256 个。进程支持 `audio_sink`、`audio_source`、`automation_action`、`automation_trigger`、`automation_condition`。纯 DSP 只声明一个 `audio_dsp`。混合包在进程节点之外必须声明一个 `audio_dsp`。纯声明式省略节点或用空数组。`audio_sink` 可设 `internal:true` 仅用于 `audio.tap` 内部采集，不出现在路由画布与输出选择器中。 |
+| 元数据（可选） | `description` / `descriptions`（≤512 字符，语言回退同 `names`）、`author`（≤96 字符）、`homepage`（HTTPS 地址，≤512 字符）、`minHostVersion`（如 `"2.20"`）、`editions`（`["Full"]` / `["Lite"]` / 二者）、`arch`（`"any"` / `"x64"` / `"arm64"`）。导入与启用时校验版型、架构与最低宿主版本。 |
 | `permissions` | 最多 64 项，必须精确覆盖所有节点种类，进程可选加 `control.read`、`control.write`、`osd.show` 和下文列出的 UI、事件、音频分析权限，带独立安装器的输出插件还要加 `driver_installer`。 |
 | `settingsSchema` | 最多 256 个字段，每个含 `key`、`name`、`default`。省略 `type` 时沿用 `enum`。默认值和恢复的值都要通过字段校验。 |
 | `nodes[].parameter` | 动作或触发器的单个字段，沿用 `settingsSchema` 的四种类型与校验。通过 `value` 传字符串，例如 `"false"`、`"-25"`。无参数时用空字符串或省略。 |
@@ -165,7 +166,7 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 
 - 双方均须声明 `plugins.connect`。发 `peer.publish`，用 `node` 指定公开键，`payload` 可以是任意 JSON，省略即撤回。每个进程最多 128 个公开键，值合计不超过 32 MiB，重启清空。其他插件用 `peer.get` 查询，用 `peer.list` 列出所有在线可通信插件，用 `peer.describe`（`value` 为目标插件 ID）查询其已发布键名与 `public:true` 公开动作。订阅 `"peer"` 事件主题（需 `events.subscribe` + `plugins.connect`）可在键发布/撤回时收到轻量变更通知 `{"target":"插件ID","key":"键名","change":"publish"|"remove"}`（不推送大负载，按需再调 `peer.get`）。跨包请求的 `value` 一律为目标插件 ID，不能指向自己。
 - `peer.send` 以 `node` 指定主题，宿主投递 `peer.message`，原样传递主题与 `payload`，并在 `value` 写入实际发送方 ID。成功仅表示已入队。查询与发送都不会启动离线插件。
-- `peer.call` 只能调用对方清单中 `public:true` 的 `automation_action`。用 `node` 指定节点，`text` 提供旧式值，`parameters` 提供多参数，`payload` 提供业务数据。宿主校验字段后发送 `action`，`verb` 为调用方 ID。接收方应检查来源，避免循环调用。返回 `result` 的 `payload` 或失败 `text`，等待最多 5 秒。
+- `peer.call` 只能调用对方清单中 `public:true` 的 `automation_action`。用 `node` 指定节点，`text` 提供旧式值，`parameters` 提供多参数，`payload` 提供业务数据。宿主校验字段后发送 `action`，`verb` 为调用方 ID。宿主同时执行跨插件调用环路与深度（上限 8）保护，检测到循环调用或超深立即返回 `error: cycle` / `error: max_depth`。返回 `result` 的 `payload` 或失败 `text`，等待最多 5 秒。
 - `trigger.payload` 随执行上下文传给动作。`result.payload` 更新后续动作输入，失败用 `ok:false` 和 `text` 说明原因，历史记录保留最多 512 字符。触发方加 `format:"json"` 可取最后的结果或错误。未返回新负载时沿用已有值。
 - 插件条件节点声明 `kind:"automation_condition"` 及同名权限，用 `condition`、`node`、字符串 `value:"true"` 或 `"false"` 更新。编辑器可选作前置条件，离线或未上报时条件不成立。规则判断只读缓存。
 - 动作或触发器的 string 字段可给 `picker`，可选 app、device、capture、group、file、folder。也可发 `choices`，以 `node` 指定动作或触发器，`verb` 指定字段键，`args` 提供最多 512 个有效字符串。候选项随当前会话有效，旧值仍按字段校验。
@@ -231,7 +232,7 @@ UTF-8 JSON，字段名区分大小写。v1 严格拒绝未知字段。最小进�
 | 128 | int64 | 已消费读游标 R，消费者独占写 |
 | 192 | float32[] | 样本地址为 `192 + 8 * (frame & 8191)`，先左后右 |
 
-跨进程共享游标使用自然对齐的 64 位原子 acquire 读取和 release 写入。初值均为 0。写入前检查 `0 <= W-R <= 8192`，空间足够才写样本、发布 W、发信号。空间不足时整块丢弃并累计丢帧，不能等待消费者。消费者读取已发布区域后再推进 R。读写游标用帧数，不能用字节数。插件源向宿主写，插件输出由宿主写。输入非有限值归零，越界振幅限幅。
+跨进程共享游标使用自然对齐的 64 位原子 acquire 读取和 release 写入。初值均为 0。写入前检查 `0 <= W-R <= 8192`，空间足够才写样本、发布 W、发信号。空间不足时整块丢弃并累计丢帧，不能等待消费者（插件主动 `flow:pause` 暂停不计入丢帧）。消费者读取已发布区域后再推进 R。读写游标用帧数，不能用字节数。插件源向宿主写，插件输出由宿主写。输入非有限值归零，越界振幅限幅。
 
 音源可选本机设备、系统默认、插件输出、分组和转发，Full 还能选 `android-out:*` 手机输出。应用到手机的转发边执行独立 DSP。`audio_sink` 节点的 `preFader:true` 直接接收路由原声，绕过宿主 DSP 和增益（包括静音），录音时须向用户说明。无 senderId 的 AirPlay 源按名称保持目标，同名发送端无法可靠区分。插件输出可以接收本机进程环回或插件音源。仅设置插件为主输出时，需要已有静音路径或可安全迁移的本地端点，失败会返回错误并保留原路径。混合路由仍有一个 Windows 播放端点。插件 ID 不能设为 Windows 系统默认设备。
 
@@ -246,11 +247,11 @@ __declspec(dllexport) int __cdecl sr_process_v1(float *stereo, int frames, long 
 
 初始化接收 UTF-8 配置对象和字节数，无结尾 NUL 保证。返回 0–48000 的固有延迟帧数，其他值拒绝加载。处理函数只在调用期间持有指针，不得缓存。stream 是不透明标识，多个音源可能并发调用。不得跨 ABI 抛异常、分配阻塞资源或执行 I/O。禁用后宿主等待正在执行的调用返回，最长 500 毫秒，超时保留模块以避免释放正在执行的代码，同时撤销下次启动授权，本次宿主进程内禁止重新初始化这个路径的 DLL。
 
-宿主传入 64 字节对齐的 48 kHz 双声道交错浮点缓冲，每次 1–1024 帧。插件原地处理，自行处理 SIMD 尾部，不能越界。宿主复用当前调用栈上的对齐工作区，只提交验证通过的块。非零返回、非有限样本、处理时间同时超过半块时长与 1 毫秒时，保留该块原声并旁路后续块。已成功提交的前序块保留。耗时只在回调返回后判定，无法抢占卡死的原生代码。重启插件可重试。
+宿主传入 64 字节对齐的 48 kHz 双声道交错浮点缓冲，每次 1–1024 帧。插件原地处理，自行处理 SIMD 尾部，不能越界。宿主复用当前调用栈上的对齐工作区，只提交验证通过的块。非零返回、非有限样本，或单块耗时超过硬上限（15 ms 与两倍块时长取较大值）时立即保留原声并永久旁路；单次轻微超过软上限（1 ms 与半块时长取较大值）时仅放弃该块湿声，连续 3 块超限时再触发永久旁路。已成功提交的前序块保留。耗时只在回调返回后判定，无法抢占卡死的原生代码。重启插件可重试。
 
 在插件卡片设置“DSP 顺序”（−999 至 999，默认 0），数值小的先执行，相同时按插件 ID 的序数顺序。卡片列出同目标同分支已启用的链。顺序独立保存，改变顺序会发布新的处理器列表，无需重新加载 DLL。应用和分组在扇出前处理，每个分组成员独立处理。仅对某条边生效时，宿主从池中取隔离帧，保护其他分支的干声。多本机转发的边延迟加入 MirrorSyncPlanner 的同步窗口计算，不能补偿由插件自身网络或驱动产生的未知延迟。
 
-插件页的效果链支持拖动手柄调整先后、单独旁路和恢复。关掉效果开关会跳过运算与延迟补偿，保留 DLL、参数和进程。故障旁路优先，无法用开关清除。输入预设名称后用加号保存或覆盖，用模板按钮加载。最多保存 256 套（总计 8 MiB），按版型写入 `dsp-presets.json`。预设保存整条链的 ID、目标、边、顺序、旁路和实时参数，只能应用于相同的一组已加载 DSP，不会导入或启用其他代码。
+插件页的效果链支持拖动手柄调整先后、单独旁路和恢复。关掉效果开关会跳过运算与延迟补偿，保留 DLL、参数和进程。故障旁路优先，无法用开关清除。输入预设名称后用加号保存或覆盖，用模板按钮加载。最多保存 256 套（总计 8 MiB），按版型写入 `dsp-presets.json`。预设保存整条链的 ID、目标、边、顺序、旁路、实时参数及附加实例，恢复时要求预设内引用的全部 DSP 已加载（允许宿主同时加载其他无关 DSP，不会导入或启用新代码）。
 
 诊断按需读取计数器。DSP 显示算法申报延迟和最近一次处理耗时。进程音频节点显示当前各流中最长的排队时间（积压帧数除以 48 得到毫秒数）、最近一次宿主传输耗时的最大值和宿主写入丢帧总数。队列读数只覆盖共享缓冲，插件内部损耗、声卡和网络延迟需另测。
 
@@ -259,13 +260,19 @@ __declspec(dllexport) int __cdecl sr_process_v1(float *stereo, int frames, long 
 清单仍为 `api:1`。宿主按导出符号探测能力，优先 `sr_process_v2`，缺少时使用 `sr_process_v1`。新 DLL 可同时导出两个处理入口以兼容旧宿主。`sr_init_v1` 始终必需。
 
 ~~~c
+__declspec(dllexport) void __cdecl sr_set_paths_v1(const unsigned char *package_utf8, int package_bytes,
+                                                     const unsigned char *data_utf8, int data_bytes);
 __declspec(dllexport) int __cdecl sr_parameters_v1(unsigned char *utf8, int capacity);
 __declspec(dllexport) int __cdecl sr_process_v2(float *stereo, int frames, long long stream,
                                                const int *values, int count);
 __declspec(dllexport) int __cdecl sr_curve_v1(const int *values, int count, float *y, int capacity);
 __declspec(dllexport) void __cdecl sr_reset_v1(long long instance);
 __declspec(dllexport) void __cdecl sr_release_stream_v1(long long stream);
+__declspec(dllexport) void __cdecl sr_shutdown_v1(void);
 ~~~
+
+- 可选 `sr_set_paths_v1` 在 `sr_init_v1` 之前调用，提供包安装目录（只读）和私有数据目录（可写）的 UTF-8 路径，便于加载 IR 脉冲响应或模型权重。
+- 可选 `sr_shutdown_v1` 在所有流排空后、`FreeLibrary` 之前调用（不在 Windows Loader Lock 内），便于安全销毁线程池、FFT 计划或原生运行时。
 
 1. 启用 v2 DLL 并成功初始化后，宿主调用可选的 `sr_parameters_v1`。写入 UTF-8 JSON 数组并返回字节数，容量 32768 字节，不含结束 NUL。最多 256 个字段，复用清单的 `int`、`bool`、`enum` 约束和可选 `names`。键必须唯一且与清单字段分开。无效元数据拒绝启用。整数可选 `scale`（1–10000 的整数，默认 1）和 `unit`（1–16 个 UTF-16 代码单元）。以原始整数除以 `scale` 显示，最多四位小数。例如 `[{"key":"gain","name":"Gain","type":"int","min":-120,"max":120,"default":-25,"scale":10,"unit":"dB"},{"key":"q","name":"Q","type":"int","min":1,"max":2000,"default":71,"scale":100}]` 显示 −2.5 dB、0.71。DLL 及曲线回调仍收到 −25、71。
 2. 宿主直接在插件卡片绘制滑块、开关和下拉框，按键保存，按数组顺序传入只读的 32 位整数。整数取原值，布尔用 0/1，枚举用从 0 开始的选项下标。缺失或失效的保存值回退到默认值。管理线程保存后原子发布快照，音频线程每包只读一次引用，同包分块共享基值，曲线在每个音频块开始时求值。无参数时 count 为 0，指针可为空。
@@ -411,18 +418,18 @@ __declspec(dllexport) void __cdecl sr_release_stream_v1(long long stream);
 | --- | --- |
 | `box`, `text`, `divider`, `spacer` | 文本用 `text` 或 `$bind`，`tabular-nums:true` 使用等宽数字字体，支持单节点 `fontFamily` 与 `italic:true`（或 `style.fontStyle:"italic"`），`wrap:true` 允许换行，`autoHeight:true` 按可用宽度测高（已适配 `grid` 折列宽度），`align` 选 left/center/right，`valign` 选 top/center/bottom，`ellipsis:false` 关闭省略 |
 | `icon`, `image` | `icon` 填内置 UiIcon 名称，如 Speaker，或指定数字 `pid`（优先显示用户在设置中替换的应用自定义图标）、矢量 `path`。`image.src` 为包内相对 PNG 路径或 `data:子目录/封面.png`，上限 16 MiB，异步解码，支持 `fit:"fill"|"contain"|"cover"`。替换图片后发 `ui.image_dirty`，`id` 为视图，`node` 为图片节点 ID 或画布贴图路径 |
-| `button`, `toggle`, `slider`, `range_slider`, `knob` | 开关为布尔值，滑块与旋钮使用数值 `min`、`max`，默认 0–100。滑块支持 `vertical:true`，`range_slider` 绑定 `"low,high"` 双滑块区间，旋钮上下拖动 |
+| `button`, `toggle`, `slider`, `range_slider`, `knob` | 开关为布尔值，滑块与旋钮使用数值 `min`、`max`（范围 −10⁹ 至 10⁹，默认 0–100），可选 `step` 步进与 `scale:"log"` 对数刻度（需 `min > 0`）。滑块支持 `vertical:true`，`range_slider` 绑定 `"low,high"` 双滑块区间，旋钮按垂直相对位移拖动（按住 Shift 精调） |
 | `collapsible` | 原生卡片折叠面板，支持 `title`/`text`、`icon`、`headerHeight`（默认 34）、初始 `expanded:true` 或 `$bind` 双向布尔状态，展开时纵向排列 `children` |
-| `segmented`, `select` | `options` 为字符串数组，最多 512 项 |
+| `segmented`, `select` | `options` 为字符串数组（最多 512 项），也支持 `optionsBind` 绑定含 JSON 字符串数组的状态键，通过 `ui.patch_state` 热更新候选项而不重建视图树 |
 | `text_input`, `hotkey_recorder`, `color_picker` | 文本默认 4096 字符，`maxLength` 最多 32768，`multiline:true` 支持多行编辑、键盘组合录制和宿主颜色选择器。录制只产生值，不自动占用快捷键 |
-| `device_picker`, `app_picker`, `file_picker` | 用户选择后返回端点 ID、应用 identity 或本机路径。`device_picker` 与 `app_picker` 同步宿主自定义别名并在选中后自动显示可读名称；`device_picker` 默认过滤设置中隐藏的设备，支持 `includeHidden:true` 显示全部、`includeDefault:true` 按需包含“系统输出 / 系统输入”默认项（遵循隐藏勾选与自定义别名）、`flow:"render"|"capture"` 按方向筛选 |
+| `device_picker`, `app_picker`, `file_picker` | 用户选择后返回端点 ID、应用 identity 或本机路径。`device_picker` 与 `app_picker` 同步宿主自定义别名并在选中后自动显示可读名称；`device_picker` 默认过滤设置中隐藏的设备，支持 `includeHidden:true` 显示全部、`includeDefault:true` 按需包含“系统输出 / 系统输入”默认项（遵循隐藏勾选与自定义别名）、`flow:"render"|"capture"` 按方向筛选；`file_picker` 可选 `filter`（如 `"WAV (*.wav)|*.wav|All (*.*)|*.*"`）、`save:true` 保存对话框与 `defaultExt` |
 | `card`, `section_header`, `badge`, `progress` | 原生卡片、带 `icon` 的节标题、徽标和进度。进度使用 `min`、`max`，默认 0–100 |
 | `accent_button`, `secondary_button`, `icon_button`, `menu_button` | 主按钮、次按钮、图标按钮及菜单，可设 `icon`。菜单用 `options`，最多 512 项 |
 | `checkbox`, `radio`, `settings_switch` | 复选、单选（共用绑定键，每项设置 `option`）、设置开关行（可带 `hint`、`icon`、`divider`） |
 | `volume_slider`, `value_slider`, `numeric` | 音量滑块、普通滑块和数值弹窗。音量滑块支持 `muted` 与 `peak`（0–1 数值或状态键） |
 | `search`, `folder_picker`, `group_picker` | 原生搜索输入、文件夹和分组选择。返回文本、目录路径或分组 ID，`group_picker` 选中后自动显示分组名 |
 | `tabs`, `dock_rail`, `reorder_list` | 使用最多 512 个字符串的 `options`。前两者按选项文本绑定，停靠栏可指定 `icons` 数组。`reorder_list` 也支持提供 `children` 自定义每行组件（可选 `itemHeight`，默认 38），左侧 28 DIP 手柄拖动排序、右侧子控件独立交互；拖动排序后 `change` 返回从 0 开始的索引序列，如 `"2,0,1"` |
-| `meter`, `spectrum`, `curve` | 前两者直接读取宿主共享分析结果。曲线值为 2–2048 个逗号分隔的 0–1 纵坐标，横向等距，拖动最近控制点。它提供编辑数据，DSP 参数由插件自行解释 |
+| `meter`, `spectrum`, `curve` | 前两者直接读取宿主后台共享分析结果（不阻塞 UI 线程，保留立体声防反相抵消）。`meter` 可设 `stereo:true` 绘制双声道 L/R 条；`spectrum` 可设 `scale:"log"` 按 20 Hz–24 kHz 对数分频。曲线值为 2–2048 个逗号分隔的 0–1 纵坐标，横向等距，拖动最近控制点 |
 | `canvas` | 使用节点 ID 或 `canvas` 字符串关联图层，先贴像素面后绘制指令。可在任何插槽独立作为根或嵌入布局 |
 
 视图可声明 `persist:["gain","page"]`，仅恢复列出的标量状态。宿主以插件和视图 ID 分区，输入和补丁更新后合并 250 ms 内的落盘，停用时刷新。每包持久字段的键和值合计最多 524288 个字符，优先保留原有快照。不要保存口令或每帧采样。视图的 `minWidth` 指定共享槽位最小宽度，默认 24 DIP，空间不足的尾部视图通过省略号菜单打开。装饰层仍然叠放。
@@ -443,7 +450,7 @@ __declspec(dllexport) void __cdecl sr_release_stream_v1(long long stream);
 
 - 发送 `{"type":"events.subscribe","nodes":["foreground","volume","audio.meter"]}` 替换订阅，空数组取消。`event` 的 `node` 为主题。`app.session` 报告新播放会话 PID，`foreground` 报告前台 HWND，`device` 报告设备广播代码，`route` 是重新查询路由的通知，`volume` 返回宿主写入的百分比和静音位（逗号分隔，`text` 是相关标识），`mic.mute` 为全局麦克风静音操作结果。需要查询或改变状态时另行声明 `control.read` 或 `control.write`。
 - `{"type":"events.subscribe","nodes":["audio.meter","audio.fft"],"ui":{"targets":["app:123","device:端点ID","group:分组ID"]}}` 同时订阅多个目标，需要 `events.subscribe` 和 `audio.analysis`。默认替换全部订阅，`targets` 可列一个或多个目标，重复项自动合并。省略时沿用 `system`（排除宿主进程树）。`windows:123` 会规范成 `app:123`，也支持插件音源 `plugin:example.fm/radio`。回复的 `text` 是目标，默认系统流省略该字段。`audio.meter` 的 `value` 为 0–1 峰值，`audio.fft` 默认为 32 个逗号分隔的幅度值。
-- 订阅可加 `"ui":{"fftSize":2048,"bands":128}`，控件可写 `{"type":"spectrum","fftSize":4096,"bands":256}`。窗口可选 512（默认）、1024、2048、4096 点，频段数为 1 至 `min(512, fftSize/2)`，默认 32。按频率等宽分段，取每段峰值。增量订阅保留未指定项。不同精度共享同源采集，窗口越长，频率分辨率越高、响应越慢。
+- 订阅可加 `"ui":{"fftSize":2048,"bands":128,"scale":"log","stereo":true}`，控件可写 `{"type":"spectrum","fftSize":4096,"bands":256,"scale":"log"}`。窗口可选 512（默认）、1024、2048、4096 点，频段数为 1 至 `min(512, fftSize/2)`，默认 32。`scale:"linear"`（默认）等宽分段，`"log"` 按 20 Hz–24 kHz 对数分段。`stereo:true` 时 `audio.meter` 额外附带 `levelL`、`levelR`、`rms`。增量订阅保留未指定项。不同精度与频率按轨独立调度、共享同源采集。
 - Full 外部源通过 `apps` 结构化返回的 `target`，或 `{"type":"app_picker","analysisTarget":true,"$bind":"target"}` 选择。把这个值原样传到 `ui.targets` 或电平和频谱控件。外部目标以 `ext:` 开头，键中的百分号和换行分别编码为 `%25` 和 `%0A`。缺少稳定标识的 AirPlay 发送端仅在当前连接有效。省略 `analysisTarget` 保留旧选择器值。
 - 控件可直接写 `{"type":"spectrum","source":"app:123"}` 或 `{"type":"meter","source":"$target","scope":"device"}`。后者从状态读取选择器返回的裸设备 ID，分组用 `scope:"group"`。没有按视图或插件计数的目标上限，仍受帧、节点和系统资源限制。
 - 默认在视图可见时按需运行，首次读数后有变化才推送。`ui.hz` 取 1–240，默认 20，实际频率取决于调度和管道背压。显式授权 `audio.background` 并设置 `ui.background:true` 可无界面持续接收，挂起仍停止绘制。最后一份需求撤销后释放采集。同源共用采集，队列拥堵时轮转分发。应用按进程树环回，设备使用本机播放端点环回，分组对当前 Windows 播放进程、插件音源及 Full 外部源混合后再做 Hann 窗 FFT。受保护内容、不支持的端点或资源不足的流可能没有读数。
@@ -451,7 +458,7 @@ __declspec(dllexport) void __cdecl sr_release_stream_v1(long long stream);
 
 - OS 文件或目录投放给命中的 `onDrop`，逐项返回 `file:<路径>`。插件扩展页不会触发管理页导入。任意控件可写 `tooltip` 和 `keyboard:true`，聚焦后收到 keyDown、keyUp、char，后者传完整 Unicode 字符。`consumeEscape:true` 让聚焦节点先处理 Esc。滚动条可拖动，`ui.scroll` 用视图 id、滚动节点 node 及 `ui.offset`（DIP）定位。
 - 菜单数组也接受对象，`label/value/icon/checked/disabled/items` 表示标题、返回值、图标、勾选、禁用和子项。`separator:true` 插入分隔线。最多 6 层子菜单，合计 1024 项。
-- 进程可发 `ui.confirm`（单行确认）或非阻塞原生文本输入弹窗 `ui.prompt`（`text` 为提示、`value` 为初始值、可选 `ui.placeholder` / `ui.password` / `ui.maxLength`，确认后 `reply` 返回 `ok:true` 与输入 `text`），两者均需 `ui.page` 或 `ui.modify_existing`。另有 `ui.shell` 权限的进程可发 `shell.open`，`value` 必须为 HTTPS 地址，或配合 `verb:"folder"` 给出插件私有数据目录下的相对目录（根目录用 `.`）。宿主显示真实目标，确认后才打开。结果见 reply.ok。每次关闭后等待一秒。
+- 进程可发非阻塞原生弹窗 `ui.confirm`（确认弹窗）或 `ui.prompt`（文本输入弹窗：`text` 为提示、`value` 为初始值、可选 `ui.placeholder` / `ui.password` / `ui.maxLength`，确认后 `reply` 返回 `ok:true` 与输入 `text`），两者均需 `ui.page` 或 `ui.modify_existing`。另有 `ui.shell` 权限的进程可发 `shell.open`，`value` 必须为 HTTPS 地址，或配合 `verb:"folder"` 给出插件私有数据目录下的相对目录（根目录用 `.`）。宿主以非阻塞确认窗显示真实目标，确认后才打开。结果见 reply.ok。每次关闭后等待一秒。
 - 视图的 `frames:true` 启用可见时的 `ui.frame`，value 为单调时钟毫秒数字符串，跟随宿主帧调度，拥堵跳帧。静态视图请省略。
 - `events.subscribe` 默认替换，`verb:"add"` 或 `"remove"` 增量修改主题，保留未指定的参数。新增 `rule`（规则 ID 和执行结果）、`external`（Full 音频源连接/断开）、`theme`（当前生效 `"dark"` / `"light"`，或插件覆写的 `override` / `removed`，JSON 负载另附当前解析后的 `accent` 十六进制色值）、`language`、`preferences`（`devices` / `apps`，用户修改设备或应用别名、设备显隐勾选或应用自定义图标时通知；设备侧变更同时触发 `device` 事件）、`main`、`quickpanel`、`plugin`（上下线）。JSON 用 target 和 change，文本用 text 和 value。切换语言、生效深浅色或主强调色也会主动重发 configure。
 

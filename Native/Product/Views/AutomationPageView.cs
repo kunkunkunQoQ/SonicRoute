@@ -163,11 +163,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 {
                     outs = actions.Host.Audio.RenderDevicesWithPhone(includePhoneCurrent: true);
                     ins = ProductAudio.Devices(Flow.Capture);
-#if SONICROUTE_PLUGINS
                     apps = actions.Host.Audio.Apps().Where(app => PluginHost.IsSource(app) || !AudioService.IsInternalApplication(app.ProcessId, app.ProcessName)).ToArray();
-#else
-                    apps = actions.Host.Audio.Apps().Where(app => !AudioService.IsInternalApplication(app.ProcessId, app.ProcessName)).ToArray();
-#endif
                 }
                 catch { }
                 actions.Host.TryPost(() =>
@@ -934,14 +930,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 OpenAppPickerCombo(pickRect, rule.TriggerApp, proc => { rule.TriggerApp = proc; actions.Invalidate(); },
                     includeWindowApps: rule.Trigger == AutoRuleTrigger.AppSwitch));
         }
-#if SONICROUTE_PLUGINS
         else if (rule.Trigger == AutoRuleTrigger.Plugin)
             PluginPicker(g, t, hit, "edit.plugin", new UiRect(cx, cy, innerW, ctrlH), true, rule.TriggerApp, key => rule.TriggerApp = key);
-#else
-        else if (rule.Trigger == AutoRuleTrigger.Plugin)
-            g.DrawText(string.IsNullOrWhiteSpace(rule.TriggerApp) ? L10n.T("History.Reason.plugin_unavailable") : rule.TriggerApp,
-                new UiRect(cx, cy, innerW, ctrlH), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-#endif
 #if SONICROUTE_PHONE
         else if (isExternalTrigger)
         {
@@ -1132,12 +1122,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
             else if (cond.Kind == AutoRuleConditionKind.Plugin)
             {
                 var box = new UiRect(paramX, cy, paramW, rowH);
-#if SONICROUTE_PLUGINS
                 var choices = PluginHost.Current?.Nodes("automation_condition")
                     .Select(p => new ComboChoice(p.Slot.Address(p.Node), p.Slot.Manifest.Title + " · " + p.Node.Label)).ToArray() ?? [];
-#else
-                ComboChoice[] choices = [];
-#endif
                 string tag = "edit.cond.plugin." + idx;
                 string caption = choices.FirstOrDefault(c => c.Key == cond.Target).Label
                     ?? (string.IsNullOrWhiteSpace(cond.Target) ? L10n.T("Plugin.Pick") : cond.Target);
@@ -1227,13 +1213,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
             new ComboChoice("1", L10n.T("Auto.ConditionProcess")),
             new ComboChoice("2", L10n.T("Auto.ConditionTime")),
         };
-#if SONICROUTE_PLUGINS
         if (PluginHost.Current?.Nodes("automation_condition").Any() == true || cond.Kind == AutoRuleConditionKind.Plugin)
             choices.Add(new ComboChoice("3", L10n.T("Plugin.Condition")));
-#else
-        if (cond.Kind == AutoRuleConditionKind.Plugin)
-            choices.Add(new ComboChoice("3", L10n.T("Plugin.Condition")));
-#endif
         actions.ShowCombo(anchor, choices, ((int)cond.Kind).ToString(CultureInfo.InvariantCulture), p =>
         {
             if (int.TryParse(p.Key, out int val))
@@ -1602,7 +1583,6 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
             }
         }
 
-#if SONICROUTE_PLUGINS
         if (step.Action == AutoRuleAction.Plugin)
             PluginPicker(g, t, hit, $"step.plugin.{index}", new UiRect(x, y, w, 32f), false,
                 PluginHost.Option(step.TargetApp, step.TargetDeviceId), key =>
@@ -1611,11 +1591,6 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                     step.TargetApp = split < 0 ? key : key[..split];
                     step.TargetDeviceId = split < 0 ? "" : key[(split + 1)..];
                 }, step);
-#else
-        if (step.Action == AutoRuleAction.Plugin)
-            g.DrawText(string.IsNullOrWhiteSpace(step.TargetApp) ? L10n.T("History.Reason.plugin_unavailable") : step.TargetApp,
-                new UiRect(x, y, w, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
-#endif
         if (step.Action == AutoRuleAction.ExecuteRule)
         {
             g.DrawText(L10n.T("Auto.TargetRule"), new UiRect(x, y, lw - 6f, 32f), t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
@@ -2452,13 +2427,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         if (_editingRule.Trigger == AutoRuleTrigger.Schedule && _editingRule.ScheduleMode == 2 && _editingRule.ScheduleWeekdays.Count == 0)
         { message = L10n.T("Auto.ScheduleWeekdayRequired"); return false; }
 
-#if SONICROUTE_PLUGINS
         if (_editingRule.Trigger == AutoRuleTrigger.Plugin && !PluginHost.IsSink(_editingRule.TriggerApp))
         { message = L10n.T("Plugin.Pick"); return false; }
-#else
-        if (_editingRule.Trigger == AutoRuleTrigger.Plugin && string.IsNullOrWhiteSpace(_editingRule.TriggerApp))
-        { message = L10n.T("History.Reason.plugin_unavailable"); return false; }
-#endif
         for (int c = 0; c < _editingConditions.Count; c++)
         {
             var cond = _editingConditions[c];
@@ -2482,11 +2452,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         {
             var s = _editingSteps[i];
             string? key = null;
-#if SONICROUTE_PLUGINS
             if (s.Action == AutoRuleAction.Plugin && !PluginHost.IsSink(s.TargetApp)) key = "Plugin.Pick";
-#else
-            if (s.Action == AutoRuleAction.Plugin && string.IsNullOrWhiteSpace(s.TargetApp)) key = "History.Reason.plugin_unavailable";
-#endif
             else if (s.Action == AutoRuleAction.ExecuteRule && (string.IsNullOrWhiteSpace(s.TargetRuleId) || s.TargetRuleId == _editingRule.Id || AutoRuleStore.Find(s.TargetRuleId) == null))
                 key = "Auto.RuleRequired";
             else if (AutoRuleActions.NeedsApp(s.Action) && (AutoRuleActions.GroupOnly(s.Action) ||
@@ -2503,11 +2469,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 || (_templateHint != null && !AudioGroup.IsTarget(s.TargetDeviceId) && !AudioService.IsSystemDefault(s.TargetDeviceId) && !(AutoRuleActions.UsesCaptureDevice(s.Action) ? _inputs : _outputs)
                     .Any(endpoint => string.Equals(endpoint.Id, s.TargetDeviceId, StringComparison.OrdinalIgnoreCase)))
                 || (s.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput)
-#if SONICROUTE_PLUGINS
                     && (AudioService.IsSystemDefault(s.TargetDeviceId) || PcRoutingApi.IsPhoneOutputDevice(s.TargetDeviceId) || PluginHost.IsSink(s.TargetDeviceId)))))
-#else
-                    && (AudioService.IsSystemDefault(s.TargetDeviceId) || PcRoutingApi.IsPhoneOutputDevice(s.TargetDeviceId)))))
-#endif
                 key = "Auto.DeviceRequired";
             else if ((s.Action == AutoRuleAction.LaunchProgram && s.CurrentLaunchItems().Count == 0)
                 || (s.Action == AutoRuleAction.RunPowerShell && s.ProgramPaths.All(string.IsNullOrWhiteSpace)))
@@ -2562,10 +2524,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         choices.Add(new ComboChoice(((int)AutoRuleTrigger.ExternalAudioConnected).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerExternalConnected")));
         choices.Add(new ComboChoice(((int)AutoRuleTrigger.ExternalAudioDisconnected).ToString(CultureInfo.InvariantCulture), L10n.T("Auto.TriggerExternalDisconnected")));
 #endif
-#if SONICROUTE_PLUGINS
         if (PluginHost.Current?.Nodes("automation_trigger").Any() == true)
             choices.Add(new("8", L10n.T("Plugin.Trigger")));
-#endif
         actions.ShowCombo(anchor, choices, ((int)_editingRule.Trigger).ToString(CultureInfo.InvariantCulture), p =>
         {
             if (int.TryParse(p.Key, out int val))
@@ -2747,14 +2707,12 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
 #if SONICROUTE_PHONE
                 if (app.IsExternal && targetAction.HasValue && !supportsExternalTarget) continue;
 #endif
-#if SONICROUTE_PLUGINS
                 if (PluginHost.IsSource(app))
                 {
                     string plugin = "ext:" + app.ExternalSourceId;
                     if (supportsExternalTarget && seen.Add(plugin)) choices.Add(new(plugin, app.Label));
                     continue;
                 }
-#endif
                 string proc = app.IsExternal && !string.IsNullOrWhiteSpace(app.ExternalPreferenceKey)
                     ? app.ExternalPreferenceKey!
                     : app.ProcessName ?? "";
@@ -2776,12 +2734,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         foreach (var group in AutoActionDisplay.Groups)
         {
             if (group.Key == "Group.Title" && actions.Config.AudioGroups.Length == 0) continue;
-#if SONICROUTE_PLUGINS
             if (group.Key == "Plugin.Title" && PluginHost.Current?.Nodes("automation_action").Any() != true &&
                 !PluginUi.Pages().Any(p => !p.Hidden)) continue;
-#else
-            if (group.Key == "Plugin.Title") continue;
-#endif
             string groupLabel = L10n.T(group.Key);
             foreach (var act in group.Actions)
             {
@@ -2865,11 +2819,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         foreach (var ep in endpoints)
         {
             if (!actions.Config.IsDeviceShown((EDataFlow)flow, ep.PreferenceId)) continue;
-#if SONICROUTE_PLUGINS
             if (step.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput) && (PcRoutingApi.IsPhoneOutputDevice(ep.Id) || PluginHost.IsSink(ep.Id))) continue;
-#else
-            if (step.Action is not (AutoRuleAction.SetAppOutput or AutoRuleAction.SetAppInput) && PcRoutingApi.IsPhoneOutputDevice(ep.Id)) continue;
-#endif
             string name = actions.Config.DeviceNames.TryGetValue(ep.Id, out var alias) && !string.IsNullOrWhiteSpace(alias) ? alias : ep.Name;
             list.Add(new ComboChoice(ep.Id, name, AppIcon: ComboAppIcon.ForGroup(actions.Host.Audio.Groups.CustomIcon(ep.Id))));
         }

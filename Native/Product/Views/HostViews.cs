@@ -99,12 +99,15 @@ internal sealed partial class ApplicationHost
     internal UpdateService Updates => _updates;
     internal IReadOnlyDictionary<string, string> HotkeyStatuses => _automation.HotkeyStatuses;
     internal ProductAudio Audio => _audio;
+    private readonly Dictionary<EndpointVolumeKey, int> _pendingEndpointMutes = new();
+    private readonly Dictionary<string, int> _pendingAppMutes = new(StringComparer.Ordinal);
+    private int _pendingGlobalMicMutes;
+
     internal long AppVolumeRevision { get; private set; }
     internal bool HasPendingVolume(AudioAppInfo app)
     {
-#if SONICROUTE_PLUGINS
+        if (_pendingAppMutes.GetValueOrDefault(app.Identity) > 0) return true;
         if (PluginHost.IsSource(app)) return _groupVolumeWriter.HasPending(app.Identity);
-#endif
         if (app.AudioGroupId is { } group) return _groupVolumeWriter.HasPending(group);
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source) return _externalVolumeWriter.HasPending(source);
@@ -118,11 +121,7 @@ internal sealed partial class ApplicationHost
         string identity = app.Identity;
         var drag = _volumeDrag;
         Func<int, (bool, int)>? apply = null;
-#if SONICROUTE_PLUGINS
-        if (drag != null || PluginHost.IsSource(app) || app.IsExternal && _config.PlaybackVolumeLinks != null)
-#else
-        if (drag != null || app.IsExternal && _config.PlaybackVolumeLinks != null)
-#endif
+        if (drag != null || PluginHost.IsSource(app) || app.IsExternal)
             apply = value =>
             {
                 var actual = _audio.Volume(app, level: value, drag: drag);
@@ -136,9 +135,7 @@ internal sealed partial class ApplicationHost
             if (app.ExternalSourceId is { } id && id.StartsWith(WindowsLinkReceive.Prefix, StringComparison.Ordinal)
                 && Windows?.FindSource(id) == null) return;
 #endif
-            if (!applied || actual < 0) { ReportAudioWriteFailure(failureFeedback); return; }
-            mainView?.ConfirmAppVolume(identity, actual);
-            panelView?.ConfirmAppVolume(identity, actual);
+            if (!applied || actual < 0) ReportAudioWriteFailure(failureFeedback);
         }
 
         if (app.AudioGroupId is { } id)
@@ -149,11 +146,9 @@ internal sealed partial class ApplicationHost
             return;
         }
         int request = -1;
-#if SONICROUTE_PLUGINS
         if (PluginHost.IsSource(app))
             request = _groupVolumeWriter.Enqueue(identity, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
         else
-#endif
 #if SONICROUTE_PHONE
         if (app.ExternalSourceId is { } source)
             request = _externalVolumeWriter.Enqueue(source, level, (_, _, applied, actual) => Confirm(applied, actual), apply);
@@ -182,25 +177,177 @@ internal sealed partial class ApplicationHost
     }
 
     internal long EndpointWriteRevision { get; private set; }
+    internal bool GlobalMicMutePending => _pendingGlobalMicMutes > 0;
     internal bool EndpointVolumePending(string? id) => EndpointVolumePending(Flow.Render, id);
-    internal bool EndpointVolumePending(Flow flow, string? id) => id != null && _endpointVolumeWriter.HasPending(new(flow, id));
-    internal void QueueEndpointVolume(string? id, int level) => QueueEndpointVolume(Flow.Render, id, level);
-    internal void QueueEndpointVolume(Flow flow, string? id, int level)
+    internal bool EndpointVolumePending(Flow flow, string? id)
     {
-        if (id == null) { ReportAudioWriteFailure(); return; }
+        if (flow == Flow.Capture && _pendingGlobalMicMutes > 0) return true;
+        if (id == null) return false;
+        var key = new EndpointVolumeKey(flow, id);
+        return _endpointVolumeWriter.HasPending(key) || _pendingEndpointMutes.GetValueOrDefault(key) > 0;
+    }
+
+    private static string ResolveEndpointWriteId(Flow flow, string? id, string? resolvedDefaultId)
+    {
+        if (!string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id)) return id;
+        if (!string.IsNullOrWhiteSpace(resolvedDefaultId)) return resolvedDefaultId;
+        return flow == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
+    }
+
+    internal void QueueEndpointVolume(string? id, int level, string? resolvedDefaultId = null) =>
+        QueueEndpointVolume(Flow.Render, id, level, resolvedDefaultId);
+    internal void QueueEndpointVolume(Flow flow, string? id, int level, string? resolvedDefaultId = null)
+    {
+        string targetId = ResolveEndpointWriteId(flow, id, resolvedDefaultId);
         ++EndpointWriteRevision;
         var drag = _volumeDrag;
-        if (_endpointVolumeWriter.Enqueue(new(flow, id), level, (key, _, applied, actual) =>
+        if (_endpointVolumeWriter.Enqueue(new(flow, targetId), level, (_, _, applied, _) =>
         {
             ++EndpointWriteRevision;
-            if (!applied) { ReportAudioWriteFailure(); return; }
-            if (key.Flow == Flow.Render) panelView?.ConfirmEndpointVolume(key.Id, actual);
-            mainView?.ConfirmEndpointVolume(key.Flow, key.Id, actual);
+            if (!applied) ReportAudioWriteFailure();
         }, drag == null ? null : value =>
         {
-            var actual = _audio.Volume(flow, id, level: value, drag: drag);
+            var actual = _audio.Volume(flow, targetId, level: value, drag: drag);
             return (actual.Count > 0, actual.Percent);
         }) < 0) ReportAudioWriteFailure();
+    }
+
+    internal void ToggleEndpointMute(Flow flow, string? endpointId, string? resolvedDefaultId = null,
+        string? osdTitle = null, bool showOsd = false, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        string targetId = ResolveEndpointWriteId(flow, endpointId, resolvedDefaultId);
+        var key = new EndpointVolumeKey(flow, targetId);
+        ++EndpointWriteRevision;
+        _pendingEndpointMutes[key] = _pendingEndpointMutes.GetValueOrDefault(key) + 1;
+        void FinishPending()
+        {
+            if (_pendingEndpointMutes.TryGetValue(key, out int count))
+            {
+                if (count <= 1) _pendingEndpointMutes.Remove(key);
+                else _pendingEndpointMutes[key] = count - 1;
+            }
+            ++EndpointWriteRevision;
+        }
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                var st = _audio.Volume(flow, targetId, 0, toggle: true);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                    if (showOsd && !string.IsNullOrEmpty(osdTitle))
+                        PublishOsd(osdTitle, L10n.T(st.Muted ? "Qp.Muted" : "Qp.Unmuted"),
+                            volume: st.Percent, muted: st.Muted, success: true);
+                });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleEndpointMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
+    }
+
+    internal void ToggleGlobalMicMute(bool showOsd = true, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        ++EndpointWriteRevision;
+        ++_pendingGlobalMicMutes;
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                bool muted = _audio.GlobalMicMute(null);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    if (_pendingGlobalMicMutes > 0) --_pendingGlobalMicMutes;
+                    ++EndpointWriteRevision;
+                    if (showOsd)
+                        PublishOsd(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Qp.MicMuted" : "Qp.MicUnmuted"),
+                            muted: muted, success: true);
+                });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleGlobalMicMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    if (_pendingGlobalMicMutes > 0) --_pendingGlobalMicMutes;
+                    ++EndpointWriteRevision;
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
+    }
+
+    internal void ToggleAppMute(AudioAppInfo app, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        string identity = app.Identity;
+        ++AppVolumeRevision;
+        _pendingAppMutes[identity] = _pendingAppMutes.GetValueOrDefault(identity) + 1;
+        void FinishPending()
+        {
+            if (_pendingAppMutes.TryGetValue(identity, out int count))
+            {
+                if (count <= 1) _pendingAppMutes.Remove(identity);
+                else _pendingAppMutes[identity] = count - 1;
+            }
+            ++AppVolumeRevision;
+        }
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                var st = _audio.Volume(app, toggle: true);
+                if (st.Count == 0) throw new InvalidOperationException(L10n.T("Tray.AudioActionFailed"));
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleAppMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    FinishPending();
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
+    }
+
+    internal void ToggleForwardMute(AudioAppInfo app, string sinkId, FeedbackKind failureFeedback = FeedbackKind.Osd)
+    {
+        ++AppVolumeRevision;
+        SubmitPanelAudio(() =>
+        {
+            try
+            {
+                _audio.SetMirrorGain(app, sinkId, toggleMute: true);
+                PostContinuation(() => { if (!_disposed) ++AppVolumeRevision; });
+            }
+            catch (Exception error)
+            {
+                ExceptionDiagnostics.Record("Native.ToggleForwardMute", error);
+                PostContinuation(() =>
+                {
+                    if (_disposed) return;
+                    ++AppVolumeRevision;
+                    ReportAudioWriteFailure(failureFeedback);
+                });
+            }
+        });
     }
 
     internal void ReportAudioWriteFailure() => ReportAudioWriteFailure(FeedbackKind.Osd);
@@ -229,31 +376,46 @@ internal sealed partial class ApplicationHost
     }
     private CoalescedVolumeWriter<ForwardKey>? _forwardWriter;
 
-    internal void QueueForwardVolume(AudioAppInfo app, string sink, int value)
+    internal void QueueForwardVolume(AudioAppInfo app, string sink, int value, bool persist = true,
+        FeedbackKind failureFeedback = FeedbackKind.Osd)
     {
+        ++AppVolumeRevision;
+        var drag = _volumeDrag;
         _forwardWriter ??= new(PostContinuation, ScheduleOnce, (key, level) =>
         {
             var result = _audio.SetMirrorGain(key.App, key.Sink, level, drag: key.Drag);
             return (result.VolumePercent == level, result.VolumePercent);
         });
-        if (_forwardWriter.Enqueue(new(app, sink, _volumeDrag), value, (_, _, ok, _) =>
-            { if (!ok) ReportAudioWriteFailure(); }) < 0) ReportAudioWriteFailure();
+        Func<int, (bool, int)> write = level =>
+        {
+            var result = _audio.SetMirrorGain(app, sink, level, persist: persist, drag: drag);
+            return (result.VolumePercent == level, result.VolumePercent);
+        };
+        if (_forwardWriter.Enqueue(new(app, sink, drag), value, (_, _, ok, _) =>
+        {
+            ++AppVolumeRevision;
+            if (!ok) ReportAudioWriteFailure(failureFeedback);
+        }, write) < 0) ReportAudioWriteFailure(failureFeedback);
     }
 
     private void PostVolumeUpdate(List<VolumeUpdate> updates)
     {
-        if (_disposed) return;
+        if (_disposed || updates.Count == 0) return;
         TryPost(() =>
         {
             if (_disposed) return;
-            if (updates[0].Identity == null) ++EndpointWriteRevision;
-            else ++AppVolumeRevision;
+            bool endpointChanged = false, appChanged = false;
+            foreach (var update in updates)
+            {
+                if (update.Kind == VolumeTargetKind.Endpoint) endpointChanged = true;
+                else appChanged = true;
+            }
+            if (endpointChanged) ++EndpointWriteRevision;
+            if (appChanged) ++AppVolumeRevision;
             foreach (var update in updates)
             {
                 if (panelView is { IsPanelOpen: true }) panelView.ConfirmVolume(update);
-#if SONICROUTE_PLUGINS
                 if (PluginUi.Active) PluginUi.Volume(update.State, update.Identity ?? update.Output);
-#endif
                 mainView?.ConfirmVolume(update);
             }
         });
@@ -297,11 +459,16 @@ internal sealed partial class ApplicationHost
         });
     }
 
+    internal void UpdateVisibleEndpointWatch()
+    {
+        bool watch = !_disposed && _resident &&
+            (panelView is { IsPanelOpen: true } || mainView is { IsAppsCanvasVisible: true });
+        _endpointWatcher?.SetActive(watch);
+    }
+
     internal void NotifyAudioVisualChanged()
     {
-#if SONICROUTE_PLUGINS
         if (PluginUi.Active) PluginUi.Snapshot("route");
-#endif
         if (_disposed) return;
         _window.TryPost(() =>
         {
@@ -309,7 +476,7 @@ internal sealed partial class ApplicationHost
             mainView?.ExternalRefresh();
             if (panelView is { IsPanelOpen: true })
             {
-                panelView.RefreshData();
+                panelView.RefreshFromHost();
                 panelView.Invalidate();
             }
         });
@@ -318,13 +485,11 @@ internal sealed partial class ApplicationHost
     private void StartViews()
     {
         Ui.LayeredWindow.VisibilityChanged += OnDrawingWindowVisibilityChanged;
-#if SONICROUTE_PLUGINS
         var palette = Ui.UiThemePalette.Resolve(_config);
         _pluginLanguage = L10n.CurrentLanguage;
         _pluginTheme = palette.IsDark ? "dark" : "light";
         _pluginAccent = palette.Accent.ToHexRgb();
         _pluginPrefs = CapturePluginPreferences();
-#endif
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
         ConfigService.SaveCompleted += OnQueuedConfigSaved;
@@ -356,7 +521,6 @@ internal sealed partial class ApplicationHost
             });
     }
 
-#if SONICROUTE_PLUGINS
     private readonly record struct PluginPreferenceSnapshot(
         KeyValuePair<string, string>[] DeviceNames,
         string[] HiddenOutputs,
@@ -403,20 +567,20 @@ internal sealed partial class ApplicationHost
         if (appChanged) PluginUi.Changed("preferences", "apps");
         Ui.LayeredWindow.InvalidatePluginWindows();
     }
-#endif
 
     private void RefreshLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-#if SONICROUTE_PLUGINS
-        if (PluginHost.Current is { } plugins && _pluginLanguage != L10n.CurrentLanguage)
+        if (_pluginLanguage != L10n.CurrentLanguage)
         {
             _pluginLanguage = L10n.CurrentLanguage;
-            foreach (var slot in plugins.Slots)
-                if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
-            PluginUi.Changed("language", _pluginLanguage);
-            if (PluginUi.Active) Ui.LayeredWindow.InvalidatePluginWindows();
+            if (PluginHost.Current is { } plugins)
+            {
+                foreach (var slot in plugins.Slots)
+                    if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
+                PluginUi.Changed("language", _pluginLanguage);
+                if (PluginUi.Active) Ui.LayeredWindow.InvalidatePluginWindows();
+            }
         }
-#endif
         mainView?.ExternalRefresh();
         if (panelView is { IsPanelOpen: true })
         {
@@ -480,10 +644,9 @@ internal sealed partial class ApplicationHost
     internal void RefreshViewThemes(bool notify = true)
     {
         var palette = Ui.UiThemePalette.Resolve(_config);
-        Ui.LayeredWindow.RefreshVisibleThemes(() => palette);
-#if SONICROUTE_PLUGINS
         string theme = palette.IsDark ? "dark" : "light";
         string accent = palette.Accent.ToHexRgb();
+        Ui.LayeredWindow.RefreshVisibleThemes(() => palette);
         bool changed = _pluginTheme != null && (_pluginTheme != theme || _pluginAccent != accent);
         _pluginTheme = theme;
         _pluginAccent = accent;
@@ -492,19 +655,17 @@ internal sealed partial class ApplicationHost
             foreach (var slot in plugins.Slots)
                 if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
         if (PluginUi.Active) PluginUi.ThemeChanged(theme, accent);
-#endif
     }
 
     internal void ViewSettingsChanged()
     {
         SonicRoute.AndroidAudio.MirrorSyncPlanner.ConfigureSpreadMs(_config.MirrorSyncClusterSpreadMs);
+        SonicRoute.LocalAppOutputMirrors.ApplyCaptureIsolationSetting(_config.ExperimentalMode && _config.ExperimentalEndpointLoopback);
 #if SONICROUTE_PHONE
         Windows?.Catalog.SettingsChanged();
 #endif
         _automation?.ReloadSettings();
-#if SONICROUTE_PLUGINS
         NotifyPluginPreferencesChanged();
-#endif
         mainView?.ApplySettings();
         panelView?.ApplyThemeAndSettings();
     }
@@ -525,7 +686,16 @@ internal sealed partial class ApplicationHost
         _feedback.Publish(FeedbackKind.Osd, title, text, volume, muted, success);
     internal bool IsOsdAdjusting => osdView?.IsAdjusting == true;
     internal bool IsPanelAdjusting => panelView?.IsAdjusting == true;
-    internal void NotifyAdjustmentChanged() => mainView?.Invalidate();
+    internal void NotifyAdjustmentChanged()
+    {
+        mainView?.Invalidate();
+        if (osdView?.IsAdjusting != true && micOsd)
+            _window.TryPost(() =>
+            {
+                if (!_disposed && osdView?.IsAdjusting != true && micOsd && osdDeadline == null && switchingSince == 0)
+                    ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
+            });
+    }
     internal void CancelOsdAdjust() => osdView?.CancelAdjust();
     internal void CancelPanelAdjust()
     {
@@ -551,9 +721,7 @@ internal sealed partial class ApplicationHost
         MainNavTab.Theme => new ThemePageView(actions),
         MainNavTab.Settings => new SettingsPageView(actions),
         MainNavTab.Automation => new AutomationPageView(actions),
-#if SONICROUTE_PLUGINS
         MainNavTab.Plugins => new PluginsPageView(actions),
-#endif
         MainNavTab.Experimental => new ExperimentalPageView(actions),
         _ => new AppsPageView(actions),
     };
@@ -661,7 +829,7 @@ internal sealed partial class ApplicationHost
                     ++micRestoreVersion;
                     micOsd = feedback.Text.Length != 0;
                     (micOsdTitle, micOsdText, micOsdMuted) = (feedback.Title, feedback.Text, feedback.Muted);
-                    if (osdDeadline == null && switchingSince == 0)
+                    if (osdDeadline == null && switchingSince == 0 && osdView?.IsAdjusting != true)
                     {
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
                         else if (osdView is { IsVisible: true })
@@ -710,19 +878,33 @@ internal sealed partial class ApplicationHost
                 string restoreTitle = micOsdTitle;
                 string restoreText = micOsdText;
                 bool? restoreMuted = micOsdMuted;
+                bool allPersistent = _config.MicMuteOsdPersistent;
+                bool defaultPersistent = _config.MicMuteOsdDefaultInputPersistent;
                 _ = Task.Run(() =>
                 {
                     bool stillMuted = false;
+                    bool readOk = true;
                     try
                     {
                         var devs = ProductAudio.Devices(Flow.Capture);
-                        stillMuted = devs.Length > 0 && devs.All(d => _audio.Volume(Flow.Capture, d.Id).Muted);
+                        if (devs.Length > 0)
+                        {
+                            if (allPersistent && devs.All(d => _audio.Volume(Flow.Capture, d.Id).Muted))
+                                stillMuted = true;
+                            else if (defaultPersistent)
+                            {
+                                string? defId = ProductAudio.DefaultId(Flow.Capture, Role.Multimedia);
+                                stillMuted = !string.IsNullOrEmpty(defId) &&
+                                    devs.Any(d => d.Id.Equals(defId, StringComparison.OrdinalIgnoreCase)) &&
+                                    _audio.Volume(Flow.Capture, defId).Muted;
+                            }
+                        }
                     }
-                    catch { }
+                    catch { readOk = false; }
                     _window.TryPost(() =>
                     {
-                        if (_disposed || ver != micRestoreVersion || osdDeadline != null || switchingSince != 0) return;
-                        if (stillMuted) ShowOsd(restoreTitle, restoreText, persistent: true, muted: restoreMuted);
+                        if (_disposed || ver != micRestoreVersion || osdDeadline != null || switchingSince != 0 || osdView?.IsAdjusting == true) return;
+                        if (stillMuted || !readOk) ShowOsd(restoreTitle, restoreText, persistent: true, muted: restoreMuted);
                         else
                         {
                             micOsd = false;

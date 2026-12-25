@@ -4,7 +4,7 @@
 
 [完整对比与原始 JSON / All results and raw JSON](generated/comparison.md) · [机器可读汇总 / Machine-readable summary](generated/summary.json) · [托盘历史 / Tray history](generated/history.json)
 
-[首轮采样器验证与原始记录 / Initial sampler validation](results/validation-v2.02/README.md)
+[首轮采样器验证与原始记录 / Initial sampler validation](results/validation-v2.02/README.md) · [实验性 Endpoint Loopback 专项对比（v2.20-beta）/ Experimental EL benchmark](results/validation-v2.20-beta-el/README.md)
 
 ![同一环境和采样规则下的 Full 与 Lite 托盘内存和 CPU 历史](generated/tray-history.svg)
 
@@ -37,6 +37,23 @@
   - **双路同步偏差**：同时保留**带方向时间差 (`SyncSkewSigned = T_sink2 - T_sink1`)**（含 OLS 时钟漂移 `ms/min`、`ppm`、`R²`）与**绝对偏差 (`SyncSkew`)**，并与源端回采解耦；
   - **对照与截尾**：每阶段前执行 1,000 ms 阴性对照并核验真实包流计数，超时样本（>500 ms）显式保留为右截尾观测，不静默丢弃；物理 DAC、扬声器、空气传播、蓝牙射频与麦克风声学延迟明确标记为未测量。
 - **隐私脱敏**：所有公开 JSON 经 `anonymize.cjs` 严格白名单过滤与幂等校验（`verify()`），移除 CPU 型号、主机名、用户名、绝对路径、真实音频设备名称/GUID/哈希、真实 PID、绝对启动时间、原始 QPC 刻度与 `QpcFrequencyHz`；脉冲原始证据转化为相对毫秒偏移与单次运行内一致的匿名端点编号（`Endpoint-01` 等）。
+
+## 实验性 Endpoint Loopback 专项对比（v2.20-beta，不替代正式版基线）
+
+> [!NOTE]
+> 以下数据来自 `v2.20-beta` 本地 `Full-x64` 与 `Lite-x64` 候选包的 ABBA 双版型对照实测（2 轮 × 100 脉冲/阶段，每版型每模式 200 次单路 + 200 次双路，共 1,600 次转发脉冲，全量有效 `0` 丢包、`0` 右截尾，同协议 `benchmarklab-2.2-calibrated-v4`），仅反映在实验设置中手动开启 **Endpoint Loopback** 且目标应用独占输出设备时的数字转发延迟变化；正式版默认配置仍为 `StrictProcessIsolation`，`generated/latest.json` 与 README 基准未改动。完整过程、参考链路与四份脱敏 JSON 见 [v2.20-beta EL 专项记录](results/validation-v2.20-beta-el/README.md)。
+
+| 版型 | 指标（WASAPI 数字边界，`v2.20-beta`） | 默认进程隔离 (`StrictProcess`) | 实验性 EL (`EndpointLoopback`) | 实测变化 |
+| --- | --- | --- | --- | --- |
+| **Full** | 单路转发 P50 / P95 (`PairedDigitalOnsets`, Stage 2→8) | `53.00 / 60.54 ms` (`200 / 200`) | **`15.09 / 24.36 ms`** (`200 / 200`) | **-37.91 / -36.18 ms (-71.5%)** |
+| **Full** | 单路端到端 P50 / P95 (`Stage1To8`, 源提交 → 目标回采) | `76.23 / 83.78 ms` (`200 / 200`) | **`38.42 / 47.85 ms`** (`200 / 200`) | **-37.81 / -35.93 ms (-49.6%)** |
+| **Full** | 双路 Sink 1 / Sink 2 转发 P50 (Stage 2→8) | `61.28 / 60.33 ms` (`200 / 200`) | **`22.83 / 18.49 ms`** (`200 / 200`) | **-38.45 / -41.84 ms** |
+| **Lite** | 单路转发 P50 / P95 (`PairedDigitalOnsets`, Stage 2→8) | `45.94 / 64.19 ms` (`200 / 200`) | **`11.62 / 42.42 ms`** (`200 / 200`) | **-34.32 / -21.77 ms (-74.7%)** |
+| **Lite** | 单路端到端 P50 / P95 (`Stage1To8`, 源提交 → 目标回采) | `69.26 / 87.44 ms` (`200 / 200`) | **`35.07 / 65.64 ms`** (`200 / 200`) | **-34.19 / -21.80 ms (-49.4%)** |
+| **Lite** | 双路 Sink 1 / Sink 2 转发 P50 (Stage 2→8) | `56.51 / 54.82 ms` (`200 / 200`) | **`21.36 / 19.15 ms`** (`200 / 200`) | **-35.15 / -35.67 ms** |
+| **Full / Lite** | 双路同步绝对偏差 P50 (`SyncSkew`) · 单路稳态分配 / 溢出 | `2.73 / 2.25 ms` · `0 B` / `0` | `5.04 / 2.79 ms` · `0 B` / `0` | 零分配、零溢出 |
+
+*注：开启 EL 仅在目标应用独占输出设备时生效；存在其他应用或系统提示音切入时会自动回退至进程隔离模式。*
 
 ## 新正式版复测 / Repeat for a new release
 

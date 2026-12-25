@@ -19,7 +19,7 @@
   "featuresTitle": "Ce que propose SonicRoute",
   "downloadTitle": "Télécharger et commencer",
   "releaseNotes": "Notes de version (en anglais et en chinois)",
-  "downloadIntro": "SonicRoute {release} se décline en deux éditions. Choisissez **Full** pour l’audio du PC, Windows Link, la réception Bluetooth, Android et AirPlay, ou **Lite** pour l’audio du PC. Sélectionnez l’architecture qui correspond à votre machine, x64 ou ARM64.",
+  "downloadIntro": "SonicRoute se décline en deux éditions. Choisissez **Full** pour l’audio du PC, Windows Link, la réception Bluetooth, Android et AirPlay, ou **Lite** pour l’audio du PC. Sélectionnez l’architecture qui correspond à votre machine, x64 ou ARM64.",
   "edition": "Édition ou canal",
   "requirements": "Installation et prérequis",
   "singleExe": "Un seul EXE",
@@ -37,6 +37,7 @@
   "docsTitle": "Documentation",
   "wikiNote": "Le Wiki est actuellement en chinois simplifié.",
   "featuresGuide": "Fonctionnalités",
+  "pluginsGuide": "Extensions (en chinois)",
   "hotkeysGuide": "Raccourcis clavier",
   "automationGuide": "Automatisation",
   "commandGuide": "Ligne de commande",
@@ -50,7 +51,6 @@
   "configureAutomation": "Configurer l’automatisation",
   "automationExample": "Une règle peut sélectionner le casque et lancer la discussion vocale à l’ouverture d’un jeu.",
   "currentRelease": "Version",
-  "releaseSummary": "Dans l’édition Full, la version 1.33 ajoute un récepteur AirPlay écrit en C# pour l’audio (PCM, ALAC, AAC-LC et AAC-ELD) et la recopie d’écran au format d’origine. Un code d’accès facultatif protège la diffusion. La fenêtre peut rester au premier plan ou passer en plein écran avec F11. Un glisser-déposer envoie le son vers une sortie du PC, le haut-parleur d’un appareil Android connecté ou sa sortie Bluetooth.\n\nFull prend aussi en charge le H.265 (HEVC). Sur Android, vous pouvez choisir les décodeurs audio et vidéo. La recherche des encodeurs disponibles se fait uniquement lorsque la page de l’appareil est ouverte. Seule la fenêtre vidéo active reçoit les commandes de la manette. Le QR code, renouvelé toutes les deux minutes, et le code d’association manuelle figurent au même endroit. Lors d’une reconnexion ou d’une actualisation depuis le panneau rapide ou la barre latérale, SonicRoute retrouve les appareils sans fil enregistrés sur le réseau local, même si leur adresse IP ou leur port a changé. Les anciens ports sont écartés et l’adresse saisie à la main est conservée en cas d’échec. Les réglages des appareils peuvent être restaurés.\n\nToutes les éditions proposent deux options indépendantes pour afficher en permanence l’état des micros coupés, regroupent la gestion des profils sur une ligne et utilisent une liste virtualisée au-delà de 20 applications. Les mises à jour de l’affichage à l’écran sont regroupées, les données PNG d’origine et les textures inutilisées libérées. À la fermeture d’une fenêtre, Full laisse .NET gérer la récupération de mémoire. S’y ajoutent la sauvegarde `config.json.bak`, des diagnostics en cas d’erreur, une édition Lite distincte dans le Microsoft Store et le texte de la licence GPL-3.0-only consultable hors ligne. Pour en savoir plus, consultez la rubrique « {history} ».",
   "docTopic": "Sujet",
   "docGuides": "Guides",
   "docTopics": [
@@ -92,8 +92,9 @@
     "**Mémorisez les réglages de volume de chaque sortie redirigée.** Sur le canevas, faites glisser le trait plein pour changer la sortie principale ou cliquez sur « + » pour ajouter un relais. SonicRoute mémorise le volume, l’état de sourdine et la limite de volume pour chaque combinaison d’application et de périphérique de sortie. Faites un clic droit sur le curseur de volume du relais pour régler sa limite de 1 % à 300 %.",
     "**Regroupez les applications et liez leur volume.** Regroupez plusieurs applications dans un groupe audio sur le canevas de routage pour définir ensemble la sortie principale, l’entrée, le volume et la sourdine. Dans la fenêtre des volumes de sortie, Ctrl+clic lie ou délie le volume et la sourdine des sorties d’une application ou d’un groupe. La fenêtre de synchronisation multi-sortie se règle de 0 à 80 ms (45 ms par défaut) ; la valeur 0 désactive l’alignement.",
     "**Réglez le volume de chaque application.** Les indicateurs de niveau du panneau rapide montrent quelles applications émettent du son. Chacune a son propre curseur de volume. Utilisez la molette sur l’icône de notification pour régler l’application ciblée. Un raccourci clavier permet de couper puis de réactiver tous les micros.",
-    "**Automatisez vos réglages.** Combinez {triggerCount} déclencheurs et {actionCount} actions, avec groupes audio et (Full) sources externes ; historique facultatif et exécution via `sr`.",
-    "**Connectez PC Windows, Bluetooth, Android ou AirPlay (Full).** Windows Link partage audio, lecteurs et fichiers sur le LAN (relais facultatif, sans partage d’écran) ; Bluetooth reçoit l’A2DP (Win10 2004+). ADB gère sans app mobile audio, écrans virtuels, fichiers, presse-papiers et tout l’audio du PC ; l’app Android 1.4 facultative ajoute point d’accès, bannières, contrôle plein écran, presse-papiers de premier plan et routage autonome. AirPlay est aussi pris en charge."
+    "**Automatisez vos réglages.** Combinez {triggerCount} déclencheurs et {actionCount} actions, avec groupes audio, extensions et (Full) sources externes ; historique facultatif et exécution via `sr`.",
+    "**Étendez avec des extensions natives.** Full et Lite acceptent JSON, processus/script, DLL native et hybride avec import par lot, rechargement à chaud, barre latérale personnalisable, préréglages DSP et `--safe-mode`. Activez uniquement des sources fiables.",
+    "**Connectez PC Windows, Bluetooth, Android ou AirPlay (Full).** Windows Link partage audio, lecteurs et fichiers sur le LAN (relais facultatif, sans partage d’écran) ; Bluetooth reçoit l’A2DP (Win10 2004+). ADB gère sans app mobile audio, écrans virtuels, fichiers, presse-papiers et tout l’audio du PC ; l’app SonicRoute Android facultative ajoute point d’accès, bannières, contrôle plein écran, presse-papiers de premier plan et routage autonome. AirPlay est aussi pris en charge."
   ],
   "developmentTitle": "En développement pour l’édition Full",
   "developmentNotes": [],
@@ -137,7 +138,7 @@
   "aiPromptBody": "{aiDoc} présente l’architecture, les commandes et les pistes de dépannage sous une forme structurée. Vous pouvez le fournir à un assistant comme Cursor, Copilot, ChatGPT ou Claude pour analyser un problème ou écrire un script.",
   "quickStartTitle": "Premiers pas en trois étapes",
   "cliTitle": "Exécuter une règle en ligne de commande",
-  "releaseHighlightsTitle": "Points forts de la version {release}",
+  "releaseHighlightsTitle": "Versions et journal des modifications",
   "fullRequirement": "Exécutable portable avec .NET 10 Native AOT intégré, sans installation d’un environnement d’exécution séparé.",
   "editionFull": "Full (PC, Windows Link, Bluetooth, Android et AirPlay)",
   "editionLite": "Lite (audio du PC)",
@@ -145,7 +146,10 @@
   "architectureLabel": "Architecture",
   "downloadCountLabel": "Téléchargements",
   "aiWikiLabel": "Documentation pour les assistants IA",
-  "canvasAlt": "Fenêtre de SonicRoute 2.00 avec un trait plein entre une application et sa sortie principale, et une redirection en pointillés vers un deuxième périphérique.",
+  "canvasAlt": "Fenêtre de SonicRoute avec un trait plein entre une application et sa sortie principale, et une redirection en pointillés vers un deuxième périphérique.",
   "deviceGuide": "Connexion des appareils",
-  "discussions": "Discussions"
+  "discussions": "Discussions",
+  "latestRelease": "Dernière version stable",
+  "allReleases": "Toutes les versions (bêta incluse)",
+  "releaseHistoryBody": "Retrouvez la dernière version stable et ses notes sur {latestRelease}, les préversions bêta et sommes de contrôle sur {allReleases}, et l’historique complet dans {history}."
 }

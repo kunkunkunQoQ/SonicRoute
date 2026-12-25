@@ -8,6 +8,6 @@
     <JsonSerializerIsReflectionEnabledByDefault>false</JsonSerializerIsReflectionEnabledByDefault>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="../../Native/Product/Product.csproj" AdditionalProperties="SonicRouteIncludePlugins=true" />
+    <ProjectReference Include="../../Native/Product/Product.csproj" />
   </ItemGroup>
 </Project>

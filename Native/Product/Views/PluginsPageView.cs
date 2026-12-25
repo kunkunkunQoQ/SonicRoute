@@ -12,6 +12,8 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
     private PluginHost? _host;
     private IDisposable? _refresh;
     private string? _expanded;
+    private string _search = "";
+    private int _filter; // 0=All, 1=Enabled, 2=Disabled, 3=DSP
     private PluginImport? _report;
     private Task<float[]>? _preview;
     private UiRect _viewport;
@@ -169,7 +171,36 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             using var launcher = Process.Start(new ProcessStartInfo("https://github.com/kunkunkunQoQ/SonicRoute-Plugins")
                 { UseShellExecute = true });
         })));
-        y += 45;
+        y += 41;
+        if (slots.Length > 0)
+        {
+            float filterW = Math.Min(260, width * 0.48f);
+            float searchW = Math.Max(100, width - filterW - 8);
+            var searchBox = new UiRect(x, y, searchW, 30);
+            const string searchId = "plugins.search";
+            UiPrimitives.DrawTextBox(g, t, hit, searchId, searchBox, _search, L10n.T("Plugin.Search"),
+                focused: actions.ActiveInlineEditTag == searchId, fontSize: 12, enabled: !_busy, search: true);
+            hit.DescribeControl(searchId, searchBox, L10n.T("Plugin.Search"), UiAccessibleRole.TextBox, null, !_busy);
+            _clicks[searchId] = () => actions.StartInlineEdit(searchId, searchBox, _search, null, (text, _) =>
+            {
+                _search = text.Trim();
+                _scroll.Offset = 0;
+                actions.Invalidate();
+            }, maxLength: 64);
+            string[] filterLabels = [L10n.T("Plugin.FilterAll"), L10n.T("Plugin.Enable"), L10n.T("Plugin.Disabled"), "DSP"];
+            float fx = searchBox.Right + 8;
+            float fw = (filterW - 12) / 4f;
+            for (int fi = 0; fi < filterLabels.Length; fi++)
+            {
+                int captured = fi;
+                string fid = "plugins.filter." + fi;
+                var fRect = new UiRect(fx + fi * (fw + 4), y, fw, 30);
+                UiPrimitives.DrawSecondaryButton(g, t, hit, fid, fRect, filterLabels[fi], !_busy, 11.5f, active: _filter == fi);
+                _clicks[fid] = () => { _filter = captured; _scroll.Offset = 0; actions.Invalidate(); };
+            }
+            y += 38;
+        }
+        else y += 4;
         _viewport = new(x, y, width, Math.Max(0, contentRect.Bottom - y));
         _scroll.ViewportHeight = _viewport.Height;
         float start = y - _scroll.Offset;
@@ -231,7 +262,19 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             y = row.Bottom + 10;
         }
         y = Chain(g, t, hit, host, x, y, width);
-        foreach (var slot in slots) y = Card(g, t, hit, slot, x, y, width) + 10;
+        var visibleSlots = slots.Where(MatchesFilter).OrderBy(s => s.Manifest.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
+        if (slots.Length > 0 && visibleSlots.Length == 0)
+        {
+            string none = L10n.T("Plugin.NoMatch");
+            var row = new UiRect(x, y, width, 34);
+            g.DrawText(none, row, t.TextSecondary, 13, 400, UiTextAlign.Center);
+            hit.DescribeText("plugins.nomatch", row, none);
+            y = row.Bottom + 10;
+        }
+        else
+        {
+            foreach (var slot in visibleSlots) y = Card(g, t, hit, slot, x, y, width) + 10;
+        }
         hit.PopClip();
         g.PopClip();
         _scroll.ContentHeight = y - start;
@@ -247,6 +290,37 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                 _refresh = null;
                 if (_active) actions.Invalidate();
             });
+    }
+
+    private bool MatchesFilter(PluginSlot slot)
+    {
+        if (_filter == 1 && !slot.Enabled) return false;
+        if (_filter == 2 && slot.Enabled) return false;
+        if (_filter == 3 && !slot.Manifest.HasDsp) return false;
+        if (_search.Length == 0) return true;
+        var m = slot.Manifest;
+        return m.Title.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+               m.Id.Contains(_search, StringComparison.OrdinalIgnoreCase) ||
+               (m.Summary?.Contains(_search, StringComparison.OrdinalIgnoreCase) == true) ||
+               (m.Author?.Contains(_search, StringComparison.OrdinalIgnoreCase) == true);
+    }
+
+    internal static string FormatDspTarget(PluginHost host, string? target, string? edge)
+    {
+        if (string.IsNullOrEmpty(target)) return "—";
+        string label;
+        if (target.StartsWith("device:", StringComparison.Ordinal))
+            label = PluginDisplay.ResolveDevice(target[7..], host.Config, host.Shell);
+        else if (target.StartsWith("capture:", StringComparison.Ordinal))
+            label = PluginDisplay.ResolveDevice(target[8..], host.Config, host.Shell);
+        else if (target.StartsWith("group:", StringComparison.Ordinal))
+            label = PluginDisplay.ResolveGroup(target, host.Audio.Groups);
+        else
+            label = PluginDisplay.ResolveApp(target, host.Config, host.Audio, host.Shell);
+        label = label.Replace('\n', ' ');
+        if (edge == null) return label;
+        string edgeLabel = PluginDisplay.ResolveDevice(edge, host.Config, host.Shell).Replace('\n', ' ');
+        return label + " → " + edgeLabel;
     }
 
     private float Card(D2dTarget g, UiThemePalette t, UiHitMap hit, PluginSlot slot, float x, float y, float w)
@@ -265,7 +339,21 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         string runtime = RuntimeName(m);
         float left = x + 16, inner = w - 32, right = left + inner;
         var title = new UiRect(left, y + 10, inner - 160, 24);
-        float bottom = y + 75;
+        string? subtitle = null;
+        bool subtitleError = false;
+        if (!expanded)
+        {
+            if (slot.State.Tripped || dsp?.Bypassed == true || !string.IsNullOrWhiteSpace(slot.State.LastError))
+            {
+                subtitle = slot.State.LastError ?? dsp?.FaultReason ?? L10n.T("Plugin.Fused");
+                subtitleError = true;
+            }
+            else if (m.Summary is { Length: > 0 } summary)
+            {
+                subtitle = summary;
+            }
+        }
+        float bottom = y + (subtitle != null ? 94 : 75);
         List<(UiRect Rect, string Name)>? tags = null;
         string info = "";
         UiRect details = default;
@@ -281,7 +369,8 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                 tx += width + 6;
             }
             bottom += 30;
-            info = m.Id + "  ·  " + Paths(slot);
+            info = m.Id + (m.Author != null ? $"  ·  {L10n.T("Plugin.Author")}: {m.Author}" : "") + "  ·  " + Paths(slot);
+            if (m.Summary is { Length: > 0 } desc) info = desc + "\n" + info;
             if (native) info += "\n" + L10n.T("Plugin.DspHint");
             if (dsp != null) info += $"\n{L10n.T("Plugin.Time")}  {dsp.LastMs:F3} ms   ·   {L10n.T("Plugin.Latency")}  {dsp.Latency / 48d:F2} ms";
             if (slot.Session is { } session) info += "\n" + session.Diagnostics();
@@ -301,6 +390,8 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         UiPrimitives.DrawBadge(g, t, new(left, y + 39, badge, 21), runtime, t.NavSelected, t.Accent);
         g.DrawText(state, new(left + badge + 10, y + 38, inner - badge - 10, 23),
             slot.State.Tripped || dsp?.Bypassed == true ? t.Fail : t.TextSecondary, 12);
+        if (subtitle != null)
+            g.DrawText(subtitle, new(left, y + 66, inner, 20), subtitleError ? t.Fail : t.TextSecondary, 11.5f);
         hit.DescribeText(id + "title", title, $"{name} · {runtime} · {state}");
         var toggle = new UiRect(right - 152, y + 21, 42, 30);
         Switch(g, t, hit, id + "enable", toggle, enabled, L10n.T(enabled ? "Plugin.Disable" : "Plugin.Enable") + " · " + m.Title, () =>
@@ -333,19 +424,43 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         g.DrawText(info, details, t.TextSecondary, 12, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
         hit.DescribeText(id + "info", details, info);
         var row = new UiRect(left, details.Bottom + 10, inner, 30);
-        var copy = row with { Width = Math.Min(146, inner * .4f) };
+        float btnX = left;
+        float copyW = Math.Min(132, UiPrimitives.MeasureSecondaryButtonWidth(L10n.T("History.CopyDetail"), 12, false, true, 84));
+        var copy = new UiRect(btnX, row.Y, copyW, row.Height);
         UiPrimitives.DrawSecondaryButton(g, t, hit, id + "logs", copy, L10n.T("History.CopyDetail"), !_busy, 12, icon: UiIcon.Copy);
         _clicks[id + "logs"] = () => actions.ShowNotice(L10n.T(NativeTextClipboard.TryWrite(actions.OwnerWindow.Handle,
             m.Id + Environment.NewLine + Paths(slot) + Environment.NewLine + slot.Session?.Diagnostics() + Environment.NewLine + slot.Journal.Tail()) ? "History.Copied" : "History.CopyFailed"));
+        btnX = copy.Right + 6;
+        float dataW = Math.Min(110, UiPrimitives.MeasureSecondaryButtonWidth(L10n.T("Plugin.OpenData"), 12, false, false, 72));
+        var dataBtn = new UiRect(btnX, row.Y, dataW, row.Height);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, id + "data", dataBtn, L10n.T("Plugin.OpenData"), !_busy, 12);
+        _clicks[id + "data"] = () => Work(() => Task.Run(() => slot.Files.OpenData(m.Id)), slot);
+        btnX = dataBtn.Right + 6;
+        if (Directory.Exists(slot.Files.Data(m.Id)))
+        {
+            float clearW = Math.Min(110, UiPrimitives.MeasureSecondaryButtonWidth(L10n.T("Plugin.ClearData"), 12, false, false, 72));
+            var clearBtn = new UiRect(btnX, row.Y, clearW, row.Height);
+            bool canClear = !_busy && !enabled && !slot.Online;
+            UiPrimitives.DrawSecondaryButton(g, t, hit, id + "cleardata", clearBtn, L10n.T("Plugin.ClearData"), canClear, 12, danger: true);
+            if (canClear)
+                _clicks[id + "cleardata"] = () =>
+                {
+                    if (NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, L10n.T("Plugin.ClearDataConfirm") + "\n\n" + slot.Files.Data(m.Id)))
+                        Work(() => slot.Host.ClearDataAsync(slot), slot);
+                };
+            btnX = clearBtn.Right + 6;
+        }
         if (slot.State.SourceDirectory is { } source && !slot.Host.SafeMode)
         {
             var box = new UiRect(right - 44, row.Y, 44, row.Height);
             string label = L10n.T("Plugin.Watch");
-            g.DrawText(label, new(copy.Right + 10, row.Y, Math.Max(0,box.X - copy.Right - 16), row.Height), t.TextSecondary, 12);
-            Switch(g,t,hit,id + "watch",box,slot.State.WatchSource,label,() =>
+            float avail = box.X - btnX - 10;
+            if (avail >= 36)
+                g.DrawText(label, new(btnX + 4, row.Y, avail, row.Height), t.TextSecondary, 12);
+            Switch(g, t, hit, id + "watch", box, slot.State.WatchSource, label, () =>
             {
                 if (slot.State.WatchSource || NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, L10n.T("Plugin.WatchConfirm") + "\n" + source))
-                    Work(() => slot.Host.ManageAsync(() => { slot.ToggleWatch(); return Task.CompletedTask; }),slot);
+                    Work(() => slot.Host.ManageAsync(() => { slot.ToggleWatch(); return Task.CompletedTask; }), slot);
             });
         }
         row = row.Offset(0, 38);
@@ -376,21 +491,51 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             }
             foreach (var instance in slot.State.Instances ?? [])
             {
-                string tag = id + "instance/" + instance.Id;
-                g.DrawText(instance.Id + "  ·  " + instance.Target?.Replace('\n', ' ') +
-                    (instance.Edge == null ? "" : " → " + instance.Edge), row.Deflate(0,0,42,0),t.TextSecondary,12);
-                UiPrimitives.DrawGhostIconButton(g,t,hit,tag,new(row.Right - 32,row.Y,32,30),UiIcon.Delete,
+                string instId = instance.Id;
+                string tag = id + "instance/" + instId;
+                var instTargetBox = row.Deflate(0, 0, 152, 0);
+                string instTarget = FormatDspTarget(slot.Host, instance.Target, instance.Edge);
+                UiPrimitives.DrawComboBox(g, t, hit, tag + "/target", instTargetBox, instId + "  ·  " + instTarget, fontSize: 11.5f, enabled: dsp != null && !_busy);
+                if (dsp != null) _clicks[tag + "/target"] = () => PickDspTarget(slot, instTargetBox, existingInstanceId: instId);
+                var instOrderBox = new UiRect(row.Right - 146, row.Y, 56, row.Height);
+                UiPrimitives.DrawComboBox(g, t, hit, tag + "/order", instOrderBox, instance.Order.ToString(CultureInfo.InvariantCulture), fontSize: 11.5f, enabled: dsp != null && !_busy);
+                if (dsp != null) _clicks[tag + "/order"] = () =>
+                {
+                    int currentOrder = instance.Order;
+                    actions.ShowNumericCombo(instOrderBox, L10n.T("Plugin.DspOrder"),
+                        new(-999, 999, 1, 1, "", [-999, 0, 999]), currentOrder, n =>
+                        {
+                            if (_busy) return currentOrder;
+                            currentOrder = n;
+                            Work(() => slot.Host.ManageAsync(() =>
+                            {
+                                var cur = slot.State.Instances?.FirstOrDefault(x => x.Id == instId);
+                                if (cur != null) slot.UpdateInstance(instId, cur with { Order = n });
+                                return Task.CompletedTask;
+                            }), slot);
+                            return currentOrder;
+                        });
+                };
+                var instBypassBox = new UiRect(row.Right - 82, row.Y, 42, row.Height);
+                Switch(g, t, hit, tag + "/bypass", instBypassBox, !instance.Bypass, L10n.T("Plugin.Effect") + " · " + instId, () =>
+                    Work(() => slot.Host.ManageAsync(() =>
+                    {
+                        var cur = slot.State.Instances?.FirstOrDefault(x => x.Id == instId);
+                        if (cur != null) slot.UpdateInstance(instId, cur with { Bypass = !cur.Bypass });
+                        return Task.CompletedTask;
+                    }), slot),
+                    available: dsp != null);
+                UiPrimitives.DrawGhostIconButton(g, t, hit, tag, new(row.Right - 32, row.Y, 32, 30), UiIcon.Delete,
                     enabled: dsp != null && !_busy, tooltip: L10n.T("Plugin.Remove"));
                 if (dsp != null) _clicks[tag] = () => Work(() => slot.Host.ManageAsync(() =>
-                    { slot.UpdateInstance(instance.Id, null); return Task.CompletedTask; }), slot);
-                row = row.Offset(0,38);
+                    { slot.UpdateInstance(instId, null); return Task.CompletedTask; }), slot);
+                row = row.Offset(0, 38);
             }
-            var targetBox = row.Deflate(0,0,40,0);
-            UiPrimitives.DrawGhostIconButton(g,t,hit,id+"addDsp",new(row.Right-32,row.Y,32,30),UiIcon.Plus,
+            var targetBox = row.Deflate(0, 0, 40, 0);
+            UiPrimitives.DrawGhostIconButton(g, t, hit, id + "addDsp", new(row.Right - 32, row.Y, 32, 30), UiIcon.Plus,
                 enabled: dsp != null && !_busy, tooltip: L10n.T("Plugin.AddInstance"));
-            if (dsp != null) _clicks[id+"addDsp"] = () => PickDspTarget(slot, targetBox, true);
-            var target = slot.State.Target?.Replace('\n', ' ') ?? "—";
-            if (slot.State.Edge != null) target += " → " + slot.State.Edge;
+            if (dsp != null) _clicks[id + "addDsp"] = () => PickDspTarget(slot, targetBox, add: true);
+            var target = FormatDspTarget(slot.Host, slot.State.Target, slot.State.Edge);
             UiPrimitives.DrawComboBox(g, t, hit, id + "target", targetBox, L10n.T("Plugin.Target") + "  ·  " + target, enabled: !_busy);
             _clicks[id + "target"] = () => PickDspTarget(slot, targetBox);
             var order = row.Offset(0, 38);
@@ -406,13 +551,18 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             g.DrawText(label, order.Deflate(0, 0, 110, 0), t.TextPrimary, 12.5f);
             UiPrimitives.DrawComboBox(g, t, hit, id + "order", number, slot.State.DspOrder.ToString(CultureInfo.InvariantCulture), enabled: !_busy);
             hit.DescribeControl(id + "order", number, label, UiAccessibleRole.ComboBox, null, !_busy);
-            _clicks[id + "order"] = () => actions.ShowNumericCombo(number, L10n.T("Plugin.DspOrder"),
-                new(-999, 999, 1, 1, "", [-999, 0, 999]), slot.State.DspOrder, n =>
-                {
-                    if (_busy) return slot.State.DspOrder;
-                    Work(() => slot.Host.ManageAsync(() => { slot.SetDspOrder(n); return Task.CompletedTask; }), slot);
-                    return n;
-                });
+            _clicks[id + "order"] = () =>
+            {
+                int currentOrder = slot.State.DspOrder;
+                actions.ShowNumericCombo(number, L10n.T("Plugin.DspOrder"),
+                    new(-999, 999, 1, 1, "", [-999, 0, 999]), currentOrder, n =>
+                    {
+                        if (_busy) return currentOrder;
+                        currentOrder = n;
+                        Work(() => slot.Host.ManageAsync(() => { slot.SetDspOrder(n); return Task.CompletedTask; }), slot);
+                        return currentOrder;
+                    });
+            };
             row = row.Offset(0, 76);
         }
         if (!slot.Host.SafeMode && m.DriverInstaller is { } installer)
@@ -544,7 +694,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
     public bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt) => false;
     public void Dispose() { _disposed = true; OnDeactivated(); }
 
-    private void PickDspTarget(PluginSlot slot, UiRect box, bool add = false)
+    private void PickDspTarget(PluginSlot slot, UiRect box, bool add = false, string? existingInstanceId = null)
     {
         Work(async () =>
         {
@@ -557,7 +707,13 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                     var item = targets[int.Parse(c.Key)];
                     Work(() => slot.Host.ManageAsync(() =>
                     {
-                        if (add)
+                        if (existingInstanceId != null)
+                        {
+                            if (slot.Dsp == null) return Task.CompletedTask;
+                            var cur = slot.State.Instances?.FirstOrDefault(x => x.Id == existingInstanceId);
+                            if (cur != null) slot.UpdateInstance(existingInstanceId, cur with { Target = item.Key, Edge = item.Edge });
+                        }
+                        else if (add)
                         {
                             if (slot.Dsp == null || item.Key == null) return Task.CompletedTask;
                             string name = "fx-" + Guid.NewGuid().ToString("N")[..8];

@@ -92,6 +92,28 @@ internal sealed unsafe class Endpoints : IDisposable
         }
         return result;
     }
+
+    // Lightweight active-device walk that skips OpenPropertyStore / friendly-name reads and
+    // hands each opened IMMDevice directly to the caller. Returns false if any item failed
+    // to enumerate so fail-closed isolation checks can reject incomplete snapshots.
+    internal bool ForEachActiveDevice(Flow flow, Func<string, Com, bool> visit)
+    {
+        nint ptr = 0;
+        Com.Check(((delegate* unmanaged[Stdcall]<nint,Flow,uint,nint*,int>)Enumerator.Slot(3))(Enumerator.Handle,flow,1,&ptr), "EnumAudioEndpoints");
+        using var list = new Com(ptr);
+        uint count = list.UInt32(3);
+        for (uint i = 0; i < count; i++)
+        {
+            int hr = ((delegate* unmanaged[Stdcall]<nint,uint,nint*,int>)list.Slot(4))(list.Handle,i,&ptr);
+            if (hr < 0 || ptr == 0) return false;
+            using var device = new Com(ptr);
+            string id;
+            try { id = Id(device); }
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ActiveId", ex); return false; }
+            if (!visit(id, device)) return true;
+        }
+        return true;
+    }
     internal Com Default(Flow flow, Role role)
     {
         nint ptr = 0;

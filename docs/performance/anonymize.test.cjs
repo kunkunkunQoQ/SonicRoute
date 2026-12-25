@@ -89,6 +89,15 @@ test('schema 2 latency anonymizes endpoints, converts raw QPC to relative ms, dr
         QpcFrequencyHz: 10000000,
         SingleMirrorStatus: {
           Active: true,
+          CapturePath: 'EndpointLoopback',
+          FallbackReason: 'None',
+          SourceSampleRate: 48000,
+          NativeRatePassthrough: false,
+          EndpointSwitches: 1,
+          AlignedHandoffs: 1,
+          SilentHandoffs: 0,
+          UnalignedFallbacks: 0,
+          PacedOverflowEvents: 0,
           Sinks: [{ Endpoint: '{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}', SubmittedFrames: 48000 }]
         },
         PulseAttempts: [{
@@ -132,6 +141,10 @@ test('schema 2 latency anonymizes endpoints, converts raw QPC to relative ms, dr
   assert.equal(obs.PulseAttempts[0].SourceOffsetMs, 12);
   assert.equal(obs.PulseAttempts[0].Target1OffsetMs, 54.1);
   assert.equal(obs.NegativeControls[0].CapturedPackets, 100);
+  assert.equal(obs.SingleMirrorStatus.CapturePath, 'EndpointLoopback');
+  assert.equal(obs.SingleMirrorStatus.FallbackReason, 'None');
+  assert.equal(obs.SingleMirrorStatus.SourceSampleRate, 48000);
+  assert.equal(obs.SingleMirrorStatus.AlignedHandoffs, 1);
   assert.match(pub.trials[0].Latency.Series[0].CaptureFormat, /^Endpoint-\d+: 48000Hz 2ch 32f$/);
   assert.doesNotThrow(() => verify(pub));
 });

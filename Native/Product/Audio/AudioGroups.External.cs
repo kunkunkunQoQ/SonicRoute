@@ -25,16 +25,13 @@ internal sealed partial class AudioGroups
         // the Android/AirPlay players. Do not bind an old stream to a new host.
         var owner = PcRoutingApi.Groups;
         string key = "ext:" + preferenceKey;
-#if SONICROUTE_PLUGINS
         string analysisKey = PluginExternal.AnalysisKey(key);
         return new(Read, CaptureForwardGainPreferences.PersistentOutputId)
         {
             Player = PluginExternal.Create,
-            Filter = (samples, edge) => PluginExternal.Filter(samples, owner, key, analysisKey, edge)
+            Filter = (samples, edge) => PluginExternal.Filter(samples, owner, key, analysisKey, edge),
+            Release = () => PluginExternal.Release(key)
         };
-#else
-        return new(Read, CaptureForwardGainPreferences.PersistentOutputId);
-#endif
 
         (float Group, float? Mirror) Read(string? sink)
         {
@@ -66,6 +63,7 @@ internal sealed partial class AudioGroups
         _errors.TryRemove(key, out _);
         _sessionErrors.TryRemove(key, out _);
         _inputErrors.TryRemove(key, out _);
+        PluginExternal.Release(key);
     }
 
     private volatile string[] _missingPhones = [];

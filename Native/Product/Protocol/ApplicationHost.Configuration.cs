@@ -32,9 +32,7 @@ internal sealed partial class ApplicationHost
             if (phones != null || File.Exists(existingPath) || File.Exists(existingPath + ".bak"))
                 sections.Add("AndroidPhones", (phones ?? new(existingPath)).CaptureTransfer());
 #endif
-#if SONICROUTE_PLUGINS
             if (plugins) sections.Add("Plugins", PluginPreferences.Export());
-#endif
             ConfigurationTransfer.Export(path, resolveSettings(), sections);
         }).ConfigureAwait(false);
     }

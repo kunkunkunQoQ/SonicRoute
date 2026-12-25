@@ -77,6 +77,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
 
     private readonly record struct PageLayout(
         float PageHintH,
+        float EndpointLoopbackRowH,
         float PollRowH,
         float HistoryRowH,
         float LimitHintH,
@@ -137,8 +138,9 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         float innerW = MathF.Max(120f, width - CardPadX * 2f);
         float pageHintH = UiPrimitives.MeasureWrappedTextHeight(L10n.T("Exp.PageHint"), 11.5f, width);
 
-        // Card 1: Runtime & Diagnostics (grouped 2-row card)
+        // Card 1: Runtime & Diagnostics (grouped 3-row card)
         bool histActive = cfg.ExperimentalMode && cfg.ExecutionHistoryEnabled;
+        float endpointLoopbackRowH = UiPrimitives.MeasureSettingsSwitchHeight(L10n.T("St.EndpointLoopback"), L10n.T("St.EndpointLoopbackHint"), innerW);
         float pollRowH = UiPrimitives.MeasureSettingsSwitchHeight(L10n.T("Exp.BackgroundPolling"), L10n.T("Exp.BackgroundPollingHint"), innerW);
         float historyRowH = UiPrimitives.MeasureSettingsSwitchHeight(L10n.T("History.Title"), L10n.T("History.Hint"), innerW);
         float limitHintH = 0f;
@@ -154,7 +156,10 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             float btnsH = histWrap ? 32f * 2f + 8f : 32f;
             histSubPanelH = 12f + 30f + 6f + limitHintH + 12f + btnsH + 12f;
         }
-        float runtimeCardH = CardPadY * 2f + 24f + 10f + 1f + 10f + pollRowH + 12f + 1f + 12f + historyRowH + (histActive ? 10f + histSubPanelH : 0f);
+        float runtimeCardH = CardPadY * 2f + 24f + 10f + 1f + 10f
+            + endpointLoopbackRowH + 12f + 1f + 12f
+            + pollRowH + 12f + 1f + 12f
+            + historyRowH + (histActive ? 10f + histSubPanelH : 0f);
 
 #if SONICROUTE_HOLIDAYS
         // Card 2: Holiday Easter Eggs Switcher
@@ -187,12 +192,12 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
 
 #if SONICROUTE_HOLIDAYS
         float totalH = 35f + pageHintH + 16f + runtimeCardH + CardGap + holidayCardH + CardGap + configCardH + 16f;
-        return new PageLayout(pageHintH, pollRowH, historyRowH, limitHintH, histWrap, histSubPanelH, runtimeCardH,
+        return new PageLayout(pageHintH, endpointLoopbackRowH, pollRowH, historyRowH, limitHintH, histWrap, histSubPanelH, runtimeCardH,
             holTwoCol, holT1H, holT2H, pillsH, pills, holidayCardH,
             cfgTwoCol, cfgLeftW, cfgRightW, cfgTransferH, cfgClearH, configCardH, totalH);
 #else
         float totalH = 35f + pageHintH + 16f + runtimeCardH + CardGap + configCardH + 16f;
-        return new PageLayout(pageHintH, pollRowH, historyRowH, limitHintH, histWrap, histSubPanelH, runtimeCardH,
+        return new PageLayout(pageHintH, endpointLoopbackRowH, pollRowH, historyRowH, limitHintH, histWrap, histSubPanelH, runtimeCardH,
             cfgTwoCol, cfgLeftW, cfgRightW, cfgTransferH, cfgClearH, configCardH, totalH);
 #endif
     }
@@ -282,6 +287,18 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         y += 24f + 10f;
         g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
         y += 11f;
+
+        UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "exp.endpointloopback", new UiRect(inner.X, y, inner.Width, layout.EndpointLoopbackRowH),
+            UiIcon.Link, L10n.T("St.EndpointLoopback"), L10n.T("St.EndpointLoopbackHint"),
+            cfg.ExperimentalEndpointLoopback, false, () =>
+            {
+                cfg.ExperimentalEndpointLoopback = !cfg.ExperimentalEndpointLoopback;
+                actions.CommitSettings(notify: true);
+            }, (id, r, click, cursor, tip) => register(id, r, click, cursor, tip));
+
+        y += layout.EndpointLoopbackRowH + 12f;
+        g.DrawLine(inner.X, y, inner.Right, y, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+        y += 13f;
 
         UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "exp.polling", new UiRect(inner.X, y, inner.Width, layout.PollRowH),
             UiIcon.Clock, L10n.T("Exp.BackgroundPolling"), L10n.T("Exp.BackgroundPollingHint"),
@@ -631,13 +648,9 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         actions.CloseInlineEdit(commit: true);
         SetConfigBusy(true);
         string result = "Exp.ExportDone";
-#if SONICROUTE_PLUGINS
         bool include = Directory.Exists(Path.Combine(ApplicationHost.PluginPath, "packages")) &&
             NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Plugin.Title"), L10n.T("Plugin.Export"));
         try { await actions.Host.ExportConfigurationAsync(path, include).ConfigureAwait(false); }
-#else
-        try { await actions.Host.ExportConfigurationAsync(path).ConfigureAwait(false); }
-#endif
         catch (Exception error)
         {
             ExceptionDiagnostics.Record("Config.Transfer.Export", error);
@@ -669,8 +682,9 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
                 var assignments = config.DeviceNames.Keys.Concat(config.HiddenOutputDevices).Concat(config.HiddenInputDevices)
                     .Concat(prepared.Playback?.Values.SelectMany(selection => selection.Outputs) ?? [])
                     .Concat(config.CaptureForwardGains?.Values.SelectMany(gains => gains.Keys) ?? [])
-                    .Concat(prepared.Rules?.SelectMany(rule => rule.CloneSteps()).Select(step => step.TargetDeviceId) ?? []);
-                int missing = assignments.Where(id => !string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id))
+                    .Concat(prepared.Rules?.SelectMany(rule => rule.CloneSteps())
+                        .Where(step => step.Action != SonicRoute.Core.Models.AutoRuleAction.Plugin).Select(step => step.TargetDeviceId) ?? []);
+                int missing = assignments.Where(id => !string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id) && !PluginHost.IsSink(id))
                     .Select(AudioPolicyConfig.UnpackDeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count(id => !devices.Contains(id));
                 return (Prepared: prepared, MissingDevices: missing);
             }).ConfigureAwait(false);
@@ -696,10 +710,8 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             return;
         }
 
-#if SONICROUTE_PLUGINS
         if (prepared.Plugins != null && !NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Plugin.Title"), L10n.T("Plugin.Restore")))
             prepared = prepared with { Plugins = null };
-#endif
         bool allowScripts = prepared.ScriptRules > 0 && NativeDialogs.Confirm(actions.OwnerWindow.Handle, title,
             string.Format(L10n.T("Exp.ImportScripts"), prepared.ScriptRules));
         string? error = await actions.Host.RestoreConfigurationAsync(prepared, allowScripts).ConfigureAwait(false);

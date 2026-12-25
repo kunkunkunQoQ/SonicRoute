@@ -18,31 +18,15 @@ $priorDotnetRoot=$env:DOTNET_ROOT
 Push-Location -LiteralPath $root
 try {
     $env:DOTNET_ROOT=Split-Path -Parent $dotnet
-    $includePlugins = if ($Channel -eq 'Beta') { 'true' } else { 'false' }
-    if ($Channel -eq 'Stable') {
-        foreach ($edition in 'Full','Lite') {
-            $contractJson = & $dotnet msbuild "$root/Native/Product/Product.csproj" -nologo -p:Configuration=Release `
-                "-p:SonicRouteEdition=$edition" -p:SonicRouteReleaseChannel=Stable -p:SonicRouteIncludePlugins=false `
-                -getProperty:SonicRouteIncludePlugins,DefineConstants -getItem:Compile
-            if ($LASTEXITCODE -ne 0) { throw "Stable release plugin-exclusion contract check failed for $edition." }
-            $contract = ($contractJson -join "`n") | ConvertFrom-Json
-            if ($contract.Properties.SonicRouteIncludePlugins -ne 'false' -or
-                ($contract.Properties.DefineConstants -split ';') -contains 'SONICROUTE_PLUGINS' -or
-                ($contract.Items.Compile.FullPath -match '\\Plugins\\|\\PluginsPageView|\\MainWindowShell\.Plugins\.cs$')) {
-                throw "Stable release ($edition) must exclude the plugin system."
-            }
-        }
-    }
     $assets=Join-Path $output 'assets';New-Item -ItemType Directory -Path $assets -Force|Out-Null
-    & $dotnet build "$root/SonicRoute.Native.slnx" -c Release "-p:SonicRouteReleaseChannel=$Channel" "-p:SonicRouteIncludePlugins=$includePlugins" "-p:ArtifactsPath=$output/solution" --nologo
+    & $dotnet build "$root/SonicRoute.Native.slnx" -c Release "-p:SonicRouteReleaseChannel=$Channel" "-p:ArtifactsPath=$output/solution" --nologo
     if($LASTEXITCODE -ne 0){throw 'Solution Release build failed.'}
     foreach($variant in $matrix){
         if($variant.Edition -notin @('Full','Lite')){throw 'Use the historical source tag to build pre-2.0 releases.'}
         $destination=Join-Path $output "$($variant.Edition.ToLowerInvariant())-$($variant.Framework)-$($variant.Architecture)"
         Write-Host "Publishing $($variant.Asset) ($($variant.Framework), win-$($variant.Architecture))..."
         & "$root/Native/Build-Product.ps1" -Edition $variant.Edition -Architecture $variant.Architecture `
-            -OutputRoot $output -PublishDirectory $destination -Dotnet $dotnet -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel `
-            -IncludePlugins:($includePlugins -eq 'true') -ExcludePlugins:($includePlugins -ne 'true') | Out-Null
+            -OutputRoot $output -PublishDirectory $destination -Dotnet $dotnet -VsRoot $VsRoot -ToolCache $ToolCache -Channel $Channel | Out-Null
         $buildPath=Join-Path $output "build/$($variant.Edition)-$($variant.Architecture)"
         $restore=Get-Content -LiteralPath (Join-Path $buildPath 'obj/Product/project.assets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
         $libraries=$restore.libraries.PSObject.Properties.Name

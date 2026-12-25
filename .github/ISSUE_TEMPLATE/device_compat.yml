@@ -55,7 +55,7 @@ body:
     attributes:
       label: 系统与 SonicRoute 版本 / OS & SonicRoute Version
       description: 你的运行环境 / Windows & SonicRoute build used
-      placeholder: "e.g., Windows 11 24H2 (26100) + SonicRoute v2.02 Full x64"
+      placeholder: "e.g., Windows 11 24H2 (26100) + SonicRoute Full x64 (v2.x)"
     validations:
       required: true
 

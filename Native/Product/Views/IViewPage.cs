@@ -14,9 +14,7 @@ internal enum MainNavTab
     Theme,
     Settings,
     Automation,
-#if SONICROUTE_PLUGINS
     Plugins,
-#endif
     Experimental,
 }
 

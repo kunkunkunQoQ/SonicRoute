@@ -150,7 +150,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     private int _renderGeneration;
     private UiCursorKind _cursor = UiCursorKind.Arrow;
 
-#if SONICROUTE_PLUGINS
     internal Product.PluginInput? PluginInput;
     internal void PluginFrame()
     {
@@ -169,7 +168,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 w.Invalidate();
             }
     }
-#endif
 
     public nint Handle { get; private set; }
     public bool IsVisible => _visible && Handle != 0 && !IsIconic(Handle);
@@ -390,9 +388,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         EnsureCreated(GetWindowTitle());
         if (!_visible)
         {
-#if SONICROUTE_PLUGINS
             Product.PluginUi.Window(this, true);
-#endif
             _visible = true;
             VisibilityChanged?.Invoke(this, true);
         }
@@ -427,11 +423,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     internal void HideImmediately()
     {
         if (!_visible || Handle == 0) return;
-#if SONICROUTE_PLUGINS
         PluginInput?.Clear();
         PluginInput = null;
         if (_visible) Product.PluginUi.Window(this, false);
-#endif
         _visible = false;
         _paintPending = false;
         CancelAnimationFrame();
@@ -475,6 +469,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     public void CloseWindow()
     {
         if (Handle != 0) DestroyWindow(Handle);
+    }
+
+    public void PostCloseWindow()
+    {
+        if (Handle != 0) PostMessageW(Handle, WmClose, 0, 0);
     }
 
     public void MinimizeWindow()
@@ -748,14 +747,10 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         UsedUiLayerCache = false;
         try
         {
-#if SONICROUTE_PLUGINS
             PluginInput?.Begin();
-#endif
             OnRender(_target, width, height);
-#if SONICROUTE_PLUGINS
             PluginInput?.End();
             if (!Product.PluginUi.Active) PluginInput = null;
-#endif
             if (!UsedUiLayerCache && _accessibility != null && InputMap is { } map)
                 _accessibility.Publish(map, new UiRect(0, 0, width, height), DpiScale, InputOffsetY,
                     AccessibleFocusId, AccessibleWindowFocused);
@@ -995,13 +990,8 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
     protected virtual bool ActivateFocused(UiHitItem item, UiPointerEventArgs e) => false;
     protected virtual bool ConsumeMouseActivationClick(int mouseMessage) => false;
-#if SONICROUTE_PLUGINS
     private void DispatchDown(UiPointerEventArgs e) { if (PluginInput?.Down(e) != true) OnPointerDown(e); }
     private void DispatchUp(UiPointerEventArgs e) { if (PluginInput?.Up(e) != true) OnPointerUp(e); }
-#else
-    private void DispatchDown(UiPointerEventArgs e) => OnPointerDown(e);
-    private void DispatchUp(UiPointerEventArgs e) => OnPointerUp(e);
-#endif
     protected virtual void OnPointerDown(UiPointerEventArgs e) { }
     protected virtual void OnPointerUp(UiPointerEventArgs e) { }
     protected virtual void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal) { }
@@ -1176,11 +1166,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
-#if SONICROUTE_PLUGINS
                         Product.PluginUi.Window(win, false);
                         win.PluginInput?.Clear();
                         win.PluginInput = null;
-#endif
                         win._paintPending = false;
                         win.CancelAnimationFrame();
                         win.ReleaseAccessibility();
@@ -1190,9 +1178,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 }
                 bool wasMin = win.IsMinimized;
                 win.IsMinimized = false;
-#if SONICROUTE_PLUGINS
                 if (wasMin) Product.PluginUi.Window(win, true);
-#endif
                 if (GetWindowRect(hwnd, out var swr))
                 {
                     win._leftPx = swr.Left - win._frameX;
@@ -1242,7 +1228,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 (float x, float y) = ExtractPoint(lParam, win.DpiScale);
                 (win._pointerX, win._pointerY) = (x, y);
                 win.UpdateScrollRepeat(false);
-#if SONICROUTE_PLUGINS
                 if (win.PluginInput?.Move(x, y) == true)
                 {
                     if (win.PluginInput?.ActiveCursor is { } dragCursor) win.SetCursorKind(dragCursor);
@@ -1252,11 +1237,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win.PluginInput?.ActiveCursor is { } pluginCursor) win.SetCursorKind(pluginCursor);
                 if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
                     (win.PluginInput?.Tooltip ?? win.InputMap?.HitTest(x, y - win.InputOffsetY)) is { Tooltip.Length: > 0 } hovered)
-#else
-                win.OnPointerMove(x, y, ((uint)wParam & 0x0001) != 0);
-                if (win.IsVisible && (wParam & 0x73u) == 0 && win.TooltipsAllowedByOwner() &&
-                    win.InputMap?.HitTest(x, y - win.InputOffsetY) is { Tooltip.Length: > 0 } hovered)
-#endif
                 {
                     win._tooltip ??= new WindowTooltip(hwnd);
                     win._tooltip.Move(hovered, wParam, lParam);
@@ -1268,9 +1248,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             case WmMouseLeave:
                 win._tooltip?.Clear();
                 win._trackingLeave = false;
-#if SONICROUTE_PLUGINS
                 win.PluginInput?.Leave();
-#endif
                 win.OnPointerLeave();
                 return 0;
 
@@ -1375,9 +1353,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     win._leftClickCount = 0;
                     win._rightPointerDown = false;
                     win.StopScrollRepeat();
-#if SONICROUTE_PLUGINS
                     if (win.PluginInput is { } plugin) plugin.Press = null;
-#endif
                     win.OnCaptureLost();
                     win.ResumePanelPosition();
                 }
@@ -1389,9 +1365,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
             case WmCancelMode:
             case WmKillFocus:
-#if SONICROUTE_PLUGINS
                 win.PluginInput?.LostFocus();
-#endif
                 win.OnFocusLost();
                 if (win.InputMap is { ShowFocus: true } oldFocus)
                 {
@@ -1413,9 +1387,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 var pt = new Point { X = unchecked((short)((long)lParam & 0xFFFF)), Y = unchecked((short)(((long)lParam >> 16) & 0xFFFF)) };
                 ScreenToClient(hwnd, ref pt);
                 short delta = unchecked((short)((long)wParam >> 16));
-#if SONICROUTE_PLUGINS
                 if (win.PluginInput?.Wheel(pt.X / win.DpiScale, pt.Y / win.DpiScale, delta / 120f, msg == WmMouseHWheel) == true) return 0;
-#endif
                 win.OnMouseWheel(pt.X / win.DpiScale, pt.Y / win.DpiScale, delta / 120f, msg == WmMouseHWheel);
                 return 0;
             }
@@ -1425,9 +1397,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
             {
                 win._tooltip?.Clear();
                 bool ctrl = GetKeyState(0x11) < 0, shift = GetKeyState(0x10) < 0, alt = GetKeyState(0x12) < 0;
-#if SONICROUTE_PLUGINS
                 if (win.PluginInput?.Key((int)wParam, ctrl, shift, alt, true) == true) return 0;
-#endif
                 if (win.OnKeyDown((int)wParam, ctrl, shift, alt))
                     return 0;
                 if (msg == WmKeyDown && !ctrl && !alt && win._leftClickCount == 0 && win.InputMap is { } inputs)
@@ -1458,9 +1428,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 break;
             }
             case WmKeyUp:
-#if SONICROUTE_PLUGINS
                 if (win.PluginInput?.Key((int)wParam, false, false, false, false) == true) return 0;
-#endif
                 if (win.OnKeyUp((int)wParam)) return 0;
                 if ((int)wParam == win._armedKey && win._armedKeyTarget is string armed)
                 {
@@ -1476,11 +1444,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 break;
 
             case WmChar:
-#if SONICROUTE_PLUGINS
                 if (win.PluginInput?.Character((char)wParam) != true) win.OnChar((char)(wParam & 0xFFFF));
-#else
-                win.OnChar((char)(wParam & 0xFFFF));
-#endif
                 return 0;
 
             case WmActivate:
@@ -1501,12 +1465,10 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 win.ReleasePointerCapture();
                 win.ReleaseAccessibility();
                 Instances.Remove(hwnd);
-                bool wasShown = win._visible;
-#if SONICROUTE_PLUGINS
                 win.PluginInput?.Clear();
                 win.PluginInput = null;
+                bool wasShown = win._visible;
                 if (wasShown) Product.PluginUi.Window(win, false);
-#endif
                 win._visible = false;
                 win.IsInSizeMove = false;
                 if (win._panelPresentation) win.ResetPanelPresentation();

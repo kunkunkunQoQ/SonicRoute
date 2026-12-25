@@ -10,17 +10,19 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
     private bool _painted;
     private UiColor Color(string name, UiColor fallback) => PluginSkin.Resolve(t, name, fallback);
 
+    private static float PreferredWidth(PluginView page)
+    {
+        float preferred = page.Tree.Root.Size("width", 0);
+        return MathF.Max(page.MinWidth, preferred > 0 ? preferred + 2 * page.Tree.Root.Margin : page.MinWidth);
+    }
+
     internal static float MeasureSharedWidth(string slot, float maxWidth)
     {
         if (!PluginUi.Active || maxWidth <= 0) return 0;
         var pages = PluginUi.Shared(slot).Where(v => !v.Disposed && v.Client.Online).ToArray();
         if (pages.Length == 0) return 0;
         float total = 0;
-        foreach (var page in pages)
-        {
-            float preferred = page.Tree.Root.Size("width", 0);
-            total += MathF.Max(page.MinWidth, preferred > 0 ? preferred + 2 * page.Tree.Root.Margin : page.MinWidth);
-        }
+        foreach (var page in pages) total += PreferredWidth(page);
         return MathF.Min(maxWidth, total);
     }
 
@@ -28,14 +30,13 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         string context = "", UiRect? viewport = null, bool overlay = false)
     {
         if (!PluginUi.Active) return false;
-        var views = PluginUi.Shared(slot);
-        var pages = views.ToArray();
+        var pages = PluginUi.Shared(slot).Where(v => !v.Disposed && v.Client.Online).ToArray();
         if (pages.Length == 0 || area.IsEmpty) return false;
         int count = pages.Length;
         float required = pages.Sum(v => v.MinWidth);
         if (!overlay && required > area.Width)
         {
-            var more = area with { Width = Math.Min(28,area.Width), X = Math.Max(area.X,area.Right - 28) };
+            var more = area with { Width = Math.Min(28, area.Width), X = Math.Max(area.X, area.Right - 28) };
             area = area with { Width = area.Width - more.Width };
             while (count > 0 && required > area.Width) required -= pages[--count].MinWidth;
             var input = owner.PluginInput ??= new(owner);
@@ -46,11 +47,17 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
             g.DrawText("…", more, theme.TextPrimary, 15, 600, UiTextAlign.Center);
         }
         bool painted = count < pages.Length;
+        float slack = Math.Max(0, area.Width - required);
+        float desiredExtra = 0;
+        for (int i = 0; i < count; i++) desiredExtra += Math.Max(0, PreferredWidth(pages[i]) - pages[i].MinWidth);
+        float leftover = count > 0 ? Math.Max(0, slack - desiredExtra) / count : 0;
         float x = area.X;
         for (int i = 0; i < count; i++)
         {
             var page = pages[i];
-            float width = page.MinWidth + Math.Max(0, area.Width - required) / count;
+            float want = Math.Max(0, PreferredWidth(page) - page.MinWidth);
+            float prefBonus = desiredExtra > 0 ? (slack >= desiredExtra ? want : slack * want / desiredExtra) : 0;
+            float width = page.MinWidth + prefBonus + leftover;
             var cell = overlay ? area : new UiRect(x, area.Y, width, area.Height);
             x += width;
             painted |= Paint(owner, g, theme, cell, page, context, viewport);
@@ -205,6 +212,28 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
         float pad = parent.Size("padding", parent.Type == "collapsible" ? 8 : 0);
         float innerW = Math.Max(1, parentWidth - 2 * pad);
         float gap = parent.Size("gap", 6);
+        bool row = parent.Type == "row" || parent.Type == "split" && !parent.Data.Flag("vertical");
+        if (row && parent.Children.Count > 0)
+        {
+            float WeightOf(UiElement c) => parent.Type == "split" ? Math.Max(.01f, c.Size("weight", 1)) : c.Weight;
+            float FixedOf(UiElement c) => c.Size("width", 100) + 2 * c.Margin;
+            float used = 0, weights = 0;
+            for (int i = 0; i < parent.Children.Count; i++)
+            {
+                var c = parent.Children[i];
+                float wt = WeightOf(c);
+                used += (i == 0 ? 0 : gap) + (wt > 0 ? 0 : FixedOf(c));
+                weights += wt;
+            }
+            float extra = Math.Max(0, innerW - used);
+            foreach (var child in parent.Children)
+            {
+                float wt = WeightOf(child);
+                float avail = wt > 0 ? Math.Max(1, extra * wt / weights) : FixedOf(child);
+                MeasureAuto(child, avail);
+            }
+            return;
+        }
         float gridColW = parent.Type == "grid" ? PluginUiLayout.GridMetrics(parent, innerW, gap).ColumnWidth : innerW;
         foreach (var child in parent.Children)
         {
@@ -217,11 +246,21 @@ internal sealed partial class PluginPainter(PluginView view, PluginInput input, 
     {
         if (child.Type == "text" && (child.Data.Flag("autoHeight") || child.Style.Str("height") == "auto"))
         {
-            child.Measured = MathF.Ceiling(g.Shared.MeasureText(child.Value(view.Tree, context),
-                FontFamily(child.Data, child.Style),
-                child.Style.Num("fontSize", 13, 6, 128), (int)child.Style.Num("fontWeight", 400, 100, 900),
-                Math.Max(1, availWidth - 2 * child.Margin), 16384, child.Data.Flag("wrap"),
+            string text = child.Value(view.Tree, context);
+            string family = FontFamily(child.Data, child.Style);
+            float size = child.Style.Num("fontSize", 13, 6, 128);
+            float width = Math.Max(1, availWidth - 2 * child.Margin);
+            if (child.Measured > 0 && child.MeasuredText == text && MathF.Abs(child.MeasuredWidth - width) < 0.25f &&
+                child.MeasuredFontSize == size && child.MeasuredFontFamily == family)
+                return;
+            child.Measured = MathF.Ceiling(g.Shared.MeasureText(text, family,
+                size, (int)child.Style.Num("fontWeight", 400, 100, 900),
+                width, 16384, child.Data.Flag("wrap"),
                 IsItalic(child.Data, child.Style)).Height);
+            child.MeasuredText = text;
+            child.MeasuredWidth = width;
+            child.MeasuredFontSize = size;
+            child.MeasuredFontFamily = family;
         }
         else if (child.Type == "collapsible")
         {

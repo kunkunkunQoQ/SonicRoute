@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
@@ -68,11 +69,21 @@ internal sealed unsafe partial class PluginDsp
             {
                 if (_telemetry == null)
                     return JsonSerializer.Serialize(values, PluginJson.Default.Int32Array);
-                byte[] bytes = new byte[65536];
-                int size;
-                fixed (byte* buffer = bytes) size = _telemetry(_instance, buffer, bytes.Length);
-                PluginManifest.Check(size > 0 && size <= bytes.Length);
-                return JsonElement.Parse(bytes.AsSpan(0, size)).GetRawText();
+                byte[] bytes = ArrayPool<byte>.Shared.Rent(65536);
+                try
+                {
+                    int size;
+                    fixed (byte* buffer = bytes) size = _telemetry(_instance, buffer, 65536);
+                    PluginManifest.Check(size > 0 && size <= 65536);
+                    return JsonElement.Parse(bytes.AsSpan(0, size)).GetRawText();
+                }
+                catch (Exception e) when (e is not InvalidDataException)
+                {
+                    FaultReason = "exception";
+                    Volatile.Write(ref _bypass, 1);
+                    return "error: exception";
+                }
+                finally { ArrayPool<byte>.Shared.Return(bytes); }
             }
             finally { Volatile.Write(ref _samplingTelemetry, 0); }
         }

@@ -455,7 +455,7 @@ internal static unsafe class SharedAudioBuffers
     internal static bool TryDescribeMix(PcmFormat* format, bool allowSurround, out PcmFormat description)
         => TryDescribeMix(format, allowSurround, out description, out _);
 
-    private static bool TryDescribeMix(PcmFormat* format, bool allowSurround, out PcmFormat description, out uint mask)
+    internal static bool TryDescribeMix(PcmFormat* format, bool allowSurround, out PcmFormat description, out uint mask)
     {
         description = *format;
         mask = 0;

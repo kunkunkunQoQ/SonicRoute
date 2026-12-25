@@ -15,7 +15,7 @@ body:
     attributes:
       label: 软件版本号 / SonicRoute Version
       description: 可在设置页底部或托盘悬停查看 / Found at the bottom of Settings or on tray icon hover
-      placeholder: "e.g., 2.02 (Official Release / Beta / Source Build)"
+      placeholder: "e.g., 2.x (Official Release / Beta / Source Build)"
     validations:
       required: true
 
@@ -55,6 +55,7 @@ body:
         - 多设备同时播放与捕获转发 / Multi-Output & Process Loopback Forwarding
         - 系统默认端点切换 / Default Playback & Recording Device Switching
         - 自动化规则与编排引擎 / Automation Rules (AutoRuleScheduler)
+        - 原生插件系统与扩展页面 / Native Plugin System & Extensions
         - 前台窗口与全屏感知 / Foreground App Detection
         - 命令行 sr 与命名管道 / CLI (sr) & Named Pipe IPC
         - 快速面板、电平表与滑块交互 / Quick Panel, Meters & Volume Sliders

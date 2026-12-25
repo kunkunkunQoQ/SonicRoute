@@ -191,16 +191,12 @@ internal sealed partial class ProductAutomation
             foreach (var ext in matches)
             {
                 token.ThrowIfCancellationRequested();
-#if SONICROUTE_PLUGINS
                 if (PluginHost.IsSource(ext))
                 {
                     if (Success(await audio.SetExternalOutputsAsync(ext, [target], target).ConfigureAwait(false))) succeeded++;
                 }
 #if SONICROUTE_PHONE
                 else if (audio.ExternalAudio is { } bridge && Success(await bridge.SetExternalOutputAsync(ext, target).ConfigureAwait(false))) succeeded++;
-#endif
-#elif SONICROUTE_PHONE
-                if (audio.ExternalAudio is { } bridge && Success(await bridge.SetExternalOutputAsync(ext, target).ConfigureAwait(false))) succeeded++;
 #endif
             }
         }
@@ -231,7 +227,7 @@ internal sealed partial class ProductAutomation
         return succeeded > 0 && succeeded == matches.Count;
     }
 
-    private sealed record InputFeedback(string Title, string Text, int? Volume = null, bool? Muted = null, bool Success = true);
+    private sealed record InputFeedback(string Title, string Text, int? Volume = null, bool? Muted = null, bool Success = true, bool TopologyChanged = true);
     private readonly Queue<(string Action, int Pid, nint Hwnd, int Steps)> inputs = new(32);
     private bool processingInputs;
 
@@ -285,7 +281,7 @@ internal sealed partial class ProductAutomation
                     if (!stopped)
                     {
                         feedback.Publish(FeedbackKind.Osd, result.Title, result.Text, result.Volume, result.Muted, result.Success);
-                        host.NotifyAudioVisualChanged();
+                        if (result.TopologyChanged) host.NotifyAudioVisualChanged();
                     }
                 }
                 catch (Exception error)
@@ -303,7 +299,7 @@ internal sealed partial class ProductAutomation
         if (action == HotkeyActions.ActMuteInput)
         {
             bool muted = audio.GlobalMicMute(null);
-            return new(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Ov.MicMuted" : "Ov.MicUnmuted"), Muted: muted);
+            return new(L10n.T("Ov.MuteMic"), L10n.T(muted ? "Ov.MicMuted" : "Ov.MicUnmuted"), Muted: muted, TopologyChanged: false);
         }
         if (action == HotkeyActions.ActResetAllApps)
         {
@@ -338,11 +334,7 @@ internal sealed partial class ProductAutomation
             string? old = system ? ProductAudio.DefaultId(flow) : output ? audio.ReadRoute(apps[0], flow)
                 : audio.ReadDeviceRoute(checked((int)apps[0].ProcessId), flow);
 #if SONICROUTE_PHONE
-#if SONICROUTE_PLUGINS
             if (!system && output && apps[0].IsExternal && !PluginHost.IsSource(apps[0]) && audio.ExternalAudio is { } source)
-#else
-            if (!system && output && apps[0].IsExternal && audio.ExternalAudio is { } source)
-#endif
                 old = source.AddressedOutput(apps[0], old);
 #endif
             old ??= action == HotkeyActions.ActSwitchInput ? defaultId : ProductAudio.DefaultId(flow);
@@ -364,13 +356,11 @@ internal sealed partial class ProductAutomation
                     {
                         if (flow == Flow.Render)
                         {
-#if SONICROUTE_PLUGINS
                             if (PluginHost.IsSource(a))
                             {
                                 if (Success(await audio.SetExternalOutputsAsync(a, [target.Id], target.Id))) writes++;
                                 continue;
                             }
-#endif
 #if SONICROUTE_PHONE
                             if (a.IsExternal)
                             {
@@ -417,7 +407,7 @@ internal sealed partial class ProductAutomation
                 delta: toggle ? 0 : action is HotkeyActions.ActVolUp or HotkeyActions.ActSystemVolUp ? step : -step, toggle: toggle);
         string volTitle = targetApp != null ? AppDisplayName.Get(targetApp) : HotkeyActions.DisplayName(action);
         string volText = state.Muted ? L10n.T("Ov.AppMuted") : $"{state.Percent}%";
-        return new(volTitle, volText, Volume: state.Percent, Muted: state.Muted);
+        return new(volTitle, volText, Volume: state.Percent, Muted: state.Muted, TopologyChanged: false);
     }
 
     [System.Runtime.InteropServices.LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint hwnd,out uint pid);

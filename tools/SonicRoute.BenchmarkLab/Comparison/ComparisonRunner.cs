@@ -25,6 +25,8 @@ public sealed class ExecutionOptions
     public string? SourceEndpoint { get; set; }
     public string? SinkEndpoints { get; set; }
     public bool SkipReferenceChain { get; set; }
+    public bool ExperimentalEndpointLoopback { get; set; }
+    public bool InSourceLoopback { get; set; }
     public double CpuThresholdPercent { get; set; } = 5.0;
     public double MemoryThresholdPercent { get; set; } = 10.0;
     public double LatencyThresholdPercent { get; set; } = 15.0;
@@ -134,6 +136,8 @@ public sealed class BenchmarkRunner
         SourceEndpoint = options.SourceEndpoint,
         SinkEndpoints = options.SinkEndpoints,
         SkipReferenceChain = options.SkipReferenceChain,
+        ExperimentalEndpointLoopback = options.ExperimentalEndpointLoopback,
+        InSourceLoopback = options.InSourceLoopback,
         Capabilities = options.Capabilities,
         CancellationToken = token,
         LogMessage = options.Logger,

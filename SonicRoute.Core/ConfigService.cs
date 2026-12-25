@@ -393,6 +393,9 @@ namespace SonicRoute.Core
         /// <summary>实验模式开关（需先解锁，重启生效）。</summary>
         public bool ExperimentalMode { get; set; }
 
+        /// <summary>实验设置 - 允许使用 Endpoint Loopback（需开启实验模式）；默认关闭以保持严格进程隔离。</summary>
+        public bool ExperimentalEndpointLoopback { get; set; } = false;
+
         /// <summary>实验设置 - 持续定时校验前台与麦克风；默认关闭，通知异常时仍临时恢复。</summary>
         public bool BackgroundPollingFallbackEnabled { get; set; } = false;
 
@@ -443,10 +446,6 @@ namespace SonicRoute.Core
         /// <summary>主题 - OSD 显示宽度（逻辑像素，180~600，默认 240；调整模式下拖手柄横向自由拉长缩短）。</summary>
         public int OsdWidth { get; set; } = 240;
 
-        /// <summary>主题 - 音量 OSD 专用布局与进度条；关闭时不创建、更新或动画其控件。</summary>
-        public bool OsdVolumeVisualEnabled { get; set; } = true;
-
-        /// <summary>主题 - OSD 字号倍率（0.7~2.0，默认 1.0；调整模式下拖手柄纵向调整）。</summary>
         /// <summary>主题 - OSD 淡入时长（ms，0~500，默认 100；0 = 禁用淡入直接显示）。</summary>
         public int OsdFadeInMs { get; set; } = 100;
 
@@ -459,13 +458,14 @@ namespace SonicRoute.Core
         public bool MicMuteOsdTrackInputMuted { get; set; } = true;
 
         private bool? _micMuteOsdDefaultInputPersistent;
-        /// <summary>主题 - 默认录音设备静音时 OSD 常驻。</summary>
+        /// <summary>主题 - 默认录音设备静音时 OSD 常驻（默认开启）。</summary>
         public bool MicMuteOsdDefaultInputPersistent
         {
-            get => _micMuteOsdDefaultInputPersistent ?? (MicMuteOsdPersistent && MicMuteOsdTrackInputMuted);
+            get => _micMuteOsdDefaultInputPersistent ?? (!MicMuteOsdPersistent || MicMuteOsdTrackInputMuted);
             set => _micMuteOsdDefaultInputPersistent = value;
         }
 
+        /// <summary>主题 - OSD 字号倍率（0.7~2.0，默认 1.0；调整模式下拖手柄纵向调整）。</summary>
         public double OsdFontScale { get; set; } = 1.0;
 
         /// <summary>JSON can explicitly assign null despite the declared non-null contracts.</summary>

@@ -35,13 +35,15 @@ internal sealed partial class Notice : IDeviceNotifications, IEndpointNotificati
     private bool _stopped;
     private readonly Action? _changed;
     private readonly Action<bool, Guid>? _endpointMute;
+    private readonly Action<int, bool, Guid>? _endpointVolume;
+    private readonly Action<int, bool, Guid>? _sessionVolume;
     private readonly bool _stateOnly, _metadata;
     private readonly Guid? _ignoreVolumeContext;
     private int _queued;
     internal Notice(Action? changed = null, bool stateOnly = false, Action<bool, Guid>? endpointMute = null, bool metadata = false,
-        Guid? ignoreVolumeContext = null)
-        => (_changed, _stateOnly, _endpointMute, _metadata, _ignoreVolumeContext) =
-            (changed, stateOnly, endpointMute, metadata, ignoreVolumeContext);
+        Guid? ignoreVolumeContext = null, Action<int, bool, Guid>? endpointVolume = null, Action<int, bool, Guid>? sessionVolume = null)
+        => (_changed, _stateOnly, _endpointMute, _metadata, _ignoreVolumeContext, _endpointVolume, _sessionVolume) =
+            (changed, stateOnly, endpointMute, metadata, ignoreVolumeContext, endpointVolume, sessionVolume);
     private void Deliver()
     {
         Interlocked.Exchange(ref _queued, 0);
@@ -86,6 +88,18 @@ internal sealed partial class Notice : IDeviceNotifications, IEndpointNotificati
     public int OnPropertyValueChanged(nint id,PropertyKey key) => Signal();
     public int OnNotify(nint notification)
     {
+        if (_endpointVolume != null)
+        {
+            if (notification != 0 && !Volatile.Read(ref _stopped))
+            {
+                var ctx = Marshal.PtrToStructure<Guid>(notification);
+                bool muted = Marshal.ReadInt32(notification, 16) != 0;
+                float level = BitConverter.Int32BitsToSingle(Marshal.ReadInt32(notification, 20));
+                if (float.IsFinite(level))
+                    _endpointVolume(Math.Clamp((int)MathF.Round(level * 100f), 0, 100), muted, ctx);
+            }
+            return 0;
+        }
         if (_endpointMute == null) return Signal();
         if (notification != 0 && !Volatile.Read(ref _stopped))
             _endpointMute(Marshal.ReadInt32(notification, 16) != 0, Marshal.PtrToStructure<Guid>(notification));
@@ -93,8 +107,15 @@ internal sealed partial class Notice : IDeviceNotifications, IEndpointNotificati
     }
     public int OnDisplayNameChanged(nint name,nint context) => _metadata ? Signal() : 0;
     public int OnIconPathChanged(nint path,nint context) => _metadata ? Signal() : 0;
-    public int OnSimpleVolumeChanged(float level,int mute,nint context) =>
-        _stateOnly || _ignoreVolumeContext is { } own && context != 0 && Marshal.PtrToStructure<Guid>(context) == own ? 0 : Signal();
+    public int OnSimpleVolumeChanged(float level,int mute,nint context)
+    {
+        if (_stateOnly) return 0;
+        var ctx = context != 0 ? Marshal.PtrToStructure<Guid>(context) : Guid.Empty;
+        if (_ignoreVolumeContext is { } own && ctx == own) return 0;
+        if (_sessionVolume != null && !Volatile.Read(ref _stopped) && float.IsFinite(level))
+            _sessionVolume(Math.Clamp((int)MathF.Round(level * 100f), 0, 100), mute != 0, ctx);
+        return Signal();
+    }
     public int OnChannelVolumeChanged(uint count,nint levels,uint channel,nint context) => 0;
     public int OnGroupingParamChanged(nint grouping,nint context) => 0;
     public int OnStateChanged(int state) => Signal();

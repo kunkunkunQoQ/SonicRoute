@@ -437,12 +437,10 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         foreach (string? id in desired)
         {
             if (id == null || id == AndroidAudioSession.SourcePhoneOutputId) active.Add(id);
-#if SONICROUTE_PLUGINS
             else if (PluginHost.IsSink(id))
             {
                 if (PluginHost.Available(id)) active.Add(id);
             }
-#endif
             else if (AndroidOutputIdentity.IsPhoneOutput(id))
             {
                 if (PcRoutingApi.ResolvePersistentOutputId(id) is { } available) active.Add(available);
@@ -519,12 +517,9 @@ internal sealed partial class ExternalAudioBridge : IDisposable
                 session.SetMute(targetMute);
             }
             var after = session.State;
-            if (RequiresConfirmedOutput(sourceId))
-            {
-                if (!ReferenceEquals(session, FindSession(sourceId)))
-                    throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
-            }
-            else if (notify) _onChanged();
+            if (RequiresConfirmedOutput(sourceId) && !ReferenceEquals(session, FindSession(sourceId)))
+                throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
+            if (notify) _onChanged();
             return new(after.Volume, after.Muted, 1);
         }
     }
@@ -598,9 +593,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     internal async Task<ControlReply> ApplyExternalOutputsAsync(AudioAppInfo app, string[] outputs, string? preferred)
     {
-#if SONICROUTE_PLUGINS
         if (PluginHost.IsSource(app)) return new("error: unsupported_output");
-#endif
         if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
         var session = FindSession(app.ExternalSourceId);
         if (session is not IMultiOutputAudioSession multi)
@@ -696,11 +689,7 @@ internal sealed partial class ExternalAudioBridge : IDisposable
         var phone = _tryGetPhone();
         if (phone == null) return [];
         var source = menuTarget?.ExternalSourceId is { } sourceId ? phone.Sources.FindSource(sourceId) : null;
-#if SONICROUTE_PLUGINS
         if (menuTarget is { IsExternal: true } && !PluginHost.IsSource(menuTarget) && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
-#else
-        if (menuTarget is { IsExternal: true } && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
-#endif
         var devices = phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
             .OfType<AndroidDevice>().Where(d => source == null || !d.IsApp).ToArray();
         var list = new List<Endpoint>();

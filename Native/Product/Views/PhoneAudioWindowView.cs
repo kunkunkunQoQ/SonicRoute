@@ -125,7 +125,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     private bool _wired;
     private int _phoneChangePending;
 
-    internal bool HasOpenModal => (_comboPopup is { IsVisible: true }) || (_contextMenu is { IsDisposed: false, IsVisible: true }) || _inlineEdit.IsOpen;
+    internal bool HasOpenModal => (_comboPopup is { IsDisposed: false, IsVisible: true }) || (_contextMenu is { IsDisposed: false, IsVisible: true }) || _inlineEdit.IsOpen;
 
     internal PhoneAudioWindowView(
         ApplicationHost host,
@@ -431,7 +431,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     protected override void OnPanelClosing()
     {
         _inlineEdit.Close(commit: true, viaEnter: false);
-        ComboPopupWindow.Close(ref _comboPopup);
+        CloseCombo();
         CloseContextMenu();
     }
 
@@ -466,7 +466,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         else _inlineEdit.Close(commit: true, viaEnter: false);
         _inlineChanged = null;
         _inlineCommitted = null;
-        ComboPopupWindow.Close(ref _comboPopup);
+        CloseCombo();
         CloseContextMenu();
         StopMediaWatch();
         ClearArtworkState();
@@ -2363,7 +2363,13 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (items.Count == 0) return;
         CloseContextMenu();
         var (sx, sy) = DipToScreenPx(xDip, yDip);
-        _contextMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, sx, sy);
+        var menu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, sx, sy);
+        _contextMenu = menu;
+        menu.Closed += () =>
+        {
+            if (ReferenceEquals(_contextMenu, menu)) _contextMenu = null;
+            _onDeactivatedCheck?.Invoke();
+        };
     }
 
     private void CloseContextMenu()
@@ -2533,14 +2539,40 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         RefreshData();
     }
 
+    protected override bool ConsumeMouseActivationClick(int mouseMessage)
+    {
+        if (mouseMessage is not (0x0201 or 0x0203) || _comboPopup is not { IsDisposed: false, IsVisible: true } popup
+            || ViewNative.GetCursorPos(out var cursor) == 0) return false;
+        var (x, y) = ScreenToDip(cursor.X, cursor.Y);
+        if (!popup.Anchor.Contains(x, y)) return false;
+        popup.RequestClose();
+        return true;
+    }
+
     private void ShowCombo(UiRect anchorDip, IReadOnlyList<ComboChoice> choices, string selectedKey, Action<ComboChoice> onSelected)
     {
-        ComboPopupWindow.Close(ref _comboPopup);
+        CloseCombo();
         _comboPopup = ComboPopupWindow.ShowFor(_theme, this, anchorDip, choices, selectedKey, picked =>
         {
             _comboPopup = null;
             onSelected(picked);
         });
+        _comboPopup.Closed += OnComboClosed;
+        if (IsVisible) Invalidate();
+    }
+
+    private void OnComboClosed()
+    {
+        if (_comboPopup != null) _comboPopup.Closed -= OnComboClosed;
+        _comboPopup = null;
+        if (IsVisible) Invalidate();
+        _onDeactivatedCheck?.Invoke();
+    }
+
+    private void CloseCombo()
+    {
+        if (_comboPopup != null) _comboPopup.Closed -= OnComboClosed;
+        ComboPopupWindow.Close(ref _comboPopup);
     }
 
     protected override InlineEditHost ActiveEditor => _inlineEdit;

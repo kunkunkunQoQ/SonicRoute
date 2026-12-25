@@ -87,7 +87,7 @@ internal sealed class OsdWindow : LayeredWindow
 
         float width = Math.Clamp(_config.OsdWidth, 180, 600);
         float s = Math.Clamp((float)_config.OsdFontScale, 0.7f, 2f);
-        bool hasVol = _config.OsdVolumeVisualEnabled && _parsedPercent >= 0;
+        bool hasVol = _parsedPercent >= 0;
         float height = 68f * s + 2f + (hasVol ? 12f * s : 0f);
 
         bool wasVisible = IsVisible;
@@ -307,21 +307,19 @@ internal sealed class OsdWindow : LayeredWindow
         float padY = 10f * s + 1f;
 
         var surface = new UiRect(0f, 0f, widthDip, heightDip);
-#if SONICROUTE_PLUGINS
         if (!_adjusting && PluginUi.Find("osd.replace") is { } replacement)
         {
             g.PushOpacityLayer(surface,alphaFrac);
             try { if (PluginPainter.Paint(this,g,_theme,surface,replacement,_title+" · "+_text)) return; }
             finally { g.PopOpacityLayer(); }
         }
-#endif
         g.FillRoundedRect(surface, radius, _theme.SurfaceBgAlpha.WithAlphaFraction(alphaFrac));
         UiColor borderColor = (_adjusting ? _theme.Accent : _theme.Border).WithAlphaFraction(alphaFrac);
         g.DrawRoundedRect(surface, radius, borderColor, _adjusting ? 1.5f : 1f);
 
         float contentW = MathF.Max(10f, widthDip - padX * 2f);
         var titleRect = new UiRect(padX, padY, contentW, 18f * s);
-        bool hasVol = !_adjusting && _config.OsdVolumeVisualEnabled && _parsedPercent >= 0;
+        bool hasVol = !_adjusting && _parsedPercent >= 0;
         float titleReserve = 0f;
 #if SONICROUTE_HOLIDAYS
         HolidayId holidayId = _adjusting || _theme.HighContrastScrollInk != null ? HolidayId.None : HolidayCalendar.Resolve(_config);

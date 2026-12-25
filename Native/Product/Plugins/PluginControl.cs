@@ -69,10 +69,12 @@ internal sealed partial class PluginHost
         {
             case "rules":
                 return await HandleRulesAsync(args, json, token).ConfigureAwait(false);
+            case "mirror-status":
+                return await HandleMirrorStatusAsync(args).ConfigureAwait(false);
             case "mirror-gain":
                 return HandleMirrorGain(args);
             case "volume-links":
-                return HandleVolumeLinks(args, json);
+                return await HandleVolumeLinksAsync(args, json).ConfigureAwait(false);
             case "mic-mute":
                 return HandleMicMute(args, json);
             case "auto-restore":
@@ -80,7 +82,7 @@ internal sealed partial class PluginHost
             case "diagnostics":
                 return JsonSerializer.Serialize(AudioDiagnostics.Snapshot(), PluginJson.Default.DiagnosticsSnapshot);
             case "hotkeys":
-                return HandleHotkeys();
+                return await HandleHotkeysAsync().ConfigureAwait(false);
 #if SONICROUTE_PHONE
             case "bluetooth":
                 return await HandleBluetoothAsync(args, json).ConfigureAwait(false);
@@ -138,10 +140,29 @@ internal sealed partial class PluginHost
                 var updated = rule.Clone();
                 updated.Enabled = enable;
                 AutoRuleStore.Save(updated);
+                Shell?.TryPost(() => Shell.ViewSettingsChanged());
             }
             return json ? JsonSerializer.Serialize(new PluginWrite("rules." + args[0], rule.Id), PluginJson.Default.PluginWrite) : "ok";
         }
         return "error: invalid_arguments";
+    }
+
+    private async Task<string> HandleMirrorStatusAsync(string[] args)
+    {
+        if (args.Length != 1) return "error: invalid_arguments";
+        string raw = args[0];
+        int pid = 0;
+        if (int.TryParse(raw, NumberStyles.None, CultureInfo.InvariantCulture, out int directPid) && directPid > 0)
+            pid = directPid;
+        else if (raw.StartsWith("app:", StringComparison.OrdinalIgnoreCase) && int.TryParse(raw.AsSpan(4), NumberStyles.None, CultureInfo.InvariantCulture, out int appPid) && appPid > 0)
+            pid = appPid;
+        else if (raw.StartsWith("windows:", StringComparison.OrdinalIgnoreCase) && int.TryParse(raw.AsSpan(8), NumberStyles.None, CultureInfo.InvariantCulture, out int winPid) && winPid > 0)
+            pid = winPid;
+        else if (ResolveTargetApp(raw) is { IsExternal: false, ProcessId: > 0 } app)
+            pid = (int)app.ProcessId;
+        if (pid <= 0) return "error: unavailable";
+        var reply = await _audio.ExecuteAsync(new("mirror-status", [pid.ToString(CultureInfo.InvariantCulture)])).ConfigureAwait(false);
+        return reply.Text;
     }
 
     private string HandleMirrorGain(string[] args)
@@ -174,24 +195,33 @@ internal sealed partial class PluginHost
         return JsonSerializer.Serialize(applied, PluginJson.Default.MirrorGainState);
     }
 
-    private string HandleVolumeLinks(string[] args, bool json)
+    private async Task<string> HandleVolumeLinksAsync(string[] args, bool json)
     {
         var config = Config;
         if (args.Length == 0 || args is ["list"])
         {
-            var snapshot = config.PlaybackVolumeLinks?.ToDictionary(k => k.Key, v => v.Value.ToArray(), StringComparer.OrdinalIgnoreCase)
-                ?? new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
-            return JsonSerializer.Serialize(snapshot, PluginJson.Default.DictionaryStringStringArray);
+            Dictionary<string, string[]>? snapshot = null;
+            await OnUiAsync(() =>
+            {
+                snapshot = config.PlaybackVolumeLinks?.ToDictionary(k => k.Key, v => v.Value.ToArray(), StringComparer.OrdinalIgnoreCase)
+                    ?? new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+            }).ConfigureAwait(false);
+            return JsonSerializer.Serialize(snapshot ?? new(StringComparer.OrdinalIgnoreCase), PluginJson.Default.DictionaryStringStringArray);
         }
         if (args is ["clear", var clearScope])
         {
             if (string.IsNullOrWhiteSpace(clearScope)) return "error: invalid_scope";
-            if (config.PlaybackVolumeLinks != null && config.PlaybackVolumeLinks.Remove(clearScope))
+            bool saved = true;
+            await OnUiAsync(() =>
             {
-                if (config.PlaybackVolumeLinks.Count == 0) config.PlaybackVolumeLinks = null;
-                if (!ConfigService.TryCommit(config)) return "error: save_failed";
-                Shell?.TryPost(() => Shell.ViewSettingsChanged());
-            }
+                if (config.PlaybackVolumeLinks != null && config.PlaybackVolumeLinks.Remove(clearScope))
+                {
+                    if (config.PlaybackVolumeLinks.Count == 0) config.PlaybackVolumeLinks = null;
+                    saved = ConfigService.TryCommit(config);
+                    if (saved) Shell?.ViewSettingsChanged();
+                }
+            }).ConfigureAwait(false);
+            if (!saved) return "error: save_failed";
             return json ? JsonSerializer.Serialize(new PluginWrite("volume-links.clear", clearScope), PluginJson.Default.PluginWrite) : "ok";
         }
         if (args is ["set", var scope, .. var outputs] && outputs.Length is >= 2 and <= 32)
@@ -199,10 +229,15 @@ internal sealed partial class PluginHost
             if (string.IsNullOrWhiteSpace(scope) || scope.Length > 512) return "error: invalid_scope";
             var clean = outputs.Where(o => !string.IsNullOrWhiteSpace(o)).Select(o => o.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
             if (clean.Length < 2) return "error: invalid_outputs";
-            config.PlaybackVolumeLinks ??= new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
-            config.PlaybackVolumeLinks[scope] = clean;
-            if (!ConfigService.TryCommit(config)) return "error: save_failed";
-            Shell?.TryPost(() => Shell.ViewSettingsChanged());
+            bool saved = true;
+            await OnUiAsync(() =>
+            {
+                config.PlaybackVolumeLinks ??= new Dictionary<string, string[]>(StringComparer.OrdinalIgnoreCase);
+                config.PlaybackVolumeLinks[scope] = clean;
+                saved = ConfigService.TryCommit(config);
+                if (saved) Shell?.ViewSettingsChanged();
+            }).ConfigureAwait(false);
+            if (!saved) return "error: save_failed";
             return json ? JsonSerializer.Serialize(new PluginWrite("volume-links.set", scope), PluginJson.Default.PluginWrite) : "ok";
         }
         return "error: invalid_arguments";
@@ -245,26 +280,29 @@ internal sealed partial class PluginHost
         return "error: invalid_arguments";
     }
 
-    private string HandleHotkeys()
+    private async Task<string> HandleHotkeysAsync()
     {
-        var config = Config;
-        var statuses = Shell?.HotkeyStatuses ?? new Dictionary<string, string>(StringComparer.Ordinal);
         var list = new List<PluginHotkeyInfo>();
-        foreach (string action in HotkeyActions.All)
+        await OnUiAsync(() =>
         {
-            if (!config.ExperimentalMic && action is HotkeyActions.ActSwitchInput or HotkeyActions.ActSwitchAllInput) continue;
-            string configured = config.Hotkeys.TryGetValue(action, out var v) ? v : HotkeyActions.Defaults.GetValueOrDefault(action, "");
-            string active = statuses.GetValueOrDefault(action, "");
-            bool conflict = !string.IsNullOrWhiteSpace(configured) && string.IsNullOrEmpty(active);
-            list.Add(new(action, configured, active, conflict));
-        }
-        foreach (var rule in AutoRuleStore.ReadSnapshot().Rules ?? [])
-        {
-            if (!rule.Enabled || rule.Trigger != AutoRuleTrigger.Hotkey || string.IsNullOrWhiteSpace(rule.Hotkey)) continue;
-            string key = AutoRuleService.HotkeyPrefix + rule.Id;
-            string active = statuses.GetValueOrDefault(key, "");
-            list.Add(new(key, rule.Hotkey, active, string.IsNullOrEmpty(active)));
-        }
+            var config = Config;
+            var statuses = Shell?.HotkeyStatuses ?? new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (string action in HotkeyActions.All)
+            {
+                if (!config.ExperimentalMic && action is HotkeyActions.ActSwitchInput or HotkeyActions.ActSwitchAllInput) continue;
+                string configured = config.Hotkeys.TryGetValue(action, out var v) ? v : HotkeyActions.Defaults.GetValueOrDefault(action, "");
+                string active = statuses.GetValueOrDefault(action, "");
+                bool conflict = !string.IsNullOrWhiteSpace(configured) && string.IsNullOrEmpty(active);
+                list.Add(new(action, configured, active, conflict));
+            }
+            foreach (var rule in AutoRuleStore.ReadSnapshot().Rules ?? [])
+            {
+                if (!rule.Enabled || rule.Trigger != AutoRuleTrigger.Hotkey || string.IsNullOrWhiteSpace(rule.Hotkey)) continue;
+                string key = AutoRuleService.HotkeyPrefix + rule.Id;
+                string active = statuses.GetValueOrDefault(key, "");
+                list.Add(new(key, rule.Hotkey, active, string.IsNullOrEmpty(active)));
+            }
+        }).ConfigureAwait(false);
         return JsonSerializer.Serialize(list.ToArray(), PluginJson.Default.PluginHotkeyInfoArray);
     }
 
@@ -299,26 +337,37 @@ internal sealed partial class PluginHost
         if (Shell == null) return "error: unavailable";
         if (args.Length == 0 || args is ["status"])
         {
-            var ap = Shell.HasAirPlay ? Shell.AirPlay : null;
-            var st = ap?.Status;
-            bool enabled = ap?.Enabled ?? Shell.ExternalAudioSettings.AirPlayEnabled;
-            var info = new PluginAirPlayStatus(
-                enabled,
-                (st?.Stage ?? SonicRoute.AirPlay.AirPlayStage.Off).ToString().ToLowerInvariant(),
-                st?.Name, st?.Sender, st?.SenderId,
-                st?.Mirroring ?? false, st?.MirrorAudioUnavailable ?? false,
-                st?.Topmost ?? false, st?.Fullscreen ?? false,
-                st?.Metadata?.Title, st?.Metadata?.Artist,
-                st?.AudioCodec, st?.AudioSampleRate, st?.AudioBits, st?.VideoCodec);
-            return JsonSerializer.Serialize(info, PluginJson.Default.PluginAirPlayStatus);
+            PluginAirPlayStatus? info = null;
+            await OnUiAsync(() =>
+            {
+                var ap = Shell.HasAirPlay ? Shell.AirPlay : null;
+                var st = ap?.Status;
+                bool enabled = ap?.Enabled ?? Shell.ExternalAudioSettings.AirPlayEnabled;
+                info = new PluginAirPlayStatus(
+                    enabled,
+                    (st?.Stage ?? SonicRoute.AirPlay.AirPlayStage.Off).ToString().ToLowerInvariant(),
+                    st?.Name, st?.Sender, st?.SenderId,
+                    st?.Mirroring ?? false, st?.MirrorAudioUnavailable ?? false,
+                    st?.Topmost ?? false, st?.Fullscreen ?? false,
+                    st?.Metadata?.Title, st?.Metadata?.Artist,
+                    st?.AudioCodec, st?.AudioSampleRate, st?.AudioBits, st?.VideoCodec);
+            }).ConfigureAwait(false);
+            return info == null ? "error: unavailable" : JsonSerializer.Serialize(info, PluginJson.Default.PluginAirPlayStatus);
         }
-        switch (args)
+        Task? pending = null;
+        string? err = null;
+        await OnUiAsync(() =>
         {
-            case ["enable"]: await Shell.AirPlay.SetReceivingAsync(Config, enabled: true).ConfigureAwait(false); break;
-            case ["disable"]: if (Shell.HasAirPlay) await Shell.AirPlay.SetReceivingAsync(Config, enabled: false).ConfigureAwait(false); break;
-            case ["disconnect"]: if (Shell.HasAirPlay) Shell.AirPlay.Disconnect(); break;
-            default: return "error: invalid_arguments";
-        }
+            switch (args)
+            {
+                case ["enable"]: pending = Shell.AirPlay.SetReceivingAsync(Config, enabled: true); break;
+                case ["disable"]: if (Shell.HasAirPlay) pending = Shell.AirPlay.SetReceivingAsync(Config, enabled: false); break;
+                case ["disconnect"]: if (Shell.HasAirPlay) Shell.AirPlay.Disconnect(); break;
+                default: err = "error: invalid_arguments"; break;
+            }
+        }).ConfigureAwait(false);
+        if (err != null) return err;
+        if (pending != null) await pending.ConfigureAwait(false);
         return json ? JsonSerializer.Serialize(new PluginWrite("airplay." + args[0], "ok"), PluginJson.Default.PluginWrite) : "ok";
     }
 

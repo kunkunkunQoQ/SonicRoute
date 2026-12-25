@@ -467,7 +467,7 @@ function Get-OrGenerateChangelog {
     [void]$sb.AppendLine("| --- | --- | --- |")
     $runtimeRequirement = if ($includesLegacy) { '需匹配架构的 [.NET 10 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/10.0)' } else { '内置 .NET 10 Native AOT 运行时' }
     foreach ($edition in @('Full','Lite')) {
-        $feature = if ($edition -eq 'Full') { 'Windows 本机音频、Android 互联与 AirPlay' } else { 'Windows 本机音频' }
+        $feature = if ($edition -eq 'Full') { 'Windows 本机音频、Windows Link、蓝牙接收、Android 互联与 AirPlay' } else { 'Windows 本机音频' }
         $links = foreach ($variant in ($matrix | Where-Object { $_.Edition -ceq $edition })) {
             $architecture = if ($variant.Architecture -eq 'arm64') { 'ARM64（实验）' } else { $variant.Architecture }
             "[$architecture]($downloadUrl/$($variant.Asset))"
@@ -929,9 +929,9 @@ if ($Stage -in @('Preflight', 'Publish', 'FullPipeline')) {
 # Stage: Build
 if ($Stage -in @('Build', 'FullPipeline')) {
     if (!$SkipBuild) {
-        Write-Host "==> [Build] Invoking Build-PortableRelease.ps1 for the v$version Stable release matrix (plugins excluded)..." -ForegroundColor Cyan
+        Write-Host "==> [Build] Invoking Build-PortableRelease.ps1 for the v$version release matrix..." -ForegroundColor Cyan
         $buildScript = Join-Path $PSScriptRoot 'Build-PortableRelease.ps1'
-        & $buildScript -OutputDirectory $OutputDirectory -Channel Stable
+        & $buildScript -OutputDirectory $OutputDirectory
         if ($LASTEXITCODE -ne 0) {
             throw "Build-PortableRelease.ps1 failed with exit code $LASTEXITCODE"
         }

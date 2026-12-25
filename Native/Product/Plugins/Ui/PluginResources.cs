@@ -22,7 +22,7 @@ internal sealed partial class PluginUi
 
     private bool _prompting;
     private long _nextPrompt;
-    private PluginPromptWindow? _activePrompt;
+    private LayeredWindow? _activePrompt;
     private void CloseActivePrompt()
     {
         var p = _activePrompt;
@@ -75,17 +75,150 @@ internal sealed partial class PluginUi
             value = uri.AbsoluteUri;
         }
         _prompting = true;
-        try
+        var confirmTheme = UiThemePalette.Resolve(Host.Config);
+        _activePrompt = PluginConfirmWindow.Show(confirmTheme, Host.PluginWindow.Handle, Title, value, ok =>
         {
-            bool ok = NativeDialogs.Confirm(Host.PluginWindow.Handle, Title, value) && Online;
-            if (ok && open)
+            _activePrompt = null;
+            _prompting = false;
+            _nextPrompt = Environment.TickCount64 + 1000;
+            bool accepted = ok && Online;
+            if (accepted && open)
             {
-                if (directory) PluginFiles.Safe(value);
-                using var process = Process.Start(new ProcessStartInfo(value) { UseShellExecute = true });
+                try
+                {
+                    if (directory) PluginFiles.Safe(value);
+                    using var process = Process.Start(new ProcessStartInfo(value) { UseShellExecute = true });
+                }
+                catch (Exception ex)
+                {
+                    slot.Log = ex.Message;
+                    accepted = false;
+                }
             }
-            Send(new("reply", Id: f.Id, Ok: ok));
+            if (Online) Send(new("reply", Id: f.Id, Ok: accepted));
+        });
+    }
+}
+
+internal sealed class PluginConfirmWindow : LayeredWindow
+{
+    private const float DialogWidth = 380f, Pad = 18f, BtnH = 32f;
+    private UiThemePalette _theme;
+    private readonly string _title, _message;
+    private readonly Action<bool> _onDone;
+    private readonly UiHitMap _hit = new();
+    private string? _hover, _pressed;
+    private bool _done;
+
+    private PluginConfirmWindow(UiThemePalette theme, nint owner, string title, string message, Action<bool> onDone)
+        : base(DialogWidth, 150f, DialogWidth, 130f)
+    {
+        _theme = theme;
+        _title = title;
+        _message = message;
+        _onDone = onDone;
+        OwnerHandle = owner;
+        TopMost = true;
+        ToolWindow = true;
+        DestroyOnClose = true;
+    }
+
+    internal static PluginConfirmWindow Show(UiThemePalette theme, nint owner, string title, string message, Action<bool> onDone)
+    {
+        var msgSize = D2dSharedContext.Instance.MeasureText(message, UiMetrics.FontFamily, 12.5f, 400, DialogWidth - 2 * Pad, 180f, true);
+        float msgH = Math.Clamp(MathF.Ceiling(msgSize.Height), 20f, 180f);
+        float h = Pad + 24f + 10f + msgH + 18f + BtnH + Pad;
+        var win = new PluginConfirmWindow(theme, owner, title, message, onDone);
+        GetMonitorWorkAreaForWindow(owner, out int ml, out int mt, out int mr, out int mb, out uint dpi);
+        float scale = dpi / 96f;
+        int wp = (int)MathF.Ceiling(DialogWidth * scale), hp = (int)MathF.Ceiling(h * scale);
+        win.SetBoundsPx(ml + Math.Max(0, (mr - ml - wp) / 2), mt + Math.Max(0, (mb - mt - hp) / 2), DialogWidth, h);
+        win.Show(activate: true);
+        return win;
+    }
+
+    protected override string GetWindowTitle() => _title;
+    protected override UiHitMap InputMap => _hit;
+
+    internal override void ApplyTheme(UiThemePalette theme)
+    {
+        _theme = theme;
+        Invalidate();
+    }
+
+    protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
+    {
+        _hit.Clear();
+        var outer = new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f);
+        g.FillRoundedRect(outer, UiMetrics.CardCornerRadius, _theme.SurfaceBg);
+        g.DrawRoundedRect(outer, UiMetrics.CardCornerRadius, _theme.Border, 1f);
+
+        g.DrawText(_title, new(Pad, Pad, widthDip - 2 * Pad - 28f, 24f), _theme.TextPrimary, 14f, 600);
+        UiPrimitives.DrawGhostIconButton(g, _theme, _hit, "confirm.close", new(widthDip - Pad - 24f, Pad, 24f, 24f), UiIcon.Close);
+
+        float msgY = Pad + 34f;
+        float btnY = heightDip - Pad - BtnH;
+        float msgH = MathF.Max(20f, btnY - 18f - msgY);
+        g.DrawText(_message, new(Pad, msgY, widthDip - 2 * Pad, msgH), _theme.TextSecondary, 12.5f, 400,
+            UiTextAlign.Leading, UiVertAlign.Top, wrap: true, ellipsis: true);
+
+        const float btnW = 84f;
+        var okRect = new UiRect(widthDip - Pad - btnW, btnY, btnW, BtnH);
+        var cancelRect = new UiRect(okRect.X - 8f - btnW, btnY, btnW, BtnH);
+        UiPrimitives.DrawSecondaryButton(g, _theme, _hit, "confirm.cancel", cancelRect, L10n.T("Auto.Cancel"), fontSize: 12.5f);
+        UiPrimitives.DrawAccentButton(g, _theme, _hit, "confirm.ok", okRect, L10n.T("Color.Confirm"), fontSize: 12.5f);
+    }
+
+    protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
+    {
+        var hit = _hit.HitTest(xDip, yDip);
+        _hover = hit?.Id;
+        if (_hit.UpdateHover(xDip, yDip)) Invalidate();
+        SetCursorKind(hit?.Cursor ?? UiCursorKind.Arrow);
+    }
+
+    protected override void OnPointerDown(UiPointerEventArgs e)
+    {
+        if (e.Button != UiMouseButton.Left) return;
+        _pressed = _hit.HitTest(e.X, e.Y)?.Id;
+        _hit.Preview(_hover, _pressed);
+        Invalidate();
+    }
+
+    protected override void OnPointerUp(UiPointerEventArgs e)
+    {
+        if (e.Button != UiMouseButton.Left) return;
+        string? pressed = _pressed;
+        _pressed = null;
+        _hit.Preview(_hover, null);
+        Invalidate();
+        if (pressed == null || _hit.HitTest(e.X, e.Y)?.Id != pressed) return;
+        switch (pressed)
+        {
+            case "confirm.ok": Finish(true); break;
+            case "confirm.cancel": case "confirm.close": Finish(false); break;
         }
-        finally { _prompting = false; _nextPrompt = Environment.TickCount64 + 1000; }
+    }
+
+    protected override bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
+    {
+        if (vk == 0x1B) { Finish(false); return true; }
+        if (vk == 0x0D) { Finish(true); return true; }
+        return false;
+    }
+
+    protected override void OnClosed()
+    {
+        Finish(false);
+        base.OnClosed();
+    }
+
+    private void Finish(bool ok)
+    {
+        if (_done) return;
+        _done = true;
+        if (Handle != 0) CloseWindow();
+        _onDone(ok);
     }
 }
 

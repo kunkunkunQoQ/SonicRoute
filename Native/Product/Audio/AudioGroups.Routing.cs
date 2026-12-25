@@ -514,9 +514,7 @@ internal sealed partial class AudioGroups
         // Resolve each phone once. A disconnect between two lookups must not
         // substitute a different primary or pass a null sink to the route writer.
         string? Resolve(string id) => AudioService.IsSystemDefault(id) ? outputs.Count != 0 ? id : null
-#if SONICROUTE_PLUGINS
             : PluginHost.IsSink(id) ? PluginHost.Available(id) ? id : null
-#endif
             : PcRoutingApi.IsPhoneOutputDevice(id) ? Runtime(id) : outputs.Contains(id) ? id : null;
         var resolved = desired.Select(Resolve).ToArray();
         string? primary = resolved[0];
@@ -529,7 +527,7 @@ internal sealed partial class AudioGroups
             ready = ready.Where(id => Ids.Equals(id, primary) ||
                 !SamePlaybackEndpoint(id, primary, currentDefault)).ToArray();
         }
-        if (primary == null || ready.All(PcRoutingApi.IsPhoneOutputDevice) && !complete)
+        if (primary == null || ready.All(id => PcRoutingApi.IsPhoneOutputDevice(id) || PluginHost.IsSink(id)) && !complete)
         {
             string? actual = audio.ReadDeviceRoute(pid, Flow.Render);
             if (!PcRoutingApi.IsPhoneOutputDevice(actual) && LocalAppOutputMirrors.GetExtraOutputs(pid).Length != 0)

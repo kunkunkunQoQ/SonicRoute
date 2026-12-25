@@ -40,6 +40,8 @@ public sealed class BenchmarkRunConfig
     public string? SourceEndpoint { get; set; }
     public string? SinkEndpoints { get; set; }
     public bool SkipReferenceChain { get; set; }
+    public bool ExperimentalEndpointLoopback { get; set; }
+    public bool InSourceLoopback { get; set; }
     public string? GenericArgs { get; set; }
     public bool AllowDesktopInteraction { get; set; }
     public bool ExportCsv { get; set; }
@@ -104,6 +106,8 @@ public sealed class BenchmarkRunConfig
         if (!string.IsNullOrWhiteSpace(SourceEndpoint)) parts.AddRange(["--source-endpoint", Quote(SourceEndpoint)]);
         if (!string.IsNullOrWhiteSpace(SinkEndpoints)) parts.AddRange(["--sink-endpoints", Quote(SinkEndpoints)]);
         if (SkipReferenceChain) parts.Add("--skip-reference-chain");
+        if (ExperimentalEndpointLoopback) parts.Add("--endpoint-loopback");
+        if (InSourceLoopback) parts.Add("--in-source-loopback");
         if (!string.IsNullOrWhiteSpace(GenericArgs)) parts.AddRange(["--args", Quote(GenericArgs)]);
         if (AllowDesktopInteraction) parts.Add("--allow-desktop-interaction");
         if (ExportCsv) parts.Add("--csv");

@@ -216,25 +216,14 @@ internal sealed partial class AppsPageView
         if (c == null) { ToggleSelectedAppMute(); return; }
         if (!_sources.Contains(c) || c.App.IsExternalOffline || c.Volume < 0) return;
         c.Muted = !c.Muted;
-        BatchToggleMute([c.App], c.Muted);
+        _mutedByIdentity[c.App.Identity] = c.Muted;
+        if (c.App.Identity == _selectedIdentity) _selectedMuted = c.Muted;
         _actions.Invalidate();
+        _actions.Host.ToggleAppMute(c.App, FeedbackKind.AppsWarning);
     }
 
     private void SetCardGain(SourceCard? card, string device, int? level = null, bool toggle = false, int? max = null, bool persist = true)
     {
-        var app = card?.App ?? _selectedApp;
-        if (max == null && app is { IsExternalOffline: false } && _actions.Host.Audio.HasAppLinks &&
-            (card == null || _sources.Contains(card) && !card.Standby.Contains(device)))
-        {
-            var pending = (card?.Gain(device) ?? GetForwardGain(device)).WithChange(level, null, toggle, null);
-            if (card != null) card.Gains[device] = pending;
-            else _mirrorGains[device] = pending;
-            ++_mirrorGainRevision;
-            if (level.HasValue) _actions.Host.QueueForwardVolume(app, device, pending.VolumePercent);
-            else _actions.Host.SubmitPanelAudio(() => _actions.Host.Audio.SetMirrorGain(app, device, toggleMute: toggle));
-            _actions.Invalidate();
-            return;
-        }
         if (card == null)
         {
             ChangeForwardGain(device, level, toggle, max, persist);
@@ -253,11 +242,25 @@ internal sealed partial class AppsPageView
             _actions.ShowNotice(L10n.T("Group.OriginalGain"));
             return;
         }
+        if (max == null && !card.App.IsExternalOffline)
+        {
+            card.Gains[device] = gain;
+            ++_mirrorGainRevision;
+            if (level.HasValue)
+                _actions.Host.QueueForwardVolume(card.App, device, gain.VolumePercent, persist: persist, FeedbackKind.AppsWarning);
+            else if (toggle)
+                _actions.Host.ToggleForwardMute(card.App, device, FeedbackKind.AppsWarning);
+            _actions.Invalidate();
+            return;
+        }
         GroupForward[]? Edit(GroupForward[]? outputs) =>
             outputs?.Select(f => IdCmp.Equals(id, f.Id) ? f with { Gain = gain } : f).ToArray();
         if (card.Bus) Groups.Change(card.App.AudioGroupId!, g => g with { Forwards = Edit(g.Forwards) }, gains: true);
         else if (card.Member is { } m) Groups.ChangeMember(m.Key, v => v with { Forwards = Edit(v.Forwards) }, gains: true);
         card.Gains[device] = gain;
+        ++_mirrorGainRevision;
+        _actions.Host.Audio.PublishVolumeUpdate(VolumeUpdate.Forward(card.App.Identity, device,
+            new(gain.VolumePercent, gain.Muted, 1) { Maximum = gain.MaximumVolumePercent }));
         _actions.Invalidate();
     }
 
@@ -277,10 +280,8 @@ internal sealed partial class AppsPageView
         if (app.AudioGroupId != null) return;
         if (app.IsExternalOffline && saved != null)
             ObservePrimary(Task.Run(async () => await Groups.SelectAppAsync(app, target, null, saved) ?? new ControlReply("error: stale_route")));
-#if SONICROUTE_PLUGINS
         else if (PluginHost.IsSource(app))
             ObservePrimary(QueueExternalOutputs(app, [target], target));
-#endif
 #if SONICROUTE_PHONE
         else if (app.IsExternal && _actions.Host.Audio.ExternalAudio is { } bridge)
             ObservePrimary(Task.Run(() => bridge.SetExternalOutputAsync(app, target)));

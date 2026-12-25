@@ -11,7 +11,6 @@ internal sealed class UiMenuItem
     internal string AccessibleId => _accessibleId ??= "menu.item." + System.Threading.Interlocked.Increment(ref _nextAccessibleId);
     internal bool MatchesAccessibleId(string id) => _accessibleId == id;
     internal bool? CheckedState => _checked;
-#if SONICROUTE_PLUGINS
     internal Product.PluginView? PluginView { get; init; }
     internal Product.PluginView? PluginSource { get; init; }
     internal string PluginContext { get; init; } = "";
@@ -92,7 +91,6 @@ internal sealed class UiMenuItem
         }
         return list;
     }
-#endif
     public string Text { get; set; } = "";
     public Action? Click { get; init; }
     public bool IsSeparator { get; init; }
@@ -197,7 +195,6 @@ internal sealed class PopupMenuWindow : LayeredWindow
         Place();
     }
 
-#if SONICROUTE_PLUGINS
     internal void RemoveExpiredPluginItems()
     {
         if (_items.RemoveAll(item => (item.PluginView ?? item.PluginSource) is { } page && (page.Disposed || !page.Client.Online)) > 0)
@@ -208,7 +205,6 @@ internal sealed class PopupMenuWindow : LayeredWindow
             if (_items.Count==0) CloseWindow(); else Place();
         }
     }
-#endif
 
     public void UpdateItem(UiMenuItem previous, UiMenuItem next)
     {
@@ -354,13 +350,11 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 g.DrawLine(r.X + 4f, sy, r.Right - 4f, sy, _theme.Border, 1f, roundCaps: false);
                 continue;
             }
-#if SONICROUTE_PLUGINS
             if (item.PluginView is { } page)
             {
                 Product.PluginPainter.Paint(this,g,_theme,r,page,item.PluginContext,view);
                 continue;
             }
-#endif
             bool highlighted = i == _hoverIndex || i == _focusedIndex || i == _openSubIndex;
             if (highlighted && item.CanSelect)
                 g.FillRoundedRect(r, UiMetrics.ControlRadius(4), _theme.NavHover);
@@ -391,11 +385,8 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 else if (item.IconPath != null || item.Icon is UiIcon)
                 {
                     var glyphBox = new UiRect(label.X, r.CenterY - 7f, 14f, 14f);
-#if SONICROUTE_PLUGINS
                     if (item.IconPath is { } trayPath) Product.PluginPainter.DrawVector(g, trayPath, glyphBox, color, 1.1f);
-                    else
-#endif
-                    if (item.Icon is UiIcon trayGlyph) g.DrawIcon(trayGlyph, glyphBox, color, 1.8f);
+                    else if (item.Icon is UiIcon trayGlyph) g.DrawIcon(trayGlyph, glyphBox, color, 1.8f);
                     label = new(label.X + 20f, label.Y, MathF.Max(1f, label.Width - 20f), label.Height);
                 }
                 if (mark != null)
@@ -416,11 +407,8 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 UiColor icCol = !item.Enabled ? _theme.TextSecondary.WithAlphaFraction(0.55f)
                     : highlighted ? _theme.Accent : _theme.TextSecondary;
                 var glyph = new UiRect(r.X + 7f, r.CenterY - 7f, 14f, 14f);
-#if SONICROUTE_PLUGINS
                 if (item.IconPath is { } path) Product.PluginPainter.DrawVector(g, path, glyph, icCol, 1.1f);
-                else
-#endif
-                if (item.Icon is UiIcon ic) g.DrawIcon(ic, glyph, icCol, 1.8f);
+                else if (item.Icon is UiIcon ic) g.DrawIcon(ic, glyph, icCol, 1.8f);
             }
             UiColor fg = !item.Enabled
                 ? _theme.TextSecondary.WithAlphaFraction(0.55f)
@@ -589,7 +577,11 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
-        if (!active && _parentMenu == null && !_closingAll) CloseChain();
+        if (!active && _parentMenu == null && !_closingAll && PluginInput?.HasOpenPopup != true)
+        {
+            _closingAll = true;
+            PostCloseWindow();
+        }
     }
 
     protected override void PerformAccessibleItem(string id, bool activate)
@@ -631,7 +623,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     private void ActivateItem(int idx)
     {
-        if (idx < 0 || idx >= _items.Count) return;
+        if (_closingAll || idx < 0 || idx >= _items.Count) return;
         var item = _items[idx];
         if (!item.CanSelect) return;
         if (item.HasSubmenu)

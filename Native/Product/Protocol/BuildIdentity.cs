@@ -22,9 +22,4 @@ internal static class BuildIdentity
     internal const string Edition = "Lite";
     public const string DisplayName = "SonicRoute Lite";
 #endif
-#if SONICROUTE_PLUGINS
-    internal const bool PluginsEnabled = true;
-#else
-    internal const bool PluginsEnabled = false;
-#endif
 }

@@ -154,6 +154,95 @@ internal static class PluginUiChecks
             reject(()=>surface.Present(0,int.MaxValue,1,2,1),"overflowing dirty rectangle");
             reject(()=>surface.Present(0,3,2,2,1),"dirty rectangle beyond stride");
         }
+        // SIMD premultiply & unaligned dirty rect stress across odd/boundary widths
+        foreach (int w in new[] { 1, 3, 5, 7, 15, 16, 17, 33, 65 })
+        {
+            using var surf = new PluginSurface(w, 4);
+            using var mmf = MemoryMappedFile.OpenExisting(surf.Name);
+            using var acc = mmf.CreateViewAccessor();
+            int stride = w * 4;
+            for (int y = 0; y < 4; y++)
+                for (int x = 0; x < w; x++)
+                    acc.Write(y * stride + x * 4, 0x40_FF_80_20u); // A=0x40, R=0xFF->0x40, G=0x80->0x40, B=0x20->0x20
+            check(surf.Present(0, 0, 0, w, 4), "SIMD surface initial present w=" + w);
+            for (int p = 0; p < w * 4 * 4; p += 4)
+                if (surf.Pixels[p] != 0x20 || surf.Pixels[p + 1] != 0x40 || surf.Pixels[p + 2] != 0x40 || surf.Pixels[p + 3] != 0x40)
+                    throw new Exception($"SIMD clamp failed w={w} off={p}");
+            check(!surf.Present(0, 0, 0, w, 4), "SIMD surface unchanged returns false w=" + w);
+            if (w >= 7)
+            {
+                acc.Write(1 * stride + 2 * 4, 0x90_AA_BB_CCu);
+                check(surf.Present(0, 1, 1, 5, 2) && !surf.Present(0, 1, 1, 5, 2) &&
+                    surf.Pixels[1 * stride + 2 * 4] == 0x90 && surf.Pixels[1 * stride + 2 * 4 + 3] == 0x90,
+                    "SIMD surface unaligned dirty rect w=" + w);
+            }
+        }
+        // Dynamic optionsBind, slider log/step & high range, file_picker sanitization
+        var dynTree = new PluginUiTree(Json("""
+            {"state":{"opts":"[\"One\",\"Two\"]","freq":"1000"},
+             "root":{"type":"column","children":[
+                {"type":"select","id":"sel","optionsBind":"opts","$bind":"pick"},
+                {"type":"tabs","id":"tab","optionsBind":"opts","$bind":"pick"},
+                {"type":"slider","id":"freq","min":20,"max":20000,"scale":"log","step":10,"$bind":"freq"}]}}
+            """), false);
+        var dynRoot = dynTree.Root;
+        check(dynTree.Root.Children[0].ResolveDynamicOptions(dynTree) is ["One", "Two"], "initial optionsBind parsed");
+        check(dynTree.Patch(Json("""{"opts":"[\"Alpha\",\"Beta\",\"Gamma\"]"}""")) && dynTree.Root == dynRoot &&
+            dynTree.Root.Children[0].ResolveDynamicOptions(dynTree) is ["Alpha", "Beta", "Gamma"] &&
+            dynTree.Root.Children[1].ResolveSegments(dynTree)?.Length == 3,
+            "optionsBind updates dynamically without rebuilding tree");
+        // Malformed optionsBind filters out nested objects/arrays/control chars safely
+        dynTree.Patch(Json("""{"opts":"[\"Good\",{\"bad\":1},[2],\"bad\\nctrl\",null,42]"}"""));
+        check(dynTree.Root.Children[0].ResolveDynamicOptions(dynTree) is ["Good", "42"],
+            "optionsBind strips non-scalar JSON values and control characters");
+        var (sMin, sMax, sStep, sLog) = PluginInput.SliderRange(dynTree.Root.Children[2].Data);
+        check(sMin == 20 && sMax == 20000 && sStep == 10 && sLog &&
+            MathF.Abs(PluginInput.RatioToValue(0.5f, sMin, sMax, 0, sLog) - MathF.Sqrt(20f * 20000f)) < 0.5f &&
+            MathF.Abs(PluginInput.ValueToRatio(MathF.Sqrt(20f * 20000f), sMin, sMax, sLog) - 0.5f) < 0.001f &&
+            PluginInput.RatioToValue(0.5f, 0, 100, 5, false) == 50f,
+            "slider range >10000, logarithmic scale and step quantization");
+        check(PluginInput.SanitizeFileFilter("WAV (*.wav)|*.wav|All (*.*)|*.*") == "WAV (*.wav)|*.wav|All (*.*)|*.*" &&
+            PluginInput.SanitizeFileFilter("broken") == "*.*|*.*" &&
+            PluginInput.SanitizeFileFilter("bad\n|*.wav") == "*.*|*.*" &&
+            PluginInput.SanitizeDefaultExt(".wav") == "wav" && PluginInput.SanitizeDefaultExt("a/b") == "",
+            "file_picker filter and defaultExt sanitization");
+        // Stereo out-of-phase capture & analysis (must NOT cancel to 0!)
+        using (var stereoCap = new PluginCapture("plugin:demo/out"))
+        {
+            float[] antiPhase = new float[1024];
+            for (int i = 0; i < 512; i++) { float s = 0.8f * MathF.Sin(i * 16 * MathF.PI / 512); antiPhase[2 * i] = s; antiPhase[2 * i + 1] = -s; }
+            stereoCap.Write(antiPhase);
+            float[] mBuf = new float[512], lBuf = new float[512], rBuf = new float[512];
+            stereoCap.MixStereo(mBuf, lBuf, rBuf);
+            var stTrack = new PluginAnalysis.Track(new("plugin:demo/out")) { Fft = true };
+            stTrack.ReadStereo(mBuf, lBuf, rBuf, new Complex[512]);
+            check(stTrack.Level > 0.78f && stTrack.LevelL > 0.78f && stTrack.LevelR > 0.78f &&
+                stTrack.Rms > 0.5f && stTrack.Bins[1] > 0.7f,
+                "out-of-phase stereo preserves L/R peak, RMS and spectrum");
+        }
+        // Logarithmic spectrum separation: 100 Hz vs 8000 Hz at 48 kHz / 4096 pt
+        var logTarget = AnalysisTarget.Parse("system", Json("""{"fftSize":4096,"bands":32,"scale":"log"}"""));
+        check(logTarget.LogScale, "AnalysisTarget parses scale:log");
+        reject(() => AnalysisTarget.Parse("system", Json("""{"scale":"cubic"}""")), "reject invalid spectrum scale");
+        var lowSig = Enumerable.Range(0, 4096).Select(i => (float)Math.Sin(2 * Math.PI * 100.0 * i / 48000.0)).ToArray();
+        var highSig = Enumerable.Range(0, 4096).Select(i => (float)Math.Sin(2 * Math.PI * 8000.0 * i / 48000.0)).ToArray();
+        var logTrack = new PluginAnalysis.Track(logTarget) { Fft = true };
+        var fftWork = new Complex[4096];
+        logTrack.Read(lowSig, fftWork);
+        int lowPeakBand = Array.IndexOf(logTrack.Bins, logTrack.Bins.Max());
+        logTrack.Read(highSig, fftWork);
+        int highPeakBand = Array.IndexOf(logTrack.Bins, logTrack.Bins.Max());
+        check(lowPeakBand is >= 5 and <= 10 && highPeakBand is >= 24 and <= 30,
+            $"logarithmic FFT maps 100Hz->band {lowPeakBand} and 8kHz->band {highPeakBand}");
+        // Background PluginAnalysis worker starts on demand and shuts down cleanly without hanging
+        using (var bgAnalysis = new PluginAnalysis(null))
+        {
+            var t1 = new AnalysisTarget("plugin:bg/a", 512, 32, false);
+            var t2 = new AnalysisTarget("plugin:bg/b", 512, 32, true);
+            bgAnalysis.Update(new() { [t1] = (true, 20), [t2] = (true, 60) }, new(), 0);
+            Thread.Sleep(80);
+            check(bgAnalysis.GetTrack(t1) != null && bgAnalysis.GetTrack(t2) != null, "background PluginAnalysis tracks active off STA");
+        }
         Complex[] tone=Enumerable.Range(0,512).Select(i=>new Complex(Math.Sin(i*16*Math.PI/512),0)).ToArray();
         float[] bins=new float[32];
         PluginAnalysis.Analyze(tone,bins);
@@ -175,7 +264,9 @@ internal static class PluginUiChecks
         reject(()=>AnalysisTarget.Parse("system", Json("""{"bands":257}""")), "more bands than frequency bins");
         var caps = PluginCapabilities.For(slot.Manifest);
         check(caps.Widgets.Contains("slider") && !caps.Widgets.Contains("meter") && caps.Features.Contains("canvas.bind") &&
-            caps.Features.Contains("canvas.surface") && !caps.Features.Contains("hotkeys.register"), "permission-aware widget discovery");
+            caps.Features.Contains("canvas.surface") && !caps.Features.Contains("hotkeys.register") &&
+            caps.Features.Contains("ui.dynamic_options") && caps.Features.Contains("ui.slider_log") &&
+            caps.Features.Contains("ui.file_picker_options") && caps.Features.Contains("audio.internal_sink"), "permission-aware widget discovery");
         check(caps.MultiPage && caps.Slots.Contains("main.sidebar") && !caps.Slots.Contains("tray.menu") &&
             caps.Events.Contains("volume") && caps.Events.Contains("preferences") && !caps.Events.Contains("audio.fft"), "discovery respects UI and audio permissions");
         // Settings alignment: custom names, hidden devices, system defaults, picker labels, custom icons, theme.
@@ -336,6 +427,37 @@ internal static class PluginUiChecks
         check(gCols == 2 && MathF.Abs(gW - 95f) < 0.01f, "GridMetrics matches wrapped column width");
         var (rLo, rHi) = PluginInput.ParseRange("70,20", 0, 100);
         check(rLo == 20 && rHi == 70, "range_slider orders and clamps range");
+        // Audit regression tests: inverted min>max, device.presets menu-only, sibling for-loops, events-only declarative, SetStateValue visibility
+        var (invMin, invMax, _, _) = PluginInput.SliderRange(Json("""{"min":100,"max":10}"""));
+        var (invLo, invHi) = PluginInput.ParseRange("80,20", 100, 10);
+        check(invMin == 10 && invMax == 100 && PluginInput.RatioToValue(0.5f, 100, 10, 0, false) == 100 && invLo == 20 && invHi == 80,
+            "inverted slider/range bounds never throw and normalize cleanly");
+        var presetDeclManifest = new PluginManifest(1, "test.presets.decl", "Presets", "1.0", "declarative", "",
+            ["ui.modify_existing"], [], Ui: new PluginDeclaration(Views: [
+                Json("""{"id":"p","slot":"device.presets","menu":[{"label":"Warm","value":"warm"}]}""")
+            ]));
+        presetDeclManifest.Validate();
+        check(true, "device.presets menu-only view accepted in declarative validation");
+        var siblingForTree = new PluginUiTree(Json("""
+            {"state":{"a":"2","b":"2"},
+             "root":{"type":"column","children":[
+                {"for":"a","id":"left","template":{"type":"text","id":"item","text":"L$index"}},
+                {"for":"b","id":"right","template":{"type":"text","id":"item","text":"R$index"}}]}}
+            """), false);
+        check(siblingForTree.Root.Children.Count == 4 &&
+            siblingForTree.Root.Children.Select(c => c.Id).SequenceEqual(["left.0.item", "left.1.item", "right.0.item", "right.1.item"]),
+            "sibling for-loops with distinct id expand without ID collision");
+        var eventsOnlyDecl = new PluginDeclaration(
+            Actions: new() { ["ping"] = new("setState", Node: "hit", Value: "$value") },
+            Events: new() { ["volume"] = "ping" });
+        var eventsOnlyManifest = new PluginManifest(1, "test.events.only", "EventsOnly", "1.0", "declarative", "",
+            ["events.subscribe"], [], Ui: eventsOnlyDecl);
+        eventsOnlyManifest.Validate();
+        var eventsOnlySlot = new PluginSlot(slot.Host, slot.Manifest.Id);
+        var eventsOnlyUi = new PluginUi(eventsOnlySlot, null);
+        eventsOnlyUi.Attach(eventsOnlyDecl);
+        check(PluginUi.Active, "events-only declarative plugin registers into _clients");
+        eventsOnlyUi.Detach();
         menuView.Dispose();
         client.Apply(new("ui.set_view",Id:"test",Ui:Json("""{"slot":"osd.replace","root":{"type":"canvas"}}""")));
         reject(()=>Nav("test", """{"badge":"X"}"""), "only sidebar views accept navigation patches");
@@ -343,6 +465,41 @@ internal static class PluginUiChecks
             "non-sidebar slots still have one owner per plugin");
         var view=PluginUi.Find("osd.replace")!;
         using var window=new Window();
+        // Verify SetStateValue updates _hasVisibleAudioWidgets & ClearImages on structural rebuild
+        var audioDeclDir = Directory.CreateDirectory(Path.Combine(Path.GetDirectoryName(slot.Host.Files.Packages)!, "decl-audio-test")).FullName;
+        var audioDeclManifest = new PluginManifest(1, "test.decl.audio", "AudioDecl", "1.0", "declarative", "",
+            ["ui.page", "audio.analysis"], [], Ui: new PluginDeclaration(
+                Views: [Json("""
+                    {"id":"cond_audio","slot":"main.sidebar","state":{"show":"false"},
+                     "root":{"type":"column","children":[{"type":"meter","id":"m","when":"show","height":20}]}}
+                    """)],
+                Actions: new() { ["pick"] = new("setState", Id: "cond_audio", Node: "show", Value: "$value") }));
+        File.WriteAllText(Path.Combine(audioDeclDir, "plugin.json"), JsonSerializer.Serialize(audioDeclManifest, PluginJson.Default.PluginManifest));
+        slot.Host.ImportAsync(audioDeclDir).GetAwaiter().GetResult();
+        var audioDeclSlot = slot.Host.Slots.Single(s => s.Manifest.Id == "test.decl.audio");
+        var audioDeclUi = new PluginUi(audioDeclSlot, null);
+        audioDeclUi.Attach(audioDeclManifest.Ui!);
+        var condView = PluginUi.Pages().SingleOrDefault(v => v.Id == "cond_audio");
+        // AudioDeclSlot.Declaration isn't set when Shell==null, so fetch via Apply directly on an online-backed view:
+        audioDeclUi.Detach();
+        var audioSessionUi = new PluginUi(audioDeclSlot, null);
+        audioSessionUi.Apply(new("ui.set_view", Id: "cond_audio", Ui: audioDeclManifest.Ui!.Views![0]));
+        var condInput = new PluginInput(window);
+        // Retrieve registered view via PluginUi.Shared("main.sidebar") (which inspects _views regardless of Online)
+        condView = PluginUi.Shared("main.sidebar").Single(v => v.Id == "cond_audio");
+        condView.Textures["dummy"] = new(default, default, "image", "x", "", "");
+        condInput.Include(condView);
+        condInput.End();
+        check(!audioSessionUi._hasVisibleAudioWidgets, "hidden conditional meter does not mark audio widgets visible");
+        condView.SetStateValue("show", "true");
+        check(audioSessionUi._hasVisibleAudioWidgets && condView.Textures.Count == 0,
+            "SetStateValue structural rebuild updates _hasVisibleAudioWidgets=true and clears stale textures");
+        condView.SetStateValue("show", "false");
+        check(!audioSessionUi._hasVisibleAudioWidgets, "SetStateValue structural rebuild updates _hasVisibleAudioWidgets=false");
+        condInput.Clear();
+        audioSessionUi.Detach();
+        slot.Host.RemoveAsync(audioDeclSlot).GetAwaiter().GetResult();
+        Directory.Delete(audioDeclDir, true);
         PluginRenderChecks.Run(view,window,check);
         check(window.Aligned(), "frameless client and native edit origins match at creation");
         var input=new PluginInput(window);

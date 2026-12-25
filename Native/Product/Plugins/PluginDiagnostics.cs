@@ -10,6 +10,10 @@ internal sealed partial class PluginDiagnostics
     private readonly Queue<string> _entries = new();
     private int _chars;
     internal volatile string Latest = "";
+    internal void ClearLatest()
+    {
+        lock (_entries) Latest = "";
+    }
     internal void Add(string value)
     {
         if (string.IsNullOrWhiteSpace(value)) return;
@@ -31,6 +35,7 @@ internal sealed partial class PluginDiagnostics
 
     internal static async Task ReadAsync(Stream errors, Action<string> log, bool fallbackAnsi = false)
     {
+        using (errors)
         try
         {
             byte[] buffer = new byte[4096];
@@ -129,6 +134,7 @@ internal sealed partial class PluginSlot
     }
     private async void Schedule(object sender, FileSystemEventArgs args)
     {
+        if (PluginFiles.IsIgnoredDevPath(args.Name)) return;
         int version = Interlocked.Increment(ref _revision);
         await Task.Delay(500).ConfigureAwait(false);
         if (version != Volatile.Read(ref _revision) || sender != _watch || State.SourceDirectory is not { } path) return;

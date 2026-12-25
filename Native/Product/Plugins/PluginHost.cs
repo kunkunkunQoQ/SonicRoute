@@ -82,6 +82,7 @@ internal sealed partial class PluginHost : IDisposable
         if (_loaded || SafeMode && !browse) return;
         try
         {
+            Files.CleanStaleImports();
             PluginFiles.Safe(Files.Packages);
             if (!Directory.Exists(Files.Packages)) return;
             foreach (string dir in browse ? Directory.EnumerateDirectories(Files.Packages) : Directory.EnumerateFiles(Files.Enabled).OrderBy(File.GetLastWriteTimeUtc).ToArray())
@@ -102,12 +103,21 @@ internal sealed partial class PluginHost : IDisposable
         catch (Exception e) { Error = e.Message; }
     });
 
-    internal Task RemoveAsync(PluginSlot slot) => ManageAsync(async () =>
+    internal Task RemoveAsync(PluginSlot slot, bool deleteData = false) => ManageAsync(async () =>
     {
         if (!Slots.Contains(slot)) return;
         await slot.SetAsync(false).ConfigureAwait(false);
         Files.RemovePackage(slot.Manifest.Id);
+        if (deleteData) Files.RemoveData(slot.Manifest.Id);
         Slots = Slots.Where(s => s != slot).ToArray();
+    });
+
+    internal Task ClearDataAsync(PluginSlot slot) => ManageAsync(() =>
+    {
+        if (!Slots.Contains(slot)) return Task.CompletedTask;
+        if (slot.Enabled || slot.Online) throw new IOException(L10n.T("Plugin.ImportBusy"));
+        Files.ClearPrivateData(slot.Manifest.Id);
+        return Task.CompletedTask;
     });
 
     internal static bool Allowed(PluginManifest manifest, PluginFrame msg)
@@ -168,7 +178,8 @@ internal sealed partial class PluginHost : IDisposable
             var apps = _audio.Apps().Skip(offset);
             var config = Config;
             var volumes = json ? _audio.SnapshotSessionVolumes() : null;
-            return json ? JsonSerializer.Serialize(apps.Select(a => DescribeApp(a, config, volumes)).ToArray(), PluginJson.Default.PluginAppArray) :
+            var titles = json ? SnapshotWindowTitles() : null;
+            return json ? JsonSerializer.Serialize(apps.Select(a => DescribeApp(a, config, volumes, titles)).ToArray(), PluginJson.Default.PluginAppArray) :
                 JsonSerializer.Serialize(apps.Select(a => new AppSession(a.ProcessId, a.ProcessName, AppDisplayName.Get(a, config), a.HasActiveSession)).ToArray(),
                     AudioJson.Default.AppSessionArray);
         }
@@ -230,14 +241,14 @@ internal sealed partial class PluginHost : IDisposable
     }
 
     internal static bool IsSink(string? id) => id?.StartsWith("plugin:", StringComparison.Ordinal) == true;
-    internal static bool Available(string id) => Current?.Nodes("audio_sink").Any(n => n.Slot.Address(n.Node) == id) == true;
+    internal static bool Available(string id) => Current?.Nodes("audio_sink").Any(n => !n.Node.Internal && n.Slot.Address(n.Node) == id) == true;
     internal static bool IsSource(AudioAppInfo? app) => app?.ExternalSourceId?.StartsWith("plugin:", StringComparison.Ordinal) == true;
     internal static PluginSource? Find(AudioAppInfo app) => Current?.Sources.FirstOrDefault(s => s.Id == app.ExternalSourceId);
 
     internal Endpoint[] Outputs(Endpoint[] windows)
     {
         if (!Slots.Any(s => s.Online && s.Levels.Count != 0)) return windows;
-        return [.. windows, .. Nodes("audio_sink").Select(n => new Endpoint(n.Slot.Address(n.Node), n.Node.Label))];
+        return [.. windows, .. Nodes("audio_sink").Where(n => !n.Node.Internal).Select(n => new Endpoint(n.Slot.Address(n.Node), n.Node.Label))];
     }
 
     internal void Changed()

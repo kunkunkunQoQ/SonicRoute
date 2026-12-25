@@ -13,7 +13,7 @@ Push-Location -LiteralPath $repo
 try {
     . ./Native/Set-Phase1Toolchain.ps1 -Architecture x64
     Copy-Item -LiteralPath examples/Plugins/Gain/plugin.json -Destination "$slot/gain"
-    foreach ($test in @('examples/Plugins/Gain/Gain.c','checks/PluginChecks/Fault.c')) {
+    foreach ($test in @('examples/Plugins/Gain/Gain.c','checks/PluginChecks/Fault.c','checks/PluginChecks/Lifecycle.c')) {
         $name = [IO.Path]::GetFileNameWithoutExtension($test)
         & cl.exe /nologo /LD /O2 /MT "/Fo$slot/$name.obj" $test /link "/out:$slot/gain/$name.dll" "/implib:$slot/$name.lib"
         if ($LASTEXITCODE) { throw "C fixture failed" }
@@ -22,7 +22,7 @@ try {
     if ($LASTEXITCODE) { throw "Probe failed" }
     $env:DOTNET_ROOT = Split-Path -Parent $dotnet
     $junction = New-Item -ItemType Junction -Path "$slot/junction" -Target "$slot/probe"
-    try { & $dotnet run --project checks/PluginChecks -c Release "-p:SonicRouteEdition=$Edition" -p:SonicRouteIncludePlugins=true -- $slot }
+    try { & $dotnet run --project checks/PluginChecks -c Release "-p:SonicRouteEdition=$Edition" -- $slot }
     finally { [IO.Directory]::Delete($junction.FullName) }
     if ($LASTEXITCODE) { throw "Plugin checks failed" }
 }

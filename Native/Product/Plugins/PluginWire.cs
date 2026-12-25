@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
@@ -98,12 +99,30 @@ internal sealed partial class PluginWire : IDisposable
         }
     }
 
+    [ThreadStatic]
+    private static ArrayBufferWriter<byte>? _encodeWriter;
+
     internal static byte[] Encode(PluginFrame message)
     {
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(message, PluginJson.Default.PluginFrame);
-        Array.Resize(ref bytes, bytes.Length + 1);
-        bytes[^1] = (byte)'\n';
-        if (bytes.Length <= (message.Payload.HasValue || LargeFrame(message.Type) || message.Type is "ui.event" or "configure" or "action" or "peer.message" ? LargeLimit : LineLimit)) return bytes;
+        var writer = _encodeWriter;
+        if (writer == null || writer.Capacity > 65536)
+            _encodeWriter = writer = new ArrayBufferWriter<byte>(4096);
+        else
+            writer.ResetWrittenCount();
+        using (var json = new Utf8JsonWriter(writer))
+            JsonSerializer.Serialize(json, message, PluginJson.Default.PluginFrame);
+        writer.GetSpan(1)[0] = (byte)'\n';
+        writer.Advance(1);
+        int len = writer.WrittenCount;
+        int limit = message.Payload.HasValue || LargeFrame(message.Type) || message.Type is "ui.event" or "configure" or "action" or "peer.message"
+            ? LargeLimit : LineLimit;
+        if (len <= limit)
+        {
+            byte[] result = writer.WrittenSpan.ToArray();
+            if (writer.Capacity > 65536) _encodeWriter = null;
+            return result;
+        }
+        if (writer.Capacity > 65536) _encodeWriter = null;
         if (message.Type != "reply") throw new InvalidDataException();
         return Encode(new("reply", Id: message.Id is { Length: <= 512 } ? message.Id : null, Text: "error: overflow"));
     }

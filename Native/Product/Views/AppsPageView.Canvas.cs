@@ -1077,13 +1077,11 @@ internal sealed partial class AppsPageView
             g.DrawGeometry(geometries[i], col, width, wire.Dashed);
             CanvasWireGeometryCache.DrawWireChevron(g, wire, col, strokeWidth: hot ? 2.2f : 1.85f);
 
-#if SONICROUTE_PLUGINS
             if (PluginUi.Active && PluginUi.Shared("canvas.wire.badge").Any())
             {
                 var point=CanvasWireGeometryCache.GetWireMidpoint(wire);
                 PluginPainter.Shared(_actions.OwnerWindow,g,t,new(point.X-32,point.Y-28,64,20),"canvas.wire.badge",wire.Key,_canvasRect);
             }
-#endif
             if (wire.Diagnostic != AudioDiagnosticFlags.None)
             {
                 var mid = CanvasWireGeometryCache.GetWireMidpoint(wire);
@@ -1407,9 +1405,9 @@ internal sealed partial class AppsPageView
             float ctrlY = subRow.Y + 21f;
             var fMuteR = new UiRect(subRow.X + 6f, ctrlY + 2f, 24f, 22f);
             string fMuteId = Id("canvas.fwd.mute:" + fid);
-            UiPrimitives.DrawGhostIconButton(g, t, hit, fMuteId, fMuteR,
-                gain.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker, 12.5f,
-                iconColor: gain.Muted ? t.Fail : t.TextSecondary, active: gain.Muted, enabled: fwdReady,
+            UiPrimitives.DrawMuteIconButton(g, t, hit, fMuteId, fMuteR,
+                gain.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker,
+                muted: gain.Muted, iconSize: 12.5f, enabled: fwdReady,
                 tooltip: L10n.T(gain.Muted ? "Auto.MuteOff" : "Auto.MuteOn"));
             if (fwdReady) _clicks[fMuteId] = () => SetCardGain(source, capturedFid, toggle: true);
 
@@ -1515,7 +1513,11 @@ internal sealed partial class AppsPageView
                     L10n.T("Apps.Input") + " · " + titleText);
             y += 38f;
         }
-        if (bus) return;
+        if (bus)
+        {
+            PluginPainter.Shared(_actions.OwnerWindow, g, t, card, "canvas.node.overlay", app.Identity, _canvasRect, overlay: true);
+            return;
+        }
 
         // --- 6. Quick Controls (directly visible inside App Node) ---
         g.DrawLine(card.X + 10f, y + 2f, card.Right - 10f, y + 2f, t.Border, 1f, roundCaps: false);
@@ -1538,9 +1540,7 @@ internal sealed partial class AppsPageView
             hasProc ? t.TextPrimary : t.TextSecondary, 12f, 400, UiTextAlign.Leading, UiVertAlign.Center);
         UiPrimitives.DrawSwitch(g, t, hit, Id("apps.ctrl.showPanel"), new UiRect(sw2Row.Right - 36f, sw2Row.CenterY - 12f, 34f, 24f), showInPanel, hasProc);
         if (hasProc) _clicks[Id("apps.ctrl.showPanel")] = () => ToggleShowInQuickPanel(app);
-#if SONICROUTE_PLUGINS
         PluginPainter.Shared(_actions.OwnerWindow,g,t,card,"canvas.node.overlay",app.Identity,_canvasRect,overlay: true);
-#endif
     }
 
     private void RenderDeviceNode(D2dTarget g, UiThemePalette t, UiHitMap hit, CanvasDeviceNode node, bool connected, bool isNative)
@@ -1631,8 +1631,8 @@ internal sealed partial class AppsPageView
             UiIcon spkIcon = node.Flow == Flow.Capture
                 ? (node.Muted ? UiIcon.MicMuted : UiIcon.Microphone)
                 : (node.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker);
-            UiPrimitives.DrawGhostIconButton(g, t, hit, muteId, muteR, spkIcon, 13.5f,
-                iconColor: node.Muted ? t.Fail : t.TextSecondary, active: node.Muted, enabled: node.IsAvailable,
+            UiPrimitives.DrawMuteIconButton(g, t, hit, muteId, muteR, spkIcon,
+                muted: node.Muted, iconSize: 13.5f, enabled: node.IsAvailable,
                 tooltip: L10n.T(node.Muted ? "Auto.MuteOff" : "Auto.MuteOn"));
             if (node.IsAvailable) _clicks[muteId] = () => ToggleDeviceMute(node);
 
@@ -1654,9 +1654,7 @@ internal sealed partial class AppsPageView
                     node.DeviceId, (_, value) => { ApplyDeviceSliderVolume(node, (int)Math.Round(value)); _actions.Host.FlushVolumeWrites(); });
         }
 
-#if SONICROUTE_PLUGINS
         PluginPainter.Shared(_actions.OwnerWindow,g,t,card,"canvas.node.overlay",node.DeviceId,_canvasRect,overlay: true);
-#endif
         // Left-edge connection port: extend generously to the left at low zoom, cap right inside card at 12u so mute button (card.X + 14) is never overlapped
         float devPortOuter = GetOuterPortHitReach();
         float devPortY = MathF.Min(20f, devPortOuter);
@@ -1944,11 +1942,7 @@ internal sealed partial class AppsPageView
             if (items.Count > 0) items.Add(UiMenuItem.Separator());
         }
 
-#if SONICROUTE_PLUGINS
         if (!node.IsSystemDefault && !node.IsPhoneOutput && !PluginHost.IsSink(node.DeviceId) && node.IsAvailable)
-#else
-        if (!node.IsSystemDefault && !node.IsPhoneOutput && node.IsAvailable)
-#endif
         {
             items.Add(new UiMenuItem
             {
@@ -2004,10 +1998,8 @@ internal sealed partial class AppsPageView
             });
         }
 
-#if SONICROUTE_PLUGINS
         UiMenuItem.AddPlugin(items,"canvas.context_menu",node.DeviceId);
         UiMenuItem.AddPlugin(items,"device.context_menu",node.DeviceId);
-#endif
         _actions.ShowMenu(anchorScreen, items);
     }
 
@@ -2444,7 +2436,6 @@ internal sealed partial class AppsPageView
                 case InteractionMode.PanningCanvas:
                     bool moved = _dragMoved;
                     string? draggedKey = _dragNodeKey;
-#if SONICROUTE_PLUGINS
                     if (moved && mode == InteractionMode.DraggingNode && PluginUi.Active && _actions.OwnerWindow is MainWindowShell shell)
                     {
                         var device = draggedKey != null ? _deviceNodes.GetValueOrDefault(draggedKey) : null;
@@ -2455,7 +2446,6 @@ internal sealed partial class AppsPageView
                             return true;
                         }
                     }
-#endif
                     _interaction = InteractionMode.None;
                     _dragNodeKey = null;
                     _dragSource = null;
@@ -2932,9 +2922,7 @@ internal sealed partial class AppsPageView
                 else if (wire.Kind == CanvasWireKind.MicrophoneInput) SetInput(source, null);
                 else SetForward(source, wire.DeviceId, null);
             }});
-#if SONICROUTE_PLUGINS
         UiMenuItem.AddPlugin(items,"canvas.context_menu",wire.Key);
-#endif
         if (items.Count > 0) _actions.ShowMenuAtCursor(items);
     }
 
@@ -2945,8 +2933,7 @@ internal sealed partial class AppsPageView
             _actions.Host.FlushVolumeWrites();
         else if (_interaction == InteractionMode.DraggingForwardVolume && _dragForwardDeviceId is { } target)
         {
-            if (!_actions.Host.Audio.HasAppLinks)
-                SetCardGain(_dragSource, target, (_dragSource?.Gain(target) ?? GetForwardGain(target)).VolumePercent);
+            SetCardGain(_dragSource, target, _dragVolumeVal, persist: true);
             _actions.Host.FlushVolumeWrites();
         }
         if (!commitLayout)

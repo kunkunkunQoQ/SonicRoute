@@ -73,6 +73,8 @@ public sealed class BenchmarkContext
     public string? SourceEndpoint { get; set; }
     public string? SinkEndpoints { get; set; }
     public bool SkipReferenceChain { get; set; }
+    public bool ExperimentalEndpointLoopback { get; set; }
+    public bool InSourceLoopback { get; set; }
     public CapabilityReport? Capabilities { get; set; }
     public CancellationToken CancellationToken { get; set; } = CancellationToken.None;
     public Dictionary<string, string> EnvironmentVariables { get; set; } = new();
@@ -100,6 +102,8 @@ public sealed class BenchmarkContext
         SourceEndpoint = SourceEndpoint,
         SinkEndpoints = SinkEndpoints,
         SkipReferenceChain = SkipReferenceChain,
+        ExperimentalEndpointLoopback = ExperimentalEndpointLoopback,
+        InSourceLoopback = InSourceLoopback,
         Capabilities = Capabilities,
         CancellationToken = token,
         EnvironmentVariables = EnvironmentVariables,

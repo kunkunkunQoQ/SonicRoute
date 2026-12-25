@@ -19,9 +19,7 @@ internal sealed partial class MainWindowShell
         new("nav.Theme", "Nav.Theme", UiIcon.Theme),
         new("nav.Settings", "Nav.Settings", UiIcon.Settings),
         new("nav.Automation", "Nav.Automation", UiIcon.Automation),
-#if SONICROUTE_PLUGINS
         new("nav.Plugins", "Plugin.Title", UiIcon.Plugins),
-#endif
         new("nav.Experimental", "Nav.Experimental", UiIcon.Experiment),
     ];
 
@@ -53,15 +51,7 @@ internal sealed partial class MainWindowShell
     private float SidebarTargetWidth => _config.MainSidebarCollapsed ? UiMetrics.NavCollapsedWidth : UiMetrics.NavExpandedWidth;
 
     private int BuiltinCount => _config.ExperimentalUnlocked && _config.ExperimentalMode ? NavigationItems.Length : NavigationItems.Length - 1;
-#if SONICROUTE_PLUGINS
     private int NavigationCount => BuiltinCount + _extensions.Length;
-#else
-    private UiScrollState? _navScroll;
-    private bool _revealSelection;
-    private int _layoutBuiltins;
-    private int SelectedIndex => (int)_currentTab;
-    private int NavigationCount => BuiltinCount;
-#endif
     private float NavigationItemTop => _navigationBounds.Y + 22f - (_navScroll?.Offset ?? 0f);
 
     private bool PageMotionRunning => _pageOpacity.Running || _pageOffset.Running;
@@ -69,12 +59,8 @@ internal sealed partial class MainWindowShell
     private float ItemOffset(int index)
     {
         int count = BuiltinCount;
-#if SONICROUTE_PLUGINS
         if (index < count) return index * ItemStep + (index == (int)MainNavTab.Experimental ? 4 : 0);
         return count * ItemStep + (count == NavigationItems.Length ? 4 : 0) + _extensions[index - count].Offset;
-#else
-        return index * ItemStep + (index == (int)MainNavTab.Experimental ? 4 : 0);
-#endif
     }
 
     private void ResetNavigationMotion()
@@ -178,11 +164,7 @@ internal sealed partial class MainWindowShell
         int hoverDuration = ClientAreaAnimationsEnabled() ? HoverDuration : 0;
         for (int i = 0; i < NavigationCount; i++)
         {
-#if SONICROUTE_PLUGINS
             string id = i < BuiltinCount ? NavigationItems[i].Id : _extensions[i - BuiltinCount].Page.NavigationId;
-#else
-            string id = NavigationItems[i].Id;
-#endif
             ref var motion = ref _navigationMotion[i];
             motion.Hover.RetargetSoft(_hit.IsHover(id) ? 1f : 0f, now, hoverDuration);
             motion.Press.RetargetSoft(_hit.IsActive(id) ? 1f : 0f, now, hoverDuration == 0 ? 0 : 85);
@@ -273,7 +255,6 @@ internal sealed partial class MainWindowShell
         for (int i = 0; i < count; i++)
         {
             var rect = row.Offset(0f, ItemOffset(i));
-#if SONICROUTE_PLUGINS
             float header = partialRows && i < BuiltinCount ? 0f : GroupHeight;
             if (rect.Bottom < clip.Y || rect.Y - header > clip.Bottom) continue;
             var extra = i < BuiltinCount ? default : _extensions[i - BuiltinCount];
@@ -301,27 +282,6 @@ internal sealed partial class MainWindowShell
             if (page?.Nav.Path is { } path) PluginPainter.DrawVector(g, path, icon, color, 1.8f * icon.Width / 24);
             else g.DrawIcon(item.Icon, icon, color, 1.8f);
             float reserve = page == null ? 0 : DrawNavBadge(g, rect, icon, page.Nav, expanded);
-#else
-            if (rect.Bottom < clip.Y || rect.Y > clip.Bottom) continue;
-            var item = NavigationItems[i];
-            var motion = _navigationMotion[i];
-            bool selected = i == selectedIndex;
-            string label = L10n.T(item.LabelKey);
-            if (registerTargets)
-            {
-                bool labelClipped = rect.Width > 60f && UiPrimitives.MeasureTextWidth(label, UiMetrics.NavFontSize, selected ? 600 : 400) > rect.Width - 52f;
-                _hit.Add(item.Id, rect, UiCursorKind.Hand, _config.MainSidebarCollapsed || _sidebarMotion.Running || labelClipped ? label : null);
-                _hit.Describe(item.Id, label, UiAccessibleRole.PageTab, selected);
-            }
-            var idle = UiColor.Blend(_theme.TextSecondary, _theme.TextPrimary, .45f * motion.Hover.Value);
-            var color = UiColor.Blend(idle, _theme.Accent, motion.Selection.Value);
-            float scale = 1f - .06f * motion.Press.Value;
-            float iconInset = float.Lerp((UiMetrics.NavItemHeight - 19f) * .5f, 14f, expanded);
-            var icon = new UiRect(rect.X + iconInset, rect.CenterY - 9.5f, 19f, 19f);
-            icon = ScaleRect(icon, scale * (1f + .05f * motion.Selection.Value));
-            g.DrawIcon(item.Icon, icon, color, 1.8f);
-            const float reserve = 0f;
-#endif
             if (rect.Width > 60f + reserve)
             {
                 var text = new UiRect(rect.X + 44f, rect.Y, rect.Width - 52f - reserve, rect.Height);
@@ -363,11 +323,7 @@ internal sealed partial class MainWindowShell
         float left = MathF.Floor(_pageViewport.X * dpi) / dpi;
         var bounds = new UiRect(left, top, MathF.Ceiling(_pageViewport.Right * dpi) / dpi - left,
             MathF.Ceiling(_pageViewport.Bottom * dpi) / dpi - top);
-#if SONICROUTE_PLUGINS
         if (_extension == null && !_sidebarMotion.Running && g.BeginSnapshot(bounds, dpi) is { } snapshot)
-#else
-        if (!_sidebarMotion.Running && g.BeginSnapshot(bounds, dpi) is { } snapshot)
-#endif
         {
             _pageSnapshotBounds = bounds;
             try { DrawPage(snapshot, content, dock); }
@@ -398,12 +354,8 @@ internal sealed partial class MainWindowShell
     private void DrawPage(D2dTarget g, UiRect content, IViewDockPage? dock)
     {
         _hit.PushClip(_pageViewport);
-#if SONICROUTE_PLUGINS
         if (_extension != null) PluginPainter.Paint(this, g, _theme, content, _extension, viewport: _pageViewport);
         else _activePage!.Render(g, _theme, _hit, content);
-#else
-        _activePage!.Render(g, _theme, _hit, content);
-#endif
         _hit.PopClip();
         dock?.RenderDock(g, _theme, _hit, _pageViewport.X);
     }
@@ -415,16 +367,11 @@ internal sealed partial class MainWindowShell
     {
         // Plain built-in pages draw inside the padded content area. Keep the static
         // window edges in the DIB and cover the entire sweep, including filtering.
-#if SONICROUTE_PLUGINS
         if (dock != null || _config.MainBackgroundImage != null || _hit.ShowFocus || PluginSkin.Current != null)
             return _pageViewport;
         if (PluginUi.Active && (PluginUi.Shared("main.backdrop").Any() || PluginUi.Shared("main.overlay").Any() ||
             _currentTab == MainNavTab.Hotkeys && PluginUi.Shared("hotkeys.register").Any()))
             return _pageViewport;
-#else
-        if (dock != null || _config.MainBackgroundImage != null || _hit.ShowFocus)
-            return _pageViewport;
-#endif
         var sweep = content.Deflate(-4f, -PageTravel - 4f);
         float inset = UiMetrics.MainCornerRadius + 1f;
         return sweep.X >= _pageViewport.X + 1f && sweep.Y >= _pageViewport.Y + 1f &&

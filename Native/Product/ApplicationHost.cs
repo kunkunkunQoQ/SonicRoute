@@ -33,6 +33,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         }));
         _config = config;
         SonicRoute.AndroidAudio.MirrorSyncPlanner.ConfigureSpreadMs(_config.MirrorSyncClusterSpreadMs);
+        SonicRoute.LocalAppOutputMirrors.ApplyCaptureIsolationSetting(_config.ExperimentalMode && _config.ExperimentalEndpointLoopback);
         _window.CallbackError += HandleError;
         _window.Signal += OnSignal;
     }
@@ -87,9 +88,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
 #if SONICROUTE_PHONE
             RestoreFull();
 #endif
-#if SONICROUTE_PLUGINS
             StartPlugins();
-#endif
             _window.SetInterest(ShellInterest.Power | ShellInterest.Session | ShellInterest.Theme | ShellInterest.Time | ShellInterest.Device);
 
             switch (HostStartup.InitialView(_config, args))
@@ -226,10 +225,8 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         _window.Signal -= OnSignal;
         _window.CallbackError -= HandleError;
         StopViews();
-#if SONICROUTE_PLUGINS
         PluginUi.Shutdown();
         PluginHost.Current?.Dispose();
-#endif
 #if SONICROUTE_PHONE
         Bluetooth?.Dispose();
         StopWindowsLink();

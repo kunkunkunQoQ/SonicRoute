@@ -3,6 +3,7 @@ using System.Buffers;
 using System.Runtime.InteropServices;
 using SonicRoute.Native.Audio;
 using SonicRoute.AndroidAudio;
+using SonicRoute.Core;
 using SonicRoute.Core.Models;
 using SonicRoute.Native.Product;
 
@@ -97,13 +98,42 @@ internal static partial class LocalAppOutputMirrors
     {
         if (sink.DesktopPlayer is { } desktop)
             desktop.SetGain(state.VolumePercent, state.Muted);
-#if SONICROUTE_PLUGINS
         else if (sink.Player is PluginSink plugin) plugin.Gain = state.Muted ? 0 : state.VolumePercent / 100f;
-#endif
 #if SONICROUTE_PHONE
         else if (sink.Pcm is { } pcm)
             pcm.MirrorGain = state.Muted ? 0f : state.VolumePercent / 100f;
 #endif
+    }
+
+    internal static string? FormatCaptureTelemetrySummary()
+    {
+        if (Routes.IsEmpty) return null;
+        System.Text.StringBuilder? sb = null;
+        foreach (var pair in Routes)
+        {
+            if (pair.Value.CaptureController.ReadTelemetry() is not { } t) continue;
+            sb ??= new System.Text.StringBuilder();
+            sb.Append("Mirror PID ").Append(pair.Key)
+              .Append(": path=").Append(t.ActivePath)
+              .Append(" rate=").Append(t.SourceSampleRate).Append("Hz")
+              .Append(t.NativeRatePassthrough ? " (native-passthrough)" : "")
+              .Append(" fallback=").Append(t.LastFallbackReason)
+              .Append(" switches=").Append(t.EndpointSwitches)
+              .Append(" aligned=").Append(t.AlignedHandoffs)
+              .Append(" silent=").Append(t.SilentHandoffs)
+              .Append(" unaligned=").Append(t.UnalignedFallbacks)
+              .Append(" pacedOverflow=").Append(t.PacedOverflowEvents)
+              .Append('/').Append(t.PacedOverflowFrames).AppendLine("f");
+        }
+        return sb?.ToString();
+    }
+
+    static partial void ApplyCaptureIsolationToOpening(bool allowEndpointLoopback)
+    {
+        Route? opening;
+        lock (CaptureForwardGainPreferences.Gate) opening = _openingDesktop;
+        if (opening != null && !Routes.ContainsKey(opening.ProcessId))
+            opening.ApplyCaptureIsolationSetting(allowEndpointLoopback);
     }
 
     private sealed partial class Route
@@ -115,14 +145,13 @@ internal static partial class LocalAppOutputMirrors
         private long _lastDrmProbeMs;
         private int _drmProbeInFlight;
         internal string? GainAppKey { get; private set; }
-#if SONICROUTE_PLUGINS
         private string? _dspKey;
-#endif
 
         // Changes admits one transaction. Never publish a pending sink via
         // Routes / Sinks, nor expose it to a different app with shared gain state.
         private Sink[] _delivery = [];
         internal Sink[] Delivery => Volatile.Read(ref _delivery);
+        internal AppCaptureController CaptureController => _captureController;
 
         private void OfferFirst(Sink sink, PlaybackAppIdentity authorized, CancellationToken token, Task other)
         {
@@ -131,33 +160,49 @@ internal static partial class LocalAppOutputMirrors
                 !Ids.Equals(player.EndpointId, sink.Id) || !Ids.Equals(sink.GainOutputId, sink.Id)) return;
             if (HasExited || PlaybackAppIdentity.Read(ProcessId) != authorized)
                 throw new IOException(L10n.T("Tray.AppUnavailable"));
+            TryOfferFirstLocked(sink, authorized.Key, () =>
+            {
+                // Config loading can block. Revalidate after applying the gain.
+                if (other.IsCompleted || player.Failure != null || !Ids.Equals(player.EndpointId, sink.Id)) return false;
+                if (HasExited || PlaybackAppIdentity.Read(ProcessId) != authorized || Capture.IsCompleted)
+                    throw new IOException(L10n.T("Tray.AppUnavailable"));
+                return true;
+            }, token);
+        }
+
+        internal bool TryOfferFirstLocked(Sink sink, string gainAppKey, Func<bool>? validateUnderLock, CancellationToken token)
+        {
+            bool offered = false;
             lock (CaptureForwardGainPreferences.Gate)
             {
                 token.ThrowIfCancellationRequested();
                 if (Capture.IsCompleted || _openingDesktop != null || Routes.ContainsKey(ProcessId) ||
-                    Routes.Values.Any(other => Ids.Equals(other.GainAppKey, authorized.Key))) return;
-                GainAppKey = authorized.Key;
+                    Routes.Values.Any(other => Ids.Equals(other.GainAppKey, gainAppKey))) return false;
+                GainAppKey = gainAppKey;
                 ApplyGainToSink(sink, ReadGain(this, sink));
-                // Config loading can block. Revalidate after applying the gain.
-                if (other.IsCompleted || player.Failure != null || !Ids.Equals(player.EndpointId, sink.Id)) return;
-                if (HasExited || PlaybackAppIdentity.Read(ProcessId) != authorized || Capture.IsCompleted)
-                    throw new IOException(L10n.T("Tray.AppUnavailable"));
+                if (validateUnderLock != null && !validateUnderLock()) return false;
                 token.ThrowIfCancellationRequested();
                 _openingDesktop = this;
                 Volatile.Write(ref _delivery, [sink]);
+                offered = true;
             }
+            if (offered) _captureController.NotifySinksChanged();
+            return offered;
         }
 
-        private void RevokeFirst()
+        internal void RevokeFirst()
         {
+            bool revoked = false;
             lock (CaptureForwardGainPreferences.Gate)
             {
                 if (_openingDesktop != this) return;
                 _openingDesktop = null;
                 LiveMirrorGains.Remove(ProcessId);
                 foreach (var sink in Interlocked.Exchange(ref _delivery, []))
-                    sink.DesktopPlayer!.RequestStop();
+                    sink.DesktopPlayer?.RequestStop();
+                revoked = true;
             }
+            if (revoked) _captureController.NotifySinksChanged();
         }
 
         internal Sink? GetSink(string id, bool delivery = false)
@@ -168,15 +213,16 @@ internal static partial class LocalAppOutputMirrors
             return null;
         }
 
-        internal MirrorStatus Snapshot() => _measurement.Snapshot(ProcessId, Sinks.Select(s => s.DesktopPlayer?.Status()).OfType<MirrorSinkStatus>().ToArray());
+        internal MirrorStatus Snapshot() => _measurement.Snapshot(ProcessId,
+            Sinks.Select(s => s.DesktopPlayer?.Status()).OfType<MirrorSinkStatus>().ToArray(),
+            _captureController.ReadTelemetry());
 
-        private Sink[] PublishSinks(Sink[] next, bool register, PlaybackAppIdentity? authorized, CancellationToken token)
+        internal Sink[] PublishSinks(Sink[] next, bool register, PlaybackAppIdentity? authorized, CancellationToken token)
         {
             if (register) GainAppKey = authorized?.Key ?? PlaybackAppIdentity.Read(ProcessId)?.Key;
-#if SONICROUTE_PLUGINS
             _dspKey = AudioGroup.StableKey(GainAppKey);
-#endif
             // Keep gain edits and publication of the players in the same critical section.
+            Sink[] previous;
             lock (CaptureForwardGainPreferences.Gate)
             {
                 foreach (var sink in next) ApplyGainToSink(sink, ReadGain(this, sink));
@@ -187,13 +233,13 @@ internal static partial class LocalAppOutputMirrors
                         throw new IOException(L10n.T("Tray.AppUnavailable"));
                     token.ThrowIfCancellationRequested();
                 }
-                var previous = Interlocked.Exchange(ref _sinks, next);
+                previous = Interlocked.Exchange(ref _sinks, next);
                 Volatile.Write(ref _delivery, next);
                 if (_openingDesktop == this) _openingDesktop = null;
                 if (register) Routes[ProcessId] = this;
-                _captureController.NotifySinksChanged();
-                return previous;
             }
+            _captureController.NotifySinksChanged();
+            return previous;
         }
 
         partial void OnRouteStopped()
@@ -201,10 +247,8 @@ internal static partial class LocalAppOutputMirrors
             lock (CaptureForwardGainPreferences.Gate) LiveMirrorGains.Remove(ProcessId);
             lock (_drmGate) _drmDetector.Reset();
             AudioDiagnostics.ClearRouteDiagnostics(ProcessId);
-#if SONICROUTE_PLUGINS
             PluginHost.ReleaseDspStream((uint)ProcessId);
             foreach (var sink in Sinks) PluginHost.ReleaseDspStream((uint)HashCode.Combine(ProcessId, sink.Id));
-#endif
         }
 
         internal void ObserveExternalSessionPeak(float peak)
@@ -252,9 +296,9 @@ internal static partial class LocalAppOutputMirrors
             {
                 try
                 {
-                    if (route._stop.IsCancellationRequested || route.Sinks.Length == 0) return;
+                    if (Volatile.Read(ref route._stopped) != 0 || route.Sinks.Length == 0) return;
                     var (peak, active) = ProductAudio.ReadSingleProcessActivePeak(route.ProcessId);
-                    route.ApplyDrmPeakSample(peak, active);
+                    if (Volatile.Read(ref route._stopped) == 0) route.ApplyDrmPeakSample(peak, active);
                 }
                 catch (Exception ex)
                 {
@@ -279,13 +323,33 @@ internal static partial class LocalAppOutputMirrors
                         set.Add(id);
                 return set;
             }
+            bool CanPassthroughNativeRate(int sourceRate)
+            {
+                if (sourceRate <= 0 || sourceRate == CapturedPcm.SampleRate) return false;
+                var outputs = Delivery;
+                if (outputs.Length == 0) return false;
+                if (PluginHost.Current?.Effects is { Length: > 0 } activeEffects)
+                {
+                    string? effectGroup = PcRoutingApi.Groups?.EffectGroup(_dspKey);
+                    if (PluginEffects.MatchesSource(activeEffects, _dspKey, effectGroup)) return false;
+                    for (int i = 0; i < outputs.Length; i++)
+                        if (PluginEffects.MatchesEdge(activeEffects, _dspKey, effectGroup, outputs[i].Id)) return false;
+                }
+#if SONICROUTE_PHONE
+                if (HasWindowsSinks) return false;
+#endif
+                bool hasDesktop = false;
+                for (int i = 0; i < outputs.Length; i++)
+                {
+                    if (outputs[i].DesktopPlayer is not { Failure: null } desktop) return false;
+                    if (desktop.OutputSampleRate != sourceRate) return false;
+                    hasDesktop = true;
+                }
+                return hasDesktop;
+            }
             SharedRateResampler? sharedResampler = null;
-#if SONICROUTE_PLUGINS
             CapturedPcmPool? branch = null;
             void PushDesktop(Sink[] outputs, CapturedPcm pcm, PluginDsp[]? effects, string? group)
-#else
-            void PushDesktop(Sink[] outputs, CapturedPcm pcm)
-#endif
             {
                 // No alias, group delay or shared rate to resolve for a single local sink.
                 // Muted sinks (gain == 0) still need to consume packets to stay on the clock.
@@ -294,13 +358,9 @@ internal static partial class LocalAppOutputMirrors
                     if (outputs.Length == 1 &&
                         outputs[0].DesktopPlayer is { EndpointId.Length: > 0, DeliveryGain: >= 0 } only)
                     {
-#if SONICROUTE_PLUGINS
                         var packet = PluginEffects.Apply(effects, _dspKey, group, outputs[0].Id, (uint)HashCode.Combine(ProcessId, outputs[0].Id), pcm, ref branch);
                         only.Write(packet);
                         if (packet != pcm) packet.Release();
-#else
-                        only.Write(pcm);
-#endif
                     }
                     return;
                 }
@@ -315,23 +375,24 @@ internal static partial class LocalAppOutputMirrors
                     {
                         desktopIndices[desktopCount] = winner;
                         desktopLeads[desktopCount] = outputs[winner].DesktopPlayer!.DeviceLeadAt(pcm.Timing.Arrival)
-#if SONICROUTE_PLUGINS
-                            + PluginEffects.Delay(effects, _dspKey, group, outputs[winner].Id)
-#endif
-                            ;
+                            + PluginEffects.Delay(effects, _dspKey, group, outputs[winner].Id);
                         desktopCount++;
                     }
                 }
 
-                // Multi-sink resampling reuse: only runs if >= 2 desktop sinks share the same non-48k rate
-                // and currently accept nominal-rate resampled frames (zero overhead otherwise).
+                // Multi-sink resampling reuse: only runs for 48 kHz capture packets when >= 2 desktop
+                // sinks share the same non-48k rate and no per-edge/device DSP modifies them after fan-out.
                 SharedResampledPcm? sharedPkt = null;
                 int sharedRate = 0;
-#if SONICROUTE_PLUGINS
-                if (desktopCount >= 2 && effects is not { Length: > 0 })
-#else
-                if (desktopCount >= 2)
-#endif
+                bool hasEdgeEffect = false;
+                if (effects is { Length: > 0 })
+                    for (int i = 0; i < desktopCount; i++)
+                        if (PluginEffects.MatchesEdge(effects, _dspKey, group, outputs[desktopIndices[i]].Id))
+                        {
+                            hasEdgeEffect = true;
+                            break;
+                        }
+                if (desktopCount >= 2 && pcm.SampleRateHz == CapturedPcm.SampleRate && !hasEdgeEffect)
                 {
                     for (int i = 0; i < desktopCount && sharedRate == 0; i++)
                     {
@@ -357,14 +418,10 @@ internal static partial class LocalAppOutputMirrors
                         int targetLead = MirrorSyncPlanner.TargetLeadFor(activeLeads, i);
                         var sharedForSink = sharedPkt != null && sink.OutputSampleRate == sharedRate && sink.AcceptsSharedResample
                             ? sharedPkt : null;
-#if SONICROUTE_PLUGINS
                         string id = outputs[desktopIndices[i]].Id;
                         var packet = PluginEffects.Apply(effects, _dspKey, group, id, (uint)HashCode.Combine(ProcessId, id), pcm, ref branch);
-                        sink.Write(packet, Math.Max(0, targetLead - PluginEffects.Delay(effects, _dspKey, group, id)), sharedForSink);
+                        sink.Write(packet, Math.Max(0, targetLead - PluginEffects.Delay(effects, _dspKey, group, id)), packet == pcm ? sharedForSink : null);
                         if (packet != pcm) packet.Release();
-#else
-                        sink.Write(pcm, targetLead, sharedForSink);
-#endif
                     }
                 }
                 finally { sharedPkt?.Release(); }
@@ -376,8 +433,7 @@ internal static partial class LocalAppOutputMirrors
                 long allocations = measure ? GC.GetAllocatedBytesForCurrentThread() : 0;
                 var outputs = Delivery;
                 TrackLoopbackSilenceForDrm(pcm.Silent, outputs.Length);
-#if SONICROUTE_PLUGINS
-                var plugins = PluginHost.Current;
+                var plugins = pcm.SampleRateHz == CapturedPcm.SampleRate ? PluginHost.Current : null;
                 var effects = plugins?.Effects;
                 string? group = effects is { Length: > 0 } ? PcRoutingApi.Groups?.EffectGroup(_dspKey) : null;
                 if (plugins != null)
@@ -401,15 +457,11 @@ internal static partial class LocalAppOutputMirrors
                 }
                 PushDesktop(outputs, pcm, effects, group);
 #if SONICROUTE_PHONE
-                PushToPhones(outputs, pcm, effects, group, ref branch);
-                PushWindows(pcm);
-#endif
-#else
-                PushDesktop(outputs, pcm);
-#if SONICROUTE_PHONE
-                PushToPhones(outputs, pcm);
-                PushWindows(pcm);
-#endif
+                if (pcm.SampleRateHz == CapturedPcm.SampleRate)
+                {
+                    PushToPhones(outputs, pcm, effects, group, ref branch);
+                    PushWindows(pcm);
+                }
 #endif
                 if (measure)
                     _measurement.Record(before, Stopwatch.GetTimestamp(), pcm.Frames, readDiscontinuities(),
@@ -421,6 +473,7 @@ internal static partial class LocalAppOutputMirrors
                 // Per-app mirroring defaults strictly to Windows Process Loopback to guarantee
                 // zero-leakage per-app isolation across async session races, system sounds, and
                 // multi-endpoint/cross-process audio. Endpoint mixed capture is opt-in only.
+                bool allowEndpointLoopback = ExperimentalEndpointLoopbackEnabled;
                 AppAudioCapture.Run((uint)ProcessId, new Guid(ProcessCaptureIdentity.SessionId), sessionSuffix,
                     pid => AudioProcessTree.ContainsProcess(ProcessId, pid),
                     ActiveDesktopSinkIds, _captureController, _stop.Token, Deliver, (info, getDiscontinuities) =>
@@ -430,7 +483,9 @@ internal static partial class LocalAppOutputMirrors
                         ready = true;
                         _measurement.Started(info.EventDriven);
                         started();
-                    }, CaptureIsolationMode.StrictProcessIsolation);
+                    }, AppAudioCapture.SelectIsolationMode(allowEndpointLoopback),
+                    static () => ExperimentalEndpointLoopbackEnabled,
+                    CanPassthroughNativeRate);
             }
             finally
             {
@@ -439,7 +494,6 @@ internal static partial class LocalAppOutputMirrors
         }, _stop.Token, TaskCreationOptions.LongRunning, TaskScheduler.Default);
 
 #if SONICROUTE_PHONE
-#if SONICROUTE_PLUGINS
         private void PushToPhones(Sink[] outputs, CapturedPcm pcm, PluginDsp[]? effects, string? group, ref CapturedPcmPool? branch)
         {
             int first = 0;
@@ -459,18 +513,51 @@ internal static partial class LocalAppOutputMirrors
                 }
             }
         }
-#else
-        private void PushToPhones(Sink[] outputs, CapturedPcm pcm)
+#endif
+        internal void ApplyCaptureIsolationSetting(bool allowEndpointLoopback)
         {
-            int first = 0;
-            while (first < outputs.Length && outputs[first].Pcm == null) first++;
-            if (first == outputs.Length) return;
-            var floats = pcm.Span;
-            var metrics = pcm.Silent ? (0, 0f) : AndroidPcmSource.Measure(floats);
-            for (int i = first; i < outputs.Length; i++)
-                if (outputs[i].Pcm is { } phone) phone.WriteMeasured(floats, metrics);
+            if (allowEndpointLoopback) _captureController.RequestUpgradeToEndpoint();
+            else _captureController.RequestFallbackToProcess();
         }
-#endif
-#endif
+    }
+
+    // Minimal internal handle allowing offline ReliabilityChecks to exercise real
+    // OfferFirst / RevokeFirst / PublishSinks lock boundaries and runtime setting toggles
+    // without exposing private Route/Sink types or touching audio hardware.
+    internal sealed class RouteIsolationTestHandle : IDisposable
+    {
+        private readonly TaskCompletionSource _liveCapture = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly Route _route;
+
+        internal RouteIsolationTestHandle()
+        {
+            _route = new Route(Environment.ProcessId);
+            _route.AttachCapture(_liveCapture.Task);
+        }
+
+        internal AppCaptureController Controller => _route.CaptureController;
+        internal int DeliveryCount => _route.Delivery.Length;
+
+        internal bool OfferFirst(string sinkId, string appKey) =>
+            _route.TryOfferFirstLocked(new Sink(sinkId, new NoOpDisposable()), appKey, null, CancellationToken.None);
+
+        internal void RevokeFirst() => _route.RevokeFirst();
+
+        internal void PublishSink(string sinkId, bool register) =>
+            _route.PublishSinks([new Sink(sinkId, new NoOpDisposable())], register, authorized: null, CancellationToken.None);
+
+        public void Dispose()
+        {
+            _route.RevokeFirst();
+            Routes.TryRemove(_route.ProcessId, out _);
+            _route.CaptureController.Attach(null);
+            _liveCapture.TrySetResult();
+            _route.StopAsync().GetAwaiter().GetResult();
+        }
+
+        private sealed class NoOpDisposable : IDisposable
+        {
+            public void Dispose() { }
+        }
     }
 }

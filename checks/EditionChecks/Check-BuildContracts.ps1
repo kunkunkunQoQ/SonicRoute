@@ -22,8 +22,8 @@ function Check([bool]$Success,[string]$Message) {
 }
 # Evaluate the actual SDK globs and imported targets in both editions.
 foreach ($edition in 'Full','Lite') {
-    $json = & $DotnetPath msbuild $project -nologo "-p:SonicRouteEdition=$edition" -p:Configuration=Release -p:SonicRouteReleaseChannel=Stable `
-        -getProperty:ApplicationIcon,UseWPF,PublishAot,SonicRouteIncludeHolidays,SonicRouteIncludePlugins,DefineConstants -getItem:Compile,EmbeddedResource,BuiltinLanguage,ProjectReference
+    $json = & $DotnetPath msbuild $project -nologo "-p:SonicRouteEdition=$edition" -p:Configuration=Release `
+        -getProperty:ApplicationIcon,UseWPF,PublishAot,SonicRouteIncludeHolidays,DefineConstants -getItem:Compile,EmbeddedResource,BuiltinLanguage,ProjectReference
     if ($LASTEXITCODE) { throw "Cannot evaluate the $edition project." }
     $graph = ($json -join "`n") | ConvertFrom-Json
     $paths = @($graph.Items.PSObject.Properties | ForEach-Object { $_.Value.FullPath })
@@ -41,17 +41,6 @@ foreach ($edition in 'Full','Lite') {
     Check ($graph.Properties.SonicRouteIncludeHolidays -eq 'false' -and
         ($graph.Properties.DefineConstants -split ';') -notcontains 'SONICROUTE_HOLIDAYS' -and
         !($graph.Items.Compile.FullPath -match '\\Ui\\Holidays\\')) "$edition excludes holiday code by default"
-    Check ($graph.Properties.SonicRouteIncludePlugins -eq 'false' -and
-        ($graph.Properties.DefineConstants -split ';') -notcontains 'SONICROUTE_PLUGINS' -and
-        !($graph.Items.Compile.FullPath -match '\\Plugins\\|\\PluginsPageView|\\MainWindowShell\.Plugins\.cs$')) "$edition excludes plugin code in Stable"
-
-    $betaJson = & $DotnetPath msbuild $project -nologo "-p:SonicRouteEdition=$edition" -p:Configuration=Release -p:SonicRouteReleaseChannel=Beta `
-        -getProperty:SonicRouteIncludePlugins,DefineConstants -getItem:Compile
-    if ($LASTEXITCODE) { throw "Cannot evaluate the $edition Beta project." }
-    $betaGraph = ($betaJson -join "`n") | ConvertFrom-Json
-    Check ($betaGraph.Properties.SonicRouteIncludePlugins -eq 'true' -and
-        ($betaGraph.Properties.DefineConstants -split ';') -contains 'SONICROUTE_PLUGINS' -and
-        ($betaGraph.Items.Compile.FullPath -match '\\Plugins\\PluginHost\.cs$')) "$edition includes plugin code in Beta"
 }
 
 $log = Join-Path $output 'invalid-edition.log'

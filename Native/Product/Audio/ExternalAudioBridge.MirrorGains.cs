@@ -55,7 +55,6 @@ internal sealed partial class ExternalAudioBridge
             else if (maximumVolumePercent.HasValue)
                 _liveMirrorLimits.GetValue(multi, static _ => new(MirrorIds))[id] = next.MaximumVolumePercent;
         }
-        if (persist && drag == null) _onChanged();
         return next;
     }
 

@@ -7,9 +7,7 @@ param(
     [string]$ToolCache,
     [string]$Dotnet,
     [string]$PublishDirectory,
-    [ValidateSet('Stable','Beta')][string]$Channel = 'Stable',
-    [switch]$ExcludePlugins,
-    [switch]$IncludePlugins
+    [ValidateSet('Stable','Beta')][string]$Channel = 'Stable'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -19,8 +17,6 @@ $params = @{
     Channel         = $Channel
     ExcludeHolidays = $true
 }
-if ($ExcludePlugins) { $params.ExcludePlugins = $true }
-if ($IncludePlugins) { $params.IncludePlugins = $true }
 if ($OutputRoot) { $params.OutputRoot = $OutputRoot }
 if ($VsRoot) { $params.VsRoot = $VsRoot }
 if ($ToolCache) { $params.ToolCache = $ToolCache }

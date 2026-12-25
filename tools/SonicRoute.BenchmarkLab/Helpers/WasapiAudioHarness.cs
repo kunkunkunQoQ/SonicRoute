@@ -39,6 +39,21 @@ public sealed record LoopbackDetectionResult(
     float PeakAmplitude,
     int Direction);
 
+public interface ILoopbackPulseProbe : IDisposable
+{
+    int? SampleRate { get; }
+    AudioStreamDiagnostics? StreamDiagnostics { get; }
+    string? InitError { get; }
+    long CapturedPackets { get; }
+    int RejectedTimestampPackets { get; }
+    int DiscontinuityPackets { get; }
+    int SilentPackets { get; }
+    Task<bool> WaitReadyAsync(int timeoutMs = 4000, CancellationToken token = default);
+    Task<long> ArmAsync(long minQpc, int expectedDirection, CancellationToken token);
+    void Disarm();
+    Task<LoopbackDetectionResult?> WaitForDetectionAsync(int timeoutMs, CancellationToken token);
+}
+
 /// <summary>
 /// Pure C# Core Audio (WASAPI) interop with zero external packages.
 /// Used for endpoint capability detection, isolated test audio-source emission,
@@ -460,6 +475,7 @@ public static class WasapiAudioHarness
             AutoResetEvent? bufferReadyEvent = null;
             Thread? cmdThread = null;
             Thread? writerThread = null;
+            LoopbackPulseDetector? localLoopback = null;
 
             int stopFlag = 0;
             long pulsePendingToken = 0; // 0 = idle, -1 = legacy unsequenced PULSE, >0 = sequenced PULSE <seq>
@@ -717,6 +733,54 @@ public static class WasapiAudioHarness
                                 else
                                     EnqueueLine(vSeq > 0 ? $"VOL_ERR {vSeq}" : "VOL_ERR");
                             }
+                            else if (line.StartsWith("LB_INIT ", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var parts = line.Substring(8).Split(' ', 2, StringSplitOptions.RemoveEmptyEntries);
+                                if (parts.Length == 2 && long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long lSeq))
+                                {
+                                    localLoopback?.Dispose();
+                                    localLoopback = new LoopbackPulseDetector(parts[1].Trim(), 0.0025f);
+                                    bool readyOk = localLoopback.WaitReadyAsync(4000, CancellationToken.None).GetAwaiter().GetResult();
+                                    if (readyOk && localLoopback.StreamDiagnostics is { } diag)
+                                    {
+                                        EnqueueLine(string.Create(CultureInfo.InvariantCulture,
+                                            $"LB_READY {lSeq} {diag.SampleRate} {diag.Channels} {diag.BitsPerSample} {diag.SampleFormat} {diag.BufferFrames} {diag.DefaultPeriodMs:F4} {diag.MinimumPeriodMs:F4} {diag.StreamLatencyMs:F4} {(diag.EventDriven ? 1 : 0)}"));
+                                    }
+                                    else
+                                    {
+                                        EnqueueLine($"LB_ERR {lSeq} {(localLoopback.InitError ?? "init failed").Replace('\r', ' ').Replace('\n', ' ')}");
+                                    }
+                                }
+                            }
+                            else if (line.StartsWith("LB_ARM ", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var parts = line.Substring(7).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                                if (parts.Length >= 3 && localLoopback != null
+                                    && long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long lSeq)
+                                    && long.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out long minQpc)
+                                    && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int expDir))
+                                {
+                                    long beforePkts = localLoopback.CapturedPackets;
+                                    localLoopback.Arm(minQpc, expDir);
+                                    EnqueueLine($"LB_ARMED {lSeq} {beforePkts}");
+                                }
+                            }
+                            else if (line.StartsWith("LB_WAIT ", StringComparison.OrdinalIgnoreCase))
+                            {
+                                var parts = line.Substring(8).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                                if (parts.Length >= 2 && localLoopback != null
+                                    && long.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out long lSeq)
+                                    && int.TryParse(parts[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int waitMs))
+                                {
+                                    var det = localLoopback.WaitForDetectionAsync(waitMs, CancellationToken.None).GetAwaiter().GetResult();
+                                    localLoopback.Disarm();
+                                    string detStr = det != null
+                                        ? string.Create(CultureInfo.InvariantCulture, $"{det.OnsetQpc} {det.CorrelationScore:R} {det.PeakAmplitude:R} {det.Direction}")
+                                        : "NONE 0 0 0";
+                                    EnqueueLine(string.Create(CultureInfo.InvariantCulture,
+                                        $"LB_DET {lSeq} {detStr} {localLoopback.CapturedPackets} {localLoopback.RejectedTimestampPackets} {localLoopback.DiscontinuityPackets} {localLoopback.SilentPackets}"));
+                                }
+                            }
                         }
                     }
                     catch
@@ -873,6 +937,7 @@ public static class WasapiAudioHarness
                 if (render != null) { try { Marshal.ReleaseComObject(render); } catch { } }
                 if (client != null) { try { Marshal.ReleaseComObject(client); } catch { } }
                 bufferReadyEvent?.Dispose();
+                try { localLoopback?.Dispose(); } catch { }
                 if (device != null) { try { Marshal.ReleaseComObject(device); } catch { } }
                 if (enumerator != null) { try { Marshal.ReleaseComObject(enumerator); } catch { } }
                 if (mmcssHandle != IntPtr.Zero) { try { NativeMethods.AvRevertMmThreadCharacteristics(mmcssHandle); } catch { } }
@@ -1007,7 +1072,7 @@ public static class WasapiAudioHarness
     /// exact Int128 QPC conversion, separate discontinuity/silence/timestamp-error accounting,
     /// and optional RMS level transition detection for audio-plane volume/mute/routing checks.
     /// </summary>
-    public sealed class LoopbackPulseDetector : IDisposable
+    public sealed class LoopbackPulseDetector : ILoopbackPulseProbe
     {
         private readonly string _endpointId;
         private readonly float _threshold;
@@ -1069,6 +1134,13 @@ public static class WasapiAudioHarness
             Volatile.Write(ref _peakObserved, 0f);
             var observation = new Observation(minQpc, expectedDirection, new(TaskCreationOptions.RunContinuationsAsynchronously));
             Interlocked.Exchange(ref _observation, observation)?.Result.TrySetResult(null);
+        }
+
+        public Task<long> ArmAsync(long minQpc, int expectedDirection, CancellationToken token)
+        {
+            long before = CapturedPackets;
+            Arm(minQpc, expectedDirection);
+            return Task.FromResult(before);
         }
 
         public void Disarm() => Interlocked.Exchange(ref _observation, null)?.Result.TrySetResult(null);

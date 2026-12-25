@@ -38,7 +38,7 @@ internal sealed partial class PluginSlot
         PluginManifest.Check(Manifest.Id == id);
         State = Files.Load(id);
         PluginManifest.Check(State.Settings != null && State.Sources != null && State.Outputs != null);
-        foreach (var node in Manifest.Nodes.Where(n => n.Kind == "audio_sink"))
+        foreach (var node in Manifest.Nodes.Where(n => n.Kind == "audio_sink" && !n.Internal))
             Levels[Address(node)] = new(this, Address(node));
         var settings = State.Settings;
         foreach (var key in settings.Keys.ToArray())
@@ -167,9 +167,10 @@ internal sealed partial class PluginSlot
         Save();
         if (!enable) return;
         Verify();
+        Manifest.CheckCompatibility();
         var launch = Manifest.HasProcess ? PluginLaunch.For(PluginFiles.Resolve(DirectoryPath, Manifest.Entry), Manifest.Interpreter) : default;
         Files.Prepare(Manifest.Id);
-        Log = "";
+        Journal.ClearLatest();
         Order = order != 0 ? order : Interlocked.Increment(ref _nextOrder);
         if (Manifest.HasDsp)
         {
@@ -177,10 +178,14 @@ internal sealed partial class PluginSlot
             // after a host crash this DLL cannot create a restart loop.
             if (!Manifest.Grants.Contains("audio.capture"))
             {
-                if (State.Target?.StartsWith("capture:", StringComparison.Ordinal) == true) State.Target = State.Edge = null;
-                State.Instances = State.Instances?.Where(i => i.Target?.StartsWith("capture:", StringComparison.Ordinal) != true).ToArray();
+                lock (State)
+                {
+                    if (PluginDsp.IsCaptureTarget(State.Target)) State.Target = State.Edge = null;
+                    State.Instances = State.Instances?.Where(i => !PluginDsp.IsCaptureTarget(i.Target)).ToArray();
+                }
             }
-            Dsp = new(PluginFiles.Resolve(DirectoryPath, Manifest.DspEntry ?? Manifest.Entry), State);
+            Dsp = new(PluginFiles.Resolve(DirectoryPath, Manifest.DspEntry ?? Manifest.Entry), State,
+                packageDirectory: DirectoryPath, dataDirectory: Files.Data(Manifest.Id));
             try
             {
                 Dsp.Automate(Automation);
@@ -230,7 +235,7 @@ internal sealed partial class PluginSlot
             catch (Exception ex)
             {
                 if (token.IsCancellationRequested) return;
-                State.LastError = ex.GetType().Name + " " + ex.Message;
+                lock (State) State.LastError = ex.GetType().Name + " " + ex.Message;
                 Log = ex.ToString();
             }
             finally { Session = null; Registered?.TrySetCanceled(); }
@@ -238,22 +243,32 @@ internal sealed partial class PluginSlot
             if (Environment.TickCount64 - start >= 60000) failures = 0;
             if (++failures >= 3)
             {
-                State.Approval = null;
-                State.Tripped = true;
-                StopWatching();
-                if (Dsp is { } effect)
+                // Hand off teardown onto the serialized management queue without blocking _worker
+                // (SetAsync holds _manage while awaiting _worker, so awaiting ManageAsync here would deadlock).
+                _ = Host.ManageAsync(() =>
                 {
-                    Dsp = null;
-                    Host.RefreshEffects();
-                    ReleaseInstances();
-                    effect.Dispose();
-                    LogFault(effect, Manifest.Id);
-                }
-                try { Save(); } catch (Exception ex) { ExceptionDiagnostics.Record("Plugins.Trip", ex); }
-                Host.Shell?.TryPost(() =>
-                {
-                    Host.Shell.PublishOsd(Manifest.Title, L10n.T("Plugin.FusedNotice"), success: false);
-                    Host.Shell.PluginViewsChanged();
+                    if (token.IsCancellationRequested || !Host.Slots.Contains(this)) return Task.CompletedTask;
+                    lock (State)
+                    {
+                        State.Approval = null;
+                        State.Tripped = true;
+                    }
+                    StopWatching();
+                    if (Dsp is { } effect)
+                    {
+                        Dsp = null;
+                        Host.RefreshEffects();
+                        ReleaseInstances();
+                        effect.Dispose();
+                        LogFault(effect, Manifest.Id);
+                    }
+                    try { Save(); } catch (Exception ex) { ExceptionDiagnostics.Record("Plugins.Trip", ex); }
+                    Host.Shell?.TryPost(() =>
+                    {
+                        Host.Shell.PublishOsd(Manifest.Title, L10n.T("Plugin.FusedNotice"), success: false);
+                        Host.Shell.PluginViewsChanged();
+                    });
+                    return Task.CompletedTask;
                 });
                 return;
             }

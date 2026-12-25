@@ -149,10 +149,8 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         // External translation identifiers can be arbitrary file names.
         string locale = language is "zh-CN" or "zh-TW" or "en-US" or "ja-JP" or "ko-KR" or
             "de-DE" or "fr-FR" or "es-ES" or "ru-RU" ? language : "zh-CN";
-#if SONICROUTE_PLUGINS
         if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
         else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
-#endif
         var key = new TextFormatKey(fontFamily, locale, roundedSize, fontWeight, hAlign, vAlign, wrap, ellipsis, italic);
         if (_formats.TryGetValue(key, out nint fmt)) return fmt;
 
@@ -204,10 +202,8 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         bool italic = false)
     {
         if (string.IsNullOrEmpty(text)) return new UiTextSize(0f, fontSize * 1.3f, 1);
-#if SONICROUTE_PLUGINS
         if (fontFamily == UiMetrics.FontFamily && Product.PluginSkin.Current?.Font is { } family) fontFamily = family;
         else if (fontFamily == UiMetrics.MonoFontFamily && Product.PluginSkin.Current?.MonoFont is { } mono) fontFamily = mono;
-#endif
         var key = new MeasureKey(text, fontFamily, L10n.CurrentLanguage, fontSize, fontWeight, maxWidth, maxHeight, wrap, italic);
         bool cache = text.Length <= 160;
         if (cache && _measurements.TryGetValue(key, out var measured)) return measured;
@@ -1128,7 +1124,6 @@ internal sealed unsafe class D2dTarget : IDisposable
         foreach (var range in accentRanges) layout.SetDrawingEffect(range, 0);
     }
 
-#if SONICROUTE_PLUGINS
     internal void DropPluginBitmap(object key)
     {
         if (!_bitmaps.Remove(key,out var entry)) return;
@@ -1140,7 +1135,6 @@ internal sealed unsafe class D2dTarget : IDisposable
             if (!ReferenceEquals(current,key)) _bitmapOrder.Enqueue(current);
         }
     }
-#endif
 
     public void DrawBgraBitmap(object cacheKey, byte[] bgraPixels, int widthPx, int heightPx, UiRect dstRect, float opacity = 1f, int version = 0, bool nearestNeighbor = false, UiRect dirty = default, UiRect srcRect = default)
     {

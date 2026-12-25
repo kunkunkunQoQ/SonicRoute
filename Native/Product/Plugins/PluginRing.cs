@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.IO.MemoryMappedFiles;
+using System.Numerics;
 
 namespace SonicRoute.Native.Product;
 
@@ -74,7 +75,12 @@ internal sealed unsafe class PluginRing : IDisposable
             ref long cursor = ref *(long*)(_ptr + 64);
             long w = Volatile.Read(ref cursor), r = Volatile.Read(ref *(long*)(_ptr + 128));
             bool paused = Volatile.Read(ref _paused) != 0;
-            if (paused || frames > Capacity || (ulong)(w - r) > (ulong)(Capacity - frames))
+            if (paused)
+            {
+                Volatile.Write(ref *(uint*)(_ptr + 88), StateBits(silent || gain == 0));
+                return 0;
+            }
+            if (frames > Capacity || (ulong)(w - r) > (ulong)(Capacity - frames))
             {
                 long totalDrops = Interlocked.Add(ref _drops, frames);
                 Volatile.Write(ref *(long*)(_ptr + 72), totalDrops);
@@ -82,12 +88,13 @@ internal sealed unsafe class PluginRing : IDisposable
                 return 0;
             }
             long start = Stopwatch.GetTimestamp();
-            for (int i = 0; i < frames; i++)
-            {
-                float* dst = (float*)(_ptr + Header) + (((int)w + i) & (Capacity - 1)) * 2;
-                dst[0] = gain == 0 ? 0 : samples[2 * i] * gain;
-                dst[1] = gain == 0 ? 0 : samples[2 * i + 1] * gain;
-            }
+            int startFrame = (int)w & (Capacity - 1);
+            int firstFrames = Math.Min(frames, Capacity - startFrame);
+            int secondFrames = frames - firstFrames;
+            float* ringBase = (float*)(_ptr + Header);
+            CopyGain(samples[..(firstFrames * 2)], new Span<float>(ringBase + startFrame * 2, firstFrames * 2), gain);
+            if (secondFrames > 0)
+                CopyGain(samples.Slice(firstFrames * 2, secondFrames * 2), new Span<float>(ringBase, secondFrames * 2), gain);
             Volatile.Write(ref *(long*)(_ptr + 80), Stopwatch.GetElapsedTime(0, start).Ticks / 10);
             Volatile.Write(ref *(uint*)(_ptr + 88), StateBits(silent || gain == 0));
             Volatile.Write(ref cursor, w + frames);
@@ -96,6 +103,21 @@ internal sealed unsafe class PluginRing : IDisposable
             return frames;
         }
         finally { Release(); }
+
+        static void CopyGain(ReadOnlySpan<float> src, Span<float> dst, float gain)
+        {
+            if (gain == 0f) { dst.Clear(); return; }
+            if (gain == 1f) { src.CopyTo(dst); return; }
+            int i = 0;
+            if (Vector.IsHardwareAccelerated && src.Length >= Vector<float>.Count)
+            {
+                var scale = new Vector<float>(gain);
+                int limit = src.Length - Vector<float>.Count;
+                for (; i <= limit; i += Vector<float>.Count)
+                    (new Vector<float>(src.Slice(i)) * scale).CopyTo(dst.Slice(i));
+            }
+            for (; i < src.Length; i++) dst[i] = src[i] * gain;
+        }
     }
 
     internal int Read(Span<float> target)
@@ -109,18 +131,42 @@ internal sealed unsafe class PluginRing : IDisposable
             int frames = Math.Min((int)(w - r), target.Length / 2);
             if (frames == 0) return 0;
             long start = Stopwatch.GetTimestamp();
-            for (int i = 0; i < frames; i++)
-            {
-                float* src = (float*)(_ptr + Header) + (((int)r + i) & (Capacity - 1)) * 2;
-                target[2 * i] = Clean(src[0]);
-                target[2 * i + 1] = Clean(src[1]);
-            }
+            int startFrame = (int)r & (Capacity - 1);
+            int firstFrames = Math.Min(frames, Capacity - startFrame);
+            int secondFrames = frames - firstFrames;
+            float* ringBase = (float*)(_ptr + Header);
+            CopySanitized(new ReadOnlySpan<float>(ringBase + startFrame * 2, firstFrames * 2), target[..(firstFrames * 2)]);
+            if (secondFrames > 0)
+                CopySanitized(new ReadOnlySpan<float>(ringBase, secondFrames * 2), target.Slice(firstFrames * 2, secondFrames * 2));
             Volatile.Write(ref cursor, r + frames);
             Interlocked.Exchange(ref _lastTransfer, Stopwatch.GetTimestamp() - start);
             return frames;
         }
         finally { Release(); }
-        static float Clean(float x) => float.IsFinite(x) ? Math.Clamp(x, -1f, 1f) : 0;
+
+        static void CopySanitized(ReadOnlySpan<float> src, Span<float> dst)
+        {
+            int i = 0;
+            if (Vector.IsHardwareAccelerated && src.Length >= Vector<float>.Count)
+            {
+                var min = new Vector<float>(-1f);
+                var max = new Vector<float>(1f);
+                var maxFinite = new Vector<float>(float.MaxValue);
+                int limit = src.Length - Vector<float>.Count;
+                for (; i <= limit; i += Vector<float>.Count)
+                {
+                    var v = new Vector<float>(src.Slice(i));
+                    var finite = Vector.LessThanOrEqual(Vector.Abs(v), maxFinite);
+                    var clamped = Vector.Min(Vector.Max(v, min), max);
+                    Vector.ConditionalSelect(finite, clamped, Vector<float>.Zero).CopyTo(dst.Slice(i));
+                }
+            }
+            for (; i < src.Length; i++)
+            {
+                float x = src[i];
+                dst[i] = float.IsFinite(x) ? Math.Clamp(x, -1f, 1f) : 0f;
+            }
+        }
     }
 
     private bool Acquire()

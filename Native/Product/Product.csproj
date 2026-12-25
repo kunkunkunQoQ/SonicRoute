@@ -9,9 +9,6 @@
     <Product>SonicRoute</Product>
     <Description>SonicRoute .NET 10 Native AOT</Description>
     <DefineConstants Condition="'$(SonicRouteReleaseChannel)' == 'Beta'">$(DefineConstants);SONICROUTE_BETA</DefineConstants>
-    <SonicRouteIncludePlugins Condition="'$(SonicRouteIncludePlugins)' == '' and '$(SonicRouteReleaseChannel)' == 'Beta'">true</SonicRouteIncludePlugins>
-    <SonicRouteIncludePlugins Condition="'$(SonicRouteIncludePlugins)' == ''">false</SonicRouteIncludePlugins>
-    <DefineConstants Condition="'$(SonicRouteIncludePlugins)' == 'true'">$(DefineConstants);SONICROUTE_PLUGINS</DefineConstants>
     <SonicRouteIncludeHolidays Condition="'$(SonicRouteIncludeHolidays)' == ''">false</SonicRouteIncludeHolidays>
     <DefineConstants Condition="'$(SonicRouteIncludeHolidays)' == 'true'">$(DefineConstants);SONICROUTE_HOLIDAYS</DefineConstants>
     <!-- The Win32/WIC helpers also compile into AndroidAudio under its own namespace. -->
@@ -44,7 +41,8 @@
     <EmbeddedResource Include="../../build/FullRelease.files.json" LogicalName="SonicRoute.FullRelease.files.json" Condition="'$(SonicRouteEdition)'=='Full'" />
     <InternalsVisibleTo Include="WindowsLinkChecks" Condition="'$(SonicRouteEdition)'=='Full'" />
     <InternalsVisibleTo Include="EditionChecks" />
-    <InternalsVisibleTo Include="PluginChecks" Condition="'$(SonicRouteIncludePlugins)'=='true'" />
+    <InternalsVisibleTo Include="PluginChecks" />
+    <InternalsVisibleTo Include="ReliabilityChecks" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="WindowsLink/Lang/*.json" LogicalName="SonicRoute.Resources.WindowsLink.%(Filename)%(Extension)" />
     <EmbeddedResource Condition="'$(SonicRouteEdition)'=='Full'" Include="Bluetooth/Lang/*.json" LogicalName="SonicRoute.Resources.Bluetooth.%(Filename)%(Extension)" />
     <EmbeddedResource Include="../../shared/Branding/SonicRoute.png" LogicalName="SonicRoute.SonicRoute.png" />
@@ -57,11 +55,6 @@
   </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteIncludeHolidays)'!='true'">
     <Compile Remove="Ui/Holidays/**/*.cs" />
-  </ItemGroup>
-  <ItemGroup Condition="'$(SonicRouteIncludePlugins)'!='true'">
-    <Compile Remove="Plugins/**/*.cs" />
-    <Compile Remove="Views/PluginsPageView*.cs" />
-    <Compile Remove="Views/MainWindowShell.Plugins.cs" />
   </ItemGroup>
   <Import Project="../../shared/Localization/Localization.targets" />
   <Import Project="../../build/Version.targets" />

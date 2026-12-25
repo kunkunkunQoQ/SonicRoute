@@ -60,7 +60,8 @@ internal sealed record PluginField(string Key, string Name, string[] Choices,
 }
 
 internal sealed record PluginNode(string Id, string Kind, string Name, PluginField? Parameter = null,
-    Dictionary<string, string>? Names = null, PluginField[]? Parameters = null, bool PreFader = false, bool Public = false, PluginEnvelope[]? Automation = null)
+    Dictionary<string, string>? Names = null, PluginField[]? Parameters = null, bool PreFader = false, bool Public = false,
+    PluginEnvelope[]? Automation = null, bool Internal = false)
 {
     internal string Label => PluginManifest.Localize(Name, Names);
     internal PluginField[] Fields => Parameters ?? (Parameter == null ? [] : [Parameter]);
@@ -80,7 +81,8 @@ internal sealed record PluginNode(string Id, string Kind, string Name, PluginFie
 internal sealed record PluginManifest(int Api, string Id, string Name, string Version, string Runtime, string Entry,
     string[] Permissions, PluginNode[] Nodes, PluginField[]? SettingsSchema = null, string? Installer = null,
     Dictionary<string, string>? Names = null, string? Driver = null, string? DspEntry = null, PluginDeclaration? Ui = null,
-    string? Interpreter = null)
+    string? Interpreter = null, string? Description = null, Dictionary<string, string>? Descriptions = null,
+    string? Author = null, string? Homepage = null, string? MinHostVersion = null, string[]? Editions = null, string? Arch = null)
 {
     public PluginNode[] Nodes { get; init; } = Nodes ?? (Runtime == "declarative" ? [] : null!);
     internal bool HasProcess => Runtime is "process" or "hybrid";
@@ -90,6 +92,7 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
         ? [.. Permissions.Where(p => p != "control"), "control.read", "control.write"] : Permissions;
     internal bool NeedsConsent(PluginManifest old) => Runtime != old.Runtime || Interpreter != old.Interpreter || Grants.Except(old.Grants).Any();
     internal string Title => Localize(Name, Names);
+    internal string? Summary => Description != null || Descriptions != null ? Localize(Description ?? "", Descriptions) is { Length: > 0 } s ? s : null : null;
     internal static string Localize(string fallback, Dictionary<string, string>? names) =>
         names?.GetValueOrDefault(L10n.CurrentLanguage) ?? names?.GetValueOrDefault("en-US") ?? fallback;
 
@@ -100,6 +103,35 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
 
     internal static bool Label(string? s) => !string.IsNullOrWhiteSpace(s) && s.Length <= 96 &&
         !s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
+    internal static bool Text(string? s, int max = 512) => !string.IsNullOrWhiteSpace(s) && s.Length <= max &&
+        !s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == System.Globalization.UnicodeCategory.Format);
+    internal static bool TryParseVersion(string? text, out Version version)
+    {
+        version = new Version(0, 0, 0, 0);
+        if (string.IsNullOrWhiteSpace(text) || text.Length > 32) return false;
+        string core = text.Split('-', '+')[0].Trim();
+        if (!core.Contains('.')) core += ".0";
+        if (!System.Version.TryParse(core, out var parsed) || parsed.Major < 0 || parsed.Minor < 0) return false;
+        version = new Version(parsed.Major, parsed.Minor, Math.Max(0, parsed.Build), Math.Max(0, parsed.Revision));
+        return true;
+    }
+    internal static string CurrentArch => System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
+    {
+        System.Runtime.InteropServices.Architecture.X64 => "x64",
+        System.Runtime.InteropServices.Architecture.Arm64 => "arm64",
+        _ => System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant()
+    };
+    internal void CheckCompatibility()
+    {
+        if (Editions is { Length: > 0 } && !Editions.Any(e => e.Equals(BuildIdentity.Edition, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidDataException(string.Format(L10n.T("Plugin.EditionMismatch"), string.Join(" / ", Editions), BuildIdentity.Edition));
+        if (Arch is { Length: > 0 } && !Arch.Equals("any", StringComparison.OrdinalIgnoreCase) &&
+            !Arch.Equals(CurrentArch, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidDataException(string.Format(L10n.T("Plugin.ArchMismatch"), Arch, CurrentArch));
+        if (MinHostVersion is { Length: > 0 } && TryParseVersion(MinHostVersion, out var required) &&
+            TryParseVersion(BuildIdentity.ProductVersion, out var actual) && actual < required)
+            throw new InvalidDataException(string.Format(L10n.T("Plugin.HostVersionMismatch"), MinHostVersion, BuildIdentity.ProductVersion));
+    }
     internal static bool Identifier(string? s) => s is { Length: > 0 and <= 64 } &&
         char.IsAsciiLetterLower(s[0]) && s.All(c => char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_' or '.')
         && !s.EndsWith('.') && !s.Contains("..") && PluginFiles.SafeSegment(s);
@@ -107,7 +139,16 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
     internal void Validate()
     {
         Check(Api == 1 && Identifier(Id) && Label(Name) && Label(Version)
-            && (Names == null || Names.Values.All(Label))
+            && (Names == null || Names.Count <= 32 && Names.Values.All(Label))
+            && (Description == null || Text(Description))
+            && (Descriptions == null || Descriptions.Count <= 32 && Descriptions.Values.All(v => Text(v)))
+            && (Author == null || Label(Author))
+            && (Homepage == null || Homepage.Length <= 512 && !Homepage.Contains('\\') && !Homepage.Any(char.IsControl) &&
+                Uri.TryCreate(Homepage, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.UserInfo == "" && uri.Host != "")
+            && (MinHostVersion == null || TryParseVersion(MinHostVersion, out _))
+            && (Editions == null || Editions.Length is >= 1 and <= 2 &&
+                Editions.All(e => e is "Full" or "Lite") && Editions.Distinct(StringComparer.Ordinal).Count() == Editions.Length)
+            && (Arch == null || Arch is "any" or "x64" or "arm64")
             && (Runtime == "declarative" ? string.IsNullOrEmpty(Entry) && Ui != null :
                 (HasProcess || HasDsp) && Ui == null && Entry != null &&
                 (HasProcess ? Path.GetExtension(Entry).ToLowerInvariant() is ".exe" or ".ps1" or ".py" or ".js" or ".mjs" :
@@ -125,7 +166,8 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
                 HasProcess && n.Kind is "audio_sink" or "audio_source" or "automation_trigger" or "automation_action" or "automation_condition");
             Check(n.Automation == null || n.Kind == "audio_dsp" && n.Automation.Length <= 256 && n.Automation.All(a => a != null && a.Valid()));
             Check((!n.Public || n.Kind == "automation_action" && Permissions.Contains("plugins.connect")) &&
-                (!n.PreFader || n.Kind == "audio_sink"));
+                (!n.PreFader || n.Kind == "audio_sink") &&
+                (!n.Internal || n.Kind == "audio_sink"));
             if (n.Parameter != null || n.Parameters != null)
             {
                 Check(n.Kind is "automation_action" or "automation_trigger" &&

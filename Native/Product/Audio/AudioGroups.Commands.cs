@@ -14,7 +14,7 @@ internal sealed partial class AudioGroups
         if (args is ["list"]) return new(JsonSerializer.Serialize(All, GroupJson.Default.AudioGroupArray));
         if (args is ["create", var name])
         {
-            if (!ValidGroupLabel(name)) return new("error: invalid_name");
+            if (!PluginManifest.Label(name)) return new("error: invalid_name");
             var created = Create(name);
             await Completion.ConfigureAwait(false);
             return Result(created, created);
@@ -24,7 +24,7 @@ internal sealed partial class AudioGroups
         switch (args)
         {
             case ["rename", _, var label]:
-                if (!ValidGroupLabel(label)) return new("error: invalid_name");
+                if (!PluginManifest.Label(label)) return new("error: invalid_name");
                 Change(id, g => g with { Name = label.Trim() });
                 return Result(id);
             case ["add" or "remove", _, var source]:
@@ -32,20 +32,14 @@ internal sealed partial class AudioGroups
                 bool remove = args[0] == "remove";
                 var saved = remove ? group.Members.FirstOrDefault(m => m.Key == source) : null;
                 var app = saved != null ? new AudioAppInfo { ProcessId = 0, DisplayName = saved.Label } :
-#if SONICROUTE_PLUGINS
                     audio.Apps(true).FirstOrDefault(a => PluginCapture.Target(a) == source);
-#else
-                    audio.Apps(true).FirstOrDefault(a => Key(a) == source);
-#endif
                 if (app == null || saved == null && Key(app) == null) return new("error: invalid_member");
                 var reply = await SelectAppAsync(app, remove ? Default : group.Target, null, saved,
                     remove ? id : null).ConfigureAwait(false);
                 return reply == null ? new("error: stale_route") : reply.Text == "ok" ? Result(id) : reply;
             case ["status", _]:
                 var s = Status(id);
-#if SONICROUTE_PLUGINS
                 if (json) return new(JsonSerializer.Serialize(s, PluginJson.Default.GroupResult));
-#endif
                 return new($"live={s.Live} failed={s.Failed} unsupported={s.Unsupported} offline={s.Offline}");
             case ["level", _, var percent] when int.TryParse(percent, out int level) && level is >= 0 and <= 100:
                 Level(id, level); break;
@@ -75,15 +69,10 @@ internal sealed partial class AudioGroups
         }
         return args[0] == "delete" ? Result(id) : new("ok");
 
-        ControlReply Result(string groupId, string text = "ok") => new(
-#if SONICROUTE_PLUGINS
-            json ? JsonSerializer.Serialize(new PluginGroupResult(groupId, args[0]), PluginJson.Default.PluginGroupResult) :
-#endif
-            text);
+        ControlReply Result(string groupId, string text = "ok") => new(json
+            ? JsonSerializer.Serialize(new PluginGroupResult(groupId, args[0]), PluginJson.Default.PluginGroupResult)
+            : text);
     }
-
-    private static bool ValidGroupLabel(string? s) => !string.IsNullOrWhiteSpace(s) && s.Length <= 96 &&
-        !s.Any(c => char.IsControl(c) || char.GetUnicodeCategory(c) == UnicodeCategory.Format);
 
     internal static AudioAppInfo Node(AudioGroup g) =>
         new() { ProcessId = 0, AudioGroupId = g.Id, DisplayName = g.Name, SourceLabel = L10n.T("Group.Title") };
