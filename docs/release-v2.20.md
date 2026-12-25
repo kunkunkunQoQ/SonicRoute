@@ -1,19 +1,17 @@
 # 🎧 SonicRoute v2.20
 
-> **发布准备说明**：本文按 **SonicRoute `2.20` 正式版**与 **Android `1.4`** 目标发布整理（当前仓库尚未打 `v2.20` tag，发布后将补充发布日期、下载直链与 SHA-256；此前已发布的正式版为 [v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) 与 [Android v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3)）。
->
-> **主题** 原生插件系统、自动化扩展（9 种触发 / 42 项动作）、双通道更新统一、UI 与资源生命周期优化、Windows Link 盘符共享与 Android 1.4 联动 · [📥 GitHub 发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases) · [🧩 插件仓库](https://github.com/kunkunkunQoQ/SonicRoute-Plugins) · [📖 插件协议](PLUGIN_PROTOCOL.md) · [🤖 AI 插件速查](AI_PLUGIN_GUIDE.md)
+> **主题** 原生插件系统（Full / Lite）、自动化插件触发与动作（9 种触发 / 42 项动作）、实验性 Endpoint Loopback 低延迟捕获、OSD 与快速面板/画布同步统一及多项系统审计修复 · [📥 发布页](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.20) · [🧩 插件仓库](https://github.com/kunkunkunQoQ/SonicRoute-Plugins) · [📖 插件指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/11-%E6%8F%92%E4%BB%B6%E7%B3%BB%E7%BB%9F) · [📖 使用指南](https://github.com/kunkunkunQoQ/SonicRoute/wiki/01-%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97)
 
 ---
 
 ## ✨ 更新亮点
 
-- 🧩 **原生插件系统（Full / Lite）**。内置单文件 Native AOT 兼容的原生插件宿主（`api:1`），支持纯声明式 JSON、独立进程/脚本、原生 DSP 与混合包四种运行时，并开放可自定义侧边栏、托盘/右键菜单扩展、批量导入、目录热重载、安全模式及 `.srconfig` 插件设置/视图状态迁移。
-- 🤖 **自动化扩展与条件加固（Full / Lite）**。枚举扩展至 **9 种触发方式与 42 项有效动作**（新增外部音源接入/断开触发器 6/7 [仅 Full]、插件事件触发器 8 与插件动作 43；编号 39、40 继续停用），规则编辑器可妥善处理不可用插件条件。
-- 🔄 **更新检查通道统一与界面简化（Full / Lite）**。手动检查同时查询 Stable 与 Beta，后台自动检查仅限 Stable（忽略 Beta 通知）。新增主窗口跨显示器/DPI 位置记忆、闲置 **25 秒**释放共享 Direct2D 图形资源与已解码图标；移除冗余的「启动时只显示托盘图标」开关和快速面板「全局播放静音」按钮。
-- 💽 **Windows Link 盘符共享（Full）**。文件共享新增本地盘符/驱动器共享开关与目录树/传输链路加固（系统盘操作含提示保护），延续局域网直连优先与可选外网中继边界。
-- 📱 **整机传声到手机与 Android 1.4 联动（Full）**。快速面板与路由画布新增「电脑全部声音」（将主音量左侧喇叭拖到手机列表启用双端同时播放）；适配 Android 1.4 的热点发现（UDP `41077`）、共享请求横幅与授权复用时长、系统整屏远程操控（`display.input` / `input_v1`）、自适应 SRAP 视频流及可选前台纯文本剪贴板，并保留固定应用图标离线显示。
-- 🔧 **ADB 配对与传输可靠性（Full）**。采用 Android TLS Exporter 标签与 BoringSSL 配对参数，修复小米手机仅组播 ADB 配对回复、隔离无线连接交接、分离 DNS-SD 角色、保护守护进程切换期间的活动 USB 会话并简化服务序列号地址匹配。
+- 🧩 **原生插件系统正式上线（Full / Lite）**。在 `v2.11` 全部功能基础上正式启用单文件 Native AOT 兼容的原生插件宿主（`api:1`），支持纯声明式 JSON、独立进程/脚本、原生 DSP 与混合包四种运行时，开放可滚动原生侧边栏、托盘/右键菜单扩展、批量导入与升级、目录热重载、安全模式、多实例预设桥接、插件间协作及 `.srconfig` 插件设置/视图状态迁移；配套 [SonicRoute-Plugins](https://github.com/kunkunkunQoQ/SonicRoute-Plugins) 官方仓库。
+- 🤖 **自动化扩展至 9 种触发 / 42 项动作（Full / Lite）**。在 `v2.11`（8 种触发 / 41 项有效动作）基础上新增插件事件触发器（`Plugin (8)`）与插件动作（`Plugin (43)`，编号 39、40 继续停用），规则编辑器可妥善处理不可用插件条件，并禁止插件通过 `control.write` 启用可执行脚本规则。
+- ⚡ **实验性 Endpoint Loopback 低延迟转发（Full / Lite，默认关闭）**。在「实验设置」新增 `Endpoint Loopback（实验性）` 开关：目标应用独占输出设备时尝试通过端点环回降低转发延迟，独占守卫自动忽略不可播放同族端点，遇其他应用或系统提示音混入时自动回退至严格进程隔离模式；附 `v2.20-beta` Full / Lite ABBA 2×100 专项实测记录。
+- 🎛️ **音量条 OSD 统一与默认麦克风静音常驻（Full / Lite）**。移除冗余的文字样式音量 OSD 选项并统一为可视化音量条 OSD（保留旧配置兼容）；全新配置默认开启「仅默认麦克风静音常驻 OSD」，并修复临时 OSD 结束后常驻提示恢复问题。
+- 🔄 **快速面板 / 路由画布同步统一与交互修复（Full / Lite / Full 互联）**。统一快速面板与路由画布的音量/静音同步路径，加入可见端点监听与弹窗延迟关闭保护；Full 端复用 Android HEVC 能力检测结果并刷新流媒体预设控件，同时将设备页伴随端平台标签本地化为 `SonicRoute App`。
+- 🛡️ **插件运行时优化与全系统审计修复（Full / Lite）**。引入 SIMD 环形缓冲/表面拷贝、离线线程 `PluginAnalysis`（双声道电平与对数频谱）、编译绘制列表、DSP 路径/关闭回调（`sr_set_paths_v1`/`sr_shutdown_v1`）、`optionsBind` 与对数滑块/文件过滤器等增强，并完成核心运行时、DSP 隔离、UI 渲染与宿主集成的多轮审计修复。
 
 ---
 
@@ -21,75 +19,80 @@
 
 ### 1. Full 与 Lite · 原生插件系统
 
-- **四种运行时**：`declarative`（纯 JSON 皮肤、页面、托盘/右键菜单、快捷键、低频事件与 `sequence`/`setState` 动作，无子进程或定时器）、`process`（`.exe` / `.ps1` [默认 PS 5.1 自动 `-ExecutionPolicy Bypass`，可选 `pwsh`] / `.py` / `.js` / `.mjs`）、`native_dsp`（与宿主同架构 DLL）以及 `hybrid`（进程界面 + 原生 DSP）。
-- **导入、升级与热重载**：支持多选或混合拖放 `.srplugin` / 含清单文件夹（单批最多 64 项，逐项校验）；同 ID 覆盖升级保留 `PluginData`、导航偏好与有效设置（权限扩大或更换 `runtime` 须重新授权）。目录导入后可在详情页手动开启目录热重载（500 ms 防抖）。
-- **侧边栏与原生界面**：插件页接入可滚动原生侧边栏，支持分组、自定义图标、排序、显隐与实时徽标；提供 `row`/`column`/`grid`/`stack`/`scroll`/`collapsible`/`slider`/`range_slider`/`knob`/`reorder_list`/`curve`/`meter`/`spectrum`、画布悬停与光标、`ui.resize`/`ui.prompt`、主题强调色同步与宿主别名/图标对齐。
-- **音频 DSP、协作与控制**：支持多轨共享环（带丢帧与时间戳、按流切换 `dry`/`wet`）、独立流 DSP 实例、`dsp.reset`/`dsp.presets` 预设桥接、曲线与遥测锁分离、插件间协作（`plugins.connect` / `peer.list` / `peer.describe`），以及结构化 `control.read`/`control.write`（禁止通过插件启用可执行脚本规则）。
-- **安全边界与配置恢复**：提供 `--safe-mode --main` 安全模式（已有实例运行则退出码 `6`），跳过启用索引恢复与代码加载但保留浏览/停用/移除。`.srconfig` 可独立确认导出插件设置、DSP 参数/旁路、实例顺序、导航偏好与持久 `ViewState`（恢复超 524,288 字符报错拒绝，写入后默认停用需重新启用）；不迁移包体、私有数据、热重载路径或授权。完整协议见 [PLUGIN_PROTOCOL.md](PLUGIN_PROTOCOL.md) 与 [AI_PLUGIN_GUIDE.md](AI_PLUGIN_GUIDE.md)。
+- **四种运行时**：`declarative`（纯 JSON 皮肤、页面、托盘/右键菜单、快捷键、低频事件与 `sequence`/`setState` 动作，零子进程与定时器）、`process`（`.exe` / `.ps1` [默认 PS 5.1 自动 `-ExecutionPolicy Bypass`，可选 `pwsh`] / `.py` / `.js` / `.mjs`，支持 split RX 管道防同步读写互锁）、`native_dsp`（与宿主同架构 DLL）以及 `hybrid`（进程界面 + 原生 DSP）。
+- **导入、升级、搜索与热重载**：支持多选或混合拖放 `.srplugin` / 根目录含 `plugin.json` 的文件夹（单批最多 64 项，逐项校验兼容性与 `minHostVersion`/`editions`/`arch`）；同 ID 覆盖升级保留 `PluginData`、导航偏好与有效设置（权限扩大或更换 `runtime` 须重新授权）。插件页支持搜索/筛选，目录导入后可在详情页手动开启热重载（500 ms 防抖）。
+- **侧边栏、原生控件与绘制引擎**：插件页接入可滚动原生侧边栏，支持分组、自定义图标、排序、显隐与实时徽标；提供 `row`/`column`/`grid`/`stack`/`scroll`/`collapsible`/`slider`/`range_slider`/`knob`/`reorder_list`/`curve`/`meter`（支持双声道）/ `spectrum`（支持对数分频），支持 `optionsBind` 免重绘热更新选项、对数滑块/旋钮精调、`file_picker` 过滤器、非阻塞 `ui.confirm`/`ui.prompt`/`shell.open`、编译绘制列表与画布悬停/光标、`ui.resize` 响应式布局及主题强调色同步。
+- **音频 DSP、协作与控制**：支持 SIMD 环形缓冲/表面拷贝、离线线程 `PluginAnalysis`、多轨共享环（带丢帧与时间戳、按流切换 `dry`/`wet`）、独立流 DSP 实例、软溢出容忍、`sr_set_paths_v1`/`sr_shutdown_v1` 回调、`dsp.reset` 与多实例子集预设桥接（`dsp.presets`）、曲线与遥测锁分离、插件间协作（`plugins.connect` / `peer.list` / `peer.describe`，内置 DAG 环路与深度保护），以及结构化 `control.read`/`control.write`（禁止通过插件启用可执行脚本规则）。
+- **安全边界、恢复与审计修复**：提供 `--safe-mode --main` 安全模式（已有实例运行时退出码 `6`），跳过启用索引恢复与代码加载但保留浏览/停用/移除。`.srconfig` 可独立勾选导出插件设置、DSP 参数/旁路、实例顺序、导航偏好与持久 `ViewState`（恢复超 524,288 字符报错拒绝，写入后默认停用需重新启用；不迁移包体、私有数据、热重载路径或授权）。同步修复子进程隔离保护、崩溃熔断串行化、`PluginSource` 退役释放、嵌套圆角图层分配、滑块边界与宿主插件音源路由等全系统审计问题。完整协议见 [PLUGIN_PROTOCOL.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.20/docs/PLUGIN_PROTOCOL.md) 与 [AI_PLUGIN_GUIDE.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.20/docs/AI_PLUGIN_GUIDE.md)。
 
-### 2. Full 与 Lite · 自动化、更新与桌面体验
+### 2. Full 与 Lite · 自动化扩展与实验性 Endpoint Loopback
 
-- **自动化**：在 `v2.10` 的 6 种触发 / 41 项有效动作基础上，新增 `ExternalAudioConnected (6)`、`ExternalAudioDisconnected (7)`（仅 Full）、`Plugin (8)` 触发器与 `Plugin (43)` 动作（当前共 9 种触发、42 项有效动作，39/40 继续停用）。不可用插件条件在规则编辑器中会正确提示/保护。
-- **更新发现**：统一 Stable 与 Beta 的检查逻辑——手动检查可发现两通道更新，后台自动检查仅限 Stable 且不弹 Beta 通知。
-- **窗口与绘制性能**：`MainWindowPlacement` 保存主窗口普通位置与最大化状态，并在恢复时按多显示器/DPI 工作区钳制。共享 Direct2D 上下文复用单一渲染模式以加快主窗口重开；闲置 **25 秒**且确认无活动窗口/保留目标后，统一回收上下文、已解码图标与发布说明布局（保留在途图标请求）。限制页面与导航切换期间的重绘范围，面板边框置于内容之上，节日特效改为构建期显式启用。
-- **界面精简**：移除设置页「启动时只显示托盘图标」开关（未开启「启动时显示快速面板」且无 `--main`/`--panel` 参数时默认仅托盘启动）；移除快速面板「全局播放静音」按钮，继续保留全局麦克风静音（`Ctrl+Shift+N`）与应用静音（`Ctrl+Shift+M`）。
+- **自动化**：在 `v2.11` 的 8 种触发 / 41 项有效动作基础上，新增 `Plugin (8)` 触发器与 `Plugin (43)` 动作（当前共 **9 种触发、42 项有效动作**，编号 39、40 继续停用）。规则编辑器会对不可用插件条件做出明确提示与保护。
+- **实验性 Endpoint Loopback（默认关闭）**：在「设置 → 实验设置」中提供 `Endpoint Loopback（实验性）` 开关（配置项 `ExperimentalEndpointLoopback`，默认 `false`）。开启后，仅当目标应用独占输出设备时尝试通过端点环回降低转发延迟；独占守卫自动跳过不可播放的同族端点，若检测到其他应用或系统提示音切入同一输出设备则自动回退至默认 `StrictProcessIsolation` 模式。
+- **专项对照记录**：在 [docs/performance/README.md](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.20/docs/performance/README.md) 中新增 `v2.20-beta` Full / Lite ABBA 双版型 2×100 脉冲 EL 专项对比（该专项仅评估实验开关开启且独占输出设备时的变化，不替代正式版默认基线）。
 
-### 3. Full · Windows Link 盘符共享
+### 3. Full 与 Lite · OSD、快速面板与路由画布体验
 
-- 文件共享页面增加本地逻辑驱动器（Fixed / Removable / RAM / CDRom）共享开关，配合目录树校验与传输链路调整，延续局域网直连优先、可选自建外网中继与不含屏幕/窗口共享的产品边界。
+- **OSD 统一与默认麦克风静音常驻**：移除冗余的文字样式音量 OSD 选项与废弃分支，统一使用可视化音量条 OSD（旧配置文件兼容不报错）；新配置默认开启 `MicMuteOsdDefaultInputPersistent`（仅默认麦克风静音时常驻提示），并修复临时 OSD 结束后常驻麦克风静音提示恢复异常。
+- **快速面板与路由画布同步统一**：统一快速面板与路由画布的音量/静音同步路径，加入可见端点变更监听与弹窗延迟关闭保护，减少多窗口/弹窗交互下的状态错位。
 
-### 4. Full · 整机传声到手机、Android 1.4 联动与 ADB 加固
+### 4. Full · Android 互联优化与工程清理
 
-- **「电脑全部声音」到手机**：展开快速面板中的手机伴随窗，将主音量左侧的喇叭图标拖入手机列表区，即可开启「双端同时播放」（支持 USB ADB、无线 ADB 与手机 App）。「电脑全部声音」同时进入快速面板与路由画布，支持音量、静音、分组、多路转发、各路增益与自动化；手机 App 单次接收一路音轨，点击展开行可退出停止。
-- **热点发现（Android 1.4）**：电脑连接手机热点后，可在配对卡片查找附近手机或手填 IP:端口并核对 8 位验证码；发现探测仅向当前 Wi-Fi 子网网关单播 UDP `41077`。
-- **低打扰授权与整屏操控（Android 1.4）**：配合 Android 1.4 支持顶部共享请求横幅（直点允许/拒绝）与可配置授权复用时长（本次连接会话 / 停播后 15 分钟 / 停播后 1 分钟）。App 系统投屏新增可选整屏远程操控（`display.input`、`input_v1` 独立二进制输入流，支持 Shizuku/Root 原生输入与零后台事件无障碍双引擎；独立应用虚拟屏 `display.virtual` 仍需 ADB）。
-- **自适应视频、耗时与前台剪贴板**：设备流媒体卡片按手机配置 SRAP 投屏（默认 6 Mbit/s 60 fps，协商码率/帧率上限、降帧保码率、断流恢复、旋转合并、分段延迟统计与默认关闭的前台纯文本剪贴板读写，单次 ≤ 4096 UTF-8 字节）。后台自动剪贴板同步与文件传输继续使用 ADB。固定应用图标按设备与包名离线缓存。
-- **ADB 配对与传输稳定性**：修复 Android 无线调试配对 TLS Exporter 标签与 BoringSSL 参数互操作，支持小米手机仅组播配对回复；隔离无线连接交接与 DNS-SD 角色，保留配对码显示并允许直接输入连接端口；守护进程切换期间保留活动 USB 附着，跟踪热插拔并清理自有转发与 Wi-Fi 别名。
+- **Android 互联**：复用 Android HEVC 硬件编码能力检测结果并刷新流媒体预设控件，减少重复探测；设备页伴随端平台标签统一本地化为 `SonicRoute App`（`Phone.SrapTab`，覆盖 9 种语言）。
+- **工程与发布体系**：隔离遗留音频测试夹具并清理未使用的旧产物路径；9 语 README 改为常青结构并引入统一版本同步与场景化发布脚本，延续 `v2.11` 全部本机路由、Windows Link 盘符共享、整机传声到手机、Android 1.4 联动与 ADB 配对修复。
 
 ### 5. 已知限制与验证范围
 
-- **发布准备状态**：本说明对应准备中的 `v2.20` 正式版与配套 Android `1.4` 源码；性能基准文档中的实测数据仍来自已发布的 `v2.02 x64`，不改标为 `v2.20`。
-- **插件安全**：进程插件拥有当前用户系统权限，原生 DLL 与宿主同进程运行；宿主不提供操作系统级沙箱，仅应启用完全信任的来源。
-- **跨端边界**：热点发现、共享横幅与复用时长、整屏远程操控与可选前台剪贴板需要 Android `1.4` 配合；实际热点兼容性、小米/各厂商 ROM 权限、无障碍受限设置、真机延迟与听感仍需在目标硬件验证。
-- **发布附件**：`v2.20` 尚未发布，当前不含下载直链与 SHA-256。
+- **相对 `v2.11` 的定位**：`v2.11` 已先期发布外部音源触发（8 触发 / 41 动作）、主窗口位置记忆与 25 秒闲置图形释放、统一更新检查、Windows Link 盘符共享、整机传声到手机、Android 1.4 联动与 ADB 配对修复；`v2.20` 在此基础上正式启用原生插件系统、插件自动化（9 触发 / 42 动作）、实验性 Endpoint Loopback 与上述各项优化修复。
+- **插件安全边界**：进程插件拥有当前用户系统权限，原生 DSP DLL 与宿主同进程运行；宿主不提供操作系统级沙箱，仅应启用完全信任来源的插件。遇异常可退出后运行 `SonicRoute.exe --safe-mode --main` 恢复。
+- **性能基线**：README 与公开基线图表的默认模式实测数据仍来自已发布的 `v2.02 x64`，不改标为 `v2.20`；实验性 Endpoint Loopback 仅以 `v2.20-beta` 专项对照形式记录，默认配置保持严格进程隔离。
+- **验证范围**：本版通过仓库 `Build and Release` 发布流水线（README 一致性、版型边界与可靠性检查、配置与本地化序列化检查、单 EXE 更新与回滚实测及未签名 Full/Lite 商店候选构建；ARM64 为交叉编译与 PE 校验），并在 Full / Lite 上分别完成 `PluginChecks` 套件与跨端/标签校验；物理真机与第三方插件环境仍以目标硬件实际表现为准。
 
 ---
 
 <details>
 <summary>English release notes</summary>
 
-> **Status**: Release preparation notes for **`v2.20`** and **Android `1.4`** (tag not yet published; exact date, download links, and SHA-256 checksums will be added upon publication). Prior published releases: [v2.10](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.10) and [Android v1.3](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.3).
-
 ## What’s new
 
-- **Native plugin system (Full / Lite).** Native AOT–compatible plugin host (`api:1`) supporting four runtimes (`declarative`, `process`, `native_dsp`, `hybrid`), multi-select/drag-drop batch import (up to 64 items), opt-in directory hot reload (500 ms debounce), `--safe-mode --main`, customizable scrollable sidebar pages, tray/context menus, native DSP chains/presets/analysis, plugin collaboration (`plugins.connect`), structured `control.read`/`control.write`, and opt-in `.srconfig` plugin settings/`ViewState` backup (524,288-char limit on restore).
-- **Automation expansion (Full / Lite).** Expanded to **9 triggers and 42 valid actions** (adding `ExternalAudioConnected (6)` and `ExternalAudioDisconnected (7)` [Full only], `Plugin (8)`, and `Plugin (43)`; IDs 39 and 40 remain retired), with improved editor handling for unavailable plugin conditions.
-- **Unified update checks & UI refinements (Full / Lite).** Manual checks query both Stable and Beta while background checks remain Stable-only. Persists main-window placement across monitors and DPI; speeds up reopen and releases idle shared Direct2D graphics, decoded icons, and release-note layouts after **25 seconds**; limits transition redraws; draws panel borders above content; makes holiday effects opt-in at build time. Removes the redundant “Start minimized to tray” toggle (tray-only is now the default unless Quick Panel on startup or `--main`/`--panel` is requested) and removes the Quick Panel global playback mute button (global mic mute `Ctrl+Shift+N` and per-app mute `Ctrl+Shift+M` remain).
-- **Windows Link drive sharing (Full).** Adds local logical drive sharing toggles with directory-tree validation and transport updates while keeping LAN-first direct connections and optional self-hosted relay boundaries unchanged (no screen/window sharing).
-- **Whole-PC audio to phone & Android 1.4 integration (Full).** Drag the speaker icon next to master volume onto the phone list to play all PC audio on both devices (“PC audio” appears in Quick Panel and the routing canvas). Integrates with Android 1.4: hotspot gateway discovery (UDP `41077`), low-friction sharing consent banners and reusable-grant duration (session / 15 min / 1 min), opt-in whole-screen remote control (`display.input` / `input_v1` with dual privileged/accessibility engines; `display.virtual` still requires ADB), adaptive SRAP video presets/recovery/timing stats, opt-in foreground plain-text mirror clipboard (≤ 4096 UTF-8 bytes), and offline pinned app icons.
-- **ADB pairing & transport reliability (Full).** Uses the Android TLS exporter label and BoringSSL pairing parameters, receives multicast-only pairing replies on Xiaomi phones, isolates wireless connection handoff and DNS-SD roles, retains active USB attachments across daemon handoff, tracks hotplug, and simplifies service-serial address matching.
+- **Native plugin system (Full / Lite).** Building on everything shipped in `v2.11`, `v2.20` enables the Native AOT–compatible plugin host (`api:1`) with four runtimes (`declarative`, `process`, `native_dsp`, `hybrid`), batch import/upgrade (up to 64 items), search/filter, opt-in directory hot reload (500 ms debounce), `--safe-mode --main`, customizable scrollable sidebar pages, tray/context menus, SIMD ring/surface copy, off-STA `PluginAnalysis` (stereo meter & log FFT), compiled draw lists, DSP `sr_set_paths_v1`/`sr_shutdown_v1` & multi-instance subset presets, `plugins.connect` collaboration with DAG depth protection, structured `control.read`/`control.write`, and opt-in `.srconfig` plugin settings/`ViewState` backup (524,288-char restore limit). Official plugins live in [SonicRoute-Plugins](https://github.com/kunkunkunQoQ/SonicRoute-Plugins).
+- **Automation expansion to 9 triggers / 42 valid actions (Full / Lite).** Extends `v2.11` (8 triggers / 41 actions) with the `Plugin (8)` trigger and `Plugin (43)` action (IDs 39 and 40 remain retired), editor guards for unavailable plugin conditions, and restrictions preventing plugins from enabling executable-script rules via `control.write`.
+- **Opt-in experimental Endpoint Loopback (Full / Lite, off by default).** Adds `Endpoint Loopback (Experimental)` under Experimental Settings (`ExperimentalEndpointLoopback`, default `false`). When the target app exclusively uses an output device, SonicRoute attempts endpoint loopback to reduce forwarding latency, skips unplayable sibling endpoints in exclusive guards, and automatically falls back to `StrictProcessIsolation` when other apps or system sounds enter the device. Includes separate `v2.20-beta` Full/Lite ABBA 2×100 validation data in `docs/performance/README.md`.
+- **Unified volume-bar OSD & default-mic mute persistence (Full / Lite).** Removes the legacy text-only volume OSD toggle in favor of the unified volume-bar OSD (preserving config compatibility), defaults `MicMuteOsdDefaultInputPersistent` to `true` (default mic only) on fresh profiles, and fixes persistent mic-mute OSD restoration after transient OSDs.
+- **Quick Panel / routing canvas sync & companion refinements (Full / Lite / Full device link).** Unifies Quick Panel and routing canvas volume/mute synchronization, adds a visible endpoint watcher and deferred popup close guards, reuses Android HEVC capability results while refreshing streaming preset controls, and localizes the companion platform tab label as `SonicRoute App` (`Phone.SrapTab`) across all 9 locales.
+- **Plugin runtime optimizations & full-system audit fixes (Full / Lite).** Includes root-cause fixes across core plugin runtime/DSP isolation, UI rendering, host integration, and isolated legacy audio fixtures.
 
 ### Scope and limitations
 
-- Published performance numbers remain historical evidence from `v2.02 x64`; no `v2.20` benchmark suite has been published.
-- Process plugins run with current-user OS privileges and native DSP DLLs run in-process without OS sandboxing; enable only trusted sources.
-- Android 1.4 features require the matching Android 1.4 app build; physical hardware validation across hotspot, OEM ROM, accessibility, and latency matrices remains pending.
+- `v2.20` builds on Stable `v2.11` (external audio triggers, window placement & 25s idle graphics release, unified update discovery, Windows Link drive sharing, whole-PC audio to phone, Android 1.4 integration, and ADB pairing fixes) and turns on the native plugin system plus the improvements above.
+- Process plugins run with current-user OS privileges and native DSP DLLs run in-process without OS sandboxing; enable only trusted sources. Recover with `SonicRoute.exe --safe-mode --main`.
+- Default published performance baselines remain historical `v2.02 x64` measurements; experimental Endpoint Loopback numbers are published separately as `v2.20-beta` ABBA validation and do not replace the default baseline.
+- Verified via the repository `Build and Release` pipeline (README consistency, edition/reliability/serialization checks, single-EXE update/rollback checks, unsigned Full/Lite Store candidates; ARM64 is cross-compiled and PE-verified) plus Full and Lite `PluginChecks`.
 
 </details>
 
 ---
 
-## 📦 资产下载与校验（待发布）
+## 📦 资产下载与校验
 
-> `v2.20` 尚未发布到 GitHub Releases，下列文件名为预期产物，当前请前往 [GitHub 发行页](https://github.com/kunkunkunQoQ/SonicRoute/releases) 下载已发布的正式版（`v2.10`）。
+各构建产物均来自仓库发布流水线；发布页同时附带每个便携文件与更新清单的 SHA-256 校验值。
 
-| 版本 | 预期文件名 | 说明 |
+| 版本 | 下载 | 说明 |
 | --- | --- | --- |
-| ⭐ **Full**（全功能版） | `SonicRoute-v2.20-x64.exe` / `SonicRoute-v2.20-arm64.exe` | 待发布 · 内置 .NET 10 Native AOT 运行时 |
-| 🪶 **Lite**（纯 PC 轻量版） | `SonicRoute-v2.20-Lite-x64.exe` / `SonicRoute-v2.20-Lite-arm64.exe` | 待发布 · 内置 .NET 10 Native AOT 运行时 |
-| 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | 商店渠道独立发布，在架版本以商店页面为准 |
-| 📋 **更新清单 / 校验散列** | `SonicRoute-update.json` / `SHA256SUMS.txt` | 待发布后补充 |
+| ⭐ **Full**（全功能版） | [x64](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-x64.exe) / [ARM64（实验）](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-arm64.exe) | Windows 本机音频、原生插件系统、自动化（9 触发 / 42 动作）、Windows Link（含盘符共享与可选外网中继）、整机传声到手机、蓝牙 A2DP 接收、Android 互联与 AirPlay。单文件 EXE，内置 .NET 10 Native AOT 运行时 |
+| 🪶 **Lite**（纯 PC 轻量版） | [x64](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-Lite-x64.exe) / [ARM64（实验）](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-Lite-arm64.exe) | Windows 本机音频、原生插件系统、音频分组、音量联动、多输出同步窗口与自动化。单文件 EXE，内置 .NET 10 Native AOT 运行时 |
+| 🔄 **Microsoft Store** | [Full](https://apps.microsoft.com/detail/9NQZGRTPM1NT) / [Lite](https://apps.microsoft.com/detail/9N37LQ8SMLF6) | 两个版型分别通过 Microsoft Store 安装和更新；在架版本见各自的商店页面 |
+| 📋 **更新清单** | [`SonicRoute-update.json`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-update.json) | Protocol 2 便携更新按版型、运行时和架构选包 |
+| 🔒 **校验散列** | [`SHA256SUMS.txt`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SHA256SUMS.txt) | 便携包与更新清单的 SHA-256 校验值 |
+| 🧩 **官方插件仓库** | [SonicRoute-Plugins](https://github.com/kunkunkunQoQ/SonicRoute-Plugins) | 官方与社区插件登记、模板与打包指南（适用 `2.20+`） |
+| 📱 **SonicRoute Android App** | [Android App 下载页](https://github.com/kunkunkunQoQ/SonicRoute-App/releases) · [Android 1.4 发布说明](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4) | 可选（Android 10+）。热点发现、授权复用时长、整屏远程操控与前台剪贴板需 Android 1.4 配合；不装 App 也可通过 ADB 与电脑互联 |
+
+桌面版需要 Windows 10 2004（内部版本 19041）或更高版本，含 Windows 11。便携包当前为未签名程序，SHA-256 用于完整性校验，不等于独立发布者数字签名。手动升级同版型便携程序时，先从托盘退出旧版，再替换对应 EXE，设置、规则与插件数据保留在用户数据目录；跨设备备份或迁移可通过配置导出生成 `.srconfig` 文件。切换版型、运行时或处理器架构时，请手动选择新包。商店版通过 Microsoft Store 安装和更新。
+
+To upgrade the same portable edition, exit it from the system tray and replace its executable. Settings, rules, and plugin data stay in the user data directory; use `.srconfig` export for cross-device backup or migration. Choose a package manually when switching editions, runtimes, or architectures. The Microsoft Store handles installation and updates for both Full and Lite.
+
+---
 
 ## 📜 许可证说明（GPL-3.0-only）
 
-本项目现行源码与后续分发遵循 [GNU GPL v3.0 only](../LICENSE)（转换范围与历史许可保留说明见 [LICENSING.md](LICENSING.md)）。
+本版采用 GPL-3.0-only。第三方组件沿用各自的许可证。[许可证全文](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.20/LICENSE) · [第三方声明](https://github.com/kunkunkunQoQ/SonicRoute/blob/v2.20/packaging/AndroidLab/THIRD-PARTY-NOTICES.md) · [与 v2.11 比较](https://github.com/kunkunkunQoQ/SonicRoute/compare/v2.11...v2.20)

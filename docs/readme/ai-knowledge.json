@@ -62,7 +62,7 @@
       ]
     },
     "experimental": [
-      "Experimental Settings: click the author label five times in Settings. Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.",
+      "Experimental Settings: click the author label five times in Settings. ExperimentalEndpointLoopback (opt-in endpoint loopback capture for exclusive-output low latency with automatic fallback to StrictProcessIsolation), Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.",
       "ARM64 portable Native AOT builds (win-arm64 cross-compiled and PE/AOT-verified, not hardware-executed)."
     ],
     "historicalAndDiscontinued": [
@@ -1756,7 +1756,7 @@
       ],
       "config": [
         "%LocalAppData%\\SonicRoute\\config.json, config.json.bak, ConfigBackups\\ (.restore-in-progress, import-<guid>.json), playback-outputs.json, Automation\\*.json, Icons\\, Backgrounds\\, Lang\\.",
-        "config.json: ExperimentalUnlocked (false), ExperimentalMode (false), BackgroundPollingFallbackEnabled (false), ExecutionHistoryEnabled (false), ExecutionHistoryLimitMb (4)."
+        "config.json: ExperimentalUnlocked (false), ExperimentalMode (false), ExperimentalEndpointLoopback (false), BackgroundPollingFallbackEnabled (false), ExecutionHistoryEnabled (false), ExecutionHistoryLimitMb (4)."
       ],
       "source": [
         "Native/Product/Protocol/ConfigurationTransfer.cs",
@@ -2804,7 +2804,7 @@
     "audioAndPanel": "DefaultAppMode=\"recent\" (recent|last|fixed), VolumeStep=4 (1..20), TrayWheelEverywhere=false, TrayWheelPaused=false, PanelChangeSystemDefault=true, ExperimentalMic=true, MicInPanel=false, QuickPanelHeight=450 (350..850), QuickPanelShowAllOutputVolumes=false, PanelOutputVolumesRetainedOnly=false, ShowAppPeakMeter=true",
     "osd": "OsdPosition=\"TR\", OsdWidth=240 (180..600), OsdFadeInMs=100, OsdFadeOutMs=200, OsdFontScale=1.0. MicMuteOsdPersistent=false; MicMuteOsdDefaultInputPersistent defaults on (default mic only) on fresh profiles (legacy MicMuteOsdTrackInputMuted participates in fallback when MicMuteOsdPersistent=true).",
     "updatesAndAirPlay": "AutoCheckUpdates=false, AirPlayReceiverName=\"\", AirPlayVideoDecoder=0, AirPlayRequireCode=true (existing config missing this field: false)",
-    "experimentalAndBounds": "ExperimentalUnlocked=false, ExperimentalMode=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)"
+    "experimentalAndBounds": "ExperimentalUnlocked=false, ExperimentalMode=false, ExperimentalEndpointLoopback=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)"
   },
   "troubleshootingMatrix": {
     "WHEN user_says_routing_or_mirror_fails": {
@@ -2922,7 +2922,9 @@
       "packaging/Tests/LegacyCompatChecks",
       "packaging/Updates/tests/RuntimeChecks",
       "checks/EditionChecks",
+      "checks/PluginChecks",
       "checks/ReliabilityChecks",
+      "checks/UiChecks/Test-PhoneDeviceLabels.ps1",
       "packaging/Tests",
       "tools/SonicRoute.BenchmarkLab"
     ],
@@ -2936,7 +2938,7 @@
   "changelog": [
     {
       "version": "{source} ({channel} release preparation; pending tag)",
-      "summary": "Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState) and plugin automation ({triggerCount} triggers / {actionCount} active actions), building on Stable {stable}."
+      "summary": "Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), plugin automation ({triggerCount} triggers / {actionCount} active actions), opt-in ExperimentalEndpointLoopback with exclusive guards, unified volume-bar OSD and default-mic persistent mute OSD, unified Quick Panel/canvas volume-mute sync, Android HEVC capability reuse, localized SonicRoute App platform tab, and full-system audit fixes, building on Stable {stable}."
     },
     {
       "version": "v2.11 (2026-12-23, Published Stable) + Android v1.4 (2026-12-23)",

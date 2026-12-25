@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.11](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.11) (2026-12-23) · [Notes v2.20](docs/release-v2.20.md) · [Source v2.20 (Beta)](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.11](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.11) (2026-12-23) · [Notes v2.20](docs/release-v2.20.md) · [Source v2.20 (Stable)](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.4 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.4/README.md#install).
 
@@ -513,7 +513,7 @@ Export/import portable v2 .srconfig backups with transactional rollback and scri
 **Configuration**
 
 - %LocalAppData%\SonicRoute\config.json, config.json.bak, ConfigBackups\ (.restore-in-progress, import-\<guid>.json), playback-outputs.json, Automation\*.json, Icons\, Backgrounds\, Lang\.
-- config.json: ExperimentalUnlocked (false), ExperimentalMode (false), BackgroundPollingFallbackEnabled (false), ExecutionHistoryEnabled (false), ExecutionHistoryLimitMb (4).
+- config.json: ExperimentalUnlocked (false), ExperimentalMode (false), ExperimentalEndpointLoopback (false), BackgroundPollingFallbackEnabled (false), ExecutionHistoryEnabled (false), ExecutionHistoryLimitMb (4).
 
 **Troubleshoot**
 
@@ -655,7 +655,7 @@ Choose an edition, find product and companion releases, distinguish historical s
 
 ### PLUGIN_SYSTEM
 
-**Full, Lite** · beta:v2.20 (not yet shipped in Stable v2.11; active in Beta source)
+**Full, Lite** · beta:v2.20 (not yet shipped in Stable v2.11; active in Stable source)
 
 Extend Full and Lite via api:1 plugins across declarative JSON, process/script (EXE, .ps1/.pwsh, .py, .js/.mjs), native_dsp DLL, and hybrid runtimes without loading managed assemblies into the Native AOT host.
 
@@ -700,10 +700,10 @@ Extend Full and Lite via api:1 plugins across declarative JSON, process/script (
 | Full | [`SonicRoute-v2.11-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-x64.exe) | [`SonicRoute-v2.11-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-arm64.exe) | [8B44F47E.SonicRoute](packaging/Store/AppxManifest.xml) |
 | Lite | [`SonicRoute-v2.11-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-Lite-x64.exe) | [`SonicRoute-v2.11-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.11/SonicRoute-v2.11-Lite-arm64.exe) | [8B44F47E.SonicRouteLite](packaging/Store/AppxManifest.Lite.xml) |
 
-**Beta & source channel · v2.20 (Beta, superseded historical preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta))**
+**Beta & source channel · v2.20 (Stable, superseded historical preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta))**
 
 - v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.11 (tag v2.11, commit fb66544737d646b2037fe573ac5a53b7d8b512ef).
-- Current Beta source (v2.20) enables the native plugin host (api:1) and 9 triggers / 42 active actions, extending Stable v2.11.
+- Current Stable source (v2.20) enables the native plugin host (api:1) and 9 triggers / 42 active actions, extending Stable v2.11.
 - master after a release may contain documentation commits; use the matching release tag for shipped behavior. A shared product version does not imply identical commits or binaries.
 
 **[Android v1.4](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.4) · 2026-12-23**
@@ -715,7 +715,7 @@ Extend Full and Lite via api:1 plugins across declarative JSON, process/script (
 
 **Experimental**
 
-- Experimental Settings: click the author label five times in Settings. Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.
+- Experimental Settings: click the author label five times in Settings. ExperimentalEndpointLoopback (opt-in endpoint loopback capture for exclusive-output low latency with automatic fallback to StrictProcessIsolation), Background polling fallback, execution history and Config Files live here. ExperimentalMic and MicInPanel are ordinary Settings → Misc options.
 - ARM64 portable Native AOT builds (win-arm64 cross-compiled and PE/AOT-verified, not hardware-executed).
 
 **Historical / discontinued**
@@ -995,7 +995,7 @@ Isolated diagnostics: `activate` · `panel` · `osd` · `language <code>` · `ex
 
 **updatesAndAirPlay**: `AutoCheckUpdates=false, AirPlayReceiverName="", AirPlayVideoDecoder=0, AirPlayRequireCode=true (existing config missing this field: false)`
 
-**experimentalAndBounds**: `ExperimentalUnlocked=false, ExperimentalMode=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)`
+**experimentalAndBounds**: `ExperimentalUnlocked=false, ExperimentalMode=false, ExperimentalEndpointLoopback=false, BackgroundPollingFallbackEnabled=false, ExecutionHistoryEnabled=false, ExecutionHistoryLimitMb=4 (1..64), AppCanvasLayouts (<=256 apps, <=64 devices/app, Zoom 0.35..1.80)`
 
 ### TROUBLESHOOTING
 
@@ -1104,7 +1104,7 @@ python3 -m unittest discover -v -s tools/windows-link-relay -p test_relay.py   #
 # PowerShell 7.4+ device verification scripts: tools/Check-AndroidLocalUi.ps1, Check-NativeAppRoute.ps1, Check-WindowsInterop.ps1
 ```
 
-Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors.ps1) · [Test-ProductUpdate.ps1](Native/ProductChecks/Test-ProductUpdate.ps1) · [AudioIdentityChecks](Native/ProductChecks/AudioIdentityChecks) · [WindowsLinkChecks](Native/FullProbe/WindowsLinkChecks) · [Measure-Product.ps1](Native/Measurements/Measure-Product.ps1) · [AndroidAudioChecks](checks/AndroidAudioChecks) · [LegacyCompatChecks](packaging/Tests/LegacyCompatChecks) · [RuntimeChecks](packaging/Updates/tests/RuntimeChecks) · [EditionChecks](checks/EditionChecks) · [ReliabilityChecks](checks/ReliabilityChecks) · [Tests](packaging/Tests) · [SonicRoute.BenchmarkLab](tools/SonicRoute.BenchmarkLab)
+Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors.ps1) · [Test-ProductUpdate.ps1](Native/ProductChecks/Test-ProductUpdate.ps1) · [AudioIdentityChecks](Native/ProductChecks/AudioIdentityChecks) · [WindowsLinkChecks](Native/FullProbe/WindowsLinkChecks) · [Measure-Product.ps1](Native/Measurements/Measure-Product.ps1) · [AndroidAudioChecks](checks/AndroidAudioChecks) · [LegacyCompatChecks](packaging/Tests/LegacyCompatChecks) · [RuntimeChecks](packaging/Updates/tests/RuntimeChecks) · [EditionChecks](checks/EditionChecks) · [PluginChecks](checks/PluginChecks) · [ReliabilityChecks](checks/ReliabilityChecks) · [Test-PhoneDeviceLabels.ps1](checks/UiChecks/Test-PhoneDeviceLabels.ps1) · [Tests](packaging/Tests) · [SonicRoute.BenchmarkLab](tools/SonicRoute.BenchmarkLab)
 
 **Development constraints**
 
@@ -1115,7 +1115,7 @@ Other suites: [Test-ProductMirrors.ps1](Native/ProductChecks/Test-ProductMirrors
 
 ### HISTORY
 
-**v2.20 (Beta release preparation; pending tag)** · Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState) and plugin automation (9 triggers / 42 active actions), building on Stable v2.11.
+**v2.20 (Stable release preparation; pending tag)** · Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), plugin automation (9 triggers / 42 active actions), opt-in ExperimentalEndpointLoopback with exclusive guards, unified volume-bar OSD and default-mic persistent mute OSD, unified Quick Panel/canvas volume-mute sync, Android HEVC capability reuse, localized SonicRoute App platform tab, and full-system audit fixes, building on Stable v2.11.
 
 **v2.11 (2026-12-23, Published Stable) + Android v1.4 (2026-12-23)** · Stable desktop release (plugins excluded): external audio automation triggers (8 triggers / 41 actions), unified Stable/Beta manual update checks (background Stable-only), MainWindowPlacement persistence, 25s idle Direct2D/icon release, UI simplifications, Windows Link local drive sharing, whole-PC audio streaming to phones, hardened Xiaomi/BoringSSL ADB pairing, and Android 1.4 integration (hotspot UDP 41077 discovery, sharing banners/reuse duration, opt-in display.input whole-screen remote control, adaptive SRAP video, and opt-in foreground clipboard).
 
@@ -1513,7 +1513,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-PLUGIN_SYSTEM
 
-[PLUGIN_SYSTEM](#plugin_system) · beta:v2.20 (not yet shipped in Stable v2.11; active in Beta source)
+[PLUGIN_SYSTEM](#plugin_system) · beta:v2.20 (not yet shipped in Stable v2.11; active in Stable source)
 
 **Mechanism**
 
