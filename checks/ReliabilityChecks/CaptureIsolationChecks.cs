@@ -549,6 +549,20 @@ internal static partial class Program
         backoff.NotifyAudioResumed(t0);
         Check(backoff.CurrentDelayMs == EndpointUpgradeBackoff.InitialDelayMs,
             "resuming non-silent audio restores initial upgrade cooldown");
+
+        // Unplayable sibling endpoint detection: skips only when BOTH known graph-unavailable HRESULT and GetMixFormat fails.
+        const int REGDB_E_CLASSNOTREG = unchecked((int)0x80040154);
+        const int AUDCLNT_E_DEVICE_INVALIDATED = unchecked((int)0x88890004);
+        const int E_ACCESSDENIED = unchecked((int)0x80070005);
+        Check(AppAudioCapture.IsEndpointAudioGraphUnavailable(REGDB_E_CLASSNOTREG, () => true) &&
+            AppAudioCapture.IsEndpointAudioGraphUnavailable(AUDCLNT_E_DEVICE_INVALIDATED, () => true),
+            "broken sibling endpoint with graph-unavailable HRESULT and unreadable mix format is safely skippable");
+        Check(!AppAudioCapture.IsEndpointAudioGraphUnavailable(REGDB_E_CLASSNOTREG, () => false),
+            "endpoint with valid mix format still fails closed even on REGDB_E_CLASSNOTREG");
+        bool probedUnexpectedHr = false;
+        Check(!AppAudioCapture.IsEndpointAudioGraphUnavailable(E_ACCESSDENIED, () => { probedUnexpectedHr = true; return true; }) &&
+            !probedUnexpectedHr,
+            "unexpected/access-denied HRESULT always fails closed without skipping");
     }
 
     private sealed class CallbackDisposable(Action callback) : IDisposable

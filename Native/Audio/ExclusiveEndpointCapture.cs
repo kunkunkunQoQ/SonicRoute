@@ -2240,6 +2240,8 @@ internal static unsafe partial class AppAudioCapture
                 catch (COMException ex)
                 {
                     AudioDiagnosticHook.Record("Audio.Capture.FindExclusiveEndpoint", ex);
+                    if (IsEndpointAudioGraphUnavailable(dev, ex.HResult))
+                        return true;
                     incomplete = true;
                     return false;
                 }
@@ -2296,6 +2298,41 @@ internal static unsafe partial class AppAudioCapture
             return null;
         }
     }
+
+    internal static bool IsEndpointAudioGraphUnavailable(int hresult, Func<bool> isMixFormatUnavailable)
+    {
+        const int REGDB_E_CLASSNOTREG = unchecked((int)0x80040154);
+        const int E_NOTIMPL = unchecked((int)0x80004001);
+        const int ERROR_NOT_FOUND = unchecked((int)0x80070490);
+        const int AUDCLNT_E_DEVICE_INVALIDATED = unchecked((int)0x88890004);
+        const int AUDCLNT_E_ENDPOINT_CREATE_FAILED = unchecked((int)0x8889000F);
+
+        if (hresult is not (REGDB_E_CLASSNOTREG or E_NOTIMPL or ERROR_NOT_FOUND
+            or AUDCLNT_E_DEVICE_INVALIDATED or AUDCLNT_E_ENDPOINT_CREATE_FAILED))
+            return false;
+
+        return isMixFormatUnavailable();
+    }
+
+    private static bool IsEndpointAudioGraphUnavailable(Com dev, int hresult) =>
+        IsEndpointAudioGraphUnavailable(hresult, () =>
+        {
+            try
+            {
+                using var ac = Endpoints.Activate(dev, Endpoints.AudioClient);
+                nint mix = 0;
+                try
+                {
+                    int hr = ((delegate* unmanaged[Stdcall]<nint, nint*, int>)ac.Slot(8))(ac.Handle, &mix);
+                    return hr < 0 || mix == 0;
+                }
+                finally { if (mix != 0) Marshal.FreeCoTaskMem(mix); }
+            }
+            catch (COMException)
+            {
+                return true;
+            }
+        });
 
     private static bool IsTargetActiveOn(string endpointId, Func<int, bool> isTargetProcess, string sessionSuffix)
     {
@@ -2502,8 +2539,10 @@ internal static unsafe partial class AppAudioCapture
                             return false;
                         }
                     }
-                    catch (COMException)
+                    catch (COMException ex)
                     {
+                        if (!isSource && IsEndpointAudioGraphUnavailable(dev, ex.HResult))
+                            return true;
                         incomplete = true;
                         return false;
                     }
@@ -3047,8 +3086,10 @@ internal static unsafe partial class AppAudioCapture
                         }
                         return true;
                     }
-                    catch (COMException)
+                    catch (COMException ex)
                     {
+                        if (!isSource && IsEndpointAudioGraphUnavailable(dev, ex.HResult))
+                            return true;
                         failed = true;
                         return false;
                     }
