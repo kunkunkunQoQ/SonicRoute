@@ -1,89 +1,89 @@
 {
-  "repository": "https://github.com/kunkunkunQoQ/SonicRoute",
-  "androidRepository": "https://github.com/kunkunkunQoQ/SonicRoute-App",
-  "store": "https://apps.microsoft.com/detail/9NQZGRTPM1NT",
-  "storeLite": "https://apps.microsoft.com/detail/9N37LQ8SMLF6",
-  "runtime": "https://dotnet.microsoft.com/download/dotnet/10.0",
-  "minimumWindows": "Windows 10 2004+ / Windows 11",
-  "release": "v2.11",
-  "releaseDate": "2026-12-23",
-  "releaseCommit": "fb66544737d646b2037fe573ac5a53b7d8b512ef",
-  "androidRelease": "v1.4",
-  "androidReleaseDate": "2026-12-23",
-  "androidVersionCode": 6,
-  "author": {
-    "bilibili": "https://b23.tv/TDqSAKM",
-    "afdian": "https://afdian.com/a/koukou021",
-    "github": "https://github.com/kunkunkunQoQ"
-  },
-  "languages": [
-    {
-      "locale": "zh-CN",
-      "name": "简体中文",
-      "file": "README.md",
-      "automationMascot": "mascot-automation.png"
-    },
-    {
-      "locale": "en-US",
-      "name": "English",
-      "file": "README.en.md",
-      "automationMascot": "mascot-automation-gb.png"
-    },
-    {
-      "locale": "zh-TW",
-      "name": "繁體中文",
-      "file": "README.zh-TW.md",
-      "automationMascot": "mascot-automation.png"
-    },
-    {
-      "locale": "ja-JP",
-      "name": "日本語",
-      "file": "README.ja.md",
-      "automationMascot": "mascot-automation-jp.png"
-    },
-    {
-      "locale": "ko-KR",
-      "name": "한국어",
-      "file": "README.ko.md",
-      "automationMascot": "mascot-automation-kr.png"
-    },
-    {
-      "locale": "de-DE",
-      "name": "Deutsch",
-      "file": "README.de.md",
-      "automationMascot": "mascot-automation-de.png"
-    },
-    {
-      "locale": "fr-FR",
-      "name": "Français",
-      "file": "README.fr.md",
-      "automationMascot": "mascot-automation-fr.png"
-    },
-    {
-      "locale": "es-ES",
-      "name": "Español",
-      "file": "README.es.md",
-      "automationMascot": "mascot-automation-es.png"
-    },
-    {
-      "locale": "ru-RU",
-      "name": "Русский",
-      "file": "README.ru.md",
-      "automationMascot": "mascot-automation-ru.png"
-    }
-  ],
-  "wikiPages": {
-    "guide": "01-使用指南",
-    "featuresGuide": "02-功能特性",
-    "deviceGuide": "10-设备互联",
-    "pluginsGuide": "11-插件系统",
-    "hotkeysGuide": "03-快捷键",
-    "automationGuide": "04-自动化规则",
-    "commandGuide": "05-命令行执行规则",
-    "faq": "06-常见问题",
-    "technical": "07-技术实现",
-    "roadmap": "08-版本相关",
-    "history": "09-版本历史",
-    "ai": "AI"
-  }
+    "repository":  "https://github.com/kunkunkunQoQ/SonicRoute",
+    "androidRepository":  "https://github.com/kunkunkunQoQ/SonicRoute-App",
+    "store":  "https://apps.microsoft.com/detail/9NQZGRTPM1NT",
+    "storeLite":  "https://apps.microsoft.com/detail/9N37LQ8SMLF6",
+    "runtime":  "https://dotnet.microsoft.com/download/dotnet/10.0",
+    "minimumWindows":  "Windows 10 2004+ / Windows 11",
+    "release":  "v2.20",
+    "releaseDate":  "2026-12-25",
+    "releaseCommit":  "e55d43cbf573a1eccfcf60714bc1128f6fec9b5f",
+    "androidRelease":  "v1.4",
+    "androidReleaseDate":  "2026-12-23",
+    "androidVersionCode":  6,
+    "author":  {
+                   "bilibili":  "https://b23.tv/TDqSAKM",
+                   "afdian":  "https://afdian.com/a/koukou021",
+                   "github":  "https://github.com/kunkunkunQoQ"
+               },
+    "languages":  [
+                      {
+                          "locale":  "zh-CN",
+                          "name":  "简体中文",
+                          "file":  "README.md",
+                          "automationMascot":  "mascot-automation.png"
+                      },
+                      {
+                          "locale":  "en-US",
+                          "name":  "English",
+                          "file":  "README.en.md",
+                          "automationMascot":  "mascot-automation-gb.png"
+                      },
+                      {
+                          "locale":  "zh-TW",
+                          "name":  "繁體中文",
+                          "file":  "README.zh-TW.md",
+                          "automationMascot":  "mascot-automation.png"
+                      },
+                      {
+                          "locale":  "ja-JP",
+                          "name":  "日本語",
+                          "file":  "README.ja.md",
+                          "automationMascot":  "mascot-automation-jp.png"
+                      },
+                      {
+                          "locale":  "ko-KR",
+                          "name":  "한국어",
+                          "file":  "README.ko.md",
+                          "automationMascot":  "mascot-automation-kr.png"
+                      },
+                      {
+                          "locale":  "de-DE",
+                          "name":  "Deutsch",
+                          "file":  "README.de.md",
+                          "automationMascot":  "mascot-automation-de.png"
+                      },
+                      {
+                          "locale":  "fr-FR",
+                          "name":  "Français",
+                          "file":  "README.fr.md",
+                          "automationMascot":  "mascot-automation-fr.png"
+                      },
+                      {
+                          "locale":  "es-ES",
+                          "name":  "Español",
+                          "file":  "README.es.md",
+                          "automationMascot":  "mascot-automation-es.png"
+                      },
+                      {
+                          "locale":  "ru-RU",
+                          "name":  "Русский",
+                          "file":  "README.ru.md",
+                          "automationMascot":  "mascot-automation-ru.png"
+                      }
+                  ],
+    "wikiPages":  {
+                      "guide":  "01-使用指南",
+                      "featuresGuide":  "02-功能特性",
+                      "deviceGuide":  "10-设备互联",
+                      "pluginsGuide":  "11-插件系统",
+                      "hotkeysGuide":  "03-快捷键",
+                      "automationGuide":  "04-自动化规则",
+                      "commandGuide":  "05-命令行执行规则",
+                      "faq":  "06-常见问题",
+                      "technical":  "07-技术实现",
+                      "roadmap":  "08-版本相关",
+                      "history":  "09-版本历史",
+                      "ai":  "AI"
+                  }
 }

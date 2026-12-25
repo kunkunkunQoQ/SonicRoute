@@ -40,16 +40,16 @@
   "statusBoundary": {
     "publishedStable": {
       "scope": [
-        "Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently. Native plugin system is excluded in Stable {stable} (SONICROUTE_PLUGINS=false).",
-        "Both editions: local Windows routing, audio groups, volume links, configurable multi-output sync window, automation (8 triggers / 41 valid actions in Stable {stable}; no plugin triggers/actions), unified Stable/Beta update discovery (background Stable-only), MainWindowPlacement persistence, 25s idle Direct2D/icon resource release and simplified tray/Quick Panel controls.",
-        "Full only: Windows Link LAN, optional self-hosted Internet relay and local drive sharing, whole-PC audio to phone, Bluetooth A2DP reception, Android {androidVersion} companion integration (hotspot discovery UDP 41077, consent banners/reuse duration, opt-in display.input, adaptive SRAP video and foreground clipboard), hardened ADB TLS/BoringSSL pairing and AirPlay reception."
+        "Portable .NET 10 Native AOT: Full and Lite, x64 and experimental ARM64, Protocol 2 SonicRoute-update.json and SHA256SUMS.txt. Microsoft Store versions are tracked independently. Stable {stable} includes the native plugin host (api:1).",
+        "Both editions: local Windows routing, native plugin system (4 runtimes, batch import, hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), audio groups, volume links, configurable multi-output sync window, opt-in ExperimentalEndpointLoopback, automation ({triggerCount} triggers / {actionCount} valid actions), unified Stable/Beta update discovery (background Stable-only), unified volume-bar OSD & default-mic persistent mute OSD, MainWindowPlacement persistence, 25s idle Direct2D/icon resource release and simplified tray/Quick Panel controls.",
+        "Full only: Windows Link LAN, optional self-hosted Internet relay and local drive sharing, whole-PC audio to phone, Bluetooth A2DP reception, Android {androidVersion} companion integration (hotspot discovery UDP 41077, consent banners/reuse duration, opt-in display.input, adaptive SRAP video, HEVC capability reuse and foreground clipboard), hardened ADB TLS/BoringSSL pairing and AirPlay reception."
       ]
     },
     "betaAndCommittedMaster": {
       "betaTag": "v2.02-beta",
       "scope": [
         "v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable {stable} (tag {stable}, commit {stableCommit}).",
-        "Current {channel} source ({source}) enables the native plugin host (api:1) and {triggerCount} triggers / {actionCount} active actions, extending Stable {stable}.",
+        "Current {channel} source ({source}) aligns with Stable {stable} (native plugin host api:1 and {triggerCount} triggers / {actionCount} active actions).",
         "master after a release may contain documentation commits; use the matching release tag for shipped behavior. A shared product version does not imply identical commits or binaries."
       ]
     },
@@ -2269,7 +2269,7 @@
         "Full",
         "Lite"
       ],
-      "status": "beta:{source} (not yet shipped in Stable {stable}; active in {channel} source)",
+      "status": "released:{stable}",
       "usage": [
         "Import up to 64 .srplugin packages or folders containing plugin.json directly on the Plugins page (multi-select or drag-and-drop); newly imported plugins start disabled until enabled.",
         "Re-importing the same ID upgrades in place while preserving PluginData, navigation prefs, and valid settings; expanded permissions or runtime changes disable the plugin until re-approved.",
@@ -2285,7 +2285,7 @@
       "limits": [
         "Process plugins run with current-user OS privileges and are NOT OS-sandboxed; native DSP DLLs share host memory and can crash the host if defective.",
         "Plugin actions (ID 43) cannot enable executable-script automation rules via control.write; plugins must not request unsupported host drawing pointers.",
-        "Not included in published Stable {stable}; requires plugin-enabled {source}+ builds."
+        "Available in Stable v2.20+ (both Full and Lite; excluded in older v2.11 Stable builds)."
       ],
       "config": [
         "Plugins\\<Full|Lite>\\packages\\<id>\\, data\\<id>\\, state\\<id>.json, enabled\\<id> under %LOCALAPPDATA%\\SonicRoute\\.",
@@ -2937,8 +2937,8 @@
   },
   "changelog": [
     {
-      "version": "{source} ({channel} release preparation; pending tag)",
-      "summary": "Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), plugin automation ({triggerCount} triggers / {actionCount} active actions), opt-in ExperimentalEndpointLoopback with exclusive guards, unified volume-bar OSD and default-mic persistent mute OSD, unified Quick Panel/canvas volume-mute sync, Android HEVC capability reuse, localized SonicRoute App platform tab, and full-system audit fixes, building on Stable {stable}."
+      "version": "v2.20 (2026-12-25, Published Stable)",
+      "summary": "Native plugin system (4 runtimes, batch import, directory hot reload, safe mode, customizable sidebar, DSP chains/presets, collaboration, .srconfig ViewState), plugin automation (9 triggers / 42 active actions), opt-in ExperimentalEndpointLoopback with exclusive guards, unified volume-bar OSD and default-mic persistent mute OSD, unified Quick Panel/canvas volume-mute sync, Android HEVC capability reuse, localized SonicRoute App platform tab, and pre-release routing/loopback/UI audit fixes, building on Stable v2.11."
     },
     {
       "version": "v2.11 (2026-12-23, Published Stable) + Android v1.4 (2026-12-23)",
