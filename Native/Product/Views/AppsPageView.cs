@@ -622,6 +622,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                             if (c.Volume >= 0 && !c.App.IsExternalOffline && !c.Bus) levels[c.App.Identity] = c.Volume;
                     _visibleLevels = levels;
                     _visibleInputs = micRoutes;
+                    bool renderDefaultChanged = !IdCmp.Equals(_windowsDefaultRenderId, defRenderId);
+                    bool captureDefaultChanged = !IdCmp.Equals(_windowsDefaultCaptureId, defCaptureId);
                     _windowsDefaultRenderId = defRenderId;
                     _routingDefaultRenderId = routeDefault;
                     _windowsDefaultCaptureId = defCaptureId;
@@ -638,7 +640,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     {
                         bool draggingThis = _interaction == InteractionMode.DraggingDeviceVolume
                             && IsSameOrEquivalentDeviceNodeKey(_dragDeviceNodeKey, pair.Key);
-                        bool pendingWrite = IsEndpointWritePendingByNodeKey(pair.Key, epVolAtRead);
+                        bool defaultChanged = (renderDefaultChanged && IdCmp.Equals(pair.Key, "render:" + AudioService.SystemDefaultDeviceId))
+                            || (captureDefaultChanged && IdCmp.Equals(pair.Key, "capture:" + AudioService.SystemDefaultInputDeviceId));
+                        bool pendingWrite = IsEndpointWritePendingByNodeKey(pair.Key, epVolAtRead, defaultChanged);
                         if ((draggingThis || pendingWrite) && _deviceVolumes.TryGetValue(pair.Key, out var existing))
                             _deviceVolumes[pair.Key] = (existing.Volume, pendingWrite ? existing.Muted : pair.Value.Muted, pair.Value.Available);
                         else
@@ -766,9 +770,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             || (IdCmp.Equals(leftId, actualId) && IdCmp.Equals(rightId, sysId)));
     }
 
-    private bool IsEndpointWritePendingByNodeKey(string nodeKey, long epVolAtRead)
+    private bool IsEndpointWritePendingByNodeKey(string nodeKey, long epVolAtRead, bool defaultChanged = false)
     {
-        if (epVolAtRead != _actions.Host.EndpointWriteRevision) return true;
+        if (!defaultChanged && epVolAtRead != _actions.Host.EndpointWriteRevision) return true;
         bool capture = nodeKey.StartsWith("capture:", StringComparison.OrdinalIgnoreCase);
         var flow = capture ? Flow.Capture : Flow.Render;
         string id = nodeKey[(capture ? 8 : 7)..];
@@ -1565,7 +1569,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             _actions.Invalidate();
             return;
         }
-        if (identity == null) return;
+        if (flow == Flow.Capture || identity == null) return;
         if (kind == VolumeTargetKind.App)
         {
             _mutedByIdentity[identity] = state.Muted;

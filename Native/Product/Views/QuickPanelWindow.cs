@@ -94,6 +94,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     protected override bool ShowOwnedWindowTooltips => false;
     private readonly UiHitMap _hit = new();
     private readonly UiScrollState _scroll = new();
+    private string? _displayedMasterId;
 #if SONICROUTE_PHONE
     private readonly PhoneAppIconCache _phoneIcons;
 #endif
@@ -464,7 +465,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 if (_panelOutputId == null || !render.Any(d => IdCmp.Equals(d.Id, _panelOutputId)))
                     _panelOutputId = defId;
                 string? masterId = _config.PanelChangeSystemDefault ? defId : _panelOutputId;
-                bool keepMaster = _draggingMaster || readRevision != _host.EndpointWriteRevision || _host.EndpointVolumePending(masterId);
+                bool sameMaster = IdCmp.Equals(_displayedMasterId, masterId);
+                bool keepMaster = (sameMaster && (_draggingMaster || readRevision != _host.EndpointWriteRevision))
+                    || _host.EndpointVolumePending(masterId);
+                _displayedMasterId = masterId;
                 if (!keepMaster)
                 {
                     _masterVolume = masterVol;
@@ -574,7 +578,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
         }
 
-        (_peakMeter ??= new PanelPeakMeter(OnLocalPeakChanged, sessionVolume: _host.Audio.PublishVolumeUpdate)).SetTargets(_peakTargets);
+        (_peakMeter ??= new PanelPeakMeter(OnLocalPeakChanged, sessionVolume: _host.Audio.PublishExternalSessionVolume)).SetTargets(_peakTargets);
 #if SONICROUTE_PHONE
         SubscribeExternalPeak(hasExternal);
 #endif
@@ -2045,7 +2049,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     List<UiMenuItem> items = _phoneCompanion is { IsPanelOpen: true, IsAndroidPanel: true } panel
                         ? panel.SystemMenu() : [new() { Text = L10n.T("Phone.Title"), Icon = UiIcon.Phone,
                             Click = () => { if (_phoneCompanion?.IsPanelOpen != true) TogglePhoneCompanion(); } }];
-                    _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+                    AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
                     return;
                 }
 #endif
@@ -2332,7 +2336,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             });
         }
         var pt = DipToScreenPx(xDip, yDip);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+        AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
     }
 
     private void ShowRowOptionsMenu(AppRowState row, float xDip, float yDip)
@@ -2365,7 +2369,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
         else return;
         var pt = DipToScreenPx(xDip, yDip);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, [option], Handle, pt.X, pt.Y, schedule: _host.ScheduleOnce);
+        AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, [option], Handle, pt.X, pt.Y, schedule: _host.ScheduleOnce));
     }
 
     private void ShowAppPresetsMenu(AppRowState row, float xDip, float yDip)
@@ -2389,7 +2393,17 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             });
         }
         var pt = DipToScreenPx(xDip, yDip);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+        AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
+    }
+
+    private void AttachPresetMenu(PopupMenuWindow menu)
+    {
+        _presetMenu = menu;
+        menu.Closed += () =>
+        {
+            if (ReferenceEquals(_presetMenu, menu)) _presetMenu = null;
+            CheckAutoDismiss();
+        };
     }
 
     private void ClosePresetMenu()
@@ -2429,7 +2443,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             _outputVolumesPopup?.SyncEndpointState(output, state.Percent, state.Muted);
             return;
         }
-        if (identity == null) return;
+        if (flow == Flow.Capture || identity == null) return;
         _outputVolumesPopup?.SyncAppState(identity, output, state);
         if (kind != VolumeTargetKind.App) return;
         bool changed = false;

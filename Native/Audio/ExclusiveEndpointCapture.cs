@@ -1563,22 +1563,23 @@ internal static unsafe partial class AppAudioCapture
                                         started?.Invoke(new(true, true, sourceEndpointId), ReadDiscontinuities);
                                     }
                                     using var priority = AudioThreadPriority.Enter(proAudio: true);
-                                    bool firstPacketSeen = alreadyRunning;
+                                    bool startupCheckDone = alreadyRunning;
                                     if (alreadyRunning) fast.DrainShared(EmitBridged, allowNativeRate: !bridge.HasPendingTransition);
-                                    while (fast.WaitForPacket(firstPacketSeen ? Timeout.Infinite : 90, out bool timedOut))
+                                    while (fast.WaitForPacket(startupCheckDone ? Timeout.Infinite : 90, out bool timedOut))
                                     {
                                         if (timedOut)
                                         {
-                                            if (!firstPacketSeen && IsTargetActiveOn(sourceEndpointId, isTargetProcess, sessionSuffix))
+                                            if (!startupCheckDone && IsTargetActiveOn(sourceEndpointId, isTargetProcess, sessionSuffix))
                                             {
                                                 RecordFallbackReason(EndpointFallbackReason.StartupSilentTimeout);
                                                 useEndpointFast = false;
                                                 break;
                                             }
+                                            startupCheckDone = true;
                                             continue;
                                         }
                                         bool allowNative = !bridge.HasPendingTransition;
-                                        if (fast.DrainShared(EmitBridged, allowNativeRate: allowNative)) firstPacketSeen = true;
+                                        if (fast.DrainShared(EmitBridged, allowNativeRate: allowNative)) startupCheckDone = true;
                                         Volatile.Write(ref lastNativeRatePassthrough, fast.NativeRatePassthrough && allowNative ? 1 : 0);
                                         if (fast.Invalidated) break;
                                     }
@@ -2682,16 +2683,24 @@ internal static unsafe partial class AppAudioCapture
 
         private CapturedPcm? ConvertResampled(nint data, int frames, bool silent, CaptureTiming timing)
         {
+            if (frames <= 0) return null;
             float[] ring = _ring!;
             int ringCapFrames = ring.Length / 2;
-            int drop = Math.Max(0, _ringFrames + frames - ringCapFrames);
-            if (drop > 0)
+            int ch = _format.Channels;
+            int srcOffsetFrames = 0;
+            if (frames > ringCapFrames)
             {
-                _ringHead = (_ringHead + drop * 2) % ring.Length;
-                _ringFrames -= drop;
+                srcOffsetFrames = frames - ringCapFrames;
+                frames = ringCapFrames;
+            }
+            int drop = Math.Max(0, _ringFrames + frames - ringCapFrames);
+            if (drop > 0 || srcOffsetFrames > 0)
+            {
+                int buffered = Math.Min(drop, _ringFrames);
+                _ringHead = (_ringHead + buffered * 2) % ring.Length;
+                _ringFrames -= buffered;
                 _resampler!.Reset();
             }
-            int ch = _format.Channels;
             int end = (_ringHead + _ringFrames * 2) % ring.Length;
             if (silent)
             {
@@ -2702,7 +2711,7 @@ internal static unsafe partial class AppAudioCapture
             }
             else if (_format.Tag == 3)
             {
-                var src = new ReadOnlySpan<float>((void*)data, frames * ch);
+                var src = new ReadOnlySpan<float>((float*)data + srcOffsetFrames * ch, frames * ch);
                 if (ch == 2)
                 {
                     int idx = end;
@@ -2732,7 +2741,7 @@ internal static unsafe partial class AppAudioCapture
             }
             else
             {
-                var src = new ReadOnlySpan<short>((void*)data, frames * ch);
+                var src = new ReadOnlySpan<short>((short*)data + srcOffsetFrames * ch, frames * ch);
                 int idx = end;
                 for (int i = 0, s = 0; i < frames; i++, s += ch)
                 {

@@ -107,16 +107,16 @@ internal static partial class LocalAppOutputMirrors
                     if (Routes.TryGetValue(processId, out var redundant)) await ReplaceLocalAsync(redundant, []).ConfigureAwait(false);
                     return;
                 }
-                // If this process is an ancestor of existing child routes, retire redundant child captures.
+                _deviceWatch ??= ProductAudio.WatchDevices(QueueRefresh);
+                var endpoints = ResolveOutputs(requested, strict: true);
+                Routes.TryGetValue(processId, out var route);
+                if (endpoints.Length == 0) { if (route != null) await ReplaceLocalAsync(route, []); return; }
+                // If this process is an ancestor of existing child routes, retire redundant child captures after validation.
                 foreach (var childRoute in Routes.Values.ToArray())
                 {
                     if (childRoute.ProcessId != processId && AudioProcessTree.DescendsFrom(childRoute.ProcessId, processId))
                         await ReplaceLocalAsync(childRoute, []).ConfigureAwait(false);
                 }
-                _deviceWatch ??= ProductAudio.WatchDevices(QueueRefresh);
-                var endpoints = ResolveOutputs(requested, strict: true);
-                Routes.TryGetValue(processId, out var route);
-                if (endpoints.Length == 0) { if (route != null) await ReplaceLocalAsync(route, []); return; }
                 if (route != null && route.HasExited) { await RemoveAsync(route); route = null; }
                 bool starting = route == null;
                 route ??= new Route(processId);
@@ -613,16 +613,19 @@ internal static partial class LocalAppOutputMirrors
         }
 
 
+        private int _stopped;
+
         internal async Task StopAsync()
         {
             ReleaseIsolation();
 #if SONICROUTE_PHONE
             StopWindows();
 #endif
-            OnRouteStopped();
+            Volatile.Write(ref _stopped, 1);
             _process.Exited -= Exited;
             _stop.Cancel();
             try { await Capture.ConfigureAwait(false); } catch (OperationCanceledException) { } catch (Exception ex) { Debug.WriteLine(ex); }
+            OnRouteStopped();
             Replace([]);
             _process.Dispose();
             _stop.Dispose();

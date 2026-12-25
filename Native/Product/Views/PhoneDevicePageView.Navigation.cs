@@ -22,7 +22,7 @@ internal sealed partial class PhoneDevicePageView
     ];
     private static readonly UiSwitchSegment[] PlatformSegments =
     [
-        new(AndroidConnectionTab, "Android", UiIcon.Android),
+        new(AndroidConnectionTab, "Phone.SrapTab", UiIcon.Android),
         new(AirPlayConnectionTab, "AirPlay", UiIcon.AirPlay),
         new(WindowsConnectionTab, "Windows", UiIcon.Windows),
         new(BluetoothConnectionTab, "Bluetooth.Tab", UiIcon.Bluetooth)

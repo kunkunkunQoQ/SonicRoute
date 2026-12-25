@@ -32,6 +32,15 @@ internal sealed partial class ProductAudio : IDisposable
         if (updates.Count != 0) VolumeChanged?.Invoke(updates);
     }
     internal void PublishVolumeUpdate(VolumeUpdate update) => VolumeChanged?.Invoke([update]);
+    internal void PublishExternalSessionVolume(VolumeUpdate update)
+    {
+        if (update.Kind == VolumeTargetKind.App && update.Flow == Flow.Render
+            && update.Identity is { } id && id.StartsWith("windows:", StringComparison.Ordinal)
+            && int.TryParse(id.AsSpan(8), out int pid)
+            && Groups?.ControlsPlayback(pid) == true)
+            return;
+        PublishVolumeUpdate(update);
+    }
 #if SONICROUTE_PHONE
     internal ExternalAudioBridge? ExternalAudio
     {

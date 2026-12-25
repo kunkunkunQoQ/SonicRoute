@@ -214,7 +214,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
 
     protected override void OnPointerDown(UiPointerEventArgs e)
     {
-        if (e.Button != UiMouseButton.Left) return;
+        if (_closing || e.Button != UiMouseButton.Left) return;
         _keyboardFocus = false;
         _editKey = 0;
         _snappedTick = _detachedTick = -1;
@@ -226,7 +226,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
 
     protected override void OnPointerUp(UiPointerEventArgs e)
     {
-        if (e.Button != UiMouseButton.Left) return;
+        if (_closing || e.Button != UiMouseButton.Left) return;
         bool commit = _dragging || (_pressedTick >= 0 && _ticks[_pressedTick].Bounds.Contains(e.X, e.Y));
         if (_dragging) SetPreview(PointerValue(e.X));
         _dragging = false;
@@ -245,6 +245,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
 
     protected override bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
     {
+        if (_closing) return false;
         if (vk == 0x1B || (vk == 0x26 && alt) || vk == 0x09)
         {
             _closing = true;
@@ -280,7 +281,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
 
     protected override bool OnKeyUp(int vk)
     {
-        if (vk != _editKey) return false;
+        if (_closing || vk != _editKey) return false;
         _editKey = 0;
         CommitPreview();
         return true;
@@ -301,6 +302,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
 
     protected override void PerformAccessibleItem(string id, bool activate)
     {
+        if (_closing) return;
         if (!activate)
         {
             RequestFocus();

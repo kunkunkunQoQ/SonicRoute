@@ -82,8 +82,9 @@ jobs:
       - name: Publish Native AOT Release Full & Lite (x64) with zero IL2xxx/IL3xxx gate
         run: |
           $ErrorActionPreference = 'Stop'
+          $channel = if ($env:GITHUB_REF_NAME -eq 'master' -or $env:GITHUB_BASE_REF -eq 'master') { 'Stable' } else { 'Beta' }
           foreach ($edition in 'Full','Lite') {
-            .\Native\Build-Product.ps1 -Edition $edition -Architecture x64 -Channel Beta -OutputRoot "$env:RUNNER_TEMP/ci-publish"
+            .\Native\Build-Product.ps1 -Edition $edition -Architecture x64 -Channel $channel -OutputRoot "$env:RUNNER_TEMP/ci-publish"
             if ($LASTEXITCODE) { throw "Native AOT publish failed for $edition ($LASTEXITCODE)." }
           }
 

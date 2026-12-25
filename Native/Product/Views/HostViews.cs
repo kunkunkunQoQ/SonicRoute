@@ -686,7 +686,16 @@ internal sealed partial class ApplicationHost
         _feedback.Publish(FeedbackKind.Osd, title, text, volume, muted, success);
     internal bool IsOsdAdjusting => osdView?.IsAdjusting == true;
     internal bool IsPanelAdjusting => panelView?.IsAdjusting == true;
-    internal void NotifyAdjustmentChanged() => mainView?.Invalidate();
+    internal void NotifyAdjustmentChanged()
+    {
+        mainView?.Invalidate();
+        if (osdView?.IsAdjusting != true && micOsd)
+            _window.TryPost(() =>
+            {
+                if (!_disposed && osdView?.IsAdjusting != true && micOsd && osdDeadline == null && switchingSince == 0)
+                    ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
+            });
+    }
     internal void CancelOsdAdjust() => osdView?.CancelAdjust();
     internal void CancelPanelAdjust()
     {
@@ -820,7 +829,7 @@ internal sealed partial class ApplicationHost
                     ++micRestoreVersion;
                     micOsd = feedback.Text.Length != 0;
                     (micOsdTitle, micOsdText, micOsdMuted) = (feedback.Title, feedback.Text, feedback.Muted);
-                    if (osdDeadline == null && switchingSince == 0)
+                    if (osdDeadline == null && switchingSince == 0 && osdView?.IsAdjusting != true)
                     {
                         if (micOsd) ShowOsd(micOsdTitle, micOsdText, persistent: true, muted: micOsdMuted);
                         else if (osdView is { IsVisible: true })
@@ -874,6 +883,7 @@ internal sealed partial class ApplicationHost
                 _ = Task.Run(() =>
                 {
                     bool stillMuted = false;
+                    bool readOk = true;
                     try
                     {
                         var devs = ProductAudio.Devices(Flow.Capture);
@@ -890,11 +900,11 @@ internal sealed partial class ApplicationHost
                             }
                         }
                     }
-                    catch { }
+                    catch { readOk = false; }
                     _window.TryPost(() =>
                     {
-                        if (_disposed || ver != micRestoreVersion || osdDeadline != null || switchingSince != 0) return;
-                        if (stillMuted) ShowOsd(restoreTitle, restoreText, persistent: true, muted: restoreMuted);
+                        if (_disposed || ver != micRestoreVersion || osdDeadline != null || switchingSince != 0 || osdView?.IsAdjusting == true) return;
+                        if (stillMuted || !readOk) ShowOsd(restoreTitle, restoreText, persistent: true, muted: restoreMuted);
                         else
                         {
                             micOsd = false;

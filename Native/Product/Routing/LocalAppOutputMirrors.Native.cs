@@ -296,9 +296,9 @@ internal static partial class LocalAppOutputMirrors
             {
                 try
                 {
-                    if (route._stop.IsCancellationRequested || route.Sinks.Length == 0) return;
+                    if (Volatile.Read(ref route._stopped) != 0 || route.Sinks.Length == 0) return;
                     var (peak, active) = ProductAudio.ReadSingleProcessActivePeak(route.ProcessId);
-                    route.ApplyDrmPeakSample(peak, active);
+                    if (Volatile.Read(ref route._stopped) == 0) route.ApplyDrmPeakSample(peak, active);
                 }
                 catch (Exception ex)
                 {

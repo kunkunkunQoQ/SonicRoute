@@ -272,7 +272,7 @@ internal static class AppPlaybackRestore
                             if (retained == app) continue;
                             Unsaved.Remove(pid);
                         }
-                        if (AppliedRoutes.TryGetValue(pid, out var done) && done.App == app && done.Choice == choice &&
+                        if (AppliedRoutes.TryGetValue(pid, out var done) && done.App == app && SameChoice(done.Choice, choice) &&
                             done.Complete && !refresh && done.DesktopMirrorsLive(pid)) continue;
                     }
 #if SONICROUTE_PHONE
@@ -351,7 +351,7 @@ internal static class AppPlaybackRestore
         bool repair = false, alreadyFailed = false, deferred = false;
         lock (Gate)
         {
-            if (AppliedRoutes.TryGetValue(pid, out var prior) && prior.App == app && prior.Choice == choice
+            if (AppliedRoutes.TryGetValue(pid, out var prior) && prior.App == app && SameChoice(prior.Choice, choice)
                 && prior.Available.SequenceEqual(available, Ids))
             {
                 long remaining = prior.RetryAfter - Environment.TickCount64;
@@ -380,7 +380,7 @@ internal static class AppPlaybackRestore
             lock (Gate)
             {
                 if (!_active || (Unsaved.TryGetValue(pid, out var retained) && retained == app)) return false;
-                if (SavedPlaybackStore.ReadAll().TryGetValue(app.Key, out var current) && current == choice) return true;
+                if (SavedPlaybackStore.ReadAll().TryGetValue(app.Key, out var current) && SameChoice(current, choice)) return true;
                 return AppIdentityRouteRegistry.TryGetActiveRoute(app.Key, out var liveOut, out var livePref)
                     && Ids.Equals(livePref, choice.Preferred)
                     && liveOut.SequenceEqual(choice.Outputs, Ids);
@@ -406,6 +406,10 @@ internal static class AppPlaybackRestore
             }
         }
     }
+
+    private static bool SameChoice(SavedPlaybackSelection a, SavedPlaybackSelection b) =>
+        ReferenceEquals(a, b)
+        || (Ids.Equals(a.Preferred, b.Preferred) && a.Outputs.SequenceEqual(b.Outputs, Ids));
 
     private static async Task RetryOnceAsync(int pid, Applied pending, int delay)
     {

@@ -567,6 +567,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     playbackStart = Stopwatch.GetTimestamp();
                     playback.Run(clock);
                     long nowMs = Environment.TickCount64;
+                    recovery.ObserveHealthyPlayback(nowMs, periodStep);
                     if (playback.NeedsLongerPeriod && periodStep < 2)
                     {
                         recovery.RecordDegraded(nowMs);
@@ -734,6 +735,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             _resampler = new StereoResampler(_nominalStep);
             _resampling = _output.SampleRate != _inputRate;
             Volatile.Write(ref _sink._acceptsSharedResample, _inputRate == Rate && _resampling ? 1 : 0);
+            _sink._dropped += _frames;
             _frames = _head = 0;
             _ringSilent = true;
             _capJitterFrames = 0;
@@ -1455,7 +1457,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                     _sharedTailFrames = 0;
                     _ringSilent = !_ring.AsSpan(0, _frames * 2).ContainsAnyExcept(0f);
                 }
-                for (int count = 0; count < 32 && _current != null; count++)
+                for (int count = 0; count < 32 && _current != null && _resampling; count++)
                 {
                     Append(_current, _offset);
                     ReleasePacket();
@@ -1472,7 +1474,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
             }
 
             int remaining = frames;
-            while (remaining > 0 && _current != null)
+            while (remaining > 0 && _current != null && !_resampling)
             {
                 int take = Math.Min(remaining, _current.Frames - _offset);
                 var source = _current.Span.Slice(_offset * 2, take * 2);
@@ -1506,7 +1508,7 @@ internal sealed class DesktopMirrorPlayer : IDisposable
                 ReleasePacket();
                 TakePacket();
             }
-            return frames - remaining;
+            return sharedSent + (frames - remaining);
         }
 
         private void Append(CapturedPcm packet, int offset)

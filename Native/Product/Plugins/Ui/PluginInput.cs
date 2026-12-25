@@ -71,9 +71,18 @@ internal sealed partial class PluginInput(LayeredWindow window)
     internal bool HasOpenPopup => _modalDepth > 0 || (_popup is { IsDisposed: false, IsVisible: true });
     private void ShowPopup(Func<LayeredWindow?> open)
     {
+        ClosePopup();
         _modalDepth++;
         try { _popup = open(); }
         finally { _modalDepth--; }
+    }
+    internal void ClosePopup()
+    {
+        if (_popup is { } popup)
+        {
+            _popup = null;
+            if (!popup.IsDisposed) popup.CloseWindow();
+        }
     }
     private T RunModal<T>(Func<T> call)
     {
@@ -178,6 +187,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
     }
     internal void Clear()
     {
+        ClosePopup();
         Begin();
         End();
         Blur();

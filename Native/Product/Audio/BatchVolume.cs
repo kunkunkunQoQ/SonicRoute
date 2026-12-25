@@ -195,7 +195,10 @@ internal sealed partial class ProductAudio
                         InvalidateGroup(pid.Value, flow);
                         var current = GetGroup(pid.Value, flow).Sources;
                         if (current.Count == 0 || current.Any(v => (v.UInt32(6) != 0) != target.Value))
+                        {
+                            batchUpdates.Clear();
                             return (0, volumes.Count);
+                        }
                     }
                     return (succeeded, total + linkFailures);
                 }

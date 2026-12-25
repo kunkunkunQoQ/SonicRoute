@@ -739,7 +739,13 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         }
         var pt = DipToScreenPx(xDip, yDip);
         UiMenuItem.AddPlugin(items, "device.presets", row.Id);
-        _presetMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+        var menu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y);
+        _presetMenu = menu;
+        menu.Closed += () =>
+        {
+            if (ReferenceEquals(_presetMenu, menu)) _presetMenu = null;
+            _onDeactivatedCheck?.Invoke();
+        };
     }
 
     private void ClosePresetMenu()

@@ -2363,7 +2363,13 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (items.Count == 0) return;
         CloseContextMenu();
         var (sx, sy) = DipToScreenPx(xDip, yDip);
-        _contextMenu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, sx, sy);
+        var menu = PopupMenuWindow.ShowAtCursor(_theme, items, Handle, sx, sy);
+        _contextMenu = menu;
+        menu.Closed += () =>
+        {
+            if (ReferenceEquals(_contextMenu, menu)) _contextMenu = null;
+            _onDeactivatedCheck?.Invoke();
+        };
     }
 
     private void CloseContextMenu()

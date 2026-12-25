@@ -840,6 +840,7 @@
   "Phone.MediaPlaybackPosition": "再生位置（秒）",
   "Phone.AdbMethod": "ワイヤレス デバッグ（ADB）",
   "Phone.SrapPairTitle": "SonicRoute App とペア設定",
+  "Phone.SrapTab": "SonicRoute App",
   "Phone.SrapFindNearby": "近くの端末を検索",
   "Phone.SrapOutput": "端末の音声出力",
   "Phone.SrapSelectOutput": "出力を選んでテスト",
