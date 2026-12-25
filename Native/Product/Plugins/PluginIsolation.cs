@@ -23,15 +23,24 @@ namespace SonicRoute
         internal static Task SetPluginOnlyAsync(int pid, string[] outputs) =>
             SetOutputsAsync(pid, outputs, phoneOnly: true, allowSpeakerMute: false, default);
 
-        internal static bool PluginOnly(int pid) => Routes.TryGetValue(pid, out var route)
-            && route.PhoneOnly && route.Sinks.Any(s => s.Player is PluginSink);
+        private static Route? FindEffectiveRoute(int pid)
+        {
+            if (Routes.TryGetValue(pid, out var direct)) return direct;
+            if (pid > 0 && !Routes.IsEmpty)
+                foreach (var pair in Routes)
+                    if (AudioProcessTree.DescendsFrom(pid, pair.Key)) return pair.Value;
+            return null;
+        }
 
-        internal static string? LogicalPrimary(int pid) => Routes.TryGetValue(pid, out var route)
-            && route.PluginPrimary is { } primary && route.GetSink(primary) != null ? primary : null;
+        internal static bool PluginOnly(int pid) => FindEffectiveRoute(pid) is { PhoneOnly: true } route
+            && route.Sinks.Any(s => s.Player is PluginSink { Online: true });
+
+        internal static string? LogicalPrimary(int pid) => FindEffectiveRoute(pid) is { PluginPrimary: { } primary } route
+            && route.GetSink(primary) is { Player: PluginSink { Online: true } } ? primary : null;
 
         internal static void SetLogicalPrimary(int pid, string preferred)
         {
-            if (Routes.TryGetValue(pid, out var route))
+            if (FindEffectiveRoute(pid) is { } route)
                 route.PluginPrimary = PluginHost.IsSink(preferred) ? preferred : null;
         }
 

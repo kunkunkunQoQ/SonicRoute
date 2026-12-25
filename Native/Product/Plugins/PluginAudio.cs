@@ -42,29 +42,47 @@ internal sealed record PluginStreamMeta(string Source, string Kind, string? Labe
 internal sealed class PluginSink : IDisposable
 {
     private readonly PluginSession _session;
-    private readonly PluginLevel _level;
+    private readonly PluginLevel? _level;
     private readonly string _stream = Guid.NewGuid().ToString("N");
     private readonly PluginRing _ring;
     internal volatile float Gain = 1;
     internal bool Dry => _ring.Dry;
     internal bool Online => _session.Online;
-    internal PluginSink(string id, PluginStreamMeta? meta = null)
+    private float LevelGain => _level?.Gain ?? 1f;
+    internal PluginSink(string id, PluginStreamMeta? meta = null, bool allowInternal = false)
     {
-        var (slot, node) = PluginHost.Current!.Nodes("audio_sink").First(n => n.Slot.Address(n.Node) == id);
-        _level = slot.Levels[id];
+        var (slot, node) = PluginHost.Current!.Nodes("audio_sink")
+            .First(n => (allowInternal || !n.Node.Internal) && n.Slot.Address(n.Node) == id);
+        if (!node.Internal) _level = slot.Levels[id];
         _session = slot.Session ?? throw new IOException();
         var effectiveMeta = (meta ?? new PluginStreamMeta(id, "unknown")) with { Dry = node.PreFader };
         _ring = _session.Open(node.Id, _stream, effectiveMeta, allowDryToggle: node.PreFader);
         if (!Online) { Dispose(); throw new IOException(); }
     }
 
-    internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Dry ? 1 : Gain * _level.Gain, samples.Silent);
-    internal void Write(ReadOnlySpan<float> samples) => _ring.Write(samples, Dry ? 1 : Gain * _level.Gain);
+    internal void Write(CapturedPcm samples) => _ring.Write(samples.Span, samples.Silent ? 0 : Dry ? 1 : Gain * LevelGain, samples.Silent);
+    internal void Write(ReadOnlySpan<float> samples) => _ring.Write(samples, Dry ? 1 : Gain * LevelGain);
     public void Dispose() => _session.Close(_stream);
 }
 
 internal static class PluginEffects
 {
+    internal static bool MatchesSource(PluginDsp[]? effects, string? key, string? group)
+    {
+        if (effects is not { Length: > 0 }) return false;
+        foreach (var dsp in effects)
+            if (dsp.Matches(key, group, null)) return true;
+        return false;
+    }
+
+    internal static bool MatchesEdge(PluginDsp[]? effects, string? key, string? group, string? edge)
+    {
+        if (effects is not { Length: > 0 } || edge == null) return false;
+        foreach (var dsp in effects)
+            if (dsp.Matches(key, group, edge)) return true;
+        return false;
+    }
+
     internal static int Delay(PluginDsp[]? effects, string? key, string? group, string edge)
     {
         int frames = 0;

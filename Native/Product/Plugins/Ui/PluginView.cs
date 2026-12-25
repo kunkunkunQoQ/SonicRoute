@@ -71,12 +71,31 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
         Client.HasMultipleUntitledPages ? $"{Client.Title} · {Id}" : Client.Title;
     internal readonly Dictionary<string, UiElement> Textures = [];
     internal readonly Dictionary<string, JsonElement[]> Lists = [];
+    internal readonly Dictionary<string, CompiledDrawCommand[]> CompiledLists = [];
+    private readonly Dictionary<AnalysisTarget, long> _audioVersions = [];
+    internal bool ConsumeAudioVersion(AnalysisTarget key, long version)
+    {
+        if (_audioVersions.TryGetValue(key, out long prev) && prev == version) return false;
+        _audioVersions[key] = version;
+        return true;
+    }
     internal PluginSurface? Surface;
     private int _images;
     internal void ClearImages()
     {
         Textures.Clear();
         _images = 0;
+    }
+    internal void SetStateValue(string key, string value)
+    {
+        var prior = Tree.Root;
+        Tree.Set(key, value);
+        if (prior != Tree.Root)
+        {
+            ClearImages();
+            Client.UpdateVisibilityFlags();
+        }
+        Client.Slot.Persist(this, key);
     }
     internal bool TryLoadImage()
     {
@@ -100,6 +119,7 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
         if (Lists.TryGetValue(key, out var previous) && items.Length == previous.Length &&
             items.Zip(previous).All(pair => JsonElement.DeepEquals(pair.First, pair.Second))) return false;
         Lists[key] = items;
+        CompiledLists[key] = PluginDrawList.Compile(items);
         return true;
     }
     internal bool UpdateSurface(string key, JsonElement data)
@@ -127,6 +147,8 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     internal void Show(LayeredWindow window)
     {
         if (!_windows.Add(window) || _windows.Count != 1) return;
+        _audioVersions.Clear();
+        Client.UpdateVisibilityFlags();
         PluginUi.AnalysisDirty = true;
         Client.InitialReading = true;
         Client.ResetTelemetryCache();
@@ -136,6 +158,8 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
     {
         if (!_windows.Remove(window) || _windows.Count != 0) return;
         _frameW = _frameH = _frameDpi = _sentW = _sentH = _sentDpi = -1;
+        _audioVersions.Clear();
+        Client.UpdateVisibilityFlags();
         PluginUi.AnalysisDirty = true;
         Surface?.ReleaseBitmaps();
         Client.Send(new("ui.suspend", Id: Id));
@@ -154,6 +178,9 @@ internal sealed class PluginView(PluginUi client, string id, string slot, Plugin
         Surface?.Dispose();
         Surface = null;
         Lists.Clear();
+        CompiledLists.Clear();
+        _audioVersions.Clear();
+        Client.UpdateVisibilityFlags();
         PluginUi.RefreshAnalysis();
     }
 }

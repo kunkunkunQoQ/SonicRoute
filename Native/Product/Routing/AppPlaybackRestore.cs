@@ -16,12 +16,12 @@ internal static class AppPlaybackRestore
         // fallback has its own ownership and must not be undone by this repair.
         internal bool DesktopMirrorsLive(int pid)
         {
-            if (Available.Any(PluginHost.IsSink) && Available.Where(PluginHost.IsSink).Any(id => !LocalAppOutputMirrors.HasSink(pid, id))) return false;
+            var extras = LocalAppOutputMirrors.GetEffectiveExtraOutputs(pid, App.Key);
+            if (Available.Any(PluginHost.IsSink) && Available.Where(PluginHost.IsSink).Any(id => !extras.Contains(id, Ids))) return false;
             if (Available.Length < 2) return true;
-            var physical = Available.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id)).ToArray();
+            var physical = Available.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id) && !PluginHost.IsSink(id)).ToArray();
             if (physical.Length < 2) return true;
             var primary = AppPlaybackOutputs.PreferredPrimary(physical, Choice.Preferred);
-            var extras = LocalAppOutputMirrors.GetEffectiveExtraOutputs(pid, App.Key);
             return physical.All(id => Ids.Equals(id, primary) || extras.Contains(id, Ids));
         }
     }

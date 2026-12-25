@@ -3,7 +3,8 @@ using SonicRoute.Core;
 
 namespace SonicRoute.Native.Product;
 
-internal sealed record PluginPreset(string Name, PluginEffect[] Chain);
+internal sealed record PluginPreset(string Name, PluginEffect[] Chain,
+    Dictionary<string, PluginEffect[]>? Instances = null);
 
 internal sealed partial class PluginHost
 {
@@ -17,8 +18,17 @@ internal sealed partial class PluginHost
         var presets = JsonSerializer.Deserialize(File.ReadAllBytes(path), PluginJson.Default.PluginPresetArray);
         PluginManifest.Check(presets is { Length: <= 256 } && presets.All(p => p != null &&
             PluginManifest.Label(p.Name) && p.Chain is { Length: > 0 } && p.Chain.All(e => e != null &&
-            PluginManifest.Identifier(e.Id) && e.Target?.Length is not > 4096 && e.Edge?.Length is not > 4096) &&
-            p.Chain.Select(e => e.Id).Distinct().Count() == p.Chain.Length));
+            PluginManifest.Identifier(e.Id) && e.Order is >= -999 and <= 999 &&
+            e.Target?.Length is not > 4096 && e.Edge?.Length is not > 4096 &&
+            e.Parameters is { Count: <= 256 } && e.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 })) &&
+            p.Chain.Select(e => e.Id).Distinct().Count() == p.Chain.Length &&
+            (p.Instances == null || p.Instances.Count <= 256 && p.Instances.All(kv =>
+                PluginManifest.Identifier(kv.Key) && kv.Value is { Length: <= 128 } &&
+                kv.Value.All(inst => inst != null && PluginManifest.Identifier(inst.Id) && inst.Id != kv.Key &&
+                    inst.Order is >= -999 and <= 999 &&
+                    inst.Target?.Length is not > 4096 && inst.Edge?.Length is not > 4096 &&
+                    inst.Parameters is { Count: <= 256 } && inst.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 })) &&
+                kv.Value.Select(inst => inst.Id).Distinct().Count() == kv.Value.Length))));
         return presets;
     }
 
@@ -28,9 +38,25 @@ internal sealed partial class PluginHost
         var list = Presets().Where(p => p.Name != name).ToList();
         if (!remove)
         {
-            var chain = OrderedEffects().Select(s => s.Snapshot()).ToArray();
+            var ordered = OrderedEffects().ToArray();
+            var chain = ordered.Select(s => s.Snapshot()).ToArray();
             PluginManifest.Check(chain.Length > 0 && list.Count < 256);
-            list.Add(new(name, chain));
+            var instances = new Dictionary<string, PluginEffect[]>(StringComparer.Ordinal);
+            foreach (var slot in ordered)
+            {
+                if (slot.State.Instances is { Length: > 0 } extra)
+                {
+                    instances[slot.Manifest.Id] = extra.Select(e =>
+                    {
+                        var live = slot.Instance(e.Id);
+                        return live == null ? e : e with
+                        {
+                            Parameters = live.Fields.Select((f, i) => (f.Key, V: live.Display(i))).ToDictionary(x => x.Key, x => x.V)
+                        };
+                    }).ToArray();
+                }
+            }
+            list.Add(new(name, chain, instances));
         }
         var bytes = JsonSerializer.SerializeToUtf8Bytes(list.ToArray(), PluginJson.Default.PluginPresetArray);
         PluginManifest.Check(bytes.Length <= 8 * 1024 * 1024);
@@ -41,9 +67,11 @@ internal sealed partial class PluginHost
     {
         var preset = Presets().Single(p => p.Name == name);
         var effects = OrderedEffects().ToDictionary(s => s.Manifest.Id);
-        if (effects.Count != preset.Chain.Length || preset.Chain.Any(e => !effects.ContainsKey(e.Id)))
+        // Allow subset restore: every DSP required by the preset must be loaded,
+        // while additional unrelated loaded DSPs remain untouched.
+        if (preset.Chain.Any(e => !effects.ContainsKey(e.Id)))
             throw new InvalidDataException(L10n.T("Plugin.PresetMismatch"));
-        CommitChain(preset.Chain.Select(e => (effects[e.Id], e)));
+        CommitChain(preset.Chain.Select(e => (effects[e.Id], e)), preset.Instances);
     }
 
     internal void MoveEffect(string source, string anchor, bool after)
@@ -57,21 +85,42 @@ internal sealed partial class PluginHost
         CommitChain(slots.Select((s, i) => (s, s.Snapshot() with { Order = i })).Where(p => p.s.State.DspOrder != p.Item2.Order));
     }
 
-    private void CommitChain(IEnumerable<(PluginSlot Slot, PluginEffect Next)> changes)
+    private void CommitChain(IEnumerable<(PluginSlot Slot, PluginEffect Next)> changes,
+        Dictionary<string, PluginEffect[]>? instances = null)
     {
-        Stack<(PluginSlot Slot, PluginEffect Old)> undo = [];
+        Stack<(PluginSlot Slot, PluginEffect Old, PluginEffect[]? OldInstances)> undo = [];
         try
         {
             foreach (var (slot, next) in changes)
             {
                 var old = slot.Snapshot();
+                var oldInstances = slot.State.Instances?.ToArray();
                 slot.SetEffect(next);
-                undo.Push((slot, old));
+                undo.Push((slot, old, oldInstances));
+                if (instances != null)
+                {
+                    var desired = instances.GetValueOrDefault(slot.Manifest.Id) ?? [];
+                    var existingIds = (slot.State.Instances ?? []).Select(i => i.Id).ToArray();
+                    foreach (string id in existingIds)
+                        if (!desired.Any(d => d.Id == id)) slot.UpdateInstance(id, null);
+                    foreach (var item in desired)
+                        slot.UpdateInstance(item.Id, item);
+                }
             }
         }
         catch
         {
-            foreach (var (slot, old) in undo) slot.SetEffect(old);
+            foreach (var (slot, old, oldInstances) in undo)
+            {
+                slot.SetEffect(old);
+                if (instances != null)
+                {
+                    var currentIds = (slot.State.Instances ?? []).Select(i => i.Id).ToArray();
+                    foreach (string id in currentIds)
+                        if (oldInstances == null || !oldInstances.Any(o => o.Id == id)) slot.UpdateInstance(id, null);
+                    foreach (var prev in oldInstances ?? []) slot.UpdateInstance(prev.Id, prev);
+                }
+            }
             throw;
         }
         finally { RefreshEffects(); }

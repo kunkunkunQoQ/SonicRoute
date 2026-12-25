@@ -12,7 +12,7 @@ internal sealed class PluginSkin
     internal static void Backdrop(D2dTarget g, UiRect area, float radius)
     {
         if (Current?.Background is not { } image) return;
-        nint layer = g.PushRoundedLayer(area, radius);
+        nint layer = g.PushRoundedLayer(area, radius, allocateLayer: true);
         try { g.DrawBgraBitmap(image.BgraPixels, image.BgraPixels, image.Width, image.Height, area); }
         finally { if (layer != 0) g.PopRoundedLayer(layer); }
     }

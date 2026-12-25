@@ -143,12 +143,16 @@ internal sealed partial class ProductCurrentApp
         {
             if (cycle && !Visible(ConfigService.Load(), app).Any(d => Same(d.Id, target)))
                 throw new InvalidOperationException(L10n.T("Ov.NoDevice"));
+            if (app != null && PluginHost.IsSource(app))
+            {
+                result = await audio.SetExternalOutputsAsync(app, selected ?? [target], target).ConfigureAwait(false);
+            }
 #if SONICROUTE_PHONE
-            if (app is { IsExternal: true })
+            else if (app is { IsExternal: true })
                 result = audio.ExternalAudio is { } bridge ? await bridge.SetExternalOutputAsync(app, target).ConfigureAwait(false)
                     : new("error: external_session_unavailable");
-            else
 #endif
+            else
             {
                 using var process = Process.GetProcessById(pid);
                 if (process.HasExited) throw new InvalidOperationException(L10n.T("Ov.NoOutputSession"));
@@ -166,6 +170,11 @@ internal sealed partial class ProductCurrentApp
             string? actual;
             HashSet<string>? observed = null;
             if (selected == null) actual = app != null ? audio.ReadRoute(app, Flow.Render) : audio.ReadRoute(pid, Flow.Render);
+            else if (app != null && PluginHost.IsSource(app))
+            {
+                actual = audio.ReadRoute(app, Flow.Render);
+                observed = audio.GetSelectedOutputs(app).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            }
             else observed = audio.ReadPlaybackSelection(pid, out actual);
             bool primaryMatched = Same(actual, target);
 #if SONICROUTE_PHONE

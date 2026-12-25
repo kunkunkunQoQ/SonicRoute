@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using System.Text.Json;
 
 namespace SonicRoute.Native.Product;
@@ -16,7 +17,8 @@ internal sealed record PluginViewport(float Width, float Height, float DpiScale,
 internal readonly record struct PluginEvent(string? Target = null, int? Percent = null, bool? Muted = null,
     long? Pid = null, long? Hwnd = null, long? Code = null, float? Level = null, float[]? Bins = null, string? Change = null,
     PluginEndpoint[]? Devices = null, PluginRouteInfo[]? Routes = null, string? Accent = null,
-    string? Process = null, string? WindowTitle = null, string? Key = null)
+    string? Process = null, string? WindowTitle = null, string? Key = null,
+    float? LevelL = null, float? LevelR = null, float? Rms = null)
 {
     internal PluginFrame Frame(string topic) => new("event", Node: topic,
         Payload: JsonSerializer.SerializeToElement(this, PluginJson.Default.PluginEvent));
@@ -24,8 +26,48 @@ internal readonly record struct PluginEvent(string? Target = null, int? Percent 
 
 internal sealed partial class PluginHost
 {
+    internal static unsafe Dictionary<uint, string> SnapshotWindowTitles()
+    {
+        var titles = new Dictionary<uint, string>();
+        var handle = GCHandle.Alloc(titles);
+        try
+        {
+            EnumWindows(&CollectWindowTitle, GCHandle.ToIntPtr(handle));
+        }
+        finally { handle.Free(); }
+        return titles;
+
+        [UnmanagedCallersOnly]
+        static int CollectWindowTitle(nint hwnd, nint param)
+        {
+            if (IsWindowVisible(hwnd) == 0 || GetWindow(hwnd, 4 /*GW_OWNER*/) != 0) return 1;
+            _ = GetWindowThreadProcessId(hwnd, out uint pid);
+            if (pid == 0) return 1;
+            if (GCHandle.FromIntPtr(param).Target is not Dictionary<uint, string> map || map.ContainsKey(pid)) return 1;
+            char* buf = stackalloc char[256];
+            int len = InternalGetWindowText(hwnd, buf, 256);
+            if (len > 0) map[pid] = new string(buf, 0, Math.Min(len, 255));
+            return 1;
+        }
+    }
+
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int EnumWindows(delegate* unmanaged<nint, nint, int> callback, nint param);
+
+    [LibraryImport("user32.dll")]
+    private static partial int IsWindowVisible(nint hWnd);
+
+    [LibraryImport("user32.dll")]
+    private static partial nint GetWindow(nint hWnd, uint cmd);
+
+    [LibraryImport("user32.dll")]
+    private static partial uint GetWindowThreadProcessId(nint hWnd, out uint processId);
+
+    [LibraryImport("user32.dll")]
+    private static unsafe partial int InternalGetWindowText(nint hWnd, char* lpString, int nMaxCount);
+
     internal PluginApp DescribeApp(Core.Models.AudioAppInfo a, Core.AppConfig config,
-        Dictionary<int, (int Percent, bool Muted)>? volumes = null)
+        Dictionary<int, (int Percent, bool Muted)>? volumes = null, Dictionary<uint, string>? titles = null)
     {
         string? path = a.AppIdentityKey?.StartsWith("exe:", StringComparison.OrdinalIgnoreCase) == true ? a.AppIdentityKey[4..] : null;
         string? title = null;
@@ -38,13 +80,11 @@ internal sealed partial class PluginHost
                 volume = v.Percent;
                 muted = v.Muted;
             }
-            try
-            {
-                using var p = System.Diagnostics.Process.GetProcessById((int)a.ProcessId);
-                title = p.MainWindowTitle;
-                path ??= p.MainModule?.FileName;
-            }
-            catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) { }
+            if (titles != null && titles.TryGetValue(a.ProcessId, out var winTitle))
+                title = winTitle;
+            // Use PROCESS_QUERY_LIMITED_INFORMATION via QueryFullProcessImageNameW instead of
+            // Process.MainModule (PROCESS_VM_READ) to stay fast and anti-cheat friendly.
+            path ??= Ui.NativeAppIconService.TryResolveProcessPath((int)a.ProcessId);
         }
         else if (a.IsExternal && volumes != null)
         {

@@ -144,7 +144,11 @@ internal static partial class ConfigurationTransfer
             result = result with { AndroidPhones = AndroidPhoneStore.ReadTransfer(androidPhones) };
 #endif
         if (portable && root.TryGetProperty("Plugins", out var plugins))
-            result = result with { Plugins = plugins.Deserialize(PluginJson.Default.PluginPreferencesArray) ?? throw new JsonException() };
+        {
+            var items = plugins.Deserialize(PluginJson.Default.PluginPreferencesArray) ?? throw new JsonException();
+            PluginPreferences.Validate(items);
+            result = result with { Plugins = items };
+        }
         if (portable) ValidateEditionSections(root);
         return result;
     }

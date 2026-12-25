@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "Zwischenablage in der aktiven Telefon-App erlauben. Nur Text bis 4 KB.",
   "Phone.Mirror.Copied": "Text kopiert",
   "Phone.Mirror.Timing": "Kodieren / Warten / Senden / RTT / Dekodieren / Anzeigen",
-  "Phone.Mirror.Lag": "Rückstand / A-V"
+  "Phone.Mirror.Lag": "Rückstand / A-V",
+  "Plugin.EditionMismatch": "Dieses Plugin unterstützt nur die {0}-Edition (aktuell: {1}).",
+  "Plugin.ArchMismatch": "Dieses Plugin erfordert {0}-Architektur (aktuell: {1}).",
+  "Plugin.HostVersionMismatch": "Dieses Plugin erfordert SonicRoute {0} oder neuer (aktuell: {1}).",
+  "Plugin.Search": "Plugins nach Name, ID oder Beschreibung suchen",
+  "Plugin.FilterAll": "Alle",
+  "Plugin.OpenData": "Datenordner",
+  "Plugin.ClearData": "Daten löschen",
+  "Plugin.ClearDataConfirm": "Privaten Datenordner dieses Plugins löschen? Dies kann nicht rückgängig gemacht werden.",
+  "Plugin.NoMatch": "Keine passenden Plugins",
+  "Plugin.Author": "Autor"
 }

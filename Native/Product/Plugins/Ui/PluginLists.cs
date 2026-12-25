@@ -12,7 +12,8 @@ internal sealed partial class PluginPainter
         if (n.Type == "reorder_list")
         {
             bool custom = n.Children.Count > 0;
-            int count = custom ? n.Children.Count : (n.Segments?.Length ?? 0);
+            var segs = custom ? null : n.ResolveSegments(view.Tree);
+            int count = custom ? n.Children.Count : (segs?.Length ?? 0);
             if (count == 0) return;
             _painted = true;
             int itemH = n.Data.Int("itemHeight", custom ? 38 : 34);
@@ -22,7 +23,10 @@ internal sealed partial class PluginPainter
                 var hit = enabled ? Hit(n, rect, clip) : null;
                 if (hit != null) input.Add(hit);
                 input.Animating |= list.Draw(g, t, input.Controls, rect, count, itemH, value, hit?.Same(input.Press) == true,
-                    (k, row) => g.DrawText(n.Segments![k].Label, row.Deflate(28, 0, 4, 0), t.TextPrimary, 12.5f));
+                    (k, row) => g.DrawText(segs![k].Label, row.Deflate(28, 0, 4, 0), t.TextPrimary, 12.5f));
+                if (enabled && list.Scroll.MaxOffset > 0.5f && !list.Scroll.TrackRect.IsEmpty &&
+                    Hit(n, list.Scroll.TrackRect, clip, "@list_scroll", "arrow") is { } bar)
+                    input.Add(bar);
                 return;
             }
             if (enabled && Hit(n, rect, clip, "@list", "arrow") is { } listHit) input.Add(listHit);
@@ -39,10 +43,13 @@ internal sealed partial class PluginPainter
                 var body = row.Deflate(28, 0, 4, 0);
                 if (!body.IsEmpty) PaintNode(n.Children[k], body, UiData.Intersect(clip, Screen(row, mat)), enabled);
             });
+            if (enabled && list.Scroll.MaxOffset > 0.5f && !list.Scroll.TrackRect.IsEmpty &&
+                Hit(n, list.Scroll.TrackRect, clip, "@list_scroll", "arrow") is { } customBar)
+                input.Add(customBar);
             return;
         }
 
-        if (n.Segments is not { } items) return;
+        if (n.ResolveSegments(view.Tree) is not { Length: > 0 } items) return;
         _painted = true;
         var rail = motion.Rail ??= new(n.Id + ".", view.Invalidate);
         rail.UpdateHover(input.Hover is { } hover && hover.View == view && hover.Element == n && hover.Context == context ? hover.Region : null);

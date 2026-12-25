@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "휴대폰 앱을 열고 클립보드를 허용하세요. 일반 텍스트 최대 4KB.",
   "Phone.Mirror.Copied": "텍스트 복사됨",
   "Phone.Mirror.Timing": "인코딩 / 대기 / 전송 / RTT / 디코딩 / 표시",
-  "Phone.Mirror.Lag": "영상 지연 / 음성 차이"
+  "Phone.Mirror.Lag": "영상 지연 / 음성 차이",
+  "Plugin.EditionMismatch": "이 플러그인은 {0} 에디션만 지원합니다(현재: {1}).",
+  "Plugin.ArchMismatch": "이 플러그인은 {0} 아키텍처가 필요합니다(현재: {1}).",
+  "Plugin.HostVersionMismatch": "이 플러그인은 SonicRoute {0} 이상이 필요합니다(현재: {1}).",
+  "Plugin.Search": "플러그인 이름, ID 또는 설명 검색",
+  "Plugin.FilterAll": "전체",
+  "Plugin.OpenData": "데이터 폴더",
+  "Plugin.ClearData": "데이터 지우기",
+  "Plugin.ClearDataConfirm": "이 플러그인의 개인 데이터 폴더를 삭제할까요? 되돌릴 수 없습니다.",
+  "Plugin.NoMatch": "일치하는 플러그인이 없습니다",
+  "Plugin.Author": "제작자"
 }

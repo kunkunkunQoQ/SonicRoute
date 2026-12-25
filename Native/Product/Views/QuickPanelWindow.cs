@@ -196,6 +196,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         (_comboPopup is { IsDisposed: false, IsVisible: true })
         || (_presetMenu is { IsDisposed: false, IsVisible: true })
         || (_outputVolumesPopup is { IsPanelOpen: true, HasOpenModal: true })
+        || (PluginInput?.HasOpenPopup == true)
 #if SONICROUTE_PHONE
         || (_phoneCompanion is { IsPanelOpen: true, HasOpenModal: true })
 #endif

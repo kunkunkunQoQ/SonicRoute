@@ -24,7 +24,7 @@ internal sealed partial class PluginSlot
         {
             var dsp = Dsp;
             PluginManifest.Check(next.Id == Manifest.Id && dsp != null && next.Order is >= -999 and <= 999 &&
-                (next.Target?.StartsWith("capture:", StringComparison.Ordinal) != true || Manifest.Grants.Contains("audio.capture")) &&
+                (!PluginDsp.IsCaptureTarget(next.Target) || Manifest.Grants.Contains("audio.capture")) &&
                 next.Parameters != null && next.Parameters.Count == dsp.Fields.Length &&
                 next.Parameters.All(p => dsp.Fields.Any(f => f.Key == p.Key && f.Accepts(p.Value))));
             bool parametersChanged = false;
@@ -125,7 +125,7 @@ internal sealed partial class PluginHost
         if (request.Type == "dsp.reset")
         {
             if (slot.Instance(instance) is not { } target) return "error: unavailable";
-            target.Reset();
+            await Task.Run(target.Reset, token).WaitAsync(TimeSpan.FromMilliseconds(500), token).ConfigureAwait(false);
             return "true";
         }
         if (request.Type == "dsp.telemetry" || request.Type == "dsp.curve" && request.Ui != null)

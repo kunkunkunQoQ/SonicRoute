@@ -570,13 +570,16 @@ internal sealed partial class ApplicationHost
 
     private void RefreshLanguage(object? sender, System.ComponentModel.PropertyChangedEventArgs args)
     {
-        if (PluginHost.Current is { } plugins && _pluginLanguage != L10n.CurrentLanguage)
+        if (_pluginLanguage != L10n.CurrentLanguage)
         {
             _pluginLanguage = L10n.CurrentLanguage;
-            foreach (var slot in plugins.Slots)
-                if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
-            PluginUi.Changed("language", _pluginLanguage);
-            if (PluginUi.Active) Ui.LayeredWindow.InvalidatePluginWindows();
+            if (PluginHost.Current is { } plugins)
+            {
+                foreach (var slot in plugins.Slots)
+                    if (slot.Session is { Online: true } session) session.Send(slot.Configuration());
+                PluginUi.Changed("language", _pluginLanguage);
+                if (PluginUi.Active) Ui.LayeredWindow.InvalidatePluginWindows();
+            }
         }
         mainView?.ExternalRefresh();
         if (panelView is { IsPanelOpen: true })

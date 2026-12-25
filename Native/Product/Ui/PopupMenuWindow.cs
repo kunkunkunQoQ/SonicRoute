@@ -577,7 +577,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
 
     protected override void OnActivated(bool active)
     {
-        if (!active && _parentMenu == null && !_closingAll)
+        if (!active && _parentMenu == null && !_closingAll && PluginInput?.HasOpenPopup != true)
         {
             _closingAll = true;
             PostCloseWindow();

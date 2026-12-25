@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "请在手机 App 前台开启本次投屏的剪贴板权限，使用 4 KB 以内的纯文本。",
   "Phone.Mirror.Copied": "文字已复制",
   "Phone.Mirror.Timing": "编码 / 排队 / 发送 / 往返 / 解码 / 呈现",
-  "Phone.Mirror.Lag": "视频积压 / 音画偏差"
+  "Phone.Mirror.Lag": "视频积压 / 音画偏差",
+  "Plugin.EditionMismatch": "此插件仅支持 {0} 版，当前为 {1} 版。",
+  "Plugin.ArchMismatch": "此插件需要 {0} 架构，当前宿主为 {1}。",
+  "Plugin.HostVersionMismatch": "此插件需要 SonicRoute {0} 或更高版本（当前 {1}）。",
+  "Plugin.Search": "搜索插件名称、ID 或简介",
+  "Plugin.FilterAll": "全部",
+  "Plugin.OpenData": "数据目录",
+  "Plugin.ClearData": "清除数据",
+  "Plugin.ClearDataConfirm": "删除此插件的私有数据目录？该操作无法撤销。",
+  "Plugin.NoMatch": "没有匹配的插件",
+  "Plugin.Author": "作者"
 }

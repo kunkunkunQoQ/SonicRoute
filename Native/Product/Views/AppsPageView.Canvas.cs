@@ -1513,7 +1513,11 @@ internal sealed partial class AppsPageView
                     L10n.T("Apps.Input") + " · " + titleText);
             y += 38f;
         }
-        if (bus) return;
+        if (bus)
+        {
+            PluginPainter.Shared(_actions.OwnerWindow, g, t, card, "canvas.node.overlay", app.Identity, _canvasRect, overlay: true);
+            return;
+        }
 
         // --- 6. Quick Controls (directly visible inside App Node) ---
         g.DrawLine(card.X + 10f, y + 2f, card.Right - 10f, y + 2f, t.Border, 1f, roundCaps: false);

@@ -63,7 +63,7 @@ internal sealed partial class PluginSession
             else if (bytes > 32 * 1024 * 1024 || _published.Count >= 128 && !_published.ContainsKey(msg.Node!)) return "error: overflow";
             else _published[msg.Node!] = msg.Payload!.Value;
             _publishedBytes = bytes;
-            string change = removed ? "remove" : "set";
+            string change = removed ? "remove" : "publish";
             PluginUi.Publish("peer", change, slot.Manifest.Id + "/" + msg.Node, new(Target: slot.Manifest.Id, Change: change, Key: msg.Node));
             return "true";
         }
@@ -79,8 +79,14 @@ internal sealed partial class PluginSession
                     ? "true" : "error: busy";
             case "peer.call" when peer.Manifest.Nodes.FirstOrDefault(n => n.Kind == "automation_action" &&
                 n.Public && n.Id == msg.Node) is { } action:
-                var response = await dest.CallAsync(action, msg.Text ?? "", token, msg.Parameters, msg.Payload, slot.Manifest.Id).ConfigureAwait(false);
-                return response.Ok ? response.Payload?.GetRawText() ?? "true" : "error: " + (response.Text ?? "failed");
+                if (!slot.Host.EnterPeerCall(slot.Manifest.Id, peer.Manifest.Id, out string? guardError))
+                    return "error: " + guardError;
+                try
+                {
+                    var response = await dest.CallAsync(action, msg.Text ?? "", token, msg.Parameters, msg.Payload, slot.Manifest.Id).ConfigureAwait(false);
+                    return response.Ok ? response.Payload?.GetRawText() ?? "true" : "error: " + (response.Text ?? "failed");
+                }
+                finally { slot.Host.ExitPeerCall(slot.Manifest.Id, peer.Manifest.Id); }
             default: return "error: denied";
         }
     }
@@ -95,6 +101,107 @@ internal sealed class PluginRun(JsonElement? input)
 
 internal sealed partial class PluginHost
 {
+    private readonly object _peerCallGate = new();
+    private readonly Dictionary<string, List<string>> _peerCalls = new(StringComparer.Ordinal);
+
+    internal bool EnterPeerCall(string caller, string callee, out string? error)
+    {
+        lock (_peerCallGate)
+        {
+            // Detect direct or transitive cycle in the active cross-plugin wait-for graph,
+            // and bound total transitive chain depth to prevent pipe deadlocks.
+            if (caller == callee || HasPath(callee, caller))
+            {
+                error = "cycle";
+                return false;
+            }
+            int outgoing = LongestFrom(callee, new Dictionary<string, int>(StringComparer.Ordinal));
+            int incoming = MaxDepthTo(caller);
+            if (incoming + outgoing + 1 > 8)
+            {
+                error = "max_depth";
+                return false;
+            }
+            if (!_peerCalls.TryGetValue(caller, out var list)) _peerCalls[caller] = list = [];
+            list.Add(callee);
+            error = null;
+            return true;
+        }
+
+        bool HasPath(string start, string target)
+        {
+            var visited = new HashSet<string>(StringComparer.Ordinal) { start };
+            var queue = new Queue<string>();
+            queue.Enqueue(start);
+            while (queue.Count > 0)
+            {
+                string cur = queue.Dequeue();
+                if (!_peerCalls.TryGetValue(cur, out var nexts)) continue;
+                foreach (var n in nexts)
+                {
+                    if (n == target) return true;
+                    if (visited.Add(n)) queue.Enqueue(n);
+                }
+            }
+            return false;
+        }
+
+        int LongestFrom(string node, Dictionary<string, int> memo)
+        {
+            if (memo.TryGetValue(node, out int cached)) return cached;
+            if (!_peerCalls.TryGetValue(node, out var nexts) || nexts.Count == 0)
+                return memo[node] = 0;
+            memo[node] = 0; // Guard against impossible cycles while computing.
+            int best = 0;
+            foreach (var n in nexts)
+            {
+                int d = 1 + LongestFrom(n, memo);
+                if (d > best) best = d;
+            }
+            return memo[node] = best;
+        }
+
+        int MaxDepthTo(string target)
+        {
+            // Active graph is guaranteed acyclic; compute longest path to target in O(V+E).
+            var memo = new Dictionary<string, int>(StringComparer.Ordinal) { [target] = 0 };
+            int ToTarget(string node)
+            {
+                if (memo.TryGetValue(node, out int cached)) return cached;
+                if (!_peerCalls.TryGetValue(node, out var nexts) || nexts.Count == 0)
+                    return memo[node] = -1;
+                memo[node] = -1;
+                int best = -1;
+                foreach (var n in nexts)
+                {
+                    int d = ToTarget(n);
+                    if (d >= 0 && d + 1 > best) best = d + 1;
+                }
+                return memo[node] = best;
+            }
+
+            int longest = 0;
+            foreach (var start in _peerCalls.Keys)
+            {
+                int d = ToTarget(start);
+                if (d > longest) longest = d;
+            }
+            return longest;
+        }
+    }
+
+    internal void ExitPeerCall(string caller, string callee)
+    {
+        lock (_peerCallGate)
+        {
+            if (_peerCalls.TryGetValue(caller, out var list))
+            {
+                list.Remove(callee);
+                if (list.Count == 0) _peerCalls.Remove(caller);
+            }
+        }
+    }
+
     internal static bool Condition(string address)
     {
         if (Current is not { } host) return false;

@@ -86,9 +86,9 @@ internal sealed partial class PluginHost
         try
         {
             Files.Save(id, old.State with { Approval = null });
-            Directory.Move(path, backup);
+            PluginFiles.MoveWithRetry(path, backup);
             moved = true;
-            Directory.Move(stage, path);
+            PluginFiles.MoveWithRetry(stage, path);
             installed = true;
             next = new PluginSlot(this, id);
             next.Verify(digest);
@@ -110,11 +110,43 @@ internal sealed partial class PluginHost
         catch
         {
             if (next != null) await next.SetAsync(false, shutdown: true).ConfigureAwait(false);
-            if (installed) Directory.Move(path, stage);
-            if (moved) Directory.Move(backup, path);
-            Slots = Slots.Select(s => s == next ? old : s).ToArray();
-            old.Save();
-            if (enabled && !SafeMode) await old.SetAsync(true, order: old.Order).ConfigureAwait(false);
+            bool rollbackOk = !installed && !moved;
+            if (!rollbackOk)
+            {
+                try
+                {
+                    if (installed) PluginFiles.MoveWithRetry(path, stage);
+                    if (moved) PluginFiles.MoveWithRetry(backup, path);
+                    rollbackOk = true;
+                }
+                catch (Exception rollbackEx) { ExceptionDiagnostics.Record("Plugins.Rollback", rollbackEx); }
+            }
+            if (rollbackOk)
+            {
+                Slots = Slots.Select(s => s == next ? old : s).ToArray();
+                old.Save();
+                if (enabled && !SafeMode)
+                {
+                    try { await old.SetAsync(true, order: old.Order).ConfigureAwait(false); }
+                    catch (Exception restoreEx) { ExceptionDiagnostics.Record("Plugins.RollbackRestore", restoreEx); }
+                }
+            }
+            else
+            {
+                try { Files.Save(id, old.State with { Approval = null, WatchSource = false }); }
+                catch (Exception stateEx) { ExceptionDiagnostics.Record("Plugins.RollbackState", stateEx); }
+                PluginSlot? diskSlot = null;
+                if (Directory.Exists(path))
+                {
+                    try { diskSlot = new PluginSlot(this, id); }
+                    catch (Exception reloadEx) { ExceptionDiagnostics.Record("Plugins.RollbackReload", reloadEx); }
+                }
+                Slots = diskSlot != null
+                    ? Slots.Select(s => s == next || s == old ? diskSlot : s).ToArray()
+                    : Slots.Where(s => s != next && s != old).ToArray();
+                try { PluginFiles.Discard(backup); }
+                catch (Exception backupEx) { ExceptionDiagnostics.Record("Plugins.RollbackBackup", backupEx); }
+            }
             throw;
         }
         finally { if (next != null) next.Registered = null; }

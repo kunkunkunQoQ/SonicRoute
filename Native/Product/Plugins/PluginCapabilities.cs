@@ -67,17 +67,17 @@ internal sealed record PluginCapabilities(string[] Permissions, string[] Slots, 
         if (m.HasProcess && (m.Grants.Contains("control.read") || m.Grants.Contains("control.write")))
             features.Add("dsp.presets");
         if (slots.Length != 0)
-            features.AddRange(["ui.register_view", "ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots", "ui.scroll", "ui.scroll_events", "ui.frame", "ui.resize", "ui.cursor", "ui.image_fit", "ui.persist", "ui.keyboard", "canvas.image", "ui.confirm", "ui.prompt", "ui.rich_menu", "ui.multi_slot", "ui.open_external_page", "ui.collapsible", "ui.range_slider", "ui.custom_reorder"]);
+            features.AddRange(["ui.register_view", "ui.patch_state", "ui.styles", "ui.component_args", "canvas.draw_list", "canvas.bind", "canvas.dirty", "ui.shared_slots", "ui.scroll", "ui.scroll_events", "ui.frame", "ui.resize", "ui.cursor", "ui.image_fit", "ui.persist", "ui.keyboard", "canvas.image", "ui.confirm", "ui.prompt", "ui.rich_menu", "ui.multi_slot", "ui.open_external_page", "ui.collapsible", "ui.range_slider", "ui.custom_reorder", "ui.dynamic_options", "ui.slider_step", "ui.slider_log", "ui.file_picker_options"]);
         if (m.Permissions.Contains("ui.visuals")) features.AddRange(["canvas.surface", "theme.override"]);
         if (m.Permissions.Contains("ui.modify_existing")) features.Add("hotkeys.register");
         if (AllowsSlot(m, "main.sidebar")) features.AddRange(["ui.sidebar", "ui.patch_nav", "ui.open_page"]);
         if (AllowsEvent(m, "audio.fft")) features.Add("audio.targets");
-        if (m.Grants.Contains("audio.analysis")) features.Add("audio.fft_config");
+        if (m.Grants.Contains("audio.analysis")) features.AddRange(["audio.fft_config", "audio.fft_log", "audio.meter_stereo"]);
         if (m.Permissions.Contains("osd.show")) features.Add("osd.show");
         if (m.Permissions.Contains("events.subscribe")) features.AddRange(["events.json", "events.incremental"]);
         if (m.Grants.Contains("ui.shell")) features.Add("shell.open");
         if (m.Grants.Contains("plugins.connect")) features.AddRange(["peer.publish", "peer.get", "peer.send", "peer.call", "peer.list", "peer.describe"]);
-        if (m.Grants.Contains("audio_sink")) features.AddRange(["audio.sink_meta", "audio.ring_telemetry", "audio.stream_mode"]);
+        if (m.Grants.Contains("audio_sink")) features.AddRange(["audio.sink_meta", "audio.ring_telemetry", "audio.stream_mode", "audio.internal_sink"]);
         if (m.Grants.Contains("audio.background")) features.Add("audio.background");
         if (m.Grants.Contains("audio_sink") && m.Grants.Contains("audio.analysis")) features.Add("audio.tap");
         if (m.Grants.Contains("audio.capture")) features.Add("audio.capture");

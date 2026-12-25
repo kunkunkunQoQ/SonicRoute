@@ -38,7 +38,7 @@ internal sealed record PluginDeclaration(JsonElement? Theme = null, JsonElement[
             string id = view.Str("id"), target = view.Str("slot");
             PluginManifest.Check(PluginManifest.Identifier(id) && ids.Add(id) && PluginCapabilities.AllowsSlot(m, target) &&
                 (target == "main.sidebar" ? pages.Add(id) : MultiViewSlot(target) || slots.Add(target)));
-            bool menuSlot = target is "tray.menu" or "canvas.context_menu" or "group.context_menu" or "device.context_menu";
+            bool menuSlot = target is "tray.menu" or "canvas.context_menu" or "group.context_menu" or "device.context_menu" or "device.presets";
             if (view.Get("menu") is { ValueKind: JsonValueKind.Array } menuSpec)
                 PluginManifest.Check(menuSpec.GetArrayLength() <= 512);
             _ = new PluginUiTree(view, m.Permissions.Contains("audio.analysis"), m.Permissions.Contains("audio.capture"), allowMenuOnly: menuSlot);
@@ -90,8 +90,8 @@ internal sealed record PluginDeclaration(JsonElement? Theme = null, JsonElement[
 
 internal sealed partial class PluginUi
 {
-    private readonly Queue<Func<Task>> _actionQueue = new();
-    private readonly Dictionary<string, Func<Task>> _pendingChanges = [];
+    private readonly Queue<Action<Action>> _actionQueue = new();
+    private readonly Dictionary<string, Action<Action>> _pendingChanges = [];
     private bool _draining;
     private CancellationTokenSource? _actions;
 
@@ -99,14 +99,16 @@ internal sealed partial class PluginUi
     {
         try
         {
+            EnsureRegistered();
             foreach (var view in ui.Views ?? []) Apply(new("ui.set_view", Id: view.Str("id"), Ui: view));
             if (ui.Theme is { } theme) Apply(new("theme.override", Ui: theme));
             foreach (var key in ui.Hotkeys ?? []) Apply(new("hotkeys.register", Id: key.Str("id"), Ui: key));
             if (ui.Events is { Count: > 0 } events)
             {
-                _topics = events.Keys.ToArray();
+                _sub = _sub with { Topics = events.Keys.ToArray() };
                 Host?.RefreshForegroundInterest();
                 RefreshSessions();
+                if (events.ContainsKey("external")) SnapshotExternalFor(this);
             }
         }
         catch { Detach(); throw; }
@@ -125,7 +127,15 @@ internal sealed partial class PluginUi
             else if (tail.StartsWith("$state.", StringComparison.Ordinal))
             {
                 int start = i + 7, end = start;
-                while (end < template.Length && (char.IsAsciiLetterLower(template[end]) || char.IsAsciiDigit(template[end]) || template[end] is '-' or '_' or '.')) end++;
+                while (end < template.Length)
+                {
+                    char c = template[end];
+                    if (char.IsAsciiLetterLower(c) || char.IsAsciiDigit(c) || c is '-' or '_') end++;
+                    else if (c == '.' && end > start && end + 1 < template.Length &&
+                        (char.IsAsciiLetterLower(template[end + 1]) || char.IsAsciiDigit(template[end + 1]) || template[end + 1] is '-' or '_'))
+                        end++;
+                    else break;
+                }
                 string key = template[start..end];
                 if (key.Length > 0)
                 {
@@ -179,7 +189,7 @@ internal sealed partial class PluginUi
             ExecuteLocalDeclarative(action, view, value, context);
             return;
         }
-        Func<Task> work = () => ExecuteDeclarativeAsync(key, view, value, context, (_actions ??= new()).Token, 0);
+        Action<Action> work = done => ExecuteDeclarative(key, view, value, context, (_actions ??= new()).Token, 0, _ => done());
         if (change)
         {
             _pendingChanges[key] = work;
@@ -189,31 +199,43 @@ internal sealed partial class PluginUi
             if (_actionQueue.Count >= 16) { slot.Log = "Declarative action queue full"; return; }
             _actionQueue.Enqueue(work);
         }
-        if (!_draining) _ = DrainDeclarativeAsync();
+        if (!_draining) DrainDeclarative();
     }
 
-    private async Task DrainDeclarativeAsync()
+    private void PostSta(Action work)
     {
+        if (Host != null) Host.PostContinuation(work);
+        else work();
+    }
+
+    private void DrainDeclarative()
+    {
+        if (_draining) return;
         _draining = true;
+        PumpNext();
+    }
+
+    private void PumpNext()
+    {
+        if (!Online) { _draining = false; return; }
+        Action<Action>? next = null;
+        if (_actionQueue.Count > 0) next = _actionQueue.Dequeue();
+        else if (_pendingChanges.Count > 0)
+        {
+            var first = _pendingChanges.First();
+            _pendingChanges.Remove(first.Key);
+            next = first.Value;
+        }
+        if (next == null) { _draining = false; return; }
         try
         {
-            while (Online)
-            {
-                Func<Task>? next = null;
-                if (_actionQueue.Count > 0) next = _actionQueue.Dequeue();
-                else if (_pendingChanges.Count > 0)
-                {
-                    var first = _pendingChanges.First();
-                    _pendingChanges.Remove(first.Key);
-                    next = first.Value;
-                }
-                if (next == null) break;
-                try { await next().ConfigureAwait(true); }
-                catch (OperationCanceledException) { break; }
-                catch (Exception e) { slot.Log = e.Message; }
-            }
+            next(() => PostSta(PumpNext));
         }
-        finally { _draining = false; }
+        catch (Exception e)
+        {
+            slot.Log = e.Message;
+            PostSta(PumpNext);
+        }
     }
 
     private PluginView? TargetView(PluginFrame action, PluginView? current) =>
@@ -238,7 +260,7 @@ internal sealed partial class PluginUi
                 if (target is { Disposed: false } && action.Node != null)
                 {
                     string next = ExpandTemplate(action.Value ?? "", target, value, context);
-                    try { target.Tree.Set(action.Node, next); slot.Persist(target); target.Invalidate(); }
+                    try { target.SetStateValue(action.Node, next); target.Invalidate(); }
                     catch (InvalidDataException e) { slot.Log = e.Message; return false; }
                 }
                 return true;
@@ -247,48 +269,66 @@ internal sealed partial class PluginUi
         }
     }
 
-    private async Task<bool> ExecuteDeclarativeAsync(string key, PluginView? view, string? value, string? context, CancellationToken token, int depth)
+    private void ExecuteDeclarative(string key, PluginView? view, string? value, string? context, CancellationToken token, int depth, Action<bool> onComplete)
     {
         if (!Online || token.IsCancellationRequested || depth > 4 || slot.Manifest.Ui?.Actions?.GetValueOrDefault(key) is not { } action)
-            return false;
+        {
+            onComplete(false);
+            return;
+        }
         if (action.Type is "openPage" or "osd.show" or "setState")
-            return ExecuteLocalDeclarative(action, view, value, context);
+        {
+            onComplete(ExecuteLocalDeclarative(action, view, value, context));
+            return;
+        }
         if (action.Type == "sequence")
         {
-            foreach (string step in action.Args ?? [])
-                if (!await ExecuteDeclarativeAsync(step, view, value, context, token, depth + 1).ConfigureAwait(true))
-                    return false;
-            return true;
+            var steps = action.Args ?? [];
+            int index = 0;
+            void RunStep()
+            {
+                if (!Online || token.IsCancellationRequested) { onComplete(false); return; }
+                if (index >= steps.Length) { onComplete(true); return; }
+                string step = steps[index++];
+                ExecuteDeclarative(step, view, value, context, token, depth + 1, ok =>
+                {
+                    if (!ok) onComplete(false);
+                    else PostSta(RunStep);
+                });
+            }
+            RunStep();
+            return;
         }
         var target = TargetView(action, view);
         var msg = action.Type == "run-rule"
             ? new PluginFrame("control", Verb: "run-rule", Args: [ExpandTemplate(action.Value!, target, value, context)])
             : action with { Args = action.Args!.Select(a => ExpandTemplate(a, target, value, context)).ToArray() };
-        string result;
-        try
+        _ = Task.Run(async () =>
         {
-            result = await Task.Run(() => Online ? slot.Host.ControlAsync(slot.Manifest, msg, token) : Task.FromResult(""), token).ConfigureAwait(false);
-        }
-        catch (Exception e) { result = "error: " + e.Message; }
-        var done = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-        Host.PostContinuation(() =>
-        {
-            if (!Online) { done.TrySetResult(false); return; }
-            if (result.StartsWith("error:", StringComparison.Ordinal))
+            string result;
+            try
             {
-                slot.Log = result;
-                done.TrySetResult(false);
-                return;
+                result = Online ? await slot.Host.ControlAsync(slot.Manifest, msg, token).ConfigureAwait(false) : "";
             }
-            if (target is { Disposed: false } && msg.Node != null)
+            catch (Exception e) { result = "error: " + e.Message; }
+            PostSta(() =>
             {
-                string bound = action.Value != null ? ExtractJsonPath(result, action.Value) ?? "" : result;
-                if (bound.Length > 32768) bound = bound[..32768];
-                try { target.Tree.Set(msg.Node, bound); slot.Persist(target); target.Invalidate(); }
-                catch (InvalidDataException e) { slot.Log = e.Message; done.TrySetResult(false); return; }
-            }
-            done.TrySetResult(true);
+                if (!Online || token.IsCancellationRequested) { onComplete(false); return; }
+                if (result.StartsWith("error:", StringComparison.Ordinal))
+                {
+                    slot.Log = result;
+                    onComplete(false);
+                    return;
+                }
+                if (target is { Disposed: false } && msg.Node != null)
+                {
+                    string bound = action.Value != null ? ExtractJsonPath(result, action.Value) ?? "" : result;
+                    if (bound.Length > 32768) bound = bound[..32768];
+                    try { target.SetStateValue(msg.Node, bound); target.Invalidate(); }
+                    catch (InvalidDataException e) { slot.Log = e.Message; onComplete(false); return; }
+                }
+                onComplete(true);
+            });
         });
-        return await done.Task.ConfigureAwait(true);
     }
 }

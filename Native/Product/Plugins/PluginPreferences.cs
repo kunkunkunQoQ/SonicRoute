@@ -6,9 +6,10 @@ namespace SonicRoute.Native.Product;
 internal sealed partial class PluginSlot
 {
     private int _dirty;
-    internal void Persist(PluginView view)
+    internal void Persist(PluginView view, string? changedKey = null)
     {
         if (view.Persist.Length == 0 || view.Disposed || !view.Client.Online) return;
+        if (changedKey != null && !view.Persist.Contains(changedKey)) return;
         var snapshot = view.Tree.State.Where(p => view.Persist.Contains(p.Key)).ToDictionary();
         lock (State)
         {
@@ -61,14 +62,19 @@ internal sealed record PluginPreferences(string Id, Dictionary<string,string> Se
         return JsonSerializer.SerializeToUtf8Bytes(items.ToArray(), PluginJson.Default.PluginPreferencesArray);
     }
 
-    internal static void Restore(PluginPreferences[] items, Dictionary<string, byte[]?> changes)
+    internal static void Validate(PluginPreferences[] items)
     {
-        var files = new PluginFiles(ApplicationHost.PluginPath);
+        PluginManifest.Check(items != null && items.Length <= 512);
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var p in items)
         {
-            PluginManifest.Check(p != null && PluginManifest.Identifier(p.Id) && p.Order is >= -999 and <= 999 &&
-                p.Settings is { Count: <= 256 } && (p.Parameters == null || p.Parameters.Count <= 256) &&
-                (p.Navigation == null || p.Navigation.Count <= 128 && p.Navigation.All(v => PluginManifest.Identifier(v.Key) && v.Value?.Valid == true)));
+            PluginManifest.Check(p != null && PluginManifest.Identifier(p.Id) && seen.Add(p.Id) &&
+                p.Order is >= -999 and <= 999 &&
+                p.Settings is { Count: <= 256 } && p.Settings.All(kv => kv.Key != null && kv.Value != null) &&
+                (p.Parameters == null || p.Parameters.Count <= 256 &&
+                    p.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 })) &&
+                (p.Navigation == null || p.Navigation.Count <= 128 &&
+                    p.Navigation.All(v => PluginManifest.Identifier(v.Key) && v.Value?.Valid == true)));
             if (p.ViewState is { } views)
             {
                 PluginManifest.Check(views.Count <= PluginCapabilities.ViewLimit);
@@ -84,20 +90,31 @@ internal sealed record PluginPreferences(string Id, Dictionary<string,string> Se
                     }
                 }
             }
+            if (p.Instances is { } effects)
+            {
+                PluginManifest.Check(effects.Length <= 128 && effects.All(f => f != null && PluginManifest.Identifier(f.Id) &&
+                    f.Id != p.Id && f.Order is >= -999 and <= 999 &&
+                    f.Target?.Length is not > 4096 && f.Edge?.Length is not > 4096 &&
+                    f.Parameters is { Count: <= 256 } && f.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 })) &&
+                    effects.DistinctBy(f => f.Id).Count() == effects.Length);
+            }
+        }
+    }
+
+    internal static void Restore(PluginPreferences[] items, Dictionary<string, byte[]?> changes)
+    {
+        Validate(items);
+        var files = new PluginFiles(ApplicationHost.PluginPath);
+        foreach (var p in items)
+        {
             if (!Directory.Exists(files.Package(p.Id))) continue;
             var manifest = PluginFiles.Read(files.Package(p.Id));
             var state = files.Load(p.Id);
             foreach (var f in manifest.SettingsSchema ?? [])
                 if (p.Settings.TryGetValue(f.Key, out var text) && f.Accepts(text)) state.Settings[f.Key] = text;
-            PluginManifest.Check(p.Parameters == null || p.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 }));
             if (p.Instances is { } effects)
-            {
-                PluginManifest.Check(effects.Length <= 128 && effects.All(f => f != null && PluginManifest.Identifier(f.Id) &&
-                    f.Id != p.Id && f.Order is >= -999 and <= 999 && !(f.Target?.StartsWith("capture:") == true && !manifest.Grants.Contains("audio.capture")) &&
-                    f.Parameters is { Count: <= 256 } && f.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 })) &&
-                    effects.DistinctBy(f => f.Id).Count() == effects.Length);
-                state.Instances = effects;
-            }
+                PluginManifest.Check(effects.All(f => !(PluginDsp.IsCaptureTarget(f.Target) && !manifest.Grants.Contains("audio.capture"))));
+            state.Instances = p.Instances;
             state.Parameters = p.Parameters;
             state.DspOrder = p.Order;
             state.DspBypass = p.DspBypass;

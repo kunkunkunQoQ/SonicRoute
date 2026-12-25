@@ -12,9 +12,16 @@ namespace SonicRoute.Native.Product;
 internal sealed class PluginExternal : IPcmPlayer
 {
     private static volatile Dictionary<string, PluginCapture>? _analysis;
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, System.Collections.Concurrent.ConcurrentDictionary<uint, byte>> _dspStreams = new(StringComparer.Ordinal);
     internal static string SourceKey(AudioAppInfo app) => "ext:" +
         (app.ExternalPreferenceKey ?? app.Identity);
     internal static string AnalysisKey(string key) => key.Replace("%", "%25").Replace("\n", "%0A");
+
+    internal static void Release(string key)
+    {
+        if (!_dspStreams.TryRemove(key, out var streams)) return;
+        foreach (uint id in streams.Keys) PluginHost.ReleaseDspStream(id);
+    }
 
     internal static void Attach(Dictionary<string, PluginCapture>? streams)
     {
@@ -32,6 +39,7 @@ internal sealed class PluginExternal : IPcmPlayer
         if (edge == "") edge = AudioService.SystemDefaultDeviceId;
         string? group = groups?.EffectGroup(key);
         float[]? wet = null;
+        uint streamId = (uint)HashCode.Combine(key, edge);
         foreach (var effect in effects)
         {
             if (!effect.Matches(key, group, edge)) continue;
@@ -39,8 +47,10 @@ internal sealed class PluginExternal : IPcmPlayer
             {
                 wet = ArrayPool<float>.Shared.Rent(samples.Length);
                 samples.CopyTo(wet);
+                var set = _dspStreams.GetOrAdd(key, static _ => new());
+                if (!set.ContainsKey(streamId)) set.TryAdd(streamId, 0);
             }
-            effect.Apply(wet.AsSpan(0, samples.Length), (uint)HashCode.Combine(key, edge));
+            effect.Apply(wet.AsSpan(0, samples.Length), streamId);
         }
         return wet;
     }

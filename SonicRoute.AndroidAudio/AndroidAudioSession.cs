@@ -328,6 +328,7 @@ public sealed class AndroidAudioSession : IAsyncDisposable, SonicRoute.AirPlay.I
             finally { _transport = null; }
         }
         _pcm?.Clear(); _pcm = null;
+        if (!preserveMirrors) _mirrors.GroupLevel.Release?.Invoke();
         _run?.Dispose(); _run = null;
         _receiveTask = null; _receiver = null; _appCapture = null;
         Update(s => s with { State = CaptureState.Idle, Device = null, App = null, Error = null, ErrorCode = null });

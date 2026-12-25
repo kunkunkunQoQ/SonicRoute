@@ -39,6 +39,7 @@ internal sealed class PluginUiTree
     internal const int MaxNodes = 4096;
     private readonly JsonElement _view;
     internal Dictionary<string, string> State { get; private set; } = [];
+    private int _totalStateChars;
     internal UiElement Root { get; private set; } = null!;
     private readonly string _title;
     private readonly Dictionary<string, string>? _titles;
@@ -86,11 +87,32 @@ internal sealed class PluginUiTree
         return true;
     }
 
-    internal void Set(string key, string value) => Commit(new(State) { [key] = value });
+    internal void Set(string key, string value)
+    {
+        if (Root != null && !_structural.Contains(key))
+        {
+            PluginManifest.Check(PluginManifest.Identifier(key) && value.Length <= 32768);
+            int prevLen = State.TryGetValue(key, out var existing) ? existing.Length : -1;
+            if (prevLen >= 0 && existing == value) return;
+            int nextCount = prevLen >= 0 ? State.Count : State.Count + 1;
+            long nextChars = (long)_totalStateChars - (prevLen >= 0 ? prevLen : 0) + value.Length;
+            PluginManifest.Check(nextCount <= 4096 && nextChars <= 524288);
+            State[key] = value;
+            _totalStateChars = (int)nextChars;
+            return;
+        }
+        Commit(new(State) { [key] = value });
+    }
 
     private void Commit(Dictionary<string, string> next)
     {
-        PluginManifest.Check(next.Count <= 4096 && next.Values.All(s => s.Length <= 32768) && next.Values.Sum(s => s.Length) <= 524288);
+        long totalChars = 0;
+        foreach (var v in next.Values)
+        {
+            PluginManifest.Check(v.Length <= 32768);
+            totalChars += v.Length;
+        }
+        PluginManifest.Check(next.Count <= 4096 && totalChars <= 524288);
         if (Root == null || _structural.Any(k => next.GetValueOrDefault(k) != State.GetValueOrDefault(k)))
         {
             int budget = MaxNodes;
@@ -134,9 +156,11 @@ internal sealed class PluginUiTree
                 if (repeat != "")
                 {
                     dependencies.Add(repeat);
+                    string loopId = Resolve(e.Str("id"));
+                    string loopPrefix = loopId.Length > 0 ? prefix + loopId + "." : prefix;
                     int count = (int)Math.Clamp(UiData.Number(next.GetValueOrDefault(repeat, "0")), 0, 1024);
                     for (int i = 0; i < count; i++)
-                        Expand(e.Get("template"), into, depth + 1, i, prefix + i + ".", args);
+                        Expand(e.Get("template"), into, depth + 1, i, loopPrefix + i + ".", args);
                     return;
                 }
                 string id = Resolve(e.Str("id", "n" + budget));
@@ -158,14 +182,16 @@ internal sealed class PluginUiTree
                 PluginManifest.Check(PluginCapabilities.AllowsWidget(type, _analysis));
                 if (type is "meter" or "spectrum") { audio = true; spectrum |= type == "spectrum"; }
                 string key = prefix + id, bind = Resolve(e.Str("$bind"));
-                PluginManifest.Check(key.Length <= 128 && keys.Add(key) && (bind == "" || PluginManifest.Identifier(bind)));
+                string optionsBind = Resolve(e.Str("optionsBind"));
+                PluginManifest.Check(key.Length <= 128 && keys.Add(key) && (bind == "" || PluginManifest.Identifier(bind)) &&
+                    (optionsBind == "" || PluginManifest.Identifier(optionsBind)));
                 var style = e.Get("style");
                 if (style.ValueKind == JsonValueKind.String)
                 {
                     style = _view.Get("styles").Get(Resolve(style.GetString()!));
                     PluginManifest.Check(style.ValueKind == JsonValueKind.Object);
                 }
-                var item = new UiElement(e, style, type, key, bind, Resolve(e.Str("text")));
+                var item = new UiElement(e, style, type, key, bind, Resolve(e.Str("text")), optionsBind);
                 if (type is "meter" or "spectrum")
                 {
                     var source = Resolve(e.Str("source", "system"));
@@ -190,13 +216,61 @@ internal sealed class PluginUiTree
             }
         }
         State = next;
+        _totalStateChars = (int)totalChars;
     }
 }
 
-internal sealed class UiElement(JsonElement data, JsonElement style, string type, string id, string bind, string text)
+internal sealed class UiElement(JsonElement data, JsonElement style, string type, string id, string bind, string text, string optionsBind = "")
 {
     internal readonly JsonElement Data = data, Style = style;
-    internal readonly string Type = type, Id = id, Bind = bind, Text = text;
+    internal readonly string Type = type, Id = id, Bind = bind, Text = text, OptionsBind = optionsBind;
+    private string? _cachedOptionsRaw;
+    private string[]? _cachedOptions;
+    private UiTextSegment[]? _cachedSegments;
+    internal string? MeasuredText;
+    internal float MeasuredWidth;
+    internal float MeasuredFontSize;
+    internal string? MeasuredFontFamily;
+
+    internal string[]? ResolveDynamicOptions(PluginUiTree tree)
+    {
+        if (OptionsBind.Length == 0) return null;
+        string raw = tree.State.GetValueOrDefault(OptionsBind, "");
+        if (ReferenceEquals(raw, _cachedOptionsRaw) && _cachedOptions != null) return _cachedOptions;
+        _cachedOptionsRaw = raw;
+        string[] parsed = [];
+        if (raw.Length > 0)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(raw);
+                if (doc.RootElement.ValueKind == JsonValueKind.Array)
+                {
+                    int len = Math.Min(512, doc.RootElement.GetArrayLength());
+                    var list = new List<string>(len);
+                    for (int i = 0; i < len; i++)
+                    {
+                        var el = doc.RootElement[i];
+                        if (el.ValueKind is JsonValueKind.Object or JsonValueKind.Array or JsonValueKind.Null) continue;
+                        string s = el.ValueKind == JsonValueKind.String ? el.GetString()! : el.ToString();
+                        if (PluginManifest.Label(s)) list.Add(s);
+                    }
+                    parsed = list.ToArray();
+                }
+            }
+            catch (JsonException) { }
+        }
+        _cachedOptions = parsed;
+        _cachedSegments = parsed.Length == 0 ? [] : parsed.Select((o, i) => new UiTextSegment(Id + "." + i, o)).ToArray();
+        return _cachedOptions;
+    }
+
+    internal UiTextSegment[]? ResolveSegments(PluginUiTree tree)
+    {
+        if (OptionsBind.Length == 0) return Segments;
+        ResolveDynamicOptions(tree);
+        return _cachedSegments;
+    }
     internal bool IsInteractive => Type is "button" or "toggle" or "slider" or "range_slider" or "knob" or "segmented" or "select" or
         "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
         "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or

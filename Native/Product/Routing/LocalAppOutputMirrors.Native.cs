@@ -328,7 +328,13 @@ internal static partial class LocalAppOutputMirrors
                 if (sourceRate <= 0 || sourceRate == CapturedPcm.SampleRate) return false;
                 var outputs = Delivery;
                 if (outputs.Length == 0) return false;
-                if (PluginHost.Current?.Effects is { Length: > 0 }) return false;
+                if (PluginHost.Current?.Effects is { Length: > 0 } activeEffects)
+                {
+                    string? effectGroup = PcRoutingApi.Groups?.EffectGroup(_dspKey);
+                    if (PluginEffects.MatchesSource(activeEffects, _dspKey, effectGroup)) return false;
+                    for (int i = 0; i < outputs.Length; i++)
+                        if (PluginEffects.MatchesEdge(activeEffects, _dspKey, effectGroup, outputs[i].Id)) return false;
+                }
 #if SONICROUTE_PHONE
                 if (HasWindowsSinks) return false;
 #endif
@@ -375,10 +381,18 @@ internal static partial class LocalAppOutputMirrors
                 }
 
                 // Multi-sink resampling reuse: only runs for 48 kHz capture packets when >= 2 desktop
-                // sinks share the same non-48k rate and accept nominal-rate resampled frames.
+                // sinks share the same non-48k rate and no per-edge/device DSP modifies them after fan-out.
                 SharedResampledPcm? sharedPkt = null;
                 int sharedRate = 0;
-                if (desktopCount >= 2 && pcm.SampleRateHz == CapturedPcm.SampleRate && effects is not { Length: > 0 })
+                bool hasEdgeEffect = false;
+                if (effects is { Length: > 0 })
+                    for (int i = 0; i < desktopCount; i++)
+                        if (PluginEffects.MatchesEdge(effects, _dspKey, group, outputs[desktopIndices[i]].Id))
+                        {
+                            hasEdgeEffect = true;
+                            break;
+                        }
+                if (desktopCount >= 2 && pcm.SampleRateHz == CapturedPcm.SampleRate && !hasEdgeEffect)
                 {
                     for (int i = 0; i < desktopCount && sharedRate == 0; i++)
                     {
@@ -406,7 +420,7 @@ internal static partial class LocalAppOutputMirrors
                             ? sharedPkt : null;
                         string id = outputs[desktopIndices[i]].Id;
                         var packet = PluginEffects.Apply(effects, _dspKey, group, id, (uint)HashCode.Combine(ProcessId, id), pcm, ref branch);
-                        sink.Write(packet, Math.Max(0, targetLead - PluginEffects.Delay(effects, _dspKey, group, id)), sharedForSink);
+                        sink.Write(packet, Math.Max(0, targetLead - PluginEffects.Delay(effects, _dspKey, group, id)), packet == pcm ? sharedForSink : null);
                         if (packet != pcm) packet.Release();
                     }
                 }

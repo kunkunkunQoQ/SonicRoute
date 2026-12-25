@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "Open the phone app and allow clipboard access during mirroring. Use plain text up to 4 KB.",
   "Phone.Mirror.Copied": "Text copied",
   "Phone.Mirror.Timing": "Encode / Queue / Write / RTT / Decode / Present",
-  "Phone.Mirror.Lag": "Video backlog / A-V"
+  "Phone.Mirror.Lag": "Video backlog / A-V",
+  "Plugin.EditionMismatch": "This plugin supports {0} edition only (current: {1}).",
+  "Plugin.ArchMismatch": "This plugin requires {0} architecture (current host: {1}).",
+  "Plugin.HostVersionMismatch": "This plugin requires SonicRoute {0} or later (current: {1}).",
+  "Plugin.Search": "Search plugins by name, ID, or summary",
+  "Plugin.FilterAll": "All",
+  "Plugin.OpenData": "Data folder",
+  "Plugin.ClearData": "Clear data",
+  "Plugin.ClearDataConfirm": "Delete this plugin's private data folder? This cannot be undone.",
+  "Plugin.NoMatch": "No matching plugins",
+  "Plugin.Author": "Author"
 }

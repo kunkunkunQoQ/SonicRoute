@@ -609,7 +609,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 #if SONICROUTE_HOLIDAYS
         _holidayOnlyAdvance = holidayFrame && !themeFrame && !sidebarFrame && !navFrame && !pageFrame && !dockFrame && !pageTickFrame && count == 0;
 #endif
-        if (fullFrame || count < 0 || PluginInput != null && (count != 0 || dockFrame)) return true;
+        if (fullFrame || count < 0) return true;
         if (pageFrame)
         {
             // End on the live layout so text and borders use native pixel alignment.
@@ -627,6 +627,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             if (_themeSwitchBounds.IsEmpty) return true;
             patches[count++] = ThemeSwitchPatch;
         }
+        if ((count != 0 || dockFrame) && (PluginInput != null || PluginUi.Active || PluginSkin.Current != null)) return true;
 #if SONICROUTE_HOLIDAYS
         if ((count != 0 || dockFrame) && (_noticeText != null || _holiday?.IsActive == true)) return true;
 #else

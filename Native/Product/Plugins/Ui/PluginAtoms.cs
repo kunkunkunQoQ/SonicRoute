@@ -9,8 +9,8 @@ internal sealed partial class PluginPainter
     {
         var d = n.Data;
         var ink = Color(n.Style.Str("accent"), t.Accent);
-        float min = d.Num("min", 0, -10000, 10000), max = d.Num("max", 100, -10000, 10000);
-        float ratio = Math.Clamp((UiData.Number(value) - min) / Math.Max(.001f, max - min), 0, 1);
+        var (min, max, _, log) = PluginInput.SliderRange(d);
+        float ratio = PluginInput.ValueToRatio(UiData.Number(value, min), min, max, log);
         if (n.Type is "knob" or "slider")
             ratio = n.MotionFor(context).Position(ratio, input.Press?.Element == n ? 0 : input.Duration(n), input);
         var inner = r.Deflate(Math.Min(6, r.Width / 4), Math.Min(3, r.Height / 4));
@@ -27,6 +27,33 @@ internal sealed partial class PluginPainter
             case "slider":
             case "meter":
                 bool slider = n.Type == "slider", vertical = d.Flag("vertical");
+                if (!slider && d.Flag("stereo"))
+                {
+                    var trackInfo = PluginUi.Analysis(n.AudioSource);
+                    float lvlL = Math.Max(0, trackInfo?.LevelL ?? 0);
+                    float lvlR = Math.Max(0, trackInfo?.LevelR ?? 0);
+                    if (vertical)
+                    {
+                        float bw = Math.Max(1, (inner.Width - 2) * 0.5f);
+                        var leftBar = new UiRect(inner.X, inner.Y, bw, inner.Height);
+                        var rightBar = new UiRect(inner.X + bw + 2, inner.Y, bw, inner.Height);
+                        g.FillRoundedRect(leftBar, 2, t.SliderBg);
+                        g.FillRoundedRect(rightBar, 2, t.SliderBg);
+                        if (lvlL > 0) g.FillRoundedRect(leftBar with { Y = leftBar.Bottom - leftBar.Height * lvlL, Height = leftBar.Height * lvlL }, 2, ink);
+                        if (lvlR > 0) g.FillRoundedRect(rightBar with { Y = rightBar.Bottom - rightBar.Height * lvlR, Height = rightBar.Height * lvlR }, 2, ink);
+                    }
+                    else
+                    {
+                        float bh = Math.Max(1, (inner.Height - 2) * 0.5f);
+                        var topBar = new UiRect(inner.X, inner.Y, inner.Width, bh);
+                        var botBar = new UiRect(inner.X, inner.Y + bh + 2, inner.Width, bh);
+                        g.FillRoundedRect(topBar, 2, t.SliderBg);
+                        g.FillRoundedRect(botBar, 2, t.SliderBg);
+                        if (lvlL > 0) g.FillRoundedRect(topBar with { Width = topBar.Width * lvlL }, 2, ink);
+                        if (lvlR > 0) g.FillRoundedRect(botBar with { Width = botBar.Width * lvlR }, 2, ink);
+                    }
+                    break;
+                }
                 if (!slider) ratio = Math.Max(0, PluginUi.Analysis(n.AudioSource)?.Level ?? 0);
                 var bar = slider ? vertical ? new(r.CenterX - 2, inner.Y, 4, inner.Height) : new(inner.X, r.CenterY - 2, inner.Width, 4) : inner;
                 g.FillRoundedRect(bar, 2, t.SliderBg);
@@ -37,8 +64,7 @@ internal sealed partial class PluginPainter
             case "range_slider":
             {
                 var (lo, hi) = PluginInput.ParseRange(value, min, max);
-                float span = Math.Max(.001f, max - min);
-                float r0 = Math.Clamp((lo - min) / span, 0, 1), r1 = Math.Clamp((hi - min) / span, 0, 1);
+                float r0 = PluginInput.ValueToRatio(lo, min, max, log), r1 = PluginInput.ValueToRatio(hi, min, max, log);
                 var trackR = new UiRect(r.X + 10, r.CenterY - 2, Math.Max(1, r.Width - 20), 4);
                 g.FillRoundedRect(trackR, 2, t.SliderBg);
                 float x0 = trackR.X + trackR.Width * r0, x1 = trackR.X + trackR.Width * r1;
@@ -66,17 +92,17 @@ internal sealed partial class PluginPainter
                 g.DrawLine(r.CenterX, r.CenterY, r.CenterX + MathF.Sin(angle) * rad, r.CenterY - MathF.Cos(angle) * rad, ink, 3);
                 break;
             case "segmented":
-                if (d.Get("options") is { ValueKind: JsonValueKind.Array } options && options.GetArrayLength() is > 0 and <= 512)
+                var segs = n.ResolveSegments(view.Tree);
+                if (segs is { Length: > 0 and <= 512 })
                 {
-                    float width = r.Width / options.GetArrayLength();
-                    int active = Array.FindIndex(n.Segments!, s => s.Label == value);
+                    float width = r.Width / segs.Length;
+                    int active = Array.FindIndex(segs, s => s.Label == value);
                     float at = n.MotionFor(context).Position(active, input.Duration(n), input);
                     if (active >= 0) g.FillRoundedRect(new(r.X + Math.Max(0, at) * width, r.Y, width, r.Height), UiMetrics.ControlRadius(6), t.NavSelected);
-                    for (int i = 0; i < options.GetArrayLength(); i++)
+                    for (int i = 0; i < segs.Length; i++)
                     {
                         var cell = new UiRect(r.X + i * width, r.Y, width, r.Height);
-                        string option = options[i].ToString();
-                        g.DrawText(option, cell, fg, 12, 500, UiTextAlign.Center);
+                        g.DrawText(segs[i].Label, cell, fg, 12, 500, UiTextAlign.Center);
                     }
                 }
                 break;

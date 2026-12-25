@@ -24,20 +24,19 @@ internal sealed partial class PluginsPageView
         var name = new UiRect(head.Right - Math.Min(300, w * .53f), head.Y, Math.Min(300, w * .53f) - 104, 30);
         g.DrawText(L10n.T("Plugin.Chain"), head with { Width = name.X - head.X - 6 }, t.TextPrimary, 14, 600);
         const string edit = "plugins.preset";
-        UiPrimitives.DrawTextBox(g, t, hit, edit, name, _preset.Length == 0 ? L10n.T("Plugin.Preset") : _preset, focused: actions.ActiveInlineEditTag == edit, fontSize: 12, enabled: !_busy);
+        UiPrimitives.DrawTextBox(g, t, hit, edit, name, _preset, L10n.T("Plugin.Preset"), focused: actions.ActiveInlineEditTag == edit, fontSize: 12, enabled: !_busy);
         hit.DescribeControl(edit, name, L10n.T("Plugin.Preset"), UiAccessibleRole.TextBox, null, !_busy);
-        _clicks[edit] = () => actions.StartInlineEdit(edit, name, _preset, null, (text, _) =>
-        {
-            _preset = text.Trim();
-            actions.Invalidate();
-        }, maxLength: 48);
+        _clicks[edit] = () => actions.StartInlineEdit(edit, name, _preset,
+            text => { _preset = text.Trim(); actions.Invalidate(); },
+            (text, _) => { _preset = text.Trim(); actions.Invalidate(); },
+            maxLength: 48);
         void Button(int i, string key, UiIcon icon, Action action, bool enabled = true)
         {
             UiPrimitives.DrawGhostIconButton(g, t, hit, key, new(head.Right - 100 + i * 34, y + 8, 30, 30),
                 icon, enabled: enabled && !_busy, tooltip: L10n.T(key));
             if (enabled) _clicks[key] = action;
         }
-        Button(0, "Plugin.SavePreset", UiIcon.Plus, () => EditChain(host, () => host.SavePreset(_preset)), _preset != "");
+        Button(0, "Plugin.SavePreset", UiIcon.Plus, () => { if (_preset.Length > 0) EditChain(host, () => host.SavePreset(_preset)); }, _preset != "");
         Button(1, "Plugin.LoadPreset", UiIcon.Templates, () =>
         {
             PluginPreset[] options = [];
@@ -50,7 +49,7 @@ internal sealed partial class PluginsPageView
         });
         Button(2, "Plugin.DeletePreset", UiIcon.Delete, () =>
         {
-            if (NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Plugin.DeletePreset"), _preset))
+            if (_preset.Length > 0 && NativeDialogs.Confirm(actions.OwnerWindow.Handle, L10n.T("Plugin.DeletePreset"), _preset))
                 EditChain(host, () => host.SavePreset(_preset, remove: true));
         }, _preset != "");
 
@@ -67,7 +66,7 @@ internal sealed partial class PluginsPageView
             var dsp = slot.Dsp;
             bool bypass = slot.State.DspBypass;
             var text = row.Deflate(34, 0, 56, 0);
-            var target = (slot.State.Target ?? "—").Replace('\n', ' ') + (slot.State.Edge == null ? "" : " → " + slot.State.Edge);
+            var target = FormatDspTarget(host, slot.State.Target, slot.State.Edge);
             string label = slot.Manifest.Title + (dsp == null ? "" :
                 $"   ·   {L10n.T("Plugin.Latency")} {dsp.Latency / 48d:F2} ms   ·   {L10n.T("Plugin.Time")} {dsp.LastMs:F3} ms");
             g.DrawText(label, text with { Height = 19 }, _reorder.IsSource(id) ? t.Accent : t.TextPrimary, 12, 600);

@@ -58,16 +58,69 @@ internal sealed class PluginFiles(string root)
         Safe(path);
     }
 
-    private static IEnumerable<string> Walk(string path, int depth = 0)
+    private static bool IgnoredDevSegment(string name) =>
+        name.Equals(".git", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".hg", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".svn", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".vs", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".vscode", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".idea", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("__pycache__", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".pytest_cache", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".mypy_cache", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals(".DS_Store", StringComparison.OrdinalIgnoreCase) ||
+        name.Equals("Thumbs.db", StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith(".swp", StringComparison.OrdinalIgnoreCase) ||
+        name.EndsWith(".crdownload", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsIgnoredDevPath(string? relativePath)
+    {
+        if (string.IsNullOrEmpty(relativePath)) return false;
+        foreach (string part in relativePath.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries))
+            if (IgnoredDevSegment(part)) return true;
+        return false;
+    }
+
+    private static IEnumerable<string> Walk(string path, int depth = 0, bool skipDev = false)
     {
         PluginManifest.Check(depth <= 12);
         Safe(path);
         foreach (string item in Directory.EnumerateFileSystemEntries(path))
         {
+            if (skipDev && IgnoredDevSegment(Path.GetFileName(item))) continue;
             Safe(item);
             yield return item;
             if (Directory.Exists(item))
-                foreach (var child in Walk(item, depth + 1)) yield return child;
+                foreach (var child in Walk(item, depth + 1, skipDev)) yield return child;
+        }
+    }
+
+    internal static void MoveWithRetry(string source, string destination)
+    {
+        for (int attempt = 0; ; attempt++)
+        {
+            try
+            {
+                Directory.Move(source, destination);
+                return;
+            }
+            catch (Exception e) when (attempt < 4 && (e is IOException or UnauthorizedAccessException) &&
+                Directory.Exists(source) && !Directory.Exists(destination))
+            {
+                Thread.Sleep(50 * (attempt + 1));
+            }
+        }
+    }
+
+    internal void CleanStaleImports()
+    {
+        if (!Directory.Exists(root)) return;
+        Safe(root);
+        foreach (string dir in Directory.EnumerateDirectories(root, ".import-*"))
+        {
+            try { Discard(dir); }
+            catch (Exception e) { ExceptionDiagnostics.RecordRateLimited("Plugins.CleanTemp", e); }
         }
     }
 
@@ -131,7 +184,7 @@ internal sealed class PluginFiles(string root)
             }
             if (directory)
             {
-                foreach (string file in Walk(input))
+                foreach (string file in Walk(input, skipDev: true))
                 {
                     using var source = Directory.Exists(file) ? null : File.OpenRead(file);
                     Copy(Path.GetRelativePath(input, file), source, source?.Length ?? 0);
@@ -149,6 +202,7 @@ internal sealed class PluginFiles(string root)
                 }
             }
             var manifest = Read(stage);
+            manifest.CheckCompatibility();
             Create(Packages);
             staged = stage;
             return manifest;
@@ -221,6 +275,31 @@ internal sealed class PluginFiles(string root)
         PluginManifest.Check(PluginManifest.Identifier(id));
         string directory = Resolve(Packages, id);
         Discard(directory);
+    }
+
+    internal void ClearPrivateData(string id)
+    {
+        PluginManifest.Check(PluginManifest.Identifier(id));
+        string dataDir = Resolve(Path.Combine(root, "data"), id);
+        Discard(dataDir);
+    }
+
+    internal void RemoveData(string id)
+    {
+        ClearPrivateData(id);
+        string stateFile = StatePath(id);
+        Safe(stateFile);
+        if (File.Exists(stateFile)) File.Delete(stateFile);
+        string marker = Path.Combine(Enabled, id);
+        Safe(marker);
+        if (File.Exists(marker)) File.Delete(marker);
+    }
+
+    internal void OpenData(string id)
+    {
+        PluginManifest.Check(PluginManifest.Identifier(id));
+        Prepare(id);
+        if (!ShellOpen.Folder(Data(id))) throw new IOException(L10n.T("Plugin.OpenFailed"));
     }
 
     internal void OpenPackages()

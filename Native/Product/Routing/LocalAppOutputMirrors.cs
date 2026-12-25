@@ -381,7 +381,7 @@ internal static partial class LocalAppOutputMirrors
                 foreach (string id in desired)
                 {
                     var existing = previous.FirstOrDefault(s => Ids.Equals(s.Id, id));
-                    if (existing != null) { next.Add(existing); continue; }
+                    if (existing != null && existing.Player is not PluginSink { Online: false }) { next.Add(existing); continue; }
                     if (PluginHost.IsSink(id))
                     {
                         string? label = null;

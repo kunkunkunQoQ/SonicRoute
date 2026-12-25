@@ -17,6 +17,8 @@ internal static class PluginDisplay
     private static int _deviceGeneration, _deviceSyncedGeneration = -1, _deviceLoading;
     private static int _appGeneration, _appSyncedGeneration = -1, _appLoading;
 
+    internal static int DeviceGeneration => Volatile.Read(ref _deviceGeneration);
+
     internal static void DevicesChanged() => Interlocked.Increment(ref _deviceGeneration);
 
     internal static void AppsChanged()
@@ -25,18 +27,18 @@ internal static class PluginDisplay
         lock (Gate) _pidMeta.Clear();
     }
 
-    internal static void RememberDevices(IEnumerable<Endpoint>? render, IEnumerable<Endpoint>? capture = null)
+    internal static void RememberDevices(IEnumerable<Endpoint>? render, IEnumerable<Endpoint>? capture = null, int? generation = null)
     {
-        int generation = Volatile.Read(ref _deviceGeneration);
+        int gen = generation ?? Volatile.Read(ref _deviceGeneration);
         lock (Gate)
         {
             if (render != null)
                 foreach (var d in render) _deviceNames[d.Id] = d.Name;
             if (capture != null)
                 foreach (var d in capture) _deviceNames[d.Id] = d.Name;
+            if (render != null && capture != null && gen > _deviceSyncedGeneration)
+                Volatile.Write(ref _deviceSyncedGeneration, gen);
         }
-        if (render != null && capture != null)
-            Volatile.Write(ref _deviceSyncedGeneration, generation);
     }
 
     internal static List<(string Label, string Key)> DeviceOptions(
@@ -100,9 +102,10 @@ internal static class PluginDisplay
             {
                 try
                 {
+                    int generation = DeviceGeneration;
                     var render = ProductAudio.Devices(Flow.Render);
                     var capture = ProductAudio.Devices(Flow.Capture);
-                    RememberDevices(render, capture);
+                    RememberDevices(render, capture, generation);
                     if (render.Length > 0 || capture.Length > 0)
                         host.TryPost(LayeredWindow.InvalidatePluginWindows);
                 }
@@ -227,6 +230,7 @@ internal static class PluginDisplay
             }
             if (resolve)
             {
+                var configSnapshot = config.Snapshot();
                 _ = Task.Run(() =>
                 {
                     string? key = null, proc = null;
@@ -243,7 +247,7 @@ internal static class PluginDisplay
                         if (_pidMeta.Count >= 64) _pidMeta.Clear();
                         _pidMeta[pid] = (key, proc);
                     }
-                    if (AppIconFiles.GetFileName(config, key, proc) != null) onReady();
+                    if (AppIconFiles.GetFileName(configSnapshot, key, proc) != null) onReady();
                 });
             }
         }
@@ -265,7 +269,7 @@ internal sealed partial class PluginInput
                 else { n.Expanded = !n.Expanded; h.Event("change", n.Expanded ? "true" : "false"); window.Invalidate(); }
                 break;
             case "dock_rail":
-                if (n.Segments?.FirstOrDefault(s => s.Id == h.Region).Label is { } choice) h.Change(choice);
+                if (n.ResolveSegments(h.View.Tree)?.FirstOrDefault(s => s.Id == h.Region).Label is { } choice) h.Change(choice);
                 break;
             case "settings_switch":
             case "checkbox":
@@ -273,19 +277,24 @@ internal sealed partial class PluginInput
             case "radio": h.Change(n.Data.Str("option", "true")); break;
             case "tabs":
             case "segmented":
-                if (n.Data.Get("options") is { ValueKind: JsonValueKind.Array } items && items.GetArrayLength() is > 0 and <= 512)
+                if (n.ResolveSegments(h.View.Tree) is { Length: > 0 and <= 512 } segItems)
                 {
-                    int i = Math.Clamp((int)(h.Local(x, y).X / h.Bounds.Width * items.GetArrayLength()), 0, items.GetArrayLength() - 1);
-                    h.Change(items[i].ToString());
+                    int i = Math.Clamp((int)(h.Local(x, y).X / h.Bounds.Width * segItems.Length), 0, segItems.Length - 1);
+                    h.Change(segItems[i].Label);
                 }
                 break;
             case "menu_button":
-            case "select": Menu(h, n.Data.Get("options"), false); break;
+            case "select":
+                if (n.ResolveDynamicOptions(h.View.Tree) is { } dynOptions)
+                    DynamicMenu(h, dynOptions);
+                else
+                    Menu(h, n.Data.Get("options"), false);
+                break;
             case "numeric":
                 int min = (int)n.Data.Num("min", 0, -1000000, 1000000), max = (int)n.Data.Num("max", 100, -1000000, 1000000);
                 if (max <= min) break;
-                NumericSliderPopupWindow.ShowFor(h.Theme, window, h.Clip, n.Text, new(min, max, 1, 1, "", [min, max]),
-                    (int)Math.Clamp(UiData.Number(value), min, max), v => { h.Change(UiData.F(v)); return v; }, false);
+                ShowPopup(() => NumericSliderPopupWindow.ShowFor(h.Theme, window, h.Clip, n.Text, new(min, max, 1, 1, "", [min, max]),
+                    (int)Math.Clamp(UiData.Number(value), min, max), v => { h.Change(UiData.F(v)); return v; }, false));
                 break;
             case "search":
             case "text_input":
@@ -295,30 +304,38 @@ internal sealed partial class PluginInput
                     actions.StartInlineEdit("plugin." + h.ControlId, h.Clip, value, null, (s, _) => h.Change(s), selectAll: true, maxLength: limit);
                 else
                 {
+                    _edit?.Dispose();
                     _edit = new InlineEditHost();
                     _edit.Committed += (_, s, _) => h.Change(s);
                     _edit.Open(window, "plugin." + h.ControlId, value, h.Clip, 13, h.Theme.SurfaceBg, h.Theme.TextPrimary, selectAll: true, maxLength: limit, multiline: multi);
                 }
                 break;
             case "color_picker":
-                ColorPickerWindow.Open(window, h.Theme, PluginSkin.Resolve(h.Theme, value, h.Theme.Accent), c => h.Change(c.ToHexRgb()));
+                ShowPopup(() => ColorPickerWindow.Open(window, h.Theme, PluginSkin.Resolve(h.Theme, value, h.Theme.Accent), c => h.Change(c.ToHexRgb())));
                 break;
             case "hotkey_recorder": h.View.Client.Host.HoldHotkeys(true); break;
             case "group_picker":
                 var groups = h.View.Client.Host.Audio.Groups.All.Select(group => new UiMenuItem
                     { Text = group.Name, Checked = group.Id == value, Click = () => h.Change(group.Id) }).ToList();
-                if (groups.Count > 0) PopupMenuWindow.ShowAtRect(h.Theme, groups, window, h.Clip);
+                if (groups.Count > 0) ShowPopup(() => PopupMenuWindow.ShowAtRect(h.Theme, groups, window, h.Clip));
                 break;
             case "folder_picker":
-                if (NativeDialogs.BrowseFolder(window.Handle, h.View.Client.Title) is { } folder) h.Change(folder);
+                if (RunModal(() => NativeDialogs.BrowseFolder(window.Handle, h.View.Client.Title)) is { } folder) h.Change(folder);
                 break;
             case "file_picker":
-                if (NativeDialogs.Open(window.Handle, "*.*|*.*", h.View.Client.Title) is { } path) h.Change(path);
+            {
+                string filter = SanitizeFileFilter(n.Data.Str("filter"));
+                string ext = SanitizeDefaultExt(n.Data.Str("defaultExt"));
+                string? path = RunModal(() => n.Data.Flag("save")
+                    ? NativeDialogs.Save(window.Handle, filter, ext, h.View.Client.Title)
+                    : NativeDialogs.Open(window.Handle, filter, h.View.Client.Title));
+                if (path != null) h.Change(path);
                 break;
+            }
             case "device_picker":
             case "app_picker":
                 var host = h.View.Client.Host;
-                var config = host.Config;
+                var configSnapshot = host.Config.Snapshot();
                 string flow = n.Data.Str("flow");
                 bool includeHidden = n.Data.Flag("includeHidden");
                 bool includeDefault = n.Data.Flag("includeDefault");
@@ -332,11 +349,12 @@ internal sealed partial class PluginInput
                         {
                             bool wantRender = flow is "" or "all" or "render";
                             bool wantCapture = flow is "" or "all" or "capture";
+                            int devGen = PluginDisplay.DeviceGeneration;
                             var render = wantRender ? ProductAudio.Devices(Flow.Render) : [];
                             var capture = wantCapture ? ProductAudio.Devices(Flow.Capture) : [];
-                            PluginDisplay.RememberDevices(wantRender ? render : null, wantCapture ? capture : null);
-                            var renderItems = wantRender ? PluginDisplay.DeviceOptions(config, render, [], "render", includeHidden, includeDefault) : [];
-                            var captureItems = wantCapture ? PluginDisplay.DeviceOptions(config, [], capture, "capture", includeHidden, includeDefault) : [];
+                            PluginDisplay.RememberDevices(wantRender ? render : null, wantCapture ? capture : null, devGen);
+                            var renderItems = wantRender ? PluginDisplay.DeviceOptions(configSnapshot, render, [], "render", includeHidden, includeDefault) : [];
+                            var captureItems = wantCapture ? PluginDisplay.DeviceOptions(configSnapshot, [], capture, "capture", includeHidden, includeDefault) : [];
                             menu = new(renderItems.Count + captureItems.Count + 1);
                             foreach (var o in renderItems.Take(1024))
                                 menu.Add(new() { Text = o.Label, Checked = string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase), Click = () => h.Change(o.Key) });
@@ -352,19 +370,53 @@ internal sealed partial class PluginInput
                                 string key = analysisTarget ? PluginCapture.Target(a) ?? a.Identity : a.Identity;
                                 return new UiMenuItem
                                 {
-                                    Text = AppDisplayName.Get(a, config),
+                                    Text = AppDisplayName.Get(a, configSnapshot),
                                     Checked = string.Equals(key, value, StringComparison.OrdinalIgnoreCase),
                                     Click = () => h.Change(key)
                                 };
                             }).ToList();
                         }
-                        host.TryPost(() => { if (menu.Count != 0 && h.Same(Focus) && window.IsVisible) PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip); });
+                        host.TryPost(() => { if (menu.Count != 0 && h.Same(Focus) && window.IsVisible) ShowPopup(() => PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip)); });
                     }
                     catch (Exception error) { ExceptionDiagnostics.Record("Plugins.Picker", error); }
                 });
                 break;
         }
     }
+    internal static string SanitizeFileFilter(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw) || raw.Length > 256 || raw.Any(char.IsControl)) return "*.*|*.*";
+        string[] parts = raw.Split('|');
+        if (parts.Length < 2 || parts.Length % 2 != 0 || parts.Any(string.IsNullOrWhiteSpace)) return "*.*|*.*";
+        return raw;
+    }
+
+    internal static string SanitizeDefaultExt(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return "";
+        string trimmed = raw.Trim().TrimStart('.');
+        return trimmed.Length is > 0 and <= 16 && trimmed.All(char.IsAsciiLetterOrDigit) ? trimmed : "";
+    }
+
+    private void DynamicMenu(PluginHit h, string[] options)
+    {
+        if (options.Length == 0) return;
+        string current = h.Element.Value(h.View.Tree, h.Context);
+        var menu = new List<UiMenuItem>(options.Length);
+        foreach (string item in options)
+        {
+            if (!PluginManifest.Label(item)) continue;
+            string captured = item;
+            menu.Add(new()
+            {
+                Text = captured,
+                Checked = string.Equals(captured, current, StringComparison.Ordinal),
+                Click = () => h.Change(captured)
+            });
+        }
+        if (menu.Count > 0) ShowPopup(() => PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip));
+    }
+
     private void Menu(PluginHit h, JsonElement options, bool context)
     {
         if (options.ValueKind != JsonValueKind.Array || options.GetArrayLength() is 0 or > 512) return;
@@ -391,6 +443,6 @@ internal sealed partial class PluginInput
             return list;
         }
         var menu = Build(options, 0);
-        if (menu.Count > 0) PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip);
+        if (menu.Count > 0) ShowPopup(() => PopupMenuWindow.ShowAtRect(h.Theme, menu, window, h.Clip));
     }
 }

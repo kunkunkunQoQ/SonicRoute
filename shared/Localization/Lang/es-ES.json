@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "Activa el portapapeles con la app en primer plano. Texto sin formato de hasta 4 KB.",
   "Phone.Mirror.Copied": "Texto copiado",
   "Phone.Mirror.Timing": "Codificar / Cola / Enviar / RTT / Decodificar / Mostrar",
-  "Phone.Mirror.Lag": "Retraso / A-V"
+  "Phone.Mirror.Lag": "Retraso / A-V",
+  "Plugin.EditionMismatch": "Este complemento solo es compatible con la edición {0} (actual: {1}).",
+  "Plugin.ArchMismatch": "Este complemento requiere la arquitectura {0} (actual: {1}).",
+  "Plugin.HostVersionMismatch": "Este complemento requiere SonicRoute {0} o superior (actual: {1}).",
+  "Plugin.Search": "Buscar complementos por nombre, ID o resumen",
+  "Plugin.FilterAll": "Todos",
+  "Plugin.OpenData": "Carpeta de datos",
+  "Plugin.ClearData": "Borrar datos",
+  "Plugin.ClearDataConfirm": "¿Eliminar la carpeta de datos privados de este complemento? No se puede deshacer.",
+  "Plugin.NoMatch": "No hay complementos coincidentes",
+  "Plugin.Author": "Autor"
 }

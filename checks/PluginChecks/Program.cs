@@ -4,6 +4,7 @@ using System.IO.MemoryMappedFiles;
 using System.IO.Pipes;
 using System.Text;
 using System.Text.Json;
+using SonicRoute;
 using SonicRoute.Core;
 using SonicRoute.Core.Models;
 using SonicRoute.Native.Product;
@@ -130,9 +131,24 @@ using (var ring = new PluginRing())
     Check(ring.Read(data.AsSpan(0, 6)) == 3 && data[5] == .25f, "gain and partial read");
     Check(ring.Write([.1f,.2f,.3f,.4f,.5f,.6f]) == 3 && ring.Read(data) == PluginRing.Capacity && data[^1] == .6f, "wrap and order");
     Check(ring.Read(data) == 0, "empty");
+    long dropsBeforePause = ring.Dropped;
     ring.Paused = true;
-    Check(ring.Write(data) == 0, "backpressure");
+    Check(ring.Write(data) == 0 && ring.Dropped == dropsBeforePause, "backpressure pause does not inflate drops");
     ring.Paused = false;
+    // SIMD wraparound + sanitizer edge cases across odd/unaligned frame counts
+    foreach (int nFrames in new[] { 1, 3, 5, 7, 15, 16, 17, 33 })
+    {
+        float[] src = new float[nFrames * 2];
+        for (int i = 0; i < src.Length; i++) src[i] = (i % 2 == 0 ? 1f : -1f) * (i + 1) / (src.Length + 1f);
+        Check(ring.Write(src, 0.5f) == nFrames, "ring SIMD write len " + nFrames);
+        float[] dst = new float[nFrames * 2];
+        Check(ring.Read(dst) == nFrames && Enumerable.Range(0, src.Length).All(i => MathF.Abs(dst[i] - src[i] * 0.5f) < 1e-6f),
+            "ring SIMD read len " + nFrames);
+    }
+    Check(ring.Write([float.NaN, float.PositiveInfinity, float.NegativeInfinity, 3.5f, -4.2f, 0.25f]) == 3, "ring write nonfinite/oob");
+    float[] clean = new float[6];
+    Check(ring.Read(clean) == 3 && clean[0] == 0f && clean[1] == 0f && clean[2] == 0f && clean[3] == 1f && clean[4] == -1f && clean[5] == 0.25f,
+        "ring SIMD read sanitizes NaN/Inf and clamps [-1,1]");
     using var peer = MemoryMappedFile.OpenExisting(ring.Name);
     using var view = peer.CreateViewAccessor();
     ring.Write([.2f, .2f]);
@@ -432,7 +448,30 @@ pure.Declaration!.Invoke("show");
 Check(pure.Online && pure.Dsp == null && pure.Session == null && PluginSkin.Current != null &&
     PluginUi.Pages().Single().Id == "home" && pure.NextOsd != 0, "pure JSON page, skin and OSD without child");
 Check(PluginUi.ExpandTemplate("Vol:$value|$context|$state.keep", PluginUi.Pages().Single(), "80", "app:1") == "Vol:80|app:1|" &&
-    PluginUi.ExtractJsonPath("""{"a":{"b":["x","ok"]}}""", "a.b.1") == "ok", "declarative interpolation and JSON path extraction");
+    PluginUi.ExpandTemplate("End:$state.keep.", PluginUi.Pages().Single(), "", "") == "End:." &&
+    PluginUi.ExtractJsonPath("""{"a":{"b":["x","ok"]}}""", "a.b.1") == "ok", "declarative interpolation, trailing dot and JSON path extraction");
+pure.Declaration.Apply(new("ui.patch_state", Id: "home", Ui: JsonElement.Parse("""{"keep":"42"}""")));
+Check(PluginUi.ExpandTemplate("Value=$state.keep. Done", PluginUi.Pages().Single(), "", "") == "Value=42. Done",
+    "declarative $state.<key>. preserves trailing period");
+pure.Declaration.Apply(new("ui.patch_state", Id: "home", Ui: JsonElement.Parse("""{"keep":null}""")));
+// Declarative async sequence + control queue test (without throwing or losing order)
+var seqDir = Directory.CreateDirectory(At("seq")).FullName;
+File.WriteAllText(Path.Combine(seqDir, "plugin.json"), """
+    {"api":1,"id":"test.seq","name":"Seq","version":"1","runtime":"declarative",
+     "permissions":["ui.page","control.read"],
+     "ui":{"actions":{
+            "q1":{"type":"control","verb":"status","args":[],"format":"json","node":"ver","value":"version"},
+            "s2":{"type":"setState","node":"done","value":"yes:$state.ver."},
+            "run":{"type":"sequence","args":["q1","s2"]}},
+           "views":[{"id":"main","slot":"main.sidebar","root":{"type":"button","text":"Run","onClick":"run"}}]}}
+    """);
+await host.ImportAsync(seqDir);
+var seqSlot = host.Slots.Single(s => s.Manifest.Id == "test.seq");
+await seqSlot.SetAsync(true);
+seqSlot.Declaration!.Invoke("run");
+await Until(() => PluginUi.Pages().FirstOrDefault(p => p.Client.Slot == seqSlot)?.Tree.State.GetValueOrDefault("done") == $"yes:{BuildIdentity.ProductVersion}.",
+    "declarative sequence + control executes cleanly and chains state");
+await host.RemoveAsync(seqSlot, deleteData: true);
 var cyclicDecl = new PluginDeclaration(Actions: new() {
     ["a"] = new("sequence", Args: ["b"]),
     ["b"] = new("sequence", Args: ["a"])
@@ -526,6 +565,77 @@ Check(await generator.Session!.PeerAsync(post,default) == "true" &&
 var peerListJson = await probe.Session!.PeerAsync(new("peer.list"), default);
 var peerDescJson = await probe.Session!.PeerAsync(new("peer.describe", Value: generator.Manifest.Id), default);
 Check(peerListJson.Contains(generator.Manifest.Id) && peerDescJson.Contains("\"state\""), "peer.list and peer.describe discovery");
+// Peer call cycle & depth guard
+Check(host.EnterPeerCall("a", "b", out _) &&
+    !host.EnterPeerCall("b", "a", out var directErr) && directErr == "cycle" &&
+    host.EnterPeerCall("b", "c", out _) &&
+    !host.EnterPeerCall("c", "a", out var transErr) && transErr == "cycle",
+    "peer.call direct and transitive cycle guard");
+host.ExitPeerCall("b", "c");
+host.ExitPeerCall("a", "b");
+Check(host.EnterPeerCall("b", "a", out _), "peer.call releases guard after completion");
+host.ExitPeerCall("b", "a");
+// Verify manifest metadata, compatibility checks, internal sink, dev-junk filter, stale import cleanup & DescribeApp
+var metaManifest = m with
+{
+    Description = "Audio probe",
+    Descriptions = new() { ["zh-CN"] = "音频探针" },
+    Author = "SonicRoute",
+    Homepage = "https://github.com/kunkunkunQoQ/SonicRoute",
+    MinHostVersion = "2.20",
+    Editions = [BuildIdentity.Edition],
+    Arch = "any"
+};
+metaManifest.Validate();
+metaManifest.CheckCompatibility();
+Check(metaManifest.Summary is "音频探针" or "Audio probe", "manifest localized description metadata");
+Reject(() => (metaManifest with { Homepage = "http://insecure.example" }).Validate(), "reject non-https homepage");
+Reject(() => (metaManifest with { Editions = ["Unknown"] }).Validate(), "reject unknown edition");
+Reject(() => (metaManifest with { Arch = "x86" }).Validate(), "reject unsupported arch");
+Reject(() => (metaManifest with { MinHostVersion = "99.0" }).CheckCompatibility(), "reject future minHostVersion");
+Reject(() => (metaManifest with { Editions = [BuildIdentity.Edition == "Full" ? "Lite" : "Full"] }).CheckCompatibility(), "reject mismatched edition");
+Reject(() => (metaManifest with { Arch = PluginManifest.CurrentArch == "x64" ? "arm64" : "x64" }).CheckCompatibility(), "reject mismatched arch");
+// Internal audio_sink hidden from Outputs/Available, accepted by allowInternal PluginSink
+var internalSinkManifest = m with
+{
+    Id = "test.internal",
+    Nodes = [new("tap", "audio_sink", "Tap", Internal: true)],
+    Permissions = ["audio_sink"]
+};
+internalSinkManifest.Validate();
+Reject(() => (internalSinkManifest with { Nodes = [new("src", "audio_source", "Src", Internal: true)], Permissions = ["audio_source"] }).Validate(),
+    "internal flag restricted to audio_sink");
+// Dev-junk exclusion & stale .import-* cleanup
+var devDir = Directory.CreateDirectory(At("devjunk")).FullName;
+Directory.CreateDirectory(Path.Combine(devDir, ".git"));
+File.WriteAllText(Path.Combine(devDir, ".git", "HEAD"), "ref: refs/heads/main");
+Directory.CreateDirectory(Path.Combine(devDir, "__pycache__"));
+File.WriteAllBytes(Path.Combine(devDir, "__pycache__", "a.pyc"), [1, 2, 3]);
+File.WriteAllText(Path.Combine(devDir, "scratch.tmp"), "tmp");
+Directory.CreateDirectory(Path.Combine(devDir, "bin"));
+File.Copy(At("probe/Probe.exe"), Path.Combine(devDir, "bin", "Probe.exe"));
+File.WriteAllText(Path.Combine(devDir, "plugin.json"), JsonSerializer.Serialize(
+    internalSinkManifest with { Entry = "bin/Probe.exe" }, PluginJson.Default.PluginManifest));
+var stagedDev = host.Files.Stage(devDir, out var devStagePath);
+try
+{
+    Check(stagedDev.Id == "test.internal" &&
+        File.Exists(Path.Combine(devStagePath, "bin", "Probe.exe")) &&
+        !Directory.Exists(Path.Combine(devStagePath, ".git")) &&
+        !Directory.Exists(Path.Combine(devStagePath, "__pycache__")) &&
+        !File.Exists(Path.Combine(devStagePath, "scratch.tmp")),
+        "directory import strips dev junk while preserving bin/ entry");
+}
+finally { PluginFiles.Discard(devStagePath); }
+var staleTemp = Directory.CreateDirectory(Path.Combine(At("profile/Plugins/test"), ".import-staleorphan")).FullName;
+File.WriteAllText(Path.Combine(staleTemp, "x.txt"), "leftover");
+host.Files.CleanStaleImports();
+Check(!Directory.Exists(staleTemp), "startup cleans stale .import-* directories");
+// DescribeApp + SnapshotWindowTitles without Process.MainModule
+var selfTitles = PluginHost.SnapshotWindowTitles();
+var selfApp = host.DescribeApp(new AudioAppInfo { ProcessId = (uint)Environment.ProcessId, ProcessName = "PluginChecks", HasActiveSession = true }, new AppConfig(), null, selfTitles);
+Check(!string.IsNullOrEmpty(selfApp.Path) && selfApp.Path!.EndsWith(".exe", StringComparison.OrdinalIgnoreCase),
+    "DescribeApp resolves executable path via QueryFullProcessImageNameW");
 await Until(() => generator.Journal.Tail().Contains("diagnostic-probe"), "stderr redirected to bounded journal");
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
@@ -534,9 +644,13 @@ var mix = new AudioGroup { Name = "mix", Output = sinkId };
 using (var groups = new AudioGroups(new ProductAudio(), new AppConfig { AudioGroups = [mix] }, new TestOwner()))
 {
     var joined = await groups.ControlAsync(["add", mix.Id, sourceId], true);
-    Check(joined.Text.Contains("\"operation\":\"add\"") && groups.For(source.App())?.Id == mix.Id,
-        "live plugin source joins the group by public target");
+    await groups.Completion;
+    var mixStatus = groups.Status(mix.Id);
+    Check(joined.Text.Contains("\"operation\":\"add\"") && groups.For(source.App())?.Id == mix.Id &&
+        mixStatus.Live == 1 && mixStatus.Offline == 0 && mixStatus.Failed == 0,
+        "live plugin source joins the group and reports Live status");
     var left = await groups.ControlAsync(["remove", mix.Id, "ext:" + sourceId], true);
+    await groups.Completion;
     Check(left.Text.Contains("\"operation\":\"remove\"") && groups.For(source.App()) == null,
         "saved member key leaves the group");
 }
@@ -644,13 +758,83 @@ other.State.Target = gain.State.Target;
 await other.SetAsync(true);
 other.SetDspOrder(-1);
 Check(host.Effects.SequenceEqual([other.Dsp!,activeDsp]) && host.Files.Load(other.Manifest.Id).DspOrder == -1, "persisted chain order");
+// Test multi-instance preset save + subset restore when an extra unrelated DSP is loaded
+gain.UpdateInstance("sub1", gain.Snapshot() with { Id = "sub1", Target = "device:sub-dev", Order = 5, Bypass = false });
 host.SavePreset("both");
 host.MoveEffect(other.Manifest.Id, gain.Manifest.Id, true);
 other.SetEffect(other.Snapshot() with { Bypass = true });
+gain.UpdateInstance("sub1", gain.Snapshot() with { Id = "sub1", Target = "device:sub-dev", Order = 9, Bypass = true });
 Check(host.Effects[0] == activeDsp && !other.Dsp!.Matches("ext:test", null, null), "drag reorder and bypass without DLL reload");
+// Add an unrelated 3rd DSP and verify subset restore still works without PresetMismatch
+var thirdDir = Directory.CreateDirectory(At("third-gain")).FullName;
+File.Copy(At("gain/Gain.dll"), Path.Combine(thirdDir, "Gain.dll"));
+File.WriteAllText(Path.Combine(thirdDir, "plugin.json"), JsonSerializer.Serialize(gain.Manifest with { Id = "third.gain" }, PluginJson.Default.PluginManifest));
+await host.ImportAsync(thirdDir);
+var third = host.Slots.Last();
+third.State.Target = "device:unrelated";
+await third.SetAsync(true);
 host.RestorePreset("both");
-Check(host.Effects[0] == other.Dsp && other.Dsp!.Matches("ext:test", null, null), "preset restores order and bypass");
+Check(host.Effects[0] == other.Dsp && other.Dsp!.Matches("ext:test", null, null) &&
+    gain.State.Instances?.SingleOrDefault(i => i.Id == "sub1") is { Order: 5, Bypass: false } &&
+    third.Dsp!.Matches("device:unrelated", null, "unrelated"),
+    "preset restores order, bypass and multi-instances as subset with extra DSP loaded");
+// Verify PluginEffects.MatchesSource / MatchesEdge allow fast-path for unrelated apps/edges
+Check(!PluginEffects.MatchesSource(host.Effects, "exe:unrelated.exe", null) &&
+    !PluginEffects.MatchesEdge(host.Effects, "exe:unrelated.exe", null, "device:other-dev") &&
+    PluginEffects.MatchesSource(host.Effects, "ext:test", null) &&
+    PluginEffects.MatchesEdge(host.Effects, "exe:unrelated.exe", null, "unrelated"),
+    "PluginEffects route matching isolates unrelated routes for audio fast-path");
+await host.RemoveAsync(third, deleteData: true);
+gain.UpdateInstance("sub1", null);
+// Verify 0-instance preset removes extra instances added after saving
+host.SavePreset("clean_zero");
+gain.UpdateInstance("temp_sub", gain.Snapshot() with { Id = "temp_sub", Target = "device:tmp", Order = 2, Bypass = false });
+Check(gain.State.Instances?.Length == 1, "temp child instance added");
+host.RestorePreset("clean_zero");
+Check((gain.State.Instances?.Length ?? 0) == 0, "0-instance preset cleanly removes later-added child instances");
+host.SavePreset("clean_zero", remove: true);
 host.SavePreset("both", remove: true);
+// Verify ClearDataAsync refuses while enabled/online and succeeds after disable
+bool clearBlocked = false;
+try { await host.ClearDataAsync(gain); } catch (IOException) { clearBlocked = true; }
+Check(clearBlocked, "ClearDataAsync refuses to delete data of enabled/online plugin");
+// Audit regression tests: version normalization, case-insensitive capture guard, UpdateInstance param validation,
+// mirror-status control, journal ClearLatest, diamond DAG peer depth, PluginPreferences validation
+Check(PluginManifest.TryParseVersion("2.20", out var v2) && PluginManifest.TryParseVersion("2.20.0", out var v3) && v2 == v3,
+    "TryParseVersion normalizes 2-part and 3-part versions equally");
+Check(PluginDsp.IsCaptureTarget("CAPTURE:mic") && PluginDsp.IsCaptureTarget("capture:mic") && !PluginDsp.IsCaptureTarget("device:mic"),
+    "IsCaptureTarget matches case-insensitively");
+Reject(() => gain.SetEffect(gain.Snapshot() with { Target = "CAPTURE:mic" }), "SetEffect blocks uppercase CAPTURE: target without audio.capture");
+Reject(() => gain.UpdateInstance("sub_cap", gain.Snapshot() with { Id = "sub_cap", Target = "CAPTURE:mic" }), "UpdateInstance blocks uppercase CAPTURE: target without audio.capture");
+Reject(() => gain.UpdateInstance("sub_bad", gain.Snapshot() with { Id = "sub_bad", Parameters = new() { ["gain"] = "999", ["invert"] = "false" } }), "UpdateInstance rejects out-of-range parameters");
+Reject(() => gain.UpdateInstance("sub_unk", gain.Snapshot() with { Id = "sub_unk", Parameters = new() { ["unknown"] = "1", ["invert"] = "false" } }), "UpdateInstance rejects unknown parameters");
+gain.Journal.Add("audit-line-1");
+gain.Journal.Add("audit-line-2");
+gain.Journal.ClearLatest();
+Check(gain.Journal.Latest == "" && gain.Journal.Tail().Contains("audit-line-2"), "Journal.ClearLatest clears Latest while keeping history");
+var mirrorRead = m with { Permissions = [.. m.Permissions, "control.read"] };
+var mirrorAppJson = await host.ControlAsync(mirrorRead, new("control", Verb: "mirror-status", Args: ["app:" + Environment.ProcessId]));
+var mirrorPidJson = await host.ControlAsync(mirrorRead, new("control", Verb: "mirror-status", Args: [Environment.ProcessId.ToString()]));
+Check(!mirrorAppJson.StartsWith("error:") && mirrorAppJson.Contains("\"Pid\":") &&
+    !mirrorPidJson.StartsWith("error:") && mirrorPidJson.Contains("\"Pid\":"),
+    "mirror-status executes directly via ProductAudio without isolated_only block");
+Check(!host.EnterPeerCall("p0", "p0", out var selfErr) && selfErr == "cycle", "EnterPeerCall rejects self-cycle");
+for (int i = 0; i < 7; i++) Check(host.EnterPeerCall("p" + i, "p" + (i + 1), out _), "peer chain step " + i);
+Check(host.EnterPeerCall("p0", "p7", out _), "diamond shortcut edge accepted");
+Check(host.EnterPeerCall("p7", "p8", out _), "diamond longest chain reaches exact depth 8");
+Check(!host.EnterPeerCall("p8", "p9", out var depthErr) && depthErr == "max_depth", "diamond DAG enforces max_depth 8 despite shortcut");
+host.ExitPeerCall("p7", "p8");
+host.ExitPeerCall("p0", "p7");
+for (int i = 6; i >= 0; i--) host.ExitPeerCall("p" + i, "p" + (i + 1));
+Reject(() => PluginPreferences.Validate([new("dup.a", [], null, 0, null), new("DUP.A", [], null, 0, null)]),
+    "PluginPreferences.Validate rejects case-insensitive duplicate IDs before restart");
+Reject(() => PluginPreferences.Validate([new("ok.a", [], null, 0, null, [new("c1", new string('x', 5000), null, 0, false, [])])]),
+    "PluginPreferences.Validate rejects oversized instance target");
+#if SONICROUTE_PHONE
+var relLevel = AudioGroups.ExternalLevel("release-test");
+Check(relLevel.Release != null, "ExternalLevel wires Release callback for non-grouped external teardown");
+relLevel.Release!.Invoke();
+#endif
 #if SONICROUTE_PHONE
 var external = new SonicRoute.AndroidAudio.AndroidPcmSource { GroupLevel = AudioGroups.ExternalLevel("test") };
 float[] dry = [.8f,.8f];
@@ -734,6 +918,47 @@ foreach (int stream in new[] { 0, 1, 2 })
     Check(dsp.Bypassed && audio[0] == .25f && PluginEffects.Delay([dsp], null, "group:test", "device") == 0,
         "dry fallback for nonfinite / overrun / error " + stream);
 }
+// Lifecycle.dll: sr_set_paths_v1 before sr_init_v1, pooled sr_telemetry_v1, soft vs hard overrun tolerance, sr_shutdown_v1
+var lifeDataDir = Directory.CreateDirectory(At("life-data")).FullName;
+using (var life = new PluginDsp(At("gain/Lifecycle.dll"), new(), packageDirectory: At("gain"), dataDirectory: lifeDataDir))
+{
+    Check(File.Exists(Path.Combine(lifeDataDir, "init_paths.txt")) &&
+        File.ReadAllText(Path.Combine(lifeDataDir, "init_paths.txt")) == At("gain"),
+        "sr_set_paths_v1 injects package and data paths before sr_init_v1");
+    for (int t = 1; t <= 30; t++)
+    {
+        var tel = JsonElement.Parse(life.Readback(false, 0));
+        if (tel.GetProperty("paths").GetInt32() != 1 || tel.GetProperty("calls").GetInt32() != t)
+            throw new Exception("telemetry mismatch at " + t);
+    }
+    Check(true, "pooled sr_telemetry_v1 stable across 30 readbacks");
+    // 2 consecutive soft overruns (~3ms) drop wet block without permanent bypass
+    float[] dryCheck = [.4f, -.4f];
+    life.Apply(dryCheck, 10);
+    Check(!life.Bypassed && dryCheck[0] == .4f, "1st soft overrun dry-falls-back without bypass");
+    life.Apply(dryCheck, 10);
+    Check(!life.Bypassed && dryCheck[0] == .4f, "2nd soft overrun dry-falls-back without bypass");
+    // Clean block resets soft overrun streak
+    life.Apply(dryCheck, 0);
+    Check(!life.Bypassed && MathF.Abs(dryCheck[0] - .2f) < 1e-6f, "clean block processes and resets soft overrun counter");
+    // 3 consecutive soft overruns permanently bypass
+    dryCheck = [.4f, -.4f];
+    life.Apply(dryCheck, 10);
+    life.Apply(dryCheck, 10);
+    Check(!life.Bypassed, "2 overruns after reset still not bypassed");
+    life.Apply(dryCheck, 10);
+    Check(life.Bypassed && life.FaultReason == "deadline" && dryCheck[0] == .4f, "3 consecutive soft overruns permanently bypass");
+}
+Check(File.Exists(Path.Combine(lifeDataDir, "shutdown_ok.txt")) &&
+    File.ReadAllText(Path.Combine(lifeDataDir, "shutdown_ok.txt")) == "clean",
+    "sr_shutdown_v1 invoked before FreeLibrary");
+using (var hardLife = new PluginDsp(At("gain/Lifecycle.dll"), new(), packageDirectory: At("gain"), dataDirectory: lifeDataDir))
+{
+    float[] hardBuf = [.4f, -.4f];
+    hardLife.Apply(hardBuf, 11);
+    Check(hardLife.Bypassed && hardLife.FaultReason == "deadline" && hardBuf[0] == .4f,
+        "hard overrun (>=15ms) bypasses immediately on first call");
+}
 Directory.CreateDirectory(At("stall"));
 File.Copy(At("gain/Fault.dll"), At("stall/Fault.dll"));
 File.WriteAllText(At("stall/plugin.json"), File.ReadAllText(At("gain/plugin.json"))
@@ -752,6 +977,22 @@ using (var entered = new EventWaitHandle(false, EventResetMode.ManualReset))
     Reject(() => new PluginDsp(Path.Combine(stalled.DirectoryPath, "Fault.dll"), new()).Dispose(),
         "reinitializing quarantined DLL refused");
     await run;
+}
+// Verify quarantining a child DSP instance protects parent Dispose from calling sr_shutdown_v1 / FreeLibrary
+Directory.CreateDirectory(At("stall-child"));
+File.Copy(At("gain/Fault.dll"), At("stall-child/Fault.dll"));
+var childFaultPath = At("stall-child/Fault.dll");
+var parentDsp = new PluginDsp(childFaultPath, new());
+var childDsp = new PluginDsp(childFaultPath, new(), parentDsp, "sub");
+using (var childEntered = new EventWaitHandle(false, EventResetMode.ManualReset))
+{
+    var childRun = Task.Run(() => childDsp.Apply(audio, childEntered.SafeWaitHandle.DangerousGetHandle().ToInt64()));
+    Check(childEntered.WaitOne(3000), "child DSP callback entered");
+    childDsp.Dispose();
+    Check(PluginDsp.IsQuarantined(childFaultPath), "stalled child DSP quarantines DLL path");
+    parentDsp.Dispose();
+    Check(!childRun.IsCompleted && PluginDsp.IsQuarantined(childFaultPath), "parent DSP skips FreeLibrary/shutdown while child callback is quarantined");
+    await childRun;
 }
 Directory.CreateDirectory(At("broken"));
 File.WriteAllBytes(At("broken/Probe.exe"), [0,1,2]);

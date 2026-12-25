@@ -4,22 +4,66 @@ using SonicRoute.Native.Ui;
 
 namespace SonicRoute.Native.Product;
 
+internal enum DrawOp : byte
+{
+    Clip, Transform, Pop, Hit, Rect, Gradient, Ellipse, Bezier, Polyline, Path, Image, AppIcon, Text
+}
+
+internal readonly record struct BoundMetric(bool HasBinding, float StaticValue, string? BindKey, float Scale, float Offset, bool HasStatic)
+{
+    internal static BoundMetric Parse(JsonElement cmd, string key, float min = 0, float max = 16384)
+    {
+        var expr = cmd.Get(key);
+        if (expr.ValueKind == JsonValueKind.Object)
+        {
+            string bind = expr.Str("$bind");
+            return new(true, 0, bind, expr.Num("scale", 1, -16384, 16384), expr.Num("offset", 0, -16384, 16384), false);
+        }
+        if (expr.ValueKind == JsonValueKind.Number && expr.TryGetSingle(out float n) && float.IsFinite(n))
+            return new(false, Math.Clamp(n, min, max), null, 1, 0, true);
+        return new(false, 0, null, 1, 0, false);
+    }
+
+    internal float Evaluate(PluginUiTree tree, float fallback, float min = 0, float max = 16384)
+    {
+        if (!HasBinding) return HasStatic ? StaticValue : fallback;
+        if (BindKey == null || !tree.State.TryGetValue(BindKey, out var raw)) return fallback;
+        float n = UiData.Number(raw, float.NaN);
+        return float.IsFinite(n) ? Math.Clamp(n * Scale + Offset, min, max) : fallback;
+    }
+}
+
+internal sealed class CompiledDrawCommand
+{
+    internal DrawOp Op;
+    internal JsonElement Raw;
+    internal BoundMetric X, Y, W, H, Radius, Stroke, Size, Weight;
+    internal string Color = "";
+    internal string EndColor = "";
+    internal string[]? Stops;
+    internal bool Horizontal, Fill, Dashed, Wrap, Ellipsis = true, Italic;
+    internal float[]? Numbers;
+    internal D2dMatrix3x2 Matrix;
+    internal string Text = "";
+    internal string BindKey = "";
+    internal string Id = "";
+    internal string Cursor = "";
+    internal string PathData = "";
+    internal string Src = "";
+    internal string? Fit;
+    internal int Pid;
+    internal UiTextAlign Align;
+    internal UiVertAlign VAlign;
+    internal string? CustomFont;
+    internal bool TabularNums;
+}
+
 internal static class PluginDrawList
 {
     // A retained draw list can follow scalar state without any resubmission.
     internal static float Metric(JsonElement command, string key, PluginUiTree tree,
-        float fallback = 0, float min = 0, float max = 16384)
-    {
-        var expression = command.Get(key);
-        if (expression.ValueKind != JsonValueKind.Object)
-            return expression.ValueKind == JsonValueKind.Number && expression.TryGetSingle(out float number) && float.IsFinite(number)
-                ? Math.Clamp(number, min, max) : fallback;
-        if (!tree.State.TryGetValue(expression.Str("$bind"), out var raw)) return fallback;
-        float n = UiData.Number(raw, float.NaN);
-        return float.IsFinite(n)
-            ? Math.Clamp(n * expression.Num("scale", 1, -16384) + expression.Num("offset", 0, -16384), min, max)
-            : fallback;
-    }
+        float fallback = 0, float min = 0, float max = 16384) =>
+        BoundMetric.Parse(command, key, min, max).Evaluate(tree, fallback, min, max);
 
     internal static JsonElement[] Validate(JsonElement array)
     {
@@ -54,6 +98,97 @@ internal static class PluginDrawList
         }
         PluginManifest.Check(stack.Count == 0);
         return commands;
+    }
+
+    internal static CompiledDrawCommand[] Compile(JsonElement[] commands)
+    {
+        var compiled = new CompiledDrawCommand[commands.Length];
+        for (int i = 0; i < commands.Length; i++)
+        {
+            var cmd = commands[i];
+            var c = new CompiledDrawCommand
+            {
+                Raw = cmd,
+                X = BoundMetric.Parse(cmd, "x", -16384, 16384),
+                Y = BoundMetric.Parse(cmd, "y", -16384, 16384),
+                W = BoundMetric.Parse(cmd, "w", 0, 16384),
+                H = BoundMetric.Parse(cmd, "h", 0, 16384),
+                Radius = BoundMetric.Parse(cmd, "radius", 0, 256),
+                Stroke = BoundMetric.Parse(cmd, "stroke", 0, 64),
+                Color = cmd.Str("color")
+            };
+            switch (cmd.Str("op"))
+            {
+                case "clip": c.Op = DrawOp.Clip; break;
+                case "transform":
+                {
+                    c.Op = DrawOp.Transform;
+                    var m = Numbers(cmd.Get("m"), 6);
+                    c.Matrix = new D2dMatrix3x2(m[0], m[1], m[2], m[3], m[4], m[5]);
+                    break;
+                }
+                case "pop": c.Op = DrawOp.Pop; break;
+                case "hit":
+                    c.Op = DrawOp.Hit;
+                    c.Id = cmd.Str("id");
+                    c.Cursor = cmd.Str("cursor");
+                    break;
+                case "rect": c.Op = DrawOp.Rect; break;
+                case "gradient":
+                    c.Op = DrawOp.Gradient;
+                    c.Horizontal = cmd.Flag("horizontal");
+                    c.EndColor = cmd.Str("end");
+                    if (cmd.Get("colors") is { ValueKind: JsonValueKind.Array } stops && stops.GetArrayLength() is >= 2 and <= 32)
+                    {
+                        var arr = new string[stops.GetArrayLength()];
+                        for (int s = 0; s < arr.Length; s++) arr[s] = stops[s].ToString();
+                        c.Stops = arr;
+                    }
+                    break;
+                case "ellipse": c.Op = DrawOp.Ellipse; break;
+                case "bezier":
+                    c.Op = DrawOp.Bezier;
+                    c.Numbers = Numbers(cmd.Get("p"), 8);
+                    c.Dashed = cmd.Flag("dashed");
+                    break;
+                case "polyline":
+                    c.Op = DrawOp.Polyline;
+                    c.Numbers = Numbers(cmd.Get("p"), 16384);
+                    break;
+                case "path":
+                    c.Op = DrawOp.Path;
+                    c.PathData = cmd.Str("path");
+                    c.Fill = cmd.Flag("fill");
+                    c.Dashed = cmd.Flag("dashed");
+                    break;
+                case "image":
+                    c.Op = DrawOp.Image;
+                    c.Src = cmd.Str("src");
+                    c.Fit = cmd.Str("fit") is { Length: > 0 } fit ? fit : null;
+                    break;
+                case "app_icon":
+                    c.Op = DrawOp.AppIcon;
+                    c.Pid = cmd.Int("pid");
+                    break;
+                case "text":
+                    c.Op = DrawOp.Text;
+                    c.Text = cmd.Str("text");
+                    c.BindKey = cmd.Str("$bind");
+                    c.Size = BoundMetric.Parse(cmd, "size", 6, 128);
+                    c.Weight = BoundMetric.Parse(cmd, "weight", 100, 900);
+                    c.Wrap = cmd.Flag("wrap");
+                    c.Ellipsis = cmd.Get("ellipsis").ValueKind != JsonValueKind.False;
+                    c.Align = cmd.Str("align") switch { "center" => UiTextAlign.Center, "right" or "end" => UiTextAlign.Trailing, _ => UiTextAlign.Leading };
+                    c.VAlign = cmd.Str("valign") switch { "top" => UiVertAlign.Top, "bottom" => UiVertAlign.Bottom, _ => UiVertAlign.Center };
+                    c.TabularNums = cmd.Flag("tabular-nums");
+                    string fam = cmd.Str("fontFamily");
+                    c.CustomFont = fam.Length is > 0 and <= 64 && !fam.Any(char.IsControl) ? fam : null;
+                    c.Italic = cmd.Flag("italic") || cmd.Str("fontStyle") == "italic";
+                    break;
+            }
+            compiled[i] = c;
+        }
+        return compiled;
     }
 
     internal static bool ValidPath(string path)
@@ -110,7 +245,9 @@ internal sealed partial class PluginPainter
     {
         string key = n.Data.Str("canvas", n.Id);
         if (view.SurfaceId == key && view.Surface is { Ready: true } surface) { surface.Draw(g, r); _painted = true; }
-        if (!view.Lists.TryGetValue(key, out var commands)) return false;
+        if (!view.Lists.TryGetValue(key, out var rawCommands)) return false;
+        if (!view.CompiledLists.TryGetValue(key, out var commands) || commands.Length != rawCommands.Length)
+            view.CompiledLists[key] = commands = PluginDrawList.Compile(rawCommands);
         var stack = new Stack<(bool Transform, UiRect Clip)>();
         bool region = false;
         void Pop()
@@ -122,86 +259,102 @@ internal sealed partial class PluginPainter
         g.PushTransform(D2dMatrix3x2.ScaleTranslate(1, r.X, r.Y));
         try
         {
+            var tree = view.Tree;
             foreach (var cmd in commands)
             {
                 if (--input.Budget < 0) break;
-                string op = cmd.Str("op");
-                float Metric(string key, float fallback = 0, float min = 0, float max = 16384) =>
-                    PluginDrawList.Metric(cmd, key, view.Tree, fallback, min, max);
-                var rect = new UiRect(Metric("x", 0, -16384), Metric("y", 0, -16384), Metric("w", r.Width), Metric("h", r.Height));
-                var color = Color(cmd.Str("color"), t.Accent);
-                float radius = Metric("radius", 0, 0, 256), stroke = Metric("stroke", 0, 0, 64);
-                switch (op)
+                if (cmd.Op == DrawOp.Pop) { Pop(); continue; }
+                if (cmd.Op == DrawOp.Transform)
                 {
-                    case "clip":
-                        stack.Push((false, clip));
-                        clip = UiData.Intersect(clip, Screen(rect, Matrix(g.Transform)));
-                        g.PushClip(rect);
-                        continue;
-                    case "transform":
-                        var m = PluginDrawList.Numbers(cmd.Get("m"), 6);
-                        var transform = new D2dMatrix3x2(m[0], m[1], m[2], m[3], m[4], m[5]);
-                        var combined = Matrix(transform) * Matrix(g.Transform);
-                        if (combined.GetDeterminant() is < -1024 or > 1024 || Math.Abs(combined.M11) + Math.Abs(combined.M12) +
-                            Math.Abs(combined.M21) + Math.Abs(combined.M22) > 128) return region;
-                        g.PushTransform(transform);
-                        stack.Push((true, clip));
-                        continue;
-                    case "pop": Pop(); continue;
-                    case "hit":
-                        if (enabled && Hit(n, rect, clip, cmd.Str("id"),
-                            cmd.Str("cursor") is { Length: > 0 } cur ? cur : null, cmd) is { } hit) input.Add(hit);
-                        region = true;
-                        continue;
-                    case "rect":
+                    var combined = Matrix(cmd.Matrix) * Matrix(g.Transform);
+                    if (combined.GetDeterminant() is < -1024 or > 1024 || Math.Abs(combined.M11) + Math.Abs(combined.M12) +
+                        Math.Abs(combined.M21) + Math.Abs(combined.M22) > 128) return region;
+                    g.PushTransform(cmd.Matrix);
+                    stack.Push((true, clip));
+                    continue;
+                }
+                var rect = new UiRect(
+                    cmd.X.Evaluate(tree, 0, -16384),
+                    cmd.Y.Evaluate(tree, 0, -16384),
+                    cmd.W.Evaluate(tree, r.Width),
+                    cmd.H.Evaluate(tree, r.Height));
+                if (cmd.Op == DrawOp.Clip)
+                {
+                    stack.Push((false, clip));
+                    clip = UiData.Intersect(clip, Screen(rect, Matrix(g.Transform)));
+                    g.PushClip(rect);
+                    continue;
+                }
+                if (cmd.Op == DrawOp.Hit)
+                {
+                    if (enabled && Hit(n, rect, clip, cmd.Id,
+                        cmd.Cursor.Length > 0 ? cmd.Cursor : null, cmd.Raw) is { } hit) input.Add(hit);
+                    region = true;
+                    continue;
+                }
+                var color = Color(cmd.Color, t.Accent);
+                float radius = cmd.Radius.Evaluate(tree, 0, 0, 256);
+                float stroke = cmd.Stroke.Evaluate(tree, 0, 0, 64);
+                switch (cmd.Op)
+                {
+                    case DrawOp.Rect:
                         if (stroke > 0) g.DrawRoundedRect(rect, radius, color, stroke);
                         else g.FillRoundedRect(rect, radius, color);
                         break;
-                    case "gradient":
-                        bool horizontal = cmd.Flag("horizontal");
-                        if (cmd.Get("colors") is { ValueKind: JsonValueKind.Array } stops && stops.GetArrayLength() is >= 2 and <= 32)
+                    case DrawOp.Gradient:
+                        if (cmd.Stops is { Length: >= 2 } stops)
                         {
-                            int segments = stops.GetArrayLength() - 1;
-                            nint mask = radius > 0 ? g.PushRoundedLayer(rect, radius) : 0;
+                            int segments = stops.Length - 1;
+                            nint mask = radius > 0 ? g.PushRoundedLayer(rect, radius, allocateLayer: true) : 0;
                             try
                             {
                                 for (int i = 0; i < segments; i++)
                                 {
-                                    var band = horizontal ? rect with { X = rect.X + i * rect.Width / segments, Width = rect.Width / segments } :
+                                    var band = cmd.Horizontal ? rect with { X = rect.X + i * rect.Width / segments, Width = rect.Width / segments } :
                                         rect with { Y = rect.Y + i * rect.Height / segments, Height = rect.Height / segments };
-                                    g.FillLinearGradientRect(band, 0, Color(stops[i].ToString(),color), Color(stops[i+1].ToString(),color), horizontal);
+                                    g.FillLinearGradientRect(band, 0, Color(stops[i], color), Color(stops[i + 1], color), cmd.Horizontal);
                                 }
                             }
                             finally { if (mask != 0) g.PopRoundedLayer(mask); }
                         }
-                        else g.FillLinearGradientRect(rect, radius, color, Color(cmd.Str("end"), t.SurfaceBg), horizontal);
+                        else g.FillLinearGradientRect(rect, radius, color, Color(cmd.EndColor, t.SurfaceBg), cmd.Horizontal);
                         break;
-                    case "ellipse":
+                    case DrawOp.Ellipse:
                         if (stroke > 0) g.DrawEllipse(rect.CenterX, rect.CenterY, rect.Width / 2, rect.Height / 2, color, stroke);
                         else g.FillEllipse(rect.CenterX, rect.CenterY, rect.Width / 2, rect.Height / 2, color);
                         break;
-                    case "bezier":
-                        var b = PluginDrawList.Numbers(cmd.Get("p"), 8);
-                        g.DrawCubicBezier(b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], color, Math.Max(1, stroke), cmd.Flag("dashed"));
+                    case DrawOp.Bezier:
+                    {
+                        var b = cmd.Numbers!;
+                        g.DrawCubicBezier(b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], color, Math.Max(1, stroke), cmd.Dashed);
                         break;
-                    case "polyline":
-                        var p = PluginDrawList.Numbers(cmd.Get("p"), 16384);
-                        for (int i = 2; i < p.Length; i += 2) g.DrawLine(p[i - 2], p[i - 1], p[i], p[i + 1], color, Math.Max(1, stroke));
+                    }
+                    case DrawOp.Polyline:
+                    {
+                        var p = cmd.Numbers!;
+                        float w = Math.Max(1, stroke);
+                        for (int i = 2; i < p.Length; i += 2) g.DrawLine(p[i - 2], p[i - 1], p[i], p[i + 1], color, w);
                         break;
-                    case "path": g.DrawVector(cmd.Str("path"), rect, color, Math.Max(1, stroke), cmd.Flag("fill"), cmd.Flag("dashed")); break;
-                    case "image":
-                        string src = cmd.Str("src");
-                        if (!view.Textures.TryGetValue(src, out var texture) && view.Textures.Count < 64)
-                            view.Textures[src] = texture = new(cmd, default, "image", src, "", "");
-                        if (texture != null) Image(texture, rect, cmd.Str("fit") is { Length: > 0 } fit ? fit : null);
+                    }
+                    case DrawOp.Path:
+                        g.DrawVector(cmd.PathData, rect, color, Math.Max(1, stroke), cmd.Fill, cmd.Dashed);
                         break;
-                    case "app_icon": AppIcon(cmd.Int("pid"), rect); break;
-                    case "text":
-                        string text = UiData.Substitute(view.Tree.State.GetValueOrDefault(cmd.Str("$bind"), cmd.Str("text")), context);
-                        g.DrawText(text, rect, color, Metric("size", 13, 6, 128), (int)Metric("weight", 400, 100, 900),
-                            Align(cmd), Vertical(cmd), cmd.Flag("wrap"), cmd.Get("ellipsis").ValueKind != JsonValueKind.False,
-                            fontFamily: FontFamily(cmd, cmd), italic: IsItalic(cmd, cmd));
+                    case DrawOp.Image:
+                        if (!view.Textures.TryGetValue(cmd.Src, out var texture) && view.Textures.Count < 64)
+                            view.Textures[cmd.Src] = texture = new(cmd.Raw, default, "image", cmd.Src, "", "");
+                        if (texture != null) Image(texture, rect, cmd.Fit);
                         break;
+                    case DrawOp.AppIcon:
+                        AppIcon(cmd.Pid, rect);
+                        break;
+                    case DrawOp.Text:
+                    {
+                        string text = UiData.Substitute(cmd.BindKey.Length > 0 && tree.State.TryGetValue(cmd.BindKey, out var bound) ? bound : cmd.Text, context);
+                        string font = cmd.TabularNums ? UiMetrics.MonoFontFamily : (cmd.CustomFont ?? UiMetrics.FontFamily);
+                        g.DrawText(text, rect, color, cmd.Size.Evaluate(tree, 13, 6, 128), (int)cmd.Weight.Evaluate(tree, 400, 100, 900),
+                            cmd.Align, cmd.VAlign, cmd.Wrap, cmd.Ellipsis, fontFamily: font, italic: cmd.Italic);
+                        break;
+                    }
                 }
                 _painted = true;
             }

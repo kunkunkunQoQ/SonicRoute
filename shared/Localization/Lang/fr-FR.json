@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "Autorisez le presse-papiers dans l’appli au premier plan. Texte brut de 4 Ko maximum.",
   "Phone.Mirror.Copied": "Texte copié",
   "Phone.Mirror.Timing": "Encodage / File / Envoi / RTT / Décodage / Affichage",
-  "Phone.Mirror.Lag": "Retard / A-V"
+  "Phone.Mirror.Lag": "Retard / A-V",
+  "Plugin.EditionMismatch": "Ce plugin prend uniquement en charge l'édition {0} (actuelle : {1}).",
+  "Plugin.ArchMismatch": "Ce plugin nécessite l'architecture {0} (hôte actuel : {1}).",
+  "Plugin.HostVersionMismatch": "Ce plugin nécessite SonicRoute {0} ou supérieur (actuel : {1}).",
+  "Plugin.Search": "Rechercher par nom, ID ou résumé",
+  "Plugin.FilterAll": "Tous",
+  "Plugin.OpenData": "Dossier de données",
+  "Plugin.ClearData": "Effacer les données",
+  "Plugin.ClearDataConfirm": "Supprimer le dossier de données privé de ce plugin ? Cette action est irréversible.",
+  "Plugin.NoMatch": "Aucun plugin correspondant",
+  "Plugin.Author": "Auteur"
 }

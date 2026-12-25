@@ -11,6 +11,7 @@ internal sealed class PcmGroupLevel(Func<string?, (float Group, float? Mirror)>?
     private volatile float _value = 1;
     internal PcmFilter? Filter { get; init; }
     internal Func<AndroidPcmSource, string?, IPcmPlayer?>? Player { get; init; }
+    internal Action? Release { get; init; }
     internal (float Group, float? Mirror) Read(string? sink) => read?.Invoke(sink) ?? (_value, null);
     internal string? Bind(string id) => stableSink == null ? id : stableSink(id);
     internal float Value

@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "スマホアプリを前面にしてクリップボードを許可してください。4 KB 以内のプレーンテキストのみ。",
   "Phone.Mirror.Copied": "コピーしました",
   "Phone.Mirror.Timing": "エンコード / 待機 / 送信 / RTT / デコード / 表示",
-  "Phone.Mirror.Lag": "映像滞留 / 音ずれ"
+  "Phone.Mirror.Lag": "映像滞留 / 音ずれ",
+  "Plugin.EditionMismatch": "このプラグインは {0} 版のみ対応しています（現在: {1}）。",
+  "Plugin.ArchMismatch": "このプラグインには {0} アーキテクチャが必要です（現在: {1}）。",
+  "Plugin.HostVersionMismatch": "このプラグインには SonicRoute {0} 以降が必要です（現在: {1}）。",
+  "Plugin.Search": "プラグイン名・ID・概要を検索",
+  "Plugin.FilterAll": "すべて",
+  "Plugin.OpenData": "データフォルダ",
+  "Plugin.ClearData": "データを削除",
+  "Plugin.ClearDataConfirm": "このプラグインのプライベートデータフォルダを削除しますか？元に戻せません。",
+  "Plugin.NoMatch": "一致するプラグインがありません",
+  "Plugin.Author": "作者"
 }

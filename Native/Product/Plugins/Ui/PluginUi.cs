@@ -131,6 +131,13 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         })) throw new IOException();
     }
 
+    internal void EnsureRegistered()
+    {
+        if (_registered) return;
+        _clients = (_clients ?? []).Append(this).OrderBy(c => c.Order).ToArray();
+        _registered = true;
+    }
+
     internal void Apply(PluginFrame f)
     {
         if (f.Type == "osd.show")
@@ -138,11 +145,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
             Send(PluginHost.Reply(f, slot.Host.Notify(slot, f.Text, Environment.TickCount64)));
             return;
         }
-        if (!_registered)
-        {
-            _clients = (_clients ?? []).Append(this).OrderBy(c => c.Order).ToArray();
-            _registered = true;
-        }
+        EnsureRegistered();
         JsonElement data = f.Ui ?? default;
         string id = f.Id ?? "";
         switch (f.Type)
@@ -176,7 +179,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 PluginManifest.Check(PluginManifest.Identifier(id) && PluginCapabilities.AllowsSlot(slot.Manifest, target) &&
                     (_views.ContainsKey(id) || _views.Count < PluginCapabilities.ViewLimit) &&
                     (PluginDeclaration.MultiViewSlot(target) || !_views.Values.Any(v => v.Id != id && v.Slot == target)));
-                bool menuSlot = target is "tray.menu" or "canvas.context_menu" or "group.context_menu" or "device.context_menu";
+                bool menuSlot = target is "tray.menu" or "canvas.context_menu" or "group.context_menu" or "device.context_menu" or "device.presets";
                 var tree = new PluginUiTree(data, Has("audio.analysis"), Has("audio.capture"), allowMenuOnly: menuSlot);
                 var next = new PluginView(this, id, target, tree);
                 if (data.Get("menu") is { ValueKind: JsonValueKind.Array } menuSpec)
@@ -206,6 +209,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                     next.PatchNavigation(nav, initial: true);
                 if (_views.Remove(id, out var old)) old.Dispose();
                 _views.Add(id, next);
+                UpdateVisibilityFlags();
                 _shared = null;
                 Send(new("ui.suspend", Id: id));
                 Host?.PluginViewsChanged();
@@ -218,12 +222,13 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
                 _views.Remove(id);
                 _shared = null;
                 view.Dispose();
+                UpdateVisibilityFlags();
                 Host?.PluginViewsChanged();
                 return;
             case "ui.patch_state":
                 var prior = view.Tree.Root;
                 if (!view.Tree.Patch(data)) return;
-                if (prior != view.Tree.Root) view.ClearImages();
+                if (prior != view.Tree.Root) { view.ClearImages(); UpdateVisibilityFlags(); }
                 slot.Persist(view);
                 break;
             case "ui.scroll":
@@ -313,6 +318,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         if (_clients.Length == 0) _clients = null;
         foreach (var view in _views.Values) view.Dispose();
         _views.Clear();
+        UpdateVisibilityFlags();
         foreach (var tap in _taps.Values) tap.Sink.Dispose();
         _taps.Clear();
         foreach (int key in _keys.Keys) Host.PluginWindow.UnregisterHotkey(key);
@@ -320,6 +326,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         RebuildTheme();
         if (_tokens?.Count > 0) ThemeChanged("removed", slot.Host.CurrentAccent, slot.Manifest.Id);
         RefreshSessions();
+        ResetExternalIfUnused();
         RefreshAnalysis();
         Host?.PluginViewsChanged();
     }

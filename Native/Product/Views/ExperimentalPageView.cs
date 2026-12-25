@@ -682,8 +682,9 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
                 var assignments = config.DeviceNames.Keys.Concat(config.HiddenOutputDevices).Concat(config.HiddenInputDevices)
                     .Concat(prepared.Playback?.Values.SelectMany(selection => selection.Outputs) ?? [])
                     .Concat(config.CaptureForwardGains?.Values.SelectMany(gains => gains.Keys) ?? [])
-                    .Concat(prepared.Rules?.SelectMany(rule => rule.CloneSteps()).Select(step => step.TargetDeviceId) ?? []);
-                int missing = assignments.Where(id => !string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id))
+                    .Concat(prepared.Rules?.SelectMany(rule => rule.CloneSteps())
+                        .Where(step => step.Action != SonicRoute.Core.Models.AutoRuleAction.Plugin).Select(step => step.TargetDeviceId) ?? []);
+                int missing = assignments.Where(id => !string.IsNullOrWhiteSpace(id) && !AudioService.IsSystemDefault(id) && !PluginHost.IsSink(id))
                     .Select(AudioPolicyConfig.UnpackDeviceId).Distinct(StringComparer.OrdinalIgnoreCase).Count(id => !devices.Contains(id));
                 return (Prepared: prepared, MissingDevices: missing);
             }).ConfigureAwait(false);

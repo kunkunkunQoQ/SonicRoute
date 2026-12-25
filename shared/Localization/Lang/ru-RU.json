@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "Разрешите буфер обмена в открытом приложении телефона. Обычный текст до 4 КБ.",
   "Phone.Mirror.Copied": "Текст скопирован",
   "Phone.Mirror.Timing": "Кодирование / Очередь / Запись / RTT / Декодирование / Вывод",
-  "Phone.Mirror.Lag": "Задержка / А-В"
+  "Phone.Mirror.Lag": "Задержка / А-В",
+  "Plugin.EditionMismatch": "Этот плагин поддерживает только редакцию {0} (текущая: {1}).",
+  "Plugin.ArchMismatch": "Этому плагину требуется архитектура {0} (текущая: {1}).",
+  "Plugin.HostVersionMismatch": "Этому плагину требуется SonicRoute {0} или выше (текущая: {1}).",
+  "Plugin.Search": "Поиск по названию, ID или описанию",
+  "Plugin.FilterAll": "Все",
+  "Plugin.OpenData": "Папка данных",
+  "Plugin.ClearData": "Очистить данные",
+  "Plugin.ClearDataConfirm": "Удалить папку личных данных этого плагина? Это действие необратимо.",
+  "Plugin.NoMatch": "Нет подходящих плагинов",
+  "Plugin.Author": "Автор"
 }

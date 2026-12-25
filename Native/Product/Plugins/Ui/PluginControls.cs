@@ -58,8 +58,8 @@ internal sealed partial class PluginPainter
             case "volume_slider":
             case "value_slider":
             case "progress":
-                float min = d.Num("min", 0, -10000, 10000), max = d.Num("max", 100, -10000, 10000);
-                float amount = Slide(Math.Clamp((UiData.Number(value) - min) / Math.Max(.001f, max - min), 0, 1));
+                var (min, max, _, log) = PluginInput.SliderRange(d);
+                float amount = Slide(PluginInput.ValueToRatio(UiData.Number(value, min), min, max, log));
                 if (n.Type == "progress")
                 {
                     var bar = new UiRect(r.X, r.CenterY - 2, r.Width, 4);
@@ -75,9 +75,10 @@ internal sealed partial class PluginPainter
                 break;
             case "tabs":
             case "segmented":
-                if (n.Segments == null) return;
-                int index = Array.FindIndex(n.Segments, s => s.Label == value);
-                UiSegmentedSwitch.DrawTextSegments(g, t, hit, r, n.Segments, EqualWeights.AsSpan(0, n.Segments.Length),
+                var segs = n.ResolveSegments(view.Tree);
+                if (segs is not { Length: > 0 }) return;
+                int index = Array.FindIndex(segs, s => s.Label == value);
+                UiSegmentedSwitch.DrawTextSegments(g, t, hit, r, segs, EqualWeights.AsSpan(0, segs.Length),
                     index, fontSize: size, position: Slide(index));
                 break;
             case "text_input":

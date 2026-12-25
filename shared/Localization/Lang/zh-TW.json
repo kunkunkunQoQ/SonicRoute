@@ -1497,5 +1497,15 @@
   "Phone.Mirror.ClipboardHelp": "請在手機應用程式前景開啟本次投影的剪貼簿權限，使用 4 KB 內的純文字。",
   "Phone.Mirror.Copied": "已複製文字",
   "Phone.Mirror.Timing": "編碼 / 排隊 / 傳送 / 往返 / 解碼 / 呈現",
-  "Phone.Mirror.Lag": "影片積壓 / 音畫偏差"
+  "Phone.Mirror.Lag": "影片積壓 / 音畫偏差",
+  "Plugin.EditionMismatch": "此插件僅支援 {0} 版，目前為 {1} 版。",
+  "Plugin.ArchMismatch": "此插件需要 {0} 架構，目前宿主為 {1}。",
+  "Plugin.HostVersionMismatch": "此插件需要 SonicRoute {0} 或更高版本（目前 {1}）。",
+  "Plugin.Search": "搜尋插件名稱、ID 或簡介",
+  "Plugin.FilterAll": "全部",
+  "Plugin.OpenData": "資料目錄",
+  "Plugin.ClearData": "清除資料",
+  "Plugin.ClearDataConfirm": "刪除此插件的私有資料目錄？此操作無法復原。",
+  "Plugin.NoMatch": "沒有符合的插件",
+  "Plugin.Author": "作者"
 }

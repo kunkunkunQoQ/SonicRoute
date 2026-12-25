@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using SonicRoute.Core;
 using SonicRoute.Core.Interop;
+using SonicRoute.Core.Models;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Ui;
 
@@ -40,7 +41,7 @@ internal sealed partial class PluginUi
                 Publish("foreground", hwnd.ToString(), data: new(Pid: pid > 0 ? pid : null, Hwnd: hwnd, Process: process, WindowTitle: title));
             }
             catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("Plugins.Foreground", ex); }
-            Volatile.Write(ref _fgReading, 0);
+            Interlocked.Exchange(ref _fgReading, 0);
         } while (Volatile.Read(ref _fgDirty) != 0 && Interlocked.Exchange(ref _fgReading, 1) == 0);
     }
 
@@ -68,8 +69,57 @@ internal sealed partial class PluginUi
     private static long _deviceCode;
     private static string? _deviceChange;
 #if SONICROUTE_PHONE
+    private static readonly object ExternalGate = new();
     private static HashSet<string>? _external;
 #endif
+
+    private static void ResetExternalIfUnused()
+    {
+#if SONICROUTE_PHONE
+        if (_clients?.Any(c => c._sub.Topics.Contains("external")) != true)
+            lock (ExternalGate) _external = null;
+#endif
+    }
+
+    private static void SnapshotExternalFor(PluginUi client)
+    {
+#if SONICROUTE_PHONE
+        if (client.Host is not { } host) return;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var current = host.Audio.Apps(true)
+                    .Where(a => a.IsExternal && !PluginHost.IsSource(a) && !a.IsExternalOffline)
+                    .Select(a => a.Identity).ToHashSet();
+                lock (ExternalGate) _external ??= new(current);
+                var sub = client._sub;
+                if (!client.Online || !sub.Topics.Contains("external")) return;
+                foreach (var id in current)
+                {
+                    var data = new PluginEvent(id, Change: "connected");
+                    if (client.Slot.Manifest.Ui?.Events is { } bindings && bindings.TryGetValue("external", out var actionKey))
+                        client.Host?.PostContinuation(() => client.Invoke(actionKey, value: "connected", context: id));
+                    else
+                        client.Send(sub.JsonEvents ? data.Frame("external") : new("event", Node: "external", Value: "connected", Text: id));
+                }
+            }
+            catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Events", ex); }
+        });
+#endif
+    }
+
+    private static AppConfig SnapshotConfigForBackground(ApplicationHost host)
+    {
+        var tcs = new TaskCompletionSource<AppConfig>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (host.TryPost(() =>
+        {
+            try { tcs.TrySetResult(host.Config.Snapshot()); }
+            catch (Exception ex) { tcs.TrySetException(ex); }
+        }) && tcs.Task.Wait(500))
+            return tcs.Task.GetAwaiter().GetResult();
+        return host.Config;
+    }
 
     // Collapse bursts of endpoint and route notifications. No timer or polling.
     internal static void Snapshot(string topic, long code = 0, string? change = null)
@@ -89,20 +139,19 @@ internal sealed partial class PluginUi
         do
         {
             int flags = Interlocked.Exchange(ref _pendingSignals, 0);
-            try
+            if (_clients is { Length: > 0 } clients && clients.FirstOrDefault(c => c.Host != null)?.Host is { } host)
             {
-                if (_clients is { Length: > 0 } clients)
+                if ((flags & 1) != 0)
                 {
-                    var host = clients[0].Host;
-                    var audio = host.Audio;
-                    if ((flags & 1) != 0)
+                    try
                     {
                         long code = Interlocked.Read(ref _deviceCode);
                         string? change = Interlocked.Exchange(ref _deviceChange, null);
-                        var config = host.Config;
+                        int devGen = PluginDisplay.DeviceGeneration;
+                        var config = SnapshotConfigForBackground(host);
                         var render = ProductAudio.Devices(Flow.Render);
                         var capture = ProductAudio.Devices(Flow.Capture);
-                        PluginDisplay.RememberDevices(render, capture);
+                        PluginDisplay.RememberDevices(render, capture, devGen);
                         PluginEndpoint Describe(Flow f, Endpoint d) => new(
                             d.Id, ProductAudio.DeviceName(config, d.Id, d.Name), f.ToString().ToLowerInvariant(),
                             d.Name, !config.IsDeviceShown((EDataFlow)f, d.PreferenceId),
@@ -111,8 +160,13 @@ internal sealed partial class PluginUi
                             .Concat(capture.Select(d => Describe(Flow.Capture, d))).ToArray();
                         Publish("device", code.ToString(), change, new(Code: code, Change: change, Devices: endpoints));
                     }
-                    if ((flags & 6) != 0)
+                    catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Events", ex); }
+                }
+                if ((flags & 6) != 0)
+                {
+                    try
                     {
+                        var audio = host.Audio;
                         var apps = audio.Apps(true);
                         if ((flags & 2) != 0)
                             Publish("route", data: new(Routes: apps.Select(a => new PluginRouteInfo(a.Identity,
@@ -122,16 +176,22 @@ internal sealed partial class PluginUi
                         {
                             var current = apps.Where(a => a.IsExternal && !PluginHost.IsSource(a) && !a.IsExternalOffline)
                                 .Select(a => a.Identity).ToHashSet();
-                            foreach (var id in current.Except(_external ?? [])) Changed("external","connected",id);
-                            foreach (var id in (_external ?? []).Except(current)) Changed("external","disconnected",id);
-                            _external = current;
+                            string[] added, removed;
+                            lock (ExternalGate)
+                            {
+                                added = current.Except(_external ?? []).ToArray();
+                                removed = (_external ?? []).Except(current).ToArray();
+                                _external = current;
+                            }
+                            foreach (var id in added) Changed("external", "connected", id);
+                            foreach (var id in removed) Changed("external", "disconnected", id);
                         }
 #endif
                     }
+                    catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Events", ex); }
                 }
             }
-            catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Events", ex); }
-            Volatile.Write(ref _reading, 0);
+            Interlocked.Exchange(ref _reading, 0);
         } while (Volatile.Read(ref _pendingSignals) != 0 && Interlocked.Exchange(ref _reading, 1) == 0);
     }
 }

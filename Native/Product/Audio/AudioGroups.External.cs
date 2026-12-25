@@ -29,7 +29,8 @@ internal sealed partial class AudioGroups
         return new(Read, CaptureForwardGainPreferences.PersistentOutputId)
         {
             Player = PluginExternal.Create,
-            Filter = (samples, edge) => PluginExternal.Filter(samples, owner, key, analysisKey, edge)
+            Filter = (samples, edge) => PluginExternal.Filter(samples, owner, key, analysisKey, edge),
+            Release = () => PluginExternal.Release(key)
         };
 
         (float Group, float? Mirror) Read(string? sink)
@@ -62,6 +63,7 @@ internal sealed partial class AudioGroups
         _errors.TryRemove(key, out _);
         _sessionErrors.TryRemove(key, out _);
         _inputErrors.TryRemove(key, out _);
+        PluginExternal.Release(key);
     }
 
     private volatile string[] _missingPhones = [];
