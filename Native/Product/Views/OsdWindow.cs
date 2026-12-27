@@ -156,6 +156,7 @@ internal sealed class OsdWindow : LayeredWindow
             if (_alpha != alpha)
             {
                 _alpha = alpha;
+                if (AcrylicActive) SetFrameAlpha(alpha);
                 Invalidate();
             }
             completed?.Invoke();
@@ -209,7 +210,14 @@ internal sealed class OsdWindow : LayeredWindow
         float rest = 1f - t;
         float eased = _fadeTo > _fadeFrom ? 1f - rest * rest * rest : t * t * t;
         byte alpha = (byte)MathF.Round(_fadeFrom + (_fadeTo - _fadeFrom) * eased);
-        changed |= alpha != _alpha;
+        // The acrylic surface already contains full-opacity pixels. A fade only needs a new
+        // layered blend value; release blur near zero on fade-out to avoid a ghost flash.
+        if (AcrylicActive)
+        {
+            SetFrameAlpha(alpha);
+            if (_fadeTo == 0 && alpha < 20) ReleaseAcrylic();
+        }
+        else changed |= alpha != _alpha;
         _alpha = alpha;
         if (t == 1f)
         {
@@ -250,6 +258,7 @@ internal sealed class OsdWindow : LayeredWindow
             _dragWinStartX = LeftPx;
             _dragWinStartY = TopPx;
             _dragging = true;
+            SetAcrylicInteractiveMotion(true);
             if (Handle != 0) ViewNative.SetCapture(Handle);
         }
     }
@@ -284,6 +293,7 @@ internal sealed class OsdWindow : LayeredWindow
     protected override void OnCaptureLost()
     {
         _dragging = false;
+        SetAcrylicInteractiveMotion(false);
     }
 
     protected override bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)
@@ -298,11 +308,16 @@ internal sealed class OsdWindow : LayeredWindow
 
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
-        float alphaFrac = _alpha / 255f;
+        float s = Math.Clamp((float)_config.OsdFontScale, 0.7f, 2f);
+        float baseRadius = UiMetrics.ControlRadius(10f) * s;
+        // Fade the material and foreground together using the layered window blend.
+        bool acrylic = ApplyAcrylic(_theme, baseRadius);
+        float radius = AlignAcrylicRadius(baseRadius, acrylic);
+        SetFrameAlpha(acrylic ? _alpha : (byte)255);
+        g.SetCustomBackdrop(acrylic, _theme);
+        float alphaFrac = acrylic ? 1f : _alpha / 255f;
         if (alphaFrac <= 0.005f) return;
 
-        float s = Math.Clamp((float)_config.OsdFontScale, 0.7f, 2f);
-        float radius = UiMetrics.ControlRadius(10f) * s;
         float padX = 16f * s + 1f;
         float padY = 10f * s + 1f;
 
@@ -313,7 +328,16 @@ internal sealed class OsdWindow : LayeredWindow
             try { if (PluginPainter.Paint(this,g,_theme,surface,replacement,_title+" · "+_text)) return; }
             finally { g.PopOpacityLayer(); }
         }
-        g.FillRoundedRect(surface, radius, _theme.SurfaceBgAlpha.WithAlphaFraction(alphaFrac));
+        if (acrylic)
+        {
+            g.FillRoundedRect(surface, radius, _theme.SurfaceBg.WithAlphaFraction(_theme.AcrylicOpacity));
+            g.FillAcrylicNoise(surface, radius, _theme.IsDark);
+            DrawAcrylicInnerRim(g, _theme, surface, radius, alphaFrac);
+        }
+        else
+        {
+            g.FillRoundedRect(surface, radius, _theme.SurfaceBgAlpha.WithAlphaFraction(alphaFrac));
+        }
         UiColor borderColor = (_adjusting ? _theme.Accent : _theme.Border).WithAlphaFraction(alphaFrac);
         g.DrawRoundedRect(surface, radius, borderColor, _adjusting ? 1.5f : 1f);
 
@@ -432,6 +456,7 @@ internal sealed class OsdWindow : LayeredWindow
     private void CommitDragAdjust()
     {
         _dragging = false;
+        SetAcrylicInteractiveMotion(false);
         ReleasePointerCapture();
 
         float scale = MathF.Max(1f, DpiScale);
@@ -454,6 +479,7 @@ internal sealed class OsdWindow : LayeredWindow
         _adjusting = false;
         _adjustChanged();
         _dragging = false;
+        SetAcrylicInteractiveMotion(false);
         ReleasePointerCapture();
         SetClickThrough(true);
         SetNoActivate(true);
@@ -473,7 +499,7 @@ internal sealed class OsdWindow : LayeredWindow
                 int hPx = Math.Max(1, (int)MathF.Round(heightDip * scale));
                 int cx = Math.Clamp(px, ml, Math.Max(ml, mr - wPx));
                 int cy = Math.Clamp(py, mt, Math.Max(mt, mb - hPx));
-                SetBoundsPx(cx, cy, widthDip, heightDip);
+                SetPanelBoundsPx(cx, cy, widthDip, heightDip);
                 return;
             }
             if (_config.OsdCustomX >= 0 || _config.OsdCustomY >= 0)
@@ -484,7 +510,7 @@ internal sealed class OsdWindow : LayeredWindow
                 int hPx = Math.Max(1, (int)MathF.Round(heightDip * scale));
                 int cx = Math.Clamp((int)MathF.Round(_config.OsdCustomX * scale), ml, Math.Max(ml, mr - wPx));
                 int cy = Math.Clamp((int)MathF.Round(_config.OsdCustomY * scale), mt, Math.Max(mt, mb - hPx));
-                SetBoundsPx(cx, cy, widthDip, heightDip);
+                SetPanelBoundsPx(cx, cy, widthDip, heightDip);
                 return;
             }
         }

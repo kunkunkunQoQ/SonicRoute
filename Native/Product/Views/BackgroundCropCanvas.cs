@@ -116,7 +116,7 @@ internal static class BackgroundCropCanvas
             {
                 DrawPreviewUnderlay(g, t, frame, radius);
                 var destination = image == null ? default : BackgroundPainter.ImageDestination(source, crop, frame);
-                BackgroundPainter.Paint(g, t, image, frame, destination, radius);
+                BackgroundPainter.Paint(g, t, image, frame, destination, radius, acrylic: t.Acrylic);
             }
             if (panel == BackgroundPanel.Main) ThemePageView.DrawMainPreviewControls(g, t, frame, sidebarCollapsed);
 
@@ -220,6 +220,15 @@ internal static class BackgroundCropCanvas
     private static void DrawPreviewUnderlay(D2dTarget g, UiThemePalette t, UiRect bounds, float radius)
     {
         nint mask = radius > 0f ? g.PushRoundedLayer(bounds, radius, allocateLayer: true) : 0;
+        if (t.Acrylic)
+        {
+            // The miniature sits inside the window. Use a smooth underlay instead of
+            // sharp transparency checks, without a second backdrop or desktop capture.
+            g.FillLinearGradientRect(bounds, 0, UiColor.Blend(t.WindowBg, t.Accent, .5),
+                UiColor.Blend(t.WindowBg, t.TextPrimary, .22), horizontal: true);
+            if (mask != 0) g.PopRoundedLayer(mask);
+            return;
+        }
         g.FillRect(bounds, t.WindowBg);
         const float tile = 7f;
         var checker = UiColor.Blend(t.WindowBg, t.TextPrimary, .14);

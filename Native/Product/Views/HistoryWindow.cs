@@ -124,6 +124,11 @@ internal sealed class HistoryWindow : LayeredWindow
 
     protected override void OnDpiChanged(uint newDpi) => Invalidate();
 
+    protected override void OnWindowStateChanged(bool minimized, bool maximized)
+    {
+        if (!minimized) ApplyTheme(UiThemePalette.Resolve(_actions.Config));
+    }
+
     protected override bool HasAnimatedPanelContent => _switches.Running;
 
     protected override bool AdvancePanelContent(long now) => _switches.Advance(now);
@@ -425,7 +430,9 @@ internal sealed class HistoryWindow : LayeredWindow
 
         var t = _theme;
         bool maximized = IsMaximized;
-        float radius = maximized ? 0f : UiMetrics.MainCornerRadius;
+        float baseRadius = maximized ? 0f : UiMetrics.MainCornerRadius;
+        bool acrylic = ApplyAcrylic(t, baseRadius);
+        float radius = AlignAcrylicRadius(baseRadius, acrylic);
         var windowRect = new UiRect(0f, 0f, width, height);
 
         nint layer = 0;
@@ -433,7 +440,9 @@ internal sealed class HistoryWindow : LayeredWindow
 
         // Keep window cleanly legible even if user sets very low main-window opacity
         byte bgAlpha = (byte)Math.Clamp(Math.Max((int)t.WindowBgAlpha.A, 238), 238, 255);
-        g.FillRect(windowRect, t.WindowBg.WithAlpha(bgAlpha));
+        g.FillRect(windowRect, acrylic ? t.WindowBg.WithAlphaFraction(t.PopupAcrylicOpacity) : t.WindowBg.WithAlpha(bgAlpha));
+        if (acrylic) g.FillAcrylicNoise(windowRect, 0f, t.IsDark);
+        g.SetCustomBackdrop(acrylic, t);
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.RenderCompanionBackdrop(g, _actions.Config, t, windowRect, radius);
 #endif
@@ -480,7 +489,13 @@ internal sealed class HistoryWindow : LayeredWindow
         HolidayEffectHost.RenderCompanionForeground(g, _actions.Config, t, windowRect, radius, alreadyClipped: layer != 0);
 #endif
         if (layer != 0) g.PopRoundedLayer(layer);
-        g.DrawRoundedRect(new UiRect(0.5f, 0.5f, width - 1f, height - 1f), radius, t.Border, 1f);
+        if (acrylic)
+        {
+            DrawAcrylicInnerRim(g, t, windowRect, radius);
+            g.DrawRoundedRect(windowRect, radius, t.Border, 1f);
+        }
+        else
+            g.DrawRoundedRect(new UiRect(0.5f, 0.5f, width - 1f, height - 1f), radius, t.Border, 1f);
         if (_switches.Running) RequestAnimationFrame();
     }
 

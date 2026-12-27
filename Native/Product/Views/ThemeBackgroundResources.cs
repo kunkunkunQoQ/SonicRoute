@@ -28,7 +28,7 @@ internal sealed class ThemeBackgroundResources(AppConfig config) : IDisposable
         if (!Guid.TryParseExact(id, "N", out var key)) return null;
         if (!_cleaned) Clean();
         var slot = shared ? _shared : _main;
-        return slot.Get(PathFor(key), Bucket(width), Bucket(height));
+        return slot.Get(key, Bucket(width), Bucket(height));
     }
 
     internal bool TryImport(bool shared, string source, float width, float height, Func<bool> commit, out bool saveFailed)
@@ -60,7 +60,7 @@ internal sealed class ThemeBackgroundResources(AppConfig config) : IDisposable
             saveFailed = !commit();
             if (saveFailed) return false;
             committed = true;
-            (shared ? _shared : _main).Set(target, w, h, image);
+            (shared ? _shared : _main).Set(key, w, h, image);
             image = null;
             Clean();
             return true;
@@ -168,19 +168,22 @@ internal sealed class ThemeBackgroundResources(AppConfig config) : IDisposable
 
     private sealed class ImageSlot : IDisposable
     {
-        private string? _path;
+        // A cached image is looked up on every animated frame. Resolve its
+        // on-disk path only when a new image or a larger decode is needed.
+        private Guid? _key;
         private WicBackgroundImage? _image;
         private int _width, _height;
 
-        internal WicBackgroundImage? Get(string path, int width, int height)
+        internal WicBackgroundImage? Get(Guid key, int width, int height)
         {
-            if (_path != path || (_image is { FullResolution: false } && (width > _width || height > _height)))
+            if (_key != key || (_image is { FullResolution: false } && (width > _width || height > _height)))
             {
-                if (_path == path)
+                if (_key == key)
                 {
                     width = Math.Max(width, _width);
                     height = Math.Max(height, _height);
                 }
+                string path = PathFor(key);
                 WicBackgroundImage? image = null;
                 try
                 {
@@ -189,16 +192,16 @@ internal sealed class ThemeBackgroundResources(AppConfig config) : IDisposable
                 }
                 catch (IOException) { }
                 catch (UnauthorizedAccessException) { }
-                Set(path, width, height, image);
+                Set(key, width, height, image);
             }
             return _image;
         }
 
-        internal void Set(string path, int width, int height, WicBackgroundImage? image)
+        internal void Set(Guid key, int width, int height, WicBackgroundImage? image)
         {
             _image?.Dispose();
             _image = image;
-            _path = path;
+            _key = key;
             _width = width;
             _height = height;
         }
@@ -207,7 +210,7 @@ internal sealed class ThemeBackgroundResources(AppConfig config) : IDisposable
         {
             _image?.Dispose();
             _image = null;
-            _path = null;
+            _key = null;
         }
     }
 }

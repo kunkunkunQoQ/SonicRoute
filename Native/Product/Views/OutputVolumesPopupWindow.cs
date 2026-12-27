@@ -227,8 +227,11 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         var row = _rows.Find(r => output == null ? r.Role == PlaybackRole.Native :
             string.Equals(output, r.Id, StringComparison.OrdinalIgnoreCase));
         if (row == null) return;
-        if (row.Role == PlaybackRole.Mirror && state.Maximum > 0) row.Maximum = state.Maximum;
-        if (_draggingId != row.Id) row.Volume = Math.Clamp(state.Percent, 0, row.Maximum);
+        int maximum = row.Role == PlaybackRole.Mirror && state.Maximum > 0 ? state.Maximum : row.Maximum;
+        int volume = _draggingId == row.Id ? row.Volume : Math.Clamp(state.Percent, 0, maximum);
+        if (row.Maximum == maximum && row.Volume == volume && row.Muted == state.Muted) return;
+        row.Maximum = maximum;
+        row.Volume = volume;
         row.Muted = state.Muted;
         if (IsVisible) Invalidate();
     }
@@ -383,30 +386,33 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         if (hadDrag && IsVisible) Invalidate();
     }
 
+    internal void SetCompanionAcrylicMotion(bool active) => SetAcrylicInteractiveMotion(active);
+
     protected override string GetWindowTitle() => L10n.T("Qp.Output");
 
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
         var outer = new UiRect(0f, 0f, widthDip, heightDip);
-        g.SetCustomBackdrop(_panel?.PaintSharedBackground(g, this, outer, _theme) == true, _theme);
-        if (_panel == null) g.FillRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.WindowBgAlpha);
+        float baseRadius = UiMetrics.QuickPanelCornerRadius;
+        bool acrylic = ApplyAcrylic(_theme, baseRadius);
+        float outerRadius = AlignAcrylicRadius(baseRadius, acrylic);
+        bool customBackdrop = _panel?.PaintSharedBackground(g, this, outer, _theme)
+            ?? BackgroundPainter.Paint(g, _theme, null, outer, default, outerRadius, acrylic: acrylic);
+        g.SetCustomBackdrop(customBackdrop, _theme);
 #if SONICROUTE_HOLIDAYS
-        HolidayEffectHost.RenderCompanionBackdrop(g, _config, _theme, outer, UiMetrics.QuickPanelCornerRadius);
+        HolidayEffectHost.RenderCompanionBackdrop(g, _config, _theme, outer, outerRadius);
 #endif
-        g.DrawRoundedRect(outer, UiMetrics.QuickPanelCornerRadius, _theme.Border, 1f);
+        if (acrylic) DrawAcrylicInnerRim(g, _theme, outer, outerRadius);
+        g.DrawRoundedRect(outer, outerRadius, _theme.Border, 1f);
 
         const float padX = 14f;
         const float padY = 12f;
 
         var headerRect = new UiRect(padX, padY, widthDip - padX * 2f, 24f);
-        if (g.HasCustomBackdrop)
-            g.FillRoundedRect(headerRect.Deflate(-5f, -3f), 8f, _theme.WindowBgAlpha.WithAlphaFraction(.52f));
         g.DrawText(_title ?? L10n.T("Qp.Output"), headerRect, _theme.TextSecondary, 12.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         var listRect = new UiRect(padX, headerRect.Bottom + 8f, widthDip - padX * 2f, MathF.Max(20f, heightDip - headerRect.Bottom - 8f - padY));
-        if (g.HasCustomBackdrop)
-            g.FillRoundedRect(listRect.Deflate(-5f, -3f), 8f, _theme.WindowBgAlpha.WithAlphaFraction(.52f));
         _scroll.ViewportHeight = listRect.Height;
         _scroll.ContentHeight = _rows.Count * UiMetrics.OutputPopupRowHeight;
         _scroll.Clamp();
@@ -415,12 +421,12 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         {
             g.DrawText(L10n.T("Ov.NoDevice"), listRect, _theme.TextSecondary, 12.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
 #if SONICROUTE_HOLIDAYS
-            HolidayEffectHost.RenderCompanionForeground(g, _config, _theme, outer, UiMetrics.QuickPanelCornerRadius);
+            HolidayEffectHost.RenderCompanionForeground(g, _config, _theme, outer, outerRadius);
 #endif
             return;
         }
 
-        float rowW = _scroll.MaxOffset > 0.5f ? listRect.Width - UiMetrics.ScrollBarWidth - 4f : listRect.Width;
+        float rowW = listRect.Width;
         string defaultBadge = L10n.T("Qp.DefaultOutputBadge");
         float badgeWidth = Math.Clamp(MathF.Ceiling(D2dSharedContext.Instance.MeasureText(defaultBadge, UiMetrics.FontFamily,
             10f, 600, rowW, 17f, false).Width) + 12f, 42f, MathF.Max(42f, rowW * .45f));
@@ -487,15 +493,17 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         _hit.PopClip();
         g.PopClip();
 
-        _scroll.Draw(g, _theme, _hit, "ov.scroll", listRect);
+        // Keep the slider and percentage fixed. The right padding owns the entire scroll hit area.
+        var scrollViewport = listRect with { Width = listRect.Width + padX };
+        _scroll.Draw(g, _theme, _hit, "ov.scroll", scrollViewport, trackWidth: padX);
 #if SONICROUTE_HOLIDAYS
-        HolidayEffectHost.RenderCompanionForeground(g, _config, _theme, outer, UiMetrics.QuickPanelCornerRadius);
+        HolidayEffectHost.RenderCompanionForeground(g, _config, _theme, outer, outerRadius);
 #endif
     }
 
     protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
     {
-        if (leftDown && _scroll.DragMove(yDip)) { Invalidate(); return; }
+        if (leftDown && DragScroll(_scroll, yDip)) return;
         if (leftDown && _draggingId != null)
         {
             int idx = _rows.FindIndex(r => r.Id == _draggingId);
@@ -678,8 +686,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         var hit = _hit.HitTest(xDip, yDip);
         int step = Math.Clamp(_config.VolumeStep, 1, 20);
         if (hit is { } item && AdjustSlider(item.Id, delta > 0 ? step : -step)) return;
-        _scroll.OnWheel(delta);
-        Invalidate();
+        if (_scroll.OnWheel(delta)) Invalidate();
     }
 
     private void SetAccessibleVolume(string id, double value) => AdjustSlider(id, (int)Math.Round(value), absolute: true);
@@ -689,10 +696,11 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         if (!id.StartsWith("ov.vol:", StringComparison.Ordinal) || !TryGetDeviceIndex(id.AsSpan(7), out int index)) return false;
         var row = _rows[index];
         if (!row.Available) return false;
+        int previous = row.Volume;
         row.Volume = Math.Clamp(absolute ? value : row.Volume + value, 0, row.Maximum);
         QueueDeviceVolume(row.Id, row.Volume);
         if (_app == null) _onEndpointStateChanged?.Invoke(row.Id, row.Volume, null);
-        Invalidate();
+        if (row.Volume != previous) Invalidate();
         return true;
     }
 

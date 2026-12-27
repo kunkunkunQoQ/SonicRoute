@@ -9,6 +9,7 @@ internal abstract unsafe partial class LayeredWindow
     private LayeredWindow? _dockOwner;
     private int _frameX, _frameY;
     private byte _frameAlpha = 255;
+    protected void SetFrameAlpha(byte alpha) => _frameAlpha = alpha;
     private bool _panelPresentation, _panelClosing;
     private nint _frameMonitor;
     private long _frameInterval;
@@ -220,13 +221,14 @@ internal abstract unsafe partial class LayeredWindow
             return;
         }
 
+        byte oldAlpha = _frameAlpha;
         bool paintWasPending = _paintPending;
         bool contentChanged = !closing && AdvancePanelContent(now);
         if (!_visible || IsMinimized) return;
         bool interactionChanged = !closing && InputMap is { } map && map.AdvanceInteraction(now);
         contentChanged |= interactionChanged || PluginInput?.Animating == true;
         int oldX = _frameX, oldY = _frameY;
-        bool positionChanged = _panelPresentation && RecordPanelFrame();
+        bool presentationChanged = _panelPresentation ? RecordPanelFrame() : oldAlpha != _frameAlpha;
         bool redraw = contentChanged || _paintPending;
         if (redraw)
         {
@@ -234,7 +236,12 @@ internal abstract unsafe partial class LayeredWindow
                 && WasHolidayOnlyAdvance && ActiveEditor is not { IsOpen: true };
             DrawSurface(WidthPx, HeightPx, holidayOnly: holidayOnly);
         }
-        if (positionChanged || redraw) PresentCurrentFrame();
+        if (presentationChanged || redraw)
+        {
+            // Release SWCA blur near zero opacity while closing to prevent a ghost blur flash before hide.
+            if (closing && _frameAlpha < 20 && AcrylicActive) ReleaseAcrylic();
+            PresentCurrentFrame();
+        }
         if (!moving && !closing && !HasAnimatedPanelContent && PluginInput?.Animating != true && InputMap?.HasInteractionAnimation != true)
             CancelAnimationFrame();
         else if (oldX != _frameX || oldY != _frameY) UpdateFrameMonitor();

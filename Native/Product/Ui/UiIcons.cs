@@ -78,6 +78,7 @@ internal enum UiIcon
     Minus,
     MicMuted,
     Unlink,
+    Acrylic,
 }
 
 /// <summary>
@@ -141,6 +142,7 @@ internal static class UiIcons
         UiIcon.Sun => "M12,6 A6,6 0 1 0 12,18 A6,6 0 1 0 12,6 M12,0 L12,3 M12,21 L12,24 M0,12 L3,12 M21,12 L24,12 M3,3 L5,5 M19,19 L21,21 M3,21 L5,19 M19,5 L21,3",
         UiIcon.Moon => "M17,2 A10,10 0 1 0 22,17 A10,10 0 0 1 17,2 Z",
         UiIcon.Palette => "M12,2 A10,10 0 1 0 12,22 Q16,22 14,18 Q12,15 17,15 Q23,15 22,10 Q21,2 12,2 Z M7,7 L7.1,7 M12,5 L12.1,5 M17,8 L17.1,8 M6,12 L6.1,12",
+        UiIcon.Acrylic => "M2,8 L12,3 L22,8 L12,13 Z M2,12 L12,17 L22,12 M2,16 L12,21 L22,16",
         UiIcon.Transparency => "M2,2 L10,2 L10,10 L2,10 Z M14,2 L22,2 L22,10 L14,10 Z M2,14 L10,14 L10,22 L2,22 Z M14,14 L22,14 L22,22 L14,22 Z M7,12 L11,16 L18,8",
         UiIcon.ChevronDown => "M5,9 L12,16 L19,9",
         UiIcon.Headphones => "M3,13 L3,10 A9,9 0 0 1 21,10 L21,13 M3,12 L6,12 L6,21 L3,21 Z M18,12 L21,12 L21,21 L18,21 Z",

@@ -102,9 +102,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
-        var outer = new UiRect(1f, 1f, widthDip - 2f, heightDip - 2f);
-        g.FillRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.Border, 1f);
+        DrawPopupSurface(g, _theme, widthDip, heightDip, UiMetrics.ControlRadius(9));
         var track = new UiRect(Pad, Pad, widthDip - 2f * Pad, TrackHeight);
         if (track.IsEmpty) return;
         if (_track != track)

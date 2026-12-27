@@ -69,7 +69,10 @@ internal sealed partial class QuickPanelWindow
             }
         }
         if (image == null) g.ReleaseBackgroundBindings();
-        return BackgroundPainter.Paint(g, theme, image, viewport, destination, UiMetrics.QuickPanelCornerRadius, alreadyClipped);
+        float baseRadius = UiMetrics.QuickPanelCornerRadius;
+        bool acrylic = panel.ApplyAcrylic(theme, baseRadius);
+        float radius = LayeredWindow.AlignAcrylicRadius(baseRadius, acrylic);
+        return BackgroundPainter.Paint(g, theme, image, viewport, destination, radius, alreadyClipped, acrylic);
     }
 
     private UiRect LocalSurface(LayeredWindow window, float width, float height) =>
@@ -143,7 +146,9 @@ internal sealed partial class QuickPanelWindow
         float scale = dpi / 96f;
         float height = Math.Clamp(config.QuickPanelHeight, UiMetrics.QuickPanelMinHeight, UiMetrics.QuickPanelMaxHeight);
         height = MathF.Min(height, MathF.Max(240f, (bottom - top) / scale - 16f));
-        int w = (int)MathF.Round(UiMetrics.QuickPanelWindowWidth * scale), h = (int)MathF.Round(height * scale);
+        float panelWidth = UiThemePalette.Resolve(config).Acrylic
+            ? UiMetrics.QuickPanelSurfaceWidth : UiMetrics.QuickPanelWindowWidth;
+        int w = (int)MathF.Round(panelWidth * scale), h = (int)MathF.Round(height * scale);
         if (!custom)
         {
             px = right - w - (int)MathF.Round(12f * scale);

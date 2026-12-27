@@ -376,7 +376,8 @@ namespace SonicRoute.Core
         public bool TrayWheelEverywhere { get; set; } = false;
         /// <summary>暂停托盘区域滚轮音量和Alt设备切换，保存后跨重启生效；不影响全局快捷键。</summary>
         public bool TrayWheelPaused { get; set; } = false;
-        /// <summary>窗口/面板背景透明度（60–100，默认 85：适当通透、保持可读）。</summary>
+        public bool AcrylicEnabled { get; set; } = true;
+        /// <summary>窗口/面板背景不透明度（0–100，默认 85）。</summary>
         public int BackgroundOpacity { get; set; } = 85;
         public string? MainBackgroundImage { get; set; }
         public string? SharedBackgroundImage { get; set; }

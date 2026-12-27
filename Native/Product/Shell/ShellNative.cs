@@ -88,6 +88,8 @@ internal static unsafe partial class ShellNative
     [LibraryImport("wtsapi32")] internal static partial int WTSUnRegisterSessionNotification(nint window);
     [LibraryImport("user32", SetLastError = true)] internal static partial nint RegisterDeviceNotificationW(nint window, in DeviceFilter filter, uint flags);
     [LibraryImport("user32")] internal static partial int UnregisterDeviceNotification(nint notification);
+    [LibraryImport("user32", SetLastError = true)] internal static partial nint RegisterPowerSettingNotification(nint recipient, in Guid powerSettingGuid, uint flags);
+    [LibraryImport("user32")] internal static partial int UnregisterPowerSettingNotification(nint handle);
     [LibraryImport("user32")] internal static partial nint GetForegroundWindow();
     [LibraryImport("user32", SetLastError = true)] internal static partial nint SetWindowsHookExW(int kind, delegate* unmanaged[Stdcall]<int, nuint, nint, nint> callback, nint module, uint thread);
     [LibraryImport("user32")] internal static partial int UnhookWindowsHookEx(nint hook);

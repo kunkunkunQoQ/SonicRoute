@@ -88,6 +88,28 @@ internal static class Program
             "canvas save preserves legacy settings");
     }
 
+    private static void AcrylicConfig()
+    {
+        using var old = JsonDocument.Parse("{}");
+        var config = ConfigService.ReadTransferConfig(old.RootElement);
+        Check(new AppConfig().AcrylicEnabled && config.AcrylicEnabled, "acrylic defaults on for new and legacy configurations");
+        config.MainBackgroundImage = Guid.NewGuid().ToString("N");
+        config.SharedBackgroundImage = Guid.NewGuid().ToString("N");
+        config.MainBackgroundPosition = new BackgroundImagePosition(.25f, -.5f);
+        config.BackgroundOpacity = 37;
+        foreach (bool enabled in new[] { true, false })
+        {
+            config.AcrylicEnabled = enabled;
+            using var json = JsonDocument.Parse(ConfigService.SerializeTransferConfig(config));
+            var restored = ConfigService.ReadTransferConfig(json.RootElement);
+            Check(restored.AcrylicEnabled == enabled && restored.BackgroundOpacity == 37 &&
+                restored.MainBackgroundImage == config.MainBackgroundImage &&
+                restored.SharedBackgroundImage == config.SharedBackgroundImage &&
+                restored.MainBackgroundPosition == config.MainBackgroundPosition,
+                "background images, crop and opacity survive transfer with acrylic=" + enabled);
+        }
+    }
+
     private static void CaptureIsolationConfig()
     {
         var config = new AppConfig();
@@ -212,6 +234,7 @@ internal static class Program
             Directory.CreateDirectory(_directory);
             CanvasLayouts();
             CaptureIsolationConfig();
+            AcrylicConfig();
             if (args.Length == 0 || args[0] != "--canvas-layouts")
             {
                 History().GetAwaiter().GetResult();

@@ -31,7 +31,8 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
     private uint activateMessage, taskbarMessage;
     private bool comEntered, classRegistered, closing, disposed;
     private nuint nextTimer;
-    private nint deviceRegistration;
+    private nint deviceRegistration, powerSavingRegistration;
+    private static readonly Guid PowerSavingStatusGuid = new(0xe00958c0, 0xc213, 0x4ace, 0xac, 0x77, 0xfe, 0xcc, 0xed, 0x2e, 0xee, 0xa5);
     private global::SonicRoute.ForegroundChangeSource? foreground;
     private IDisposable? pendingClick;
     private bool doubleClick;
@@ -222,6 +223,14 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
             }
         }
         const ShellInterest broadcast = ShellInterest.Theme | ShellInterest.Power | ShellInterest.Time;
+        bool wantPower = flags.HasFlag(ShellInterest.Power);
+        if (wantPower && powerSavingRegistration == 0)
+            powerSavingRegistration = Win.RegisterPowerSettingNotification(Handle, in PowerSavingStatusGuid, 0);
+        else if (!wantPower && powerSavingRegistration != 0)
+        {
+            Win.UnregisterPowerSettingNotification(powerSavingRegistration);
+            powerSavingRegistration = 0;
+        }
         Interest = (Interest & ~broadcast) | (flags & broadcast);
     }
 

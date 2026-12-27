@@ -321,9 +321,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
-        var outer = new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f);
-        g.FillRoundedRect(outer, UiMetrics.MenuCornerRadius, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, UiMetrics.MenuCornerRadius, _theme.Border, 1f);
+        DrawPopupSurface(g, _theme, widthDip, heightDip, UiMetrics.MenuCornerRadius);
 
         bool anyLeftCol = false;
         foreach (var it in _items)

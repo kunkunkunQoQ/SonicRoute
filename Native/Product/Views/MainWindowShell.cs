@@ -646,10 +646,13 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         else _pageAnimationAt = 0;
     }
 
+    private float MainWindowCornerRadius => IsMaximized ? 0f : UiMetrics.MainCornerRadius;
+
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
-        bool maximized = IsMaximized;
-        float radius = maximized ? 0f : UiMetrics.MainCornerRadius;
+        float baseRadius = MainWindowCornerRadius;
+        bool acrylic = ApplyAcrylic(_theme, baseRadius);
+        float radius = AlignAcrylicRadius(baseRadius, acrylic);
         var windowRect = new UiRect(0f, 0f, widthDip, heightDip);
         bool isApps = _currentTab == MainNavTab.Apps;
 
@@ -670,7 +673,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
                 fastDock.RenderOverlay(g, _theme);
             if (holiday.NeedsAnimation) RequestAnimationFrame();
             if (fastLayer != 0) g.PopRoundedLayer(fastLayer);
-            g.DrawRoundedRect(new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f), radius, _theme.Border, 1f);
+            DrawMainWindowBorder(g, windowRect, radius, acrylic);
             UsedUiLayerCache = true;
             return;
         }
@@ -734,7 +737,20 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         if (layer != 0) g.PopRoundedLayer(layer);
 
-        g.DrawRoundedRect(new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f), radius, _theme.Border, 1f);
+        DrawMainWindowBorder(g, windowRect, radius, acrylic);
+    }
+
+    private void DrawMainWindowBorder(D2dTarget g, UiRect windowRect, float radius, bool acrylic)
+    {
+        if (acrylic)
+        {
+            DrawAcrylicInnerRim(g, _theme, windowRect, radius);
+            g.DrawRoundedRect(windowRect, radius, _theme.Border, 1f);
+        }
+        else
+        {
+            g.DrawRoundedRect(new UiRect(0.5f, 0.5f, windowRect.Width - 1f, windowRect.Height - 1f), radius, _theme.Border, 1f);
+        }
     }
 
     private void RenderMainUiContent(D2dTarget g, float widthDip, float heightDip, bool isApps)
@@ -780,13 +796,8 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             : null;
         var destination = image == null ? default : BackgroundPainter.ImageDestination(bounds, bounds, bounds,
             image.AspectRatio, panelPosition: crop);
-        g.SetCustomBackdrop(BackgroundPainter.Paint(g, _theme, image, bounds, destination, radius, alreadyClipped), _theme);
-    }
-
-    private void DrawNavigationBackdrop(D2dTarget g, UiRect bounds)
-    {
-        if (g.HasCustomBackdrop)
-            g.FillRect(bounds, _theme.WindowBgAlpha.WithAlphaFraction(.58f));
+        g.SetCustomBackdrop(BackgroundPainter.Paint(g, _theme, image, bounds, destination, radius, alreadyClipped,
+            ApplyAcrylic(_theme, MainWindowCornerRadius)), _theme);
     }
 
     private void DrawNavigation(D2dTarget g, UiRect bounds)
@@ -794,7 +805,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         if (bounds.Width <= 0.5f) return;
         g.PushClip(bounds);
         _hit.PushClip(bounds);
-        DrawNavigationBackdrop(g, bounds);
         _navigationBounds = bounds;
         LayoutThemeSwitch(bounds);
         if (_layoutBuiltins != BuiltinCount) ResetNavigationMotion();
@@ -977,7 +987,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         if (leftDown && _navScroll?.Dragging == true)
         {
-            if (_navScroll.DragMove(yDip)) Invalidate();
+            DragScroll(_navScroll, yDip);
             return;
         }
         string? previousHover = _hit.Hovered?.Id;
@@ -1193,7 +1203,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         if (!horizontal && _navScroll is { MaxOffset: > 0 } scroll && _navigationBounds.Contains(xDip, yDip) && yDip < _themeSwitchBounds.Y)
         {
-            scroll.OnWheel(delta);
+            if (!scroll.OnWheel(delta)) return;
             _hit.ClearHover();
             UpdateNavigationPointer();
             Invalidate();

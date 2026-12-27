@@ -156,9 +156,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
-        var outer = new UiRect(1f, 1f, widthDip - 2f, heightDip - 2f);
-        g.FillRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, UiMetrics.ControlRadius(9), _theme.Border, 1f);
+        DrawPopupSurface(g, _theme, widthDip, heightDip, UiMetrics.ControlRadius(9));
 
         var view = new UiRect(Pad, Pad, widthDip - Pad * 2f, heightDip - Pad * 2f);
         _scroll.ViewportHeight = view.Height;
@@ -201,7 +199,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
     {
-        if (leftDown && _scroll.DragMove(yDip)) { Invalidate(); return; }
+        if (leftDown && DragScroll(_scroll, yDip)) return;
         _hit.UpdateHover(xDip, yDip);
         int idx = HitChoiceIndex(xDip, yDip);
         if (idx != _hoverIndex)
@@ -259,8 +257,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
 
     protected override void OnMouseWheel(float xDip, float yDip, float delta, bool horizontal)
     {
-        _scroll.OnWheel(delta);
-        Invalidate();
+        if (_scroll.OnWheel(delta)) Invalidate();
     }
 
     protected override bool OnKeyDown(int vk, bool ctrl, bool shift, bool alt)

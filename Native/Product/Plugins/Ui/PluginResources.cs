@@ -149,9 +149,7 @@ internal sealed class PluginConfirmWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
-        var outer = new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f);
-        g.FillRoundedRect(outer, UiMetrics.CardCornerRadius, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, UiMetrics.CardCornerRadius, _theme.Border, 1f);
+        DrawPopupSurface(g, _theme, widthDip, heightDip, UiMetrics.CardCornerRadius);
 
         g.DrawText(_title, new(Pad, Pad, widthDip - 2 * Pad - 28f, 24f), _theme.TextPrimary, 14f, 600);
         UiPrimitives.DrawGhostIconButton(g, _theme, _hit, "confirm.close", new(widthDip - Pad - 24f, Pad, 24f, 24f), UiIcon.Close);
@@ -304,9 +302,7 @@ internal sealed class PluginPromptWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
-        var outer = new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f);
-        g.FillRoundedRect(outer, UiMetrics.CardCornerRadius, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, UiMetrics.CardCornerRadius, _theme.Border, 1f);
+        DrawPopupSurface(g, _theme, widthDip, heightDip, UiMetrics.CardCornerRadius);
 
         g.DrawText(_title, new(Pad, Pad, widthDip - 2 * Pad - 28f, 24f), _theme.TextPrimary, 14f, 600);
         UiPrimitives.DrawGhostIconButton(g, _theme, _hit, "prompt.close", new(widthDip - Pad - 24f, Pad, 24f, 24f), UiIcon.Close);

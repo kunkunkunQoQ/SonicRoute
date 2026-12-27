@@ -306,10 +306,12 @@ internal sealed class UiScrollState
 
     public void Clamp() => Offset = Math.Clamp(Offset, 0f, MaxOffset);
 
-    public void OnWheel(float deltaSteps)
+    public bool OnWheel(float deltaSteps)
     {
+        float before = Offset;
         Offset -= deltaSteps * 48f;
         Clamp();
+        return Offset != before;
     }
 
     public void EnsureVisible(float itemTop, float itemBottom, float padding = 8f)
@@ -482,7 +484,9 @@ internal static class UiPrimitives
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, active ? true : null, enabled);
-        UiColor Surface(UiColor c) => translucent ? BackgroundPainter.CardSurface(g, c.WithAlpha(t.SurfaceBgAlpha.A)) : c;
+        UiColor Surface(UiColor c) => translucent
+            ? BackgroundPainter.CardSurface(g, t.Acrylic ? c : c.WithAlpha(t.SurfaceBgAlpha.A))
+            : c;
         float r = UiMetrics.ControlRadius(radius ?? UiMetrics.ButtonCornerRadius);
         UiColor bg = active ? t.NavSelected : enabled
             ? hit.InteractionColor(id, Surface(t.SurfaceBg), Surface(t.SurfaceAlt), Surface(t.NavHover), keepInstantHover: true) : Surface(t.SurfaceBg);

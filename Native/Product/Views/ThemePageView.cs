@@ -72,7 +72,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float hintH = D2dSharedContext.Instance.MeasureText(pageHint, UiMetrics.FontFamily, 11.5f, 400, contentRect.Width, 60f, wrap: true).Height;
 
         float cardWidthWithScrollbar = contentRect.Width - UiMetrics.ScrollBarWidth - 4f;
-        var accent = MeasureAccentCard(cardWidthWithScrollbar - 2f * AccentCardInset);
+        string? acrylicStatus = ResolveAcrylicStatusText(cfg, t);
+        var accent = MeasureAccentCard(cardWidthWithScrollbar - 2f * AccentCardInset, acrylicStatus);
         float card1H = accent.Height + 2f * AccentCardVerticalInset;
         var behavior = MeasureBehaviorCard(cardWidthWithScrollbar - 2f * AccentCardInset);
         float card2H = behavior.Height + 2f * AccentCardVerticalInset;
@@ -85,7 +86,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float w = _scroll.MaxOffset > 0.5f ? cardWidthWithScrollbar : contentRect.Width;
         if (_scroll.MaxOffset <= 0.5f)
         {
-            accent = MeasureAccentCard(w - 2f * AccentCardInset);
+            accent = MeasureAccentCard(w - 2f * AccentCardInset, acrylicStatus);
             card1H = accent.Height + 2f * AccentCardVerticalInset;
             behavior = MeasureBehaviorCard(w - 2f * AccentCardInset);
             card2H = behavior.Height + 2f * AccentCardVerticalInset;
@@ -125,8 +126,22 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     private const float AccentPreviewGap = 18f;
     private const float AccentButtonHeight = 34f;
     private const float AccentButtonFont = 12.5f;
-    private const float AccentLeftHeight = 180f;
+    private const float AcrylicRowHeight = 36f;
+    private const float AcrylicStatusExtraHeight = 10f;
+    private const float AccentLeftHeight = 180f + AcrylicRowHeight;
     private const float AccentPreviewBelowHeight = 172f;
+
+    private static string? ResolveAcrylicStatusText(AppConfig cfg, UiThemePalette t) =>
+        LayeredWindow.GetAcrylicInactiveReason(cfg, t) switch
+        {
+            AcrylicUnavailableReason.UnsupportedOs => L10n.T("Th.AcrylicStatusWin11"),
+            AcrylicUnavailableReason.TransparencyOff => L10n.T("Th.AcrylicStatusTransparencyOff"),
+            AcrylicUnavailableReason.BatterySaver => L10n.T("Th.AcrylicStatusBatterySaver"),
+            AcrylicUnavailableReason.RemoteSession => L10n.T("Th.AcrylicStatusRemote"),
+            AcrylicUnavailableReason.HighContrast => L10n.T("Th.AcrylicStatusHighContrast"),
+            AcrylicUnavailableReason.OpaqueOpacity => L10n.T("Th.AcrylicStatusOpaque"),
+            _ => null,
+        };
 
     private static readonly (string Id, UiColor Color, string Hex)[] QuickAccentSwatches =
     [
@@ -140,9 +155,10 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     ];
 
     private readonly record struct AccentSizing(string PickLabel, string MainLabel, string QuickLabel,
-        PreviewTabsSizing PreviewTabs, float PickerWidth, float PreviewWidth, bool PreviewBelow, float Height);
+        PreviewTabsSizing PreviewTabs, float PickerWidth, float PreviewWidth, bool PreviewBelow,
+        float LeftHeight, float Height, string? AcrylicStatus);
 
-    private static AccentSizing MeasureAccentCard(float width)
+    private static AccentSizing MeasureAccentCard(float width, string? acrylicStatus)
     {
         string pick = L10n.T("Th.ChooseColor");
         string main = L10n.T("Th.PreviewMain");
@@ -159,8 +175,9 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         bool previewBelow = roomForPreview < minPreviewWidth;
         float previewWidth = previewBelow ? width
             : Math.Clamp(width * 0.39f, minPreviewWidth, MathF.Min(304f, roomForPreview));
-        float height = previewBelow ? AccentLeftHeight + AccentPreviewGap + AccentPreviewBelowHeight : AccentLeftHeight;
-        return new(pick, main, quick, tabs, pickerWidth, previewWidth, previewBelow, height);
+        float leftHeight = AccentLeftHeight + (string.IsNullOrEmpty(acrylicStatus) ? 0f : AcrylicStatusExtraHeight);
+        float height = previewBelow ? leftHeight + AccentPreviewGap + AccentPreviewBelowHeight : leftHeight;
+        return new(pick, main, quick, tabs, pickerWidth, previewWidth, previewBelow, leftHeight, height, acrylicStatus);
     }
 
     private void RenderAccentCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AccentSizing sizing, AppConfig cfg)
@@ -246,8 +263,19 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         RenderBackgroundButton(g, t, hit, mainSlot, sizing.MainLabel, shared: false);
         RenderBackgroundButton(g, t, hit, quickSlot, sizing.QuickLabel, shared: true);
 
-        // --- Row 3: Integrated Compact Opacity Slider ---
-        float sepY = bgRowY + AccentButtonHeight + 10f;
+        float glassRowH = AcrylicRowHeight + (string.IsNullOrEmpty(sizing.AcrylicStatus) ? 0f : AcrylicStatusExtraHeight);
+        var glassRow = new UiRect(inner.X, bgRowY + AccentButtonHeight + 6f, leftWidth, glassRowH);
+        string glassLabel = L10n.T("Th.Acrylic");
+        string glassTooltip = string.IsNullOrEmpty(sizing.AcrylicStatus)
+            ? L10n.T("Th.AcrylicHint")
+            : L10n.T("Th.AcrylicHint") + "\n" + sizing.AcrylicStatus;
+        DrawToggleRow(g, t, hit, "th.acrylic", glassRow, glassLabel, sizing.AcrylicStatus, cfg.AcrylicEnabled,
+            ToggleAcrylic, glassTooltip, UiIcon.Acrylic, mutedIcon: !string.IsNullOrEmpty(sizing.AcrylicStatus));
+        string glassAccessible = string.IsNullOrEmpty(sizing.AcrylicStatus)
+            ? glassLabel : $"{glassLabel} · {sizing.AcrylicStatus}";
+        hit.DescribeControl("th.acrylic", glassRow, glassAccessible, UiAccessibleRole.CheckBox, cfg.AcrylicEnabled, true);
+
+        float sepY = glassRow.Bottom + 4f;
         g.DrawLine(inner.X, sepY, inner.X + leftWidth, sepY, t.Border, 1f, roundCaps: false);
 
         float opRowY = sepY + 9f;
@@ -275,7 +303,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         // --- Right Column (or Below): Live Theme Preview ---
         var prevRect = sizing.PreviewBelow
             ? new UiRect(inner.X, inner.Bottom - AccentPreviewBelowHeight, inner.Width, AccentPreviewBelowHeight)
-            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, AccentLeftHeight);
+            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, sizing.LeftHeight);
         RenderThemePreview(g, t, hit, prevRect, sizing.PreviewTabs);
     }
 
@@ -1041,12 +1069,26 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         _actions.CommitSettings(notify: true);
     }
 
+    private void ToggleAcrylic()
+    {
+        var cfg = _actions.Config;
+        cfg.AcrylicEnabled = !cfg.AcrylicEnabled;
+        if (!_actions.CommitSettings()) return;
+        if (cfg.AcrylicEnabled) LayeredWindow.ResetAcrylicAvailability();
+        _actions.NotifyThemeChanged();
+    }
+
     private void DrawToggleRow(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect,
-        string label, string? hint, bool isChecked, Action onToggle, string? tooltip = null)
+        string label, string? hint, bool isChecked, Action onToggle, string? tooltip = null, UiIcon? icon = null, bool mutedIcon = false)
     {
         hit.Add(id, rect, UiCursorKind.Hand, tooltip);
         _clicks[id] = onToggle;
+        if (icon is { } glyph)
+        {
+            g.DrawIcon(glyph, new UiRect(rect.X, rect.CenterY - 7f, 14f, 14f), mutedIcon ? t.TextSecondary : t.Accent, 1.7f);
+            rect = rect.Deflate(20f, 0f, 0f, 0f);
+        }
         float textW = MathF.Max(60f, rect.Width - 46f);
         if (string.IsNullOrEmpty(hint))
         {
@@ -1055,10 +1097,11 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         }
         else
         {
-            g.DrawText(label, new UiRect(rect.X, rect.Y, textW, 20f), t.TextPrimary, 12.5f, 400);
-            g.DrawText(hint, new UiRect(rect.X, rect.Y + 20f, textW, 18f), t.TextSecondary, 11.5f, 400);
+            float blockTop = rect.Y + MathF.Max(0f, (rect.Height - 38f) * 0.5f);
+            g.DrawText(label, new UiRect(rect.X, blockTop, textW, 20f), t.TextPrimary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+            g.DrawText(hint, new UiRect(rect.X, blockTop + 20f, textW, 18f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
         }
-        UiPrimitives.DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked);
+        UiPrimitives.DrawSwitch(g, t, hit, id, new UiRect(rect.Right - 36f, rect.CenterY - 12f, 34f, 24f), isChecked, tooltip: tooltip);
     }
 
     public bool OnPointerMove(float x, float y, bool leftDown)

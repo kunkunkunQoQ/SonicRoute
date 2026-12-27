@@ -52,15 +52,23 @@ internal static class BackgroundPainter
         ? Math.Clamp(2f * offset / travel - 1f, -1f, 1f) : 0f;
 
     internal static bool Paint(D2dTarget g, UiThemePalette theme, WicBackgroundImage? image,
-        UiRect viewport, UiRect imageDestination, float radius, bool alreadyClipped = false)
+        UiRect viewport, UiRect imageDestination, float radius, bool alreadyClipped = false, bool acrylic = false)
     {
-        if (image == null || viewport.IsEmpty)
+        if (image == null || viewport.IsEmpty || (acrylic && theme.OpacityPercent == 0))
         {
-            g.FillRoundedRect(viewport, radius, theme.WindowBgAlpha);
-            return false;
+            g.FillRoundedRect(viewport, radius, acrylic ? theme.AcrylicTint : theme.WindowBgAlpha);
+            if (acrylic && !viewport.IsEmpty && theme.OpacityPercent < 100)
+                g.FillAcrylicNoise(viewport, radius, theme.IsDark);
+            return acrylic;
         }
 
         float opacity = theme.OpacityPercent / 100f;
+        if (acrylic)
+        {
+            // Keep the original WIC bitmap sharp above the glass. Apply opacity once
+            // to the image and its base, including at rounded edges and PNG holes.
+            opacity = MathF.Max(1f / 255f, opacity * opacity);
+        }
         if (opacity <= 0f) return false;
         // Compose image-over-opaque-theme first. Apply the configured alpha to that group,
         // so an image pixel of alpha a contributes a * opacity, including through rounded edges.
@@ -73,7 +81,7 @@ internal static class BackgroundPainter
         g.PopClip();
         if (blend) g.PopOpacityLayer();
         if (mask != 0) g.PopRoundedLayer(mask);
-        return drew;
+        return drew || acrylic;
     }
 
     // A lighter fill preserves image detail in large cards while leaving individual

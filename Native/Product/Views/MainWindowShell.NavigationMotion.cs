@@ -273,7 +273,8 @@ internal sealed partial class MainWindowShell
                 _hit.Add(item.Id, rect, UiCursorKind.Hand, page != null || _config.MainSidebarCollapsed || _sidebarMotion.Running || labelClipped ? description : null);
                 _hit.Describe(item.Id, description, UiAccessibleRole.PageTab, selected);
             }
-            var idle = UiColor.Blend(_theme.TextSecondary, _theme.TextPrimary, .45f * motion.Hover.Value);
+            var idle = UiColor.Blend(g.HasCustomBackdrop ? _theme.BackdropSecondaryText : _theme.TextSecondary,
+                _theme.TextPrimary, .45f * motion.Hover.Value);
             var color = UiColor.Blend(idle, _theme.Accent, motion.Selection.Value);
             float scale = 1f - .06f * motion.Press.Value;
             float iconInset = float.Lerp((UiMetrics.NavItemHeight - 19f) * .5f, 14f, expanded);
@@ -367,7 +368,7 @@ internal sealed partial class MainWindowShell
     {
         // Plain built-in pages draw inside the padded content area. Keep the static
         // window edges in the DIB and cover the entire sweep, including filtering.
-        if (dock != null || _config.MainBackgroundImage != null || _hit.ShowFocus || PluginSkin.Current != null)
+        if (dock != null || _hit.ShowFocus || PluginSkin.Current != null)
             return _pageViewport;
         if (PluginUi.Active && (PluginUi.Shared("main.backdrop").Any() || PluginUi.Shared("main.overlay").Any() ||
             _currentTab == MainNavTab.Hotkeys && PluginUi.Shared("hotkeys.register").Any()))
@@ -381,15 +382,23 @@ internal sealed partial class MainWindowShell
 
     private void DrawPageMotionPatch(D2dTarget g)
     {
+        var window = new UiRect(0f, 0f, WidthDip, HeightDip);
         if (_pageMotionPatch != _pageViewport)
         {
-            // BindDC already clips drawing to the interior patch.
-            g.FillRect(_pageViewport, _theme.WindowBgAlpha);
+            // BindDC clips the interior. Use window coordinates for the image
+            // so the crop stays fixed without rebuilding the rounded border.
+            if (_config.MainBackgroundImage != null) DrawMainBackdrop(g, window, 0f);
+            else
+            {
+                bool acrylic = ApplyAcrylic(_theme, MainWindowCornerRadius);
+                g.FillRect(_pageViewport, acrylic ? _theme.AcrylicTint : _theme.WindowBgAlpha);
+                if (acrylic) g.FillAcrylicNoise(_pageViewport, 0f, _theme.IsDark);
+            }
             DrawPageSnapshot(g);
             return;
         }
-        float radius = IsMaximized ? 0f : UiMetrics.MainCornerRadius;
-        var window = new UiRect(0f, 0f, WidthDip, HeightDip);
+        float baseRadius = MainWindowCornerRadius;
+        float radius = AlignAcrylicRadius(baseRadius, ApplyAcrylic(_theme, baseRadius));
         nint layer = radius > 0f ? g.PushRoundedLayer(window, radius) : 0;
         DrawMainBackdrop(g, window, radius, alreadyClipped: layer != 0);
         g.PushClip(_pageViewport);

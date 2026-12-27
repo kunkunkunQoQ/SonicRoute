@@ -235,9 +235,7 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
     protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
     {
         _hit.Clear();
-        var outer = new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f);
-        g.FillRoundedRect(outer, 10f, _theme.SurfaceBg);
-        g.DrawRoundedRect(outer, 10f, _theme.Border, 1f);
+        DrawPopupSurface(g, _theme, widthDip, heightDip, 10f);
 
         var view = new UiRect(PadX, PadY, widthDip - PadX * 2f, heightDip - PadY * 2f);
         _scroll.ViewportHeight = view.Height;

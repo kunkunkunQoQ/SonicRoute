@@ -952,6 +952,7 @@ internal sealed partial class ApplicationHost
             osdReleasePending = false;
             osdView?.ReleaseIdleResources();
         }
+        Ui.LayeredWindow.ReleaseMinimizedGraphics();
         if (Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
         mainView?.ReleaseIdleResources();
         Ui.NativeAppIconService.ReleaseIdleResources();

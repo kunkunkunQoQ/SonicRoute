@@ -130,7 +130,10 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
             case ShellSignalKind.MainWindow: _feedback.Publish(FeedbackKind.OpenMain); break;
             case ShellSignalKind.QuickPanel: _feedback.Publish(FeedbackKind.TogglePanel); break;
             case ShellSignalKind.TrayMenu: _feedback.Publish(FeedbackKind.TrayMenu); break;
+            case ShellSignalKind.Power when _config.AcrylicEnabled && signal.Value is 7 or 10 or 18 or 0x8013:
+            case ShellSignalKind.Session when _config.AcrylicEnabled && signal.Value is 1 or 3 or 8:
             case ShellSignalKind.Theme:
+                Ui.LayeredWindow.ResetAcrylicAvailability();
                 RefreshViewThemes();
                 break;
         }

@@ -44,9 +44,7 @@ internal abstract class OwnedEditorWindow : LayeredWindow
 
     protected void DrawEditorChrome(D2dTarget g, UiThemePalette theme, UiHitMap hit, string closeId, float width, float height)
     {
-        var surface = new UiRect(0.5f, 0.5f, width - 1f, height - 1f);
-        g.FillRoundedRect(surface, 8f, theme.SurfaceBg);
-        g.DrawRoundedRect(surface, 8f, theme.Border, 1f);
+        DrawPopupSurface(g, theme, width, height, 8f);
         g.DrawText(GetWindowTitle(), new UiRect(16f, 0f, width - TitleBarActionsWidth - 12f, 34f), theme.TextPrimary, 14f, 600);
         UiPrimitives.DrawGhostIconButton(g, theme, hit, closeId, new UiRect(width - 46f, 1f, 45f, 32f), UiIcon.Close, 13f);
     }

@@ -699,6 +699,11 @@ internal sealed unsafe class D2dTarget : IDisposable
     private Dictionary<uint, nint>? _radialGlowBitmaps;
     private Dictionary<(uint StartRgba, uint EndRgba), nint>? _linearGradBrushes;
     private int _gradBrushGen;
+    private nint _noiseBitmap;
+    private nint _noiseBrush;
+    private bool _noiseBrushDark;
+    private static byte[]? s_darkNoisePixels;
+    private static byte[]? s_lightNoisePixels;
     private nint _layer;
     private nint _roundMask;
     private (UiRect Bounds, float Radius) _roundMaskShape;
@@ -814,6 +819,75 @@ internal sealed unsafe class D2dTarget : IDisposable
         float rClamp = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
         var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), rClamp, rClamp);
         ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint, void>)D2dSharedContext.Slot(_target, 19))(_target, &rr, SetBrushColor(color));
+    }
+
+    internal void FillAcrylicNoise(UiRect rect, float radius, bool dark)
+    {
+        if (rect.IsEmpty || _target == 0) return;
+        nint brush = EnsureNoiseBrush(dark);
+        if (brush == 0) return;
+        if (radius <= 0.1f)
+        {
+            var r = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom);
+            ((delegate* unmanaged[Stdcall]<nint, D2dRectF*, nint, void>)D2dSharedContext.Slot(_target, 17))(_target, &r, brush);
+            return;
+        }
+        float rClamp = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
+        var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), rClamp, rClamp);
+        ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint, void>)D2dSharedContext.Slot(_target, 19))(_target, &rr, brush);
+    }
+
+    private nint EnsureNoiseBrush(bool dark)
+    {
+        if (_noiseBrush != 0 && _noiseBrushDark == dark) return _noiseBrush;
+        ReleaseNoiseBrush();
+        const int size = 64;
+        byte[] pixels = dark ? (s_darkNoisePixels ??= CreateNoisePixels(dark: true, size))
+            : (s_lightNoisePixels ??= CreateNoisePixels(dark: false, size));
+        nint bmp;
+        fixed (byte* p = pixels) bmp = CreateBgraBitmap((nint)p, size, size, size * 4);
+        if (bmp == 0) return 0;
+        var props = new D2dBitmapBrushProps { ExtendModeX = 1, ExtendModeY = 1, InterpolationMode = 0 };
+        nint brush = 0;
+        int hr = ((delegate* unmanaged[Stdcall]<nint, nint, D2dBitmapBrushProps*, nint, nint*, int>)D2dSharedContext.Slot(_target, 7))
+            (_target, bmp, &props, 0, &brush);
+        if (hr < 0 || brush == 0)
+        {
+            D2dSharedContext.Release(ref bmp);
+            return 0;
+        }
+        _noiseBitmap = bmp;
+        _noiseBrush = brush;
+        _noiseBrushDark = dark;
+        return _noiseBrush;
+    }
+
+    private void ReleaseNoiseBrush()
+    {
+        D2dSharedContext.Release(ref _noiseBrush);
+        D2dSharedContext.Release(ref _noiseBitmap);
+    }
+
+    private static byte[] CreateNoisePixels(bool dark, int size)
+    {
+        var pixels = new byte[size * size * 4];
+        uint state = dark ? 0x6A09E667u : 0xBB67AE85u;
+        for (int i = 0; i < size * size; i++)
+        {
+            state ^= state << 13;
+            state ^= state >> 17;
+            state ^= state << 5;
+            byte a = (byte)(state % (dark ? 7u : 6u));
+            if (a == 0) continue;
+            // Subtle monochrome grain: premultiplied bright specks on dark glass, soft dark/light specks on light glass.
+            byte v = dark ? ((state & 0x100u) != 0 ? a : (byte)(a >> 1)) : ((state & 0x100u) != 0 ? a : (byte)0);
+            int o = i * 4;
+            pixels[o] = v;
+            pixels[o + 1] = v;
+            pixels[o + 2] = v;
+            pixels[o + 3] = a;
+        }
+        return pixels;
     }
 
     public void DrawRoundedRect(UiRect rect, float radius, UiColor color, float strokeWidth = 1f)
@@ -1055,6 +1129,7 @@ internal sealed unsafe class D2dTarget : IDisposable
         _gradBrushGen = gen;
         ReleaseRadialGlowBitmaps();
         ReleaseLinearGradientBrushes();
+        ReleaseNoiseBrush();
     }
 
     private void ReleaseRadialGlowBitmaps()
@@ -1510,6 +1585,7 @@ internal sealed unsafe class D2dTarget : IDisposable
         ReleaseUiCache();
         ReleaseRadialGlowBitmaps();
         ReleaseLinearGradientBrushes();
+        ReleaseNoiseBrush();
         foreach (var e in _bitmaps.Values) { nint tmp = e.Bitmap; D2dSharedContext.Release(ref tmp); }
         _bitmaps.Clear();
         _bitmapOrder.Clear();
@@ -1531,6 +1607,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     [StructLayout(LayoutKind.Sequential)] private struct D2dSizeU(uint w, uint h) { public uint W = w, H = h; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dPixelFormat { public uint Format, AlphaMode; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dBitmapProps { public D2dPixelFormat Format; public float DpiX, DpiY; }
+    [StructLayout(LayoutKind.Sequential)] private struct D2dBitmapBrushProps { public uint ExtendModeX, ExtendModeY, InterpolationMode; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dGradientStop { public float Position; public D2dColorF Color; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dLinearGradProps { public D2dPoint Start, End; }
     [StructLayout(LayoutKind.Sequential)] private struct D2dRadialGradProps { public D2dPoint Center, GradientOriginOffset; public float RadiusX, RadiusY; }

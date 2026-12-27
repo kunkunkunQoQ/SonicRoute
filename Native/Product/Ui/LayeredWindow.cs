@@ -103,12 +103,18 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
     private static readonly Dictionary<nint, LayeredWindow> Instances = new();
     internal static event Action<LayeredWindow, bool>? VisibilityChanged;
-    // Minimized and closing windows still own their targets until the actual hide.
+    // Minimized windows can retire their surfaces on the same idle timeout as hidden ones.
     internal static bool HasDrawingWindows(bool includeHiddenTargets = false)
     {
         foreach (var window in Instances.Values)
-            if (window._visible || (includeHiddenTargets && window._target != null)) return true;
+            if ((window._visible && !window.IsMinimized) || (includeHiddenTargets && window._target != null)) return true;
         return false;
+    }
+
+    internal static void ReleaseMinimizedGraphics()
+    {
+        foreach (var window in Instances.Values)
+            if (window.IsMinimized) window.ReleaseDrawingSurface();
     }
 
     private static bool _classRegistered;
@@ -282,11 +288,13 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         _heightDip = MathF.Max(_minHeightDip, heightDip);
         if (Handle != 0)
         {
+            // SetWindowPos may synchronously draw the new size in WM_SIZE.
+            int before = _renderGeneration;
             int pw = WidthPx;
             int ph = HeightPx;
             SetWindowPos(Handle, TopMost ? HwndTopMost : 0, _leftPx + _frameX, _topPx + _frameY, pw, ph,
                 (TopMost ? 0u : SwpNoZOrder) | SwpNoActivate);
-            if (_visible) RenderNow();
+            if (_visible && before == _renderGeneration) RenderNow();
         }
     }
 
@@ -296,8 +304,9 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         _heightDip = MathF.Max(_minHeightDip, heightDip);
         if (Handle != 0)
         {
+            int before = _renderGeneration;
             SetWindowPos(Handle, 0, 0, 0, WidthPx, HeightPx, SwpNoMove | SwpNoZOrder | SwpNoActivate);
-            if (_visible) RenderNow();
+            if (_visible && before == _renderGeneration) RenderNow();
         }
     }
 
@@ -433,6 +442,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         ReleaseAccessibility();
         StopUpdateTimer();
         ShowWindow(Handle, SwHide);
+        ReleaseAcrylic();
         if (_panelPresentation) ResetPanelPresentation();
         OnHidden();
         VisibilityChanged?.Invoke(this, false);
@@ -556,10 +566,18 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
     public void Invalidate()
     {
-        if (!_visible || Handle == 0 || _panelClosing || _paintPending) return;
+        if (!_visible || IsMinimized || Handle == 0 || _panelClosing || _paintPending) return;
         _paintPending = true;
         if (NextFrame == 0) PostMessageW(Handle, WmUserInvalidate, 0, 0);
         else WakeFrameIfDelayed();
+    }
+
+    protected bool DragScroll(UiScrollState scroll, float y)
+    {
+        float before = scroll.Offset;
+        if (!scroll.DragMove(y)) return false;
+        if (scroll.Offset != before) Invalidate();
+        return true; // A clamped drag still consumes the pointer event.
     }
 
     public void SetCursorKind(UiCursorKind cursor)
@@ -725,16 +743,21 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     {
         _paintPending = false;
         _renderGeneration++;
-        // Keep both the DIB and the D2D DC binding stable across small height changes.
+        // Reuse the DIB and DC binding while dragging a resize border. Layout and
+        // presentation still use the exact window size, never a scaled bitmap.
         const int step = 64;
-        int bufferHeight = hPx;
-        if (_bufWidthPx == wPx && _bufHeightPx >= hPx && _bufHeightPx - hPx < step * 2)
+        bool sizing = Resizable && IsInSizeMove;
+        int bufferWidth = wPx, bufferHeight = hPx;
+        if (sizing)
+            bufferWidth = _bufWidthPx >= wPx && _bufWidthPx - wPx < step * 2
+                ? _bufWidthPx : (wPx + step - 1) / step * step;
+        if (_bufWidthPx == bufferWidth && _bufHeightPx >= hPx && _bufHeightPx - hPx < step * 2)
             bufferHeight = _bufHeightPx;
-        else if (reserveHeight)
+        else if (reserveHeight || sizing)
             bufferHeight = (hPx + step - 1) / step * step;
-        EnsureBackBuffer(wPx, bufferHeight);
+        EnsureBackBuffer(bufferWidth, bufferHeight);
         _target ??= new D2dTarget(D2dSharedContext.Instance, PreferSoftwareRendering);
-        _target.BeginDraw(_memDc, wPx, bufferHeight, _dpi);
+        _target.BeginDraw(_memDc, bufferWidth, bufferHeight, _dpi);
         var editor = ActiveEditor;
         bool editorOpen = editor is { IsOpen: true };
         bool allowHolidayFastPath = holidayOnly && !editorOpen;
@@ -936,6 +959,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         _tooltip?.Dispose();
         _tooltip = null;
         StopUpdateTimer();
+        ReleaseDrawingSurface();
+    }
+
+    private void ReleaseDrawingSurface()
+    {
         ClearOverlayBackground();
         _target?.Dispose();
         _target = null;
@@ -1132,10 +1160,12 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
 
             case WmEnterSizeMove:
                 win.IsInSizeMove = true;
+                win.SyncAcrylicMotion();
                 return 0;
 
             case WmExitSizeMove:
                 win.IsInSizeMove = false;
+                win.SyncAcrylicMotion();
                 win.OnExitSizeMove();
                 return 0;
 
@@ -1166,6 +1196,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
+                        win.ReleaseAcrylic();
                         Product.PluginUi.Window(win, false);
                         win.PluginInput?.Clear();
                         win.PluginInput = null;
@@ -1173,12 +1204,17 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                         win.CancelAnimationFrame();
                         win.ReleaseAccessibility();
                         win.OnWindowStateChanged(minimized: true, maximized: false);
+                        if (win._visible) VisibilityChanged?.Invoke(win, false);
                     }
                     return 0;
                 }
                 bool wasMin = win.IsMinimized;
                 win.IsMinimized = false;
-                if (wasMin) Product.PluginUi.Window(win, true);
+                if (wasMin)
+                {
+                    if (win._visible) VisibilityChanged?.Invoke(win, true);
+                    Product.PluginUi.Window(win, true);
+                }
                 if (GetWindowRect(hwnd, out var swr))
                 {
                     win._leftPx = swr.Left - win._frameX;
@@ -1474,6 +1510,11 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win._panelPresentation) win.ResetPanelPresentation();
                 win.ReleaseRenderResources();
                 win.Handle = 0;
+                win._acrylicActive = false;
+                win._acrylicAccentState = 0;
+                win._acrylicCornerPref = 0;
+                win._acrylicInteractiveMotion = false;
+                win._failedAcrylicTheme = null;
                 if (wasShown) VisibilityChanged?.Invoke(win, false);
                 win.OnClosed();
                 return 0;
