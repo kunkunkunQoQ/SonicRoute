@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.20](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.20) (2026-12-25) · [Notes v2.20](docs/release-v2.20.md) · [Source v2.20 (Beta)](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.20](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.20) (2026-12-25) · [Source v2.21 (Beta)](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.4 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.4/README.md#install).
 
@@ -592,7 +592,7 @@ Choose and install the right Windows build, verify portable releases, troublesho
 
 ### PERFORMANCE_AND_BENCHMARKLAB
 
-**Full, Lite** · historical v2.02 measurements (published v2.02 x64 binaries, 2026-12-11; no v2.20/v2.20 benchmark published; BenchmarkLab is source-only)
+**Full, Lite** · historical v2.02 measurements (published v2.02 x64 binaries, 2026-12-11; no v2.20/v2.21 benchmark published; BenchmarkLab is source-only)
 
 Provide verified historical v2.02 resource, startup, soak, and calibrated digital audio-forwarding latency measurements alongside BenchmarkLab 2.2 methodology, anonymization guarantees, and explicit unmeasured boundaries. No v2.10 benchmark results have been published; never relabel v2.02 data as v2.10.
 
@@ -700,10 +700,10 @@ Extend Full and Lite via api:1 plugins across declarative JSON, process/script (
 | Full | [`SonicRoute-v2.20-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-x64.exe) | [`SonicRoute-v2.20-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-arm64.exe) | [8B44F47E.SonicRoute](packaging/Store/AppxManifest.xml) |
 | Lite | [`SonicRoute-v2.20-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-Lite-x64.exe) | [`SonicRoute-v2.20-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-Lite-arm64.exe) | [8B44F47E.SonicRouteLite](packaging/Store/AppxManifest.Lite.xml) |
 
-**Beta & source channel · v2.20 (Beta, superseded historical preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta))**
+**Beta & source channel · v2.21 (Beta, superseded historical preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta))**
 
 - v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.20 (tag v2.20, commit e55d43cbf573a1eccfcf60714bc1128f6fec9b5f).
-- Current Beta source (v2.20) aligns with Stable v2.20 (native plugin host api:1 and 9 triggers / 42 active actions).
+- Current Beta source (v2.21) aligns with Stable v2.20 (native plugin host api:1 and 9 triggers / 42 active actions).
 - master after a release may contain documentation commits; use the matching release tag for shipped behavior. A shared product version does not imply identical commits or binaries.
 
 **[Android v1.4](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.4) · 2026-12-23**
@@ -762,7 +762,7 @@ v2.02 · x64 · 2026-12-11 · `release-resource-v2` · [Methods](docs/performanc
 
 A CPU reading of 0.000% means no observable increment at the reported precision, not zero cost. No extrapolation to other machines or devices.
 
-All published performance measurements above were collected on the published v2.02 x64 binaries; they are historical evidence and must not be relabeled as v2.20 or any newer release. No v2.20 benchmark suite has been published.
+All published performance measurements above were collected on the published v2.02 x64 binaries; they are historical evidence and must not be relabeled as v2.21 or any newer release. No v2.21 benchmark suite has been published.
 
 `benchmarklab-2.2-calibrated-v4` · Digital WASAPI loopback onset (Stage 2->8, excludes physical DAC/speaker/air). Do not mix protocols or subtract the reference chain.
 
@@ -1476,7 +1476,7 @@ Local paths refer to this checkout. [SonicRoute-App/](https://github.com/kunkunk
 
 ### SRC-PERFORMANCE_AND_BENCHMARKLAB
 
-[PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) · historical v2.02 measurements (published v2.02 x64 binaries, 2026-12-11; no v2.20/v2.20 benchmark published; BenchmarkLab is source-only)
+[PERFORMANCE_AND_BENCHMARKLAB](#performance_and_benchmarklab) · historical v2.02 measurements (published v2.02 x64 binaries, 2026-12-11; no v2.20/v2.21 benchmark published; BenchmarkLab is source-only)
 
 **Mechanism**
 
