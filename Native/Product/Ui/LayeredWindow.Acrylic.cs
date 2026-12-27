@@ -14,6 +14,7 @@ internal enum AcrylicUnavailableReason
     RemoteSession,
     HighContrast,
     OpaqueOpacity,
+    ApplyFailed,
 }
 
 internal abstract unsafe partial class LayeredWindow
@@ -26,11 +27,10 @@ internal abstract unsafe partial class LayeredWindow
     private const int SmRemoteSession = 0x1000;
     private static delegate* unmanaged[Stdcall]<nint, CompositionAttribute*, int> _setComposition;
     private static AcrylicUnavailableReason? _acrylicStatus;
-    private bool _acrylicActive;
     private int _acrylicAccentState;
     private int _acrylicCornerPref;
     private bool _acrylicInteractiveMotion;
-    protected bool AcrylicActive => _acrylicActive;
+    internal bool AcrylicActive => _acrylicAccentState != 0;
     private UiThemePalette? _failedAcrylicTheme;
 
     [StructLayout(LayoutKind.Sequential)]
@@ -42,13 +42,23 @@ internal abstract unsafe partial class LayeredWindow
     internal static AcrylicUnavailableReason AcrylicSupportStatus => _acrylicStatus ??= CheckAcrylicSupport();
     internal static bool AcrylicAvailable => AcrylicSupportStatus == AcrylicUnavailableReason.None;
 
-    internal static AcrylicUnavailableReason GetAcrylicInactiveReason(AppConfig cfg, UiThemePalette theme)
+    internal static bool RefreshAcrylicAvailability(bool enabled)
+    {
+        var previous = _acrylicStatus;
+        ResetAcrylicAvailability();
+        // Hidden and minimized windows resolve a fresh theme on show or restore.
+        return enabled && HasDrawingWindows() && AcrylicSupportStatus != previous;
+    }
+
+    internal AcrylicUnavailableReason GetAcrylicInactiveReason(AppConfig cfg, UiThemePalette theme)
     {
         if (!cfg.AcrylicEnabled) return AcrylicUnavailableReason.None;
         if (theme.HighContrastScrollInk != null) return AcrylicUnavailableReason.HighContrast;
         var support = AcrylicSupportStatus;
         if (support != AcrylicUnavailableReason.None) return support;
-        return theme.OpacityPercent >= 100 ? AcrylicUnavailableReason.OpaqueOpacity : AcrylicUnavailableReason.None;
+        if (theme.OpacityPercent >= 100) return AcrylicUnavailableReason.OpaqueOpacity;
+        return !AcrylicActive && ReferenceEquals(theme, _failedAcrylicTheme)
+            ? AcrylicUnavailableReason.ApplyFailed : AcrylicUnavailableReason.None;
     }
 
     internal static float AlignAcrylicRadius(float desiredRadius, bool acrylic)
@@ -58,9 +68,10 @@ internal abstract unsafe partial class LayeredWindow
         return desiredRadius <= 5.5f ? 4f : 8f;
     }
 
-    private static int CornerPreferenceFor(float desiredRadius, bool maximized)
+    private static int CornerPreferenceFor(float desiredRadius)
     {
-        if (maximized || desiredRadius <= 1f) return DwmCornerDoNotRound;
+        // Maximizable windows already pass zero for their square maximized surface.
+        if (desiredRadius <= 1f) return DwmCornerDoNotRound;
         return desiredRadius <= 5.5f ? DwmCornerRoundSmall : DwmCornerRound;
     }
 
@@ -104,37 +115,42 @@ internal abstract unsafe partial class LayeredWindow
 
     private void SyncAcrylicMotion()
     {
-        if (!_acrylicActive || Handle == 0) return;
+        if (_failedAcrylicTheme != null)
+        {
+            _failedAcrylicTheme = null;
+            Invalidate();
+        }
+        if (!AcrylicActive || Handle == 0) return;
         int targetState = IsAcrylicMotionDegraded ? AccentBlurBehind : AccentAcrylic;
         if (_acrylicAccentState != targetState)
             ApplyAcrylicPolicy(targetState, _acrylicCornerPref);
     }
 
-    internal bool ApplyAcrylic(UiThemePalette theme, float cornerRadius = 8f)
+    protected bool ApplyAcrylic(UiThemePalette theme, float cornerRadius)
     {
         // Stop blurring behind fully opaque surfaces across all windows to save DWM bandwidth.
-        bool enable = theme.AcrylicBlurActive;
+        bool enable = theme.Acrylic && _frameAlpha >= MinBlurAlpha;
         if (!enable)
         {
-            if (_acrylicActive && Handle != 0) ReleaseAcrylic();
+            if (AcrylicActive || _failedAcrylicTheme != null) ReleaseAcrylic();
             return false;
         }
         if (Handle != 0 && !ReferenceEquals(theme, _failedAcrylicTheme))
         {
             int targetState = IsAcrylicMotionDegraded ? AccentBlurBehind : AccentAcrylic;
-            int targetCorners = CornerPreferenceFor(cornerRadius, IsMaximized);
-            if (!_acrylicActive || _acrylicAccentState != targetState || _acrylicCornerPref != targetCorners)
+            int targetCorners = CornerPreferenceFor(cornerRadius);
+            if (_acrylicAccentState != targetState || _acrylicCornerPref != targetCorners)
             {
                 if (!ApplyAcrylicPolicy(targetState, targetCorners))
                     _failedAcrylicTheme = theme;
             }
         }
-        return _acrylicActive;
+        return AcrylicActive;
     }
 
     private bool ApplyAcrylicPolicy(int state, int corners)
     {
-        if (!_acrylicActive || _acrylicAccentState != state)
+        if (_acrylicAccentState != state)
         {
             // A minimal nonzero tint selects backdrop blur while Direct2D supplies theme tint and opacity.
             // During interactive drag/resize, downgrade to lightweight BlurBehind to avoid SWCA lag.
@@ -143,8 +159,7 @@ internal abstract unsafe partial class LayeredWindow
                 : new() { State = state };
             var data = new CompositionAttribute { Attribute = WcaAccentPolicy, Value = &policy, Size = (nuint)sizeof(AccentPolicy) };
             if (_setComposition == null || _setComposition(Handle, &data) == 0) return false;
-            bool wasActive = _acrylicActive;
-            _acrylicActive = true;
+            bool wasActive = AcrylicActive;
             _acrylicAccentState = state;
             _failedAcrylicTheme = null;
             if (!wasActive)
@@ -161,9 +176,9 @@ internal abstract unsafe partial class LayeredWindow
         return true;
     }
 
-    protected void ReleaseAcrylic()
+    private void ReleaseAcrylic()
     {
-        if (_acrylicActive && Handle != 0)
+        if (AcrylicActive && Handle != 0)
         {
             AccentPolicy policy = default;
             var data = new CompositionAttribute { Attribute = WcaAccentPolicy, Value = &policy, Size = (nuint)sizeof(AccentPolicy) };
@@ -172,18 +187,22 @@ internal abstract unsafe partial class LayeredWindow
             ViewNative.DwmSetWindowAttribute(Handle, DwmCornerPreference, in corners, sizeof(int));
             ViewNative.DwmSetWindowAttribute(Handle, DwmBorderColor, in border, sizeof(int));
         }
-        _acrylicActive = false;
         _acrylicAccentState = 0;
         _acrylicCornerPref = 0;
-        _acrylicInteractiveMotion = false;
         _failedAcrylicTheme = null;
     }
 
-    internal static void DrawAcrylicInnerRim(D2dTarget g, UiThemePalette theme, UiRect bounds, float radius, float alphaFrac = 1f)
+    private void ResetAcrylic()
+    {
+        _acrylicInteractiveMotion = false;
+        ReleaseAcrylic();
+    }
+
+    internal static void DrawAcrylicInnerRim(D2dTarget g, UiThemePalette theme, UiRect bounds, float radius)
     {
         var inner = bounds.Deflate(1f);
-        if (inner.IsEmpty || alphaFrac <= 0.005f) return;
-        UiColor rim = UiColor.White.WithAlphaFraction((theme.IsDark ? 0.08f : 0.42f) * alphaFrac);
+        if (inner.IsEmpty) return;
+        UiColor rim = UiColor.White.WithAlphaFraction(theme.IsDark ? 0.08f : 0.42f);
         g.DrawRoundedRect(inner, MathF.Max(0f, radius - 1f), rim, 1f);
     }
 

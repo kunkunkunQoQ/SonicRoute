@@ -23,7 +23,6 @@ internal sealed class OsdWindow : LayeredWindow
     private string _text = "";
     private int _parsedPercent = -1;
     private bool _muted;
-    private byte _alpha = 255;
     private byte _fadeFrom, _fadeTo;
     private long _fadeStart;
     private int _fadeDuration;
@@ -57,7 +56,7 @@ internal sealed class OsdWindow : LayeredWindow
         ToolWindow = true;
     }
 
-    internal byte CurrentAlpha => _alpha;
+    internal byte CurrentAlpha => FrameAlpha;
     internal bool IsAdjusting => _adjusting;
 
     internal bool ShowOsd(nint owner, string title, string text, byte alpha = 255, bool? muted = null, int? volume = null)
@@ -71,7 +70,7 @@ internal sealed class OsdWindow : LayeredWindow
         _theme = UiThemePalette.Resolve(_config);
         string nextTitle = title ?? "";
         _text = text ?? "";
-        _alpha = alpha;
+        SetFrameAlpha(alpha);
 
         if (volume.HasValue)
         {
@@ -122,7 +121,7 @@ internal sealed class OsdWindow : LayeredWindow
         _text = L10n.T("Exp.OsdDragHint");
         _parsedPercent = -1;
         _muted = false;
-        _alpha = 255;
+        SetFrameAlpha(255);
         StopBarAnimation();
 
         float width = Math.Clamp(_config.OsdWidth, 180, 600);
@@ -153,16 +152,15 @@ internal sealed class OsdWindow : LayeredWindow
         if (!IsVisible) return;
         if (durationMs <= 0)
         {
-            if (_alpha != alpha)
+            if (FrameAlpha != alpha)
             {
-                _alpha = alpha;
-                if (AcrylicActive) SetFrameAlpha(alpha);
+                SetFrameAlpha(alpha);
                 Invalidate();
             }
             completed?.Invoke();
             return;
         }
-        _fadeFrom = _alpha;
+        _fadeFrom = FrameAlpha;
         _fadeTo = alpha;
         _fadeStart = Stopwatch.GetTimestamp();
         _fadeDuration = durationMs;
@@ -210,15 +208,8 @@ internal sealed class OsdWindow : LayeredWindow
         float rest = 1f - t;
         float eased = _fadeTo > _fadeFrom ? 1f - rest * rest * rest : t * t * t;
         byte alpha = (byte)MathF.Round(_fadeFrom + (_fadeTo - _fadeFrom) * eased);
-        // The acrylic surface already contains full-opacity pixels. A fade only needs a new
-        // layered blend value; release blur near zero on fade-out to avoid a ghost flash.
-        if (AcrylicActive)
-        {
-            SetFrameAlpha(alpha);
-            if (_fadeTo == 0 && alpha < 20) ReleaseAcrylic();
-        }
-        else changed |= alpha != _alpha;
-        _alpha = alpha;
+        // Fade the composed bitmap once, including the bar and plugin replacements.
+        SetFrameAlpha(alpha);
         if (t == 1f)
         {
             var completed = _fadeCompleted;
@@ -313,32 +304,26 @@ internal sealed class OsdWindow : LayeredWindow
         // Fade the material and foreground together using the layered window blend.
         bool acrylic = ApplyAcrylic(_theme, baseRadius);
         float radius = AlignAcrylicRadius(baseRadius, acrylic);
-        SetFrameAlpha(acrylic ? _alpha : (byte)255);
         g.SetCustomBackdrop(acrylic, _theme);
-        float alphaFrac = acrylic ? 1f : _alpha / 255f;
-        if (alphaFrac <= 0.005f) return;
 
         float padX = 16f * s + 1f;
         float padY = 10f * s + 1f;
 
         var surface = new UiRect(0f, 0f, widthDip, heightDip);
-        if (!_adjusting && PluginUi.Find("osd.replace") is { } replacement)
-        {
-            g.PushOpacityLayer(surface,alphaFrac);
-            try { if (PluginPainter.Paint(this,g,_theme,surface,replacement,_title+" · "+_text)) return; }
-            finally { g.PopOpacityLayer(); }
-        }
+        if (!_adjusting && PluginUi.Find("osd.replace") is { } replacement &&
+            PluginPainter.Paint(this, g, _theme, surface, replacement, _title + " · " + _text)) return;
         if (acrylic)
         {
             g.FillRoundedRect(surface, radius, _theme.SurfaceBg.WithAlphaFraction(_theme.AcrylicOpacity));
             g.FillAcrylicNoise(surface, radius, _theme.IsDark);
-            DrawAcrylicInnerRim(g, _theme, surface, radius, alphaFrac);
+            DrawAcrylicInnerRim(g, _theme, surface, radius);
         }
         else
         {
-            g.FillRoundedRect(surface, radius, _theme.SurfaceBgAlpha.WithAlphaFraction(alphaFrac));
+            var tint = _theme.SurfaceBgAlpha;
+            g.FillRoundedRect(surface, radius, _adjusting && tint.A == 0 ? tint.WithAlpha(1) : tint);
         }
-        UiColor borderColor = (_adjusting ? _theme.Accent : _theme.Border).WithAlphaFraction(alphaFrac);
+        UiColor borderColor = _adjusting ? _theme.Accent : _theme.Border;
         g.DrawRoundedRect(surface, radius, borderColor, _adjusting ? 1.5f : 1f);
 
         float contentW = MathF.Max(10f, widthDip - padX * 2f);
@@ -349,18 +334,18 @@ internal sealed class OsdWindow : LayeredWindow
         HolidayId holidayId = _adjusting || _theme.HighContrastScrollInk != null ? HolidayId.None : HolidayCalendar.Resolve(_config);
         if (holidayId != HolidayId.None)
         {
-            HolidayEffectHost.DrawOsdHolidayDecor(g, _config, _theme, surface, radius, s, alphaFrac, titleRect, _parsedPercent, hasVol);
+            HolidayEffectHost.DrawOsdHolidayDecor(g, _config, _theme, surface, radius, s, 1f, titleRect, _parsedPercent, hasVol);
             titleReserve = holidayId is HolidayId.SpringFestival or HolidayId.NationalDay && hasVol && (_parsedPercent == 88 || _parsedPercent == 100) ? 34f * s : 18f * s;
         }
 #endif
         g.DrawText(_title, new UiRect(titleRect.X, titleRect.Y, MathF.Max(10f, titleRect.Width - titleReserve), titleRect.Height),
-            _theme.OsdTitleText.WithAlphaFraction(alphaFrac),
+            _theme.OsdTitleText,
             12f * s, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
 
         if (!hasVol)
         {
             var textRect = new UiRect(padX, titleRect.Bottom + 3f * s, contentW, 27f * s);
-            g.DrawText(_text, textRect, _theme.OsdAccent.WithAlphaFraction(alphaFrac),
+            g.DrawText(_text, textRect, _theme.OsdAccent,
                 18f * s, 600, UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
             return;
         }
@@ -370,7 +355,7 @@ internal sealed class OsdWindow : LayeredWindow
         float iconW = MathF.Min(28f * s, contentW * 0.26f);
         float iconSize = MathF.Min(18f * s, iconW / 1.3f);
         var iconBox = new UiRect(padX, volTop + (rowH - iconSize) * 0.5f, iconSize, iconSize);
-        UiColor accentInk = _theme.Accent.WithAlphaFraction(alphaFrac);
+        UiColor accentInk = _theme.Accent;
         g.DrawIcon(_muted ? UiIcon.SpeakerMuted : UiIcon.Speaker, iconBox, accentInk, 1.8f);
 
         float numSize = MathF.Min(18f * s, MathF.Max(10f, (contentW - iconW) / 3.5f));
@@ -394,18 +379,18 @@ internal sealed class OsdWindow : LayeredWindow
         float trackH = MathF.Max(2f, 4f * s);
         float trackR = trackH * 0.5f;
         var trackRect = new UiRect(padX, trackY, contentW, trackH);
-        g.FillRoundedRect(trackRect, trackR, _theme.SliderBg.WithAlphaFraction(alphaFrac));
+        g.FillRoundedRect(trackRect, trackR, _theme.SliderBg);
 
         float fillW = contentW * Math.Clamp(_barProgress, 0f, 1f);
         if (fillW > 0.5f)
         {
-            UiColor barColor = (_muted ? _theme.OsdTitle : _theme.OsdAccent).WithAlphaFraction(alphaFrac);
+            UiColor barColor = _muted ? _theme.OsdTitle : _theme.OsdAccent;
             g.FillRoundedRect(new UiRect(padX, trackY, fillW, trackH), trackR, barColor);
 #if SONICROUTE_HOLIDAYS
             if (holidayId != HolidayId.None && !_muted)
             {
                 var spec = HolidayCatalog.Get(holidayId);
-                UiColor sparkCol = spec.SecondaryColor.WithAlphaFraction(alphaFrac);
+                UiColor sparkCol = spec.SecondaryColor;
                 g.FillEllipse(padX + fillW, trackY + trackR, trackR * 1.9f, trackR * 1.9f, sparkCol.WithAlphaFraction(0.38f));
                 g.FillEllipse(padX + fillW, trackY + trackR, trackR * 0.95f, trackR * 0.95f, sparkCol);
             }

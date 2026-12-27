@@ -112,9 +112,10 @@ internal static class BackgroundCropCanvas
             if (frame.IsEmpty) return;
             const float radius = 4f;
             bool active = panel == editPanel;
-            if (!editing || active)
+            // At 0% keep the source drawn above visible inside the selected crop.
+            if (!editing || (active && t.OpacityPercent > 0))
             {
-                DrawPreviewUnderlay(g, t, frame, radius);
+                if (t.OpacityPercent < 100) DrawPreviewUnderlay(g, t, frame, radius);
                 var destination = image == null ? default : BackgroundPainter.ImageDestination(source, crop, frame);
                 BackgroundPainter.Paint(g, t, image, frame, destination, radius, acrylic: t.Acrylic);
             }

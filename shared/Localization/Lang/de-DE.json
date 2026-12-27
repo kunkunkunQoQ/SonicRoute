@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "Pausiert: Remotedesktopsitzung",
   "Th.AcrylicStatusHighContrast": "Pausiert: Hoher Kontrast ist aktiv",
   "Th.AcrylicStatusOpaque": "Pausiert: Deckkraft steht auf 100 %",
+  "Th.AcrylicStatusFailed": "Fensterunschärfe nicht verfügbar",
   "Th.OpacityHint": "Passt die Deckkraft der Hintergründe des Hauptfensters, des Schnellpanels und des OSD an.",
   "Settings.PageHint": "Verhalten und Standardansichten von SonicRoute anpassen.",
   "Settings.KeepTitle": "Sichtbare Geräte",

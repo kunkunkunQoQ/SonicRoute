@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "已暂停：远程桌面会话",
   "Th.AcrylicStatusHighContrast": "已暂停：已开启高对比度模式",
   "Th.AcrylicStatusOpaque": "已暂停：不透明度为 100%",
+  "Th.AcrylicStatusFailed": "未生效：系统未能应用背景模糊",
   "Th.OpacityHint": "调整主窗口、快速面板和 OSD 的背景不透明度。",
   "Settings.PageHint": "调整 SonicRoute 的常用行为与默认显示方式。",
   "Settings.KeepTitle": "显示的设备",

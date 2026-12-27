@@ -387,25 +387,18 @@ internal sealed partial class MainWindowShell
         {
             // BindDC clips the interior. Use window coordinates for the image
             // so the crop stays fixed without rebuilding the rounded border.
-            if (_config.MainBackgroundImage != null) DrawMainBackdrop(g, window, 0f);
-            else
-            {
-                bool acrylic = ApplyAcrylic(_theme, MainWindowCornerRadius);
-                g.FillRect(_pageViewport, acrylic ? _theme.AcrylicTint : _theme.WindowBgAlpha);
-                if (acrylic) g.FillAcrylicNoise(_pageViewport, 0f, _theme.IsDark);
-            }
+            DrawMainBackdrop(g, window, 0f);
             DrawPageSnapshot(g);
             return;
         }
-        float baseRadius = MainWindowCornerRadius;
-        float radius = AlignAcrylicRadius(baseRadius, ApplyAcrylic(_theme, baseRadius));
+        float radius = AlignAcrylicRadius(MainWindowCornerRadius, AcrylicActive);
         nint layer = radius > 0f ? g.PushRoundedLayer(window, radius) : 0;
         DrawMainBackdrop(g, window, radius, alreadyClipped: layer != 0);
         g.PushClip(_pageViewport);
         DrawPageSnapshot(g);
         g.PopClip();
         if (layer != 0) g.PopRoundedLayer(layer);
-        g.DrawRoundedRect(window.Deflate(.5f), radius, _theme.Border, 1f);
+        DrawMainWindowBorder(g, window, radius, AcrylicActive);
     }
 
     protected override void OnAnimationSettingsChanged()

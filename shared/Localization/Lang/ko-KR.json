@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "일시 중지됨: 원격 데스크톱 세션",
   "Th.AcrylicStatusHighContrast": "일시 중지됨: 고대비 테마 활성화됨",
   "Th.AcrylicStatusOpaque": "일시 중지됨: 불투명도가 100%로 설정됨",
+  "Th.AcrylicStatusFailed": "배경 흐림 효과를 적용할 수 없습니다",
   "Th.OpacityHint": "기본 창, 빠른 패널 및 OSD 배경의 불투명도를 조절합니다.",
   "Settings.PageHint": "SonicRoute의 기본 동작과 표시 방식을 조정합니다.",
   "Settings.KeepTitle": "표시할 장치",

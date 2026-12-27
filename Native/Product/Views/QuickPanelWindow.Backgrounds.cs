@@ -45,7 +45,7 @@ internal sealed partial class QuickPanelWindow
         var layout = _sharedBackgroundLayout;
         WicBackgroundImage? image = null;
         UiRect destination = default;
-        if (_config.SharedBackgroundImage != null && !layout.Canvas.IsEmpty)
+        if (theme.OpacityPercent > 0 && _config.SharedBackgroundImage != null && !layout.Canvas.IsEmpty)
         {
             var positions = _config.SharedBackgroundPanelPositions;
             float scale = MathF.Min(1f, positions.Quick?.GetScale() ?? 1f);
@@ -70,7 +70,7 @@ internal sealed partial class QuickPanelWindow
         }
         if (image == null) g.ReleaseBackgroundBindings();
         float baseRadius = UiMetrics.QuickPanelCornerRadius;
-        bool acrylic = panel.ApplyAcrylic(theme, baseRadius);
+        bool acrylic = panel.AcrylicActive;
         float radius = LayeredWindow.AlignAcrylicRadius(baseRadius, acrylic);
         return BackgroundPainter.Paint(g, theme, image, viewport, destination, radius, alreadyClipped, acrylic);
     }
@@ -97,7 +97,7 @@ internal sealed partial class QuickPanelWindow
         GetMonitorWorkAreaForWindow(Handle, out int left, out int top, out int right, out int bottom, out uint dpi);
         float scale = dpi / 96f;
         var work = new UiRect((left - LeftPx) / scale, (top - TopPx) / scale, (right - left) / scale, (bottom - top) / scale);
-        var quick = new UiRect(0, 0, MathF.Min(UiMetrics.QuickPanelSurfaceWidth, WidthDip) * DpiScale, HeightPx);
+        var quick = new UiRect(0, 0, WidthPx, HeightPx);
         UiRect extra = _outputVolumesPopup is { IsPanelOpen: true } output
             ? LocalSurface(output, output.WidthDip, output.HeightDip) : default;
         UiRect device = default;
@@ -126,7 +126,7 @@ internal sealed partial class QuickPanelWindow
     {
         var placement = GetConfiguredPlacement(config);
         float scale = placement.Scale;
-        var quick = new UiRect(0, 0, UiMetrics.QuickPanelSurfaceWidth * scale, MathF.Round(placement.Height * scale));
+        var quick = new UiRect(0, 0, MathF.Round(UiMetrics.QuickPanelSurfaceWidth * scale), MathF.Round(placement.Height * scale));
         return BuildBackgroundLayout(quick, placement.Work, scale, extraHeight, default, default,
             config.QuickPanelShowAllOutputVolumes, config.QuickPanelShowPhoneAudio);
     }
@@ -146,9 +146,7 @@ internal sealed partial class QuickPanelWindow
         float scale = dpi / 96f;
         float height = Math.Clamp(config.QuickPanelHeight, UiMetrics.QuickPanelMinHeight, UiMetrics.QuickPanelMaxHeight);
         height = MathF.Min(height, MathF.Max(240f, (bottom - top) / scale - 16f));
-        float panelWidth = UiThemePalette.Resolve(config).Acrylic
-            ? UiMetrics.QuickPanelSurfaceWidth : UiMetrics.QuickPanelWindowWidth;
-        int w = (int)MathF.Round(panelWidth * scale), h = (int)MathF.Round(height * scale);
+        int w = (int)MathF.Round(UiMetrics.QuickPanelSurfaceWidth * scale), h = (int)MathF.Round(height * scale);
         if (!custom)
         {
             px = right - w - (int)MathF.Round(12f * scale);

@@ -33,6 +33,7 @@ internal sealed partial class ThemePageView
             (width, height) => BackgroundImageId(shared) == imageId ? _actions.Host.Backgrounds.Get(shared, width, height) : null,
             positions => SaveBackgroundCrops(shared, imageId, positions),
             _actions.Config.MainSidebarCollapsed);
+        if (_cropWindow == null) _actions.ShowNotice(L10n.T("Th.BgImportFailed"));
     }
 
     private void SaveBackgroundCrops(bool shared, string imageId, BackgroundCrops crops)

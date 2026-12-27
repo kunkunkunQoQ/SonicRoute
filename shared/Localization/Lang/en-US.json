@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "Paused: Remote Desktop session",
   "Th.AcrylicStatusHighContrast": "Paused: High contrast theme is active",
   "Th.AcrylicStatusOpaque": "Paused: Opacity is set to 100%",
+  "Th.AcrylicStatusFailed": "Windows couldn't apply background blur",
   "Th.OpacityHint": "Adjusts the background opacity of the main window, quick panels, and OSD.",
   "Settings.PageHint": "Adjust SonicRoute's everyday behavior and default views.",
   "Settings.KeepTitle": "Visible devices",

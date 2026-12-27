@@ -54,10 +54,15 @@ internal static class BackgroundPainter
     internal static bool Paint(D2dTarget g, UiThemePalette theme, WicBackgroundImage? image,
         UiRect viewport, UiRect imageDestination, float radius, bool alreadyClipped = false, bool acrylic = false)
     {
-        if (image == null || viewport.IsEmpty || (acrylic && theme.OpacityPercent == 0))
+        if (viewport.IsEmpty) return false;
+        if (image == null || theme.OpacityPercent == 0)
         {
-            g.FillRoundedRect(viewport, radius, acrylic ? theme.AcrylicTint : theme.WindowBgAlpha);
-            if (acrylic && !viewport.IsEmpty && theme.OpacityPercent < 100)
+            // A zero-alpha pixel in a layered HWND passes mouse input to the window
+            // underneath. Keep just the interior interactive even at 0% opacity.
+            var tint = acrylic ? theme.AcrylicTint : theme.WindowBgAlpha;
+            if (alreadyClipped) radius = 0f;
+            g.FillRoundedRect(viewport, radius, tint.A == 0 ? tint.WithAlpha(1) : tint);
+            if (acrylic && theme.OpacityPercent < 100)
                 g.FillAcrylicNoise(viewport, radius, theme.IsDark);
             return acrylic;
         }
@@ -69,7 +74,6 @@ internal static class BackgroundPainter
             // to the image and its base, including at rounded edges and PNG holes.
             opacity = MathF.Max(1f / 255f, opacity * opacity);
         }
-        if (opacity <= 0f) return false;
         // Compose image-over-opaque-theme first. Apply the configured alpha to that group,
         // so an image pixel of alpha a contributes a * opacity, including through rounded edges.
         nint mask = radius > 0 && !alreadyClipped ? g.PushRoundedLayer(viewport, radius, opacity, allocateLayer: true) : 0;

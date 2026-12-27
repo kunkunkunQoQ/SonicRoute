@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "一時停止：リモート デスクトップ セッション",
   "Th.AcrylicStatusHighContrast": "一時停止：ハイ コントラストが有効です",
   "Th.AcrylicStatusOpaque": "一時停止：不透明度が 100% です",
+  "Th.AcrylicStatusFailed": "背景のぼかしを適用できませんでした",
   "Th.OpacityHint": "メインウィンドウ、クイックパネル、OSD の背景の不透明度を調整します。",
   "Settings.PageHint": "SonicRoute の動作と既定の表示を調整します。",
   "Settings.KeepTitle": "表示するデバイス",

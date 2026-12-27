@@ -73,11 +73,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private readonly Action? _onOpenMain;
     internal override void ApplyTheme(UiThemePalette theme)
     {
-        bool resize = _theme.Acrylic != theme.Acrylic;
         _theme = theme;
         if (IsVisible)
         {
-            if (resize) ApplyConfiguredBounds();
 #if SONICROUTE_HOLIDAYS
             _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
             if (SyncHoliday(true)?.NeedsAnimation == true) RequestAnimationFrame();
@@ -210,7 +208,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         AppConfig config,
         Action? onOpenMain = null,
         Action? onDismissRequested = null)
-        : base(UiMetrics.QuickPanelWindowWidth, Math.Clamp(config.QuickPanelHeight, 350, 850), UiMetrics.QuickPanelSurfaceWidth, UiMetrics.QuickPanelMinHeight)
+        : base(UiMetrics.QuickPanelSurfaceWidth, Math.Clamp(config.QuickPanelHeight, 350, 850), UiMetrics.QuickPanelSurfaceWidth, UiMetrics.QuickPanelMinHeight)
     {
         _host = host;
 #if SONICROUTE_PHONE
@@ -757,7 +755,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         bool hadDrag = _resizingHeight || _adjustDragging || _scroll.Dragging || _draggingMaster || _draggingRowIdx >= 0;
 #endif
         CancelActiveInteractions();
-        _host.FlushVolumeWrites();
         if (hadDrag && IsVisible) Invalidate();
     }
 
@@ -802,9 +799,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     protected override string GetWindowTitle() => L10n.T("Qp.Panel");
 
-    protected override void OnRender(D2dTarget g, float widthDip, float heightDip)
+    protected override void OnRender(D2dTarget g, float surfaceW, float heightDip)
     {
-        float surfaceW = MathF.Min(UiMetrics.QuickPanelSurfaceWidth, widthDip);
         var surface = new UiRect(0f, 0f, surfaceW, heightDip);
         float baseRadius = UiMetrics.QuickPanelCornerRadius;
         bool acrylic = ApplyAcrylic(_theme, baseRadius);
@@ -926,7 +922,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var phoneRect = new UiRect(rx - phoneBtnW, y - 1f, phoneBtnW, 28f);
         bool phoneOpen = _phoneCompanion is { IsPanelOpen: true };
         UiPrimitives.DrawSecondaryButton(g, theme, _hit, "qp.phone", phoneRect, "",
-            radius: 8f, icon: UiIcon.Devices, active: phoneOpen, tooltip: L10n.T("Phone.Title"), translucent: theme.Acrylic);
+            radius: 8f, icon: UiIcon.Devices, active: phoneOpen, tooltip: L10n.T("Phone.Title"), translucent: AcrylicActive);
         rx = phoneRect.X - 6f;
 #endif
 
@@ -1728,8 +1724,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private static float MeasureToolButton(string label, float available) =>
         MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily, 12f, 400, available, 28f, false).Width) + 8f;
 
-    private static UiColor PanelControlSurface(D2dTarget g, UiThemePalette theme) =>
-        theme.Acrylic ? BackgroundPainter.CardSurface(g, theme.SurfaceBg) : theme.SurfaceBg;
+    private UiColor PanelControlSurface(D2dTarget g, UiThemePalette theme) =>
+        AcrylicActive ? BackgroundPainter.CardSurface(g, theme.SurfaceBg) : theme.SurfaceBg;
 
     private void DrawToolButton(D2dTarget g, UiThemePalette theme, string id, UiRect rect, string label,
         bool enabled = true, bool active = false, bool toggle = false)
@@ -1789,6 +1785,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 int fixedBottom = _resizeStartTopPx + (int)MathF.Round(_resizeStartHeightDip * DpiScale);
                 newH = MathF.Min(newH, MathF.Max(UiMetrics.QuickPanelMinHeight, (fixedBottom - mt) / DpiScale));
                 newTopPx = fixedBottom - (int)MathF.Round(newH * DpiScale);
+            }
+            else
+            {
+                newH = MathF.Min(newH, MathF.Max(UiMetrics.QuickPanelMinHeight, (mb - _resizeStartTopPx) / DpiScale));
             }
 
             if (newTopPx != TopPx || (int)MathF.Round(newH * DpiScale) != HeightPx)
@@ -2908,9 +2908,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private void SetGroupBounds(int left, int top, float height)
     {
-        // DWM covers the whole HWND, including the normally transparent right gutter.
-        float width = _theme.Acrylic ? UiMetrics.QuickPanelSurfaceWidth : UiMetrics.QuickPanelWindowWidth;
-        SetPanelBoundsPx(left, top, width, height, deferPresentation: true);
+        // Anchor the visible edge, independent of the current compositor policy.
+        SetPanelBoundsPx(left, top, UiMetrics.QuickPanelSurfaceWidth, height, deferPresentation: true);
         RefreshCompanionBounds();
     }
 
@@ -3030,12 +3029,15 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     internal void CancelAdjustMode()
     {
-        if (_adjustMode)
+        if (!_adjustMode) return;
+        _adjustMode = false;
+        _host.NotifyAdjustmentChanged();
+        if (_adjustDragging)
         {
-            _adjustMode = false;
-            _host.NotifyAdjustmentChanged();
+            _adjustDragging = false;
+            SetGroupAcrylicMotion(false);
+            ReleasePointerCapture();
         }
-        _adjustDragging = false;
         MovePx(_adjustOrigLeftPx, _adjustOrigTopPx);
         SyncCompanionsVisibility();
         Invalidate();
@@ -3052,12 +3054,17 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private void CancelActiveInteractions()
     {
-        _resizingHeight = false;
         SetGroupAcrylicMotion(false);
+        if (_resizingHeight)
+        {
+            _resizingHeight = false;
+            if (IsPanelOpen) SetGroupBounds(LeftPx, _resizeStartTopPx, _resizeStartHeightDip);
+        }
         if (_adjustDragging)
         {
             _adjustDragging = false;
             MovePx(_adjustOrigLeftPx, _adjustOrigTopPx);
+            if (IsPanelOpen) RefreshCompanionBounds();
         }
         _scroll.EndDrag();
         if (_draggingMaster || _draggingRowIdx >= 0) _host.FlushVolumeWrites();

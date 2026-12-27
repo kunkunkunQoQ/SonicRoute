@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "En pause : session Bureau à distance",
   "Th.AcrylicStatusHighContrast": "En pause : contraste élevé actif",
   "Th.AcrylicStatusOpaque": "En pause : opacité réglée sur 100 %",
+  "Th.AcrylicStatusFailed": "Windows n’a pas pu flouter le fond",
   "Th.OpacityHint": "Règle l’opacité de l’arrière-plan de la fenêtre principale, des panneaux rapides et de l’OSD.",
   "Settings.PageHint": "Réglez le comportement courant et les vues par défaut de SonicRoute.",
   "Settings.KeepTitle": "Périphériques visibles",

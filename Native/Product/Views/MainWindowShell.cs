@@ -414,7 +414,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     protected override void OnShown()
     {
-        _theme = UiThemePalette.Resolve(_config);
 #if SONICROUTE_HOLIDAYS
         _clientAnimationsEnabled = ClientAreaAnimationsEnabled();
         _windowActive = true;
@@ -789,15 +788,17 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
     private void DrawMainBackdrop(D2dTarget g, UiRect bounds, float radius, bool alreadyClipped = false)
     {
-        var crop = _config.MainBackgroundPosition;
-        float pixelsPerDip = DpiScale / MathF.Min(1f, crop.GetScale());
-        var image = _config.MainBackgroundImage != null
-            ? _host.Backgrounds.Get(shared: false, bounds.Width * pixelsPerDip, bounds.Height * pixelsPerDip)
-            : null;
-        var destination = image == null ? default : BackgroundPainter.ImageDestination(bounds, bounds, bounds,
-            image.AspectRatio, panelPosition: crop);
-        g.SetCustomBackdrop(BackgroundPainter.Paint(g, _theme, image, bounds, destination, radius, alreadyClipped,
-            ApplyAcrylic(_theme, MainWindowCornerRadius)), _theme);
+        WicBackgroundImage? image = null;
+        UiRect destination = default;
+        if (_theme.OpacityPercent > 0 && _config.MainBackgroundImage != null)
+        {
+            var crop = _config.MainBackgroundPosition;
+            float pixelsPerDip = DpiScale / MathF.Min(1f, crop.GetScale());
+            image = _host.Backgrounds.Get(shared: false, bounds.Width * pixelsPerDip, bounds.Height * pixelsPerDip);
+            if (image != null)
+                destination = BackgroundPainter.ImageDestination(bounds, bounds, bounds, image.AspectRatio, panelPosition: crop);
+        }
+        g.SetCustomBackdrop(BackgroundPainter.Paint(g, _theme, image, bounds, destination, radius, alreadyClipped, AcrylicActive), _theme);
     }
 
     private void DrawNavigation(D2dTarget g, UiRect bounds)

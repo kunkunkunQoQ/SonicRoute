@@ -130,8 +130,14 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
             case ShellSignalKind.MainWindow: _feedback.Publish(FeedbackKind.OpenMain); break;
             case ShellSignalKind.QuickPanel: _feedback.Publish(FeedbackKind.TogglePanel); break;
             case ShellSignalKind.TrayMenu: _feedback.Publish(FeedbackKind.TrayMenu); break;
-            case ShellSignalKind.Power when _config.AcrylicEnabled && signal.Value is 7 or 10 or 18 or 0x8013:
-            case ShellSignalKind.Session when _config.AcrylicEnabled && signal.Value is 1 or 3 or 8:
+            case ShellSignalKind.Power when signal.Value is 7 or 10 or 18 or 0x8013:
+            case ShellSignalKind.Session when signal.Value is 1 or 3 or 8:
+                if (Ui.LayeredWindow.RefreshAcrylicAvailability(_config.AcrylicEnabled))
+                    RefreshViewThemes(notify: false);
+                // Only the backdrop subscribes to PBT_POWERSETTINGCHANGE. Its initial
+                // notification and saver toggles must not start phone discovery.
+                if (signal is { Kind: ShellSignalKind.Power, Value: 0x8013 }) return;
+                break;
             case ShellSignalKind.Theme:
                 Ui.LayeredWindow.ResetAcrylicAvailability();
                 RefreshViewThemes();

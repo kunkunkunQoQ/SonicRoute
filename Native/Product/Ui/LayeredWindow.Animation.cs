@@ -9,7 +9,7 @@ internal abstract unsafe partial class LayeredWindow
     private LayeredWindow? _dockOwner;
     private int _frameX, _frameY;
     private byte _frameAlpha = 255;
-    protected void SetFrameAlpha(byte alpha) => _frameAlpha = alpha;
+    private const byte MinBlurAlpha = 20;
     private bool _panelPresentation, _panelClosing;
     private nint _frameMonitor;
     private long _frameInterval;
@@ -22,6 +22,21 @@ internal abstract unsafe partial class LayeredWindow
     protected bool UsedUiLayerCache { get; set; }
     protected virtual bool WasHolidayOnlyAdvance => false;
     protected long MonitorFrameInterval => _frameInterval;
+    protected byte FrameAlpha => _frameAlpha;
+
+    protected void SetFrameAlpha(byte alpha)
+    {
+        byte previous = _frameAlpha;
+        _frameAlpha = alpha;
+        // The compositor's blur is independent of the layered bitmap's alpha.
+        // A redraw during fade-out must stay unblurred, and a reversed fade
+        // needs a fresh surface when it becomes visible again.
+        if (alpha < MinBlurAlpha)
+        {
+            if (AcrylicActive) ReleaseAcrylic();
+        }
+        else if (previous < MinBlurAlpha) Invalidate();
+    }
 
     protected void ShowAnimatedPanel(LayeredWindow? owner = null, bool activate = true, bool animate = true)
     {
@@ -50,10 +65,15 @@ internal abstract unsafe partial class LayeredWindow
         }
 
         if (!wasVisible) Show(activate);
-        else if (activate && !NoActivate)
+        else
         {
-            SetForegroundWindow(Handle);
-            SetFocus(Handle);
+            // While closing, invalidations (including theme changes) are suppressed.
+            if (wasClosing) Invalidate();
+            if (activate && !NoActivate)
+            {
+                SetForegroundWindow(Handle);
+                SetFocus(Handle);
+            }
         }
 
         if (animate && PanelAnimationsEnabled && (!wasVisible || wasClosing))
@@ -236,12 +256,7 @@ internal abstract unsafe partial class LayeredWindow
                 && WasHolidayOnlyAdvance && ActiveEditor is not { IsOpen: true };
             DrawSurface(WidthPx, HeightPx, holidayOnly: holidayOnly);
         }
-        if (presentationChanged || redraw)
-        {
-            // Release SWCA blur near zero opacity while closing to prevent a ghost blur flash before hide.
-            if (closing && _frameAlpha < 20 && AcrylicActive) ReleaseAcrylic();
-            PresentCurrentFrame();
-        }
+        if (presentationChanged || redraw) PresentCurrentFrame();
         if (!moving && !closing && !HasAnimatedPanelContent && PluginInput?.Animating != true && InputMap?.HasInteractionAnimation != true)
             CancelAnimationFrame();
         else if (oldX != _frameX || oldY != _frameY) UpdateFrameMonitor();
@@ -253,7 +268,8 @@ internal abstract unsafe partial class LayeredWindow
         int y = (int)MathF.Round(_panelY.Value * DpiScale);
         byte alpha = (byte)Math.Clamp(MathF.Round(_panelAlpha.Value * 255f), 0f, 255f);
         bool changed = x != _frameX || y != _frameY || alpha != _frameAlpha;
-        (_frameX, _frameY, _frameAlpha) = (x, y, alpha);
+        (_frameX, _frameY) = (x, y);
+        SetFrameAlpha(alpha);
         return changed;
     }
 

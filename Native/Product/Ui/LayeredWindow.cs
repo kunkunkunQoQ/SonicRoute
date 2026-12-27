@@ -442,7 +442,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         ReleaseAccessibility();
         StopUpdateTimer();
         ShowWindow(Handle, SwHide);
-        ReleaseAcrylic();
+        ResetAcrylic();
         if (_panelPresentation) ResetPanelPresentation();
         OnHidden();
         VisibilityChanged?.Invoke(this, false);
@@ -1196,7 +1196,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                     if (!win.IsMinimized)
                     {
                         win.IsMinimized = true;
-                        win.ReleaseAcrylic();
+                        win.ResetAcrylic();
                         Product.PluginUi.Window(win, false);
                         win.PluginInput?.Clear();
                         win.PluginInput = null;
@@ -1510,11 +1510,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
                 if (win._panelPresentation) win.ResetPanelPresentation();
                 win.ReleaseRenderResources();
                 win.Handle = 0;
-                win._acrylicActive = false;
-                win._acrylicAccentState = 0;
-                win._acrylicCornerPref = 0;
-                win._acrylicInteractiveMotion = false;
-                win._failedAcrylicTheme = null;
+                win.ResetAcrylic();
                 if (wasShown) VisibilityChanged?.Invoke(win, false);
                 win.OnClosed();
                 return 0;

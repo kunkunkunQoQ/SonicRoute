@@ -96,11 +96,8 @@ internal sealed class UiThemePalette
     public bool IsDark { get; init; }
     public int OpacityPercent { get; init; }
     internal bool Acrylic { get; init; }
-    internal bool AcrylicBlurActive => Acrylic && OpacityPercent < 100;
     internal float AcrylicOpacity { get; init; }
-    internal float PopupAcrylicOpacity => Acrylic
-        ? (OpacityPercent >= 100 ? 1f : float.Lerp(IsDark ? 0.60f : 0.68f, 1f, AcrylicOpacity))
-        : 1f;
+    internal float PopupAcrylicOpacity => Acrylic ? float.Lerp(IsDark ? 0.60f : 0.68f, 1f, AcrylicOpacity) : 1f;
     internal UiColor AcrylicTint => WindowBg.WithAlphaFraction(AcrylicOpacity);
     public UiColor WindowBg { get; init; }
     public UiColor WindowBgAlpha { get; init; }
@@ -159,13 +156,13 @@ internal sealed class UiThemePalette
         if (skin != null) accentColor = skin.Color("accent", accentColor);
         int opacity = skin?.Opacity ?? Math.Clamp(cfg.BackgroundOpacity, 0, 100);
         byte alpha = (byte)(255 * opacity / 100);
-        bool acrylic = cfg.AcrylicEnabled && !useContrast && LayeredWindow.AcrylicAvailable;
+        bool acrylic = cfg.AcrylicEnabled && opacity < 100 && !useContrast && LayeredWindow.AcrylicAvailable;
         float baseTint = dark ? 0.54f : 0.68f;
         float p = opacity * 0.01f;
         float p2 = p * p;
         float p4 = p2 * p2;
         float acrylicOpacity = acrylic
-            ? (opacity >= 100 ? 1f : MathF.Max(1f / 255f, p * baseTint + (1f - baseTint) * (p4 * p4)))
+            ? MathF.Max(1f / 255f, p * baseTint + (1f - baseTint) * (p4 * p4))
             : 0f;
 
         UiColor hover = UiColor.Blend(accentColor, dark ? UiColor.White : UiColor.Black, dark ? 0.14 : 0.10);
@@ -362,7 +359,6 @@ internal static class UiMetrics
     public const float MainContentPaddingTop = 10f;
     public const float MainContentPaddingBottom = 20f;
 
-    public const float QuickPanelWindowWidth = 372f;
     public const float QuickPanelSurfaceWidth = 366f;
     public static float QuickPanelCornerRadius => ControlRadius(12f);
     public const float QuickPanelMinHeight = 350f;

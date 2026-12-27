@@ -36,10 +36,16 @@ internal sealed class BackgroundCropWindow : OwnedEditorWindow
         _selected = shared ? BackgroundPanel.Quick : BackgroundPanel.Main;
     }
 
-    internal static BackgroundCropWindow Open(LayeredWindow owner, UiThemePalette theme, SharedPanelBackgroundLayout layout,
+    internal static BackgroundCropWindow? Open(LayeredWindow owner, UiThemePalette theme, SharedPanelBackgroundLayout layout,
         bool shared, BackgroundCrops crops, Func<float, float, WicBackgroundImage?> getImage, Action<BackgroundCrops> onAccepted, bool sidebarCollapsed = true)
     {
         var window = new BackgroundCropWindow(owner, theme, layout, shared, crops, getImage, onAccepted, sidebarCollapsed);
+        var canvas = CanvasBounds(window.WidthDip, window.HeightDip);
+        if (getImage(canvas.Width * owner.DpiScale, canvas.Height * owner.DpiScale) == null)
+        {
+            window.Dispose();
+            return null;
+        }
         window.ShowEditor();
         return window;
     }
@@ -54,12 +60,13 @@ internal sealed class BackgroundCropWindow : OwnedEditorWindow
         Invalidate();
     }
 
+    private static UiRect CanvasBounds(float width, float height) => new(27f, 42f, width - 54f, height - 108f);
+
     protected override void OnRender(D2dTarget g, float width, float height)
     {
         _hit.Clear();
         DrawEditorChrome(g, _theme, _hit, Close, width, height);
-        const float inset = 27f;
-        _canvas = new UiRect(inset, 42f, width - 2f * inset, height - 108f);
+        _canvas = CanvasBounds(width, height);
         var image = _getImage(_canvas.Width * DpiScale, _canvas.Height * DpiScale);
         _imageAvailable = image != null;
         UiPrimitives.DrawGhostIconButton(g, _theme, _hit, Reset, new UiRect(width - 86f, 1f, 38f, 32f),

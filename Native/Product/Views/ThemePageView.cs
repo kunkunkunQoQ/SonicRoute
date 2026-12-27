@@ -126,13 +126,13 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
     private const float AccentPreviewGap = 18f;
     private const float AccentButtonHeight = 34f;
     private const float AccentButtonFont = 12.5f;
-    private const float AcrylicRowHeight = 36f;
-    private const float AcrylicStatusExtraHeight = 10f;
+    // Reserve the hint line so crossing 100% while dragging never moves the slider.
+    private const float AcrylicRowHeight = 46f;
     private const float AccentLeftHeight = 180f + AcrylicRowHeight;
     private const float AccentPreviewBelowHeight = 172f;
 
-    private static string? ResolveAcrylicStatusText(AppConfig cfg, UiThemePalette t) =>
-        LayeredWindow.GetAcrylicInactiveReason(cfg, t) switch
+    private string? ResolveAcrylicStatusText(AppConfig cfg, UiThemePalette t) =>
+        _actions.OwnerWindow.GetAcrylicInactiveReason(cfg, t) switch
         {
             AcrylicUnavailableReason.UnsupportedOs => L10n.T("Th.AcrylicStatusWin11"),
             AcrylicUnavailableReason.TransparencyOff => L10n.T("Th.AcrylicStatusTransparencyOff"),
@@ -140,6 +140,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             AcrylicUnavailableReason.RemoteSession => L10n.T("Th.AcrylicStatusRemote"),
             AcrylicUnavailableReason.HighContrast => L10n.T("Th.AcrylicStatusHighContrast"),
             AcrylicUnavailableReason.OpaqueOpacity => L10n.T("Th.AcrylicStatusOpaque"),
+            AcrylicUnavailableReason.ApplyFailed => L10n.T("Th.AcrylicStatusFailed"),
             _ => null,
         };
 
@@ -156,7 +157,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
     private readonly record struct AccentSizing(string PickLabel, string MainLabel, string QuickLabel,
         PreviewTabsSizing PreviewTabs, float PickerWidth, float PreviewWidth, bool PreviewBelow,
-        float LeftHeight, float Height, string? AcrylicStatus);
+        float Height, string? AcrylicStatus);
 
     private static AccentSizing MeasureAccentCard(float width, string? acrylicStatus)
     {
@@ -175,9 +176,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         bool previewBelow = roomForPreview < minPreviewWidth;
         float previewWidth = previewBelow ? width
             : Math.Clamp(width * 0.39f, minPreviewWidth, MathF.Min(304f, roomForPreview));
-        float leftHeight = AccentLeftHeight + (string.IsNullOrEmpty(acrylicStatus) ? 0f : AcrylicStatusExtraHeight);
-        float height = previewBelow ? leftHeight + AccentPreviewGap + AccentPreviewBelowHeight : leftHeight;
-        return new(pick, main, quick, tabs, pickerWidth, previewWidth, previewBelow, leftHeight, height, acrylicStatus);
+        float height = previewBelow ? AccentLeftHeight + AccentPreviewGap + AccentPreviewBelowHeight : AccentLeftHeight;
+        return new(pick, main, quick, tabs, pickerWidth, previewWidth, previewBelow, height, acrylicStatus);
     }
 
     private void RenderAccentCard(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect inner, AccentSizing sizing, AppConfig cfg)
@@ -263,8 +263,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         RenderBackgroundButton(g, t, hit, mainSlot, sizing.MainLabel, shared: false);
         RenderBackgroundButton(g, t, hit, quickSlot, sizing.QuickLabel, shared: true);
 
-        float glassRowH = AcrylicRowHeight + (string.IsNullOrEmpty(sizing.AcrylicStatus) ? 0f : AcrylicStatusExtraHeight);
-        var glassRow = new UiRect(inner.X, bgRowY + AccentButtonHeight + 6f, leftWidth, glassRowH);
+        var glassRow = new UiRect(inner.X, bgRowY + AccentButtonHeight + 6f, leftWidth, AcrylicRowHeight);
         string glassLabel = L10n.T("Th.Acrylic");
         string glassTooltip = string.IsNullOrEmpty(sizing.AcrylicStatus)
             ? L10n.T("Th.AcrylicHint")
@@ -303,7 +302,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         // --- Right Column (or Below): Live Theme Preview ---
         var prevRect = sizing.PreviewBelow
             ? new UiRect(inner.X, inner.Bottom - AccentPreviewBelowHeight, inner.Width, AccentPreviewBelowHeight)
-            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, sizing.LeftHeight);
+            : new UiRect(inner.Right - sizing.PreviewWidth, inner.Y, sizing.PreviewWidth, AccentLeftHeight);
         RenderThemePreview(g, t, hit, prevRect, sizing.PreviewTabs);
     }
 
@@ -316,11 +315,14 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
         var canvas = inner.Deflate(0f, PreviewSwitchHeight + 8f, 0f, 0f);
         var layout = GetPreviewLayout(_previewShared);
-        var image = layout.HasValue && HasBackgroundImage(_previewShared) ? _actions.Host.Backgrounds.Get(_previewShared,
+        bool hasImage = layout.HasValue && HasBackgroundImage(_previewShared);
+        var image = hasImage && t.OpacityPercent > 0 ? _actions.Host.Backgrounds.Get(_previewShared,
             canvas.Width * _actions.OwnerWindow.DpiScale, canvas.Height * _actions.OwnerWindow.DpiScale) : null;
+        // The crop editor loads its source on demand even when the preview is transparent.
+        bool canEdit = image != null || (hasImage && t.OpacityPercent == 0);
         UiPrimitives.DrawGhostIconButton(g, t, hit, EditBackground, new UiRect(inner.Right - 26f, inner.Y, 26f, 26f),
-            UiIcon.Edit, enabled: image != null, tooltip: L10n.T("Th.BgEditCrop"));
-        if (image != null) _clicks[EditBackground] = OpenBackgroundCrop;
+            UiIcon.Edit, enabled: canEdit, tooltip: L10n.T("Th.BgEditCrop"));
+        if (canEdit) _clicks[EditBackground] = OpenBackgroundCrop;
         if (layout is { } ready)
             BackgroundCropCanvas.Draw(g, t, hit, canvas, ready, _previewShared, image, BackgroundCrops.From(_actions.Config),
                 sidebarCollapsed: _actions.Config.MainSidebarCollapsed);
@@ -1113,10 +1115,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             return (!bounds.Contains(x, y) || !_viewportRect.Contains(x, y)) && CancelBackgroundHold();
         }
         if (leftDown && _draggingSlider != null)
-        {
-            ApplySliderDrag(_draggingSlider, x);
-            return true;
-        }
+            return ApplySliderDrag(_draggingSlider, x);
         return leftDown && _scroll.DragMove(y);
     }
 
@@ -1245,7 +1244,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         if (id == "panelH") _actions.Host.PanelGeometryChanged();
     }
 
-    private void ApplySliderDrag(string name, float x)
+    // The shell repaints on a changed value or a hover transition, not every pixel of travel.
+    private bool ApplySliderDrag(string name, float x)
     {
         var cfg = _actions.Config;
         switch (name)
@@ -1253,68 +1253,52 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             case "opacity":
             {
                 int v = UiPrimitives.ValueSliderValueFromX(_opacitySliderRect, x);
-                if (cfg.BackgroundOpacity != v)
-                {
-                    cfg.BackgroundOpacity = v;
-                    _actions.NotifyThemeChanged();
-                }
-                break;
+                if (cfg.BackgroundOpacity == v) return false;
+                cfg.BackgroundOpacity = v;
+                _actions.NotifyThemeChanged();
+                return true;
             }
             case "osdW":
             {
                 float t = UiPrimitives.ValueSliderValueFromX(_osdWidthSliderRect, x) / 100f;
                 int v = Math.Clamp((int)MathF.Round(180f + t * (600f - 180f)), 180, 600);
-                if (cfg.OsdWidth != v)
-                {
-                    cfg.OsdWidth = v;
-                    _actions.Invalidate();
-                }
-                break;
+                if (cfg.OsdWidth == v) return false;
+                cfg.OsdWidth = v;
+                return true;
             }
             case "osdFont":
             {
                 float t = UiPrimitives.ValueSliderValueFromX(_osdFontSliderRect, x) / 100f;
                 double v = Math.Round(0.7 + t * (2.0 - 0.7), 2);
-                if (Math.Abs(cfg.OsdFontScale - v) > 0.005)
-                {
-                    cfg.OsdFontScale = v;
-                    _actions.Invalidate();
-                }
-                break;
+                if (Math.Abs(cfg.OsdFontScale - v) <= 0.005) return false;
+                cfg.OsdFontScale = v;
+                return true;
             }
             case "osdFin":
             {
                 float t = UiPrimitives.ValueSliderValueFromX(_osdFadeInSliderRect, x) / 100f;
                 int v = Math.Clamp((int)MathF.Round(t * 50f) * 10, 0, 500);
-                if (cfg.OsdFadeInMs != v)
-                {
-                    cfg.OsdFadeInMs = v;
-                    _actions.Invalidate();
-                }
-                break;
+                if (cfg.OsdFadeInMs == v) return false;
+                cfg.OsdFadeInMs = v;
+                return true;
             }
             case "osdFout":
             {
                 float t = UiPrimitives.ValueSliderValueFromX(_osdFadeOutSliderRect, x) / 100f;
                 int v = Math.Clamp((int)MathF.Round(t * 20f) * 50, 0, 1000);
-                if (cfg.OsdFadeOutMs != v)
-                {
-                    cfg.OsdFadeOutMs = v;
-                    _actions.Invalidate();
-                }
-                break;
+                if (cfg.OsdFadeOutMs == v) return false;
+                cfg.OsdFadeOutMs = v;
+                return true;
             }
             case "panelH":
             {
                 float t = UiPrimitives.ValueSliderValueFromX(_panelHeightSliderRect, x) / 100f;
                 int v = Math.Clamp(350 + (int)MathF.Round(t * 50f) * 10, 350, 850);
-                if (cfg.QuickPanelHeight != v)
-                {
-                    cfg.QuickPanelHeight = v;
-                    _actions.Invalidate();
-                }
-                break;
+                if (cfg.QuickPanelHeight == v) return false;
+                cfg.QuickPanelHeight = v;
+                return true;
             }
+            default: return false;
         }
     }
 

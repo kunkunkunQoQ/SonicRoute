@@ -18,6 +18,7 @@ internal static partial class Program
             string output = Path.GetFullPath(args[0]); Directory.CreateDirectory(output);
             Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", Path.Combine(output, "data"));
             Environment.SetEnvironmentVariable("SONICROUTE_INSTANCE_ID", "EditionChecks");
+            if (args.Length == 2 && args[1] == "--backdrops") return CheckBackdrops();
             if (args.Length == 3 && args[1] == "--payload") { CheckPayload(output,args[2]); return 0; }
 #if SONICROUTE_PHONE
             bool phone = true; const string edition = "Full", name = "SonicRoute";

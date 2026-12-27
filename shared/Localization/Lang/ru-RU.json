@@ -670,6 +670,7 @@
   "Th.AcrylicStatusRemote": "Приостановлено: сеанс удалённого рабочего стола",
   "Th.AcrylicStatusHighContrast": "Приостановлено: включена высокая контрастность",
   "Th.AcrylicStatusOpaque": "Приостановлено: непрозрачность 100%",
+  "Th.AcrylicStatusFailed": "Не удалось размыть фон окна",
   "Th.OpacityHint": "Настраивает непрозрачность фона главного окна, быстрых панелей и OSD.",
   "Settings.PageHint": "Настройте поведение SonicRoute и отображение по умолчанию.",
   "Settings.KeepTitle": "Видимые устройства",
