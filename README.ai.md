@@ -5,7 +5,7 @@
 
 SonicRoute (音跃) is a native Windows tray app. Full and Lite route playback and microphone input per app, control volume, forward audio to multiple outputs and automate changes. Full adds Windows Link, Bluetooth A2DP reception, Android and AirPlay. The optional Android app also works without a PC.
 
-**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.20](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.20) (2026-12-25) · [Notes v2.20](docs/release-v2.20.md) · [Source v2.20 (Stable)](build/Version.props) · [License](LICENSE).
+**Windows** · Windows 10 2004 (Build 19041) or later, including Windows 11 (x64 / experimental win-arm64). [Stable v2.20](https://github.com/kunkunkunQoQ/SonicRoute/releases/tag/v2.20) (2026-12-25) · [Notes v2.20](docs/release-v2.20.md) · [Source v2.20 (Beta)](build/Version.props) · [License](LICENSE).
 
 **Android** · ADB audio capture: Android 11+ (API 30). Optional Android app: Android 10+ (API 29); LAN pairing does not require debugging or root. Standalone third-party app routing needs supported Shizuku or Direct Root access. [v1.4 APK](https://github.com/kunkunkunQoQ/SonicRoute-App/releases/tag/v1.4) · [Install](https://github.com/kunkunkunQoQ/SonicRoute-App/blob/v1.4/README.md#install).
 
@@ -700,10 +700,10 @@ Extend Full and Lite via api:1 plugins across declarative JSON, process/script (
 | Full | [`SonicRoute-v2.20-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-x64.exe) | [`SonicRoute-v2.20-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-arm64.exe) | [8B44F47E.SonicRoute](packaging/Store/AppxManifest.xml) |
 | Lite | [`SonicRoute-v2.20-Lite-x64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-Lite-x64.exe) | [`SonicRoute-v2.20-Lite-arm64.exe`](https://github.com/kunkunkunQoQ/SonicRoute/releases/download/v2.20/SonicRoute-v2.20-Lite-arm64.exe) | [8B44F47E.SonicRouteLite](packaging/Store/AppxManifest.Lite.xml) |
 
-**Beta & source channel · v2.20 (Stable, superseded historical preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta))**
+**Beta & source channel · v2.20 (Beta, superseded historical preview [v2.02-beta](https://github.com/kunkunkunQoQ/SonicRoute/tree/v2.02-beta))**
 
 - v2.02-beta is an older preview snapshot of the v2.02-era code and is superseded by Stable v2.20 (tag v2.20, commit e55d43cbf573a1eccfcf60714bc1128f6fec9b5f).
-- Current Stable source (v2.20) aligns with Stable v2.20 (native plugin host api:1 and 9 triggers / 42 active actions).
+- Current Beta source (v2.20) aligns with Stable v2.20 (native plugin host api:1 and 9 triggers / 42 active actions).
 - master after a release may contain documentation commits; use the matching release tag for shipped behavior. A shared product version does not imply identical commits or binaries.
 
 **[Android v1.4](https://github.com/kunkunkunQoQ/SonicRoute-App/tree/v1.4) · 2026-12-23**
