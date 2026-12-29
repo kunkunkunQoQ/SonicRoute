@@ -108,6 +108,13 @@ internal static partial class Program
             string expectedStoreEdition = "EditionChecks_" + (phone ? "Store" : "StoreLite");
             Check((string)runtimeIdentity.GetProperty("CommandEdition", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(packagedId)! == expectedStoreEdition,
                 "packaged store endpoints isolate Full Store and Lite Store instances");
+            var store = typeof(SonicRoute.StoreInterop.NativePackageIdentity).Assembly;
+            Check(store.GetReferencedAssemblies().Any(a => a.Name == "WinRT.Runtime"),
+                "private WinRT projection uses the package runtime");
+            Check(!store.GetExportedTypes().Any(t => t.Namespace?.StartsWith("Windows.", StringComparison.Ordinal) == true),
+                "WinRT projection types stay internal");
+            Check((store.GetType("SonicRoute.StoreInterop.BluetoothPlayback") != null) == phone,
+                "Bluetooth playback wrapper follows the edition");
             CheckRestoreUpdateGate();
             CheckUpdatePackages(assembly,phone);
             CheckNativeCli(output);

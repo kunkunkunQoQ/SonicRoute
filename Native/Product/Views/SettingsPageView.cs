@@ -1453,6 +1453,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
     {
         try
         {
+            if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) throw new PlatformNotSupportedException();
             var task = await StoreStartup.GetHandleAsync();
             if (_disposed || _autoStartBusy || version != _autoStartSyncVersion) return;
             int state = task.State;
@@ -1481,6 +1482,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         {
             if (packaged)
             {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) throw new PlatformNotSupportedException();
                 var task = await StoreStartup.GetHandleAsync();
                 int state = enable ? await task.RequestEnableAsync() : task.State;
                 if (!enable)
@@ -1527,6 +1529,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         {
             if (actions.Host.EnvironmentInfo.IsPackaged)
             {
+                if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) throw new PlatformNotSupportedException();
                 var task = await StoreStartup.GetHandleAsync();
                 task.Disable();
                 actions.Config.AutoStartStore = task.State is 2 or 4;

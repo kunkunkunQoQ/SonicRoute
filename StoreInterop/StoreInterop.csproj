@@ -5,9 +5,6 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <LangVersion>latest</LangVersion>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
-    <!-- The embedded 2.3.1 runtime has a static C# 11 function-pointer implementation of Context.CallInContext. -->
-    <DefineConstants>$(DefineConstants);CsWinRT_LANG_11_FEATURES</DefineConstants>
-    <CsWinRTEmbedded>true</CsWinRTEmbedded>
     <CsWinRTWindowsMetadata Condition="'$(CsWinRTWindowsMetadata)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\Platforms\UAP\10.0.22621.0\Platform.xml')">10.0.22621.0</CsWinRTWindowsMetadata>
     <CsWinRTWindowsMetadata Condition="'$(CsWinRTWindowsMetadata)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\Platforms\UAP\10.0.26100.0\Platform.xml')">10.0.26100.0</CsWinRTWindowsMetadata>
     <CsWinRTWindowsMetadata Condition="'$(CsWinRTWindowsMetadata)' == '' and Exists('C:\Program Files (x86)\Windows Kits\10\Platforms\UAP\10.0.22000.0\Platform.xml')">10.0.22000.0</CsWinRTWindowsMetadata>
@@ -19,13 +16,17 @@
     <CsWinRTExcludes>Windows;Microsoft;Windows.Foundation.Diagnostics;Windows.Foundation.Numerics;Windows.Foundation.PropertyType</CsWinRTExcludes>
     <AssemblyName>SonicRoute.StoreInterop</AssemblyName>
   </PropertyGroup>
-  <ItemGroup><PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.3.1" PrivateAssets="all" /></ItemGroup>
+  <!-- Project only the selected APIs. Use the same package's compiled runtime rather
+       than recompiling its runtime sources inside StoreInterop. -->
+  <ItemGroup>
+    <PackageReference Include="Microsoft.Windows.CsWinRT" Version="2.3.1" PrivateAssets="build;buildTransitive;analyzers;contentFiles" />
+  </ItemGroup>
   <ItemGroup Condition="'$(SonicRouteEdition)'!='Full'">
     <Compile Remove="BluetoothPlayback.cs" />
   </ItemGroup>
   <!-- cswinrt 2.x response files mishandle non-ASCII output paths. Relative output keeps
        a fresh build reproducible after the experiment moves into a Chinese directory. -->
-  <Target Name="UseRelativeEmbeddedProjectionPath" BeforeTargets="CsWinRTGenerateProjection" DependsOnTargets="CsWinRTPrepareProjection">
+  <Target Name="UseRelativeProjectionPath" BeforeTargets="CsWinRTGenerateProjection" DependsOnTargets="CsWinRTPrepareProjection">
     <ItemGroup>
       <StartupProjectionExclude Include="$(CsWinRTExcludes)" />
       <StartupProjectionInclude Include="$(CsWinRTIncludes)" />
@@ -37,17 +38,8 @@
 -output "$([MSBuild]::MakeRelative('$(MSBuildProjectDirectory)', '$(CsWinRTGeneratedFilesDir.TrimEnd('\'))'))"
 @(StartupProjectionExclude->'-exclude %(Identity)', '&#x0d;&#x0a;')
 @(StartupProjectionInclude->'-include %(Identity)', '&#x0d;&#x0a;')
--embedded
+-internal
       </CsWinRTParams>
     </PropertyGroup>
-  </Target>
-  <!-- CsWinRT 2.3.1 embedded targets hardcode lib\net8.0\WinRT.Runtime.dll removal. On net10.0,
-       NuGet selects net9.0\WinRT.Runtime.dll causing duplicate definitions with embedded sources. -->
-  <Target Name="FixCsWinRTRuntimeReferenceForNet10" AfterTargets="ResolvePackageAssets">
-    <ItemGroup>
-      <Reference Remove="WinRT.Runtime" />
-      <RuntimeCopyLocalItems Remove="@(RuntimeCopyLocalItems)" Condition="'%(FileName)' == 'WinRT.Runtime'" />
-      <ResolvedCompileFileDefinitions Remove="@(ResolvedCompileFileDefinitions)" Condition="'%(FileName)' == 'WinRT.Runtime'" />
-    </ItemGroup>
   </Target>
 </Project>
