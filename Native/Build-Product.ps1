@@ -43,6 +43,12 @@ try {
     if (Select-String -LiteralPath $log -Pattern '\bIL[23]\d{3}\s*:' -Quiet) {
         throw "Review AOT or trimming diagnostics in $log."
     }
+    # Successful publish logs stay on the runner. Surface non-IL warnings for CI review too.
+    if ($env:GITHUB_ACTIONS -eq 'true') {
+        $warnings = @(Select-String -LiteralPath $log -Pattern '\bwarning\b')
+        $warnings | ForEach-Object { Write-Host $_.Line }
+        Write-Host "$variant publish warnings: $($warnings.Count)"
+    }
     Get-FileHash -Algorithm SHA256 -LiteralPath (Join-Path $publish 'SonicRoute.exe')
 }
 finally {
