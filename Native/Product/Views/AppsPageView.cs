@@ -533,11 +533,12 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         outs = _actions.Host.Audio.RenderDevicesWithPhone(liveSelected, windows: winRender, includePhoneCurrent: true);
                 }
 
+                var volumes = _actions.Host.Audio.PrepareViewVolumes(apps);
                 foreach (var app in apps)
                 {
                     try
                     {
-                        var volume = _actions.Host.Audio.Volume(app);
+                        var volume = volumes.Read(app);
                         mutedMap[app.Identity] = volume.Muted;
                         if (groupsAtRead.Length != 0 && volume.Count > 0) levels[app.Identity] = volume.Percent;
                         if (ReferenceEquals(app, liveSelected))

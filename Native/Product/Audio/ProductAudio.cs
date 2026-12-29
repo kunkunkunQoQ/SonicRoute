@@ -247,17 +247,23 @@ internal sealed partial class ProductAudio : IDisposable
         return result;
     }
 
-    internal static void VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
+    internal static bool VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
     {
+        bool complete = true;
         foreach (var item in devices.Active(flow))
         {
             try
             {
                 using var endpoint = devices.Open(item.Id);
-                Endpoints.VisitSessions(endpoint, visit);
+                complete &= Endpoints.TryVisitSessions(endpoint, visit);
             }
-            catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("ProductAudio.VisitAll", ex); }
+            catch (COMException ex)
+            {
+                complete = false;
+                ExceptionDiagnostics.RecordRateLimited("ProductAudio.VisitAll", ex);
+            }
         }
+        return complete;
     }
 
     internal string? ReadRoute(int pid, Flow flow) =>
@@ -575,12 +581,16 @@ internal sealed partial class ProductAudio : IDisposable
         return new((int)Math.Round(actual.Level * 100), actual.Muted, applied);
     }
 
+    private const int MaxCachedVolumeGroups = 64;
+    private const int VolumeCacheMs = 5000;
+
     private sealed class VolumeGroup(int pid) : IDisposable
     {
         internal readonly int Pid = pid;
         internal readonly long At = Environment.TickCount64;
         internal readonly MtaLifetime Apartment = new();
         internal readonly List<Com> Sources = new();
+        internal bool IsFresh => Sources.Count != 0 && Environment.TickCount64 - At < VolumeCacheMs;
         public void Dispose() { foreach (var c in Sources) c.Dispose(); Apartment.Dispose(); }
     }
 
@@ -593,7 +603,7 @@ internal sealed partial class ProductAudio : IDisposable
         List<(int Pid, Flow Flow)>? stale = null;
         foreach (var pair in _groups)
         {
-            if (now - pair.Value.At >= 5000 || _groups.Count > 64)
+            if (now - pair.Value.At >= VolumeCacheMs || _groups.Count > MaxCachedVolumeGroups)
                 (stale ??= new()).Add(pair.Key);
         }
         if (stale == null) return;
@@ -602,8 +612,7 @@ internal sealed partial class ProductAudio : IDisposable
 
     private VolumeGroup GetGroup(int pid, Flow flow)
     {
-        if (_groups.TryGetValue((pid, flow), out var group) && group.Sources.Count != 0
-            && Environment.TickCount64 - group.At < 5000) return group;
+        if (_groups.TryGetValue((pid, flow), out var group) && group.IsFresh) return group;
         InvalidateGroup(pid, flow);
         ClearStaleGroups();
         group = new(pid);

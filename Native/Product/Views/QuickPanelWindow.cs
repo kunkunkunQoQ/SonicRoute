@@ -333,6 +333,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 catch { }
 
                 var apps = _host.Audio.Apps(refresh: false, includeOfflineExternal: true);
+                var volumes = _host.Audio.PrepareViewVolumes(apps, _config);
                 foreach (var app in apps)
                 {
                     if (!app.IsExternal && !ProductAudio.IsLocalQuickPanelApp(app, _config))
@@ -350,7 +351,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     bool avail = !app.IsExternalOffline;
                     try
                     {
-                        var vs = _host.Audio.Volume(app);
+                        var vs = volumes.Read(app);
                         if (vs.Percent < 0)
                         {
                             avail = false;
