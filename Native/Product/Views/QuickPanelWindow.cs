@@ -132,8 +132,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private string? _deviceError;
 
     private bool _pinned;
-    private bool _loading;
-    private bool _refreshQueued;
+    private readonly ViewRefreshGate _refresh = new();
     private bool _eventsSubscribed;
     private PanelPeakMeter? _peakMeter;
     private readonly HashSet<int> _peakTargets = [];
@@ -285,14 +284,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     internal void RefreshData()
     {
-        if (IsDisposed) return;
-        if (_loading)
-        {
-            _refreshQueued = true;
-            return;
-        }
-        _loading = true;
-        _refreshQueued = false;
+        if (IsDisposed || !_refresh.TryBegin()) return;
 
         bool needOutputName = _config.QuickPanelUseLegacyAppRows
             ? _config.QuickPanelCompactShowOutputName
@@ -436,9 +428,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
             catch { }
 
-            _host.TryPost(() =>
+            _refresh.Complete(_host, () =>
             {
-                _loading = false;
                 if (IsDisposed) return;
 
                 if (_draggingRowIdx >= 0 && _draggingRowIdx < _rows.Count)
@@ -518,11 +509,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 }
 
                 if (IsVisible) Invalidate();
-                if (_refreshQueued && IsVisible)
-                {
-                    _refreshQueued = false;
-                    RefreshData();
-                }
+                if (_refresh.Pending && IsVisible) RefreshData();
             });
         });
     }

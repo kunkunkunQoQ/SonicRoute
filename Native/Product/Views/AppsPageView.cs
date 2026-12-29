@@ -65,9 +65,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private UiRect _filterBtnRect;
 
     private bool _active;
-    private bool _refreshing;
-    private bool _refreshPending;
-    private bool _forceAppsRefreshPending;
+    private readonly ViewRefreshGate _refresh = new();
     private int _activationGen;
     private int _stateGen;
     private int _mirrorGainRevision;
@@ -187,8 +185,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         StopGroupPeak();
         if (_groupPress != null) EndGroupDrag(null);
         _activationGen++;
-        _refreshPending = false;
-        _forceAppsRefreshPending = false;
+        _refresh.ClearPending();
         CloseDockTools();
         ResetDockHover();
         CancelCanvasInteraction(commitLayout: true);
@@ -463,17 +460,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
 
     private void TriggerRefresh(bool forceAppsRefresh)
     {
-        if (!_active) return;
-        if (_refreshing)
-        {
-            _refreshPending = true;
-            _forceAppsRefreshPending |= forceAppsRefresh;
-            return;
-        }
-        _refreshing = true;
-        _refreshPending = false;
-        forceAppsRefresh |= _forceAppsRefreshPending;
-        _forceAppsRefreshPending = false;
+        if (!_active || !_refresh.TryBegin(forceAppsRefresh, out bool forceRead)) return;
 
         int activation = _activationGen;
         int gen = _stateGen;
@@ -498,7 +485,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     ? TryReadDefaultId(Flow.Render, Role.Multimedia) : null;
                 string? defCaptureId = readMic && ins.Length > 0 ? TryReadDefaultId(Flow.Capture) : null;
 
-                var apps = _actions.Host.Audio.Apps(forceAppsRefresh, includeOfflineExternal: true);
+                var apps = _actions.Host.Audio.Apps(forceRead, includeOfflineExternal: true);
                 if (groupsAtRead.Length != 0) foreach (var app in apps) _ = Groups.Key(app);
                 if (groupsAtRead.Length > 0) apps.InsertRange(0, groupsAtRead.Select(AudioGroups.Node));
                 var levels = new Dictionary<string, int>(StringComparer.Ordinal);
@@ -598,9 +585,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     }
                 }
 
-                _actions.Host.TryPost(() =>
+                _refresh.Complete(_actions.Host, () =>
                 {
-                    _refreshing = false;
                     if (!_active) return;
                     if (activation != _activationGen || readMic != ShowMic || !ReferenceEquals(groupsAtRead, Groups.All))
                     {
@@ -721,15 +707,14 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         SyncCanvasNodesAndLayout(autoSelected);
                     SyncOutputPopupIfOpen();
                     _actions.Invalidate();
-                    if (_refreshPending) TriggerRefresh(forceAppsRefresh: false);
+                    if (_refresh.Pending) TriggerRefresh(forceAppsRefresh: false);
                 });
             }
             catch
             {
-                _actions.Host.TryPost(() =>
+                _refresh.Complete(_actions.Host, () =>
                 {
-                    _refreshing = false;
-                    if (_active && _refreshPending) TriggerRefresh(forceAppsRefresh: false);
+                    if (_active && _refresh.Pending) TriggerRefresh(forceAppsRefresh: false);
                 });
             }
         });

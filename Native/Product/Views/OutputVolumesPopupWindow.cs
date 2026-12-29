@@ -70,8 +70,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
     private string? _draggingId;
     private UiRect _draggingRect;
     private string? _rightPressId;
-    private bool _loading;
-    private bool _refreshQueued;
+    private readonly ViewRefreshGate _refresh = new();
 
     internal bool HasOpenModal => _presetMenu is { IsDisposed: false, IsVisible: true };
 
@@ -261,14 +260,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
     internal void RefreshData()
     {
-        if (_app != null) return;
-        if (_loading || IsDisposed)
-        {
-            _refreshQueued = true;
-            return;
-        }
-        _loading = true;
-        _refreshQueued = false;
+        if (_app != null || IsDisposed || !_refresh.TryBegin()) return;
         long readRevision = _host.EndpointWriteRevision;
         int generation = _generation;
 
@@ -308,9 +300,8 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             }
             catch { }
 
-            _host.TryPost(() =>
+            _refresh.Complete(_host, () =>
             {
-                _loading = false;
                 if (IsDisposed || _app != null) return;
                 if (generation != _generation) { if (IsVisible) RefreshData(); return; }
                 if (_draggingId != null)
@@ -339,11 +330,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 if (IsVisible && prevCount != _rows.Count)
                     _panel?.RefreshCompanionBounds();
                 if (IsVisible) Invalidate();
-                if (_refreshQueued && IsVisible)
-                {
-                    _refreshQueued = false;
-                    RefreshData();
-                }
+                if (_refresh.Pending && IsVisible) RefreshData();
             });
         });
     }
