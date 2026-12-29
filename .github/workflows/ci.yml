@@ -48,6 +48,13 @@ jobs:
             }
           }
 
+      - name: Run plugin host, UI and native DSP checks (Full & Lite)
+        shell: pwsh
+        run: |
+          foreach ($edition in 'Full','Lite') {
+            ./packaging/Invoke-ScopedCheck.ps1 -Scope Plugins -Edition $edition
+          }
+
       - name: Run SerializationChecks, PersistenceChecks, UpdateValidationChecks, AudioIdentityChecks
         run: |
           $ErrorActionPreference = 'Stop'
