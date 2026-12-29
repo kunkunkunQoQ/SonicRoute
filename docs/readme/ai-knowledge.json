@@ -1257,6 +1257,7 @@
         "SonicRoute.AndroidAudio/SrapPcListening.cs",
         "SonicRoute.AndroidAudio/SrapPcmCapture.cs",
         "SonicRoute.AndroidAudio/SrapPcmOutput.cs",
+        "SonicRoute.AndroidAudio/SrapScreenSession.cs",
         "SonicRoute.AndroidAudio/Video/SrapScreenViewer.cs",
         "Native/Product/Views/PhoneDevicePageView.App.cs",
         "Native/Product/Views/PhoneDevicePageView.Capabilities.cs",
