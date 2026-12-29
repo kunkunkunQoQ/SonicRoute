@@ -15,7 +15,10 @@ internal sealed record AppSession(uint Pid, string? Process, string Label, bool 
 
 internal sealed partial class ProductAudio : IDisposable
 {
-    private readonly ProductRouting _routing = new();
+    private readonly ProductRouting _routing;
+    internal ProductAudio() : this(new ProductRouting()) { }
+    internal ProductAudio(ProductRouting routing) => _routing = routing;
+
     private readonly object _catalogGate = new(), _volumeGate = new();
     private IReadOnlyCollection<AudioAppInfo>? _apps;
     private volatile AudioAppInfo[] _lastApps = [];
@@ -291,19 +294,38 @@ internal sealed partial class ProductAudio : IDisposable
         return null;
     }
 
-    internal string[] GetSelectedOutputs(AudioAppInfo app)
+    internal readonly record struct PlaybackSelection(string? Primary, string[] Outputs)
     {
-        if (app.AudioGroupId is { } id && Groups.Find(id) is { } group) return AudioGroups.OutputSet(group);
-        if (Groups != null && Groups.TryAppOutputs(app, out var logical)) return logical;
+        internal string DisplayPrimary => string.IsNullOrWhiteSpace(Primary) || AudioService.IsSystemDefault(Primary)
+            ? AudioService.SystemDefaultDeviceId : AudioPolicyConfig.UnpackDeviceId(Primary);
+    }
+
+    internal string[] GetSelectedOutputs(AudioAppInfo app) => ReadPlaybackSelection(app).Outputs;
+
+    internal PlaybackSelection ReadPlaybackSelection(AudioAppInfo app)
+    {
+        if (app.AudioGroupId is { } id && Groups.Find(id) is { } group)
+        {
+            var outputs = AudioGroups.OutputSet(group);
+            return new(group.Output == null ? null : outputs[0], outputs);
+        }
+        if (Groups != null && Groups.TryAppOutputs(app, out var logical)) return new(logical[0], logical);
         if (!app.IsExternal)
         {
-            _routing.ReadPlaybackRoute(checked((int)app.ProcessId), true, out var selected);
-            return selected!.ToArray();
+            // Mirror sinks may precede the primary in the set. Keep the policy result
+            // from the same read instead of inferring it from enumeration order.
+            var primary = _routing.ReadPlaybackRoute(checked((int)app.ProcessId), true, out var selected);
+            return new(primary, selected!.ToArray());
         }
 #if SONICROUTE_PHONE
-        if (!PluginHost.IsSource(app) && ExternalAudio != null) return ExternalAudio.GetExternalOutputs(app);
+        if (!PluginHost.IsSource(app) && ExternalAudio is { } bridge)
+        {
+            var outputs = bridge.GetExternalOutputs(app);
+            return new(outputs.FirstOrDefault(), outputs);
+        }
 #endif
-        return PluginHost.Find(app)?.Outputs ?? [Core.AudioService.SystemDefaultDeviceId];
+        var plugin = PluginHost.Find(app)?.Outputs;
+        return new(plugin?.FirstOrDefault(), plugin ?? [AudioService.SystemDefaultDeviceId]);
     }
 
     internal static bool SupportsMirrorVolumeLimit(AudioAppInfo app, string sinkId)

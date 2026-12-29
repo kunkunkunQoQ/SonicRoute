@@ -259,8 +259,9 @@ internal sealed partial class AudioGroups
         else if (current != null || offline != null) extras = [];
         else
         {
-            var old = audio.ReadRoute(app, Flow.Render) ?? Default;
-            extras = audio.GetSelectedOutputs(app).Where(s => !Ids.Equals(s, old)).ToArray();
+            var selection = audio.ReadPlaybackSelection(app);
+            var old = selection.Primary ?? Default;
+            extras = selection.Outputs.Where(s => !Ids.Equals(s, old)).ToArray();
             if (!app.IsExternal && SavedPlaybackStore.ReadAll().TryGetValue(key, out var saved))
                 extras = saved.Outputs.Where(s => !Ids.Equals(s, saved.Preferred)).ToArray();
         }

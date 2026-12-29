@@ -561,11 +561,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 {
                     try
                     {
-                        string? persisted = _actions.Host.Audio.ReadRoute(liveSelected, Flow.Render);
-                        natOut = string.IsNullOrWhiteSpace(persisted) || AudioService.IsSystemDefault(persisted)
-                            ? AudioService.SystemDefaultDeviceId
-                            : AudioPolicyConfig.UnpackDeviceId(persisted);
-                        selOuts = _actions.Host.Audio.GetSelectedOutputs(liveSelected);
+                        var selection = _actions.Host.Audio.ReadPlaybackSelection(liveSelected);
+                        natOut = selection.DisplayPrimary;
+                        selOuts = selection.Outputs;
                         if (selOuts.Length == 0) selOuts = [natOut];
                         foreach (string oid in selOuts)
                             mirrorGains[oid] = _actions.Host.Audio.GetMirrorGain(liveSelected, oid);

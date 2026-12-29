@@ -377,12 +377,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     {
                         try
                         {
-                            string? persisted = _host.Audio.ReadRoute(app, Flow.Render);
-                            nativeOut = string.IsNullOrWhiteSpace(persisted) || AudioService.IsSystemDefault(persisted)
-                                ? AudioService.SystemDefaultDeviceId
-                                : AudioPolicyConfig.UnpackDeviceId(persisted);
-                            foreach (string s in _host.Audio.GetSelectedOutputs(app))
-                                selectedOuts.Add(s);
+                            var selection = _host.Audio.ReadPlaybackSelection(app);
+                            nativeOut = selection.DisplayPrimary;
+                            selectedOuts.UnionWith(selection.Outputs);
                         }
                         catch { }
                     }
@@ -2549,11 +2546,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             try
             {
-                string? persisted = _host.Audio.ReadRoute(app, Flow.Render);
-                string route = string.IsNullOrWhiteSpace(persisted) || AudioService.IsSystemDefault(persisted)
-                    ? AudioService.SystemDefaultDeviceId
-                    : AudioPolicyConfig.UnpackDeviceId(persisted);
-                var selected = _host.Audio.GetSelectedOutputs(app).ToHashSet(IdCmp);
+                var selection = _host.Audio.ReadPlaybackSelection(app);
+                string route = selection.DisplayPrimary;
+                var selected = selection.Outputs.ToHashSet(IdCmp);
                 if (selected.Count == 0) selected.Add(route);
 
                 string inputRoute = AudioService.SystemDefaultInputDeviceId;
