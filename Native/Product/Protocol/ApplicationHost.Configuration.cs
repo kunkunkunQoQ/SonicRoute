@@ -67,9 +67,20 @@ internal sealed partial class ApplicationHost
         finally { if (!ready) Volatile.Write(ref _handoff, 0); }
     }
 
+    // A failed mutex probe must not fault the async void import confirmation or start a handoff.
+    internal static bool IsUpdateGateFreeForRestore()
+    {
+        try { return !ProductProtocol.TransactionActive(); }
+        catch (Exception error)
+        {
+            ExceptionDiagnostics.Record("Config.Transfer.UpdateGate", error);
+            return false;
+        }
+    }
+
     internal async Task<string?> RestoreConfigurationAsync(ConfigurationTransfer.Prepared prepared, bool allowScriptRules)
     {
-        if (ProductProtocol.TransactionActive() || Interlocked.CompareExchange(ref _handoff, 1, 0) != 0) return "Exp.ImportRestartFailed";
+        if (!IsUpdateGateFreeForRestore() || Interlocked.CompareExchange(ref _handoff, 1, 0) != 0) return "Exp.ImportRestartFailed";
         bool ready = false;
         string id = Guid.NewGuid().ToString("N");
         try

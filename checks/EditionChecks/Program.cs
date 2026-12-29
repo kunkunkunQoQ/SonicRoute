@@ -108,6 +108,7 @@ internal static partial class Program
             string expectedStoreEdition = "EditionChecks_" + (phone ? "Store" : "StoreLite");
             Check((string)runtimeIdentity.GetProperty("CommandEdition", BindingFlags.NonPublic | BindingFlags.Instance)!.GetValue(packagedId)! == expectedStoreEdition,
                 "packaged store endpoints isolate Full Store and Lite Store instances");
+            CheckRestoreUpdateGate();
             CheckUpdatePackages(assembly,phone);
             CheckNativeCli(output);
             CheckAudioDiagnostics(output);
@@ -119,6 +120,18 @@ internal static partial class Program
             return 0;
         }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+
+    private static void CheckRestoreUpdateGate()
+    {
+        // A named event shares the Windows kernel namespace with mutexes. Force mutex
+        // creation to fail without touching a real installation or launching a restart.
+        string scope = AppRuntimeIdentity.Current.CommandEdition;
+        Check(scope.StartsWith("EditionChecks_", StringComparison.Ordinal), "isolated restore probe");
+        string gate = SonicRoute.Updates.UpdateInstaller.GateName(scope);
+        using (var collision = new EventWaitHandle(false, EventResetMode.ManualReset, gate))
+            Check(!ApplicationHost.IsUpdateGateFreeForRestore(), "restore declines an unavailable update gate");
+        Check(ApplicationHost.IsUpdateGateFreeForRestore(), "restore can retry after the gate is available");
     }
 
     private static void CheckUpdatePackages(Assembly assembly,bool phone)
