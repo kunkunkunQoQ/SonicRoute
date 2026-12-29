@@ -410,6 +410,5 @@ internal sealed partial class ProductAutomation
         return new(volTitle, volText, Volume: state.Percent, Muted: state.Muted, TopologyChanged: false);
     }
 
-    [System.Runtime.InteropServices.LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint hwnd,out uint pid);
-    private static int ProductWindowPid(nint hwnd) { GetWindowThreadProcessId(hwnd,out var pid); return (int)pid; }
+    private static int ProductWindowPid(nint hwnd) { ShellNative.GetWindowThreadProcessId(hwnd,out var pid); return (int)pid; }
 }

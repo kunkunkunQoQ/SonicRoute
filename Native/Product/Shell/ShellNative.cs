@@ -77,6 +77,7 @@ internal static unsafe partial class ShellNative
     [LibraryImport("user32")] internal static partial nint DefWindowProcW(nint window, uint msg, nuint w, nint l);
     [LibraryImport("user32")] internal static partial void PostQuitMessage(int code);
     [LibraryImport("user32", SetLastError = true)] internal static partial int PostMessageW(nint window, uint msg, nuint w, nint l);
+    [LibraryImport("user32")] internal static partial uint GetWindowThreadProcessId(nint window, out uint processId);
     [LibraryImport("user32")] internal static partial int DestroyWindow(nint window);
     [LibraryImport("user32", SetLastError = true)] internal static partial nuint SetTimer(nint window, nuint id, uint ms, nint callback);
     [LibraryImport("user32")] internal static partial int KillTimer(nint window, nuint id);

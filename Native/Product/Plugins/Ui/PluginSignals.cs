@@ -30,7 +30,7 @@ internal sealed partial class PluginUi
             try
             {
                 uint pid = 0;
-                if (hwnd != 0) _ = GetWindowThreadProcessId(hwnd, out pid);
+                if (hwnd != 0) _ = ShellNative.GetWindowThreadProcessId(hwnd, out pid);
                 string? process = pid > 0 ? ForegroundAppService.GetProcessNameSafe((int)pid) : null;
                 string? title = null;
                 if (hwnd != 0)
@@ -44,9 +44,6 @@ internal sealed partial class PluginUi
             Interlocked.Exchange(ref _fgReading, 0);
         } while (Volatile.Read(ref _fgDirty) != 0 && Interlocked.Exchange(ref _fgReading, 1) == 0);
     }
-
-    [LibraryImport("user32.dll")]
-    private static partial uint GetWindowThreadProcessId(nint hWnd, out uint processId);
 
     [LibraryImport("user32.dll")]
     private static unsafe partial int InternalGetWindowText(nint hWnd, char* lpString, int nMaxCount);

@@ -41,7 +41,7 @@ internal sealed partial class PluginHost
         static int CollectWindowTitle(nint hwnd, nint param)
         {
             if (IsWindowVisible(hwnd) == 0 || GetWindow(hwnd, 4 /*GW_OWNER*/) != 0) return 1;
-            _ = GetWindowThreadProcessId(hwnd, out uint pid);
+            _ = ShellNative.GetWindowThreadProcessId(hwnd, out uint pid);
             if (pid == 0) return 1;
             if (GCHandle.FromIntPtr(param).Target is not Dictionary<uint, string> map || map.ContainsKey(pid)) return 1;
             char* buf = stackalloc char[256];
@@ -59,9 +59,6 @@ internal sealed partial class PluginHost
 
     [LibraryImport("user32.dll")]
     private static partial nint GetWindow(nint hWnd, uint cmd);
-
-    [LibraryImport("user32.dll")]
-    private static partial uint GetWindowThreadProcessId(nint hWnd, out uint processId);
 
     [LibraryImport("user32.dll")]
     private static unsafe partial int InternalGetWindowText(nint hWnd, char* lpString, int nMaxCount);

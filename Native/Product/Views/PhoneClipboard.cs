@@ -508,7 +508,7 @@ internal sealed partial class PhoneClipboard : IDisposable
             || IsClipboardFormatAvailable(PasswordFormat) != 0 || DeniesSharing(CloudFormat) || DeniesSharing(HistoryFormat);
         if (excluded) return true;
         nint clipboardOwner = GetClipboardOwner();
-        if (clipboardOwner == 0 || GetWindowThreadProcessId(clipboardOwner, out uint pid) == 0 || pid == 0) return false;
+        if (clipboardOwner == 0 || ShellNative.GetWindowThreadProcessId(clipboardOwner, out uint pid) == 0 || pid == 0) return false;
         try
         {
             using var process = Process.GetProcessById((int)pid);
@@ -619,7 +619,6 @@ internal sealed partial class PhoneClipboard : IDisposable
     [LibraryImport("user32", EntryPoint = "IsClipboardFormatAvailable")] private static partial int IsClipboardFormatAvailable(uint format);
     [LibraryImport("user32", EntryPoint = "GetClipboardSequenceNumber")] private static partial uint GetClipboardSequenceNumber();
     [LibraryImport("user32", EntryPoint = "GetClipboardOwner")] private static partial nint GetClipboardOwner();
-    [LibraryImport("user32", EntryPoint = "GetWindowThreadProcessId")] private static partial uint GetWindowThreadProcessId(nint window, out uint processId);
     [LibraryImport("user32", EntryPoint = "RegisterClipboardFormatW", StringMarshalling = StringMarshalling.Utf16)] private static partial uint RegisterClipboardFormatW(string format);
     [LibraryImport("kernel32", EntryPoint = "GlobalLock", SetLastError = true)] private static partial nint GlobalLock(nint memory);
     [LibraryImport("kernel32", EntryPoint = "GlobalUnlock", SetLastError = true)] private static partial int GlobalUnlock(nint memory);
