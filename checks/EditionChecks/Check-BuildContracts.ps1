@@ -44,7 +44,15 @@ foreach ($edition in 'Full','Lite') {
 }
 
 $log = Join-Path $output 'invalid-edition.log'
-& $DotnetPath msbuild $project -t:ValidateSonicRouteEdition -p:SonicRouteEdition=Unknown -p:TargetFramework=net10.0-windows *> $log
+# On a fresh CLI home the first non-query invocation writes the welcome banner
+# to stderr. Windows PowerShell 5.1 treats it as a terminating error with *>.
+$previousNoLogo = $env:DOTNET_NOLOGO
+try {
+    $env:DOTNET_NOLOGO = '1'
+    & $DotnetPath msbuild $project -t:ValidateSonicRouteEdition -p:SonicRouteEdition=Unknown -p:TargetFramework=net10.0-windows *> $log
+} finally {
+    $env:DOTNET_NOLOGO = $previousNoLogo
+}
 Check ($LASTEXITCODE -ne 0 -and (Get-Content -LiteralPath $log -Raw).Contains('SonicRouteEdition must be Full or Lite.')) 'unknown editions fail before compilation'
 
 $publish = Join-Path $output 'mixed-publish'
