@@ -323,7 +323,7 @@ internal static class NativeAppIconService
         nint foundHwnd = 0;
         EnumWindows((h, _) =>
         {
-            GetWindowThreadProcessId(h, out uint wPid);
+            SonicRoute.Native.Product.ShellNative.GetWindowThreadProcessId(h, out uint wPid);
             if ((int)wPid == pid && IsWindowVisible(h))
             {
                 foundHwnd = h;
@@ -484,7 +484,6 @@ internal static class NativeAppIconService
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint hIcon);
     [DllImport("user32.dll")] private static extern bool GetIconInfo(nint hIcon, out IconInfo info);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc proc, nint lParam);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint hwnd);
     [DllImport("user32.dll")] private static extern nint SendMessageTimeoutW(nint hwnd, uint msg, nuint wParam, nint lParam, uint flags, uint timeout, out nint result);
     [DllImport("user32.dll")] private static extern nint GetClassLongPtrW(nint hwnd, int idx);

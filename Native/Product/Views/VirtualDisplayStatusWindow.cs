@@ -43,7 +43,7 @@ internal sealed class VirtualDisplayStatusWindow : LayeredWindow
         _restoring = state == VirtualDisplayState.Recovering;
         if (_hook == 0 && OwnerHandle != 0)
         {
-            uint tid = GetWindowThreadProcessId(OwnerHandle, out uint pid);
+            uint tid = ShellNative.GetWindowThreadProcessId(OwnerHandle, out uint pid);
             // Only the target video window's thread, while this status is being shown.
             if (pid != 0 && tid != 0) _hook = SetWinEventHook(0x8001, 0x800B, 0, _locationChanged, pid, tid, 0);
         }
@@ -144,7 +144,6 @@ internal sealed class VirtualDisplayStatusWindow : LayeredWindow
     [DllImport("user32.dll")] private static extern bool IsWindow(nint hwnd);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint hwnd);
     [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint hwnd);
-    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint hwnd, out uint pid);
     [DllImport("user32.dll")] private static extern nint SetWinEventHook(uint low, uint high, nint module, WinEventProc callback, uint pid, uint tid, uint flags);
     [DllImport("user32.dll")] private static extern bool UnhookWinEvent(nint hook);
 }

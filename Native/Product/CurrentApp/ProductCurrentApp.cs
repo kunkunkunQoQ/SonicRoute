@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using SonicRoute.Core;
 using SonicRoute.Core.Models;
 
@@ -54,11 +53,9 @@ internal sealed partial class ProductCurrentApp(ProductAudio audio, IMainThread 
         }
     }
 
-    [LibraryImport("user32")] private static partial uint GetWindowThreadProcessId(nint window, out uint pid);
-
     private static int WindowProcess(nint window)
     {
-        GetWindowThreadProcessId(window, out uint pid);
+        ShellNative.GetWindowThreadProcessId(window, out uint pid);
         return (int)pid;
     }
 

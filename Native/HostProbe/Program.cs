@@ -37,6 +37,7 @@ internal static class Program
                     Evidence["commandEdition"] = AppRuntimeIdentity.Current.CommandEdition;
                     Evidence["mutex"] = AppRuntimeIdentity.Current.MutexName;
                     StoreActivation.SetTaskbarIdentity(Evidence["packaged"]);
+                    if (!OperatingSystem.IsWindowsVersionAtLeast(10, 0, 15063)) throw new PlatformNotSupportedException();
                     int state=StoreStartup.ReadStateAsync().WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();
                     Evidence["StartupTaskState"]=state.ToString();
                     var handle=StoreStartup.GetHandleAsync().WaitAsync(TimeSpan.FromSeconds(15)).GetAwaiter().GetResult();

@@ -1,5 +1,8 @@
+using System.Runtime.Versioning;
+
 namespace SonicRoute.StoreInterop;
 
+[SupportedOSPlatform("windows10.0.15063")]
 public static class StoreStartup
 {
     public static async Task<StoreStartupTask> GetHandleAsync()
@@ -11,6 +14,7 @@ public static class StoreStartup
     }
 }
 
+[SupportedOSPlatform("windows10.0.15063")]
 public sealed class StoreStartupTask
 {
     private readonly Windows.ApplicationModel.StartupTask _task;
