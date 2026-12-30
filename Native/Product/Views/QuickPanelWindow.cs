@@ -132,8 +132,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private string? _deviceError;
 
     private bool _pinned;
-    private bool _loading;
-    private bool _refreshQueued;
+    private readonly ViewRefreshGate _refresh = new();
     private bool _eventsSubscribed;
     private PanelPeakMeter? _peakMeter;
     private readonly HashSet<int> _peakTargets = [];
@@ -285,14 +284,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     internal void RefreshData()
     {
-        if (IsDisposed) return;
-        if (_loading)
-        {
-            _refreshQueued = true;
-            return;
-        }
-        _loading = true;
-        _refreshQueued = false;
+        if (IsDisposed || !_refresh.TryBegin()) return;
 
         bool needOutputName = _config.QuickPanelUseLegacyAppRows
             ? _config.QuickPanelCompactShowOutputName
@@ -341,6 +333,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 catch { }
 
                 var apps = _host.Audio.Apps(refresh: false, includeOfflineExternal: true);
+                var volumes = _host.Audio.PrepareViewVolumes(apps, _config);
                 foreach (var app in apps)
                 {
                     if (!app.IsExternal && !ProductAudio.IsLocalQuickPanelApp(app, _config))
@@ -358,7 +351,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     bool avail = !app.IsExternalOffline;
                     try
                     {
-                        var vs = _host.Audio.Volume(app);
+                        var vs = volumes.Read(app);
                         if (vs.Percent < 0)
                         {
                             avail = false;
@@ -385,12 +378,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     {
                         try
                         {
-                            string? persisted = _host.Audio.ReadRoute(app, Flow.Render);
-                            nativeOut = string.IsNullOrWhiteSpace(persisted) || AudioService.IsSystemDefault(persisted)
-                                ? AudioService.SystemDefaultDeviceId
-                                : AudioPolicyConfig.UnpackDeviceId(persisted);
-                            foreach (string s in _host.Audio.GetSelectedOutputs(app))
-                                selectedOuts.Add(s);
+                            var selection = _host.Audio.ReadPlaybackSelection(app);
+                            nativeOut = selection.DisplayPrimary;
+                            selectedOuts.UnionWith(selection.Outputs);
                         }
                         catch { }
                     }
@@ -436,9 +426,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             }
             catch { }
 
-            _host.TryPost(() =>
+            _refresh.Complete(_host, () =>
             {
-                _loading = false;
                 if (IsDisposed) return;
 
                 if (_draggingRowIdx >= 0 && _draggingRowIdx < _rows.Count)
@@ -518,11 +507,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 }
 
                 if (IsVisible) Invalidate();
-                if (_refreshQueued && IsVisible)
-                {
-                    _refreshQueued = false;
-                    RefreshData();
-                }
+                if (_refresh.Pending && IsVisible) RefreshData();
             });
         });
     }
@@ -2562,11 +2547,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             try
             {
-                string? persisted = _host.Audio.ReadRoute(app, Flow.Render);
-                string route = string.IsNullOrWhiteSpace(persisted) || AudioService.IsSystemDefault(persisted)
-                    ? AudioService.SystemDefaultDeviceId
-                    : AudioPolicyConfig.UnpackDeviceId(persisted);
-                var selected = _host.Audio.GetSelectedOutputs(app).ToHashSet(IdCmp);
+                var selection = _host.Audio.ReadPlaybackSelection(app);
+                string route = selection.DisplayPrimary;
+                var selected = selection.Outputs.ToHashSet(IdCmp);
                 if (selected.Count == 0) selected.Add(route);
 
                 string inputRoute = AudioService.SystemDefaultInputDeviceId;

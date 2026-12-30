@@ -24,6 +24,7 @@ internal static class RouteFeedback
 
 internal sealed class ProductRouting : IDisposable
 {
+    internal Func<int, EDataFlow, string?> ReadPersisted { get; init; } = PcRoutingApi.GetPersistedEndpoint;
     private readonly object _gate = new();
     private readonly TaskCompletionSource _drained = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private int _active;
@@ -41,7 +42,7 @@ internal sealed class ProductRouting : IDisposable
     {
         if (LocalAppOutputMirrors.LogicalPrimary(pid) is { } plugin)
         {
-            selected = includeSelection ? AppPlaybackOutputs.GetSelected(pid, LocalAppOutputMirrors.PluginOnly(pid) ? plugin : PcRoutingApi.GetPersistedEndpoint(pid, EDataFlow.eRender)) : null;
+            selected = includeSelection ? AppPlaybackOutputs.GetSelected(pid, LocalAppOutputMirrors.PluginOnly(pid) ? plugin : ReadPersisted(pid, EDataFlow.eRender)) : null;
             return plugin;
         }
 #if SONICROUTE_PHONE
@@ -56,7 +57,7 @@ internal sealed class ProductRouting : IDisposable
             return legacy;
         }
 #endif
-        string? primary = PcRoutingApi.GetPersistedEndpoint(pid, EDataFlow.eRender);
+        string? primary = ReadPersisted(pid, EDataFlow.eRender);
         selected = includeSelection ? AppPlaybackOutputs.GetSelected(pid, primary) : null;
         return primary;
     }

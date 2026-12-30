@@ -641,21 +641,35 @@ Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "s
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
 Check(source.SetGain(sinkId, 71, true, false, 100) is { VolumePercent: 71, Muted: true }, "edge volume and mute");
 var mix = new AudioGroup { Name = "mix", Output = sinkId };
-using (var groups = new AudioGroups(new ProductAudio(), new AppConfig { AudioGroups = [mix] }, new TestOwner()))
+var mixConfig = new AppConfig { AudioGroups = [mix] };
+using (var groups = new AudioGroups(new ProductAudio(), mixConfig, new TestOwner()))
 {
+    var sourceApp = source.App();
     var joined = await groups.ControlAsync(["add", mix.Id, sourceId], true);
     await groups.Completion;
     var mixStatus = groups.Status(mix.Id);
-    Check(joined.Text.Contains("\"operation\":\"add\"") && groups.For(source.App())?.Id == mix.Id &&
+    Check(joined.Text.Contains("\"operation\":\"add\"") && groups.For(sourceApp)?.Id == mix.Id &&
         mixStatus.Live == 1 && mixStatus.Offline == 0 && mixStatus.Failed == 0,
         "live plugin source joins the group and reports Live status");
-    var left = await groups.ControlAsync(["remove", mix.Id, "ext:" + sourceId], true);
+
+    // Keep live playback on the fixture sink. The remove command targets the
+    // system default, which may not exist on an offline Windows runner.
+    var directReply = await source.SelectAsync(sourceApp, groups, [sinkId], sinkId);
+    Check(directReply.Text == "ok" && groups.For(sourceApp) == null &&
+        source.Outputs is [sinkId] && mixConfig.PendingPlaybackRoutes == null,
+        "live plugin source leaves the group and resumes direct playback on the plugin sink");
+    var rejoined = await groups.ControlAsync(["add", mix.Id, sourceId], true);
+    Check(rejoined.Text.Contains("\"operation\":\"add\"") && groups.For(sourceApp)?.Id == mix.Id,
+        "plugin source rejoins before disconnecting");
+    await generator.SetAsync(false);
+    Check(host.Sources.Length == 0, "source removed");
+    const string memberKey = "ext:" + sourceId;
+    var left = await groups.ControlAsync(["remove", mix.Id, memberKey], true);
     await groups.Completion;
-    Check(left.Text.Contains("\"operation\":\"remove\"") && groups.For(source.App()) == null,
-        "saved member key leaves the group");
+    Check(left.Text.Contains("\"operation\":\"remove\"") && groups.For(sourceApp) == null &&
+        mixConfig.PendingPlaybackRoutes is [{ Key: memberKey, Output: AudioService.SystemDefaultDeviceId }],
+        "saved member key leaves the group with default playback pending for reconnect");
 }
-await generator.SetAsync(false);
-Check(host.Sources.Length == 0, "source removed");
 Environment.SetEnvironmentVariable("PLUGIN_TEST_SCENARIO", "crash");
 await generator.SetAsync(true);
 await Until(() => !generator.Enabled && !File.Exists(Path.Combine(host.Files.Enabled, "test.generator")), "three real child crashes trip");

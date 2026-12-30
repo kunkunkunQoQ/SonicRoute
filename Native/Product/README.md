@@ -28,6 +28,7 @@ Full 和 Lite 共用本项目。Full 包含 Android、AirPlay、Windows Link 和
 | `Audio` | `Native/Audio/`、`Native/Product/Audio/`、`Native/Product/Routing/`、`Native/Monitoring/` | `AudioPathChecks`、`MonitoringChecks`、`AudioIdentityChecks` |
 | `Android` | `SonicRoute.AndroidAudio/`、SRAP 与连接管理 | `AndroidAudioChecks`（`--srap-capture`、`--managed-connections`、`--cooperative-compat`） |
 | `Edition` | `Product.csproj`、Full/Lite 边界、本地化/可靠恢复 | `checks/EditionChecks/Check-BuildContracts.ps1`、`EditionChecks`、`ReliabilityChecks` |
+| `Plugins` | 插件宿主、协议、原生界面与 DSP | `checks/PluginChecks/Run.ps1 -Edition Full`，Lite 使用 `-Edition Lite`。两版都需要 MSVC x64 和 Windows SDK。 |
 | `BenchmarkLab` | `tools/SonicRoute.BenchmarkLab/` | `tools/SonicRoute.BenchmarkLab/Invoke-IsolatedChecks.ps1 -Mode Light` |
 
 `Audio` 中的 AudioPathChecks 和 MonitoringChecks 覆盖[旧音频逻辑](../../packaging/Tests/LegacyAudio/README.md)。当前音频代码另查 [AudioIdentityChecks](../ProductChecks/AudioIdentityChecks/) 及 EditionChecks。修改 Windows Link 时单独检查 [WindowsLinkChecks](../FullProbe/WindowsLinkChecks/)。构建候选包直接调用下方脚本。

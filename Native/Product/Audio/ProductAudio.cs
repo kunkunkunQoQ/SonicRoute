@@ -15,7 +15,10 @@ internal sealed record AppSession(uint Pid, string? Process, string Label, bool 
 
 internal sealed partial class ProductAudio : IDisposable
 {
-    private readonly ProductRouting _routing = new();
+    private readonly ProductRouting _routing;
+    internal ProductAudio() : this(new ProductRouting()) { }
+    internal ProductAudio(ProductRouting routing) => _routing = routing;
+
     private readonly object _catalogGate = new(), _volumeGate = new();
     private IReadOnlyCollection<AudioAppInfo>? _apps;
     private volatile AudioAppInfo[] _lastApps = [];
@@ -244,17 +247,23 @@ internal sealed partial class ProductAudio : IDisposable
         return result;
     }
 
-    internal static void VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
+    internal static bool VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
     {
+        bool complete = true;
         foreach (var item in devices.Active(flow))
         {
             try
             {
                 using var endpoint = devices.Open(item.Id);
-                Endpoints.VisitSessions(endpoint, visit);
+                complete &= Endpoints.TryVisitSessions(endpoint, visit);
             }
-            catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("ProductAudio.VisitAll", ex); }
+            catch (COMException ex)
+            {
+                complete = false;
+                ExceptionDiagnostics.RecordRateLimited("ProductAudio.VisitAll", ex);
+            }
         }
+        return complete;
     }
 
     internal string? ReadRoute(int pid, Flow flow) =>
@@ -291,19 +300,38 @@ internal sealed partial class ProductAudio : IDisposable
         return null;
     }
 
-    internal string[] GetSelectedOutputs(AudioAppInfo app)
+    internal readonly record struct PlaybackSelection(string? Primary, string[] Outputs)
     {
-        if (app.AudioGroupId is { } id && Groups.Find(id) is { } group) return AudioGroups.OutputSet(group);
-        if (Groups != null && Groups.TryAppOutputs(app, out var logical)) return logical;
+        internal string DisplayPrimary => string.IsNullOrWhiteSpace(Primary) || AudioService.IsSystemDefault(Primary)
+            ? AudioService.SystemDefaultDeviceId : AudioPolicyConfig.UnpackDeviceId(Primary);
+    }
+
+    internal string[] GetSelectedOutputs(AudioAppInfo app) => ReadPlaybackSelection(app).Outputs;
+
+    internal PlaybackSelection ReadPlaybackSelection(AudioAppInfo app)
+    {
+        if (app.AudioGroupId is { } id && Groups.Find(id) is { } group)
+        {
+            var outputs = AudioGroups.OutputSet(group);
+            return new(group.Output == null ? null : outputs[0], outputs);
+        }
+        if (Groups != null && Groups.TryAppOutputs(app, out var logical)) return new(logical[0], logical);
         if (!app.IsExternal)
         {
-            _routing.ReadPlaybackRoute(checked((int)app.ProcessId), true, out var selected);
-            return selected!.ToArray();
+            // Mirror sinks may precede the primary in the set. Keep the policy result
+            // from the same read instead of inferring it from enumeration order.
+            var primary = _routing.ReadPlaybackRoute(checked((int)app.ProcessId), true, out var selected);
+            return new(primary, selected!.ToArray());
         }
 #if SONICROUTE_PHONE
-        if (!PluginHost.IsSource(app) && ExternalAudio != null) return ExternalAudio.GetExternalOutputs(app);
+        if (!PluginHost.IsSource(app) && ExternalAudio is { } bridge)
+        {
+            var outputs = bridge.GetExternalOutputs(app);
+            return new(outputs.FirstOrDefault(), outputs);
+        }
 #endif
-        return PluginHost.Find(app)?.Outputs ?? [Core.AudioService.SystemDefaultDeviceId];
+        var plugin = PluginHost.Find(app)?.Outputs;
+        return new(plugin?.FirstOrDefault(), plugin ?? [AudioService.SystemDefaultDeviceId]);
     }
 
     internal static bool SupportsMirrorVolumeLimit(AudioAppInfo app, string sinkId)
@@ -553,12 +581,16 @@ internal sealed partial class ProductAudio : IDisposable
         return new((int)Math.Round(actual.Level * 100), actual.Muted, applied);
     }
 
+    private const int MaxCachedVolumeGroups = 64;
+    private const int VolumeCacheMs = 5000;
+
     private sealed class VolumeGroup(int pid) : IDisposable
     {
         internal readonly int Pid = pid;
         internal readonly long At = Environment.TickCount64;
         internal readonly MtaLifetime Apartment = new();
         internal readonly List<Com> Sources = new();
+        internal bool IsFresh => Sources.Count != 0 && Environment.TickCount64 - At < VolumeCacheMs;
         public void Dispose() { foreach (var c in Sources) c.Dispose(); Apartment.Dispose(); }
     }
 
@@ -571,7 +603,7 @@ internal sealed partial class ProductAudio : IDisposable
         List<(int Pid, Flow Flow)>? stale = null;
         foreach (var pair in _groups)
         {
-            if (now - pair.Value.At >= 5000 || _groups.Count > 64)
+            if (now - pair.Value.At >= VolumeCacheMs || _groups.Count > MaxCachedVolumeGroups)
                 (stale ??= new()).Add(pair.Key);
         }
         if (stale == null) return;
@@ -580,8 +612,7 @@ internal sealed partial class ProductAudio : IDisposable
 
     private VolumeGroup GetGroup(int pid, Flow flow)
     {
-        if (_groups.TryGetValue((pid, flow), out var group) && group.Sources.Count != 0
-            && Environment.TickCount64 - group.At < 5000) return group;
+        if (_groups.TryGetValue((pid, flow), out var group) && group.IsFresh) return group;
         InvalidateGroup(pid, flow);
         ClearStaleGroups();
         group = new(pid);

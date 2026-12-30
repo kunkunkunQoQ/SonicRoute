@@ -4,7 +4,7 @@ Run targeted verification checks by changed scope (avoids redundant full-suite r
 #>
 [CmdletBinding()]
 param(
-    [ValidateSet('Docs', 'Core', 'Audio', 'Android', 'Edition', 'BenchmarkLab', 'All')]
+    [ValidateSet('Docs', 'Core', 'Audio', 'Android', 'Edition', 'Plugins', 'BenchmarkLab', 'All')]
     [string[]]$Scope = @('Docs'),
     [ValidateSet('Full', 'Lite')]
     [string]$Edition = 'Full',
@@ -20,7 +20,7 @@ $localDotnet = Join-Path $env:LOCALAPPDATA 'Microsoft\dotnet\dotnet.exe'
 $dotnet = if (Test-Path -LiteralPath $localDotnet) { $localDotnet } else { (Get-Command dotnet).Source }
 
 $expanded = if ($Scope -contains 'All') {
-    @('Docs', 'Core', 'Audio', 'Android', 'Edition', 'BenchmarkLab')
+    @('Docs', 'Core', 'Audio', 'Android', 'Edition', 'Plugins', 'BenchmarkLab')
 } else {
     @($Scope | Select-Object -Unique)
 }
@@ -95,6 +95,9 @@ foreach ($s in $expanded) {
             Invoke-Step -Name 'Edition/EditionChecks' -FilePath $dotnet -Arguments @('run', '--project', 'checks/EditionChecks/EditionChecks.csproj', '-c', 'Release', "-p:SonicRouteEdition=$Edition", '--', $editionOut)
             $relOut = Get-ScopedRunPath ("scoped-reliability-$Edition".ToLowerInvariant())
             Invoke-Step -Name 'Edition/ReliabilityChecks' -FilePath $dotnet -Arguments @('run', '--project', 'checks/ReliabilityChecks/ReliabilityChecks.csproj', '-c', 'Release', "-p:SonicRouteEdition=$Edition", '--', $relOut)
+        }
+        'Plugins' {
+            Invoke-Step -Name "Plugins/$Edition" -FilePath 'powershell' -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'checks/PluginChecks/Run.ps1', '-Edition', $Edition)
         }
         'BenchmarkLab' {
             Invoke-Step -Name 'BenchmarkLab/IsolatedChecks' -FilePath 'powershell' -Arguments @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', 'Invoke-IsolatedChecks.ps1', '-Mode', 'Light') -WorkingDirectory (Join-Path $repo 'tools\SonicRoute.BenchmarkLab')

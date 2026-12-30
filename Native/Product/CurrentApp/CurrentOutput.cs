@@ -172,8 +172,9 @@ internal sealed partial class ProductCurrentApp
             if (selected == null) actual = app != null ? audio.ReadRoute(app, Flow.Render) : audio.ReadRoute(pid, Flow.Render);
             else if (app != null && PluginHost.IsSource(app))
             {
-                actual = audio.ReadRoute(app, Flow.Render);
-                observed = audio.GetSelectedOutputs(app).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                var selection = audio.ReadPlaybackSelection(app);
+                actual = selection.Primary;
+                observed = selection.Outputs.ToHashSet(StringComparer.OrdinalIgnoreCase);
             }
             else observed = audio.ReadPlaybackSelection(pid, out actual);
             bool primaryMatched = Same(actual, target);
