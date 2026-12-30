@@ -63,7 +63,7 @@ internal sealed partial class ProductAudio
         try
         {
             using var devices = new Endpoints();
-            complete = VisitAll(devices, Flow.Render, (p, state, control) =>
+            Action<uint, uint, Com> addSession = (p, state, control) =>
             {
                 if (state == 2 || p > int.MaxValue || !cold.Contains((int)p)) return;
                 int pid = (int)p;
@@ -72,7 +72,17 @@ internal sealed partial class ProductAudio
                     _groups.Add(key, group = new VolumeGroup(pid));
                 // Keep every instance in enumeration order, just as GetGroup does.
                 group.Sources.Add(control.Query(Endpoints.SimpleVolume));
+            };
+            // Active() skips unreadable devices, which would produce false misses.
+            // ForEachActiveDevice reports a visitor stop as a successful device
+            // walk, so also require the session walk to have completed.
+            bool sessionsComplete = true;
+            bool devicesComplete = devices.ForEachActiveDevice(Flow.Render, (_, endpoint) =>
+            {
+                sessionsComplete = Endpoints.TryVisitSessions(endpoint, addSession);
+                return sessionsComplete;
             });
+            complete = devicesComplete && sessionsComplete;
             return complete;
         }
         finally
