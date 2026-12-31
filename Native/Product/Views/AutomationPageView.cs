@@ -387,7 +387,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 if (rowRect.Bottom >= _listViewport.Y - 2f && rowRect.Y <= _listViewport.Bottom + 2f)
                 {
                     if (i > 0)
-                        g.DrawLine(rowRect.X + 12f, rowRect.Y, rowRect.Right - 12f, rowRect.Y, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+                        g.DrawLine(rowRect.X + 12f, rowRect.Y, rowRect.Right - 12f, rowRect.Y, t.Rule(g).WithAlphaFraction(0.55f), 1f, roundCaps: false);
 
                     bool selected = _selectedRuleId == rule.Id;
                     bool running = AutoRuleService.IsRunning(rule.Id);
@@ -439,9 +439,9 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                     var clickArea = new UiRect(rowRect.X + 24f, rowRect.Y + 2f, MathF.Max(40f, clickRight - (rowRect.X + 24f)), rowH - 4f);
                     bool hot = hit.IsHover(rowId) || (showHotkeyPill && hit.IsHover(hkPillId));
                     if (isDragged)
-                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.NavSelected.WithAlphaFraction(0.55f));
+                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.Selection(g).WithAlphaFraction(0.55f));
                     else if (selected || running || isRecordingThisRule)
-                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.NavSelected.WithAlphaFraction(0.70f));
+                        g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.Selection(g).WithAlphaFraction(0.70f));
                     else if (hot)
                         g.FillRoundedRect(rowRect.Deflate(4f, 2f), 8f, t.NavHover);
 
@@ -465,7 +465,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                         _ => UiIcon.Speaker
                     };
                     float iconAlpha = rule.Enabled ? 1f : 0.45f;
-                    g.FillRoundedRect(icon, 8f, (rule.Enabled ? t.NavSelected : t.Overlay).WithAlphaFraction(iconAlpha));
+                    g.FillRoundedRect(icon, 8f, (rule.Enabled ? t.Selection(g) : t.Overlay).WithAlphaFraction(iconAlpha));
                     g.DrawIcon(actionIcon, icon.Deflate(6f), (rule.Enabled ? t.Accent : t.TextSecondary).WithAlphaFraction(iconAlpha));
 
                     float textW = showHotkeyPill
@@ -503,8 +503,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                     else if (showTriggerPill)
                     {
                         var pillRect = new UiRect(infoRight - trigPillW, rowRect.CenterY - 12f, trigPillW, 24f);
-                        g.FillRoundedRect(pillRect, 12f, t.SurfaceAlt);
-                        g.DrawRoundedRect(pillRect, 12f, t.Border.WithAlphaFraction(0.75f), 1f);
+                        g.FillRoundedRect(pillRect, 12f, t.Inset(g));
+                        g.DrawRoundedRect(pillRect, 12f, t.Edge(g).WithAlphaFraction(0.75f), 1f);
                         g.DrawText(trigText, pillRect.Deflate(8f, 0f), t.TextSecondary, 11f, 500, UiTextAlign.Center, UiVertAlign.Center);
                     }
 
@@ -588,8 +588,8 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 var tile = new UiRect(cx + c * (tileW + gap), rowTop, tileW, rh);
                 string tileId = "auto.tpl." + tpl.Id;
                 bool hot = hit.IsHover(tileId) || hit.IsActive(tileId);
-                g.FillRoundedRect(tile, 10f, hot ? t.NavSelected : t.SurfaceAlt);
-                g.DrawRoundedRect(tile, 10f, hot ? t.Accent : t.Border.WithAlphaFraction(0.8f), 1f);
+                g.FillRoundedRect(tile, 10f, hot ? t.Selection(g) : t.Inset(g));
+                g.DrawRoundedRect(tile, 10f, hot ? t.Accent : t.Edge(g).WithAlphaFraction(0.8f), 1f);
 
                 string name = L10n.T(tpl.NameKey);
                 string desc = L10n.T(tpl.DescriptionKey);
@@ -602,7 +602,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
                 float badgeW = MathF.Min(tileInnerW, MathF.Max(46f, MeasureAutoTextWidth(trig, 10.5f, 600) + 14f));
                 var badgeRect = new UiRect(tile.X + 10f, badgeY, badgeW, 19f);
                 UiPrimitives.DrawBadge(g, t, badgeRect, trig,
-                    UiColor.Blend(t.SurfaceBg, t.Accent, t.IsDark ? 0.16 : 0.11), t.Accent, null, 10.5f);
+                    UiColor.Blend(t.SurfaceBg, t.Accent, t.IsDark ? 0.16 : 0.11), t.SelectionInk(g), null, 10.5f);
 
                 float descY = badgeRect.Bottom + 6f;
                 g.DrawText(desc, new UiRect(tile.X + 10f, descY, tileInnerW, MathF.Max(14f, tile.Bottom - descY - 8f)),
@@ -679,7 +679,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         {
             float th = MeasureAutoTextHeight(_templateHint, bodyW - 20f, 11.5f);
             var hintBox = new UiRect(ex, y, bodyW, th + 12f);
-            g.FillRoundedRect(hintBox, 8f, t.SurfaceAlt);
+            g.FillRoundedRect(hintBox, 8f, t.Inset(g));
             g.DrawText(_templateHint, hintBox.Deflate(10f, 6f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: true);
             y = hintBox.Bottom + 10f;
         }
@@ -742,7 +742,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
 
         // Footer Save bar
         float fy = card.Bottom - footerH;
-        g.DrawLine(card.X + pad, fy, card.Right - pad, fy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(card.X + pad, fy, card.Right - pad, fy, t.Rule(g), 1f, roundCaps: false);
         float btnY = fy + 9f;
         float rightX = card.Right - pad;
 
@@ -897,7 +897,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
         if (!hasDynamic) return cardRect.Bottom;
 
         cy += 7f;
-        g.DrawLine(cx, cy, cardRect.Right - pad, cy, t.Border.WithAlphaFraction(0.60f), 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cardRect.Right - pad, cy, t.Rule(g).WithAlphaFraction(0.60f), 1f, roundCaps: false);
         cy += 7f;
 
         float dynamicTopY = cy;
@@ -1711,7 +1711,7 @@ internal sealed partial class AutomationPageView(IViewHostActions actions) : IVi
     private void RenderStepOptionsRow(D2dTarget g, UiThemePalette t, UiHitMap hit, float x, float y, float w, int index, AutoRuleStep step)
     {
         float divY = y + 8f;
-        g.DrawLine(x, divY, x + w, divY, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+        g.DrawLine(x, divY, x + w, divY, t.Rule(g).WithAlphaFraction(0.55f), 1f, roundCaps: false);
         float ry = divY + 8f;
 
         bool inlineStop = IsStepOptionsInline(w, out float delayLblW, out float unitW, out float stopNeed);

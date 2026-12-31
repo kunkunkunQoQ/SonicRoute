@@ -31,6 +31,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
     private readonly UiHitMap _hit = new();
     private int _hoverIndex = -1;
     private int _focusedIndex = -1;
+    private bool _keyboardFocus;
     private int _pressedIndex = -1;
     private string _typeAhead = "";
     private long _lastTypeTick;
@@ -172,10 +173,25 @@ internal sealed class ComboPopupWindow : LayeredWindow
             var r = new UiRect(view.X, iy, itemW, ItemH);
             var choice = _choices[i];
             bool sel = choice.Key == _selectedKey;
-            bool hot = i == _hoverIndex || i == _focusedIndex;
+            bool hot = i == _hoverIndex;
+            bool focus = _keyboardFocus && i == _focusedIndex;
             var inner = r.Deflate(RowInset);
-            if (sel || hot) g.FillRoundedRect(inner, UiMetrics.ControlRadius(7), _theme.Accent);
-            UiColor ink = sel || hot ? _theme.OnAccent : _theme.TextPrimary;
+            float radius = UiMetrics.ControlRadius(7);
+            var ink = _theme.TextPrimary;
+            if (g.Surfaces == null)
+            {
+                if (sel || hot || i == _focusedIndex)
+                {
+                    g.FillRoundedRect(inner, radius, _theme.Accent);
+                    ink = _theme.OnAccent;
+                }
+            }
+            else
+            {
+                if (sel || hot) g.FillRoundedRect(inner, radius, sel ? _theme.Selection(g) : _theme.NavHover);
+                if (sel) ink = _theme.SelectionInk(g);
+                if (focus) g.DrawRoundedRect(inner, radius, _theme.SelectionInk(g), 1f);
+            }
             var label = inner.Deflate(LabelInset, 0f);
             if (choice.AppIcon is { } appIcon)
             {
@@ -190,7 +206,8 @@ internal sealed class ComboPopupWindow : LayeredWindow
             // The full label stays available to the tooltip, type-ahead and selection callbacks.
             _hit.Add(choice.Key, UiHitMap.Intersect(view, r), UiCursorKind.Arrow, choice.Label);
             _hit.Describe(choice.Key, choice.Label, UiAccessibleRole.ListItem, sel);
-            g.DrawText(choice.Label, label, ink, LabelFont, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
+            g.DrawText(choice.Label, label, ink, LabelFont, 400,
+                UiTextAlign.Leading, UiVertAlign.Center, wrap: false, ellipsis: true);
         }
         g.PopClip();
 
@@ -202,8 +219,9 @@ internal sealed class ComboPopupWindow : LayeredWindow
         if (leftDown && DragScroll(_scroll, yDip)) return;
         _hit.UpdateHover(xDip, yDip);
         int idx = HitChoiceIndex(xDip, yDip);
-        if (idx != _hoverIndex)
+        if (idx != _hoverIndex || _keyboardFocus)
         {
+            _keyboardFocus = false;
             _hoverIndex = idx;
             if (idx >= 0) _focusedIndex = idx;
             SetCursorKind(idx >= 0 ? UiCursorKind.Hand : UiCursorKind.Arrow);
@@ -295,11 +313,17 @@ internal sealed class ComboPopupWindow : LayeredWindow
                 return false;
         }
 
-        _focusedIndex = next;
-        _hoverIndex = next;
-        _scroll.EnsureVisible(next * ItemH, (next + 1) * ItemH, 4f);
-        Invalidate();
+        FocusChoice(next);
         return true;
+    }
+
+    private void FocusChoice(int index)
+    {
+        _keyboardFocus = true;
+        _focusedIndex = index;
+        _hoverIndex = -1;
+        _scroll.EnsureVisible(index * ItemH, (index + 1) * ItemH, 4f);
+        Invalidate();
     }
 
     protected override void OnChar(char ch)
@@ -316,10 +340,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
             int idx = (start + step) % _choices.Count;
             if (_choices[idx].Label.StartsWith(_typeAhead, StringComparison.OrdinalIgnoreCase))
             {
-                _focusedIndex = idx;
-                _hoverIndex = idx;
-                _scroll.EnsureVisible(idx * ItemH, (idx + 1) * ItemH, 4f);
-                Invalidate();
+                FocusChoice(idx);
                 return;
             }
         }
@@ -332,10 +353,7 @@ internal sealed class ComboPopupWindow : LayeredWindow
                 int idx = (start + step) % _choices.Count;
                 if (_choices[idx].Label.StartsWith(_typeAhead, StringComparison.OrdinalIgnoreCase))
                 {
-                    _focusedIndex = idx;
-                    _hoverIndex = idx;
-                    _scroll.EnsureVisible(idx * ItemH, (idx + 1) * ItemH, 4f);
-                    Invalidate();
+                    FocusChoice(idx);
                     return;
                 }
             }
@@ -371,10 +389,8 @@ internal sealed class ComboPopupWindow : LayeredWindow
         {
             if (_choices[i].Key != id) continue;
             if (activate) { CommitIndex(i); return; }
-            _focusedIndex = _hoverIndex = i;
+            FocusChoice(i);
             RequestFocus();
-            _scroll.EnsureVisible(i * ItemH, (i + 1) * ItemH, 4f);
-            Invalidate();
             return;
         }
     }

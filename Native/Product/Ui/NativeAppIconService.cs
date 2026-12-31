@@ -1,13 +1,12 @@
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
-using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 using SonicRoute.Core;
+using SonicRoute.Core.Models;
 
 namespace SonicRoute.Native.Ui;
 
@@ -24,13 +23,14 @@ internal static class NativeAppIconService
     private const long NegativeCacheMs = 5000;
 
     private static readonly object Gate = new();
+    private static readonly System.Threading.Lock ShellInit = new();
+    private static volatile bool _shellReady;
     private static readonly Dictionary<string, IconBitmap> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<string, long> NegativeCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly LinkedList<string> Order = new();
     private static readonly Dictionary<string, IconLoad> InFlight = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ConditionalWeakTable<byte[], IconLoad> PngIcons = new();
-    private static IconBitmap? _brandIcon;
-    private static int? _stockAppIconHash;
+    private static readonly Lazy<int> StockAppIconHash = new(ReadStockDefaultIconHash);
 
     internal static void ReleaseIdleResources()
     {
@@ -42,7 +42,6 @@ internal static class NativeAppIconService
             Order.Clear();
             NegativeCache.Clear();
             PngIcons.Clear();
-            _brandIcon = null;
         }
     }
 
@@ -120,26 +119,6 @@ internal static class NativeAppIconService
             try { listener(); } catch (Exception ex) { System.Diagnostics.Trace.WriteLine(ex.Message); }
     }
 
-    public static IconBitmap? GetBrandIcon()
-    {
-        if (_brandIcon is not null) return _brandIcon;
-        try
-        {
-            using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("SonicRoute.SonicRoute.png");
-            if (stream is null) return null;
-            using var ms = new MemoryStream();
-            stream.CopyTo(ms);
-            byte[] png = ms.ToArray();
-            if (UiBitmap.TryDecodePng(png, 48, out byte[] pixels, out int w, out int h))
-            {
-                _brandIcon = new IconBitmap(pixels, w, h);
-                return _brandIcon;
-            }
-        }
-        catch { }
-        return null;
-    }
-
     public static void InvalidateCustomIcon(string fileName)
     {
         if (string.IsNullOrWhiteSpace(fileName)) return;
@@ -153,91 +132,140 @@ internal static class NativeAppIconService
         }
     }
 
+    // Coalesce notifications from concurrent workers before posting to the window thread.
+    internal static Action RepaintOnLoad(Product.IMainThread owner, Action invalidate)
+    {
+        int pending = 0;
+        Action paint = () =>
+        {
+            Volatile.Write(ref pending, 0);
+            invalidate();
+        };
+        return () =>
+        {
+            if (Interlocked.Exchange(ref pending, 1) == 0 && !owner.TryPost(paint))
+                Volatile.Write(ref pending, 0);
+        };
+    }
+
+    // No listener until the row is actually drawn. Never wait for icons in a snapshot reader.
+    internal static void Prefetch(AppConfig config, List<AudioAppInfo> apps, bool panel)
+    {
+        int remaining = 8;
+        foreach (var app in apps)
+        {
+            if (app.IsExternal || app.AudioGroupId != null || app.ProcessId == 0 ||
+                (panel && !Product.ProductAudio.IsLocalQuickPanelApp(app, config))) continue;
+            if (AppIconFiles.GetFileName(config, app) is { } file)
+                GetCustomIcon(file, null);
+            else
+                GetAppIcon((int)app.ProcessId, app.IconPath, app.ProcessName, null, app.AppIdentityKey);
+            if (--remaining == 0) break;
+        }
+    }
+
+    internal static IconBitmap? GetAppIcon(AppConfig config, AudioAppInfo app, Action? onLoaded = null)
+    {
+        if (app.IsExternal)
+            return AppIconFiles.GetFileName(config, app) is { } file ? GetCustomIcon(file, onLoaded) : null;
+        return GetAppIcon(config, (int)app.ProcessId, app.IconPath, app.ProcessName, onLoaded, app.IconKey);
+    }
+
     public static IconBitmap? GetAppIcon(AppConfig? config, int pid, string? iconPath, string? processName, Action? onLoaded = null, string? iconKey = null)
     {
         if (config != null && AppIconFiles.GetFileName(config, iconKey, processName) is { } customFile
             && GetCustomIcon(customFile, onLoaded) is { } custom) return custom;
-        return GetAppIcon(pid, iconPath, processName, onLoaded);
+        return GetAppIcon(pid, iconPath, processName, onLoaded, iconKey);
     }
 
-    public static IconBitmap? GetCustomIcon(string customFile, Action? onLoaded)
+    public static IconBitmap? GetCustomIcon(string customFile, Action? onLoaded) =>
+        Lookup("custom:" + customFile, onLoaded, customFile: customFile);
+
+    internal static bool IsExecutableKey([System.Diagnostics.CodeAnalysis.NotNullWhen(true)] string? key) =>
+        key != null && key.StartsWith("exe:", StringComparison.OrdinalIgnoreCase) && Path.IsPathFullyQualified(key.AsSpan(4));
+
+    public static IconBitmap? GetAppIcon(int pid, string? processPath, string? processName, Action? onLoaded = null, string? identity = null)
     {
-        string cKey = "custom:" + customFile;
+        // Prefer explicit session icons. Otherwise reuse the catalog's executable path, never an AUMID.
+        string? fileKey = !string.IsNullOrWhiteSpace(processPath) ? "exe:" + processPath.Trim()
+            : pid > 0 && IsExecutableKey(identity) ? identity : null;
+        return fileKey == null && pid <= 0 ? null : Lookup(fileKey, onLoaded, pid, processName);
+    }
+
+    private static IconBitmap? Lookup(string? fileKey, Action? onLoaded, int pid = 0, string? name = null, string? customFile = null)
+    {
+        string key;
+        bool windowOnly = false;
         lock (Gate)
         {
-            if (Cache.TryGetValue(cKey, out var cachedCustom)) return cachedCustom;
-            if (NegativeCache.TryGetValue(cKey, out long negAt) && Environment.TickCount64 - negAt < NegativeCacheMs)
-                return null;
-            if (BeginLoad(cKey, onLoaded))
+            if (fileKey != null)
             {
-                _ = Task.Run(() =>
-                {
-                    bool loaded = false;
-                    try
-                    {
-                        byte[] png = AppIconFiles.ReadPng(customFile);
-                        if (UiBitmap.TryDecodePng(png, 64, out byte[] pixels, out int w, out int h))
-                        {
-                            PutCache(cKey, new IconBitmap(pixels, w, h));
-                            loaded = true;
-                        }
-                        else PutNegative(cKey);
-                    }
-                    catch { PutNegative(cKey); }
-                    finally { EndLoad(cKey, loaded); }
-                });
+                if (Cache.TryGetValue(fileKey, out var file)) return file;
+                windowOnly = FailedRecently(fileKey);
+                if (windowOnly && pid <= 0) return null;
             }
+            if (fileKey == null || windowOnly)
+            {
+                key = $"pid:{pid}:{name}";
+                if (Cache.TryGetValue(key, out var cached)) return cached;
+                if (FailedRecently(key)) return null;
+            }
+            else key = fileKey;
+            if (!BeginLoad(key, onLoaded)) return null;
         }
+        QueueLoad(key, pid, name, customFile, windowOnly);
         return null;
     }
 
-    public static IconBitmap? GetAppIcon(int pid, string? processPath, string? processName, Action? onLoaded = null)
+    private static bool FailedRecently(string key) =>
+        NegativeCache.TryGetValue(key, out long at) && Environment.TickCount64 - at < NegativeCacheMs;
+
+    // Keep the worker closure out of the per-frame cache-hit path.
+    private static void QueueLoad(string key, int pid, string? name, string? customFile, bool windowOnly)
     {
-        string key = !string.IsNullOrWhiteSpace(processPath) ? "path:" + processPath.Trim()
-            : pid > 0 ? $"pid:{pid}:{processName}" : (!string.IsNullOrWhiteSpace(processName) ? "name:" + processName.Trim() : "");
-        if (string.IsNullOrEmpty(key)) return null;
-
-        lock (Gate)
-        {
-            if (Cache.TryGetValue(key, out var cached)) return cached;
-            if (NegativeCache.TryGetValue(key, out long failAt) && Environment.TickCount64 - failAt < NegativeCacheMs)
-                return null;
-            if (!BeginLoad(key, onLoaded)) return null;
-        }
-
-        string? directPath = !string.IsNullOrWhiteSpace(processPath) ? processPath.Trim() : null;
         _ = Task.Run(() =>
         {
             bool loaded = false;
+            string resultKey = key;
             try
             {
-                string? exe = directPath ?? (pid > 0 ? TryResolveProcessPath(pid) : null);
-                IconBitmap? bmp = null;
-                if (!string.IsNullOrWhiteSpace(exe) && TryExtractFileIcon(exe, out var fileBmp) && !IsStockDefaultIcon(fileBmp))
-                    bmp = fileBmp;
-                else if (pid > 0 && TryExtractWindowIcon(pid, out var winBmp))
-                    bmp = winBmp;
-
-                if (bmp is { } resolved)
+                if (customFile != null)
                 {
-                    PutCache(key, resolved);
+                    if (UiBitmap.TryDecodePng(AppIconFiles.ReadPng(customFile), 64, out byte[] pixels, out int w, out int h))
+                    {
+                        PutCache(key, new IconBitmap(pixels, w, h));
+                        loaded = true;
+                    }
+                    return;
+                }
+
+                bool byFile = key.StartsWith("exe:", StringComparison.OrdinalIgnoreCase);
+                string? exe = byFile ? key[4..] : windowOnly ? null : TryResolveProcessPath(pid);
+                if (exe != null && TryExtractFileIcon(exe, out var file) && !IsStockDefaultIcon(file))
+                {
+                    PutCache(key, file);
                     loaded = true;
                 }
-                else
+                else if (pid > 0)
                 {
-                    PutNegative(key);
+                    // A window icon can vary between processes sharing one executable.
+                    if (byFile) resultKey = $"pid:{pid}:{name}";
+                    if (TryExtractWindowIcon(pid, out var window))
+                    {
+                        PutCache(resultKey, window);
+                        loaded = true;
+                    }
                 }
             }
-            catch
-            {
-                PutNegative(key);
-            }
+            catch { }
             finally
             {
-                EndLoad(key, loaded);
+                if (!loaded) PutNegative(resultKey);
+                if (key != resultKey) PutNegative(key);
+                // Another PID waiting on the same file must now check its own window.
+                EndLoad(key, loaded || key != resultKey);
             }
         });
-        return null;
     }
 
     private static void PutCache(string key, IconBitmap bmp)
@@ -308,6 +336,26 @@ internal static class NativeAppIconService
         result = default;
         if (!File.Exists(path)) return false;
 
+        // Concurrent first calls to SHGetFileInfo can return no icon until the shell has
+        // initialized its image list. Only the first successful lookup needs isolation.
+        // Never hold the bitmap cache lock during shell I/O.
+        if (!_shellReady)
+        {
+            lock (ShellInit)
+            {
+                if (!_shellReady)
+                {
+                    _shellReady = ReadFileIcon(path, out result, premultiply);
+                    return _shellReady;
+                }
+            }
+        }
+        return ReadFileIcon(path, out result, premultiply);
+    }
+
+    private static bool ReadFileIcon(string path, out IconBitmap result, bool premultiply)
+    {
+        result = default;
         var shfi = new ShFileInfo();
         const uint flags = 0x000000100 /*SHGFI_ICON*/ | 0x000000000 /*SHGFI_LARGEICON*/;
         if (SHGetFileInfoW(path, 0, ref shfi, (uint)Marshal.SizeOf<ShFileInfo>(), flags) == 0 || shfi.HIcon == 0)
@@ -347,14 +395,13 @@ internal static class NativeAppIconService
 
     private static bool IsStockDefaultIcon(IconBitmap bmp)
     {
-        int stockHash = GetStockDefaultIconHash();
+        int stockHash = StockAppIconHash.Value;
         if (stockHash == 0) return false;
         return ComputePixelsHash(bmp) == stockHash;
     }
 
-    private static int GetStockDefaultIconHash()
+    private static int ReadStockDefaultIconHash()
     {
-        if (_stockAppIconHash is int cached) return cached;
         int computed = 0;
         try
         {
@@ -371,7 +418,6 @@ internal static class NativeAppIconService
             }
         }
         catch { }
-        _stockAppIconHash = computed;
         return computed;
     }
 

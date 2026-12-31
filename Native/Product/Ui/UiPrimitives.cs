@@ -438,15 +438,25 @@ internal static class UiPrimitives
             position: position, tooltip: string.IsNullOrEmpty(hint) ? null : hint);
         hit.DescribeControl(id, rect, title, UiAccessibleRole.CheckBox, isChecked, true);
         if (drawBottomBorder)
-            g.DrawLine(rect.X, rect.Bottom - .5f, rect.Right, rect.Bottom - .5f, t.Border, 1f, roundCaps: false);
+            g.DrawLine(rect.X, rect.Bottom - .5f, rect.Right, rect.Bottom - .5f, t.Rule(g), 1f, roundCaps: false);
         return rect.Bottom;
     }
 
-    public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float? radius = null, bool alt = false, bool highlightBorder = false)
+    public static void DrawCard(D2dTarget g, UiThemePalette t, UiRect rect, float? radius = null, bool alt = false, bool highlightBorder = false,
+        UiColor? fallbackFill = null)
     {
+        if (rect.IsEmpty) return;
         float r = Product.PluginSkin.Current?.Radius ?? radius ?? UiMetrics.CardCornerRadius;
-        g.FillRoundedRect(rect, r, BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
-        g.DrawRoundedRect(rect, r, highlightBorder ? t.Accent : t.Border, 1f);
+        if (g.Surfaces is { } surfaces && !alt)
+        {
+            g.DrawRoundedRect(rect.Deflate(-.75f).Offset(0, 1f), r + .75f, new UiColor(1, 9, 28, 24), 1.5f);
+            g.FillLinearGradientRect(rect, r, surfaces.CardTop, surfaces.CardBottom, horizontal: false);
+            if (!highlightBorder && rect.Width > r * 2f)
+                g.DrawLine(rect.X + r, rect.Y + .5f, rect.Right - r, rect.Y + .5f, surfaces.Highlight, 1f, roundCaps: false);
+        }
+        else if (g.Surfaces != null) g.FillRoundedRect(rect, r, t.Inset(g));
+        else g.FillRoundedRect(rect, r, fallbackFill ?? BackgroundPainter.CardSurface(g, alt ? t.SurfaceAlt : t.SurfaceBgAlpha));
+        g.DrawRoundedRect(rect, r, highlightBorder ? t.Accent : t.Edge(g), 1f);
     }
 
     public static void DrawAccentButton(
@@ -480,20 +490,26 @@ internal static class UiPrimitives
     public static void DrawSecondaryButton(
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
         bool enabled = true, float fontSize = 12.5f, float? radius = null,
-        UiIcon? icon = null, bool active = false, bool danger = false, string? tooltip = null, bool translucent = false)
+        UiIcon? icon = null, bool active = false, bool danger = false, string? tooltip = null, bool translucent = false,
+        bool toggle = false)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
-        hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text, UiAccessibleRole.Button, active ? true : null, enabled);
-        UiColor Surface(UiColor c) => translucent
+        hit.DescribeControl(id, rect, string.IsNullOrEmpty(text) ? tooltip : text,
+            toggle ? UiAccessibleRole.CheckBox : UiAccessibleRole.Button, toggle || active ? active : null, enabled);
+        UiColor Surface(UiColor c) => translucent && g.Surfaces == null
             ? BackgroundPainter.CardSurface(g, t.Acrylic ? c : c.WithAlpha(t.SurfaceBgAlpha.A))
             : c;
         float r = UiMetrics.ControlRadius(radius ?? UiMetrics.ButtonCornerRadius);
-        UiColor bg = active ? t.NavSelected : enabled
-            ? hit.InteractionColor(id, Surface(t.SurfaceBg), Surface(t.SurfaceAlt), Surface(t.NavHover), keepInstantHover: true) : Surface(t.SurfaceBg);
-        UiColor hoverBorder = danger ? t.Fail : t.Accent;
-        UiColor border = active ? t.Accent : enabled
-            ? hit.InteractionColor(id, t.Border, hoverBorder, hoverBorder) : t.Border;
-        UiColor fg = !enabled ? t.TextSecondary.WithAlphaFraction(0.5f) : danger ? t.Fail : active ? t.Accent : t.TextPrimary;
+        float amount = enabled && !active ? hit.InteractionAmount(id) : 0f;
+        UiColor bg = active ? t.Selection(g) : Surface(t.Field(g));
+        UiColor border = active ? t.Accent : t.Edge(g);
+        if (amount > 0f)
+        {
+            bg = hit.InteractionColor(amount, bg, Surface(t.SurfaceAlt), Surface(t.NavHover), keepInstantHover: true);
+            UiColor hoverBorder = danger ? t.Fail : t.Accent;
+            border = hit.InteractionColor(amount, border, hoverBorder, hoverBorder);
+        }
+        UiColor fg = !enabled ? t.TextSecondary.WithAlphaFraction(0.5f) : danger ? t.Fail : active ? t.SelectionInk(g) : t.TextPrimary;
         g.FillRoundedRect(rect, r, bg);
         g.DrawRoundedRect(rect, r, border, 1f);
         if (icon is UiIcon ic)
@@ -528,14 +544,14 @@ internal static class UiPrimitives
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip, animateColor: !active);
         hit.DescribeControl(id, rect, tooltip, UiAccessibleRole.Button, active ? true : null, enabled);
         radius = UiMetrics.ControlRadius(radius);
-        if (active) g.FillRoundedRect(rect, radius, t.NavSelected);
+        if (active) g.FillRoundedRect(rect, radius, t.Selection(g));
         else if (enabled)
         {
             var fill = hit.InteractionColor(id, t.NavHover.WithAlpha(0), t.NavHover, t.NavSelected, keepInstantHover: true);
             if (fill.A != 0) g.FillRoundedRect(rect, radius, fill);
         }
 
-        UiColor fg = iconColor ?? (active ? t.Accent : t.TextSecondary);
+        UiColor fg = iconColor ?? (active ? t.SelectionInk(g) : t.Caption(g));
         if (!enabled) fg = fg.WithAlphaFraction(0.45f);
         var box = new UiRect(rect.CenterX - iconSize * 0.5f, rect.CenterY - iconSize * 0.5f, iconSize, iconSize);
         g.DrawIcon(icon, box, fg, 1.8f);
@@ -545,7 +561,7 @@ internal static class UiPrimitives
         D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, UiIcon icon,
         bool muted, float iconSize = 15f, bool enabled = true, string? tooltip = null, float radius = 6f)
     {
-        UiColor ink = muted ? t.Accent : hit.IsHover(id) ? t.TextPrimary : t.TextSecondary;
+        UiColor ink = muted ? t.SelectionInk(g) : hit.IsHover(id) ? t.TextPrimary : t.Caption(g);
         DrawGhostIconButton(g, t, hit, id, rect, icon, iconSize, iconColor: ink, active: muted,
             enabled: enabled, tooltip: tooltip, radius: radius);
     }
@@ -637,10 +653,17 @@ internal static class UiPrimitives
         bool dimUnavailable = false, string? tooltip = null)
     {
         if (enabled) hit.Add(id, rect, UiCursorKind.Hand, tooltip);
-        bool hot = enabled && hit.IsHoverOrActive(id);
+        DrawSliderVisual(g, t, rect, value01, peak01, muted, showPeak, enabled, outlinedThumb, dimUnavailable,
+            hot: enabled && hit.IsHoverOrActive(id), pressed: hit.ActiveId == id);
+    }
+
+    internal static void DrawSliderVisual(D2dTarget g, UiThemePalette t, UiRect rect, float value01, float peak01,
+        bool muted, bool showPeak, bool enabled = true, bool outlinedThumb = false, bool dimUnavailable = false,
+        bool hot = false, bool pressed = false)
+    {
         var track = SliderTrack(rect, outlinedThumb);
         float r = track.Height * 0.5f;
-        g.FillRoundedRect(track, r, t.SliderBg);
+        g.FillRoundedRect(track, r, t.Track(g));
 
         float clampedVal = Math.Clamp(value01, 0f, 1f);
         float fillW = track.Width * clampedVal;
@@ -664,7 +687,7 @@ internal static class UiPrimitives
             g.FillEllipse(thumbX, rect.CenterY + 1f, 10f, 10f, new UiColor(0, 0, 0, 22));
             g.FillEllipse(thumbX, rect.CenterY + 1f, 9f, 9f, new UiColor(0, 0, 0, 32));
             g.FillEllipse(thumbX, rect.CenterY, 8.5f, 8.5f, t.SurfaceBg);
-            if (enabled && hot) thumbCol = hit.ActiveId == id ? t.AccentPressed : t.AccentHover;
+            if (enabled && hot) thumbCol = pressed ? t.AccentPressed : t.AccentHover;
             g.FillEllipse(thumbX, rect.CenterY, 6.5f, 6.5f, thumbCol);
             return;
         }
@@ -702,6 +725,15 @@ internal static class UiPrimitives
         return (int)MathF.Round(t * maximum);
     }
 
+    internal static void DrawFieldFrame(D2dTarget g, UiThemePalette t, UiRect rect, bool highlight,
+        UiColor fill, float opacity = 1f)
+    {
+        float radius = UiMetrics.ComboCornerRadius;
+        UiColor edge = highlight ? t.Accent : t.Edge(g);
+        g.FillRoundedRect(rect, radius, opacity == 1f ? fill : fill.WithAlphaFraction(opacity));
+        g.DrawRoundedRect(rect, radius, opacity == 1f ? edge : edge.WithAlphaFraction(opacity), 1f);
+    }
+
     public static void DrawComboBox(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiRect rect, string text,
         bool open = false, float fontSize = 12.5f, bool enabled = true, bool showTooltip = true,
         ComboAppIcon? appIcon = null, Action? onAppIconLoaded = null, string? tooltip = null)
@@ -710,9 +742,7 @@ internal static class UiPrimitives
         hit.DescribeControl(id, rect, text, UiAccessibleRole.ComboBox, null, enabled);
         bool hot = enabled && hit.IsHover(id);
         float opacity = enabled ? 1f : 0.5f;
-        g.FillRoundedRect(rect, UiMetrics.ComboCornerRadius, t.SurfaceBg.WithAlphaFraction(opacity));
-        UiColor edge = open || hot || (hit.ShowFocus && hit.FocusId == id) ? t.Accent : t.Border;
-        g.DrawRoundedRect(rect, UiMetrics.ComboCornerRadius, edge.WithAlphaFraction(opacity), 1f);
+        DrawFieldFrame(g, t, rect, open || hot || (hit.ShowFocus && hit.FocusId == id), t.Field(g), opacity);
         UiColor ink = t.TextPrimary.WithAlphaFraction(opacity);
         var label = new UiRect(rect.X + 10f, rect.Y, MathF.Max(0f, rect.Width - 32f), rect.Height);
         if (appIcon is { } icon)
@@ -762,8 +792,7 @@ internal static class UiPrimitives
     internal static UiRect DrawTextBoxFrame(D2dTarget g, UiThemePalette t, UiRect rect, bool highlight, bool search,
         bool enabled = true, bool centered = false, UiColor? swatch = null, float rightPadding = 11f)
     {
-        g.FillRoundedRect(rect, UiMetrics.ComboCornerRadius, t.SurfaceBg);
-        g.DrawRoundedRect(rect, UiMetrics.ComboCornerRadius, highlight ? t.Accent : t.Border, 1f);
+        DrawFieldFrame(g, t, rect, highlight, t.Field(g));
         float textLeft = centered && !search && swatch == null ? 4f : 11f;
         float textRight = centered && !search && swatch == null && rightPadding == 11f ? 4f : MathF.Max(6f, rightPadding);
         if (search)
@@ -792,6 +821,18 @@ internal static class UiPrimitives
     }
 
     /// <summary>Verbatim SettingsControls.xaml SettingsSwitchRow (border bottom, 30px icon, label, 34px AutomationSwitch).</summary>
+    internal static void DrawNoticeToast(D2dTarget g, UiThemePalette t, float width, float height, string text)
+    {
+        float maxW = Math.Clamp(width - 64f, 120f, 460f);
+        var size = D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, 12.5f, 600, maxW - 28f, 44f, wrap: true);
+        float w = Math.Clamp(size.Width + 28f, 120f, maxW);
+        float h = MathF.Max(32f, size.Height + 14f);
+        var rect = new UiRect((width - w) * .5f, height - h - 18f, w, h);
+        g.FillRoundedRect(rect, 16f, t.FloatingFill(g));
+        g.DrawRoundedRect(rect, 16f, t.Accent, 1.2f);
+        g.DrawText(text, rect.Deflate(14f, 4f), t.TextPrimary, 12.5f, 600, UiTextAlign.Center, UiVertAlign.Center, wrap: true, ellipsis: false);
+    }
+
     public static void DrawBadge(D2dTarget g, UiThemePalette t, UiRect rect, string text, UiColor bg, UiColor fg, UiColor? border = null, float fontSize = 10.5f)
     {
         g.FillRoundedRect(rect, rect.Height * 0.5f, bg);

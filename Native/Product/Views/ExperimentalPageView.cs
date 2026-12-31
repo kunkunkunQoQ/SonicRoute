@@ -285,7 +285,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         float y = inner.Y;
         DrawSectionHeader(g, t, new UiRect(inner.X, y, inner.Width, 24f), UiIcon.Experiment, L10n.T("Exp.SectionRuntime"));
         y += 24f + 10f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g), 1f, roundCaps: false);
         y += 11f;
 
         UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "exp.endpointloopback", new UiRect(inner.X, y, inner.Width, layout.EndpointLoopbackRowH),
@@ -297,7 +297,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             }, (id, r, click, cursor, tip) => register(id, r, click, cursor, tip));
 
         y += layout.EndpointLoopbackRowH + 12f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
         y += 13f;
 
         UiPrimitives.DrawSettingsSwitchWithHint(g, t, hit, "exp.polling", new UiRect(inner.X, y, inner.Width, layout.PollRowH),
@@ -309,7 +309,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             }, (id, r, click, cursor, tip) => register(id, r, click, cursor, tip));
 
         y += layout.PollRowH + 12f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
         y += 13f;
 
         bool histActive = cfg.ExperimentalMode && cfg.ExecutionHistoryEnabled;
@@ -333,8 +333,8 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
 
         y += layout.HistoryRowH + 10f;
         var subRect = new UiRect(inner.X, y, inner.Width, layout.HistSubPanelH);
-        g.FillRoundedRect(subRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.65f));
-        g.DrawRoundedRect(subRect, 8f, t.Border.WithAlphaFraction(0.8f), 1f);
+        g.FillRoundedRect(subRect, 8f, t.Inset(g).WithAlphaFraction(0.65f));
+        g.DrawRoundedRect(subRect, 8f, t.Edge(g).WithAlphaFraction(0.8f), 1f);
 
         float sx = subRect.X + 12f;
         float sy = subRect.Y + 12f;
@@ -438,7 +438,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         if (statusW >= 46f)
         {
             var statusRect = new UiRect(inner.Right - statusW, y + 3f, statusW, 22f);
-            UiColor statusBg = activeId != HolidayId.None ? badgeInk.WithAlpha(t.IsDark ? (byte)40 : (byte)30) : t.SurfaceAlt;
+            UiColor statusBg = activeId != HolidayId.None ? badgeInk.WithAlpha(t.IsDark ? (byte)40 : (byte)30) : t.Inset(g);
             UiColor statusFg = activeId != HolidayId.None ? badgeInk : t.TextSecondary;
             UiPrimitives.DrawBadge(g, t, statusRect, statusText, statusBg, statusFg, fontSize: 11f);
             titleRight = statusRect.X - 8f;
@@ -448,7 +448,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             t.TextPrimary, 13.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         y += 28f + 10f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g), 1f, roundCaps: false);
         y += 13f;
 
         // Compact Toggle Rows (2 columns on wide window, stacked on narrow)
@@ -463,7 +463,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
                     if (actions.CommitSettings()) actions.NotifyThemeChanged();
                 }, register);
 
-            g.DrawLine(inner.X + colW + 10f, y + 2f, inner.X + colW + 10f, y + rowH - 2f, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+            g.DrawLine(inner.X + colW + 10f, y + 2f, inner.X + colW + 10f, y + rowH - 2f, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
 
             DrawCompactToggle(g, t, hit, "exp.holiday.accent", new UiRect(inner.X + colW + 20f, y, colW, rowH),
                 L10n.T("Th.HolidayAutoAccent"), L10n.T("Th.HolidayAutoAccentHint"), cfg.HolidayAutoAccent, cfg.HolidayEasterEggsEnabled, () =>
@@ -494,7 +494,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         }
 
         y += 12f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
         y += 13f;
 
         // One-Click Holiday Pill Grid
@@ -512,12 +512,12 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             bool selected = string.Equals(currentKey, pill.Key, StringComparison.OrdinalIgnoreCase);
             bool hot = pillsEnabled && hit.IsHover(pid);
 
-            UiColor fill = !pillsEnabled ? t.SurfaceBg.WithAlphaFraction(0.45f)
+            UiColor fill = !pillsEnabled ? t.Field(g).WithAlphaFraction(0.45f)
                 : selected ? pill.DotColor.WithAlpha(t.IsDark ? (byte)48 : (byte)32)
-                : hot ? t.NavHover : t.SurfaceBg;
-            UiColor border = !pillsEnabled ? t.Border.WithAlphaFraction(0.5f)
+                : hot ? t.NavHover : t.Field(g);
+            UiColor border = !pillsEnabled ? t.Edge(g).WithAlphaFraction(0.5f)
                 : selected ? pill.DotColor
-                : hot ? pill.DotColor.WithAlpha(165) : t.Border;
+                : hot ? pill.DotColor.WithAlpha(165) : t.Edge(g);
             UiColor ink = !pillsEnabled ? t.TextSecondary.WithAlphaFraction(0.5f)
                 : selected ? pill.DotColor : t.TextPrimary;
 
@@ -551,7 +551,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
         float y = inner.Y;
         DrawSectionHeader(g, t, new UiRect(inner.X, y, inner.Width, 24f), UiIcon.File, L10n.T("Exp.ConfigFiles"));
         y += 24f + 10f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g), 1f, roundCaps: false);
         y += 13f;
 
         string transferHint = L10n.T("Exp.PortableConfigHint");
@@ -582,7 +582,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             impBtn = new UiRect(expBtn.Right + 8f, btnY, impW, 32f);
             rstBtn = new UiRect(rightX, btnY, MathF.Min(BtnW("Exp.ClearConfig", true), rightW), 32f);
 
-            g.DrawLine(divX, y + 2f, divX, btnY + 32f, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+            g.DrawLine(divX, y + 2f, divX, btnY + 32f, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
         }
         else
         {
@@ -595,7 +595,7 @@ internal sealed class ExperimentalPageView(IViewHostActions actions) : IViewPage
             impBtn = new UiRect(expBtn.Right + 8f, expBtn.Y, impW, 32f);
 
             float divY = expBtn.Bottom + 14f;
-            g.DrawLine(inner.X, divY, inner.Right, divY, t.Border.WithAlphaFraction(0.75f), 1f, roundCaps: false);
+            g.DrawLine(inner.X, divY, inner.Right, divY, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
             float ry = divY + 15f;
             g.DrawText(L10n.T("Exp.ResetSubhead"), new UiRect(inner.X, ry, inner.Width, 20f), t.Fail, 12.5f, 600);
             g.DrawText(clearHint, new UiRect(inner.X, ry + 26f, inner.Width, layout.CfgClearH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);

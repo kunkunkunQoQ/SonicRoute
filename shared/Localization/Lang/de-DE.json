@@ -662,7 +662,7 @@
   "Th.BgImportFailed": "Das Hintergrundbild konnte nicht importiert werden. Prüfen Sie, ob die Datei intakt ist und Format sowie Abmessungen unterstützt werden.",
   "Th.OsdHint": "Passen Sie Position und Darstellung der Bildschirmhinweise an.",
   "Th.InvalidHex": "Geben Sie eine 6-stellige Hex-Farbe ein, etwa #00FFB0.",
-  "Th.Acrylic": "Acrylhintergrund",
+  "Th.Acrylic": "Schwebendes Milchglas",
   "Th.AcrylicHint": "Zeigt den Bereich hinter Fenstern unscharf an und behält eigene Hintergrundbilder bei. Erfordert Windows 11 mit aktivierten Transparenzeffekten.",
   "Th.AcrylicStatusWin11": "Nicht verfügbar: Erfordert Windows 11",
   "Th.AcrylicStatusTransparencyOff": "Pausiert: Windows-Transparenzeffekte sind aus",

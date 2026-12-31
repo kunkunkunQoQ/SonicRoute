@@ -51,6 +51,15 @@ internal static class BackgroundPainter
     private static float AxisPosition(float offset, float travel) => travel > 0.01f
         ? Math.Clamp(2f * offset / travel - 1f, -1f, 1f) : 0f;
 
+    internal static void PaintWindow(D2dTarget g, UiThemePalette theme, WicBackgroundImage? image,
+        UiRect viewport, UiRect imageDestination, float radius, bool alreadyClipped, bool acrylic)
+    {
+        bool drewImage = Paint(g, theme, image, viewport, imageDestination, radius, alreadyClipped, acrylic);
+        g.SetBackdrop(acrylic, theme, drewImage);
+    }
+
+    // Only report a successfully painted image. A miniature preview must not
+    // override the containing window's material.
     internal static bool Paint(D2dTarget g, UiThemePalette theme, WicBackgroundImage? image,
         UiRect viewport, UiRect imageDestination, float radius, bool alreadyClipped = false, bool acrylic = false)
     {
@@ -62,9 +71,7 @@ internal static class BackgroundPainter
             var tint = acrylic ? theme.AcrylicTint : theme.WindowBgAlpha;
             if (alreadyClipped) radius = 0f;
             g.FillRoundedRect(viewport, radius, tint.A == 0 ? tint.WithAlpha(1) : tint);
-            if (acrylic && theme.OpacityPercent < 100)
-                g.FillAcrylicNoise(viewport, radius, theme.IsDark);
-            return acrylic;
+            return false;
         }
 
         float opacity = theme.OpacityPercent / 100f;
@@ -85,7 +92,7 @@ internal static class BackgroundPainter
         g.PopClip();
         if (blend) g.PopOpacityLayer();
         if (mask != 0) g.PopRoundedLayer(mask);
-        return drew || acrylic;
+        return drew;
     }
 
     // A lighter fill preserves image detail in large cards while leaving individual

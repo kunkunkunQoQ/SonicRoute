@@ -23,14 +23,15 @@ internal readonly record struct ComboAppIcon(UiIcon Fallback, AppConfig? Config 
 
     internal void Draw(D2dTarget g, UiRect rect, UiColor ink, Action? onLoaded, float opacity = 1f)
     {
-        bool hasCustom = Config != null && AppIconFiles.GetFileName(Config, IconKey, ProcessName) != null;
-        var bitmap = CustomFile != null ? NativeAppIconService.GetCustomIcon(CustomFile, onLoaded)
-            : hasCustom
-            ? NativeAppIconService.GetAppIcon(Config, ProcessId, IconPath, ProcessName, onLoaded, IconKey)
-                ?? (Png is { Length: > 0 } fallbackPng ? NativeAppIconService.GetPngIcon(fallbackPng, onLoaded) : null)
-            : Png is { Length: > 0 } png
-                ? NativeAppIconService.GetPngIcon(png, onLoaded)
-                : NativeAppIconService.GetAppIcon(Config, ProcessId, IconPath, ProcessName, onLoaded, IconKey);
+        var custom = CustomFile ?? (Config != null ? AppIconFiles.GetFileName(Config, IconKey, ProcessName) : null);
+        var bitmap = custom != null ? NativeAppIconService.GetCustomIcon(custom, onLoaded) : null;
+        if (bitmap == null && CustomFile == null)
+        {
+            if (custom != null || Png is not { Length: > 0 })
+                bitmap = NativeAppIconService.GetAppIcon(ProcessId, IconPath, ProcessName, onLoaded, IconKey);
+            if (bitmap == null && Png is { Length: > 0 } png)
+                bitmap = NativeAppIconService.GetPngIcon(png, onLoaded);
+        }
         if (bitmap is { } icon)
             g.DrawBgraBitmap(icon.BgraPixels, icon.BgraPixels, icon.Width, icon.Height, rect, opacity);
         else

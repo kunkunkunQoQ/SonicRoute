@@ -111,7 +111,7 @@ internal sealed class NumericSliderPopupWindow : LayeredWindow
             LayoutTicks();
         }
 
-        g.FillRoundedRect(track, 8f, _theme.SliderBg);
+        g.FillRoundedRect(track, 8f, _theme.Track(g));
         float progress = _range.Minimum == _range.Maximum ? 1f : Position(_preview);
         var fill = track with { Width = track.Width * progress };
         if (!fill.IsEmpty) g.FillRoundedRect(fill, MathF.Min(8f, fill.Width / 2f), _theme.Accent);

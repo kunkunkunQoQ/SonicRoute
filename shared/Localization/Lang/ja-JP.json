@@ -662,7 +662,7 @@
   "Th.BgImportFailed": "背景画像を読み込めませんでした。ファイルが破損していないか、対応する形式とサイズかをご確認ください。",
   "Th.OsdHint": "画面に表示する通知（OSD）の位置と外観を調整します。",
   "Th.InvalidHex": "#00FFB0 のように、色を 6 桁の 16 進数で入力してください。",
-  "Th.Acrylic": "アクリル背景",
+  "Th.Acrylic": "フローティングすりガラス",
   "Th.AcrylicHint": "背景画像を残したままウィンドウの背後をぼかします。Windows 11 で透明効果をオンにしてください。",
   "Th.AcrylicStatusWin11": "利用不可：Windows 11 が必要です",
   "Th.AcrylicStatusTransparencyOff": "一時停止：Windows の透明効果がオフです",

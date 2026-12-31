@@ -654,7 +654,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             var row = new UiRect(lx, bodyY + i * libRowH, lw, libRowH);
             if (apps.Count > 1) _pinnedOrder.AddRow(app.Package, row, _scroll.Offset);
             if (row.Bottom < _visibleDeviceRect.Y || row.Y >= _visibleDeviceRect.Bottom) continue;
-            g.DrawLine(row.X, row.Y, row.Right, row.Y, t.Border, 1f);
+            g.DrawLine(row.X, row.Y, row.Right, row.Y, t.Rule(g), 1f);
             bool dragged = _pinnedOrder.IsSource(app.Package);
             if (dragged)
             {
@@ -758,7 +758,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         float opacity = enabled ? 1f : 0.5f;
         var bg = hot ? UiColor.Blend(t.SurfaceBg, t.NavHover, 0.5) : t.SurfaceBg;
         g.FillRoundedRect(rect, 7f, bg.WithAlphaFraction(opacity));
-        g.DrawRoundedRect(rect, 7f, (hot || focused ? t.Accent : t.Border).WithAlphaFraction(opacity), 1f);
+        g.DrawRoundedRect(rect, 7f, (hot || focused ? t.Accent : t.Edge(g)).WithAlphaFraction(opacity), 1f);
 
         float labelW = PhoneTextWidth(label, 11.5f, 400);
         float textX = rect.X + 10f;
@@ -1068,7 +1068,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         // Draw Zone 0: Presets
         g.DrawText(presetTitle, presetTitleRect, t.TextPrimary, DeviceHeadingSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
         UiSegmentedSwitch.DrawTextSegments(g, t, _hit, presetBarRect, presetSegments, presetWeights, activePreset, enabled, motion: _textSwitches);
-        g.DrawLine(cx, sep0Y, cx + cw, sep0Y, t.Border, 1f);
+        g.DrawLine(cx, sep0Y, cx + cw, sep0Y, t.Rule(g), 1f);
 
         // Draw Zone 1: Audio Primary Row
         g.DrawIcon(UiIcon.Speaker, new UiRect(audioHeaderRect.X, audioHeaderRect.CenterY - 7f, 14f, 14f), t.Accent, 1.7f);
@@ -1084,7 +1084,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 $"{audioLabel} · {bitrateLabel} · {audioBrText}");
             UiSegmentedSwitch.DrawTextSegments(g, t, _hit, audioItemRects[2], latencySegments, latencyWeights, activeLatency, enabled, motion: _textSwitches);
         }
-        g.DrawLine(cx, sep1Y, cx + cw, sep1Y, t.Border, 1f);
+        g.DrawLine(cx, sep1Y, cx + cw, sep1Y, t.Rule(g), 1f);
 
         // Draw Zone 2: Video Primary Row
         g.DrawIcon(UiIcon.Monitor, new UiRect(videoHeaderRect.X, videoHeaderRect.CenterY - 7f, 14f, 14f), t.Accent, 1.7f);
@@ -1094,7 +1094,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             $"{videoLabel} · {bitrateLabel} · {videoBrText}");
         DrawStreamChip(g, t, "phone.stream.videofps", videoItemRects[2], fpsLabel, videoFpsText, enabled,
             $"{videoLabel} · {fpsLabel} · {videoFpsText}");
-        g.DrawLine(cx, sep2Y, cx + cw, sep2Y, t.Border, 1f);
+        g.DrawLine(cx, sep2Y, cx + cw, sep2Y, t.Rule(g), 1f);
 
         // Draw Zone 3: Collapsible Codec Pipeline Footer
         const string toggleId = "phone.stream.advanced.toggle";
@@ -1145,8 +1145,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         // Draw Expanded Codec Drawer
         if (_streamAdvancedExpanded)
         {
-            g.FillRoundedRect(drawerRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
-            g.DrawRoundedRect(drawerRect, 8f, t.Border, 1f);
+            g.FillRoundedRect(drawerRect, 8f, t.Inset(g).WithAlphaFraction(0.55f));
+            g.DrawRoundedRect(drawerRect, 8f, t.Edge(g), 1f);
 
             if (!_appStream)
                 g.DrawText($"{videoLabel} · {codecLabel}", videoGroupTitleRect, t.TextSecondary, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
@@ -1161,8 +1161,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
             g.DrawText($"{audioLabel} · {codecLabel}", audioGroupTitleRect, t.TextSecondary, 11.5f, 600, UiTextAlign.Leading, UiVertAlign.Center);
             if (rawPcm)
             {
-                g.FillRoundedRect(rawPcmHintRect, 7f, t.SurfaceBg.WithAlphaFraction(0.35f));
-                g.DrawRoundedRect(rawPcmHintRect, 7f, t.Border.WithAlphaFraction(0.75f), 1f);
+                g.FillRoundedRect(rawPcmHintRect, 7f, t.Field(g).WithAlphaFraction(0.35f));
+                g.DrawRoundedRect(rawPcmHintRect, 7f, t.Edge(g).WithAlphaFraction(0.75f), 1f);
                 g.DrawText(rawPcmHint, rawPcmHintRect.Deflate(10f, 6f), t.TextSecondary, 11.5f, 400,
                     UiTextAlign.Leading, UiVertAlign.Center, wrap: true);
             }
@@ -1224,8 +1224,8 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
             var listBox = new UiRect(fx, fy, fw, listViewH);
             _fileBrowserListRect = listBox;
-            g.FillRoundedRect(listBox, 8f, t.SurfaceBg);
-            g.DrawRoundedRect(listBox, 8f, t.Border, 1f);
+            g.FillRoundedRect(listBox, 8f, t.Field(g));
+            g.DrawRoundedRect(listBox, 8f, t.Edge(g), 1f);
 
             var inner = listBox.Deflate(4f);
             _fileScroll.ViewportHeight = inner.Height;
@@ -1362,7 +1362,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         if (dropEnabled) _hit.Add("phone.sendfile", dropRect, UiCursorKind.Hand, L10n.T("Phone.FileSend"));
         bool dropHot = dropEnabled && _hit.IsHover("phone.sendfile");
         if (dropHot) g.FillRoundedRect(dropRect, 8f, t.NavHover);
-        g.DrawRoundedRect(dropRect, 8f, dropHot ? t.Accent : t.Border, 1f);
+        g.DrawRoundedRect(dropRect, 8f, dropHot ? t.Accent : t.Edge(g), 1f);
         float iconTop = dropRect.CenterY - (24f + hintHeight) / 2f;
         g.DrawIcon(UiIcon.File, new UiRect(dropRect.CenterX - 9f, iconTop, 18f, 18f), t.TextSecondary, 1.5f);
         g.DrawText(dropText, new UiRect(x0 + 12f, iconTop + 24f, cw - 24f, hintHeight), t.TextSecondary,

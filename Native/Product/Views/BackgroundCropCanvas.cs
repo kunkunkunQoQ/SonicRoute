@@ -59,8 +59,9 @@ internal static class BackgroundCropCanvas
         BackgroundPanel? editPanel = null, bool sidebarCollapsed = true)
     {
         if (bounds.IsEmpty) return default;
-        g.FillRoundedRect(bounds, 8f, t.WindowBg);
-        g.DrawRoundedRect(bounds, 8f, t.Border);
+        bool floating = g.Surfaces != null && image == null && !editPanel.HasValue;
+        g.FillRoundedRect(bounds, 8f, floating ? t.Field(g) : t.WindowBg);
+        g.DrawRoundedRect(bounds, 8f, floating ? t.Edge(g) : t.Border);
         var clip = bounds.Deflate(1f);
         g.PushClip(clip);
         hit.PushClip(clip);
@@ -115,7 +116,7 @@ internal static class BackgroundCropCanvas
             // At 0% keep the source drawn above visible inside the selected crop.
             if (!editing || (active && t.OpacityPercent > 0))
             {
-                if (t.OpacityPercent < 100) DrawPreviewUnderlay(g, t, frame, radius);
+                if (!floating && t.OpacityPercent < 100) DrawPreviewUnderlay(g, t, frame, radius);
                 var destination = image == null ? default : BackgroundPainter.ImageDestination(source, crop, frame);
                 BackgroundPainter.Paint(g, t, image, frame, destination, radius, acrylic: t.Acrylic);
             }
@@ -127,7 +128,7 @@ internal static class BackgroundCropCanvas
                 hit.Add(id, frame, UiCursorKind.Hand, L10n.T(LabelKeys[(int)panel]) + "\n" + L10n.T("Th.BgDragFrame"));
                 g.DrawRoundedRect(frame.Deflate(1.2f), radius, t.TextPrimary.WithAlphaFraction(.75f), 2.5f);
             }
-            g.DrawRoundedRect(frame.Deflate(1.2f), radius, editing ? t.Accent : t.Border,
+            g.DrawRoundedRect(frame.Deflate(1.2f), radius, editing ? t.Accent : floating ? t.Edge(g) : t.Border,
                 editing && (active || hit.IsHover(id)) ? 2f : 1f);
         }
     }

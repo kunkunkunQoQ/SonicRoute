@@ -106,6 +106,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         if (_previewShared) UpdateSharedPreviewVisibility(accentVisible);
         if (accentVisible)
         {
+            _accentCardBounds = card1;
             UiPrimitives.DrawCard(g, t, card1, UiMetrics.CardCornerRadius);
             RenderAccentCard(g, t, hit, card1.Deflate(AccentCardInset, AccentCardVerticalInset), accent, cfg);
         }
@@ -253,7 +254,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         if (hintSpace >= 80f)
         {
             g.DrawText(bgHint, new UiRect(inner.X + bgLabelW + 10f, bgHeaderY, hintSpace, 18f),
-                t.TextSecondary.WithAlphaFraction(0.74f), 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
+                t.Caption(g).WithAlphaFraction(.88f), 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center);
         }
 
         float bgRowY = bgHeaderY + 24f;
@@ -275,7 +276,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         hit.DescribeControl("th.acrylic", glassRow, glassAccessible, UiAccessibleRole.CheckBox, cfg.AcrylicEnabled, true);
 
         float sepY = glassRow.Bottom + 4f;
-        g.DrawLine(inner.X, sepY, inner.X + leftWidth, sepY, t.Border, 1f, roundCaps: false);
+        g.DrawLine(inner.X, sepY, inner.X + leftWidth, sepY, t.Rule(g), 1f, roundCaps: false);
 
         float opRowY = sepY + 9f;
         const float opRowH = 30f;
@@ -286,12 +287,12 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float opLabelTotalW = 14f + 6f + opLabelTextW;
         var opLabelRect = new UiRect(inner.X, opRowY, opLabelTotalW, opRowH);
         hit.Add("th.opacity.label", opLabelRect, UiCursorKind.Arrow, opTooltip);
-        g.DrawIcon(UiIcon.Transparency, new UiRect(inner.X, opLabelRect.CenterY - 7f, 14f, 14f), t.Accent, 1.7f);
+        g.DrawIcon(UiIcon.Transparency, new UiRect(inner.X, opLabelRect.CenterY - 7f, 14f, 14f), t.SelectionInk(g), 1.7f);
         g.DrawText(opLabel, opLabelRect.Deflate(20f, 0f, 0f, 0f), t.TextSecondary, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         var badgeRect = new UiRect(inner.X + leftWidth - 48f, opRowY + 2f, 48f, 26f);
-        g.FillRoundedRect(badgeRect, 7f, t.SurfaceAlt);
-        g.DrawRoundedRect(badgeRect, 7f, t.Border, 1f);
+        g.FillRoundedRect(badgeRect, 7f, t.Inset(g));
+        g.DrawRoundedRect(badgeRect, 7f, t.Edge(g), 1f);
         g.DrawText($"{cfg.BackgroundOpacity}%", badgeRect, t.TextPrimary, 12f, 600, UiTextAlign.Center, UiVertAlign.Center);
 
         float sliderX = opLabelRect.Right + 10f;
@@ -308,8 +309,9 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
     private void RenderThemePreview(D2dTarget g, UiThemePalette t, UiHitMap hit, UiRect rect, PreviewTabsSizing tabs)
     {
-        g.FillRoundedRect(rect, 11f, t.SurfaceAlt);
-        g.DrawRoundedRect(rect, 11f, t.Border, 1f);
+        _previewPanelBounds = rect;
+        g.FillRoundedRect(rect, 11f, t.Inset(g));
+        g.DrawRoundedRect(rect, 11f, t.Edge(g), 1f);
         var inner = rect.Deflate(PreviewInset);
         RenderBackgroundPreviewTabs(g, t, hit, inner, tabs);
 
@@ -329,7 +331,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         else
         {
             g.FillRoundedRect(canvas, 8f, t.WindowBg);
-            g.DrawRoundedRect(canvas, 8f, t.Border);
+            g.DrawRoundedRect(canvas, 8f, t.Edge(g));
             g.DrawText(L10n.T("Tray.Loading"), canvas, t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
         }
     }
@@ -372,7 +374,13 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             : Math.Clamp(frame.Width * 0.205f, 26f, 82f);
 
         float navRight = frame.X + navW;
-        g.DrawLine(navRight, bodyTop, navRight, bodyBottom, t.Border.WithAlphaFraction(0.35f), MathF.Max(0.75f, 0.8f * s), roundCaps: false);
+        if (g.Surfaces is { } surfaces)
+        {
+            var rail = new UiRect(frame.X + s, bodyTop, navW - 2 * s, bodyH);
+            g.FillRoundedRect(rail, 3f * s, surfaces.Rail);
+            g.DrawRoundedRect(rail, 3f * s, surfaces.Edge, .75f);
+        }
+        else g.DrawLine(navRight, bodyTop, navRight, bodyBottom, t.Border.WithAlphaFraction(0.35f), MathF.Max(0.75f, 0.8f * s), roundCaps: false);
 
         float switcherH = sidebarCollapsed ? MathF.Min(18f * s, bodyH * 0.25f) : MathF.Min(8.5f * s, bodyH * 0.13f);
         float navItemsAvail = MathF.Max(14f, bodyH - switcherH - 7f * s);
@@ -391,24 +399,24 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
                 var pill = new UiRect(frame.X + (navW - pillW) * 0.5f, iy, pillW, itemH);
                 if (isActive)
                 {
-                    g.FillRoundedRect(pill, 2.2f * s, t.NavSelected);
+                    g.FillRoundedRect(pill, 2.2f * s, t.Selection(g));
                     g.DrawRoundedRect(pill, 2.2f * s, t.Accent.WithAlphaFraction(0.45f), MathF.Max(0.75f, 0.75f * s));
                 }
                 float dotSide = MathF.Min(4.2f * s, MathF.Min(pill.Width, pill.Height) * 0.52f);
                 g.FillRoundedRect(new UiRect(pill.CenterX - dotSide * 0.5f, pill.CenterY - dotSide * 0.5f, dotSide, dotSide),
-                    1.1f * s, isActive ? t.Accent : t.TextSecondary.WithAlphaFraction(0.45f));
+                    1.1f * s, isActive ? t.SelectionInk(g) : t.TextSecondary.WithAlphaFraction(0.45f));
             }
             else
             {
                 var pill = new UiRect(frame.X + 3f * s, iy, MathF.Max(12f, navW - 6f * s), itemH);
                 if (isActive)
                 {
-                    g.FillRoundedRect(pill, 2.2f * s, t.NavSelected);
+                    g.FillRoundedRect(pill, 2.2f * s, t.Selection(g));
                     g.DrawRoundedRect(pill, 2.2f * s, t.Accent.WithAlphaFraction(0.45f), MathF.Max(0.75f, 0.75f * s));
                 }
                 float iconSide = MathF.Min(3.8f * s, itemH * 0.56f);
                 float iconX = pill.X + 2.8f * s;
-                var ink = isActive ? t.Accent : t.TextSecondary.WithAlphaFraction(0.48f);
+                var ink = isActive ? t.SelectionInk(g) : t.TextSecondary.WithAlphaFraction(0.48f);
                 g.FillRoundedRect(new UiRect(iconX, pill.CenterY - iconSide * 0.5f, iconSide, iconSide), 1f * s, ink);
                 float labelX = iconX + iconSide + 2.4f * s;
                 float labelW = MathF.Max(4f, (pill.Right - 3f * s - labelX) * (i % 2 == 0 ? 0.82f : 0.65f));
@@ -421,8 +429,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         {
             float swW = MathF.Min(navW - 4.4f * s, 7.6f * s);
             var swRect = new UiRect(frame.X + (navW - swW) * 0.5f, bodyBottom - switcherH, swW, switcherH);
-            g.FillRoundedRect(swRect, 2.5f * s, t.SurfaceAlt.WithAlphaFraction(0.75f));
-            g.DrawRoundedRect(swRect, 2.5f * s, t.Border.WithAlphaFraction(0.60f), MathF.Max(0.7f, 0.7f * s));
+            g.FillRoundedRect(swRect, 2.5f * s, t.Inset(g).WithAlphaFraction(0.75f));
+            g.DrawRoundedRect(swRect, 2.5f * s, t.Edge(g).WithAlphaFraction(0.60f), MathF.Max(0.7f, 0.7f * s));
             float dotR = MathF.Min(1.25f * s, swW * 0.22f);
             int activeDot = t.IsDark ? 2 : 1;
             for (int d = 0; d < 3; d++)
@@ -434,8 +442,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         else
         {
             var swRect = new UiRect(frame.X + 3.5f * s, bodyBottom - switcherH, MathF.Max(14f, navW - 7f * s), switcherH);
-            g.FillRoundedRect(swRect, 2.5f * s, t.SurfaceAlt.WithAlphaFraction(0.75f));
-            g.DrawRoundedRect(swRect, 2.5f * s, t.Border.WithAlphaFraction(0.60f), MathF.Max(0.7f, 0.7f * s));
+            g.FillRoundedRect(swRect, 2.5f * s, t.Inset(g).WithAlphaFraction(0.75f));
+            g.DrawRoundedRect(swRect, 2.5f * s, t.Edge(g).WithAlphaFraction(0.60f), MathF.Max(0.7f, 0.7f * s));
             float dotR = MathF.Min(1.3f * s, switcherH * 0.22f);
             int activeDot = t.IsDark ? 2 : 1;
             for (int d = 0; d < 3; d++)
@@ -460,8 +468,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float cardGap = 4f * s;
         float card1H = MathF.Max(16f, (remH - cardGap) * 0.50f);
         float card2H = MathF.Max(12f, remH - cardGap - card1H);
-        var cardWash = t.SurfaceBg.WithAlphaFraction(0.16f);
-        var cardEdge = t.Border.WithAlphaFraction(0.62f);
+        var cardWash = g.Surfaces?.CardTop ?? t.SurfaceBg.WithAlphaFraction(0.16f);
+        var cardEdge = t.Edge(g).WithAlphaFraction(0.62f);
         float cardRadius = 3.5f * s;
         float edgeStroke = MathF.Max(0.8f, 0.85f * s);
 
@@ -481,7 +489,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             float trackY = c1.Bottom - 2.4f * s;
             float trackW = MathF.Max(14f, c1.Width * 0.68f);
             var track = new UiRect(c1.X, trackY, trackW, 2.2f * s);
-            g.FillRoundedRect(track, 1.1f * s, t.SliderBg.WithAlphaFraction(0.75f));
+            g.FillRoundedRect(track, 1.1f * s, t.Track(g).WithAlphaFraction(0.75f));
             g.FillRoundedRect(new UiRect(track.X, track.Y, trackW * 0.72f, track.Height), 1.1f * s, t.Accent);
             g.FillEllipse(track.X + trackW * 0.72f, track.CenterY, 2.2f * s, 2.2f * s, t.Accent);
         }
@@ -499,8 +507,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
                 float segW = MathF.Min(32f * s, c2.Width * 0.38f);
                 float segH = MathF.Min(6.5f * s, c2.Height * 0.36f);
                 var seg = new UiRect(c2.X, c2.Y, segW, segH);
-                g.FillRoundedRect(seg, 1.8f * s, t.SurfaceAlt.WithAlphaFraction(0.7f));
-                g.FillRoundedRect(new UiRect(seg.X + 1f * s, seg.Y + 1f * s, segW * 0.48f, MathF.Max(2f, segH - 2f * s)), 1.3f * s, t.NavSelected);
+                g.FillRoundedRect(seg, 1.8f * s, t.Inset(g).WithAlphaFraction(0.7f));
+                g.FillRoundedRect(new UiRect(seg.X + 1f * s, seg.Y + 1f * s, segW * 0.48f, MathF.Max(2f, segH - 2f * s)), 1.3f * s, t.Selection(g));
 
                 // Bottom mini switch row
                 float rowY = c2.Bottom - 4f * s;
@@ -657,7 +665,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         }
 
         y = btnY + BehaviorCtrlHeight + 10f;
-        g.DrawLine(inner.X, y, inner.Right, y, t.Border, 1f, roundCaps: false);
+        g.DrawLine(inner.X, y, inner.Right, y, t.Rule(g), 1f, roundCaps: false);
         y += 10f;
 
         // --- Conditional Drag Guide Banner (only while actively adjusting position) ---
@@ -722,7 +730,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
         // Divider + 2x2 Compact Size & Animation Sliders
         y += 10f;
-        g.DrawLine(area.X, y, area.Right, y, t.Border, 1f, roundCaps: false);
+        g.DrawLine(area.X, y, area.Right, y, t.Rule(g), 1f, roundCaps: false);
         y += 9f;
 
         double fontScale = Math.Clamp(cfg.OsdFontScale, 0.7, 2.0);
@@ -771,8 +779,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         g.DrawText(hLabel, hLabelRect, t.TextPrimary, 12.5f, 500, UiTextAlign.Leading, UiVertAlign.Center);
 
         var hBadge = new UiRect(area.Right - 54f, y + 3f, 54f, 24f);
-        g.FillRoundedRect(hBadge, 6f, t.SurfaceAlt);
-        g.DrawRoundedRect(hBadge, 6f, t.Border, 1f);
+        g.FillRoundedRect(hBadge, 6f, t.Inset(g));
+        g.DrawRoundedRect(hBadge, 6f, t.Edge(g), 1f);
         g.DrawText($"{pHeight} px", hBadge, t.TextPrimary, 11.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
 
         float sliderX = hLabelRect.Right + 10f;
@@ -795,7 +803,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
         // Divider + 2 Concise Toggles
         y += 10f;
-        g.DrawLine(area.X, y, area.Right, y, t.Border, 1f, roundCaps: false);
+        g.DrawLine(area.X, y, area.Right, y, t.Rule(g), 1f, roundCaps: false);
         y += 8f;
 
         DrawToggleRow(g, t, hit, "th.panel.peak", new UiRect(area.X, y, area.Width, 28f),
@@ -864,8 +872,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
     private static void DrawOsdSchematic(D2dTarget g, UiThemePalette t, UiRect rect, AppConfig cfg, bool adjusting)
     {
-        g.FillRoundedRect(rect, 10f, t.SurfaceAlt);
-        g.DrawRoundedRect(rect, 10f, t.Border, 1f);
+        g.FillRoundedRect(rect, 10f, t.Inset(g));
+        g.DrawRoundedRect(rect, 10f, t.Edge(g), 1f);
         var inner = rect.Deflate(10f);
 
         g.DrawText(L10n.T("Th.OsdSchematicTitle"), new UiRect(inner.X, inner.Y, inner.Width - 46f, 18f),
@@ -875,7 +883,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             fontFamily: UiMetrics.MonoFontFamily);
 
         // Mirrors OsdWindow.OnRender verbatim in miniature:
-        // Title (OsdTitleText) -> Speaker icon + big Accent % + full-width OsdAccent track
+        // Use the OSD's own material even when the main window has a background image.
         float contentTop = inner.Y + 22f;
         float badgeSpace = 24f;
         float availableH = MathF.Max(40f, inner.Bottom - contentTop - badgeSpace);
@@ -908,30 +916,32 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         var card = new UiRect(inner.CenterX - cardW * 0.5f, cardY, cardW, cardH);
 
         float radius = MathF.Min(10f * s, cardH * 0.35f);
-        g.FillRoundedRect(card, radius, t.SurfaceBgAlpha);
-        g.DrawRoundedRect(card, radius, adjusting ? t.Accent : t.Border, adjusting ? 1.5f : 1f);
+        g.FillRoundedRect(card, radius, t.OsdFill(t.Acrylic));
+        g.DrawRoundedRect(card, radius, adjusting ? t.Accent : t.Edge(g), adjusting ? 1.5f : 1f);
 
         g.PushClip(card.Deflate(1f));
         float contentW = MathF.Max(10f, card.Width - padX * 2f);
         var titleRect = new UiRect(card.X + padX, card.Y + padY, contentW, titleH);
-        g.DrawText(L10n.T("Th.SchematicSpeaker"), titleRect, t.OsdTitleText,
+        var ink = t.OsdInk(t.Acrylic);
+        g.DrawText(L10n.T("Th.SchematicSpeaker"), titleRect, ink.Title,
             MathF.Max(8.5f, 12f * s), 400, UiTextAlign.Leading, UiVertAlign.Center);
 
         float volTop = titleRect.Bottom + rowGap;
         float iconColW = MathF.Min(26f * s, contentW * 0.26f);
         float iconSize = MathF.Min(17f * s, iconColW / 1.25f);
         var iconBox = new UiRect(card.X + padX, volTop + (valueRowH - iconSize) * 0.5f, iconSize, iconSize);
-        g.DrawIcon(UiIcon.Speaker, iconBox, t.Accent, 1.6f);
+        var accentInk = g.Surfaces == null ? t.Accent : ink.Accent;
+        g.DrawIcon(UiIcon.Speaker, iconBox, accentInk, 1.6f);
 
         float numSize = MathF.Min(18f * s, MathF.Max(10f, (contentW - iconColW) / 3.4f));
         var pctRect = new UiRect(card.X + padX + iconColW, volTop, MathF.Max(10f, contentW - iconColW), valueRowH);
-        g.DrawText("74%", pctRect, t.Accent, numSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        g.DrawText("74%", pctRect, accentInk, numSize, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
         float trackY = MathF.Min(card.Bottom - padY - trackH, volTop + valueRowH + trackGap);
         float trackR = trackH * 0.5f;
         var trackRect = new UiRect(card.X + padX, trackY, contentW, trackH);
-        g.FillRoundedRect(trackRect, trackR, t.SliderBg);
-        g.FillRoundedRect(trackRect with { Width = contentW * 0.74f }, trackR, t.OsdAccent);
+        g.FillRoundedRect(trackRect, trackR, t.Track(g));
+        g.FillRoundedRect(trackRect with { Width = contentW * 0.74f }, trackR, ink.Accent);
         g.PopClip();
 
         // Mic-mute persistence indicator below the OSD preview
@@ -949,7 +959,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float badgeW = MathF.Min(inner.Width, MeasureThemeText(micLabel, 10.5f, 500) + 16f + iconPad);
         var micBadge = new UiRect(inner.CenterX - badgeW * 0.5f, inner.Bottom - 20f, badgeW, 20f);
         g.FillRoundedRect(micBadge, 10f, micActive ? t.Accent.WithAlphaFraction(t.IsDark ? 0.16f : 0.11f) : t.SurfaceBg.WithAlphaFraction(0.55f));
-        g.DrawRoundedRect(micBadge, 10f, micActive ? t.Accent.WithAlphaFraction(0.42f) : t.Border, 1f);
+        g.DrawRoundedRect(micBadge, 10f, micActive ? t.Accent.WithAlphaFraction(0.42f) : t.Edge(g), 1f);
         if (micActive)
         {
             g.DrawIcon(UiIcon.MicMuted, new UiRect(micBadge.X + 7f, micBadge.CenterY - 5.5f, 11f, 11f), t.Accent, 1.6f);
@@ -963,8 +973,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
 
     private static void DrawPanelSchematic(D2dTarget g, UiThemePalette t, UiRect rect, AppConfig cfg)
     {
-        g.FillRoundedRect(rect, 10f, t.SurfaceAlt);
-        g.DrawRoundedRect(rect, 10f, t.Border, 1f);
+        g.FillRoundedRect(rect, 10f, t.Inset(g));
+        g.DrawRoundedRect(rect, 10f, t.Edge(g), 1f);
         var inner = rect.Deflate(10f);
 
         int pHeight = Math.Clamp(cfg.QuickPanelHeight, 350, 850);
@@ -974,20 +984,18 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             t.TextSecondary.WithAlphaFraction(0.75f), 11f, 400, UiTextAlign.Trailing, UiVertAlign.Center,
             fontFamily: UiMetrics.MonoFontFamily);
 
-        // Mirrors QuickPanelWindow.RenderAppRow + UiPrimitives.DrawVolumeSlider(compact: true) verbatim:
-        // Left: 30x30 icon button | Middle: compact single slider OR (AppName [· OutputName] + slider) | Right: expand chevron [or OutputName + chevron]
-        // Peak meter renders INSIDE the slider track using t.AccentPeak, with solid circular Accent thumb.
+        // Same compact slider renderer as the live application rows, without input targets.
         bool legacyLayout = cfg.QuickPanelUseLegacyAppRows;
         float contentTop = inner.Y + 22f;
         float contentH = MathF.Max(40f, inner.Bottom - contentTop);
 
         var panelBox = new UiRect(inner.X, contentTop + MathF.Max(0f, (contentH - (legacyLayout ? 46f : 62f)) * 0.5f),
             inner.Width, legacyLayout ? 46f : 62f);
-        g.FillRoundedRect(panelBox, 9f, t.SurfaceBgAlpha);
-        g.DrawRoundedRect(panelBox, 9f, t.Border, 1f);
+        g.FillRoundedRect(panelBox, 9f, t.Acrylic ? t.AcrylicTint : t.WindowBgAlpha);
+        g.DrawRoundedRect(panelBox, 9f, t.Edge(g), 1f);
 
         var headerRect = panelBox.Deflate(5f, 5f);
-        g.FillRoundedRect(headerRect, 7f, t.Overlay);
+        g.FillRoundedRect(headerRect, 7f, g.Surfaces == null ? t.Overlay : t.Selection(g));
         g.FillRoundedRect(new UiRect(headerRect.X + 1f, headerRect.Y + 5f, 2.5f, MathF.Max(8f, headerRect.Height - 10f)), 1.25f, t.Accent);
 
         // Left app icon button
@@ -995,7 +1003,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         var iconBox = new UiRect(iconBtn.CenterX - 8f, iconBtn.CenterY - 8f, 16f, 16f);
         g.DrawText("♪", iconBox, t.TextPrimary, 13f, 600, UiTextAlign.Center, UiVertAlign.Center);
 
-        // Right expand button (matching QuickPanelWindow lines 1292-1319)
+        // Right expand button
         bool showCompactOutName = legacyLayout && cfg.QuickPanelCompactShowOutputName;
         string outName = L10n.T("Th.SchematicHeadphones");
         float expandW = showCompactOutName
@@ -1022,7 +1030,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         float midW = MathF.Max(36f, expandRect.X - 4f - midX);
         if (legacyLayout)
         {
-            DrawPreviewVolumeSlider(g, t, new UiRect(midX, headerRect.CenterY - 12f, midW, 24f), 0.78f, 0.68f, cfg.ShowAppPeakMeter);
+            UiPrimitives.DrawSliderVisual(g, t, new UiRect(midX, headerRect.CenterY - 12f, midW, 24f), 0.78f, 0.68f, muted: false, showPeak: cfg.ShowAppPeakMeter);
         }
         else
         {
@@ -1032,24 +1040,8 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
             float titleFont = MeasureThemeText(title, 11.5f, 600) > nameRect.Width ? 10f : 11.5f;
             g.DrawText(title, nameRect, t.TextPrimary, titleFont, 600, UiTextAlign.Leading, UiVertAlign.Center);
 
-            DrawPreviewVolumeSlider(g, t, new UiRect(midX, headerRect.Y + 21f, midW, 26f), 0.78f, 0.68f, cfg.ShowAppPeakMeter);
+            UiPrimitives.DrawSliderVisual(g, t, new UiRect(midX, headerRect.Y + 21f, midW, 26f), 0.78f, 0.68f, muted: false, showPeak: cfg.ShowAppPeakMeter);
         }
-    }
-
-    private static void DrawPreviewVolumeSlider(D2dTarget g, UiThemePalette t, UiRect rect, float value01, float peak01, bool showPeak)
-    {
-        const float inset = 7f;
-        var track = new UiRect(rect.X + inset, rect.CenterY - 2f, MathF.Max(1f, rect.Width - inset * 2f), 4f);
-        g.FillRoundedRect(track, 2f, t.SliderBg);
-
-        float fillW = track.Width * Math.Clamp(value01, 0f, 1f);
-        if (fillW > 0.5f)
-            g.FillRoundedRect(track with { Width = fillW }, 2f, t.Accent);
-
-        if (showPeak && fillW > 0.5f)
-            g.FillRoundedRect(track with { Width = fillW * Math.Clamp(peak01, 0f, 1f) }, 2f, t.AccentPeak);
-
-        g.FillEllipse(track.X + fillW, rect.CenterY, 6.5f, 6.5f, t.Accent);
     }
 
     private void SetMicMuteMode(int mode)
@@ -1088,7 +1080,7 @@ internal sealed partial class ThemePageView : IViewPage, IViewAnimationPatch
         _clicks[id] = onToggle;
         if (icon is { } glyph)
         {
-            g.DrawIcon(glyph, new UiRect(rect.X, rect.CenterY - 7f, 14f, 14f), mutedIcon ? t.TextSecondary : t.Accent, 1.7f);
+            g.DrawIcon(glyph, new UiRect(rect.X, rect.CenterY - 7f, 14f, 14f), mutedIcon ? t.TextSecondary : t.SelectionInk(g), 1.7f);
             rect = rect.Deflate(20f, 0f, 0f, 0f);
         }
         float textW = MathF.Max(60f, rect.Width - 46f);

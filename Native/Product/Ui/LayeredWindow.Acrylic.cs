@@ -198,34 +198,29 @@ internal abstract unsafe partial class LayeredWindow
         ReleaseAcrylic();
     }
 
-    internal static void DrawAcrylicInnerRim(D2dTarget g, UiThemePalette theme, UiRect bounds, float radius)
+    protected static void DrawWindowFrame(D2dTarget g, UiThemePalette theme, UiRect bounds, float radius,
+        bool acrylic, bool adjusting = false, float adjustmentWidth = 2f)
     {
-        var inner = bounds.Deflate(1f);
-        if (inner.IsEmpty) return;
-        UiColor rim = UiColor.White.WithAlphaFraction(theme.IsDark ? 0.08f : 0.42f);
-        g.DrawRoundedRect(inner, MathF.Max(0f, radius - 1f), rim, 1f);
+        // DrawRoundedRect already places the stroke inside the bounds. Built-in
+        // glass uses its translucent edge as the highlight, with no second pass.
+        if (acrylic && g.Surfaces == null)
+        {
+            var inner = bounds.Deflate(1f);
+            if (!inner.IsEmpty)
+                g.DrawRoundedRect(inner, MathF.Max(0f, radius - 1f),
+                    UiColor.White.WithAlphaFraction(theme.IsDark ? 0.08f : 0.42f), 1f);
+        }
+        g.DrawRoundedRect(bounds, radius, adjusting ? theme.Accent : theme.Edge(g), adjusting ? adjustmentWidth : 1f);
     }
 
-    protected float DrawPopupSurface(D2dTarget g, UiThemePalette theme, float widthDip, float heightDip,
-        float baseRadius, UiColor? borderColor = null, float borderWidth = 1f)
+    protected void DrawPopupSurface(D2dTarget g, UiThemePalette theme, float widthDip, float heightDip, float baseRadius)
     {
         bool acrylic = ApplyAcrylic(theme, baseRadius);
-        g.SetCustomBackdrop(acrylic, theme);
+        g.SetBackdrop(acrylic, theme);
         float radius = AlignAcrylicRadius(baseRadius, acrylic);
         var full = new UiRect(0f, 0f, widthDip, heightDip);
-        if (acrylic)
-        {
-            g.FillRoundedRect(full, radius, theme.SurfaceBg.WithAlphaFraction(theme.PopupAcrylicOpacity));
-            g.FillAcrylicNoise(full, radius, theme.IsDark);
-            DrawAcrylicInnerRim(g, theme, full, radius);
-            g.DrawRoundedRect(full, radius, borderColor ?? theme.Border, borderWidth);
-        }
-        else
-        {
-            var outer = new UiRect(0.5f, 0.5f, widthDip - 1f, heightDip - 1f);
-            g.FillRoundedRect(outer, radius, theme.SurfaceBg);
-            g.DrawRoundedRect(outer, radius, borderColor ?? theme.Border, borderWidth);
-        }
-        return radius;
+        var fill = theme.FloatingFill(g);
+        g.FillRoundedRect(full, radius, acrylic ? fill.WithAlphaFraction(theme.PopupAcrylicOpacity) : fill);
+        DrawWindowFrame(g, theme, full, radius, acrylic);
     }
 }

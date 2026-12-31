@@ -91,7 +91,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _actions = actions;
         Dock = new UiDockRail(DockItemPrefix, actions.Invalidate);
         _aliasEditor = new(actions);
-        _appIconLoaded = () => _actions.Host.TryPost(InvalidateAppIcon);
+        _appIconLoaded = NativeAppIconService.RepaintOnLoad(actions.Host, InvalidateAppIcon);
     }
 
     private void InvalidateAppIcon()
@@ -422,38 +422,26 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             if (Groups.CustomIcon(group) is not { } file) return new(null, Initial: group.Icon);
             return new(NativeAppIconService.GetCustomIcon(file, _appIconLoaded), UiIcon.Templates);
         }
-        bool hasCustomIcon = AppIconFiles.GetFileName(_actions.Config, app) != null;
-        if (hasCustomIcon && NativeAppIconService.GetAppIcon(
-            _actions.Config,
-            (int)app.ProcessId,
-            app.IconPath,
-            app.ProcessName,
-            _appIconLoaded,
-            app.IconKey) is { } customBitmap)
-            return new(customBitmap);
-#if SONICROUTE_PHONE
-        if (app.IsExternal && _actions.Host.Audio.ExternalAudio?.GetExternalIcon(app) is { } externalBitmap)
-            return new(externalBitmap);
-#endif
-        if (app.ExternalIconPng is { Length: > 0 } extBytes &&
-            NativeAppIconService.GetPngIcon(extBytes, _appIconLoaded) is { } eb)
-            return new(eb);
-        if (!hasCustomIcon)
+        if (NativeAppIconService.GetAppIcon(_actions.Config, app, _appIconLoaded) is { } bitmap)
+            return new(bitmap);
+        if (app.IsExternal)
         {
-            var resolved = NativeAppIconService.GetAppIcon(
-                _actions.Config,
-                (int)app.ProcessId,
-                app.IconPath,
-                app.ProcessName,
-                _appIconLoaded,
-                app.IconKey);
-            if (resolved is { } nb) return new(nb);
-        }
-
 #if SONICROUTE_PHONE
-        if (app.IsExternal && _actions.Host.Audio.ExternalAudio?.GetExternalGlyph(app) is { } glyph)
-            return new(null, glyph);
+            if (_actions.Host.Audio.ExternalAudio?.GetExternalIcon(app) is { } external)
+                return new(external);
 #endif
+            if (app.ExternalIconPng is { Length: > 0 } png &&
+                NativeAppIconService.GetPngIcon(png, _appIconLoaded) is { } decoded)
+                return new(decoded);
+            // Offline saved Windows entries have no live PID, but keep their executable path.
+            if (app.IconPath != null &&
+                NativeAppIconService.GetAppIcon(0, app.IconPath, app.ProcessName, _appIconLoaded) is { } saved)
+                return new(saved);
+#if SONICROUTE_PHONE
+            if (_actions.Host.Audio.ExternalAudio?.GetExternalGlyph(app) is { } glyph)
+                return new(null, glyph);
+#endif
+        }
         string initial = label.Length > 0 ? StringInfo.GetNextTextElement(label).ToUpperInvariant() : "?";
         return new(null, Initial: initial);
     }
@@ -469,6 +457,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         long epVolAtRead = _actions.Host.EndpointWriteRevision;
         string? targetIdentity = _selectedIdentity;
         bool autoSelectApp = _autoSelectApp;
+        bool firstPage = _apps.Count == 0 && _filterMode == AppFilterMode.All && _searchQuery.Length == 0;
         var selectedSnapshot = _selectedApp;
         bool readMic = ShowMic;
         var groupsAtRead = Groups.All;
@@ -477,6 +466,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         {
             try
             {
+                var apps = _actions.Host.Audio.Apps(forceRead, includeOfflineExternal: true);
+                if (firstPage) NativeAppIconService.Prefetch(_actions.Config, apps, panel: false);
                 var winRender = ProductAudio.Devices(Flow.Render);
                 var outs = _actions.Host.Audio.RenderDevicesWithPhone(selectedSnapshot, windows: winRender, includePhoneCurrent: true);
                 var ins = readMic ? ProductAudio.Devices(Flow.Capture) : Array.Empty<Endpoint>();
@@ -485,7 +476,6 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                     ? TryReadDefaultId(Flow.Render, Role.Multimedia) : null;
                 string? defCaptureId = readMic && ins.Length > 0 ? TryReadDefaultId(Flow.Capture) : null;
 
-                var apps = _actions.Host.Audio.Apps(forceRead, includeOfflineExternal: true);
                 if (groupsAtRead.Length != 0) foreach (var app in apps) _ = Groups.Key(app);
                 if (groupsAtRead.Length > 0) apps.InsertRange(0, groupsAtRead.Select(AudioGroups.Node));
                 var levels = new Dictionary<string, int>(StringComparer.Ordinal);

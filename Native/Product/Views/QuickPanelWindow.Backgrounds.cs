@@ -40,21 +40,23 @@ internal sealed partial class QuickPanelWindow
 #endif
     }
 
-    internal bool PaintSharedBackground(D2dTarget g, LayeredWindow panel, UiRect viewport, UiThemePalette theme, bool alreadyClipped = false)
+    internal static void PaintSharedBackground(D2dTarget g, QuickPanelWindow? owner, LayeredWindow panel,
+        UiRect viewport, UiThemePalette theme, float radius, bool alreadyClipped = false)
     {
-        var layout = _sharedBackgroundLayout;
         WicBackgroundImage? image = null;
         UiRect destination = default;
-        if (theme.OpacityPercent > 0 && _config.SharedBackgroundImage != null && !layout.Canvas.IsEmpty)
+        if (theme.OpacityPercent > 0 && owner != null && owner._config.SharedBackgroundImage != null
+            && !owner._sharedBackgroundLayout.Canvas.IsEmpty)
         {
-            var positions = _config.SharedBackgroundPanelPositions;
+            var layout = owner._sharedBackgroundLayout;
+            var positions = owner._config.SharedBackgroundPanelPositions;
             float scale = MathF.Min(1f, positions.Quick?.GetScale() ?? 1f);
             if (!layout.Extra.IsEmpty) scale = MathF.Min(scale, positions.Extra?.GetScale() ?? 1f);
             if (!layout.Device.IsEmpty) scale = MathF.Min(scale, positions.Device?.GetScale() ?? 1f);
-            image = _host.Backgrounds.Get(shared: true, layout.Canvas.Width / scale, layout.Canvas.Height / scale);
+            image = owner._host.Backgrounds.Get(shared: true, layout.Canvas.Width / scale, layout.Canvas.Height / scale);
             if (image != null)
             {
-                var physical = LocalSurface(panel, viewport.Width, viewport.Height);
+                var physical = owner.LocalSurface(panel, viewport.Width, viewport.Height);
                 var panelPosition = panel switch
                 {
                     QuickPanelWindow => positions.Quick,
@@ -65,14 +67,11 @@ internal sealed partial class QuickPanelWindow
                     _ => null,
                 };
                 destination = BackgroundPainter.ImageDestination(layout.Canvas, physical, viewport, image.AspectRatio,
-                    _config.SharedBackgroundPosition, panelPosition);
+                    owner._config.SharedBackgroundPosition, panelPosition);
             }
         }
         if (image == null) g.ReleaseBackgroundBindings();
-        float baseRadius = UiMetrics.QuickPanelCornerRadius;
-        bool acrylic = panel.AcrylicActive;
-        float radius = LayeredWindow.AlignAcrylicRadius(baseRadius, acrylic);
-        return BackgroundPainter.Paint(g, theme, image, viewport, destination, radius, alreadyClipped, acrylic);
+        BackgroundPainter.PaintWindow(g, theme, image, viewport, destination, radius, alreadyClipped, panel.AcrylicActive);
     }
 
     private UiRect LocalSurface(LayeredWindow window, float width, float height) =>

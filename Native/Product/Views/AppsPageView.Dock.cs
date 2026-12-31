@@ -112,8 +112,8 @@ internal sealed partial class AppsPageView
         var rect = available with { Height = listTop - available.Y + listHeight + padY };
         _dockToolsRect = rect;
         g.FillRoundedRect(rect.Offset(0f, 3f), 12f, UiColor.Black.WithAlpha(t.IsDark ? (byte)72 : (byte)24));
-        g.FillRoundedRect(rect, 12f, t.SurfaceBg);
-        g.DrawRoundedRect(rect, 12f, t.Border, 1f);
+        g.FillRoundedRect(rect, 12f, t.FloatingFill(g));
+        g.DrawRoundedRect(rect, 12f, t.Edge(g), 1f);
         hit.Add("apps.tools.panel", rect, UiCursorKind.Arrow);
         g.DrawText(L10n.T("Apps.Title"), new UiRect(inner.X + 2f, inner.Y, inner.Width - 87f, 25f), t.TextPrimary, 13f, 600);
         UiPrimitives.DrawGhostIconButton(g, t, hit, "apps.refresh", _filterBtnRect.Offset(-29f, 0f), UiIcon.Refresh, 14f,
@@ -163,7 +163,7 @@ internal sealed partial class AppsPageView
         _dockResultsScroll.ViewportHeight = list.Height;
         _dockResultsScroll.ContentHeight = _filteredApps.Count * DockResultHeight;
         _dockResultsScroll.Clamp();
-        g.DrawLine(list.X + 2f, list.Y - 2f, list.Right - 2f, list.Y - 2f, t.Border, 1f, roundCaps: false);
+        g.DrawLine(list.X + 2f, list.Y - 2f, list.Right - 2f, list.Y - 2f, t.Rule(g), 1f, roundCaps: false);
 
         float width = _dockResultsScroll.MaxOffset > 0.5f ? scrollViewport.Width - UiMetrics.ScrollBarWidth - 2f : list.Width;
         int first = (int)MathF.Floor(_dockResultsScroll.Offset / DockResultHeight);

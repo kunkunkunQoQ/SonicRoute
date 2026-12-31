@@ -662,7 +662,7 @@
   "Th.BgImportFailed": "Impossible d’importer l’image de fond. Vérifiez que le fichier est intact et que son format et ses dimensions sont pris en charge.",
   "Th.OsdHint": "Ajustez la position et le style des notifications à l’écran.",
   "Th.InvalidHex": "Saisissez une couleur hexadécimale à 6 chiffres, comme #00FFB0.",
-  "Th.Acrylic": "Arrière-plan acrylique",
+  "Th.Acrylic": "Verre dépoli flottant",
   "Th.AcrylicHint": "Floute le contenu derrière les fenêtres et conserve vos images de fond. Nécessite Windows 11 avec les effets de transparence activés.",
   "Th.AcrylicStatusWin11": "Indisponible : nécessite Windows 11",
   "Th.AcrylicStatusTransparencyOff": "En pause : effets de transparence Windows désactivés",

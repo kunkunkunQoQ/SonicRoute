@@ -36,6 +36,12 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         public AudioGroup? MemberOf;
         public required string Identity;
         public required string HitKey;
+        public string? Initial;
+        private string? _row, _mute, _expand, _slider;
+        public string RowId => _row ??= "qp.row:" + HitKey;
+        public string MuteId => _mute ??= "qp.appmute:" + HitKey;
+        public string ExpandId => _expand ??= "qp.expand:" + HitKey;
+        public string SliderId => _slider ??= "qp.appslider:" + HitKey;
         public int Pid;
         public bool IsExternal;
         public string DisplayName = "";
@@ -69,6 +75,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
     private static readonly string VersionLabel = "v" + BuildIdentity.ProductVersion;
     private readonly ApplicationHost _host;
+    private readonly Action _appIconLoaded;
     private readonly AppConfig _config;
     private readonly Action? _onOpenMain;
     internal override void ApplyTheme(UiThemePalette theme)
@@ -210,6 +217,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         : base(UiMetrics.QuickPanelSurfaceWidth, Math.Clamp(config.QuickPanelHeight, 350, 850), UiMetrics.QuickPanelSurfaceWidth, UiMetrics.QuickPanelMinHeight)
     {
         _host = host;
+        _appIconLoaded = NativeAppIconService.RepaintOnLoad(host, Invalidate);
 #if SONICROUTE_PHONE
         _phoneIcons = new(host, 64, Invalidate);
 #endif
@@ -286,6 +294,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     {
         if (IsDisposed || !_refresh.TryBegin()) return;
 
+        bool firstPage = _rows.Count == 0;
         bool needOutputName = _config.QuickPanelUseLegacyAppRows
             ? _config.QuickPanelCompactShowOutputName
             : _config.QuickPanelShowOutputName;
@@ -309,6 +318,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
             try
             {
+                var apps = _host.Audio.Apps(refresh: false, includeOfflineExternal: true);
+                if (firstPage) NativeAppIconService.Prefetch(_config, apps, panel: true);
                 render = ProductAudio.Devices(Flow.Render);
                 allRenderWithPhone = _host.Audio.RenderDevicesWithPhone(windows: render, includePhoneCurrent: true);
                 defId = render.Length > 0 ? ProductAudio.DefaultId(Flow.Render) : null;
@@ -332,7 +343,6 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 }
                 catch { }
 
-                var apps = _host.Audio.Apps(refresh: false, includeOfflineExternal: true);
                 var volumes = _host.Audio.PrepareViewVolumes(apps, _config);
                 foreach (var app in apps)
                 {
@@ -798,7 +808,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             nint fastLayer = g.PushRoundedLayer(surface, radius);
             try
             {
-                g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: fastLayer != 0), _theme);
+                PaintSharedBackground(g, this, this, surface, _theme, radius, alreadyClipped: fastLayer != 0);
                 if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, radius);
                 holiday!.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
                 g.DrawUiCache(surface);
@@ -811,8 +821,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             {
                 if (fastLayer != 0) g.PopRoundedLayer(fastLayer);
             }
-            if (acrylic) DrawAcrylicInnerRim(g, _theme, surface, radius);
-            g.DrawRoundedRect(surface, radius, _theme.Border, 1f);
+            DrawWindowFrame(g, _theme, surface, radius, acrylic, _adjustMode);
             if (holiday!.NeedsAnimation) RequestAnimationFrame();
             UsedUiLayerCache = true;
             return;
@@ -828,7 +837,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         nint roundedLayer = holiday != null ? g.PushRoundedLayer(surface, radius) : 0;
         try
         {
-            g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme, alreadyClipped: roundedLayer != 0), _theme);
+            PaintSharedBackground(g, this, this, surface, _theme, radius, alreadyClipped: roundedLayer != 0);
             if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, radius);
             holiday?.RenderBackdrop(g, _theme, surface, HolidaySurfaceKind.QuickPanel);
 
@@ -862,15 +871,12 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             if (roundedLayer != 0) g.PopRoundedLayer(roundedLayer);
         }
-        if (acrylic) DrawAcrylicInnerRim(g, _theme, surface, radius);
-        g.DrawRoundedRect(surface, radius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
 #else
-        g.SetCustomBackdrop(PaintSharedBackground(g, this, surface, _theme), _theme);
+        PaintSharedBackground(g, this, this, surface, _theme, radius);
         if (_theme.HighContrastScrollInk == null) PluginSkin.Backdrop(g, surface, radius);
         RenderPanelUi(g, _theme, surfaceW, heightDip);
-        if (acrylic) DrawAcrylicInnerRim(g, _theme, surface, radius);
-        g.DrawRoundedRect(surface, radius, _adjustMode ? _theme.Accent : _theme.Border, _adjustMode ? 2f : 1f);
 #endif
+        DrawWindowFrame(g, _theme, surface, radius, acrylic, _adjustMode);
         UpdatePeakTargets();
     }
 
@@ -894,9 +900,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             14f, 700, innerW, 28f, false).Width;
         var titleRect = new UiRect(padX, y, titleWidth + 4f, 28f);
         _hit.Add("qp.title", titleRect, UiCursorKind.Hand, L10n.T(_pinned ? "Qp.UnpinPanel" : "Qp.PinPanel"), animateColor: true);
-        var titleFill = _hit.InteractionColor("qp.title", theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
+        var titleFill = _hit.InteractionColor("qp.title", theme.NavHover.WithAlpha(0), theme.NavHover, theme.Selection(g));
         if (titleFill.A != 0) g.FillRoundedRect(titleRect, UiMetrics.ControlRadius(4f), titleFill);
-        g.DrawText(BuildIdentity.DisplayName, titleRect, _pinned ? theme.Accent : theme.TextPrimary,
+        g.DrawText(BuildIdentity.DisplayName, titleRect, _pinned ? theme.SelectionInk(g) : theme.TextPrimary,
             14f, 700, UiTextAlign.Leading, UiVertAlign.Top);
 #if SONICROUTE_HOLIDAYS
         _logoOrnamentRect = titleRect;
@@ -928,12 +934,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         bool outPopOpen = _outputVolumesPopup is { IsPanelOpen: true };
         _hit.Add("qp.outputs", outputsToggleRect, UiCursorKind.Hand,
             L10n.T(outPopOpen ? "Qp.CollapseOutputVolumes" : "Qp.ExpandOutputVolumes"), animateColor: !outPopOpen);
-        g.FillRoundedRect(outputsToggleRect, UiMetrics.ControlRadius(8f), outPopOpen ? theme.NavSelected :
-            _hit.InteractionColor("qp.outputs", PanelControlSurface(g, theme), theme.NavHover, theme.NavSelected));
+        float amount = _hit.InteractionAmount("qp.outputs");
+        var field = PanelControlSurface(g, theme);
+        g.FillRoundedRect(outputsToggleRect, UiMetrics.ControlRadius(8f), outPopOpen ? theme.Selection(g) :
+            _hit.InteractionColor(amount, field, theme.NavHover, theme.Selection(g)));
         g.DrawRoundedRect(outputsToggleRect, UiMetrics.ControlRadius(8f), outPopOpen ? theme.Accent :
-            _hit.InteractionColor("qp.outputs", theme.Border, theme.Accent, theme.Accent), 1f);
+            _hit.InteractionColor(amount, theme.Edge(g), theme.Accent, theme.Accent), 1f);
         g.DrawIcon(UiIcon.ChevronUp, new UiRect(outputsToggleRect.CenterX - 5f, outputsToggleRect.CenterY - 5f, 10f, 10f),
-            outPopOpen ? theme.Accent : theme.TextSecondary, 1.8f, outPopOpen ? 180f : 0f);
+            outPopOpen ? theme.SelectionInk(g) : theme.Caption(g), 1.8f, outPopOpen ? 180f : 0f);
 
         var masterComboRect = new UiRect(padX, y, MathF.Max(60f, outputsToggleRect.X - 6f - padX), 32f);
         _hit.Add("qp.masterdev", masterComboRect, UiCursorKind.Hand, devName);
@@ -941,8 +949,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             _hit.Describe("qp.masterdev", L10n.T("St.Output") + " · " + devName, UiAccessibleRole.ComboBox);
         bool comboHot = _hit.IsHover("qp.masterdev");
         bool comboOpen = _comboPopup is { IsDisposed: false, IsVisible: true };
-        g.FillRoundedRect(masterComboRect, UiMetrics.ControlRadius(8f), PanelControlSurface(g, theme));
-        g.DrawRoundedRect(masterComboRect, UiMetrics.ControlRadius(8f), comboOpen || comboHot ? theme.Accent : theme.Border, 1f);
+        UiPrimitives.DrawFieldFrame(g, theme, masterComboRect, comboOpen || comboHot, field);
         g.DrawIcon(UiIcon.Headphones, new UiRect(masterComboRect.X + 10f, masterComboRect.CenterY - 7f, 14f, 14f), theme.TextPrimary, 1.7f);
         g.DrawText(devName, new UiRect(masterComboRect.X + 30f, masterComboRect.Y, MathF.Max(20f, masterComboRect.Width - 52f), masterComboRect.Height),
             theme.TextPrimary, 12.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
@@ -975,17 +982,17 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         // 4. Divider + App Volumes Header
         y = masterSliderRect.Bottom + 10f;
-        g.DrawLine(padX, y, padX + innerW, y, theme.Border, 1f, roundCaps: false);
+        g.DrawLine(padX, y, padX + innerW, y, theme.Rule(g), 1f, roundCaps: false);
         y += 8f;
 
         // 5. Footer bounds
         const float footerH = 28f;
         float footerTop = heightDip - padBottom - footerH;
-        g.DrawLine(padX, footerTop - 10f, padX + innerW, footerTop - 10f, theme.Border, 1f, roundCaps: false);
+        g.DrawLine(padX, footerTop - 10f, padX + innerW, footerTop - 10f, theme.Rule(g), 1f, roundCaps: false);
 
         // 6. Scrollable Apps List Area
         var appsHeaderRect = new UiRect(padX, y, innerW, 18f);
-        g.DrawText(L10n.T("Qp.AppVolumes"), appsHeaderRect, theme.TextSecondary, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
+        g.DrawText(L10n.T("Qp.AppVolumes"), appsHeaderRect, theme.Caption(g), 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
         y = appsHeaderRect.Bottom + 6f;
 
         var listRect = new UiRect(padX, y, innerW + 14f, MathF.Max(36f, footerTop - 14f - y));
@@ -1414,7 +1421,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         float headerH = (legacyLayout ? UiMetrics.QuickPanelCompactRowHeight : UiMetrics.QuickPanelFullRowHeight) - 2f;
         var headerRect = new UiRect(rowBounds.X, rowBounds.Y, rowBounds.Width, headerH);
         var logical = _host.Audio.Groups.Find(row.App.AudioGroupId);
-        _hit.Add("qp.row:" + row.HitKey, headerRect, UiCursorKind.Arrow,
+        _hit.Add(row.RowId, headerRect, UiCursorKind.Arrow,
             logical == null ? null : row.DisplayName + "\n" + _host.Audio.Groups.Status(logical.Id).Text);
         if (logical != null || row.MemberOf != null)
         {
@@ -1427,17 +1434,21 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         if (isCurrent)
         {
-            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), theme.Overlay);
+            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), g.Surfaces == null ? theme.Overlay : theme.Selection(g));
             g.FillRoundedRect(new UiRect(headerRect.X + 1f, headerRect.Y + 6f, 2.5f, MathF.Max(8f, headerRect.Height - 12f)), 1.25f, theme.Accent);
         }
         else if (row.Expanded)
         {
-            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), theme.SurfaceAlt.WithAlphaFraction(0.55f));
+            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), g.Surfaces?.Inset ?? theme.SurfaceAlt.WithAlphaFraction(0.55f));
+        }
+        else if (g.Surfaces != null && _hit.Hovered is { } hover && headerRect.Contains(hover.Bounds.CenterX, hover.Bounds.CenterY))
+        {
+            g.FillRoundedRect(headerRect, UiMetrics.ControlRadius(8f), theme.NavHover);
         }
 
         // 30x30 Icon button on left + 18x18 real icon + 8x8 AccentInverse mute dot
         var iconBtnRect = new UiRect(headerRect.X + 4f, headerRect.CenterY - 15f, 30f, 30f);
-        string iconHitId = $"qp.appmute:{row.HitKey}";
+        string iconHitId = row.MuteId;
         _hit.Add(iconHitId, iconBtnRect, row.Available ? UiCursorKind.Hand : UiCursorKind.Arrow, row.DisplayName);
         if (_hit.AccessibilityEnabled)
             _hit.Describe(iconHitId, L10n.T("Qp.Mute") + " · " + row.DisplayName,
@@ -1448,24 +1459,19 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
 
         var iconBox = new UiRect(iconBtnRect.CenterX - 9f, iconBtnRect.CenterY - 9f, 18f, 18f);
-        bool hasCustomIcon = AppIconFiles.GetFileName(_config, row.App) != null;
         if (logical != null)
         {
             if (ComboAppIcon.ForGroup(_host.Audio.Groups.CustomIcon(logical)) is { } icon)
-                icon.Draw(g, iconBox, theme.TextPrimary, Invalidate);
+                icon.Draw(g, iconBox, theme.TextPrimary, _appIconLoaded);
             else
                 g.DrawText(logical.Icon, iconBox, theme.TextPrimary, 16, 600, UiTextAlign.Center, UiVertAlign.Center);
         }
-        else if (hasCustomIcon && NativeAppIconService.GetAppIcon(_config, row.Pid, row.App.IconPath, row.App.ProcessName, () =>
+        else if (NativeAppIconService.GetAppIcon(_config, row.App, _appIconLoaded) is { } bmp)
         {
-            if (IsVisible && !IsDisposed) Invalidate();
-        }, row.App.IconKey) is { } customBmp)
-        {
-            g.DrawBgraBitmap(customBmp.BgraPixels, customBmp.BgraPixels, customBmp.Width, customBmp.Height, iconBox);
+            g.DrawBgraBitmap(bmp.BgraPixels, bmp.BgraPixels, bmp.Width, bmp.Height, iconBox);
         }
-        else
 #if SONICROUTE_PHONE
-        if (row.IsExternal && _host.Audio.ExternalAudio?.GetExternalIcon(row.App) is { } externalIcon)
+        else if (row.IsExternal && _host.Audio.ExternalAudio?.GetExternalIcon(row.App) is { } externalIcon)
         {
             g.DrawBgraBitmap(externalIcon.BgraPixels, externalIcon.BgraPixels, externalIcon.Width, externalIcon.Height, iconBox);
         }
@@ -1473,23 +1479,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             g.DrawBgraBitmap($"qp.ext:{row.Identity}", extBgra, row.ExtIconW, row.ExtIconH, iconBox, version: row.ExtIconVer);
         }
-        else
-#endif
-        if (!row.IsExternal && NativeAppIconService.GetAppIcon(_config, row.Pid, row.App.IconPath, row.App.ProcessName, () =>
-        {
-            if (IsVisible && !IsDisposed) Invalidate();
-        }, row.App.IconKey) is { } bmp)
-        {
-            g.DrawBgraBitmap(bmp.BgraPixels, bmp.BgraPixels, bmp.Width, bmp.Height, iconBox);
-        }
-#if SONICROUTE_PHONE
         else if (row.IsExternal && _host.Audio.ExternalAudio?.GetExternalGlyph(row.App) is { } glyph)
             g.DrawIcon(glyph, iconBox, theme.TextSecondary, 1.6f);
 #endif
         else
         {
-            string ch = string.IsNullOrEmpty(row.DisplayName) ? "♪" : row.DisplayName[..1].ToUpperInvariant();
-            g.DrawText(ch, iconBox, theme.TextPrimary, 12.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
+            row.Initial ??= string.IsNullOrEmpty(row.DisplayName) ? "♪" : row.DisplayName[..1].ToUpperInvariant();
+            g.DrawText(row.Initial, iconBox, theme.TextPrimary, 12.5f, 600, UiTextAlign.Center, UiVertAlign.Center);
         }
 
         if (row.Available && row.Muted)
@@ -1506,14 +1502,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         float expandW = showCompactOutName ? 80f : 32f;
         float expandH = legacyLayout ? (showCompactOutName ? 24f : 20f) : 32f;
         var expandRect = new UiRect(headerRect.Right - expandW - 2f, headerRect.CenterY - expandH * 0.5f, expandW, expandH);
-        string expandId = $"qp.expand:{row.HitKey}";
+        string expandId = row.ExpandId;
         _hit.Add(expandId, expandRect, UiCursorKind.Hand, animateColor: !row.Expanded);
         if (_hit.AccessibilityEnabled)
             _hit.Describe(expandId, L10n.T("Exp.MoreOptions") + " · " + row.DisplayName);
-        if (row.Expanded) g.FillRoundedRect(expandRect, UiMetrics.ControlRadius(6f), theme.NavSelected);
+        if (row.Expanded) g.FillRoundedRect(expandRect, UiMetrics.ControlRadius(6f), theme.Selection(g));
         else
         {
-            UiColor fill = _hit.InteractionColor(expandId, theme.NavHover.WithAlpha(0), theme.NavHover, theme.NavSelected);
+            UiColor fill = _hit.InteractionColor(expandId, theme.NavHover.WithAlpha(0), theme.NavHover, theme.Selection(g));
             if (fill.A != 0) g.FillRoundedRect(expandRect, UiMetrics.ControlRadius(6f), fill);
         }
 
@@ -1521,19 +1517,19 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         {
             string outName = row.CachedOutputLabel ?? L10n.T("Dev.SystemDefaultOut");
             g.DrawText(outName, new UiRect(expandRect.X + 4f, expandRect.Y, expandRect.Width - 18f, expandRect.Height),
-                row.Expanded ? theme.Accent : theme.TextSecondary, 10.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
+                row.Expanded ? theme.SelectionInk(g) : theme.Caption(g), 10.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
             g.DrawIcon(UiIcon.ChevronDown, new UiRect(expandRect.Right - 14f, expandRect.CenterY - 5f, 10f, 10f),
-                row.Expanded ? theme.Accent : theme.TextSecondary, 1.8f, row.Expanded ? 180f : 0f);
+                row.Expanded ? theme.SelectionInk(g) : theme.Caption(g), 1.8f, row.Expanded ? 180f : 0f);
         }
         else
         {
             g.DrawIcon(UiIcon.ChevronDown, new UiRect(expandRect.CenterX - 5.5f, expandRect.CenterY - 5.5f, 11f, 11f),
-                row.Expanded ? theme.Accent : theme.TextSecondary, 1.8f, row.Expanded ? 180f : 0f);
+                row.Expanded ? theme.SelectionInk(g) : theme.Caption(g), 1.8f, row.Expanded ? 180f : 0f);
         }
 
         float midX = iconBtnRect.Right + 4f;
         float midW = MathF.Max(40f, expandRect.X - 6f - midX);
-        string sliderId = $"qp.appslider:{row.HitKey}";
+        string sliderId = row.SliderId;
         var rowDiag = !row.IsExternal && row.Pid > 0 && logical == null
             ? AudioDiagnostics.GetProcessFlags(row.Pid)
             : AudioDiagnosticFlags.None;
@@ -1592,6 +1588,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var revealBounds = new UiRect(rowBounds.X, revealTop, rowBounds.Width + UiMetrics.ScrollBarWidth, rowBounds.Bottom - revealTop);
         g.PushClip(revealBounds);
         _hit.PushClip(revealBounds);
+        if (g.Surfaces is { } surfaces)
+            g.FillRoundedRect(revealBounds with { Width = rowBounds.Width }, UiMetrics.ControlRadius(8f), surfaces.Inset);
         RenderDevicePills(g, theme, row, rowBounds, headerRect, deviceWidth, outPills, inPills);
         _hit.PopClip();
         g.PopClip();
@@ -1616,7 +1614,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 _hit.Add(exitId, btnRect, UiCursorKind.Hand, label);
                 bool exitHot = _hit.IsHover(exitId);
                 g.FillRoundedRect(btnRect, UiMetrics.ControlRadius(7f), PanelControlSurface(g, theme));
-                g.DrawRoundedRect(btnRect, UiMetrics.ControlRadius(7f), exitHot ? theme.Fail : theme.Border, 1f);
+                g.DrawRoundedRect(btnRect, UiMetrics.ControlRadius(7f), exitHot ? theme.Fail : theme.Edge(g), 1f);
                 g.DrawText(label, btnRect.Deflate(6f, 0f), exitHot ? theme.Fail : theme.TextPrimary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
                 continue;
             }
@@ -1631,13 +1629,13 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             UiColor baseSurface = PanelControlSurface(g, theme);
             UiColor bg = isNative ? theme.DeviceNativeBg : isMirror ? theme.Overlay : baseSurface;
             UiColor fg = isNative ? theme.DeviceNativeFg : theme.TextPrimary;
-            UiColor border = OutputColor(role, theme);
+            UiColor border = role == PlaybackRole.None ? theme.Edge(g) : OutputColor(role, theme);
             UiColor brd = isNative ? border : _hit.InteractionColor(hitId, border, theme.Accent, theme.AccentPressed);
             if (!row.Available)
             {
                 bg = baseSurface;
                 fg = theme.TextSecondary;
-                brd = theme.Border;
+                brd = theme.Edge(g);
             }
 
             if (row.Available && !isNative) bg = _hit.InteractionColor(hitId, bg, theme.SurfaceAlt, theme.NavHover);
@@ -1666,7 +1664,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
                 UiColor bg = isNativeIn ? theme.DeviceNativeBg : PanelControlSurface(g, theme);
                 UiColor fg = isNativeIn ? theme.DeviceNativeFg : theme.TextPrimary;
-                UiColor brd = isNativeIn ? theme.Accent : hot ? theme.Accent : theme.Border;
+                UiColor brd = isNativeIn ? theme.Accent : hot ? theme.Accent : theme.Edge(g);
 
                 g.FillRoundedRect(btnRect, UiMetrics.ControlRadius(7f), bg);
                 g.DrawRoundedRect(btnRect, UiMetrics.ControlRadius(7f), brd, 1f);
@@ -1694,38 +1692,24 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         string micLabel = L10n.T("Qp.MicMute");
         string mainLabel = L10n.T("Qp.FullUi");
         float available = MathF.Max(0f, rect.Width - gap);
-        float micWidth = MeasureToolButton(micLabel, available);
+        float micWidth = MeasureToolButton(micLabel, available, _globalMicMuted);
         float mainWidth = MeasureToolButton(mainLabel, available);
         float labelWidth = micWidth + mainWidth;
         float spare = MathF.Max(0f, available - labelWidth) / 2f;
         float scale = labelWidth > 0f ? MathF.Min(1f, available / labelWidth) : 1f;
         micWidth = micWidth * scale + spare;
         mainWidth = mainWidth * scale + spare;
-        DrawToolButton(g, theme, "qp.mic", new UiRect(rect.X, rect.Y, micWidth, 28), micLabel,
-            enabled: _micKnown, active: _globalMicMuted, toggle: true);
-        DrawToolButton(g, theme, "qp.settings", new UiRect(rect.X + micWidth + gap, rect.Y, mainWidth, 28), mainLabel);
+        UiPrimitives.DrawSecondaryButton(g, theme, _hit, "qp.mic", new UiRect(rect.X, rect.Y, micWidth, 28), micLabel,
+            enabled: _micKnown, active: _globalMicMuted, toggle: true, fontSize: 12f, radius: 8f, tooltip: micLabel, translucent: AcrylicActive);
+        UiPrimitives.DrawSecondaryButton(g, theme, _hit, "qp.settings", new UiRect(rect.X + micWidth + gap, rect.Y, mainWidth, 28), mainLabel,
+            fontSize: 12f, radius: 8f, tooltip: mainLabel, translucent: AcrylicActive);
     }
 
-    private static float MeasureToolButton(string label, float available) =>
-        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily, 12f, 400, available, 28f, false).Width) + 8f;
+    private static float MeasureToolButton(string label, float available, bool active = false) =>
+        MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily, 12f, active ? 600 : 400, available, 28f, false).Width) + 16f;
 
     private UiColor PanelControlSurface(D2dTarget g, UiThemePalette theme) =>
-        AcrylicActive ? BackgroundPainter.CardSurface(g, theme.SurfaceBg) : theme.SurfaceBg;
-
-    private void DrawToolButton(D2dTarget g, UiThemePalette theme, string id, UiRect rect, string label,
-        bool enabled = true, bool active = false, bool toggle = false)
-    {
-        if (enabled) _hit.Add(id, rect, UiCursorKind.Hand, label, animateColor: true);
-        _hit.DescribeControl(id, rect, label, toggle ? UiAccessibleRole.CheckBox : UiAccessibleRole.Button,
-            toggle ? active : null, enabled);
-        var surface = PanelControlSurface(g, theme);
-        var fill = enabled ? _hit.InteractionColor(id, surface, theme.NavHover, theme.NavSelected) : surface;
-        g.FillRoundedRect(rect, UiMetrics.ControlRadius(8f), fill);
-        var ink = active ? theme.Accent : theme.TextPrimary;
-        if (!enabled) ink = ink.WithAlphaFraction(0.5f);
-        g.DrawRoundedRect(rect, UiMetrics.ControlRadius(8f), theme.Border, 1);
-        g.DrawText(label, rect.Deflate(3, 0), ink, 12, 400, UiTextAlign.Center, UiVertAlign.Center);
-    }
+        g.Surfaces?.Field ?? (AcrylicActive ? BackgroundPainter.CardSurface(g, theme.SurfaceBg) : theme.SurfaceBg);
 
     protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
     {
@@ -1823,7 +1807,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                     if (android != null) UpdatePhoneDrop(screenX, screenY);
                     NativeAppIconService.IconBitmap? icon = windows?.Icon ?? (dragRow.ExternalIconBgra is { } bgra
                         ? new NativeAppIconService.IconBitmap(bgra, dragRow.ExtIconW, dragRow.ExtIconH)
-                        : !dragRow.IsExternal ? NativeAppIconService.GetAppIcon(_config, dragRow.Pid, dragRow.App.IconPath, dragRow.App.ProcessName) : null);
+                        : !dragRow.IsExternal ? NativeAppIconService.GetAppIcon(_config, dragRow.App) : null);
                     _dragIcon = new DragIconWindow(icon, dragRow.DisplayName, _theme.TextPrimary, screenX, screenY,
                         windows?.App.DeviceAudio == true ? WindowsLinkUi.DeviceIcon : airPlay ? UiIcon.AirPlay :
                         android?.App.IsDeviceAudio == true ? UiIcon.Phone : null);
@@ -3122,7 +3106,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         app = _phoneIcons.Resolve(live?.Device, app);
         bool hasCustomName = _config.AppNames.TryGetValue(name, out var customName) && !string.IsNullOrWhiteSpace(customName);
         if (live != null && !hasCustomName && row.DisplayName == app.Package && !string.IsNullOrWhiteSpace(app.Name))
+        {
             row.DisplayName = app.Name;
+            row.Initial = null;
+        }
         bool ready = _phoneIcons.TryGet(app, out var pixels, out row.ExtIconW, out row.ExtIconH, out row.ExtIconVer, row.Identity);
         row.ExternalIconBgra = ready ? pixels : null;
         return ready;

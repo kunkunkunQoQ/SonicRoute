@@ -31,7 +31,11 @@ internal static unsafe partial class NativeAppNames
 
     internal static string? ExecutableLabel(AudioAppInfo app)
     {
-        if (app.ProcessId == 0 || NativeAppIconService.TryResolveProcessPath((int)app.ProcessId) is not { } path) return null;
+        if (app.ProcessId == 0) return null;
+        string? key = app.AppIdentityKey;
+        string? path = NativeAppIconService.IsExecutableKey(key)
+            ? key[4..] : NativeAppIconService.TryResolveProcessPath((int)app.ProcessId);
+        if (path == null) return null;
         lock (Gate)
         {
             if (ExecutableNames.TryGetValue(path, out var cached)) return cached;

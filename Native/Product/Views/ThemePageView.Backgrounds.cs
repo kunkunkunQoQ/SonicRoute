@@ -23,7 +23,7 @@ internal sealed partial class ThemePageView
     private bool _previewShared;
     private UiTransition _previewTabSlide;
     private UiHitMap? _previewTabsHit;
-    private UiRect _previewTabsBounds;
+    private UiRect _previewTabsBounds, _accentCardBounds, _previewPanelBounds;
     private float _previewMainFraction;
     private int SelectedPreviewTab => _previewShared ? 1 : 0;
     private UiRect _mainImageButtonBounds, _sharedImageButtonBounds;
@@ -62,11 +62,11 @@ internal sealed partial class ThemePageView
         bool clearFocused = hasImage && hit.ShowFocus && hit.FocusId == clearId;
         bool previewActive = _previewShared == shared;
 
-        var fill = holding ? t.Fail.WithAlphaFraction(0.16f) : mainHot ? t.NavHover : t.SurfaceBg;
+        var fill = holding ? t.Fail.WithAlphaFraction(0.16f) : mainHot ? t.NavHover : t.Field(g);
         var border = holding ? t.Fail
             : mainHot || clearHot || mainFocused || clearFocused ? t.Accent
             : previewActive ? t.Accent.WithAlphaFraction(0.45f)
-            : t.Border;
+            : t.Edge(g);
 
         g.FillRoundedRect(slot, 8f, fill);
         g.DrawRoundedRect(slot, 8f, border, 1f);
@@ -102,7 +102,7 @@ internal sealed partial class ThemePageView
             string removeLabel = L10n.T("Th.BgRemove");
             hit.Add(clearId, clearRect, UiCursorKind.Hand, removeLabel);
             hit.DescribeControl(clearId, clearRect, $"{fullTitle} · {removeLabel}", UiAccessibleRole.Button, null, true);
-            g.DrawLine(clearRect.X, slot.Y + 6f, clearRect.X, slot.Bottom - 6f, t.Border, 1f, roundCaps: false);
+            g.DrawLine(clearRect.X, slot.Y + 6f, clearRect.X, slot.Bottom - 6f, t.Rule(g), 1f, roundCaps: false);
             if (clearHot)
                 g.FillRoundedRect(clearRect.Deflate(2f), 6f, t.Fail.WithAlphaFraction(0.16f));
             if (clearFocused)
@@ -242,7 +242,13 @@ internal sealed partial class ThemePageView
 
     public void RenderAnimationPatch(D2dTarget g, UiThemePalette t, UiRect patch)
     {
-        g.FillRect(patch, t.SurfaceAlt);
+        if (g.Surfaces != null)
+        {
+            // BindDC clips to the dirty patch. Reuse the full gradient's coordinates.
+            UiPrimitives.DrawCard(g, t, _accentCardBounds, UiMetrics.CardCornerRadius);
+            g.FillRoundedRect(_previewPanelBounds, 11f, t.Inset(g));
+        }
+        else g.FillRect(patch, t.SurfaceAlt);
         if (_previewTabsHit is { } hit) DrawBackgroundPreviewTabs(g, t, hit, registerTargets: false);
     }
 

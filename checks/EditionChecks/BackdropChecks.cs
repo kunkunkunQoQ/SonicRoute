@@ -82,6 +82,34 @@ internal static partial class Program
         Check(cfg.BackgroundOpacity == 50, "release ends the opacity drag");
     }
 
+    private static void CheckComboSelection(QuickPanelWindow owner, UiThemePalette theme)
+    {
+        string? committed = null;
+        using var combo = ComboPopupWindow.ShowFor(theme, owner, new UiRect(10, 48, 230, 32),
+            [new("a", "Speaker"), new("b", "Headphones"), new("c", "Display")], "a",
+            choice => committed = choice.Key);
+        int Point(int x, int y) => ((int)(y * combo.DpiScale) << 16) | (int)(x * combo.DpiScale);
+        SendMessageW(combo.Handle, 0x200, 0, Point(24, 55)); // Hover over the second row.
+        combo.RenderNow();
+        var target = WindowField<D2dTarget>(combo, "_target");
+        Check(target.Surfaces == theme.ResolveSurfaces(false, combo.AcrylicActive),
+            "dropdown resolves its material independently of the panel image");
+        if (target.Surfaces != null)
+        {
+            nint pixels = WindowField<nint>(combo, "_dibPixels");
+            int stride = WindowField<int>(combo, "_bufWidthPx");
+            int RowPixel(int y) => Marshal.ReadInt32(pixels,
+                4 * ((int)(y * combo.DpiScale) * stride + (int)(190 * combo.DpiScale)));
+            Check(RowPixel(20) != RowPixel(59) && RowPixel(59) != RowPixel(98),
+                "selected, hovered and idle dropdown backgrounds are distinct");
+        }
+        SendMessageW(combo.Handle, 0x100, 0x28, 0); // Down, then Enter.
+        combo.RenderNow();
+        Check(committed == null, "hover and keyboard focus do not commit a selection");
+        SendMessageW(combo.Handle, 0x100, 0x0d, 0);
+        Check(committed == "c", "Enter commits the focused choice");
+    }
+
     // An owner can remain visible at zero opacity until its companion finishes closing.
     private sealed class ClosingPanel(UiThemePalette theme) : LayeredWindow(160, 90, 100, 60)
     {
@@ -89,6 +117,43 @@ internal static partial class Program
         internal void Open(bool animate) => ShowAnimatedPanel(activate: false, animate: animate);
         protected override void OnRender(D2dTarget target, float width, float height) =>
             DrawPopupSurface(target, theme, width, height, 8f);
+    }
+
+    private static void CheckGlassReadability(string mode)
+    {
+        var cfg = new AppConfig { ThemeMode = mode, AcrylicEnabled = true, Accent = "#00FFFF", HolidayAutoAccent = false };
+        int lastAlpha = 0;
+        for (int opacity = 0; opacity <= 100; opacity++)
+        {
+            cfg.BackgroundOpacity = opacity;
+            var theme = UiThemePalette.Resolve(cfg);
+            var tint = theme.Acrylic ? theme.AcrylicTint : theme.WindowBgAlpha;
+            if (tint.A < lastAlpha || (opacity == 0 && tint.A != 1) || (opacity == 100 && tint.A != 255))
+                throw new Exception($"{mode} glass alpha {lastAlpha} -> {tint.A} at {opacity}%");
+            lastAlpha = tint.A;
+            if (opacity is not (14 or 20)) continue;
+
+            foreach (string hex in new[] { "#00FFFF", "#FF0000", "#00FF00", "#0000FF", "#FFFF00", "#F472B6", "#808080" })
+            {
+                cfg.Accent = hex;
+                theme = UiThemePalette.Resolve(cfg);
+                var color = theme.AcrylicTint;
+                var accent = UiThemePalette.ResolveAccent(hex);
+                static bool Ordered(int a, int b, int x, int y) => Math.Sign(a - b) == Math.Sign(x - y);
+                int spread = Math.Max(color.R, Math.Max(color.G, color.B)) - Math.Min(color.R, Math.Min(color.G, color.B));
+                Check(theme.Accent == accent && color.A == tint.A && theme.OsdFill(true) == color
+                    && spread <= 8
+                    && Ordered(accent.R, accent.G, color.R, color.G) && Ordered(accent.G, accent.B, color.G, color.B)
+                    && Ordered(accent.R, accent.B, color.R, color.B), $"{mode} {opacity}% glass follows {hex}");
+                // Model the hardest solid background for each text polarity, independent of DWM.
+                var bg = UiColor.Blend(theme.IsDark ? UiColor.White : UiColor.Black, color, color.A / 255d);
+                double primary = UiThemePalette.ContrastRatio(theme.TextPrimary, bg);
+                double caption = UiThemePalette.ContrastRatio(theme.ResolveSurfaces(false, true)!.Caption, bg);
+                double ink = UiThemePalette.ContrastRatio(theme.OsdInk(true).Accent, bg);
+                Check(primary >= 4.5 && caption >= 4.5 && ink >= 3,
+                    $"{mode} {opacity}% {hex} contrast primary={primary:F2}, caption={caption:F2}, accent={ink:F2}");
+            }
+        }
     }
 
     private static void TestBackdrops(NativeApplicationWindow shell)
@@ -124,6 +189,54 @@ internal static partial class Program
         Check(!slider.IsEmpty, "theme page exposes an opacity slider");
         bool supported = LayeredWindow.AcrylicAvailable;
         Console.WriteLine($"Acrylic support={LayeredWindow.AcrylicSupportStatus}");
+        string? originalImage = cfg.MainBackgroundImage;
+        cfg.MainBackgroundImage = null;
+        foreach (var mode in new[] { "dark", "light" })
+        {
+            cfg.ThemeMode = mode;
+            cfg.AcrylicEnabled = false;
+            cfg.BackgroundOpacity = 70;
+            host.RefreshViewThemes();
+            main.RenderNow();
+            var target = WindowField<D2dTarget>(main, "_target");
+            var plain = main.Theme.HighContrastScrollInk != null ? null : mode == "dark" ? UiSurfaces.Dark : UiSurfaces.Light;
+            Check(!main.AcrylicActive && target.Surfaces == plain && Slider() == slider,
+                $"{mode} retains the main surfaces and control layout with blur disabled");
+            cfg.AcrylicEnabled = true;
+            cfg.BackgroundOpacity = 100;
+            host.RefreshViewThemes();
+            main.RenderNow();
+            Check(!main.AcrylicActive && target.Surfaces == plain && Slider() == slider,
+                $"{mode} keeps the same surfaces when fully opaque");
+            cfg.BackgroundOpacity = 20;
+            host.RefreshViewThemes();
+            main.RenderNow();
+            if (!supported || main.Theme.HighContrastScrollInk != null)
+            {
+                Check(target.Surfaces == plain, "unavailable blur keeps the base theme");
+                continue;
+            }
+            Check(main.AcrylicActive && target.Surfaces == (mode == "dark" ? UiSurfaces.DarkGlass : UiSurfaces.LightGlass),
+                $"{mode} floating glass follows actual compositor activation");
+            CheckGlassReadability(mode);
+            var card = (UiRect)typeof(ThemePageView).GetField("_accentCardBounds", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(page)!;
+            nint pixels = WindowField<nint>(main, "_dibPixels");
+            int stride = WindowField<int>(main, "_bufWidthPx");
+            int Alpha(float x, float y) => Marshal.ReadByte(pixels,
+                4 * ((int)(y * main.DpiScale) * stride + (int)(x * main.DpiScale)) + 3);
+            int windowAlpha = Alpha(main.WidthDip * .5f, 14);
+            int cardAlpha = Alpha(card.X + 9, card.Y + 35);
+            int railAlpha = Alpha(9, card.Y + 35);
+            Check(windowAlpha is > 0 and < 190 && cardAlpha > windowAlpha && cardAlpha < 255
+                && railAlpha > windowAlpha && railAlpha < 255,
+                $"{mode} 20% alpha window={windowAlpha}, card={cardAlpha}, rail={railAlpha}");
+        }
+        cfg.MainBackgroundImage = originalImage;
+        cfg.AcrylicEnabled = false;
+        cfg.ThemeMode = "dark";
+        cfg.BackgroundOpacity = 0;
+        host.RefreshViewThemes();
+        main.RenderNow();
         // Provide selection state only. Do not start services, endpoint discovery or hotkeys.
         typeof(ApplicationHost).GetProperty("CurrentApp", BindingFlags.NonPublic | BindingFlags.Instance)!
             .SetValue(host, new ProductCurrentApp(host.Audio, host, new FeedbackState()));
@@ -155,9 +268,21 @@ internal static partial class Program
                     "slider and panel stay anchored");
                 Check(WindowField<D2dTarget>(main, "_target").HasCustomBackdrop == (blur || opacity > 0),
                     "main background matches the requested opacity");
+                var expected = main.Theme.HighContrastScrollInk != null ? null
+                    : opacity > 0 ? (enabled ? UiSurfaces.LightImage : UiSurfaces.DarkImage)
+                    : blur ? UiSurfaces.LightGlass : enabled ? UiSurfaces.Light : UiSurfaces.Dark;
+                Check(WindowField<D2dTarget>(main, "_target").Surfaces == expected,
+                    "image, glass and plain backgrounds select the matching main material");
+                Check(WindowField<D2dTarget>(panel, "_target").Surfaces == expected,
+                    "shared image and plain backgrounds use the same material rules as the main window");
+                var independent = main.Theme.HighContrastScrollInk != null ? null
+                    : blur ? UiSurfaces.LightGlass : enabled ? UiSurfaces.Light : UiSurfaces.Dark;
+                Check(WindowField<D2dTarget>(popup, "_target").Surfaces == independent,
+                    "unattached output popup resolves its own background without the shared image");
                 Check(WindowField<D2dTarget>(panel, "_target").HasCustomBackdrop == (blur || opacity > 0),
                     "shared background matches the requested opacity");
             }
+            CheckComboSelection(panel, main.Theme);
             CheckOpacityDrag(main, cfg, slider);
             var originalBounds = (panel.TopPx, panel.HeightPx);
             SendMessageW(panel.Handle, 0x201, 1, (2 << 16) | (panel.WidthPx / 2)); // WM_LBUTTONDOWN, top grip
@@ -184,6 +309,8 @@ internal static partial class Program
             using var osd = new OsdWindow(cfg, () => { });
             osd.ShowOsd(shell.Handle, "Test", "55%", volume: 55);
             Check(osd.AcrylicActive == active, "OSD has expected initial material");
+            Check(WindowField<D2dTarget>(osd, "_target").Surfaces == main.Theme.ResolveSurfaces(false, active),
+                "OSD follows the window material without inheriting images");
             osd.FadeTo(0, 1000, osd.Hide);
             long start = (long)typeof(OsdWindow).GetField("_fadeStart", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(osd)!;
             int generation = WindowField<int>(osd, "_renderGeneration");
@@ -227,6 +354,7 @@ internal static partial class Program
                     ? reason : AcrylicUnavailableReason.HighContrast), $"simulated {reason} fallback and hint");
         }
         var contrast = new UiThemePalette { HighContrastScrollInk = UiColor.White };
+        Check(contrast.ResolveSurfaces(true, true) == null, "high contrast bypasses the built-in materials");
         Check(main.GetAcrylicInactiveReason(cfg, contrast) == AcrylicUnavailableReason.HighContrast,
             "high contrast supersedes compositor support");
         typeof(ApplicationHost).GetMethod("OnSignal", BindingFlags.NonPublic | BindingFlags.Instance)!

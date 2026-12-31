@@ -672,7 +672,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
                 fastDock.RenderOverlay(g, _theme);
             if (holiday.NeedsAnimation) RequestAnimationFrame();
             if (fastLayer != 0) g.PopRoundedLayer(fastLayer);
-            DrawMainWindowBorder(g, windowRect, radius, acrylic);
+            DrawWindowFrame(g, _theme, windowRect, radius, acrylic);
             UsedUiLayerCache = true;
             return;
         }
@@ -728,7 +728,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         PluginPainter.Shared(this, g, _theme, windowRect, "main.overlay", overlay: true);
         if (!string.IsNullOrEmpty(_noticeText))
-            RenderNoticeToast(g, widthDip, heightDip, _noticeText);
+            UiPrimitives.DrawNoticeToast(g, _theme, widthDip, heightDip, _noticeText);
 
 #if SONICROUTE_HOLIDAYS
         if (holiday?.NeedsAnimation == true) RequestAnimationFrame();
@@ -736,20 +736,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         if (layer != 0) g.PopRoundedLayer(layer);
 
-        DrawMainWindowBorder(g, windowRect, radius, acrylic);
-    }
-
-    private void DrawMainWindowBorder(D2dTarget g, UiRect windowRect, float radius, bool acrylic)
-    {
-        if (acrylic)
-        {
-            DrawAcrylicInnerRim(g, _theme, windowRect, radius);
-            g.DrawRoundedRect(windowRect, radius, _theme.Border, 1f);
-        }
-        else
-        {
-            g.DrawRoundedRect(new UiRect(0.5f, 0.5f, windowRect.Width - 1f, windowRect.Height - 1f), radius, _theme.Border, 1f);
-        }
+        DrawWindowFrame(g, _theme, windowRect, radius, acrylic);
     }
 
     private void RenderMainUiContent(D2dTarget g, float widthDip, float heightDip, bool isApps)
@@ -798,7 +785,15 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
             if (image != null)
                 destination = BackgroundPainter.ImageDestination(bounds, bounds, bounds, image.AspectRatio, panelPosition: crop);
         }
-        g.SetCustomBackdrop(BackgroundPainter.Paint(g, _theme, image, bounds, destination, radius, alreadyClipped, AcrylicActive), _theme);
+        BackgroundPainter.PaintWindow(g, _theme, image, bounds, destination, radius, alreadyClipped, AcrylicActive);
+    }
+
+    private static void DrawFloatingRail(D2dTarget g, UiRect bounds)
+    {
+        if (g.Surfaces is not { } surfaces) return;
+        var rail = bounds.Deflate(6f, 8f, 6f, 6f);
+        g.FillRoundedRect(rail, 15f, surfaces.Rail);
+        g.DrawRoundedRect(rail, 15f, surfaces.Edge, 1f);
     }
 
     private void DrawNavigation(D2dTarget g, UiRect bounds)
@@ -807,6 +802,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         g.PushClip(bounds);
         _hit.PushClip(bounds);
         _navigationBounds = bounds;
+        DrawFloatingRail(g, bounds);
         LayoutThemeSwitch(bounds);
         if (_layoutBuiltins != BuiltinCount) ResetNavigationMotion();
         float height = 20 + ItemOffset(NavigationCount - 1) + UiMetrics.NavItemHeight;
@@ -837,8 +833,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         DrawThemeSelector(g, registerTargets: true);
         _hit.PopClip();
         g.PopClip();
-        float edge = bounds.Right - 0.5f;
-        g.DrawLine(edge, bounds.Y, edge, bounds.Bottom, _theme.Border, 1f, roundCaps: false);
+        if (g.Surfaces == null)
+        {
+            float edge = bounds.Right - 0.5f;
+            g.DrawLine(edge, bounds.Y, edge, bounds.Bottom, _theme.Border, 1f, roundCaps: false);
+        }
     }
 
     private UiDockRail? ActiveDock => (_activePage as IViewDockPage)?.Dock;
@@ -857,7 +856,7 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         {
             dock.RenderOverlay(g, _theme);
             if (_noticeText is { Length: > 0 } notice)
-                RenderNoticeToast(g, WidthDip, HeightDip, notice);
+                UiPrimitives.DrawNoticeToast(g, _theme, WidthDip, HeightDip, notice);
         }
     }
 #if SONICROUTE_HOLIDAYS
@@ -933,25 +932,11 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
 
         UiColor fg = (hot && isClose)
             ? UiColor.White
-            : hot ? _theme.TextPrimary : (g.HasCustomBackdrop ? _theme.BackdropSecondaryText : _theme.TextSecondary);
+            : hot ? _theme.TextPrimary : _theme.Caption(g);
         if (down && !isClose) fg = fg.WithAlphaFraction(0.7f);
 
         var iconBox = new UiRect(rect.CenterX - 5.5f, rect.CenterY - 5.5f, 11f, 11f);
         g.DrawIcon(icon, iconBox, fg, 1.5f);
-    }
-
-    private void RenderNoticeToast(D2dTarget g, float widthDip, float heightDip, string text)
-    {
-        float maxW = MathF.Min(460f, widthDip - 64f);
-        var size = D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, 12.5f, 600, maxW - 28f, 44f, wrap: true);
-        float pillW = Math.Clamp(size.Width + 28f, 120f, maxW);
-        float pillH = MathF.Max(32f, size.Height + 14f);
-        float pillRadius = MathF.Min(16f, pillH * 0.5f);
-        var rect = new UiRect((widthDip - pillW) * 0.5f, heightDip - pillH - 18f, pillW, pillH);
-
-        g.FillRoundedRect(rect, pillRadius, _theme.SurfaceBg);
-        g.DrawRoundedRect(rect, pillRadius, _theme.Accent, 1.2f);
-        g.DrawText(text, rect.Deflate(14f, 4f), _theme.TextPrimary, 12.5f, 600, UiTextAlign.Center, UiVertAlign.Center, wrap: true, ellipsis: false);
     }
 
     protected override void OnPointerMove(float xDip, float yDip, bool leftDown)
@@ -1321,9 +1306,12 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     {
         try
         {
-            var icon = NativeAppIconService.GetBrandIcon();
-            if (icon is { } bmp)
-                return SonicRoute.Native.Graphics.WicIconLoader.CreateIconFromBgra32(bmp.BgraPixels, bmp.Width, bmp.Height);
+            using var stream = typeof(MainWindowShell).Assembly.GetManifestResourceStream("SonicRoute.SonicRoute.png");
+            if (stream == null) return 0;
+            byte[] png = new byte[stream.Length];
+            stream.ReadExactly(png);
+            if (UiBitmap.TryDecodePng(png, 48, out byte[] pixels, out int width, out int height))
+                return SonicRoute.Native.Graphics.WicIconLoader.CreateIconFromBgra32(pixels, width, height);
         }
         catch { }
         return 0;

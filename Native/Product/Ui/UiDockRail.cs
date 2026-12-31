@@ -213,8 +213,9 @@ internal sealed class UiDockRail(string itemPrefix, Action invalidate)
 
     internal static void DrawPlate(D2dTarget g, UiThemePalette t, UiRect rect, bool selected, bool primary, bool hot = false)
     {
-        var surface = selected ? t.NavSelected : hot ? t.NavHover : UiColor.Blend(t.SurfaceBg, t.SurfaceAlt, 0.45);
-        var edge = primary ? UiColor.Blend(t.Border, t.Accent, 0.50) : t.Border;
+        var surface = selected ? t.Selection(g) : hot ? t.NavHover : g.Surfaces == null
+            ? UiColor.Blend(t.SurfaceBg, t.SurfaceAlt, 0.45) : t.FloatingFill(g);
+        var edge = primary ? UiColor.Blend(t.Edge(g), t.Accent, 0.50) : t.Edge(g);
         g.FillRoundedRect(rect.Offset(0f, 1.8f), CornerRadius, UiColor.Black.WithAlpha(t.IsDark ? (byte)40 : (byte)15));
         g.FillRoundedRect(rect, CornerRadius, surface);
         g.DrawRoundedRect(rect, CornerRadius, edge, 1f);

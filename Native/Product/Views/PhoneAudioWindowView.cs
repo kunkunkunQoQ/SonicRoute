@@ -833,9 +833,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             nint fastLayer = g.PushRoundedLayer(outer, radius);
             try
             {
-                bool customBackdrop = _panel?.PaintSharedBackground(g, this, outer, _theme, alreadyClipped: fastLayer != 0)
-                    ?? BackgroundPainter.Paint(g, _theme, null, outer, default, radius, alreadyClipped: fastLayer != 0, acrylic: acrylic);
-                g.SetCustomBackdrop(customBackdrop, _theme);
+                QuickPanelWindow.PaintSharedBackground(g, _panel, this, outer, _theme, radius, alreadyClipped: fastLayer != 0);
                 holiday!.RenderBackdrop(g, _theme, outer, HolidaySurfaceKind.Companion);
                 g.DrawUiCache(outer);
                 holiday.RenderForeground(g, _theme, outer, radius, HolidaySurfaceKind.Companion);
@@ -844,8 +842,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             {
                 if (fastLayer != 0) g.PopRoundedLayer(fastLayer);
             }
-            if (acrylic) DrawAcrylicInnerRim(g, _theme, outer, radius);
-            g.DrawRoundedRect(outer, radius, _theme.Border, 1f);
+            DrawWindowFrame(g, _theme, outer, radius, acrylic);
             if (holiday!.NeedsAnimation) RequestAnimationFrame();
             UsedUiLayerCache = true;
             return;
@@ -861,9 +858,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         nint roundedLayer = holiday != null ? g.PushRoundedLayer(outer, radius) : 0;
         try
         {
-            bool customBackdrop = _panel?.PaintSharedBackground(g, this, outer, _theme, alreadyClipped: roundedLayer != 0)
-                ?? BackgroundPainter.Paint(g, _theme, null, outer, default, radius, alreadyClipped: roundedLayer != 0, acrylic: acrylic);
-            g.SetCustomBackdrop(customBackdrop, _theme);
+            QuickPanelWindow.PaintSharedBackground(g, _panel, this, outer, _theme, radius, alreadyClipped: roundedLayer != 0);
             holiday?.RenderBackdrop(g, _theme, outer, HolidaySurfaceKind.Companion);
 
             D2dTarget uiTarget = g;
@@ -893,16 +888,11 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         {
             if (roundedLayer != 0) g.PopRoundedLayer(roundedLayer);
         }
-        if (acrylic) DrawAcrylicInnerRim(g, _theme, outer, radius);
-        g.DrawRoundedRect(outer, radius, _theme.Border, 1f);
 #else
-        bool customBackdrop = _panel?.PaintSharedBackground(g, this, outer, _theme)
-            ?? BackgroundPainter.Paint(g, _theme, null, outer, default, radius, acrylic: acrylic);
-        g.SetCustomBackdrop(customBackdrop, _theme);
+        QuickPanelWindow.PaintSharedBackground(g, _panel, this, outer, _theme, radius);
         RenderCompanionUi(g, widthDip, heightDip);
-        if (acrylic) DrawAcrylicInnerRim(g, _theme, outer, radius);
-        g.DrawRoundedRect(outer, radius, _theme.Border, 1f);
 #endif
+        DrawWindowFrame(g, _theme, outer, radius, acrylic);
     }
 
     private void RenderCompanionUi(D2dTarget g, float widthDip, float heightDip)
@@ -936,11 +926,11 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         var (titleHeight, subtitleHeight) = MeasureMediaText(contentW);
         float extraHeight = titleHeight + subtitleHeight - MediaTitleHeight - MediaSubtitleHeight;
         var mediaCard = new UiRect(padX, y, contentW, MediaCardHeight + extraHeight);
-        UiPrimitives.DrawCard(g, _theme, mediaCard, 10f);
+        UiPrimitives.DrawCard(g, _theme, mediaCard, 10f, alt: g.Surfaces != null);
 
         var artRect = new UiRect(mediaCard.X + 7f, mediaCard.Y + 10f, 56f, 56f);
         g.FillRoundedRect(artRect, 8f, _theme.SurfaceBg);
-        g.DrawRoundedRect(artRect, 8f, _theme.Border, 1f);
+        g.DrawRoundedRect(artRect, 8f, _theme.Edge(g), 1f);
 
         var mediaApp = _mediaState?.Package is { Length: > 0 } activePackage && online != null
             ? _appIcons.Resolve(_catalogDevice, phone.ResolveKnownAppMetadata(_catalogDevice ?? online, activePackage)) : null;
@@ -953,7 +943,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             {
                 var badgeBox = new UiRect(artRect.Right - 17f, artRect.Bottom - 17f, 16f, 16f);
                 g.FillRoundedRect(badgeBox, 4f, _theme.WindowBg);
-                g.DrawRoundedRect(badgeBox, 4f, _theme.Border, 0.8f);
+                g.DrawRoundedRect(badgeBox, 4f, _theme.Edge(g), 0.8f);
                 g.DrawBgraBitmap($"companion.artbadge:{mediaApp.Package}", bBgra, bw, bh, badgeBox.Deflate(1.5f), version: bver);
             }
         }
@@ -1156,7 +1146,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                 var guideRect = new UiRect(listRect.X + 4f, gy, MathF.Max(1f, itemW - 6f), guideCardH);
                 if (guideRect.Bottom > listRect.Y && guideRect.Y < listRect.Bottom)
                 {
-                    UiPrimitives.DrawCard(g, _theme, guideRect, 9f);
+                    UiPrimitives.DrawCard(g, _theme, guideRect, 9f, alt: g.Surfaces != null);
                     g.DrawText(L10n.T("Phone.EmptyGuideTitle"),
                         new UiRect(guideRect.X + 10f, guideRect.Y + 8f, guideRect.Width - 20f, 16f),
                         _theme.TextPrimary, 11f, 600);
@@ -1181,20 +1171,20 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
     {
         if (captured)
         {
-            g.FillRoundedRect(row, 10f, _theme.NavSelected);
+            g.FillRoundedRect(row, 10f, _theme.Selection(g));
             g.DrawRoundedRect(row, 10f, _theme.Accent, 1.4f);
             return;
         }
         if (pending)
         {
-            g.FillRoundedRect(row, 10f, _theme.NavSelected.WithAlphaFraction(0.7f));
+            g.FillRoundedRect(row, 10f, _theme.Selection(g).WithAlphaFraction(0.7f));
             g.DrawRoundedRect(row, 10f, _theme.Accent.WithAlphaFraction(0.85f), 1.2f);
             return;
         }
         UiColor bg = hovered ? _theme.NavHover : _hit.InteractionColor(id,
-            phonePlaying ? _theme.Overlay : _theme.SurfaceBgAlpha, _theme.NavHover, _theme.NavSelected);
+            phonePlaying ? _theme.Overlay : _theme.PanelInset(g), _theme.NavHover, _theme.Selection(g));
         UiColor border = hovered ? _theme.Accent.WithAlphaFraction(0.75f) : _hit.InteractionColor(id,
-            phonePlaying ? _theme.Border : _theme.Accent.WithAlpha(0), _theme.Accent, _theme.AccentPressed);
+            phonePlaying ? _theme.Edge(g) : _theme.Accent.WithAlpha(0), _theme.Accent, _theme.AccentPressed);
         g.FillRoundedRect(row, 10f, bg);
         g.DrawRoundedRect(row, 10f, border, 1f);
     }
@@ -1256,8 +1246,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                 var rect = new UiRect(rightX, btnY, btnSize, btnSize);
                 _hit.Add(id, rect, UiCursorKind.Hand, tip);
                 bool h = _hit.IsHoverOrActive(id);
-                if (h) g.FillRoundedRect(rect, 6f, accent ? _theme.Accent.WithAlphaFraction(0.22f) : _theme.NavSelected);
-                g.DrawIcon(icon, rect.Deflate(5f), accent || h ? _theme.Accent : _theme.TextPrimary, 1.6f, filled: icon == UiIcon.Play);
+                if (h) g.FillRoundedRect(rect, 6f, accent ? _theme.Accent.WithAlphaFraction(0.22f) : _theme.Selection(g));
+                g.DrawIcon(icon, rect.Deflate(5f), accent || h ? _theme.SelectionInk(g) : _theme.TextPrimary, 1.6f, filled: icon == UiIcon.Play);
                 rightX -= 3f;
                 used += btnSize + 3f;
             }
@@ -1297,19 +1287,19 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (isCaptured)
         {
             var bRect = new UiRect(rowRect.Right - 52f, rowRect.CenterY - 9f, 46f, 18f);
-            UiPrimitives.DrawBadge(g, _theme, bRect, L10n.T("Phone.ListeningBadge"), _theme.Accent.WithAlphaFraction(0.22f), _theme.Accent, fontSize: 9.5f);
+            UiPrimitives.DrawBadge(g, _theme, bRect, L10n.T("Phone.ListeningBadge"), _theme.Accent.WithAlphaFraction(0.22f), _theme.SelectionInk(g), fontSize: 9.5f);
             return 52f;
         }
         if (isPending)
         {
             var bRect = new UiRect(rowRect.Right - 52f, rowRect.CenterY - 9f, 46f, 18f);
-            UiPrimitives.DrawBadge(g, _theme, bRect, L10n.T("Phone.PendingBadge"), _theme.SurfaceBg, _theme.Accent, fontSize: 9.5f);
+            UiPrimitives.DrawBadge(g, _theme, bRect, L10n.T("Phone.PendingBadge"), _theme.Field(g), _theme.SelectionInk(g), fontSize: 9.5f);
             return 52f;
         }
         if (isPhonePlaying)
         {
             var bRect = new UiRect(rowRect.Right - 54f, rowRect.CenterY - 9f, 48f, 18f);
-            UiPrimitives.DrawBadge(g, _theme, bRect, L10n.T("Phone.PhonePlayingBadge"), _theme.SurfaceBg, _theme.TextSecondary, fontSize: 9.2f);
+            UiPrimitives.DrawBadge(g, _theme, bRect, L10n.T("Phone.PhonePlayingBadge"), _theme.Field(g), _theme.Caption(g), fontSize: 9.2f);
             return 54f;
         }
         return 0f;
@@ -1321,8 +1311,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         if (sharing != null)
         {
             bool pending = sharing.IsPending;
-            g.FillRoundedRect(rect, 8f, pending ? _theme.NavSelected : _theme.SurfaceBgAlpha);
-            g.DrawRoundedRect(rect, 8f, pending ? _theme.Accent : _theme.Border, pending ? 1.2f : 1f);
+            g.FillRoundedRect(rect, 8f, pending ? _theme.Selection(g) : _theme.PanelInset(g));
+            g.DrawRoundedRect(rect, 8f, pending ? _theme.Accent : _theme.Edge(g), pending ? 1.2f : 1f);
             var iconRect = new UiRect(rect.X + 8f, rect.CenterY - 8f, 16f, 16f);
             g.DrawIcon(pending ? UiIcon.Waiting : UiIcon.Info, iconRect, pending ? _theme.Accent : _theme.TextSecondary, 1.6f);
 
@@ -1362,7 +1352,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
                     : string.Format(L10n.T(sharing.Screen ? "Phone.SharingWaitScreenTitle" : "Phone.SharingWaitAudioTitle"), sharing.TargetLabel);
                 string line2 = string.Format(L10n.T("Phone.SharingWaitCountdown"), sec);
                 g.DrawText(line1, new UiRect(tx, rect.Y + 6f, tw, 17f), _theme.TextPrimary, 11f, 600);
-                g.DrawText(line2, new UiRect(tx, rect.Y + 23f, tw, 15f), _theme.Accent, 9.5f, 400);
+                g.DrawText(line2, new UiRect(tx, rect.Y + 23f, tw, 15f), _theme.SelectionInk(g), 9.5f, 400);
             }
             else
             {
@@ -1374,7 +1364,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
         if (online != null && phone.FindActiveAppCapture(online)?.Session.State.ErrorCode == AndroidErrorCode.AudioCaptureSilenced)
         {
-            g.FillRoundedRect(rect, 8f, _theme.SurfaceBgAlpha);
+            g.FillRoundedRect(rect, 8f, _theme.PanelInset(g));
             g.DrawRoundedRect(rect, 8f, _theme.Accent.WithAlphaFraction(0.7f), 1f);
             var iconRect = new UiRect(rect.X + 8f, rect.CenterY - 7f, 14f, 14f);
             g.DrawIcon(UiIcon.Info, iconRect, _theme.Accent, 1.5f);
@@ -1385,8 +1375,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
 
         if (!string.IsNullOrWhiteSpace(_dropStatusMessage))
         {
-            g.FillRoundedRect(rect, 8f, _theme.SurfaceBgAlpha);
-            g.DrawRoundedRect(rect, 8f, _theme.Border, 1f);
+            g.FillRoundedRect(rect, 8f, _theme.PanelInset(g));
+            g.DrawRoundedRect(rect, 8f, _theme.Edge(g), 1f);
             var closeRect = new UiRect(rect.Right - 28f, rect.CenterY - 12f, 24f, 24f);
             _hit.Add("companion.status.dismiss", closeRect, UiCursorKind.Hand, L10n.T("Phone.DismissNotice"));
             if (_hit.IsHoverOrActive("companion.status.dismiss")) g.FillRoundedRect(closeRect, 6f, _theme.NavHover);
@@ -1417,8 +1407,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             }
             else if (phone.HasReusableAppProjection(online))
             {
-                g.FillRoundedRect(rect, 7f, _theme.SurfaceBgAlpha);
-                g.DrawRoundedRect(rect, 7f, _theme.Border, 1f);
+                g.FillRoundedRect(rect, 7f, _theme.PanelInset(g));
+                g.DrawRoundedRect(rect, 7f, _theme.Edge(g), 1f);
                 var iconRect = new UiRect(rect.X + 7f, rect.CenterY - 6f, 12f, 12f);
                 g.DrawIcon(UiIcon.Check, iconRect, _theme.Accent, 1.7f);
                 g.DrawText(L10n.T("Phone.AppProjectionReadyHint"), new UiRect(iconRect.Right + 6f, rect.Y, rect.Width - 28f, rect.Height),
@@ -1444,7 +1434,7 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
             var zone = _dropZones[i];
             bool hovered = string.Equals(_externalDragHoverZone, zone.DeviceId, StringComparison.Ordinal);
             UiColor cellBg = hovered ? _theme.NavHover : _theme.Overlay;
-            UiColor cellBorder = hovered ? _theme.Accent : _theme.Border;
+            UiColor cellBorder = hovered ? _theme.Accent : _theme.Edge(g);
             g.FillRoundedRect(zone.Bounds, 6f, cellBg);
             g.DrawRoundedRect(zone.Bounds, 6f, cellBorder, hovered ? 1.8f : 1f);
 
@@ -1499,8 +1489,8 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         string? offlineTip = offlineHint == PhonePreview.AdbOfflineHint.WirelessDebuggingOff ? L10n.T("Phone.Err.WifiServiceMissing") : null;
         _hit.Add("companion.device", card, UiCursorKind.Hand, _refreshError ?? _dropStatusMessage ?? offlineTip ?? accessibleName);
         _hit.Describe("companion.device", accessibleName, UiAccessibleRole.ComboBox);
-        g.FillRoundedRect(card, 8f, BackgroundPainter.CardSurface(g, _theme.SurfaceBgAlpha));
-        g.DrawRoundedRect(card, 8f, _hit.IsHover("companion.device") ? _theme.Accent : _theme.Border);
+        g.FillRoundedRect(card, 8f, g.Surfaces?.Field ?? BackgroundPainter.CardSurface(g, _theme.SurfaceBgAlpha));
+        g.DrawRoundedRect(card, 8f, _hit.IsHover("companion.device") ? _theme.Accent : _theme.Edge(g));
         var icon = new UiRect(card.X + 8f, card.CenterY - 8f, 16f, 16f);
         g.DrawIcon(windows ? WindowsLinkUi.DeviceIcon : _linkSelected ? UiIcon.Link : UiIcon.Phone, icon, _theme.TextPrimary, 1.5f);
         float textX = card.X + 29f;

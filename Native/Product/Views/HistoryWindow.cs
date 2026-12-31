@@ -440,9 +440,9 @@ internal sealed class HistoryWindow : LayeredWindow
 
         // Keep window cleanly legible even if user sets very low main-window opacity
         byte bgAlpha = (byte)Math.Clamp(Math.Max((int)t.WindowBgAlpha.A, 238), 238, 255);
-        g.FillRect(windowRect, acrylic ? t.WindowBg.WithAlphaFraction(t.PopupAcrylicOpacity) : t.WindowBg.WithAlpha(bgAlpha));
-        if (acrylic) g.FillAcrylicNoise(windowRect, 0f, t.IsDark);
-        g.SetCustomBackdrop(acrylic, t);
+        g.SetBackdrop(acrylic, t);
+        g.FillRect(windowRect, acrylic ? (g.Surfaces == null ? t.WindowBg : t.AcrylicTint.WithAlpha(255)).WithAlphaFraction(t.PopupAcrylicOpacity)
+            : t.WindowBg.WithAlpha(bgAlpha));
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.RenderCompanionBackdrop(g, _actions.Config, t, windowRect, radius);
 #endif
@@ -477,25 +477,19 @@ internal sealed class HistoryWindow : LayeredWindow
             var listRect = new UiRect(bodyRect.X, bodyRect.Y, listW, bodyRect.Height);
             var detailRect = new UiRect(listRect.Right, bodyRect.Y, MathF.Max(1f, bodyRect.Width - listW), bodyRect.Height);
             RenderListPane(g, t, listRect, narrowMode: false);
-            g.DrawLine(listRect.Right - 0.5f, bodyRect.Y, listRect.Right - 0.5f, bodyRect.Bottom, t.Border.WithAlphaFraction(0.65f), 1f, roundCaps: false);
+            g.DrawLine(listRect.Right - 0.5f, bodyRect.Y, listRect.Right - 0.5f, bodyRect.Bottom, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
             if (SelectedEntry() is { } selected)
                 RenderDetailPane(g, t, detailRect, selected, showBackButton: false);
         }
 
         if (!string.IsNullOrEmpty(_noticeText))
-            RenderNoticeToast(g, t, width, height, _noticeText);
+            UiPrimitives.DrawNoticeToast(g, t, width, height, _noticeText);
 
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.RenderCompanionForeground(g, _actions.Config, t, windowRect, radius, alreadyClipped: layer != 0);
 #endif
         if (layer != 0) g.PopRoundedLayer(layer);
-        if (acrylic)
-        {
-            DrawAcrylicInnerRim(g, t, windowRect, radius);
-            g.DrawRoundedRect(windowRect, radius, t.Border, 1f);
-        }
-        else
-            g.DrawRoundedRect(new UiRect(0.5f, 0.5f, width - 1f, height - 1f), radius, t.Border, 1f);
+        DrawWindowFrame(g, t, windowRect, radius, acrylic);
         if (_switches.Running) RequestAnimationFrame();
     }
 
@@ -521,7 +515,7 @@ internal sealed class HistoryWindow : LayeredWindow
         if (showMeta)
         {
             var pill = new UiRect(x, (TitleBarH - 20f) * 0.5f, metaW, 20f);
-            UiPrimitives.DrawBadge(g, t, pill, meta, t.SurfaceAlt, t.TextSecondary, t.Border.WithAlphaFraction(0.6f), 11f);
+            UiPrimitives.DrawBadge(g, t, pill, meta, t.Inset(g), t.TextSecondary, t.Edge(g).WithAlphaFraction(0.6f), 11f);
         }
 
         // Caption buttons (Minimize, Maximize/Restore, Close)
@@ -536,7 +530,7 @@ internal sealed class HistoryWindow : LayeredWindow
             L10n.T(IsMaximized ? "Window.Restore" : "Window.Maximize"), ToggleMaximize);
         DrawCaptionButton(g, t, "hist.win.close", new UiRect(closeX, btnY, btnW, btnH), UiIcon.Close, true, L10n.T("Window.Close"), CloseWindow);
 
-        g.DrawLine(0f, TitleBarH - 0.5f, width, TitleBarH - 0.5f, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+        g.DrawLine(0f, TitleBarH - 0.5f, width, TitleBarH - 0.5f, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
     }
 
     private void DrawCaptionButton(D2dTarget g, UiThemePalette t, string id, UiRect rect, UiIcon icon, bool isClose, string tooltip, Action onClick)
@@ -650,7 +644,7 @@ internal sealed class HistoryWindow : LayeredWindow
             nextY = errRect.Bottom + 8f;
         }
 
-        g.DrawLine(0f, nextY - 0.5f, width, nextY - 0.5f, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+        g.DrawLine(0f, nextY - 0.5f, width, nextY - 0.5f, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
         return nextY;
     }
 
@@ -764,7 +758,7 @@ internal sealed class HistoryWindow : LayeredWindow
 
             if (selected)
             {
-                g.FillRoundedRect(rowRect, 8f, t.NavSelected);
+                g.FillRoundedRect(rowRect, 8f, t.Selection(g));
                 g.DrawRoundedRect(rowRect, 8f, t.Accent.WithAlphaFraction(t.IsDark ? 0.52f : 0.42f), 1f);
             }
             else if (hovered)
@@ -877,7 +871,7 @@ internal sealed class HistoryWindow : LayeredWindow
         y = DrawMetricPills(g, t, x, y, contentW, entry);
         y += 10f;
 
-        g.DrawLine(area.X, y - 0.5f, area.Right, y - 0.5f, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+        g.DrawLine(area.X, y - 0.5f, area.Right, y - 0.5f, t.Rule(g).WithAlphaFraction(0.75f), 1f, roundCaps: false);
 
         // Scrollable Step Cards body
         var stepsArea = new UiRect(area.X, y, area.Width, MathF.Max(1f, area.Bottom - y));
@@ -942,7 +936,7 @@ internal sealed class HistoryWindow : LayeredWindow
             var skipInk = StatusInk(t, "skipped");
             pills.Add(($"{L10n.T("History.Status.skipped")} {entry.Skipped}", skipInk.WithAlphaFraction(t.IsDark ? 0.15f : 0.11f), skipInk, null));
         }
-        pills.Add((string.Format(L10n.T("History.Elapsed"), entry.ElapsedMs), t.SurfaceAlt, t.TextSecondary, t.Border.WithAlphaFraction(0.6f)));
+        pills.Add((string.Format(L10n.T("History.Elapsed"), entry.ElapsedMs), t.Inset(g), t.TextSecondary, t.Edge(g).WithAlphaFraction(0.6f)));
 
         float cx = x, cy = y;
         const float h = 22f, gap = 6f;
@@ -1073,8 +1067,8 @@ internal sealed class HistoryWindow : LayeredWindow
                     y += chipH + gapY;
                 }
                 var chipRect = new UiRect(cx, y, w, chipH);
-                g.FillRoundedRect(chipRect, 6f, t.SurfaceAlt);
-                g.DrawRoundedRect(chipRect, 6f, t.Border.WithAlphaFraction(0.55f), 1f);
+                g.FillRoundedRect(chipRect, 6f, t.Inset(g));
+                g.DrawRoundedRect(chipRect, 6f, t.Edge(g).WithAlphaFraction(0.55f), 1f);
                 g.DrawText(chip, chipRect.Deflate(8f, 0f), t.TextPrimary.WithAlphaFraction(0.92f), 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
                 cx += w + gapX;
             }
@@ -1092,18 +1086,6 @@ internal sealed class HistoryWindow : LayeredWindow
             g.DrawIcon(UiIcon.Info, new UiRect(reasonRect.X + 9f, reasonRect.CenterY - 6.5f, 13f, 13f), inkCol, 1.8f);
             g.DrawText(reason, reasonRect.Deflate(28f, 4f, 8f, 4f), inkCol, 11.5f, 500, UiTextAlign.Leading, UiVertAlign.Center, wrap: true, ellipsis: false);
         }
-    }
-
-    private static void RenderNoticeToast(D2dTarget g, UiThemePalette t, float width, float height, string text)
-    {
-        float maxW = MathF.Min(420f, width - 48f);
-        var size = D2dSharedContext.Instance.MeasureText(text, UiMetrics.FontFamily, 12f, 600, maxW - 28f, 40f, wrap: true);
-        float pillW = Math.Clamp(size.Width + 28f, 120f, maxW);
-        float pillH = MathF.Max(30f, size.Height + 12f);
-        var rect = new UiRect((width - pillW) * 0.5f, height - pillH - 16f, pillW, pillH);
-        g.FillRoundedRect(rect, pillH * 0.5f, t.SurfaceBg);
-        g.DrawRoundedRect(rect, pillH * 0.5f, t.Accent, 1.2f);
-        g.DrawText(text, rect.Deflate(14f, 3f), t.TextPrimary, 12f, 600, UiTextAlign.Center, UiVertAlign.Center, wrap: true, ellipsis: false);
     }
 
     // ==================== Input Handling ====================

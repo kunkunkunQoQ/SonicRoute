@@ -255,7 +255,7 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
             if (entry.IsHeader)
             {
                 if (i > 0)
-                    g.DrawLine(r.X + 4f, r.Y - 2.5f, r.Right - 4f, r.Y - 2.5f, _theme.Border, 1f, roundCaps: false);
+                    g.DrawLine(r.X + 4f, r.Y - 2.5f, r.Right - 4f, r.Y - 2.5f, _theme.Rule(g), 1f, roundCaps: false);
                 g.DrawText(entry.Text, r.Deflate(8f, 0f), _theme.TextSecondary, 11f, 600, UiTextAlign.Leading, UiVertAlign.Center);
                 continue;
             }
@@ -278,7 +278,7 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
 
             // Device icon tile
             var iconTile = new UiRect(rowBgRect.X + 7f, rowBgRect.CenterY - 14f, 28f, 28f);
-            g.FillRoundedRect(iconTile, 7f, item.Connected ? item.AccentColor.WithAlphaFraction(_theme.IsDark ? 0.20f : 0.14f) : _theme.SurfaceAlt);
+            g.FillRoundedRect(iconTile, 7f, item.Connected ? item.AccentColor.WithAlphaFraction(_theme.IsDark ? 0.20f : 0.14f) : _theme.Inset(g));
             UiColor iconColor = item.Connected ? item.AccentColor : _theme.TextSecondary;
             if (item.AppIcon is { } appIcon)
                 appIcon.Draw(g, iconTile.Deflate(4f), iconColor, Invalidate);
@@ -295,8 +295,8 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
                 float tagW = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(tag, UiMetrics.FontFamily, 10f, 600, 110f, 18f, false).Width) + 16f;
                 var badgeR = new UiRect(rowBgRect.Right - 26f - tagW, rowBgRect.CenterY - 9f, tagW, 18f);
                 UiPrimitives.DrawBadge(g, _theme, badgeR, tag,
-                    item.IsNative ? _theme.NavSelected : _theme.SurfaceAlt,
-                    item.IsNative ? _theme.Accent : _theme.TextSecondary, fontSize: 10f);
+                    item.IsNative ? _theme.Selection(g) : _theme.Inset(g),
+                    item.IsNative ? _theme.SelectionInk(g) : _theme.TextSecondary, fontSize: 10f);
                 rightReserve = rowBgRect.Right - badgeR.X + 6f;
 
                 var actIcon = new UiRect(rowBgRect.Right - 21f, rowBgRect.CenterY - 6f, 12f, 12f);
@@ -305,7 +305,7 @@ internal sealed class OutputConnectionPopupWindow : LayeredWindow
             else
             {
                 var actIcon = new UiRect(rowBgRect.Right - 22f, rowBgRect.CenterY - 6.5f, 13f, 13f);
-                g.DrawIcon(UiIcon.Plus, actIcon, hot ? _theme.Accent : _theme.TextSecondary.WithAlphaFraction(0.75f), 1.8f);
+                g.DrawIcon(UiIcon.Plus, actIcon, hot ? _theme.SelectionInk(g) : _theme.TextSecondary.WithAlphaFraction(0.75f), 1.8f);
             }
 
             float textX = iconTile.Right + 9f;

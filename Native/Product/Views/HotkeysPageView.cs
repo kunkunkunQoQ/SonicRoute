@@ -286,7 +286,7 @@ internal sealed class HotkeysPageView : IViewPage
             t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center);
 
         float divY = cy + GroupHeaderH - 1f;
-        g.DrawLine(cx, divY, card.Right - CardPadX, divY, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+        g.DrawLine(cx, divY, card.Right - CardPadX, divY, t.Rule(g).WithAlphaFraction(0.55f), 1f, roundCaps: false);
         return divY + 5f;
     }
 
@@ -295,7 +295,7 @@ internal sealed class HotkeysPageView : IViewPage
     {
         string id = idPrefix + ".pill";
         if (hit.IsHover(id) || recording)
-            g.FillRoundedRect(row.Deflate(-4f, 1f), 7f, recording ? theme.NavSelected.WithAlphaFraction(0.55f) : theme.SurfaceAlt);
+            g.FillRoundedRect(row.Deflate(-4f, 1f), 7f, recording ? theme.NavSelected.WithAlphaFraction(0.55f) : theme.Inset(g));
 
         float maxPillW = MathF.Min(row.Width >= 380f ? 214f : 182f, row.Width * 0.54f);
         float pillW = HotkeyBinding.MeasurePillWidth(display, recording, maxPillW);

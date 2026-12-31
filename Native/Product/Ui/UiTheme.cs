@@ -98,7 +98,47 @@ internal sealed class UiThemePalette
     internal bool Acrylic { get; init; }
     internal float AcrylicOpacity { get; init; }
     internal float PopupAcrylicOpacity => Acrylic ? float.Lerp(IsDark ? 0.60f : 0.68f, 1f, AcrylicOpacity) : 1f;
-    internal UiColor AcrylicTint => WindowBg.WithAlphaFraction(AcrylicOpacity);
+    private bool UseBuiltInSurfaces { get; init; }
+    private const float GlassVeil = .64f;
+    internal UiColor AcrylicTint { get; private init; }
+    private UiColor GlassPopup { get; init; }
+
+    private static UiColor GlassBase(bool dark, UiColor accent)
+    {
+        // Keep the wash subtle on large surfaces. Even saturated accents shift
+        // a channel by at most four levels, and greys introduce no hue.
+        int min = Math.Min(accent.R, Math.Min(accent.G, accent.B));
+        int max = Math.Max(accent.R, Math.Max(accent.G, accent.B));
+        int mid = (min + max) / 2;
+        int neutral = dark ? 15 : 243;
+        byte Channel(byte value) => (byte)(neutral + (value - mid) / 30);
+        return new(Channel(accent.R), Channel(accent.G), Channel(accent.B));
+    }
+
+    internal UiSurfaces? ResolveSurfaces(bool image, bool blur)
+    {
+        if (!UseBuiltInSurfaces) return null;
+        if (image) return IsDark ? UiSurfaces.DarkImage : UiSurfaces.LightImage;
+        if (blur) return IsDark ? UiSurfaces.DarkGlass : UiSurfaces.LightGlass;
+        return IsDark ? UiSurfaces.Dark : UiSurfaces.Light;
+    }
+
+    // Windows can share a palette but have different images and compositor state.
+    // Menus and floating tools must obscure the content underneath.
+    internal UiColor FloatingFill(D2dTarget g) => g.Surfaces is { IsGlass: true }
+        ? GlassPopup : g.Surfaces?.CardTop.WithAlpha(255) ?? SurfaceBg;
+    internal UiColor OsdFill(bool blur) => UseBuiltInSurfaces
+        ? (blur ? AcrylicTint : WindowBgAlpha)
+        : (blur ? SurfaceBg.WithAlphaFraction(AcrylicOpacity) : SurfaceBgAlpha);
+    internal UiColor Selection(D2dTarget g) => g.Surfaces is { } s ? NavSelected.WithAlpha(s.SelectionAlpha) : NavSelected;
+    internal UiColor SelectionInk(D2dTarget g) => g.Surfaces is { } s ? OsdInk(s.IsGlass).Accent : Accent;
+    internal UiColor Field(D2dTarget g) => g.Surfaces?.Field ?? SurfaceBg;
+    internal UiColor Inset(D2dTarget g) => g.Surfaces?.Inset ?? SurfaceAlt;
+    internal UiColor PanelInset(D2dTarget g) => g.Surfaces?.Inset ?? SurfaceBgAlpha;
+    internal UiColor Edge(D2dTarget g) => g.Surfaces?.Edge ?? Border;
+    internal UiColor Rule(D2dTarget g) => g.Surfaces?.Rule ?? Border;
+    internal UiColor Track(D2dTarget g) => g.Surfaces?.Track ?? SliderBg;
+    internal UiColor Caption(D2dTarget g) => g.Surfaces?.Caption ?? (g.HasCustomBackdrop ? BackdropSecondaryText : TextSecondary);
     public UiColor WindowBg { get; init; }
     public UiColor WindowBgAlpha { get; init; }
     public UiColor SurfaceBg { get; init; }
@@ -130,9 +170,10 @@ internal sealed class UiThemePalette
     public UiColor DeviceNativeBg { get; init; }
     public UiColor DeviceNativeFg { get; init; }
     public UiColor DeviceMirrorBorder { get; init; }
-    public UiColor OsdTitleText { get; init; }
+    private (UiColor Title, UiColor Accent) PlainInk { get; init; }
+    private (UiColor Title, UiColor Accent) GlassInk { get; init; }
+    internal (UiColor Title, UiColor Accent) OsdInk(bool blur) => blur ? GlassInk : PlainInk;
     public UiColor OsdTitle { get; init; }
-    public UiColor OsdAccent { get; init; }
 
     public static UiThemePalette Resolve(AppConfig cfg)
     {
@@ -161,9 +202,19 @@ internal sealed class UiThemePalette
         float p = opacity * 0.01f;
         float p2 = p * p;
         float p4 = p2 * p2;
-        float acrylicOpacity = acrylic
-            ? MathF.Max(1f / 255f, p * baseTint + (1f - baseTint) * (p4 * p4))
-            : 0f;
+        bool builtIn = !useContrast && skin == null;
+        float acrylicOpacity = p * baseTint + (1f - baseTint) * (p4 * p4);
+        if (acrylic && builtIn)
+        {
+            float q = 1f - p, q2 = q * q, q4 = q2 * q2;
+            float q8 = q4 * q4, q16 = q8 * q8;
+            float veil = dark ? .44f : .54f;
+            float original = veil * (1f - q8) + (.74f - veil) * p + .26f * p4 * p4;
+            // Text can sit directly over a white or black window. Ramp up from
+            // clear without a hard cutoff, then rejoin the existing upper curve.
+            float readable = GlassVeil * (1f - q16 * q16) + .11f * p;
+            acrylicOpacity = MathF.Max(original, readable);
+        }
 
         UiColor hover = UiColor.Blend(accentColor, dark ? UiColor.White : UiColor.Black, dark ? 0.14 : 0.10);
         UiColor pressed = UiColor.Blend(accentColor, dark ? UiColor.Black : UiColor.White, 0.12);
@@ -214,7 +265,21 @@ internal sealed class UiThemePalette
         bool osdDark = Luminance(osdBg) < .179;
         UiColor osdTitle = UiColor.Blend(textPrimary, osdBg, 0.18);
         if (ContrastRatio(osdTitle, osdBg) < 4.5) osdTitle = osdDark ? UiColor.White : UiColor.Black;
-        UiColor osdAccent = ComputeOsdAccent(accentColor, osdBg, osdDark);
+        var plainInk = ComputeOsdInk(accentColor, osdBg, osdDark);
+        var glassInk = plainInk;
+        UiColor glassBase = windowBg, glassPopup = surfaceBg;
+        if (acrylic && builtIn)
+        {
+            glassBase = GlassBase(dark, accentColor);
+            var glass = dark ? UiSurfaces.DarkGlass : UiSurfaces.LightGlass;
+            glassPopup = UiColor.Blend(glass.CardTop.WithAlpha(255), glassBase, .60);
+            // Bound the background contrast without reading the desktop. At the
+            // clear end keep the same foreground polarity as the selected theme.
+            var backdrop = UiColor.Blend(dark ? UiColor.White : UiColor.Black, glassBase,
+                MathF.Max(GlassVeil, acrylicOpacity));
+            glassInk = ComputeOsdInk(plainInk.Accent, backdrop, dark);
+        }
+        acrylicOpacity = acrylic ? MathF.Max(1f / 255f, acrylicOpacity) : 0f;
 
         UiColor deviceNativeBg = dark
             ? UiColor.Blend(accentColor, UiColor.Black, 0.54)
@@ -232,8 +297,10 @@ internal sealed class UiThemePalette
             IsDark = dark,
             OpacityPercent = opacity,
             Acrylic = acrylic,
-            // Smooth curve from translucent glass through the default 85% up to opaque 100%.
+            UseBuiltInSurfaces = builtIn,
             AcrylicOpacity = acrylicOpacity,
+            AcrylicTint = glassBase.WithAlphaFraction(acrylicOpacity),
+            GlassPopup = glassPopup,
             WindowBg = windowBg,
             WindowBgAlpha = windowBg.WithAlpha(alpha),
             SurfaceBg = surfaceBg,
@@ -264,9 +331,9 @@ internal sealed class UiThemePalette
             DeviceNativeBg = deviceNativeBg,
             DeviceNativeFg = deviceNativeFg,
             DeviceMirrorBorder = deviceMirrorBorder,
-            OsdTitleText = UiColor.Blend(osdAccent, osdDark ? UiColor.White : UiColor.Black, 0.30),
+            PlainInk = plainInk,
+            GlassInk = glassInk,
             OsdTitle = osdTitle,
-            OsdAccent = osdAccent,
         };
     }
 
@@ -314,23 +381,24 @@ internal sealed class UiThemePalette
         return 0.2126 * Lin(c.R) + 0.7152 * Lin(c.G) + 0.0722 * Lin(c.B);
     }
 
-    private static double ContrastRatio(UiColor a, UiColor b)
+    internal static double ContrastRatio(UiColor a, UiColor b)
     {
         double la = Luminance(a), lb = Luminance(b);
         return (Math.Max(la, lb) + 0.05) / (Math.Min(la, lb) + 0.05);
     }
 
-    private static UiColor ComputeOsdAccent(UiColor accent, UiColor bg, bool dark)
+    private static (UiColor Title, UiColor Accent) ComputeOsdInk(UiColor accent, UiColor bg, bool dark)
     {
+        UiColor foreground = dark ? UiColor.White : UiColor.Black;
         double bgL = Luminance(bg);
         UiColor res = accent;
         for (int i = 0; i <= 10; i++)
         {
             double l = Luminance(res);
             if ((Math.Max(l, bgL) + 0.05) / (Math.Min(l, bgL) + 0.05) >= 3.0) break;
-            res = UiColor.Blend(accent, dark ? UiColor.White : UiColor.Black, Math.Min(1.0, (i + 1) / 10.0));
+            res = UiColor.Blend(accent, foreground, Math.Min(1.0, (i + 1) / 10.0));
         }
-        return res;
+        return (UiColor.Blend(res, foreground, .30), res);
     }
 }
 

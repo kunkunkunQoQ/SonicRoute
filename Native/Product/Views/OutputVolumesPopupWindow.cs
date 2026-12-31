@@ -37,6 +37,18 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
     {
         public required string Id;
         public required string Name;
+        private string? _row, _setDefault, _mute, _slider, _hint, _tooltip;
+        public string RowId => _row ??= "ov.row:" + Id;
+        public string DefaultId => _setDefault ??= "ov.def:" + Id;
+        public string MuteId => _mute ??= "ov.mute:" + Id;
+        public string SliderId => _slider ??= "ov.vol:" + Id;
+
+        public string LinkTooltip(string hint)
+        {
+            if (_hint == hint && _tooltip != null) return _tooltip;
+            _hint = hint;
+            return _tooltip = Name + "\n" + hint;
+        }
         public bool IsDefault;
         public PlaybackRole Role;
         public string? Stable;
@@ -384,14 +396,11 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
         float baseRadius = UiMetrics.QuickPanelCornerRadius;
         bool acrylic = ApplyAcrylic(_theme, baseRadius);
         float outerRadius = AlignAcrylicRadius(baseRadius, acrylic);
-        bool customBackdrop = _panel?.PaintSharedBackground(g, this, outer, _theme)
-            ?? BackgroundPainter.Paint(g, _theme, null, outer, default, outerRadius, acrylic: acrylic);
-        g.SetCustomBackdrop(customBackdrop, _theme);
+        QuickPanelWindow.PaintSharedBackground(g, _panel, this, outer, _theme, outerRadius);
 #if SONICROUTE_HOLIDAYS
         HolidayEffectHost.RenderCompanionBackdrop(g, _config, _theme, outer, outerRadius);
 #endif
-        if (acrylic) DrawAcrylicInnerRim(g, _theme, outer, outerRadius);
-        g.DrawRoundedRect(outer, outerRadius, _theme.Border, 1f);
+        DrawWindowFrame(g, _theme, outer, outerRadius, acrylic);
 
         const float padX = 14f;
         const float padY = 12f;
@@ -429,11 +438,11 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             var row = _rows[i];
             var bounds = new UiRect(listRect.X, ry, rowW, UiMetrics.OutputPopupRowHeight - 3f);
             bool linked = row.Stable != null && selected?.Contains(row.Stable, StringComparer.OrdinalIgnoreCase) == true;
-            _hit.Add("ov.row:" + row.Id, bounds, UiCursorKind.Arrow);
+            _hit.Add(row.RowId, bounds, UiCursorKind.Arrow);
             var nameRect = new UiRect(listRect.X, ry, rowW, 22f);
-            string setDefId = $"ov.def:{row.Id}";
+            string setDefId = row.DefaultId;
             _hit.Add(setDefId, nameRect, _app == null ? UiCursorKind.Hand : UiCursorKind.Arrow,
-                row.Name + "\n" + hint, animateColor: _app == null);
+                row.LinkTooltip(hint), animateColor: _app == null);
             if (_hit.AccessibilityEnabled) _hit.Describe(setDefId, row.Name + " · " + hint, selected: linked);
             if (!linked || row.IsDefault)
             {
@@ -443,13 +452,13 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
             if (linked) g.DrawEllipse(nameRect.X + 6f, nameRect.CenterY, 5f, 5f, _theme.Accent, 1.25f);
 
             var nameInk = _app != null ? _theme.TextPrimary :
-                _hit.InteractionColor(setDefId, _theme.TextPrimary, _theme.Accent, _theme.AccentPressed);
+                _hit.InteractionColor(setDefId, _theme.TextPrimary, _theme.SelectionInk(g), _theme.AccentPressed);
             if (row.IsDefault)
             {
                 g.DrawText(row.Name, new UiRect(nameRect.X + 12f, nameRect.Y, MathF.Max(10f, rowW - badgeWidth - 18f), nameRect.Height),
                     nameInk, 12f, 600, UiTextAlign.Leading, UiVertAlign.Center);
                 var badgeRect = new UiRect(nameRect.Right - badgeWidth, nameRect.CenterY - 8.5f, badgeWidth, 17f);
-                UiPrimitives.DrawBadge(g, _theme, badgeRect, defaultBadge, _theme.NavSelected, _theme.Accent, fontSize: 10f);
+                UiPrimitives.DrawBadge(g, _theme, badgeRect, defaultBadge, _theme.Selection(g), _theme.SelectionInk(g), fontSize: 10f);
             }
             else
             {
@@ -458,7 +467,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
 
             float ctrlY = ry + 26f;
             var muteRect = new UiRect(listRect.X, ctrlY + 2f, 54f, 28f);
-            string muteId = $"ov.mute:{row.Id}";
+            string muteId = row.MuteId;
             UiPrimitives.DrawSecondaryButton(g, _theme, _hit, muteId, muteRect, "",
                 enabled: row.Available, radius: 6f,
                 icon: row.Muted ? UiIcon.SpeakerMuted : UiIcon.Speaker,
@@ -470,7 +479,7 @@ internal sealed class OutputVolumesPopupWindow : LayeredWindow
                 12.5f, 400, UiTextAlign.Trailing, UiVertAlign.Center, wrap: false, ellipsis: false);
 
             var sliderRect = new UiRect(muteRect.Right + 6f, ctrlY, MathF.Max(40f, pctRect.X - 6f - (muteRect.Right + 6f)), 32f);
-            string sliderId = $"ov.vol:{row.Id}";
+            string sliderId = row.SliderId;
             UiPrimitives.DrawVolumeSlider(g, _theme, _hit, sliderId, sliderRect,
                 row.Volume / (float)row.Maximum, 0f, row.Muted, showPeak: false, enabled: row.Available, compact: true);
             if (_hit.AccessibilityEnabled)

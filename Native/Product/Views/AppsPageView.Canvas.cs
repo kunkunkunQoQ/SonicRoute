@@ -747,8 +747,7 @@ internal sealed partial class AppsPageView
         _mainPorts.Forwards.Clear();
 
         // Canvas outer card
-        g.FillRoundedRect(viewport, UiMetrics.CardCornerRadius, t.SurfaceCard.WithAlphaFraction(t.OpacityPercent / 100f));
-        g.DrawRoundedRect(viewport, UiMetrics.CardCornerRadius, t.Border, 1f);
+        UiPrimitives.DrawCard(g, t, viewport, fallbackFill: t.SurfaceCard.WithAlphaFraction(t.OpacityPercent / 100f));
 
         var app = _selectedApp;
         if (app == null || _activeCanvasAppKey == null)
@@ -1707,8 +1706,8 @@ internal sealed partial class AppsPageView
         var bar = _canvasToolbarRect = new UiRect(clip.Right - 12f - barW, clip.Y + 10f, barW, barH);
 
         g.FillRoundedRect(bar.Offset(0f, 1.5f), 9f, new UiColor(0, 0, 0, t.IsDark ? (byte)40 : (byte)14));
-        g.FillRoundedRect(bar, 9f, t.SurfaceBg.WithAlphaFraction(0.95f));
-        g.DrawRoundedRect(bar, 9f, t.Border, 1f);
+        g.FillRoundedRect(bar, 9f, t.FloatingFill(g).WithAlphaFraction(0.95f));
+        g.DrawRoundedRect(bar, 9f, t.Edge(g), 1f);
 
         float bx = bar.X + 4f;
         float by = bar.Y + 3f;
@@ -1739,7 +1738,7 @@ internal sealed partial class AppsPageView
         _clicks["canvas.tool.reset"] = ResetCurrentAppCanvasLayout;
         bx += btnS + 5f;
 
-        g.DrawLine(bx, bar.Y + 7f, bx, bar.Bottom - 7f, t.Border, 1f, roundCaps: false);
+        g.DrawLine(bx, bar.Y + 7f, bx, bar.Bottom - 7f, t.Rule(g), 1f, roundCaps: false);
         bx += 5f;
 
         UiPrimitives.DrawGhostIconButton(g, t, hit, "canvas.tool.zoomOut", new UiRect(bx, by, btnS, btnS),

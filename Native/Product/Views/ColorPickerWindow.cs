@@ -81,7 +81,7 @@ internal sealed class ColorPickerWindow : OwnedEditorWindow
             _hit.Add(id, rect, UiCursorKind.Hand, SwatchLabels[i]);
             g.FillRoundedRect(rect, 4f, _hit.IsHover(id) ? swatch.WithAlphaFraction(0.8f) : swatch);
             bool selected = _selected == swatch;
-            g.DrawRoundedRect(rect, 4f, _theme.Border, selected ? 2f : 1f);
+            g.DrawRoundedRect(rect, 4f, _theme.Edge(g), selected ? 2f : 1f);
             if (selected)
             {
                 var ink = swatch.R * .299 + swatch.G * .587 + swatch.B * .114 > 150 ? UiColor.Black : UiColor.White;
@@ -90,7 +90,7 @@ internal sealed class ColorPickerWindow : OwnedEditorWindow
         }
         var preview = new UiRect(left, firstY + 238, 60, 34);
         g.FillRoundedRect(preview, 8, _selected);
-        g.DrawRoundedRect(preview, 8, _theme.Border, 1f);
+        g.DrawRoundedRect(preview, 8, _theme.Edge(g), 1f);
         _channels[6] = new UiRect(left + 70, preview.Y, 266, 34);
         DrawField(g, 6);
         DrawChannels(g, 0, left, preview.Bottom + 12, 336);
@@ -98,7 +98,7 @@ internal sealed class ColorPickerWindow : OwnedEditorWindow
         _spectrum = new UiRect(right, firstY, w - left - right - 44, 220);
         _hit.Add("cp.spectrum", _spectrum, UiCursorKind.Hand, L10n.T("Color.Spectrum"));
         g.DrawBgraBitmap("cp.spectrum", _spectrumPixels, SpectrumWidth, SpectrumHeight, _spectrum);
-        g.DrawRoundedRect(_spectrum, 2f, _theme.Border, 1f);
+        g.DrawRoundedRect(_spectrum, 2f, _theme.Edge(g), 1f);
         float mx = _spectrum.X + (float)(_hue / 360) * _spectrum.Width;
         float my = _spectrum.Bottom - (float)_saturation * _spectrum.Height;
         g.PushClip(_spectrum);
@@ -112,7 +112,7 @@ internal sealed class ColorPickerWindow : OwnedEditorWindow
         var upper = new UiRect(track.X, track.Y, track.Width, track.Height / 2);
         g.FillLinearGradientRect(upper, 0, UiColor.White, mid, false);
         g.FillLinearGradientRect(upper.Offset(0, upper.Height), 0, mid, UiColor.Black, false);
-        g.DrawRoundedRect(track, 2f, _theme.Border, 1f);
+        g.DrawRoundedRect(track, 2f, _theme.Edge(g), 1f);
         float thumbY = track.Bottom - (float)_lightness * track.Height;
         g.DrawText("◀", new UiRect(_lightBar.Right - 11, thumbY - 8, 12, 16), _theme.TextPrimary, 12, 400, UiTextAlign.Center);
         DrawChannels(g, 3, right, _spectrum.Bottom + 14, w - left - right);

@@ -589,7 +589,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             }));
         }
         string label = L10n.T("Plugin.Curve");
-        g.FillRoundedRect(box, 8, t.SurfaceAlt);
+        g.FillRoundedRect(box, 8, t.Inset(g));
         g.DrawText(label, box.Deflate(10, 4) with { Height = 18 }, t.TextSecondary, 12);
         hit.DescribeText(id, box, label);
         if (task.IsCompletedSuccessfully && task.Result is { Length: > 1 } points)

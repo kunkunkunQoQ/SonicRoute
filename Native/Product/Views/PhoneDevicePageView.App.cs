@@ -113,7 +113,7 @@ internal sealed partial class PhoneDevicePageView
         if (_appCandidates.Length > 0)
         {
             float divY = y + pad + bodyHeight + 5f;
-            g.DrawLine(x + pad, divY, card.Right - pad, divY, t.Border.WithAlphaFraction(0.65f), 1f, roundCaps: false);
+            g.DrawLine(x + pad, divY, card.Right - pad, divY, t.Rule(g).WithAlphaFraction(0.65f), 1f, roundCaps: false);
             float row = divY + 8f;
             foreach (var service in _appCandidates)
             {

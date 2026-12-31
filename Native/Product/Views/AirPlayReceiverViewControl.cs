@@ -233,8 +233,8 @@ internal sealed class AirPlayReceiverViewControl
             g.DrawLine(branchX, y - 8f, branchX, branchY, branchCol, 1.4f);
             g.DrawLine(branchX, branchY, subRect.X - 3f, branchY, branchCol, 1.4f);
 
-            g.FillRoundedRect(subRect, 7f, BackgroundPainter.CardSurface(g, t.SurfaceAlt.WithAlpha(t.SurfaceBgAlpha.A)));
-            g.DrawRoundedRect(subRect, 7f, t.Border.WithAlphaFraction(0.7f), 1f);
+            g.FillRoundedRect(subRect, 7f, g.Surfaces?.Inset ?? BackgroundPainter.CardSurface(g, t.SurfaceAlt.WithAlpha(t.SurfaceBgAlpha.A)));
+            g.DrawRoundedRect(subRect, 7f, t.Edge(g).WithAlphaFraction(0.7f), 1f);
 
             string label = L10n.T("Phone.AirPlayRequireCode");
             string pinId = $"{_idPrefix}.pin";
@@ -374,7 +374,7 @@ internal sealed class AirPlayReceiverViewControl
                 var sz = D2dSharedContext.Instance.MeasureText(steps, UiMetrics.FontFamily, 11.5f, 400, textAreaW, 120f, wrap: true);
                 float boxH = MathF.Max(22f, MathF.Ceiling(sz.Height)) + 14f;
                 var hintBox = new UiRect(x, y, w, boxH);
-                g.FillRoundedRect(hintBox, 8f, t.SurfaceAlt);
+                g.FillRoundedRect(hintBox, 8f, t.Inset(g));
                 g.DrawText(steps, hintBox.Deflate(10f, 7f), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Center, wrap: true, ellipsis: false);
                 y += boxH + 6f;
             }
@@ -418,7 +418,7 @@ internal sealed class AirPlayReceiverViewControl
 
         // 3. Collapsible Receiver Settings Summary Drawer (always accessible for inspection; editable when off)
         y += 6f;
-        g.DrawLine(x, y, x + w, y, t.Border.WithAlphaFraction(0.65f), 1f, roundCaps: false);
+        g.DrawLine(x, y, x + w, y, t.Rule(g).WithAlphaFraction(0.65f), 1f, roundCaps: false);
         y += 6f;
 
         string prefsId = $"{_idPrefix}.prefs";
@@ -511,7 +511,7 @@ internal sealed class AirPlayReceiverViewControl
     {
         var artBox = new UiRect(x, y + 4f, 36f, 36f);
         g.FillRoundedRect(artBox, 6f, t.SurfaceBg);
-        g.DrawRoundedRect(artBox, 6f, t.Border, 1f);
+        g.DrawRoundedRect(artBox, 6f, t.Edge(g), 1f);
         if (TryGetArtwork(track.Artwork, out var bgra, out int aw, out int ah, out int ver))
         {
             g.DrawBgraBitmap($"{_idPrefix}.art", bgra, aw, ah, artBox.Deflate(1f), version: ver);
@@ -719,7 +719,7 @@ internal sealed class AirPlayReceiverViewControl
         string prompt = L10n.T("Phone.AirPlayEnterCode");
         float boxH = MeasureCodeBoxHeight(w, fontSize);
         var codeBox = new UiRect(x, y, w, boxH);
-        g.FillRoundedRect(codeBox, 8f, t.NavSelected);
+        g.FillRoundedRect(codeBox, 8f, t.Selection(g));
         if (bordered) g.DrawRoundedRect(codeBox, 8f, t.Accent.WithAlphaFraction(0.35f), 1f);
         if (w < 250f)
         {

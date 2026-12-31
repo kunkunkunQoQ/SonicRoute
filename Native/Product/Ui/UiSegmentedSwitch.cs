@@ -171,8 +171,8 @@ internal static class UiSegmentedSwitch
         if (segments.Length == 0 || track.IsEmpty) return;
 
         float trackOpacity = enabled ? 1f : 0.5f;
-        g.FillRoundedRect(track, UiMetrics.ControlRadius(7f), theme.SurfaceAlt.WithAlphaFraction(trackOpacity));
-        g.DrawRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Border.WithAlphaFraction(trackOpacity), 1f);
+        g.FillRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Inset(g).WithAlphaFraction(trackOpacity));
+        g.DrawRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Edge(g).WithAlphaFraction(trackOpacity), 1f);
 
         var inner = track.Deflate(Padding);
         float weightSum = 0f;
@@ -241,7 +241,7 @@ internal static class UiSegmentedSwitch
                 UiColor baseInk = segInteractive && (hit.IsHover(seg.Id) || hit.IsActive(seg.Id))
                     ? theme.TextPrimary
                     : theme.TextSecondary;
-                UiColor selectedInk = theme.IsDark ? theme.TextPrimary : theme.Accent;
+                UiColor selectedInk = theme.IsDark ? theme.TextPrimary : theme.SelectionInk(g);
                 ink = UiColor.Blend(baseInk, selectedInk, selection).WithAlphaFraction(trackOpacity);
             }
 
@@ -265,8 +265,8 @@ internal static class UiSegmentedSwitch
         bool registerTargets = true)
     {
         if (segments.Length == 0 || track.IsEmpty) return;
-        g.FillRoundedRect(track, UiMetrics.ControlRadius(7f), theme.SurfaceAlt);
-        g.DrawRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Border, 1f);
+        g.FillRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Inset(g));
+        g.DrawRoundedRect(track, UiMetrics.ControlRadius(7f), theme.Edge(g), 1f);
 
         var inner = track.Deflate(Padding);
         Span<UiRect> cells = stackalloc UiRect[segments.Length];
@@ -284,8 +284,8 @@ internal static class UiSegmentedSwitch
 
         indicatorPosition = Math.Clamp(indicatorPosition, 0f, cells.Length - 1);
         var indicator = InterpolateIndicator(cells, indicatorPosition);
-        g.FillRoundedRect(indicator, UiMetrics.ControlRadius(5f), theme.SurfaceBg);
-        g.DrawRoundedRect(indicator, UiMetrics.ControlRadius(5f), theme.Border, 1f);
+        g.FillRoundedRect(indicator, UiMetrics.ControlRadius(5f), g.Surfaces?.Highlight ?? theme.SurfaceBg);
+        g.DrawRoundedRect(indicator, UiMetrics.ControlRadius(5f), theme.Edge(g), 1f);
 
         for (int i = 0; i < cells.Length; i++)
         {
@@ -298,7 +298,7 @@ internal static class UiSegmentedSwitch
                 hit.Describe(segment.Id, label, UiAccessibleRole.PageTab, i == selected);
             }
             float selection = Math.Clamp(1f - MathF.Abs(indicatorPosition - i), 0f, 1f);
-            var color = UiColor.Blend(theme.TextPrimary, theme.Accent, selection);
+            var color = UiColor.Blend(theme.TextPrimary, theme.SelectionInk(g), selection);
             float iconSize = showLabels ? 11.5f : 13f;
             float iconX = showLabels ? cell.X + 3f : cell.CenterX - iconSize * 0.5f;
             g.DrawIcon(segment.Icon, new UiRect(iconX, cell.CenterY - iconSize * 0.5f, iconSize, iconSize), color, 1.6f);

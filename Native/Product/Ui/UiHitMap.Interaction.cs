@@ -68,17 +68,24 @@ internal sealed partial class UiHitMap
         return true;
     }
 
-    internal UiColor InteractionColor(string id, UiColor normal, UiColor hover, UiColor pressed, bool keepInstantHover = false)
+    internal float InteractionAmount(string id)
     {
-        if (!_animateInteraction) return !keepInstantHover && IsActive(id) ? pressed : IsHover(id) ? hover : normal;
-        if (_interactions is not { } states) return normal;
-        foreach (var state in states)
-        {
-            if (state.Id != id) continue;
-            float value = state.Amount.Value;
-            return value <= 1f ? UiColor.Blend(normal, hover, value) : UiColor.Blend(hover, pressed, value - 1f);
-        }
-        return normal;
+        if (!_animateInteraction) return !IsHover(id) ? 0f : ActiveId == id ? 2f : 1f;
+        if (_interactions is { } states)
+            foreach (var state in states)
+                if (state.Id == id) return state.Amount.Value;
+        return 0f;
+    }
+
+    internal UiColor InteractionColor(string id, UiColor normal, UiColor hover, UiColor pressed, bool keepInstantHover = false) =>
+        InteractionColor(InteractionAmount(id), normal, hover, pressed, keepInstantHover);
+
+    internal UiColor InteractionColor(float amount, UiColor normal, UiColor hover, UiColor pressed, bool keepInstantHover = false)
+    {
+        if (amount <= 0f) return normal;
+        if (amount == 1f || (keepInstantHover && !_animateInteraction)) return hover;
+        if (amount >= 2f) return pressed;
+        return amount < 1f ? UiColor.Blend(normal, hover, amount) : UiColor.Blend(hover, pressed, amount - 1f);
     }
 
     internal void ResetInteraction()

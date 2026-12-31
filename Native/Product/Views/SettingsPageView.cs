@@ -235,8 +235,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             : MeasureTextW(label, 12f) > textW ? label : null;
         register(id, rect, onClick, UiCursorKind.Hand, tip);
         bool hot = hit.IsHover(id) || hit.IsActive(id);
-        var bg = hot ? t.NavHover : t.SurfaceAlt.WithAlphaFraction(0.55f);
-        var border = hot ? t.Accent : accentBorder ? t.Accent.WithAlphaFraction(0.45f) : t.Border;
+        var bg = hot ? t.NavHover : t.Inset(g).WithAlphaFraction(0.55f);
+        var border = hot ? t.Accent : accentBorder ? t.Accent.WithAlphaFraction(0.45f) : t.Edge(g);
         g.FillRoundedRect(rect, 8f, bg);
         g.DrawRoundedRect(rect, 8f, border, 1f);
         g.DrawIcon(icon, new UiRect(rect.X + 10f, rect.CenterY - 7.5f, 15f, 15f),
@@ -325,8 +325,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         {
             float pillW = MathF.Min(maxPillW, MeasureTextW(summary, 11.5f, 400) + 18f);
             var pill = new UiRect(pillX, cy + 4f, pillW, 22f);
-            g.FillRoundedRect(pill, 11f, t.SurfaceAlt);
-            g.DrawRoundedRect(pill, 11f, t.Border, 1f);
+            g.FillRoundedRect(pill, 11f, t.Inset(g));
+            g.DrawRoundedRect(pill, 11f, t.Edge(g), 1f);
             g.DrawText(summary, pill.Deflate(9f, 0f), t.TextSecondary, 11.5f, 400, UiTextAlign.Center, UiVertAlign.Center);
         }
 
@@ -338,7 +338,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         if (!_devicesExpanded) return card.Bottom;
 
         cy += headerH + 7f;
-        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Rule(g), 1f, roundCaps: false);
         cy += 7f;
 
         // Toolbar: Output/Input Segmented Filter + Select All / Clear
@@ -398,9 +398,9 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
                 bool isChecked = cfg.IsDeviceShown(dev.Flow, dev.Id);
                 string chkId = $"st.devchk.{prefix}.{dev.Id}";
 
-                g.FillRoundedRect(rowRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
+                g.FillRoundedRect(rowRect, 8f, t.Inset(g).WithAlphaFraction(0.55f));
                 bool chkHot = hit.IsHover(chkId);
-                g.DrawRoundedRect(rowRect, 8f, chkHot ? t.Accent : t.Border, 1f);
+                g.DrawRoundedRect(rowRect, 8f, chkHot ? t.Accent : t.Edge(g), 1f);
 
                 float leftAreaW = canAlias ? MathF.Max(80f, innerW - aliasW - 14f) : innerW;
                 var chkHitRect = new UiRect(rowRect.X, rowRect.Y, leftAreaW, rowH);
@@ -469,8 +469,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
                 bool isChecked = cfg.IsDeviceShown(sender.Flow, sender.Id);
                 string chkId = $"st.devchk.airplay.{sender.Id}";
                 bool chkHot = hit.IsHover(chkId);
-                g.FillRoundedRect(rowRect, 8f, t.SurfaceAlt.WithAlphaFraction(0.55f));
-                g.DrawRoundedRect(rowRect, 8f, chkHot ? t.Accent : t.Border, 1f);
+                g.FillRoundedRect(rowRect, 8f, t.Inset(g).WithAlphaFraction(0.55f));
+                g.DrawRoundedRect(rowRect, 8f, chkHot ? t.Accent : t.Edge(g), 1f);
                 register(chkId, rowRect, () =>
                 {
                     cfg.SetDeviceShown(sender.Flow, sender.Id, !cfg.IsDeviceShown(sender.Flow, sender.Id));
@@ -623,7 +623,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
 
         // Divider -> Section B: Volume Stepper
         cy += 9f;
-        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Rule(g), 1f, roundCaps: false);
         cy += 9f;
 
         g.DrawIcon(UiIcon.Speaker, new UiRect(cx, cy + (volStacked ? 2.5f : 6.5f), 15f, 15f), t.Accent, 1.7f);
@@ -674,7 +674,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
 
         // Divider -> Section B2: Multi-Output Adaptive Cluster Sync Window
         cy += 9f;
-        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Rule(g), 1f, roundCaps: false);
         cy += 9f;
 
         string syncHint = L10n.T("St.MirrorSyncSpreadHint");
@@ -728,7 +728,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
 
         // Divider -> Section C: Compact Switch Grid
         cy += 9f;
-        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Rule(g), 1f, roundCaps: false);
         cy += 9f;
 
         float tileW = twoCols ? (innerW - tileGap) * 0.5f : innerW;
@@ -879,7 +879,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
 
         // Divider -> Section B: Language
         cy += 9f;
-        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Rule(g), 1f, roundCaps: false);
         cy += 9f;
 
         g.DrawIcon(UiIcon.Message, new UiRect(cx, cy + (langStacked ? 2.5f : 8.5f), 15f, 15f), t.Accent, 1.7f);
@@ -1092,8 +1092,8 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         var badge = badgeBelow
             ? new UiRect(cx, cy + 32f, MathF.Min(innerW, neededBadgeW), 22f)
             : new UiRect(authorRect.Right + 10f, cy + 4f, neededBadgeW, 22f);
-        g.FillRoundedRect(badge, 11f, t.SurfaceAlt);
-        g.DrawRoundedRect(badge, 11f, t.Border, 1f);
+        g.FillRoundedRect(badge, 11f, t.Inset(g));
+        g.DrawRoundedRect(badge, 11f, t.Edge(g), 1f);
         g.DrawText(runtimeBadge, badge.Deflate(8f, 0f), t.TextSecondary, 11f, 400, UiTextAlign.Center, UiVertAlign.Center);
         cy += headerH + 8f;
 
@@ -1112,7 +1112,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             float frac = updates.Release?.Package is { Size: > 0 } pkg
                 ? Math.Clamp((float)(updates.Bytes / (double)pkg.Size), 0f, 1f) : 0f;
             var track = new UiRect(cx, cy + 2f, innerW, 6f);
-            g.FillRoundedRect(track, 3f, t.SliderBg);
+            g.FillRoundedRect(track, 3f, t.Track(g));
             if (frac > 0.005f)
                 g.FillRoundedRect(track with { Width = track.Width * frac }, 3f, t.Accent);
             cy += progH;
@@ -1168,7 +1168,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
 
         // Divider + Author & License Footer
         cy += 8f;
-        g.DrawLine(cx, cy, cx + innerW, cy, t.Border, 1f, roundCaps: false);
+        g.DrawLine(cx, cy, cx + innerW, cy, t.Rule(g), 1f, roundCaps: false);
         cy += 8f;
 
         float cursor = cx;

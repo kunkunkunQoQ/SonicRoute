@@ -345,7 +345,7 @@ internal sealed class PopupMenuWindow : LayeredWindow
             if (item.IsSeparator)
             {
                 float sy = r.CenterY;
-                g.DrawLine(r.X + 4f, sy, r.Right - 4f, sy, _theme.Border, 1f, roundCaps: false);
+                g.DrawLine(r.X + 4f, sy, r.Right - 4f, sy, _theme.Rule(g), 1f, roundCaps: false);
                 continue;
             }
             if (item.PluginView is { } page)
@@ -354,8 +354,10 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 continue;
             }
             bool highlighted = i == _hoverIndex || i == _focusedIndex || i == _openSubIndex;
-            if (highlighted && item.CanSelect)
-                g.FillRoundedRect(r, UiMetrics.ControlRadius(4), _theme.NavHover);
+            bool selected = item.Checked && item.Enabled && g.Surfaces != null;
+            if ((highlighted || selected) && item.CanSelect)
+                g.FillRoundedRect(r, UiMetrics.ControlRadius(g.Surfaces == null ? 4 : 7),
+                    highlighted ? _theme.NavHover : _theme.Selection(g));
 
             if (_hit.AccessibilityEnabled)
             {
@@ -372,7 +374,8 @@ internal sealed class PopupMenuWindow : LayeredWindow
                 _hit.Add("menu.tip." + i, r, UiCursorKind.Arrow, item.Tooltip);
             if (TrayStyle)
             {
-                UiColor color = item.Enabled ? _theme.TextPrimary : _theme.TextPrimary.WithAlphaFraction(0.5f);
+                UiColor color = selected ? _theme.SelectionInk(g)
+                    : item.Enabled ? _theme.TextPrimary : _theme.TextPrimary.WithAlphaFraction(0.5f);
                 string? mark = item.HasSubmenu ? "›" : item.Checked ? "✓" : null;
                 var label = r.Deflate(8f, 0f);
                 if (item.AppIcon is { } trayIcon)
@@ -403,14 +406,14 @@ internal sealed class PopupMenuWindow : LayeredWindow
             else if (item.Icon is UiIcon || item.IconPath != null)
             {
                 UiColor icCol = !item.Enabled ? _theme.TextSecondary.WithAlphaFraction(0.55f)
-                    : highlighted ? _theme.Accent : _theme.TextSecondary;
+                    : highlighted || selected ? _theme.SelectionInk(g) : _theme.Caption(g);
                 var glyph = new UiRect(r.X + 7f, r.CenterY - 7f, 14f, 14f);
                 if (item.IconPath is { } path) Product.PluginPainter.DrawVector(g, path, glyph, icCol, 1.1f);
                 else if (item.Icon is UiIcon ic) g.DrawIcon(ic, glyph, icCol, 1.8f);
             }
             UiColor fg = !item.Enabled
                 ? _theme.TextSecondary.WithAlphaFraction(0.55f)
-                : _theme.TextPrimary;
+                : selected ? _theme.SelectionInk(g) : _theme.TextPrimary;
 
             float rightReserve = 10f;
             if (item.Checked)

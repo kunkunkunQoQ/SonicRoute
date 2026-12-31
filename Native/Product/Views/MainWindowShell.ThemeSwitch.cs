@@ -74,6 +74,8 @@ internal sealed partial class MainWindowShell
         }
 
         DrawMainBackdrop(g, new UiRect(0, 0, WidthDip, HeightDip), 0f);
+        if (patch == _navigationMotionPatch || patch == ThemeSwitchPatch)
+            DrawFloatingRail(g, _navigationBounds);
         if (patch == _navigationMotionPatch) DrawNavigationItems(g, registerTargets: false);
         else if (patch == ThemeSwitchPatch) DrawThemeSelector(g, registerTargets: false);
         else if (_activePage is IViewAnimationPatch page) page.RenderAnimationPatch(g, _theme, patch);

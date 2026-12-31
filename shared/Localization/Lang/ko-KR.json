@@ -662,7 +662,7 @@
   "Th.BgImportFailed": "배경 이미지를 가져올 수 없습니다. 파일이 정상이며 형식과 크기가 지원되는지 확인하세요.",
   "Th.OsdHint": "화면 알림의 위치와 모양을 조정합니다.",
   "Th.InvalidHex": "#00FFB0과 같은 6자리 16진수 색상을 입력하세요.",
-  "Th.Acrylic": "아크릴 배경",
+  "Th.Acrylic": "플로팅 반투명 유리",
   "Th.AcrylicHint": "사용자 지정 배경 이미지를 유지하면서 창 뒤의 내용을 흐리게 표시합니다. Windows 11에서 투명 효과를 켜야 합니다.",
   "Th.AcrylicStatusWin11": "사용 불가: Windows 11 필요",
   "Th.AcrylicStatusTransparencyOff": "일시 중지됨: Windows 투명 효과가 꺼져 있음",

@@ -249,7 +249,11 @@ internal sealed partial class MainWindowShell
             float stretch = highlight.Travel.Running ? highlight.Stretch : 0f;
             float press = _navigationMotion[highlight.Tab].Press.Value;
             float scale = 1f - .06f * press;
-            g.FillRoundedRect(ScaleRect(rect, scale, stretch), UiMetrics.NavItemRadius, _theme.NavSelected.WithAlphaFraction(highlight.Opacity.Value));
+            var pill = ScaleRect(rect, scale, stretch);
+            var fill = _theme.Selection(g);
+            g.FillRoundedRect(pill, UiMetrics.NavItemRadius, fill.WithAlphaFraction(highlight.Opacity.Value));
+            if (g.Surfaces != null)
+                g.DrawRoundedRect(pill, UiMetrics.NavItemRadius, _theme.Accent.WithAlphaFraction(.24f * highlight.Opacity.Value), 1f);
         }
 
         for (int i = 0; i < count; i++)
@@ -273,9 +277,8 @@ internal sealed partial class MainWindowShell
                 _hit.Add(item.Id, rect, UiCursorKind.Hand, page != null || _config.MainSidebarCollapsed || _sidebarMotion.Running || labelClipped ? description : null);
                 _hit.Describe(item.Id, description, UiAccessibleRole.PageTab, selected);
             }
-            var idle = UiColor.Blend(g.HasCustomBackdrop ? _theme.BackdropSecondaryText : _theme.TextSecondary,
-                _theme.TextPrimary, .45f * motion.Hover.Value);
-            var color = UiColor.Blend(idle, _theme.Accent, motion.Selection.Value);
+            var idle = UiColor.Blend(_theme.Caption(g), _theme.TextPrimary, .45f * motion.Hover.Value);
+            var color = UiColor.Blend(idle, _theme.SelectionInk(g), motion.Selection.Value);
             float scale = 1f - .06f * motion.Press.Value;
             float iconInset = float.Lerp((UiMetrics.NavItemHeight - 19f) * .5f, 14f, expanded);
             var icon = new UiRect(rect.X + iconInset, rect.CenterY - 9.5f, 19f, 19f);
@@ -398,7 +401,7 @@ internal sealed partial class MainWindowShell
         DrawPageSnapshot(g);
         g.PopClip();
         if (layer != 0) g.PopRoundedLayer(layer);
-        DrawMainWindowBorder(g, window, radius, AcrylicActive);
+        DrawWindowFrame(g, _theme, window, radius, AcrylicActive);
     }
 
     protected override void OnAnimationSettingsChanged()

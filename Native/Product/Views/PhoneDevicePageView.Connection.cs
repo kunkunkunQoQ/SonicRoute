@@ -103,7 +103,7 @@ internal sealed partial class PhoneDevicePageView
         UiSegmentedSwitch.DrawTextSegments(g, t, _hit, segRect, segments, segWidths, (int)_adbTab, enabled: !_busy, motion: _textSwitches);
 
         float divY = y + pad + headerH + 6f;
-        g.DrawLine(qx, divY, card.Right - pad, divY, t.Border.WithAlphaFraction(0.65f), 1f, roundCaps: false);
+        g.DrawLine(qx, divY, card.Right - pad, divY, t.Rule(g).WithAlphaFraction(0.65f), 1f, roundCaps: false);
         float bodyY = divY + 6f;
 
         float bodyEnd = _adbTab switch
@@ -116,7 +116,7 @@ internal sealed partial class PhoneDevicePageView
         if (usbExtraH > 0f)
         {
             float usbDivY = bodyEnd + 6f;
-            g.DrawLine(qx, usbDivY, card.Right - pad, usbDivY, t.Border.WithAlphaFraction(0.55f), 1f, roundCaps: false);
+            g.DrawLine(qx, usbDivY, card.Right - pad, usbDivY, t.Rule(g).WithAlphaFraction(0.55f), 1f, roundCaps: false);
             float uy = usbDivY + 8f;
             foreach (var device in _restorableUsb)
             {
