@@ -492,7 +492,7 @@ internal sealed partial class ApplicationHost
         _pluginPrefs = CapturePluginPreferences();
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
-        ConfigService.SaveCompleted += OnQueuedConfigSaved;
+        ConfigService.QueuedWriteCompleted += OnQueuedConfigSaved;
         if (ThemeBackgroundResources.HasStoredImages) Backgrounds.Clean();
     }
 
@@ -501,24 +501,31 @@ internal sealed partial class ApplicationHost
         Ui.LayeredWindow.VisibilityChanged -= OnDrawingWindowVisibilityChanged;
         _feedback.Changed -= ShowFeedback;
         L10n.Instance.PropertyChanged -= RefreshLanguage;
-        ConfigService.SaveCompleted -= OnQueuedConfigSaved;
-        osdDeadline?.Dispose();
-        graphicsIdleRelease?.Dispose();
-        switchDeadline?.Dispose();
-        TrayMenuController.Shared.CloseActive();
-        mainView?.Dispose();
-        panelView?.Dispose();
-        osdView?.Dispose();
-        _backgroundResources?.Dispose();
+        ConfigService.QueuedWriteCompleted -= OnQueuedConfigSaved;
+        ShutdownStep.Run("OsdTimer", () => osdDeadline?.Dispose());
+        ShutdownStep.Run("GraphicsTimer", () => graphicsIdleRelease?.Dispose());
+        ShutdownStep.Run("SwitchTimer", () => switchDeadline?.Dispose());
+        ShutdownStep.Run("TrayMenu", TrayMenuController.Shared.CloseActive);
+        ShutdownStep.Run("MainView", () => mainView?.Dispose());
+        ShutdownStep.Run("Panel", () => panelView?.Dispose());
+        ShutdownStep.Run("Osd", () => osdView?.Dispose());
+        ShutdownStep.Run("Background", () => _backgroundResources?.Dispose());
     }
 
-    private void OnQueuedConfigSaved(bool saved)
+    private void OnQueuedConfigSaved(ConfigService.WriteResult result)
     {
-        if (!saved)
-            _window.TryPost(() =>
-            {
-                if (mainView is { IsVisible: true }) mainView.ShowNotice(L10n.T("Tray.SaveFailed"));
-            });
+        if (result.Saved) return;
+        void ReportFailure()
+        {
+            if (_disposed) return;
+            if (ConfigService.RestoreFailedSettings(_config, result)) ViewSettingsChanged();
+            if (mainView is { IsVisible: true })
+                mainView.ShowNotice(L10n.T(result.SharedConflict ? "Config.SharedConflict" : "Tray.SaveFailed"));
+        }
+        // Never wait for queue space on the writer itself. A synchronous
+        // owner commit may be waiting for this batch to finish.
+        if (!_window.TryPost(ReportFailure))
+            _ = Task.Run(() => _window.PostContinuation(ReportFailure));
     }
 
     private readonly record struct PluginPreferenceSnapshot(

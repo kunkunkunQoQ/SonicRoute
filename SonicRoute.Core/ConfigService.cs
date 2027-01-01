@@ -681,8 +681,6 @@ namespace SonicRoute.Core
         private static readonly object _lock = new();
         private static readonly object _writeLock = new();
         private static long _saveVersion;
-        private static (AppConfig Config, AppConfig.PlaybackRoutes Routes, long Version)? _pendingSave;
-        private static Task _saveTask = Task.CompletedTask;
         public static event Action<bool>? SaveCompleted;
         public static event Action<AppConfig>? PlaybackRestored;
 
@@ -724,63 +722,6 @@ namespace SonicRoute.Core
                 return changed;
             }
         }
-
-        /// <summary>Called by the settings owner: capture now, coalesce only not-yet-committed saves.</summary>
-        public static void QueueSave(AppConfig config)
-        {
-            lock (_lock)
-            {
-                var snapshot = config.Snapshot(out var routes);
-                _cache = config;
-                _publishedSnapshot = snapshot;
-                _pendingSave = (snapshot, routes, ++_saveVersion);
-                if (_saveTask.IsCompleted) _saveTask = Task.Run(DrainSaves);
-            }
-        }
-
-        private static void DrainSaves()
-        {
-            while (true)
-            {
-                (AppConfig Config, AppConfig.PlaybackRoutes Routes, long Version) pending;
-                lock (_lock)
-                {
-                    if (!_pendingSave.HasValue) { _saveTask = Task.CompletedTask; return; }
-                    pending = _pendingSave.Value; _pendingSave = null;
-                }
-                bool saved = false, current = false;
-                AppConfig? changed = null;
-                try
-                {
-                    string json = JsonSerializer.Serialize(pending.Config, WriteContract);
-                    lock (_writeLock)
-                    {
-                        lock (_lock) current = pending.Version == _saveVersion;
-                        if (current)
-                        {
-                            Directory.CreateDirectory(Path.GetDirectoryName(ConfigPath)!);
-                            var refresh = WriteConfig(json);
-                            changed = CommitWrite(pending.Config, pending.Routes, refresh, pending.Version);
-                            saved = true;
-                        }
-                    }
-                }
-                catch (Exception ex)
-                {
-                    ExceptionDiagnostics.Record("Config.QueueSave", ex);
-#if NET10_0_OR_GREATER
-                    lock (_writeLock)
-                        changed = RestoreChanges(pending.Config, pending.Routes, pending.Version, ex, commit: false);
-#endif
-                }
-                NotifyPlaybackRestored(changed);
-                lock (_lock) current = pending.Version == _saveVersion;
-                if (current) try { SaveCompleted?.Invoke(saved); } catch { }
-            }
-        }
-
-        public static Task PendingSaves { get { lock (_lock) return _saveTask; } }
-        public static void FlushPendingSaves() => PendingSaves.GetAwaiter().GetResult();
 
         public static AppConfig Load()
         {
@@ -900,6 +841,11 @@ namespace SonicRoute.Core
         public static void Save(AppConfig config)
         {
             bool saved = TrySave(config);
+            if (!saved)
+            {
+                try { QueuedWriteCompleted?.Invoke(new(0, false, false, false)); }
+                catch (Exception error) { ExceptionDiagnostics.Record("Config.WriteResult", error); }
+            }
             try { SaveCompleted?.Invoke(saved); } catch { }
         }
 
@@ -976,51 +922,6 @@ namespace SonicRoute.Core
         }
 #endif
 
-        private static bool WriteSnapshot(AppConfig config, bool restoreOnFailure, out bool sharedConflict)
-        {
-            sharedConflict = false;
-            // Capture on the settings owner before entering the I/O serialization lock.
-            AppConfig snapshot;
-            AppConfig.PlaybackRoutes captured;
-            long version;
-            try
-            {
-                lock (_lock)
-                {
-                    if (restoreOnFailure && !ReferenceEquals(config, _cache)) return false;
-                    snapshot = config.Snapshot(out captured);
-                    version = ++_saveVersion;
-                    _pendingSave = null;
-                    _cache = config;
-                    _publishedSnapshot = snapshot;
-                }
-            }
-            catch (Exception ex) { ExceptionDiagnostics.Record("Config.Snapshot", ex); return false; }
-            AppConfig? changed = null;
-            bool saved = false;
-            lock (_writeLock)
-            {
-                lock (_lock) if (version != _saveVersion) return false;
-                try
-                {
-                    var dir = Path.GetDirectoryName(ConfigPath);
-                    if (dir != null) Directory.CreateDirectory(dir);
-                    var refresh = WriteConfig(JsonSerializer.Serialize(snapshot, WriteContract));
-                    changed = CommitWrite(snapshot, captured, refresh, version);
-                    saved = true;
-                }
-                catch (Exception ex)
-                {
-                    ExceptionDiagnostics.Record("Config.Save", ex);
-#if NET10_0_OR_GREATER
-                    sharedConflict = ex is SharedSettingsConflictException;
-                    changed = RestoreChanges(snapshot, captured, version, ex, restoreOnFailure);
-#endif
-                }
-            }
-            NotifyPlaybackRestored(changed);
-            return saved;
-        }
 
 #if NET10_0_OR_GREATER
         private static System.Text.Json.Serialization.Metadata.JsonTypeInfo<AppConfig> WriteContract => PersistenceJsonContext.Default.AppConfig;
@@ -1107,6 +1008,7 @@ namespace SonicRoute.Core
                 if (_saveVersion != precedingVersion) return;
                 ++_saveVersion;
                 _pendingSave = null;
+                _dirty = _settingsDirty = false;
                 _cache = live;
                 _publishedSnapshot = snapshot;
             }

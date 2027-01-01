@@ -120,7 +120,7 @@ internal sealed class ProductRouting : IDisposable
         return await RouteCoordinator.SelectAsync(pid, outputs, preferred, nativeIfUnmanaged).ConfigureAwait(false);
     }
 
-    public void Dispose()
+    internal void StopRequests()
     {
         lock (_gate)
         {
@@ -130,7 +130,14 @@ internal sealed class ProductRouting : IDisposable
         }
         _drained.Task.GetAwaiter().GetResult();
         AppPlaybackRestore.StopAsync().GetAwaiter().GetResult();
-        LocalAppOutputMirrors.ShutdownAsync().GetAwaiter().GetResult();
-        PhoneMirrorIsolation.Shutdown();
+    }
+
+    private int _released;
+    public void Dispose()
+    {
+        if (Interlocked.Exchange(ref _released, 1) != 0) return;
+        ShutdownStep.Run("Routing", StopRequests);
+        ShutdownStep.Run("Mirrors", static () => LocalAppOutputMirrors.ShutdownAsync().GetAwaiter().GetResult());
+        ShutdownStep.Run("Isolation", PhoneMirrorIsolation.Shutdown);
     }
 }

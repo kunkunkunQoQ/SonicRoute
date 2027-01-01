@@ -1621,7 +1621,7 @@ internal sealed partial class ApplicationHost
 
     private void StopFull()
     {
-        externalOutputTopology?.Dispose();
+        ShutdownStep.Run("ExternalTopology", () => externalOutputTopology?.Dispose());
         if (phone != null)
         {
             phone.Changed -= OnExternalSourcesChanged;
@@ -1632,10 +1632,10 @@ internal sealed partial class ApplicationHost
             airPlay.Changed -= OnExternalSourcesChanged;
             airPlay.Changed -= AutoRuleService.ExternalSessionsChanged;
         }
-        airPlay?.Dispose();
-        phone?.Dispose();
-        externalAudioSettings?.FlushAsync().GetAwaiter().GetResult();
-        _audio.ExternalAudio?.Dispose();
+        ShutdownStep.Run("AirPlay", () => airPlay?.Dispose());
+        ShutdownStep.Run("Phone", () => phone?.Dispose());
+        ShutdownStep.Run("ExternalSettings", () => externalAudioSettings?.FlushAsync().GetAwaiter().GetResult());
+        ShutdownStep.Run("ExternalAudio", () => _audio.ExternalAudio?.Dispose());
         _audio.ExternalAudio = null;
     }
 

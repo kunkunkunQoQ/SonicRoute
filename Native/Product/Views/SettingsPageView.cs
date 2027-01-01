@@ -373,7 +373,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             register(selId, selAllRect, () =>
             {
                 foreach (var d in activeList) cfg.SetDeviceShown(d.Flow, d.Id, !allVisible);
-                actions.CommitSettings(notify: true);
+                actions.QueueSettings();
             }, UiCursorKind.Hand, null);
         }
         cy += 36f;
@@ -407,7 +407,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
                 register(chkId, chkHitRect, () =>
                 {
                     cfg.SetDeviceShown(dev.Flow, dev.Id, !cfg.IsDeviceShown(dev.Flow, dev.Id));
-                    actions.CommitSettings(notify: true);
+                    actions.QueueSettings();
                 }, UiCursorKind.Hand, null);
 
                 // Checkbox
@@ -474,7 +474,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
                 register(chkId, rowRect, () =>
                 {
                     cfg.SetDeviceShown(sender.Flow, sender.Id, !cfg.IsDeviceShown(sender.Flow, sender.Id));
-                    actions.CommitSettings(notify: true);
+                    actions.QueueSettings();
                 }, UiCursorKind.Hand, null);
 
                 var box = new UiRect(rowRect.X + 10f, rowRect.CenterY - 7.5f, 15f, 15f);
@@ -597,9 +597,9 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             ? new UiRect(cx, cy + 26f, innerW, CtrlH)
             : new UiRect(cx + innerW - modeBarW, cy, modeBarW, CtrlH);
         UiSegmentedSwitch.DrawTextSegments(g, t, hit, modeBarRect, appModes, modeW, selectedMode, true, 11.5f, _switches);
-        _clicks["st.appmode.recent"] = () => { cfg.DefaultAppMode = "recent"; actions.CommitSettings(notify: true); };
-        _clicks["st.appmode.last"] = () => { cfg.DefaultAppMode = "last"; actions.CommitSettings(notify: true); };
-        _clicks["st.appmode.fixed"] = () => { cfg.DefaultAppMode = "fixed"; actions.CommitSettings(notify: true); };
+        _clicks["st.appmode.recent"] = () => { cfg.DefaultAppMode = "recent"; actions.QueueSettings(); };
+        _clicks["st.appmode.last"] = () => { cfg.DefaultAppMode = "last"; actions.QueueSettings(); };
+        _clicks["st.appmode.fixed"] = () => { cfg.DefaultAppMode = "fixed"; actions.QueueSettings(); };
         cy += appHeaderH + 5f;
 
         g.DrawText(modeHint, new UiRect(cx, cy, innerW, modeHintH), t.TextSecondary, 11.5f, 400, UiTextAlign.Leading, UiVertAlign.Top, wrap: true);
@@ -743,9 +743,9 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         }
 
         AddTile("st.traywheel.everywhere", UiIcon.Speaker, L10n.T("St.TrayWheelEverywhere"), L10n.T("St.TrayWheelEverywhereHint"),
-            cfg.TrayWheelEverywhere, () => { cfg.TrayWheelEverywhere = !cfg.TrayWheelEverywhere; actions.CommitSettings(notify: true); });
+            cfg.TrayWheelEverywhere, () => { cfg.TrayWheelEverywhere = !cfg.TrayWheelEverywhere; actions.QueueSettings(); });
         AddTile("st.panelretainedonly", UiIcon.Speaker, L10n.T("St.PanelOutputVolumesRetainedOnly"), L10n.T("St.PanelOutputVolumesRetainedOnlyHint"),
-            cfg.PanelOutputVolumesRetainedOnly, () => { cfg.PanelOutputVolumesRetainedOnly = !cfg.PanelOutputVolumesRetainedOnly; actions.CommitSettings(notify: true); });
+            cfg.PanelOutputVolumesRetainedOnly, () => { cfg.PanelOutputVolumesRetainedOnly = !cfg.PanelOutputVolumesRetainedOnly; actions.QueueSettings(); });
         AddTile("st.expmic", UiIcon.Microphone, L10n.T("St.ExperimentalMic"), L10n.T("St.ExperimentalMicHint"),
             cfg.ExperimentalMic, () =>
             {
@@ -782,7 +782,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         int step = Math.Clamp(value, 1, 20);
         if (actions.Config.VolumeStep == step) return;
         actions.Config.VolumeStep = step;
-        actions.CommitSettings(notify: true);
+        actions.QueueSettings();
     }
 
     private void SetMirrorSyncSpreadMs(int value)
@@ -790,7 +790,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
         int ms = Math.Clamp(value, 0, 80);
         if (actions.Config.MirrorSyncClusterSpreadMs == ms) return;
         actions.Config.MirrorSyncClusterSpreadMs = ms;
-        actions.CommitSettings(notify: true);
+        actions.QueueSettings();
     }
 
     // =========================================================================
@@ -874,7 +874,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             () => { if (!_autoStartBusy) ToggleAutoStart(!autoStart); }, register);
         DrawCompactSwitchTile(g, t, hit, "st.startpanel", TileRect(1), UiIcon.Application,
             L10n.T("St.StartPanel"), L10n.T("Settings.StartPanelHint"), cfg.StartPanelOnStart,
-            () => { cfg.StartPanelOnStart = !cfg.StartPanelOnStart; actions.CommitSettings(notify: true); }, register);
+            () => { cfg.StartPanelOnStart = !cfg.StartPanelOnStart; actions.QueueSettings(); }, register);
         cy += startupGridH;
 
         // Divider -> Section B: Language
@@ -1291,7 +1291,7 @@ internal sealed class SettingsPageView(IViewHostActions actions) : IViewPage, IV
             if (!string.Equals(actions.Config.DefaultAppMode, "fixed", StringComparison.OrdinalIgnoreCase)) return;
             var app = Array.Find(apps, candidate => candidate.Identity == picked.Key);
             actions.Config.FixedAppName = app?.ProcessName ?? "";
-            actions.CommitSettings(notify: true);
+            actions.QueueSettings();
         });
     }
     private void OnAuthorLabelClicked()

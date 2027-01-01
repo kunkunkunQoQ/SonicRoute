@@ -666,9 +666,21 @@ internal sealed partial class ProductAudio : IDisposable
 
     public void Dispose()
     {
-        Groups?.Dispose();
-        PcRoutingApi.Groups = null;
+        StopRoutes();
+        ReleaseResources();
+    }
+
+    internal void StopRoutes()
+    {
+        ShutdownStep.Run("Routing", _routing.StopRequests);
+        ShutdownStep.Run("Groups", () => Groups?.Dispose());
+        if (ReferenceEquals(PcRoutingApi.Groups, Groups)) PcRoutingApi.Groups = null;
         _routing.Dispose();
+    }
+
+    internal void ReleaseResources()
+    {
+        ShutdownStep.Run("Observation", StopObservation);
         using var apt = new MtaScope();
         lock (_volumeGate)
         {
@@ -676,6 +688,5 @@ internal sealed partial class ProductAudio : IDisposable
             foreach (var group in _groups.Values) group.Dispose();
             _groups.Clear();
         }
-        StopObservation();
     }
 }

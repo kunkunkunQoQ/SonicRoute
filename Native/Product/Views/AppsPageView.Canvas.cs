@@ -1969,7 +1969,7 @@ internal sealed partial class AppsPageView
             Click = () =>
             {
                 _actions.Config.SetDeviceShown(node.Flow == Flow.Capture ? EDataFlow.eCapture : EDataFlow.eRender, node.PreferenceId, false);
-                _actions.CommitSettings(notify: true);
+                _actions.QueueSettings();
             },
         });
 

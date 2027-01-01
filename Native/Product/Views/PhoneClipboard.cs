@@ -52,7 +52,8 @@ internal sealed partial class PhoneClipboard : IDisposable
     private string _status = "Off";
     private string? _lastText;
     private uint _lastWriteSequence;
-    private int _enabled, _ownsClipboardInterest, _disposed, _readRetry;
+    private int _enabled, _disposed, _readRetry;
+    private IDisposable? _clipboardLease;
     private bool _initialized, _saveError;
 
     internal event Action? Changed;
@@ -254,13 +255,12 @@ internal sealed partial class PhoneClipboard : IDisposable
             return;
         }
 
-        _window.SetInterest(_window.Interest | ShellInterest.Clipboard);
-        if (!_window.Interest.HasFlag(ShellInterest.Clipboard))
+        _clipboardLease = _window.WatchClipboard();
+        if (_clipboardLease == null)
         {
             SetStatus(L10n.T("Phone.ClipboardDesktopUnavailable"));
             return;
         }
-        _ownsClipboardInterest = 1;
         var lifetime = new CancellationTokenSource();
         var outgoing = Channel.CreateBounded<OutgoingText>(new BoundedChannelOptions(1)
         {
@@ -297,8 +297,7 @@ internal sealed partial class PhoneClipboard : IDisposable
         _outgoing = null;
         _client = null;
         _device = null;
-        if (Interlocked.Exchange(ref _ownsClipboardInterest, 0) != 0)
-            _window.SetInterest(_window.Interest & ~ShellInterest.Clipboard);
+        Interlocked.Exchange(ref _clipboardLease, null)?.Dispose();
         if (endStatus != null) SetStatus(endStatus);
     }
 
@@ -381,8 +380,7 @@ internal sealed partial class PhoneClipboard : IDisposable
                         _client = null;
                         _device = null;
                         Volatile.Write(ref _enabled, 0);
-                        if (Interlocked.Exchange(ref _ownsClipboardInterest, 0) != 0)
-                            _window.SetInterest(_window.Interest & ~ShellInterest.Clipboard);
+                        Interlocked.Exchange(ref _clipboardLease, null)?.Dispose();
                         NotifyChanged();
                     }
                 });

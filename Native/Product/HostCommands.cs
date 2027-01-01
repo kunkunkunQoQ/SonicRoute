@@ -130,14 +130,11 @@ internal sealed partial class ApplicationHost
     internal void RefreshForegroundInterest()
     {
         if (!_resident) return;
-        var interest = _window.Interest;
-        bool demand = _automation.NeedsForeground || CurrentApp.NeedsForeground || PluginUi.Foreground;
-        _window.SetInterest(demand
-            ? interest | ShellInterest.Foreground : interest & ~ShellInterest.Foreground);
+        bool demand = _window.UpdateForeground(_automation.NeedsForeground, CurrentApp.NeedsForeground, PluginUi.Foreground);
         CurrentApp.WatchHealth(demand, _window.Interest.HasFlag(ShellInterest.Foreground), RefreshForegroundInterest);
     }
 
-    private void StopServices()
+    private void StopProducers()
     {
         _resident = false;
         if (_audio.Groups != null) _audio.Groups.Removed -= _automation.ReloadBindings;
@@ -145,28 +142,26 @@ internal sealed partial class ApplicationHost
         _audio.GroupScalarsChanged -= NotifyGroupScalars;
         _audio.AudioChanged -= NotifyAudioVisualChanged;
         PcRoutingApi.OutputsChanged -= NotifyAudioVisualChanged;
-        _endpointWatcher?.Dispose();
+        ShutdownStep.Run("EndpointWatcher", () => _endpointWatcher?.Dispose());
         _endpointWatcher = null;
-        _automation?.Dispose();
-        CurrentApp?.Dispose();
-        _deviceRefresh.GetAwaiter().GetResult();
-        _panelAudioClicks.GetAwaiter().GetResult();
-        _forwardWriter?.Dispose();
-        _forwardWriter?.Completion.GetAwaiter().GetResult();
-        _endpointVolumeWriter?.Dispose();
-        _endpointVolumeWriter?.Completion.GetAwaiter().GetResult();
-        _groupVolumeWriter?.Dispose();
-        _groupVolumeWriter?.Completion.GetAwaiter().GetResult();
-        _volumeWriter?.Dispose();
-        _volumeWriter?.Completion.GetAwaiter().GetResult();
+        ShutdownStep.Run("Automation", () => _automation?.Dispose());
+        ShutdownStep.Run("CurrentApp", () => CurrentApp?.Dispose());
+    }
+
+    private void DrainAudioWrites()
+    {
+        ShutdownStep.Run("DeviceRefresh", () => _deviceRefresh.GetAwaiter().GetResult());
+        ShutdownStep.Run("PanelClicks", () => _panelAudioClicks.GetAwaiter().GetResult());
+        ShutdownStep.Run("ForwardVolumes", () => { _forwardWriter?.Dispose(); _forwardWriter?.Completion.GetAwaiter().GetResult(); });
+        ShutdownStep.Run("EndpointVolumes", () => { _endpointVolumeWriter?.Dispose(); _endpointVolumeWriter?.Completion.GetAwaiter().GetResult(); });
+        ShutdownStep.Run("GroupVolumes", () => { _groupVolumeWriter?.Dispose(); _groupVolumeWriter?.Completion.GetAwaiter().GetResult(); });
+        ShutdownStep.Run("AppVolumes", () => { _volumeWriter?.Dispose(); _volumeWriter?.Completion.GetAwaiter().GetResult(); });
 #if SONICROUTE_PHONE
-        _externalVolumeWriter?.Dispose();
-        _externalVolumeWriter?.Completion.GetAwaiter().GetResult();
+        ShutdownStep.Run("ExternalVolumes", () => { _externalVolumeWriter?.Dispose(); _externalVolumeWriter?.Completion.GetAwaiter().GetResult(); });
 #endif
         if (_volumeDrag?.Save == true || _settlingDrags?.Any(drag => drag.Save) == true)
             ConfigService.QueueSave(_config);
         _settlingDrags?.Clear();
-        Task.Run(_audio.Dispose).GetAwaiter().GetResult();
     }
 
     private void BusinessSignal(ShellSignal signal)
@@ -226,5 +221,7 @@ internal sealed partial class ApplicationHost
         }
     }
 
-    private Task<string> ExecuteRuleAsync(string selector) => _automation.ExecuteRuleAsync(selector);
+    private Task<string> ExecuteRuleAsync(string selector) => _disposed
+        ? Task.FromResult(RuleCommandLine.EncodeResult(new() { ExitCode = 6, Code = "server_unavailable" }))
+        : _automation.ExecuteRuleAsync(selector);
 }

@@ -106,6 +106,14 @@ internal interface IViewAnimationPatch
 // ConfigService owns the existing atomic file and last committed snapshot.
 internal static class ViewPersistence
 {
+    // Reversible preferences are visible immediately. The owner receives the
+    // final write result and restores the committed values on failure.
+    internal static void QueueSettings(this IViewHostActions actions)
+    {
+        SonicRoute.Core.ConfigService.QueueSettings(actions.Config);
+        actions.NotifySettingsChanged();
+    }
+
     internal static bool CommitSettings(this IViewHostActions actions, bool notify = false)
     {
         if (SonicRoute.Core.ConfigService.TryCommit(actions.Config, out bool sharedConflict))
@@ -156,13 +164,13 @@ internal sealed class AliasEditor(IViewHostActions actions) : IDisposable
                 !string.Equals(legacyKey, key, StringComparison.OrdinalIgnoreCase) && names.ContainsKey(legacyKey!))
             {
                 names.Remove(legacyKey!);
-                actions.CommitSettings(notify: true);
+                actions.QueueSettings();
                 return;
             }
             if (value == previous) return;
             if (value.Length == 0) names.Remove(key);
             else names[key] = value;
-            actions.CommitSettings(notify: true);
+            actions.QueueSettings();
         }
 
         string initial = displayName ?? Names().GetValueOrDefault(key, "");

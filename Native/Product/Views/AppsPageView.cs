@@ -998,7 +998,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     {
         if (_actions.Config.HiddenPanelApps.Count == 0) return;
         _actions.Config.HiddenPanelApps.Clear();
-        _actions.CommitSettings(notify: true);
+        _actions.QueueSettings();
     }
 
     private void BatchToggleMute(List<AudioAppInfo> targets, bool targetMute)
@@ -1038,7 +1038,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             if (!include) configList.RemoveAll(x => IdCmp.Equals(x, pn));
             else if (!configList.Contains(pn, IdCmp)) configList.Add(pn);
         }
-        _actions.CommitSettings(notify: true);
+        _actions.QueueSettings();
     }
 
     private async void BatchResetRoutes(List<AudioAppInfo> targets)
@@ -1620,7 +1620,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         string proc = (target ?? _selectedApp)!.ProcessName!;
         var list = _actions.Config.DisabledAutoSwitchApps;
         if (list.RemoveAll(x => IdCmp.Equals(x, proc)) == 0) list.Add(proc);
-        _actions.CommitSettings(notify: true);
+        _actions.QueueSettings();
     }
 
     private void ToggleShowInQuickPanel(AudioAppInfo? target = null)
@@ -1629,7 +1629,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         string proc = (target ?? _selectedApp)!.ProcessName!;
         var list = _actions.Config.HiddenPanelApps;
         if (list.RemoveAll(x => IdCmp.Equals(x, proc)) == 0) list.Add(proc);
-        _actions.CommitSettings(notify: true);
+        _actions.QueueSettings();
     }
 
     private string GetAppDisplayLabel(AudioAppInfo app) => AppDisplayName.Get(app, _actions.Config);

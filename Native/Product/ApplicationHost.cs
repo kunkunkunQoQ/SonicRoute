@@ -17,7 +17,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
     internal AppConfig Config => _config;
     private long _events, _generation;
     private string _lastSignal = "";
-    private bool _disposed;
+    private volatile bool _disposed;
     private int _handoff;
 
     internal ApplicationHost(CandidateEnvironment environment, NativeApplicationWindow window, ProductInstance instance, AppConfig config)
@@ -93,7 +93,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
             RestoreFull();
 #endif
             StartPlugins();
-            _window.SetInterest(ResidentInterest(_window.Interest));
+            _window.StartResidentInterests();
 
             switch (HostStartup.InitialView(_config, args))
             {
@@ -174,6 +174,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
 
     private async Task<ControlReply> ExecuteControlAsync(string frame)
     {
+        if (_disposed) return new("error: host_closing");
         try
         {
             var request = JsonSerializer.Deserialize(frame, HostJson.Default.ControlRequest);
@@ -237,22 +238,29 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
         _disposed = true;
         _window.Signal -= OnSignal;
         _window.CallbackError -= HandleError;
-        StopViews();
-        PluginUi.Shutdown();
-        PluginHost.Current?.Dispose();
+        ShutdownStep.Run("Ingress", _instance.StopListening);
+        ShutdownStep.Run("Views", StopViews);
+        ShutdownStep.Run("Updates", _updates.Dispose);
+        ShutdownStep.Run("Producers", StopProducers);
+        ShutdownStep.Run("PendingWrites", DrainAudioWrites);
+        // Group reconciliation and last writes can still need the live sinks.
+        ShutdownStep.Run("AudioRoutes", () => Task.Run(_audio.StopRoutes).GetAwaiter().GetResult());
+        ShutdownStep.Run("PluginUi", PluginUi.Shutdown);
+        ShutdownStep.Run("Plugins", () => PluginHost.Current?.Dispose());
 #if SONICROUTE_PHONE
-        Bluetooth?.Dispose();
-        StopWindowsLink();
+        ShutdownStep.Run("Bluetooth", () => Bluetooth?.Dispose());
+        ShutdownStep.Run("WindowsLink", StopWindowsLink);
+        ShutdownStep.Run("Full", StopFull);
 #endif
-        StopServices();
-#if SONICROUTE_PHONE
-        StopFull();
-#endif
-        Ui.D2dSharedContext.ReleaseShared();
-        _updates.Dispose();
-        AutoRuleStore.Shutdown();
-        if (!ConfigService.PendingSaves.Wait(TimeSpan.FromSeconds(3)))
-            HandleError(new TimeoutException("Configuration write did not finish before shutdown."));
+        ShutdownStep.Run("Rules", AutoRuleStore.Shutdown);
+        ShutdownStep.Run("Settings", () =>
+        {
+            ConfigService.FlushPendingSaves();
+            if (ConfigService.HasUnsavedChanges)
+                HandleError(new IOException("The last configuration write failed during shutdown."));
+        });
+        ShutdownStep.Run("Audio", () => Task.Run(_audio.ReleaseResources).GetAwaiter().GetResult());
+        ShutdownStep.Run("Graphics", Ui.D2dSharedContext.ReleaseShared);
         if (_environment.IsIsolated && Environment.GetEnvironmentVariable("SONICROUTE_CANDIDATE_METRICS") == "1")
         {
             var released = new AudioRelease(Native.Audio.Com.Owners, Native.Audio.Subscription.Active, Native.Audio.MtaLifetime.Active);

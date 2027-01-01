@@ -182,10 +182,11 @@ internal sealed unsafe partial class NativeApplicationWindow : IDisposable
         if (hotkeys.Remove(id)) Win.UnregisterHotKey(Handle, id);
     }
 
-    internal void SetInterest(ShellInterest flags)
+    private void SetInterest(ShellInterest flags)
     {
         VerifyOwner();
-        foreach (var kind in new[] { ShellInterest.Foreground, ShellInterest.Clipboard, ShellInterest.Device, ShellInterest.Session })
+        ReadOnlySpan<ShellInterest> kinds = [ShellInterest.Foreground, ShellInterest.Clipboard, ShellInterest.Device, ShellInterest.Session];
+        foreach (var kind in kinds)
         {
             bool want = flags.HasFlag(kind);
             if (want == Interest.HasFlag(kind)) continue;

@@ -52,10 +52,16 @@ internal sealed class ProductInstance : IDisposable
     internal Task DrainTemporaryClientsAsync() => Task.WhenAll(
         _rules?.StopAcceptingAsync() ?? Task.CompletedTask, _control?.StopAcceptingAsync() ?? Task.CompletedTask);
 
+    // Retain the singleton until settings and audio resources are released.
+    internal void StopListening()
+    {
+        ShutdownStep.Run("RuleListener", () => Interlocked.Exchange(ref _rules, null)?.Dispose());
+        ShutdownStep.Run("ControlListener", () => Interlocked.Exchange(ref _control, null)?.Dispose());
+    }
+
     public void Dispose()
     {
-        _rules?.Dispose();
-        _control?.Dispose();
+        StopListening();
         if (_owner == null) return;
         _owner.ReleaseMutex();
         _owner.Dispose();
