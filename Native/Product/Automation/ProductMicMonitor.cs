@@ -58,7 +58,7 @@ internal sealed class ProductMicMonitor(ProductAudio audio, NativeApplicationWin
                 {
                     incomplete = false;
                     topology ??= ProductAudio.WatchDevices(InvalidateTopology);
-                    var all = ProductAudio.Devices(Flow.Capture);
+                    var all = ProductAudio.Microphones();
                     defaultInput = scope.Default && all.Length > 0 ? ProductAudio.DefaultId(Flow.Capture, Role.Multimedia) : null;
                     var wanted = all.Where(item => scope.All || item.Id.Equals(defaultInput,StringComparison.OrdinalIgnoreCase))
                         .Select(item => item.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);

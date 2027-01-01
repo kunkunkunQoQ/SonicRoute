@@ -63,6 +63,10 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
     public bool PostContinuation(Action work) => _window.PostContinuation(work);
     public IDisposable ScheduleOnce(TimeSpan delay, Action work) => _window.ScheduleOnce(delay, work);
 
+    // Services can request foreground/clipboard monitoring before the pump starts.
+    internal static ShellInterest ResidentInterest(ShellInterest current) =>
+        current | ShellInterest.Power | ShellInterest.Session | ShellInterest.Theme | ShellInterest.Time | ShellInterest.Device;
+
     internal int Run(string[] args, string? selector, string? importMessage = null)
     {
         if (selector == null)
@@ -89,7 +93,7 @@ internal sealed partial class ApplicationHost : IDisposable, IMainThread
             RestoreFull();
 #endif
             StartPlugins();
-            _window.SetInterest(ShellInterest.Power | ShellInterest.Session | ShellInterest.Theme | ShellInterest.Time | ShellInterest.Device);
+            _window.SetInterest(ResidentInterest(_window.Interest));
 
             switch (HostStartup.InitialView(_config, args))
             {

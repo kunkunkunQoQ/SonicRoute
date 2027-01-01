@@ -112,9 +112,14 @@ internal sealed class VisibleEndpointWatcher(Action<VolumeUpdate> onExternalVolu
         foreach (Flow flow in new[] { Flow.Render, Flow.Capture })
         {
             Endpoint[] active;
-            try { active = devices.Active(flow).ToArray(); }
+            try
+            {
+                active = devices.Active(flow, out bool complete).ToArray();
+                if (!complete) wanted.UnionWith(_entries.Keys.Where(k => k.Flow == flow));
+            }
             catch (COMException ex)
             {
+                wanted.UnionWith(_entries.Keys.Where(k => k.Flow == flow));
                 ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.Enumerate", ex);
                 continue;
             }

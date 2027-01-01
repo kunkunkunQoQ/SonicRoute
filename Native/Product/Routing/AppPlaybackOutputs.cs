@@ -7,6 +7,7 @@ namespace SonicRoute;
 
 internal static partial class AppPlaybackOutputs
 {
+    internal const int PartialFailure = unchecked((int)0x8007012B); // ERROR_PARTIAL_COPY
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
     private static readonly Dictionary<int, ProcessGate> Gates = [];
     private sealed class ProcessGate { internal readonly SemaphoreSlim Changes = new(1, 1); internal int Users; }
@@ -40,7 +41,7 @@ internal static partial class AppPlaybackOutputs
         => SetAsync(app, selected, preferredPrimary, nativeIfUnmanaged: false);
 
     internal static async Task<(bool Success, int HResult, string Message)> SetAsync(
-        AudioAppInfo app, string[] selected, string? preferredPrimary, bool nativeIfUnmanaged)
+        AudioAppInfo app, string[] selected, string? preferredPrimary, bool nativeIfUnmanaged, PlaybackAppIdentity? expected = null)
     {
         var outputs = selected.Select(Endpoint).Distinct(Ids).ToArray();
         if (outputs.Length == 0) outputs = [PcRoutingApi.SystemDefaultDeviceId];
@@ -57,6 +58,7 @@ internal static partial class AppPlaybackOutputs
         var outcome = await SerializeAsync(pid, async () =>
         {
             var identity = resolvedIdentity = PlaybackAppIdentity.Read(pid);
+            if (expected != null && identity != expected) return (Success: false, HResult: -1, Message: "stale_process");
             string preferred = preferredFinal;
             // A simple app switch stays on the native OS path. Test saved/mirrored
             // ownership inside the same per-process gate used for explicit selections.
@@ -107,14 +109,17 @@ internal static partial class AppPlaybackOutputs
 
         if (outcome.Success && resolvedIdentity is { } appId)
         {
-            await PropagateToSiblingPidsAsync(appId.Key, pid, outputs, preferredFinal).ConfigureAwait(false);
+            var peers = await PropagateToSiblingPidsAsync(appId.Key, pid, outputs, preferredFinal).ConfigureAwait(false);
             if (selected.Length > 0) AppPlaybackRestore.EnsureWatchingActiveIdentities();
+            if (peers.Failed != 0)
+                return (false, PartialFailure, peers.Text + (outcome.Item2 == 1 ? " " + outcome.Item3 : ""));
         }
         return outcome;
     }
 
-    private static async Task PropagateToSiblingPidsAsync(string appKey, int sourcePid, string[] outputs, string preferred)
+    private static async Task<GroupResult> PropagateToSiblingPidsAsync(string appKey, int sourcePid, string[] outputs, string preferred)
     {
+        int live = 1, failed = 0;
         try
         {
             var liveApps = await PcRoutingApi.GetAppsAsync(refresh: true).ConfigureAwait(false);
@@ -124,7 +129,7 @@ internal static partial class AppPlaybackOutputs
                 .ToArray();
             var siblings = AppIdentityRouteRegistry.FindSiblingPids(
                 appKey, sourcePid, candidatePids, static p => PlaybackAppIdentity.Read(p)?.Key);
-            if (siblings.Length == 0) return;
+            if (siblings.Length == 0) return new(live, 0, 0, 0);
 
             var allGroupPids = new List<int>(siblings.Length + 1) { sourcePid };
             allGroupPids.AddRange(siblings);
@@ -136,30 +141,34 @@ internal static partial class AppPlaybackOutputs
 
             foreach (int siblingPid in siblings)
             {
-                await SerializeAsync(siblingPid, async () =>
+                bool? success = await SerializeAsync<bool?>(siblingPid, async () =>
                 {
                     if (PlaybackAppIdentity.Read(siblingPid) is not { } siblingId || !Ids.Equals(siblingId.Key, appKey))
-                        return false;
+                        return null;
                     // All sibling/child PIDs receive the primary endpoint; only deduplicated process-tree
                     // roots open Process Loopback forwarding captures (zero double capture!).
                     if (extras.Length == 0 || !captureRoots.Contains(siblingPid))
                     {
                         if (LocalAppOutputMirrors.GetExtraOutputs(siblingPid).Length > 0)
                             await LocalAppOutputMirrors.ClearAsync(siblingPid).ConfigureAwait(false);
-                        if (primary != null)
-                            PcRoutingApi.ApplyEndpoint(siblingPid, EDataFlow.eRender, primary);
+                        if (primary != null && !PcRoutingApi.ApplyEndpoint(siblingPid, EDataFlow.eRender, primary).Success)
+                            return false;
                         PcRoutingApi.NotifyRouteChanged(siblingPid);
                         return true;
                     }
                     var applied = await ApplyAsync(siblingPid, outputs, preferred, allowSpeakerMute: true).ConfigureAwait(false);
                     return applied.Success;
                 }).ConfigureAwait(false);
+                if (success == true) ++live;
+                else if (success == false) ++failed;
             }
         }
         catch (Exception ex)
         {
+            ++failed;
             ExceptionDiagnostics.RecordRateLimited("AppPlaybackOutputs.SiblingPropagate", ex);
         }
+        return new(live, failed, 0, 0);
     }
 
     internal static Task<bool> RestoreAsync(int pid, PlaybackAppIdentity app, string[] outputs, string preferred, Func<bool> stillWanted, bool remember = true) =>

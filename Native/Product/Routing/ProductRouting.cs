@@ -13,6 +13,7 @@ internal static class RouteFeedback
     // Only display known messages in compact UI. Never expose raw endpoint IDs.
     internal static string? Notice(string text)
     {
+        if (text.StartsWith("error: partial_output ", StringComparison.Ordinal)) return text[22..];
         if (AppliedNotSaved(text)) return L10n.T("St.SaveFailed");
         if (!text.StartsWith("error: ", StringComparison.Ordinal)) return null;
         string reason = text[7..];
@@ -112,12 +113,17 @@ internal sealed class ProductRouting : IDisposable
 #endif
         if (AudioGroups.PhonePrimaryConflict(preferred, outputs))
             return new("error: " + L10n.T("Group.PhonePrimaryConflict"));
+        var identity = PlaybackAppIdentity.Read(pid);
+        using var turn = identity is { } app ? await RouteCoordinator.EnterAsync(app.Key).ConfigureAwait(false) : null;
+        if (identity != null && PlaybackAppIdentity.Read(pid) != identity) return new("error: stale_process");
         if (PcRoutingApi.Groups is { } groups &&
             await groups.SelectAppAsync(new AudioAppInfo { ProcessId = (uint)pid }, preferred,
                 nativeIfUnmanaged ? null : outputs).ConfigureAwait(false) is { } grouped) return grouped;
         if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
         var result = await AppPlaybackOutputs.SetAsync(new AudioAppInfo { ProcessId = (uint)pid },
-            outputs, preferred, nativeIfUnmanaged).ConfigureAwait(false);
+            outputs, preferred, nativeIfUnmanaged, identity).ConfigureAwait(false);
+        if (!result.Success && result.HResult == AppPlaybackOutputs.PartialFailure)
+            return new("error: partial_output " + result.Message);
         if (result.Success && result.HResult == 1) return new(RouteFeedback.NotSaved + result.Message);
         return new(result.Success ? "ok" : $"error: 0x{result.HResult:X8} {result.Message}");
     }

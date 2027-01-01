@@ -143,8 +143,8 @@ internal static class AppPlaybackRestore
 
     internal static async Task<bool> ClearAsync()
     {
-        AppIdentityRouteRegistry.ClearAll();
         if (!SavedPlaybackStore.TryClear()) return false;
+        AppIdentityRouteRegistry.ClearAll();
         Task worker;
         lock (Gate)
         {

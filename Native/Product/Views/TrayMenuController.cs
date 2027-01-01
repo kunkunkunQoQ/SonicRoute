@@ -112,7 +112,7 @@ internal sealed class TrayMenuController
 
         Read(host, menu, token, () =>
         {
-            var devices = ProductAudio.Devices(Flow.Capture);
+            var devices = ProductAudio.Microphones();
             int muted = devices.Count(d => host.Audio.Volume(Flow.Capture, d.Id).Muted);
             return (Count: devices.Length, Muted: muted);
         }, state =>

@@ -30,7 +30,7 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
     private readonly ConcurrentDictionary<string, string> _inputErrors = new();
     private readonly ConditionalWeakTable<AudioAppInfo, Identity> _identity = new();
     private sealed record Identity(string? Key);
-    private bool _pendingSave;
+    private bool _pendingSave, _savePosted;
     private volatile bool _closing;
     private Task _worker = Task.CompletedTask;
     private bool _running, _catalog, _routes, _external, _gains;
@@ -277,7 +277,7 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
             if (!config.TryPublishPlaybackRoutes(state, state.Groups, next.Length == 0 ? null : next)) return;
             _errors.TryRemove(route.Key, out _);
             _inputErrors.TryRemove(route.Key, out _);
-            if (!_pendingSave) _pendingSave = owner.TryPost(Save);
+            RequestSave();
             AppPlaybackRestore.RefreshDevices();
         }
     }
@@ -329,8 +329,7 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
                 }
             }
             if (drag != null) drag.Save = true;
-            else if (!_pendingSave)
-                _pendingSave = owner.TryPost(Save);
+            else RequestSave();
             if (catalog || routes) Interlocked.Increment(ref _routeRevision);
             if (catalog) AppPlaybackRestore.RefreshDevices();
             if (gains)
@@ -353,10 +352,21 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
         }
     }
 
+    // Never wait for queue space under _edits. A rejected post at shutdown
+    // still leaves the edit dirty for Dispose after the writers have drained.
+    private void RequestSave()
+    {
+        _pendingSave = true;
+        if (_savePosted) return;
+        _savePosted = true;
+        if (!owner.TryPost(Save)) _ = Task.Run(() => owner.PostContinuation(Save));
+    }
+
     private void Save()
     {
         lock (_edits)
         {
+            _savePosted = false;
             if (!_pendingSave) return;
             _pendingSave = false;
             ConfigService.QueueSave(config);

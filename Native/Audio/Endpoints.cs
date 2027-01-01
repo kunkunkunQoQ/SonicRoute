@@ -69,8 +69,11 @@ internal sealed unsafe class Endpoints : IDisposable
 
     internal static string ReadName(Com device) => ReadProperties(device).Name;
 
-    internal List<Endpoint> Active(Flow flow)
+    internal List<Endpoint> Active(Flow flow) => Active(flow, out _);
+
+    internal List<Endpoint> Active(Flow flow, out bool complete)
     {
+        complete = true;
         nint ptr = 0;
         Com.Check(((delegate* unmanaged[Stdcall]<nint,Flow,uint,nint*,int>)Enumerator.Slot(3))(Enumerator.Handle,flow,1,&ptr), "EnumAudioEndpoints");
         using var list = new Com(ptr);
@@ -79,11 +82,11 @@ internal sealed unsafe class Endpoints : IDisposable
         for (uint i = 0; i < count; i++)
         {
             int hr = ((delegate* unmanaged[Stdcall]<nint,uint,nint*,int>)list.Slot(4))(list.Handle,i,&ptr);
-            if (hr < 0 || ptr == 0) continue;
+            if (hr < 0 || ptr == 0) { complete = false; continue; }
             using var device = new Com(ptr);
             string id;
             try { id = Id(device); }
-            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ActiveId", ex); continue; } // An unplugged item must not hide its siblings.
+            catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ActiveId", ex); complete = false; continue; } // An unplugged item must not hide its siblings.
             string name = "";
             int? rate = null, channels = null, bits = null;
             try { (name, rate, channels, bits) = ReadProperties(device); }

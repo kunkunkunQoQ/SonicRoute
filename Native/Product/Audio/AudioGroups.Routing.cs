@@ -547,6 +547,9 @@ internal sealed partial class AudioGroups
             foreach (var f in direct.Forwards ?? [])
                 CaptureForwardGainPreferences.Save(app.Key, f.Id, f.Gain);
             LocalAppOutputMirrors.RefreshGroupGains(pid);
+            // Publish before releasing the group's pending ownership. A single
+            // native output has no disk entry to supersede an older live route.
+            AppIdentityRouteRegistry.RecordRoute(app.Key, ready, primary);
             if (!AppPlaybackRestore.Save(pid, app, ready, primary))
                 return RouteFeedback.NotSaved + L10n.T("St.SaveFailed");
         }

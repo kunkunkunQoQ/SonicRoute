@@ -73,11 +73,13 @@ internal sealed partial class ProductAudio : IDisposable
         }
     }
 
-    internal static Endpoint[] Devices(Flow flow)
+    internal static Endpoint[] Devices(Flow flow) => Devices(flow, out _);
+
+    internal static Endpoint[] Devices(Flow flow, out bool complete)
     {
         using var apartment = new MtaScope();
         using var devices = new Endpoints();
-        return devices.Active(flow).ToArray();
+        return devices.Active(flow, out complete).ToArray();
     }
 
     internal static Endpoint? DefaultEndpoint(Flow flow)
@@ -437,10 +439,10 @@ internal sealed partial class ProductAudio : IDisposable
     internal bool ResetRoutes()
     {
         using var apartment = new MtaScope();
+        if (!AppPlaybackRestore.ClearAsync().GetAwaiter().GetResult()) return false;
 #if SONICROUTE_PHONE
         ExternalAudio?.StopAllPcToPhone(restorePreviousEndpoint: true);
 #endif
-        bool cleared = AppPlaybackRestore.ClearAsync().GetAwaiter().GetResult();
         LocalAppOutputMirrors.ClearAllAsync().GetAwaiter().GetResult();
         using var policy = new Policy();
         try
@@ -448,7 +450,7 @@ internal sealed partial class ProductAudio : IDisposable
             policy.ClearAll();
             InvalidateAppsCache();
             NotifyAudioChanged();
-            return cleared;
+            return true;
         }
         catch (COMException)
         {
@@ -629,6 +631,15 @@ internal sealed partial class ProductAudio : IDisposable
         catch { group.Dispose(); throw; }
     }
 
+    internal static Endpoint[] CheckedMicrophones(Endpoint[] devices, bool complete)
+    {
+        if (!complete) throw new InvalidOperationException("Incomplete capture endpoint enumeration.");
+        return devices;
+    }
+
+    internal static Endpoint[] Microphones() =>
+        CheckedMicrophones(Devices(Flow.Capture, out bool complete), complete);
+
     internal bool GlobalMicMute(bool? set)
     {
         bool target;
@@ -637,7 +648,7 @@ internal sealed partial class ProductAudio : IDisposable
         {
             lock (_volumeGate)
             {
-                var devices = Devices(Flow.Capture);
+                var devices = Microphones();
                 if (devices.Length == 0) throw new InvalidOperationException("No capture endpoints.");
                 target = set ?? !devices.All(d => VolumeCore(Flow.Capture, d.Id, 0, null, null, 0, false, out _).Muted);
                 Exception? failure = null;
@@ -651,8 +662,9 @@ internal sealed partial class ProductAudio : IDisposable
                     catch (Exception error) { failure ??= error; }
                 }
                 if (failure != null) throw new InvalidOperationException("One or more microphone writes failed.", failure);
-                var final = Devices(Flow.Capture);
-                if (final.Length == 0 || !final.All(d => VolumeCore(Flow.Capture, d.Id, 0, null, null, 0, false, out _).Muted == target))
+                var final = Microphones();
+                if (final.Length != devices.Length || devices.Any(d => !final.Any(f => Same(f.Id, d.Id))) ||
+                    !final.All(d => VolumeCore(Flow.Capture, d.Id, 0, null, null, 0, false, out _).Muted == target))
                     throw new InvalidOperationException("Microphone state changed during operation.");
             }
         }

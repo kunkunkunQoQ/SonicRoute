@@ -35,6 +35,7 @@ internal static partial class Program
             CheckViewRefresh();
             CheckPlaybackSelection();
             CheckViewVolumes();
+            CheckRoutingSafety();
             CheckDiagnostics(output); CheckRestart(output);
             File.WriteAllText(Path.Combine(output, "reliability.json"), JsonSerializer.Serialize(new
             { Success = true, Assertions = _checks, ProductStartup = false, RealPhone = false, UserKeys = false,
