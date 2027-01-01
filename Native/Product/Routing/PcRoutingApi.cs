@@ -64,29 +64,16 @@ internal static partial class PcRoutingApi
     internal static Task<(bool Success,int HResult,string Message)> ApplyEndpointAsync(AudioAppInfo app, EDataFlow flow, string device)
         => Task.Run(() => ApplyEndpoint(checked((int)app.ProcessId), flow, device));
     internal static event Action? OutputsChanged;
-    internal static void NotifyRouteChanged(int pid) => OutputsChanged?.Invoke();
-
-    internal static Task<AudioAppInfo[]> GetAppsAsync(bool refresh) => Task.Run(() =>
+    internal static event Action<int>? RouteChanged;
+    internal static void NotifyRouteChanged(int pid)
     {
-        using var mta = new MtaScope();
-        using var devices = new Endpoints();
-        var ids = new HashSet<uint>();
-        foreach (var endpoint in devices.Active(Flow.Render))
-        {
-            try
-            {
-                using var device = devices.Open(endpoint.Id);
-                foreach (var session in Endpoints.Sessions(device)) if (session.ProcessId != 0) ids.Add(session.ProcessId);
-            }
-            catch (System.Runtime.InteropServices.COMException e) { ExceptionDiagnostics.Record("PlaybackRestore.Enumerate", e); }
-        }
-        return ids.Select(pid => new AudioAppInfo { ProcessId = pid }).ToArray();
-    });
+        RouteChanged?.Invoke(pid);
+        OutputsChanged?.Invoke();
+    }
 
     internal static bool IsPhoneOutputDevice(string? id) => id?.StartsWith("android-out:",StringComparison.OrdinalIgnoreCase) == true;
-    internal static string[] ResolveOutputs(string[] requested, bool strict)
+    internal static string[] ResolveOutputs(string[] requested, bool strict, HashSet<string>? active = null)
     {
-        HashSet<string>? active = null;
         var valid = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (string value in requested)
         {
@@ -100,7 +87,7 @@ internal static partial class PcRoutingApi
 #if SONICROUTE_PHONE
             if (IsPhoneOutputDevice(id)) { valid.Add(id); continue; }
 #endif
-            active ??= ProductAudio.Devices(Flow.Render).Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            active ??= AudioTopologyService.Read(Flow.Render).RequireComplete().Select(d => d.Id).ToHashSet(StringComparer.OrdinalIgnoreCase);
             if (IsSystemDefault(id) ? active.Count > 0 : active.Contains(id)) valid.Add(id);
             else if (strict) throw new IOException(L10n.T("Ov.CurrentUnavailable"));
         }

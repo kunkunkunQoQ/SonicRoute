@@ -85,6 +85,7 @@ internal sealed partial class ApplicationHost
 
     internal void HandleDeviceSignal()
     {
+        DeviceNotificationHub.Invalidate();
         Interlocked.Increment(ref _outputTopologyRevision);
         _endpointWatcher?.InvalidateTopology();
         PluginDisplay.DevicesChanged();
@@ -172,6 +173,7 @@ internal sealed partial class ApplicationHost
     {
         if (signal.Kind == ShellSignalKind.Power && signal.Value == 18)
         {
+            DeviceNotificationHub.Invalidate();
             WasapiRecovery.NotifyResume();
             _endpointWatcher?.InvalidateTopology();
         }

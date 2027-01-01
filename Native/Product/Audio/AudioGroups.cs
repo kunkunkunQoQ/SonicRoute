@@ -478,6 +478,7 @@ internal sealed partial class AudioGroups(ProductAudio audio, AppConfig config, 
         ConfigService.PlaybackRestored -= OnPlaybackRestored;
         lock (_queue) _closing = true;
         Completion.GetAwaiter().GetResult();
+        _sessionRetry?.Dispose();
         _detached = true;
         Interlocked.Increment(ref _routeRevision);
         try

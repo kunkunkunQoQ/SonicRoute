@@ -8,13 +8,22 @@ internal static unsafe partial class DeviceNotificationHub
 {
     private static readonly object Gate = new();
     private static Sources? _active;
+    private static long _revision;
+    internal static long Revision => Interlocked.Read(ref _revision);
+    internal static bool Observed => Volatile.Read(ref _active) != null;
+    internal static void Invalidate() => Interlocked.Increment(ref _revision);
     internal static event Action<nint>? EndpointInvalidated;
     internal static void NotifyEndpointInvalidated(nint id) => EndpointInvalidated?.Invoke(id);
     internal static IDisposable Subscribe(IDeviceNotifications observer)
     {
         lock (Gate)
         {
-            _active ??= new Sources();
+            if (_active == null)
+            {
+                var source = new Sources();
+                Invalidate();
+                Volatile.Write(ref _active, source);
+            }
             _active.Sink.Add(observer);
             return new Lease(_active, observer);
         }
@@ -30,7 +39,7 @@ internal static unsafe partial class DeviceNotificationHub
             {
                 if (_released) return;
                 _released = true;
-                if (source.Sink.Remove(observer)) { _active = null; last = source; }
+                if (source.Sink.Remove(observer)) { Volatile.Write(ref _active, null); Invalidate(); last = source; }
             }
             last?.Dispose();
         }
@@ -81,24 +90,31 @@ internal sealed partial class DeviceBroadcast : IDeviceNotifications
     }
     public int OnDeviceStateChanged(nint id, uint state)
     {
+        DeviceNotificationHub.Invalidate();
         DeviceNotificationHub.NotifyEndpointInvalidated(id);
         foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceStateChanged(id, state);
         return 0;
     }
     public int OnDeviceAdded(nint id)
     {
+        DeviceNotificationHub.Invalidate();
         DeviceNotificationHub.NotifyEndpointInvalidated(id);
         foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceAdded(id);
         return 0;
     }
     public int OnDeviceRemoved(nint id)
     {
+        DeviceNotificationHub.Invalidate();
         DeviceNotificationHub.NotifyEndpointInvalidated(id);
         foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDeviceRemoved(id);
         return 0;
     }
     public int OnDefaultDeviceChanged(int flow, int role, nint id)
-    { foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDefaultDeviceChanged(flow, role, id); return 0; }
+    {
+        DeviceNotificationHub.Invalidate();
+        foreach (var listener in Volatile.Read(ref _listeners)) listener.OnDefaultDeviceChanged(flow, role, id);
+        return 0;
+    }
     private static readonly Guid AudioEngineProps = new("F19F064D-082C-4E27-BC73-6882A1BB8E4C");
     private static readonly Guid AudioOemFormat = new("E4870E26-3CC5-4CD2-BA46-CA0A9A70ED04");
     private static readonly Guid AudioEndpointProps = new("1DA5D803-D492-4EDD-8C23-E0C0FFEE7F0E");
@@ -110,6 +126,7 @@ internal sealed partial class DeviceBroadcast : IDeviceNotifications
 
     public int OnPropertyValueChanged(nint id, PropertyKey key)
     {
+        DeviceNotificationHub.Invalidate();
         if (IsFormatOrEnhancementKey(key)) DeviceNotificationHub.NotifyEndpointInvalidated(id);
         foreach (var listener in Volatile.Read(ref _listeners)) listener.OnPropertyValueChanged(id, key);
         return 0;

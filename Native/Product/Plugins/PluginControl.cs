@@ -247,7 +247,7 @@ internal sealed partial class PluginHost
     {
         if (args.Length == 0)
         {
-            var mics = ProductAudio.Devices(Flow.Capture);
+            var mics = ProductAudio.Microphones();
             int mutedCount = mics.Count(d => { try { return _audio.Volume(Flow.Capture, d.Id).Muted; } catch { return false; } });
             bool allMuted = mics.Length > 0 && mutedCount == mics.Length;
             return json
@@ -256,7 +256,7 @@ internal sealed partial class PluginHost
         }
         bool? target = args[0].ToLowerInvariant() switch { "true" => true, "false" => false, "toggle" => null, _ => throw new ArgumentException() };
         bool result = _audio.GlobalMicMute(target);
-        var finalMics = ProductAudio.Devices(Flow.Capture);
+        var finalMics = ProductAudio.Microphones();
         int finalMuted = finalMics.Count(d => { try { return _audio.Volume(Flow.Capture, d.Id).Muted; } catch { return false; } });
         return json
             ? JsonSerializer.Serialize(new PluginMicMute(result, finalMics.Length, finalMuted), PluginJson.Default.PluginMicMute)

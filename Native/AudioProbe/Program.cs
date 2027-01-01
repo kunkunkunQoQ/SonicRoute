@@ -82,7 +82,7 @@ internal static class Program
     private static void Inspect(Endpoints devices,Flow flow,bool sameValue)
     {
         var rows = devices.Active(flow);
-        Pass($"enumerate-{flow}",$"active={rows.Count} friendlyNames={rows.Count(r => r.Name.Length != 0)}");
+        Pass($"enumerate-{flow}",$"active={rows.Length} friendlyNames={rows.Count(r => r.Name.Length != 0)}");
         foreach (var role in Enum.GetValues<Role>())
         {
             using var device = devices.Default(flow,role);
@@ -124,7 +124,7 @@ internal static class Program
                 using var device = devices.Open(endpoint.Id);
                 sessions += Endpoints.Sessions(device).Count;
             }
-            Pass("render-sessions",$"count={sessions} endpoints={rows.Count}");
+            Pass("render-sessions",$"count={sessions} endpoints={rows.Length}");
         }
     }
 

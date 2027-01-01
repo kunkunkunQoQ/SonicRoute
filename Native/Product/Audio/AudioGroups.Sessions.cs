@@ -124,19 +124,34 @@ internal sealed partial class AudioGroups
         File.Move(pending, RecoveryPath, true);
     }
 
+    private AudioTopologyService.Recovery? _sessionRetry;
+    private void ReportSessionRead(bool complete)
+    {
+        if (!complete && NeedsWatch) _sessionRetry ??= new(TopologyChanged);
+        _sessionRetry?.Report(complete || !NeedsWatch);
+    }
+
     private void RefreshSessions()
+    {
+        try { RefreshSessionsCore(); }
+        catch (COMException) { ReportSessionRead(false); throw; }
+    }
+
+    private void RefreshSessionsCore()
     {
         using var mta = new MtaScope();
         lock (_levels)
         {
             if (NeedsWatch) _apartment ??= new MtaLifetime();
             var current = new HashSet<string>();
+            long revision = DeviceNotificationHub.Revision;
+            bool complete = true;
             bool journalChanged = false;
             using var endpoints = new Endpoints();
             var identities = new Dictionary<int, PlaybackAppIdentity?>();
             foreach (Flow flow in new[] { Flow.Render, Flow.Capture })
             {
-                ProductAudio.VisitAll(endpoints, flow, (raw, state, control) =>
+                if (!ProductAudio.VisitAll(endpoints, flow, (raw, state, control) =>
                 {
                     if (raw == 0 || raw > int.MaxValue || raw == Environment.ProcessId || state == 2) return;
                     int pid = (int)raw;
@@ -149,6 +164,7 @@ internal sealed partial class AudioGroups
                         string token = Endpoints.SessionId(control2, instance: true);
                         if (string.IsNullOrEmpty(token))
                         {
+                            complete = false;
                             _sessionErrors[key] = L10n.T("Group.Unstable");
                             return;
                         }
@@ -179,13 +195,16 @@ internal sealed partial class AudioGroups
                         }
                         catch { volume?.Dispose(); throw; }
                     }
-                    catch (COMException e) { _sessionErrors[key] = e.Message; }
-                });
+                    catch (COMException e) { complete = false; _sessionErrors[key] = e.Message; }
+                })) complete = false;
             }
             foreach (var (pid, app) in identities)
                 if (app is { } identity && AudioGroup.StableKey(identity.Key) is { } key &&
                     (_members.ContainsKey(key) || _original.ContainsKey(key) || Direct(key) != null)) _routeTargets[pid] = identity;
-            foreach (var id in _live.Keys.Where(id => !current.Contains(id)).ToArray())
+            // A missing instance is not a removal until both walks succeeded.
+            complete &= revision == DeviceNotificationHub.Revision;
+            ReportSessionRead(complete);
+            foreach (var id in _live.Keys.Where(id => complete && !current.Contains(id)).ToArray())
             {
                 var item = _live[id];
                 _live.Remove(id);
@@ -218,7 +237,7 @@ internal sealed partial class AudioGroups
                     _sessionErrors.TryRemove(item.Key, out _);
                 }
             }
-            if (_recoveringSessions.Count != 0)
+            if (complete && _recoveringSessions.Count != 0)
             {
                 bool Running(GroupSessionOwner process)
                 {

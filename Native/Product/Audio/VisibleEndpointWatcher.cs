@@ -32,6 +32,7 @@ internal sealed class VisibleEndpointWatcher(Action<VolumeUpdate> onExternalVolu
 
     private readonly object _gate = new();
     private readonly Dictionary<EndpointKey, Entry> _entries = new();
+    private AudioTopologyService.Recovery? _recovery;
     private IDisposable? _topology;
     private MtaLifetime? _apartment;
     private Task _worker = Task.CompletedTask;
@@ -89,16 +90,20 @@ internal sealed class VisibleEndpointWatcher(Action<VolumeUpdate> onExternalVolu
                 if (!shouldWatch)
                     ReleaseAll();
                 else
-                    SyncEndpoints();
+                {
+                    _recovery ??= new(InvalidateTopology);
+                    _recovery.Report(SyncEndpoints());
+                }
             }
             catch (Exception ex)
             {
+                if (shouldWatch) _recovery?.Report(false);
                 ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.Drain", ex);
             }
         }
     }
 
-    private void SyncEndpoints()
+    private bool SyncEndpoints()
     {
         _apartment ??= new MtaLifetime();
         if (_topology == null)
@@ -107,23 +112,16 @@ internal sealed class VisibleEndpointWatcher(Action<VolumeUpdate> onExternalVolu
             catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.Devices", ex); }
         }
 
+        bool attached = _topology != null;
+        long initial = DeviceNotificationHub.Revision;
+        bool complete = true;
         var wanted = new HashSet<EndpointKey>();
         using var devices = new Endpoints();
         foreach (Flow flow in new[] { Flow.Render, Flow.Capture })
         {
-            Endpoint[] active;
-            try
-            {
-                active = devices.Active(flow, out bool complete).ToArray();
-                if (!complete) wanted.UnionWith(_entries.Keys.Where(k => k.Flow == flow));
-            }
-            catch (COMException ex)
-            {
-                wanted.UnionWith(_entries.Keys.Where(k => k.Flow == flow));
-                ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.Enumerate", ex);
-                continue;
-            }
-            foreach (var endpoint in active)
+            var snapshot = AudioTopologyService.Read(flow, devices);
+            complete &= snapshot.Current;
+            foreach (var endpoint in snapshot.Items)
             {
                 var key = new EndpointKey(flow, endpoint.Id);
                 wanted.Add(key);
@@ -141,16 +139,18 @@ internal sealed class VisibleEndpointWatcher(Action<VolumeUpdate> onExternalVolu
                     _entries.Add(key, new Entry(volume, sub));
                     volume = null;
                 }
-                catch (COMException ex) { ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.Attach", ex); }
+                catch (COMException ex) { attached = false; ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.Attach", ex); }
                 finally { volume?.Dispose(); }
             }
         }
 
+        if (!complete || initial != DeviceNotificationHub.Revision) return false;
         foreach (var key in _entries.Keys.Where(k => !wanted.Contains(k)).ToArray())
         {
             _entries[key].Dispose();
             _entries.Remove(key);
         }
+        return attached;
     }
 
     private void OnEndpointNotify(Flow flow, string endpointId, int percent, bool muted, Guid context)
@@ -168,6 +168,8 @@ internal sealed class VisibleEndpointWatcher(Action<VolumeUpdate> onExternalVolu
 
     private void ReleaseAll()
     {
+        _recovery?.Dispose();
+        _recovery = null;
         try { _topology?.Dispose(); }
         catch (Exception ex) { ExceptionDiagnostics.RecordRateLimited("VisibleEndpointWatcher.UnregisterDevices", ex); }
         _topology = null;

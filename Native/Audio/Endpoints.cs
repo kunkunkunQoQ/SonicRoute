@@ -69,16 +69,17 @@ internal sealed unsafe class Endpoints : IDisposable
 
     internal static string ReadName(Com device) => ReadProperties(device).Name;
 
-    internal List<Endpoint> Active(Flow flow) => Active(flow, out _);
+    internal Endpoint[] Active(Flow flow) => Active(flow, out _);
 
-    internal List<Endpoint> Active(Flow flow, out bool complete)
+    internal Endpoint[] Active(Flow flow, out bool complete)
     {
         complete = true;
         nint ptr = 0;
         Com.Check(((delegate* unmanaged[Stdcall]<nint,Flow,uint,nint*,int>)Enumerator.Slot(3))(Enumerator.Handle,flow,1,&ptr), "EnumAudioEndpoints");
         using var list = new Com(ptr);
         uint count = list.UInt32(3);
-        var result = new List<Endpoint>();
+        var result = new Endpoint[count];
+        int written = 0;
         for (uint i = 0; i < count; i++)
         {
             int hr = ((delegate* unmanaged[Stdcall]<nint,uint,nint*,int>)list.Slot(4))(list.Handle,i,&ptr);
@@ -91,8 +92,9 @@ internal sealed unsafe class Endpoints : IDisposable
             int? rate = null, channels = null, bits = null;
             try { (name, rate, channels, bits) = ReadProperties(device); }
             catch (COMException ex) { AudioDiagnosticHook.Record("Audio.Endpoints.ReadName", ex); } // The stable endpoint ID is usable without its friendly name.
-            result.Add(new(id, name, null, rate, channels, bits));
+            result[written++] = new(id, name, null, rate, channels, bits);
         }
+        if (written != result.Length) Array.Resize(ref result, written);
         return result;
     }
 

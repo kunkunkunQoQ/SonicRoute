@@ -446,7 +446,7 @@ internal static class AutoRuleRestoreManager
             case AutoRuleAction.SetGlobalMicMute:
             case AutoRuleAction.ToggleGlobalMicMute:
             {
-                var mics = ProductAudio.Devices(Flow.Capture);
+                var mics = ProductAudio.Microphones();
                 if (mics.Length == 0) return null;
                 bool allMuted = mics.All(d => audio.Volume(Flow.Capture, d.Id).Muted);
                 return ("sys:mic_mute", new RestoreFieldValue { Kind = "sys:mic_mute", BoolValue = allMuted });

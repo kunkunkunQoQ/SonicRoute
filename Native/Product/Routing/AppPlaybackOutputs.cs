@@ -109,14 +109,13 @@ internal static partial class AppPlaybackOutputs
         int live = 1, failed = 0;
         try
         {
-            var liveApps = await PcRoutingApi.GetAppsAsync(refresh: true).ConfigureAwait(false);
-            var candidatePids = liveApps
-                .Where(a => !a.IsExternal && a.ProcessId > 0 && a.ProcessId <= int.MaxValue)
-                .Select(a => (int)a.ProcessId)
-                .ToArray();
+            var sessions = await AudioTopologyService.PlaybackAsync().ConfigureAwait(false);
+            if (!sessions.Complete) sessions = await AudioTopologyService.PlaybackAsync().ConfigureAwait(false);
+            if (!sessions.Complete) ++failed;
+            var candidatePids = sessions.Pids;
             var siblings = AppIdentityRouteRegistry.FindSiblingPids(
                 appKey, sourcePid, candidatePids, static p => PlaybackAppIdentity.Read(p)?.Key);
-            if (siblings.Length == 0) return new(live, 0, 0, 0);
+            if (siblings.Length == 0) return new(live, failed, 0, 0);
 
             var physical = outputs.Where(id => !PcRoutingApi.IsPhoneOutputDevice(id) && !PluginHost.IsSink(id)).ToArray();
             string? primary = PreferredPrimary(physical, preferred);

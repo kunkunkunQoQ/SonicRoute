@@ -425,7 +425,7 @@ internal sealed partial class AudioGroups
                 {
                     try
                     {
-                        outputs ??= ProductAudio.Devices(Flow.Render).Select(d => d.Id).ToHashSet(Ids);
+                        outputs ??= AudioTopologyService.Read(Flow.Render).RequireComplete().Select(d => d.Id).ToHashSet(Ids);
                         playbackError = await RestorePlaybackAsync(pid, app, group, direct, baseline, output, forwards,
                             outputs, Current).ConfigureAwait(false);
                     }
@@ -445,7 +445,7 @@ internal sealed partial class AudioGroups
                         if (AudioService.IsSystemDefault(mic)) mic = null;
                         if (!Ids.Equals(audio.ReadRoute(pid, Flow.Capture), mic))
                         {
-                            inputs ??= ProductAudio.Devices(Flow.Capture).Select(d => d.Id).ToHashSet(Ids);
+                            inputs ??= AudioTopologyService.Read(Flow.Capture).RequireComplete().Select(d => d.Id).ToHashSet(Ids);
                             if (mic != null && !inputs.Contains(mic) ||
                                 !PcRoutingApi.ApplyEndpoint(pid, EDataFlow.eCapture, mic).Success ||
                                 !Ids.Equals(audio.ReadRoute(pid, Flow.Capture), mic))

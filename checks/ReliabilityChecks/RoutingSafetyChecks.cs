@@ -64,6 +64,16 @@ internal static partial class Program
         Check(RouteCoordinator.Commit(991, identity, ["A", "extra"], "A")
             && SavedPlaybackStore.ReadAll()[key].Outputs.SequenceEqual(["A", "extra"]),
             "coordinated commit preserves additional outputs");
+        var version = AppIdentityRouteRegistry.Read(key);
+        string file = Path.Combine(AppDataRoot.DirectoryPath, "playback-outputs.json");
+        using (var held = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(!AppPlaybackRestore.ClearAsync().GetAwaiter().GetResult()
+                && version != null && ReferenceEquals(version, AppIdentityRouteRegistry.Read(key))
+                && SavedPlaybackStore.ReadAll()[key].Outputs.SequenceEqual(["A", "extra"]),
+                "failed disk clear leaves live ownership and saved selections intact");
+        Check(AppPlaybackRestore.ClearAsync().GetAwaiter().GetResult() && AppIdentityRouteRegistry.Read(key) == null
+            && !SavedPlaybackStore.ReadAll().ContainsKey(key), "retry clears both stores after the writer releases its lock");
+        AppIdentityRouteRegistry.RecordRoute(key, ["A"], "A");
         Check(RouteCoordinator.Commit(991, identity, ["default"], "default", reset: true)
             && !SavedPlaybackStore.ReadAll().ContainsKey(key) && AppIdentityRouteRegistry.Read(key) == null,
             "reset drops both runtime and persisted choices");

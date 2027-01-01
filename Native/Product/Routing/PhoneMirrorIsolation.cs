@@ -43,8 +43,8 @@ internal static partial class PhoneMirrorIsolation
             {
                 _events.Refresh();
                 using var devices = new Endpoints();
-                var outputs = devices.Active(Flow.Render);
-                if (outputs.Count == 0) return null;
+                var outputs = devices.Active(Flow.Render, out bool complete);
+                if (!complete || outputs.Length == 0) return null;
                 foreach (var output in outputs)
                 {
                     string id = output.Id;
@@ -232,8 +232,8 @@ internal static partial class PhoneMirrorIsolation
     private static bool AllOutputsAlreadyMuted()
     {
         using var devices = new Endpoints();
-        var outputs = devices.Active(Flow.Render);
-        return outputs.Count > 0 && outputs.All(d => _events?.Observes(d.Id) == true && !Legacy.OwnsEndpoint(d.Id) && !Mirrors.OwnsEndpoint(d.Id)
+        var outputs = devices.Active(Flow.Render, out bool complete);
+        return complete && outputs.Length > 0 && outputs.All(d => _events?.Observes(d.Id) == true && !Legacy.OwnsEndpoint(d.Id) && !Mirrors.OwnsEndpoint(d.Id)
             && !Speakers.OwnsEndpoint(d.Id) && ReadMute(d.Id) == (true, true));
     }
 
@@ -322,7 +322,9 @@ internal static partial class PhoneMirrorIsolation
         {
             if (Defaults(devices).Contains(target)) return (false, false, false);
             bool safe = false, onTarget = false, elsewhere = false;
-            foreach (var endpoint in devices.Active(Flow.Render))
+            var active = devices.Active(Flow.Render, out bool complete);
+            if (!complete) return (false, false, false);
+            foreach (var endpoint in active)
             {
                 bool here = Ids.Equals(endpoint.Id, target);
                 using var dev = devices.Open(endpoint.Id);
@@ -331,7 +333,7 @@ internal static partial class PhoneMirrorIsolation
                     using var vol = Endpoints.Activate(dev, Endpoints.VolumeInterface);
                     safe = vol.UInt32(15) != 0;
                 }
-                Endpoints.VisitSessions(dev, (sessionPid, state, session) =>
+                if (!Endpoints.TryVisitSessions(dev, (sessionPid, state, session) =>
                 {
                     if (state != 1 || IsLoopback(sessionPid, session)) return;
                     if (AudioProcessTree.ContainsProcess(pid, (int)sessionPid))
@@ -340,7 +342,7 @@ internal static partial class PhoneMirrorIsolation
                         else elsewhere = true;
                     }
                     else if (here && !owners.Any(p => AudioProcessTree.ContainsProcess(p, (int)sessionPid))) safe = false;
-                });
+                })) return (false, false, false);
             }
             return (safe, onTarget, elsewhere);
         }

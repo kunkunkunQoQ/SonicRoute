@@ -30,7 +30,7 @@ internal static class AppPlaybackRestore
     // An accepted live choice supersedes the older disk value for this process only.
     // Explicit save/clear or a new process generation ends that temporary ownership.
     private static readonly Dictionary<int, PlaybackAppIdentity> Unsaved = new();
-    private static readonly HashSet<int> Pending = new();
+    private static readonly HashSet<int> Pending = new(), ChangedRoutes = new();
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
 #if SONICROUTE_PHONE
     private static HashSet<string> _pendingPhones = new(Ids);
@@ -68,7 +68,7 @@ internal static class AppPlaybackRestore
         await Task.Run(() =>
         {
             ReleaseWatch();
-            lock (Gate) { AppliedRoutes.Clear(); Unsaved.Clear(); Pending.Clear(); }
+            lock (Gate) { AppliedRoutes.Clear(); Unsaved.Clear(); Pending.Clear(); ChangedRoutes.Clear(); }
         }).ConfigureAwait(false);
     }
 
@@ -162,8 +162,20 @@ internal static class AppPlaybackRestore
     internal static void SessionCreated(int pid)
     {
         if (pid == AppInfo.CurrentProcessId) return;
+        AudioTopologyService.SessionCreated();
         if (PluginUi.Sessions) PluginUi.Publish("app.session", pid.ToString(), data: new(Pid: pid));
         lock (Gate) { if (!_active) return; if (Pending.Count < 256) Pending.Add(pid); else _scan = true; Queue(); }
+    }
+
+    private static void RouteChanged(int pid)
+    {
+        lock (Gate)
+        {
+            if (!_active) return;
+            if (ChangedRoutes.Count < 256) ChangedRoutes.Add(pid);
+            else _scan = true;
+            Queue();
+        }
     }
 
     internal static void RefreshDevices()
@@ -199,16 +211,18 @@ internal static class AppPlaybackRestore
         while (true)
         {
             bool refresh, scan;
-            int[] ids;
+            int[] ids, changed;
             lock (Gate)
             {
-                if (!_active || (!_scan && Pending.Count == 0))
+                if (!_active || (!_scan && Pending.Count == 0 && ChangedRoutes.Count == 0))
                 { _running = false; return; }
                 refresh = _refresh;
                 scan = _scan;
                 _refresh = _scan = false;
                 ids = Pending.ToArray();
                 Pending.Clear();
+                changed = ChangedRoutes.ToArray();
+                ChangedRoutes.Clear();
             }
             try
             {
@@ -221,6 +235,7 @@ internal static class AppPlaybackRestore
                     if (refresh || scan && ids.Length == 0 && _watch == null) groups.TopologyChanged();
                     else foreach (int pid in ids) groups.SessionCreated(pid);
                 }
+                if (changed.Length != 0) ids = ids.Length == 0 ? changed : ids.Union(changed).ToArray();
                 bool hasRuntimeIdentityRoutes = AppIdentityRouteRegistry.HasActiveRoutes;
                 if (groups?.NeedsWatch != true && SavedPlaybackStore.ReadAll().Count == 0 && !hasRuntimeIdentityRoutes && !PluginUi.Sessions)
                 {
@@ -233,10 +248,11 @@ internal static class AppPlaybackRestore
                 if (_watch == null)
                 {
                     _watch = new PlaybackSessionWatch();
-                    PcRoutingApi.OutputsChanged += OutputsChanged;
+                    PcRoutingApi.RouteChanged += RouteChanged;
                     refresh = true;
                 }
-                if (refresh) _watch.RefreshDevices();
+                if (refresh || !_watch.Ready) _watch.RefreshDevices();
+                if (!_watch.Ready) continue;
 #if SONICROUTE_PHONE
                 if (groups != null) missingPhones.UnionWith(groups.MissingPhones);
 #endif
@@ -249,13 +265,17 @@ internal static class AppPlaybackRestore
                 }
                 if (scan)
                 {
-                    var apps = await PcRoutingApi.GetAppsAsync(refresh: true).ConfigureAwait(false);
-                    ids = apps.Where(app => !app.IsExternal && app.ProcessId <= int.MaxValue)
-                        .Select(app => (int)app.ProcessId).Concat(ids).Distinct().ToArray();
-                    var present = ids.ToHashSet();
-                    lock (Gate)
-                        foreach (int stale in AppliedRoutes.Keys.Where(id => !present.Contains(id)).ToArray()) AppliedRoutes.Remove(stale);
-                    PruneUnsaved(present);
+                    var sessions = await AudioTopologyService.PlaybackAsync().ConfigureAwait(false);
+                    _watch.ReportScan(sessions.Complete);
+                    ids = sessions.Pids.Concat(ids).Distinct().ToArray();
+                    if (sessions.Complete)
+                    {
+                        var present = ids.ToHashSet();
+                        lock (Gate)
+                            foreach (int stale in AppliedRoutes.Keys.Where(id => !present.Contains(id)).ToArray()) AppliedRoutes.Remove(stale);
+                        PruneUnsaved(present);
+                    }
+                    else scan = false; // Preserve pending phone preparations until a complete scan.
                 }
                 var savedAll = SavedPlaybackStore.ReadAll();
                 foreach (int pid in ids)
@@ -329,7 +349,7 @@ internal static class AppPlaybackRestore
         var watch = _watch;
         _watch = null;
         if (watch == null) return;
-        PcRoutingApi.OutputsChanged -= OutputsChanged;
+        PcRoutingApi.RouteChanged -= RouteChanged;
         try { watch.Dispose(); }
         catch (Exception ex) { ExceptionDiagnostics.Record("PlaybackRestore.Stop", ex); }
     }

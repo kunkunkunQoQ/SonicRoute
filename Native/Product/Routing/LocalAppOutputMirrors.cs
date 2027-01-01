@@ -273,10 +273,13 @@ internal static partial class LocalAppOutputMirrors
                     return currentDefaultId;
                 }
 
+                HashSet<string>? active = null;
                 foreach (var route in Routes.Values)
                 {
                     var current = route.Sinks;
-                    var allowed = ResolveOutputs(current.Select(s => s.Id).ToArray(), strict: false).ToHashSet(Ids);
+                    if (active == null && current.Any(s => !PcRoutingApi.IsPhoneOutputDevice(s.Id) && !PluginHost.IsSink(s.Id)))
+                        active = AudioTopologyService.Read(Native.Audio.Flow.Render).RequireComplete().Select(d => d.Id).ToHashSet(Ids);
+                    var allowed = PcRoutingApi.ResolveOutputs(current.Select(s => s.Id).ToArray(), strict: false, active).ToHashSet(Ids);
                     bool changed = false;
                     var next = new List<Sink>(current.Length);
                     foreach (var sink in current)
@@ -284,7 +287,7 @@ internal static partial class LocalAppOutputMirrors
                         if (!allowed.Contains(sink.Id)) { changed = true; continue; }
                         if (!PcRoutingApi.IsSystemDefault(sink.Id)) { next.Add(sink); continue; }
                         string? defaultId = CurrentDefaultId();
-                        if (defaultId == null) { changed = true; continue; }
+                        if (defaultId == null) { next.Add(sink); continue; }
                         if (Ids.Equals(sink.DesktopPlayer?.EndpointId, defaultId)) { next.Add(sink); continue; }
                         try
                         {

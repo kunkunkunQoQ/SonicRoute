@@ -73,14 +73,8 @@ internal sealed partial class ProductAudio : IDisposable
         }
     }
 
-    internal static Endpoint[] Devices(Flow flow) => Devices(flow, out _);
-
-    internal static Endpoint[] Devices(Flow flow, out bool complete)
-    {
-        using var apartment = new MtaScope();
-        using var devices = new Endpoints();
-        return devices.Active(flow, out complete).ToArray();
-    }
+    // Callers of this presentation API only read the returned endpoint array.
+    internal static Endpoint[] Devices(Flow flow) => AudioTopologyService.Read(flow).Items;
 
     internal static Endpoint? DefaultEndpoint(Flow flow)
     {
@@ -165,8 +159,9 @@ internal sealed partial class ProductAudio : IDisposable
                 var catalog = new AudioAppCatalog();
                 using var apartment = new MtaScope();
                 using var devices = new Endpoints();
+                bool complete = true;
                 foreach (var flow in new[] { Flow.Render, Flow.Capture })
-                    VisitAll(devices, flow, (pid, state, control) =>
+                    complete &= VisitAll(devices, flow, (pid, state, control) =>
                     {
                         if (state == 2 || pid == 0) return;
 #if SONICROUTE_PHONE
@@ -185,7 +180,9 @@ internal sealed partial class ProductAudio : IDisposable
                             }
                         }
                     });
-                _apps = sorted ? catalog.Sorted(NativeAppNames.ExecutableLabel) : catalog.Entries(NativeAppNames.ExecutableLabel);
+                var discovered = sorted ? catalog.Sorted(NativeAppNames.ExecutableLabel) : catalog.Entries(NativeAppNames.ExecutableLabel);
+                if (!complete) return discovered; // Do not publish or prune from a partial walk.
+                _apps = discovered;
                 _appsSorted = sorted;
                 _appsStartedUtc = started;
                 _appsAt = Environment.TickCount64;
@@ -250,23 +247,7 @@ internal sealed partial class ProductAudio : IDisposable
     }
 
     internal static bool VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
-    {
-        bool complete = true;
-        foreach (var item in devices.Active(flow))
-        {
-            try
-            {
-                using var endpoint = devices.Open(item.Id);
-                complete &= Endpoints.TryVisitSessions(endpoint, visit);
-            }
-            catch (COMException ex)
-            {
-                complete = false;
-                ExceptionDiagnostics.RecordRateLimited("ProductAudio.VisitAll", ex);
-            }
-        }
-        return complete;
-    }
+        => AudioTopologyService.VisitSessions(devices, flow, visit);
 
     internal string? ReadRoute(int pid, Flow flow) =>
         flow == Flow.Render && Groups is { Any: true } && Groups.For(new AudioAppInfo { ProcessId = (uint)pid }) is { } g
@@ -593,7 +574,8 @@ internal sealed partial class ProductAudio : IDisposable
         internal readonly long At = Environment.TickCount64;
         internal readonly MtaLifetime Apartment = new();
         internal readonly List<Com> Sources = new();
-        internal bool IsFresh => Sources.Count != 0 && Environment.TickCount64 - At < VolumeCacheMs;
+        internal bool Complete = true;
+        internal bool IsFresh => Complete && Sources.Count != 0 && Environment.TickCount64 - At < VolumeCacheMs;
         public void Dispose() { foreach (var c in Sources) c.Dispose(); Apartment.Dispose(); }
     }
 
@@ -622,7 +604,7 @@ internal sealed partial class ProductAudio : IDisposable
         try
         {
             using var devices = new Endpoints();
-            VisitAll(devices, flow, (p, state, control) =>
+            group.Complete = VisitAll(devices, flow, (p, state, control) =>
             {
                 if (p == pid && state != 2) group.Sources.Add(control.Query(Endpoints.SimpleVolume));
             });
@@ -638,8 +620,11 @@ internal sealed partial class ProductAudio : IDisposable
         return devices;
     }
 
-    internal static Endpoint[] Microphones() =>
-        CheckedMicrophones(Devices(Flow.Capture, out bool complete), complete);
+    internal static Endpoint[] Microphones()
+    {
+        var snapshot = AudioTopologyService.Read(Flow.Capture, force: true);
+        return CheckedMicrophones(snapshot.Items, snapshot.Current);
+    }
 
     internal bool GlobalMicMute(bool? set)
     {
