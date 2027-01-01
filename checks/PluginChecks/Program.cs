@@ -54,6 +54,11 @@ if (args is ["--parent", var pidFile])
     await Task.Delay(30000);
     return;
 }
+if (args is ["--sdk", var sdk, var sandboxDir])
+{
+    await SdkChecks.Run(sdk, sandboxDir);
+    return;
+}
 string root = Path.GetFullPath(args.Single());
 Environment.SetEnvironmentVariable("SONICROUTE_DATA_DIRECTORY", Path.Combine(root, "profile"));
 Environment.SetEnvironmentVariable("SONICROUTE_INSTANCE_ID", "PluginTests");
@@ -293,6 +298,35 @@ Check(await host.ControlAsync(m, new("control", Verb: "exit", Args: [])) == "err
 Check(!await PluginHost.InvokeAsync(new() { TargetApp = "plugin:example.probe/report", TargetDeviceId = "bad" }, default), "action argument allow list");
 probe.Configure(m.SettingsSchema![0], "Frames");
 await Until(() => probe.Log == "Frames", "hot configuration");
+var appTap = m with { Permissions = [.. m.Permissions, "audio.apps", "audio.analysis"] };
+appTap.Validate();
+Check(PluginCapabilities.For(appTap).Features.Contains("audio.tap.group") &&
+    !PluginCapabilities.For(m).Features.Contains("audio.tap.group"), "only extended grants advertise group taps");
+Check(PluginUi.TapTarget(appTap, "windows:42") == ("app:42", "app") &&
+    PluginUi.TapTarget(appTap, "group:mix") == ("group:mix", "group") &&
+    PluginUi.TapTarget(m, "default").Kind == "default" && appTap.NeedsConsent(m), "extended taps require new consent for apps/groups");
+Reject(() => PluginUi.TapTarget(m, "app:42"), "legacy sink cannot capture individual apps");
+Reject(() => PluginUi.TapTarget(appTap, "capture:mic"), "app capture does not grant microphone");
+Reject(() => PluginUi.TapTarget(appTap, "system"), "system capture is not a tap alias");
+var leftMix = new PluginMixInput();
+var rightMix = new PluginMixInput();
+leftMix.Push([.25f, .5f, .25f, .5f], 50000);
+rightMix.Push([.5f, .25f], 50000);
+float[] combinedAudio = new float[4];
+Check(leftMix.Add(combinedAudio, 49998) && rightMix.Add(combinedAudio, 49998) &&
+    combinedAudio.SequenceEqual([.25f, .5f, .75f, .75f]) && !rightMix.Add(combinedAudio, 50000),
+    "group tap aligns stereo blocks and never replays stale input");
+Check(PluginSession.Compare(new("condition", Verb:"compare", Payload:JsonElement.Parse("""{"op":"gte","actual":10,"threshold":10}"""))) == true &&
+    PluginSession.Compare(new("condition", Verb:"compare")) == null, "numeric automation condition checks inputs");
+Check(PluginSession.ValidTypedPayload(JsonElement.Parse("""{"schema":"mix.level","version":1,"data":0.2}""")) &&
+    !PluginSession.ValidTypedPayload(JsonElement.Parse("""{"schema":"mix.level","version":0}""")), "versioned peer data validates");
+var slow = new PluginSession(probe);
+for (int i = 0; i < 32; i++) slow.Send(new("event", Node: "rule"));
+for (int i = 0; i < 64; i++) slow.Send(new("event", Node: "volume", Text: "device", Value: i.ToString()));
+Check(slow.Merged == 63 && slow.Backlog == 33, "congested volume snapshots coalesce by target");
+for (int i = 0; i < 32; i++) slow.Send(new("event", Node: "rule"));
+Check(slow.Backlog == 48 && slow.Rejected == 17 && slow.Send(new("reply", Id:"ok")) &&
+    slow.Send(new("close", Stream:"a")) && slow.Send(new("pong")), "critical pipe frames retain queue capacity");
 var session = probe.Session!;
 PluginUiChecks.Run(probe,session,Check,Reject);
 var pcm = session.Open("meter", "fixture");
@@ -351,6 +385,11 @@ var storage = Path.Combine(host.Files.Data(m.Id), "keep.txt");
 File.WriteAllText(storage, "private");
 void WriteVersion(PluginManifest next) => File.WriteAllText(At("probe/plugin.json"), JsonSerializer.Serialize(next, PluginJson.Default.PluginManifest));
 WriteVersion(uiProbe with { Version = "2" });
+probe.ToggleLock();
+var locked = await host.ImportAsync(At("probe"));
+Check(locked.Imported == 0 && locked.Failures.Length == 1 && probe.Online && host.Files.Load(m.Id).VersionLocked,
+    "version lock survives reload and blocks a live replacement");
+probe.ToggleLock();
 var upgraded = await host.ImportAsync(At("probe"));
 probe = host.Slots.Single();
 Check(upgraded is { Imported: 1, Consent.Length: 0 } && probe.Online && probe.Manifest.Version == "2" &&
@@ -371,6 +410,12 @@ var write = read with { Permissions = [.. uiProbe.Permissions, "control.write"] 
 var legacy = uiProbe with { Permissions = [.. uiProbe.Permissions, "control"] };
 bool Allows(PluginManifest manifest, string verb, params string[] arguments) =>
     PluginHost.Allowed(manifest, new("control", Verb:verb, Args:arguments));
+string counters = probe.Session!.Diagnostics();
+Check(counters.Contains("CPU ") && counters.Contains("IPC ") && counters.Contains("MiB") &&
+    !session.Diagnostics().Contains("CPU "), "only the current live session reads process and queue counters");
+Check(PluginCapabilities.For(read).Features.Contains("rules.history") && !PluginCapabilities.For(write).Features.Contains("rules.history")
+    && PluginCapabilities.For(write).Features.Contains("rules.toggle") && !PluginCapabilities.For(read).Features.Contains("rules.toggle"),
+    "feature discovery uses command grant direction");
 Check(!write.NeedsConsent(legacy) && write.NeedsConsent(read) && (read with { Runtime = "native_dsp" }).NeedsConsent(read),
     "legacy control migrates and runtime switch needs consent");
 Check(Allows(read, "volume", "render", "default") && !Allows(read, "volume", "render", "default", "level", "1") &&
@@ -640,11 +685,58 @@ await Until(() => generator.Journal.Tail().Contains("diagnostic-probe"), "stderr
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
 Check(source.SetGain(sinkId, 71, true, false, 100) is { VolumePercent: 71, Muted: true }, "edge volume and mute");
+Check(PluginHost.ReadMicMute([new("m1", "M1"), new("m2", "M2")], id => id == "m1")
+    is { Count: 2, MutedCount: 1, Muted: false }, "mixed microphone snapshot");
+try
+{
+    PluginHost.ReadMicMute([new("m1", "M1")], _ => throw new InvalidOperationException("unavailable"));
+    Check(false, "unreadable microphone must not report unmuted");
+}
+catch (InvalidOperationException) { Check(true, "unreadable microphone propagates failure"); }
+int lookups = 0;
+var changes = new TestDeviceWatch();
+using (var followDefault = new PluginAnalysis(null, changes.Listen, () => { Interlocked.Increment(ref lookups); return null; }))
+{
+    followDefault.Update(new(), new() { ["plugin:bg/a"] = [] }, 0);
+    Check(changes.Notice == null, "plugin-only taps need no endpoint watcher");
+    followDefault.Update(new(), new() { ["default"] = [] }, 0);
+    await Until(() => Volatile.Read(ref lookups) == 1, "initial default endpoint lookup");
+    changes.Notice!.OnDefaultDeviceChanged(0, 0, 0);
+    await Until(() => Volatile.Read(ref lookups) == 2, "Core Audio default switch without device broadcast");
+    followDefault.Update(new(), new() { ["plugin:bg/a"] = [] }, 0);
+    Check(changes.Notice == null && !followDefault.WorkerStarted, "last endpoint tap releases watch without analysis worker");
+    followDefault.Update(new(), new() { ["default"] = [] }, 0);
+}
+Check(changes.Notice == null, "analysis teardown releases endpoint watch");
+int starts = 0;
+using (var recovery = new PluginCapture("device:fixture", token =>
+{
+    if (Interlocked.Increment(ref starts) < 4) throw new IOException("offline fixture");
+    token.WaitHandle.WaitOne();
+}))
+{
+    await Until(() => starts == 3 && recovery.Health == "offline", "capture retries are bounded");
+    recovery.DeviceChanged();
+    await Until(() => starts == 4 && recovery.Recoveries == 3, "device notification resumes existing capture");
+}
 var mix = new AudioGroup { Name = "mix", Output = sinkId };
 var mixConfig = new AppConfig { AudioGroups = [mix] };
 using (var groups = new AudioGroups(new ProductAudio(), mixConfig, new TestOwner()))
 {
     var sourceApp = source.App();
+    var priorOutputs = source.Outputs;
+    using (File.Open(At("profile/Plugins/test/state/test.generator.json"), FileMode.Open, FileAccess.Read, FileShare.Read))
+    {
+        try
+        {
+            await source.SelectAsync(sourceApp, groups, [sinkId], sinkId);
+            Check(false, "locked route must fail");
+        }
+        catch (IOException)
+        {
+            Check(ReferenceEquals(priorOutputs, source.Outputs), "failed persistence keeps the previous plugin route");
+        }
+    }
     var joined = await groups.ControlAsync(["add", mix.Id, sourceId], true);
     await groups.Completion;
     var mixStatus = groups.Status(mix.Id);
@@ -775,6 +867,10 @@ Check(host.Effects.SequenceEqual([other.Dsp!,activeDsp]) && host.Files.Load(othe
 // Test multi-instance preset save + subset restore when an extra unrelated DSP is loaded
 gain.UpdateInstance("sub1", gain.Snapshot() with { Id = "sub1", Target = "device:sub-dev", Order = 5, Bypass = false });
 host.SavePreset("both");
+host.ExportPreset("both", At("share.srpreset"));
+string importedPreset = host.ImportPreset(At("share.srpreset"));
+Check(importedPreset == "both (2)" && host.Presets().Length == 2, "shared DSP preset roundtrip preserves existing names");
+host.SavePreset(importedPreset, remove:true);
 host.MoveEffect(other.Manifest.Id, gain.Manifest.Id, true);
 other.SetEffect(other.Snapshot() with { Bypass = true });
 gain.UpdateInstance("sub1", gain.Snapshot() with { Id = "sub1", Target = "device:sub-dev", Order = 9, Bypass = true });
@@ -1040,7 +1136,48 @@ using (var safe = new PluginHost(At("safe"), new ProductAudio(), _ => throw new 
         Check(safe.Files.Load(slot.Manifest.Id).Approval == null, "safe mode permits recovery " + slot.Manifest.Id);
     }
 }
+string listing = """
+    {"id":"demo","name":"Demo","summary":"Test","repo":"https://github.com/example/Plugins","category":"utilities",
+     "runtime":"process","editions":["Lite","Full"],"minHostVersion":"2.20","permissions":["control.read"],
+     "releases":[{"version":"1.3","arch":"any","url":"https://github.com/example/Plugins/releases/download/demo-v1.3/Demo.srplugin",
+       "sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]}
+    """;
+var asset = PluginCatalog.Parse(JsonElement.Parse(listing), "demo")!.Assets.Single();
+Check(asset.IsNewer("1.2") && !asset.IsNewer("1.3.0"), "catalog version comparison");
+Reject(() => PluginCatalog.Parse(JsonElement.Parse(listing.Replace("example/Plugins/releases", "other/Plugins/releases")), "demo"),
+    "catalog rejects foreign release repository");
+Reject(() => asset.CheckManifest(m), "catalog refuses a different package identity");
+Reject(() => asset.CheckManifest(m with { Id = "demo", Version = "1.3", Permissions = ["control.write"] }),
+    "catalog refuses permissions not listed");
 Console.WriteLine($"PASS {count} offline plugin checks");
+
+if (Environment.GetEnvironmentVariable("SR_VERIFY_PLUGIN_CATALOG") is { Length: > 0 } registry)
+{
+    using var sandbox = new PluginHost(At("catalog"), new ProductAudio(), _ => throw new Exception(), safeMode:true);
+    var entries = await PluginCatalog.BrowseAsync(default);
+    foreach (var id in new[] { "audio.replay", "endpoint.mirror.tap" })
+    {
+        var file = Path.Combine(registry, "plugins", id, "entry.json");
+        var known = PluginCatalog.Parse(JsonElement.Parse(File.ReadAllBytes(file)), id)!.Assets[0];
+        var live = entries.Single(e => e.Id == id).Assets[0];
+        Check(known.Digest == live.Digest && known.Url == live.Url, "local and remote asset agree " + id);
+        var importedPackage = await PluginCatalog.DownloadAsync(sandbox, live, default);
+        Check(importedPackage.Imported == 1 && sandbox.Slots.Single(s => s.Manifest.Id == id) is { Enabled:false, Online:false },
+            "verified official package imported without activation " + id + " v" + live.Version);
+    }
+}
+
+sealed class TestDeviceWatch : IDisposable
+{
+    internal SonicRoute.Native.Audio.Notice? Notice;
+    internal IDisposable Listen(Action changed)
+    {
+        if (Notice != null) throw new InvalidOperationException("duplicate subscription");
+        Notice = new(changed);
+        return this;
+    }
+    public void Dispose() { Notice?.Stop(); Notice = null; }
+}
 
 sealed class TestOwner : IMainThread
 {

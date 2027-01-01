@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "example.sdk.powershell",
+  "name": "SDK powershell",
+  "version": "1.0",
+  "runtime": "process",
+  "entry": "main.ps1",
+  "permissions": [
+    "automation_action"
+  ],
+  "nodes": [
+    {
+      "id": "ping",
+      "kind": "automation_action",
+      "name": "Ping"
+    }
+  ]
+}

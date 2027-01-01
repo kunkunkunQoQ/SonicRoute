@@ -5,7 +5,14 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PluginSession(PluginSlot slot)
 {
-    private readonly Channel<(PluginFrame? Frame, byte[]? Data)> _out = Channel.CreateBounded<(PluginFrame?, byte[]?)>(64);
+    private readonly record struct Envelope(PluginFrame? Frame, byte[]? Data, (string Topic, string? Target)? Key = null);
+    private readonly Channel<Envelope> _out = Channel.CreateBounded<Envelope>(64);
+    private Dictionary<(string, string?), PluginFrame>? _latest;
+    private long _rejected, _merged;
+    internal int Backlog => _out.Reader.Count;
+    internal long Rejected => Interlocked.Read(ref _rejected);
+    internal long Merged => Interlocked.Read(ref _merged);
+    private CancellationTokenSource? _lifetime;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<PluginFrame>> _pending = new();
     private readonly ConcurrentDictionary<string, PluginRing> _rings = new();
     private readonly int[] _active = new int[4];
@@ -13,16 +20,47 @@ internal sealed partial class PluginSession(PluginSlot slot)
     internal bool Online => _online;
     internal bool Congested => _out.Reader.Count >= 32;
     internal long Drops => _rings.Values.Sum(r => r.Dropped);
+    private uint _pid;
+    private long _sampleAt;
+    private double _cpuMs;
+    private string _resources = "";
+
+    // Only called from an expanded plugin card. Reuse its existing refresh.
+    private string Resources()
+    {
+        long now = Environment.TickCount64;
+        if (!Online || _pid == 0) return "";
+        if (_sampleAt != 0 && now - _sampleAt < 900) return _resources;
+        try
+        {
+            using var process = System.Diagnostics.Process.GetProcessById((int)_pid);
+            double cpu = process.TotalProcessorTime.TotalMilliseconds;
+            string percent = _sampleAt == 0 || now - _sampleAt > 3000 ? "—" :
+                $"{Math.Clamp((cpu - _cpuMs) * 100 / (now - _sampleAt) / Environment.ProcessorCount, 0, 100):F2}%";
+            _resources = $"  ·  PID {_pid}  ·  CPU {percent}  ·  RAM {process.WorkingSet64 / 1048576d:F1} MiB";
+            _cpuMs = cpu;
+            _sampleAt = now;
+            return _resources;
+        }
+        catch (Exception e) when (e is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)
+        { return ""; }
+    }
+
     internal string Diagnostics()
     {
         var rings = _rings.Values;
         string text = $"{L10n.T("Plugin.Drops")}  {rings.Sum(r => r.Dropped)}";
+        text += Resources() + $"\nIPC  {Backlog}/64  ·  {L10n.T("Plugin.Rejected")} {Rejected}  ·  {L10n.T("Plugin.Merged")} {Merged}";
+        if (slot.Restarts > 0) text += $"  ·  {L10n.T("Plugin.Restart")} {slot.Restarts}";
         foreach (var stage in rings.GroupBy(r => r.Node))
         {
             var node = slot.Manifest.Nodes.First(n => n.Id == stage.Key);
             text += $"\n{node.Label}  ·  {L10n.T("Plugin.Queue")}  {stage.Max(r => r.QueuedMs):F2} ms  ·  " +
                 $"{L10n.T("Plugin.Time")}  {stage.Max(r => r.TransferMs):F3} ms  ·  {L10n.T("Plugin.Drops")}  {stage.Sum(r => r.Dropped)}";
         }
+        foreach (var ring in rings)
+            if (ring.CaptureState != null)
+                text += $"\n{ring.Node}  ·  {ring.CaptureState}  ·  {L10n.T("Plugin.Recovery")} {ring.Retries}";
         return text;
     }
     private int _queuedBytes;
@@ -30,12 +68,52 @@ internal sealed partial class PluginSession(PluginSlot slot)
         ? System.Runtime.InteropServices.JsonMarshal.GetRawUtf8Value(data).Length : 0;
     internal bool Send(PluginFrame message)
     {
-        if (PayloadBytes(message) <= PluginWire.LineLimit) return _out.Writer.TryWrite((message, null));
+        // Preserve FIFO order for open/reply and close/reopen. Never block PCM
+        // or the owner window. Coalesce only replaceable snapshots under load.
+        if (Enqueue(message)) return true;
+        Interlocked.Increment(ref _rejected);
+        if (message.Type is "close" or "reply" or "host.capabilities" or "pong")
+        {
+            // A saturated critical lane cannot maintain stream ownership.
+            // A supervised reconnect releases every ring and outstanding call.
+            try { _ = Volatile.Read(ref _lifetime)?.CancelAsync(); } catch (ObjectDisposedException) { }
+        }
+        return false;
+    }
+
+    private bool Enqueue(PluginFrame message)
+    {
+        bool critical = message.Type is "close" or "open" or "reply" or "action" or "host.capabilities" or "pong" or "configure" or "ui.error";
+        if (!critical && Congested)
+        {
+            if (message.Type == "event" && message.Node is "volume" or "audio.meter" or "audio.fft")
+            {
+                string? target = message.Payload is { ValueKind: System.Text.Json.JsonValueKind.Object } obj &&
+                    obj.TryGetProperty("target", out var value) && value.ValueKind == System.Text.Json.JsonValueKind.String
+                    ? value.GetString() : message.Text;
+                var key = (message.Node, target);
+                lock (_out)
+                {
+                    _latest ??= [];
+                    if (_latest.ContainsKey(key))
+                    {
+                        _latest[key] = message;
+                        Interlocked.Increment(ref _merged);
+                        return true;
+                    }
+                    if (Backlog >= 48 || !_out.Writer.TryWrite(new(null, null, key))) return false;
+                    _latest.Add(key, message);
+                    return true;
+                }
+            }
+            if (Backlog >= 48) return false;
+        }
+        if (PayloadBytes(message) <= PluginWire.LineLimit) return _out.Writer.TryWrite(new(message, null));
         // Check the forwarded frame including its envelope and escaping before it reaches another plugin's writer.
         byte[] data;
         try { data = PluginWire.Encode(message); }
         catch (InvalidDataException) { return false; }
-        if (Interlocked.Add(ref _queuedBytes, data.Length) <= 32 * 1024 * 1024 && _out.Writer.TryWrite((null, data))) return true;
+        if (Interlocked.Add(ref _queuedBytes, data.Length) <= 32 * 1024 * 1024 && _out.Writer.TryWrite(new(null, data))) return true;
         Interlocked.Add(ref _queuedBytes, -data.Length);
         return false;
     }
@@ -93,6 +171,7 @@ internal sealed partial class PluginSession(PluginSlot slot)
         using var wire = new PluginWire(launch, line => slot.Log = line);
         await wire.AuthenticateAsync(stop).ConfigureAwait(false);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        Volatile.Write(ref _lifetime, lifetime);
         var token = lifetime.Token;
         lifetime.CancelAfter(5000);
         await wire.WriteAsync(slot.Configuration(), token).ConfigureAwait(false);
@@ -105,6 +184,7 @@ internal sealed partial class PluginSession(PluginSlot slot)
         PluginUi? ui = null;
         try
         {
+            _pid = wire.Job.Pid;
             _online = true;
             PluginUi.Changed("plugin", "online", slot.Manifest.Id);
             if (slot.Manifest.HasDsp) slot.Host.RefreshEffects();
@@ -211,6 +291,7 @@ internal sealed partial class PluginSession(PluginSlot slot)
             PluginUi.Changed("plugin", "offline", slot.Manifest.Id);
             if (slot.Manifest.HasDsp) slot.Host.RefreshEffects();
             ui?.Disconnect();
+            Volatile.Write(ref _lifetime, null);
             _out.Writer.TryComplete();
             lifetime.Cancel();
             foreach (var call in _pending.Values) call.TrySetResult(new("result", Text:"offline"));
@@ -244,7 +325,13 @@ internal sealed partial class PluginSession(PluginSlot slot)
             {
                 await foreach (var message in _out.Reader.ReadAllAsync(token).ConfigureAwait(false))
                 {
-                    if (message.Data is { } data)
+                    if (message.Key is { } key)
+                    {
+                        PluginFrame? latest;
+                        lock (_out) _latest!.Remove(key, out latest);
+                        await wire.WriteAsync(latest!, token).ConfigureAwait(false);
+                    }
+                    else if (message.Data is { } data)
                     {
                         Interlocked.Add(ref _queuedBytes, -data.Length);
                         await wire.WriteBytesAsync(data, token).ConfigureAwait(false);

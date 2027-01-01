@@ -243,24 +243,32 @@ internal sealed partial class PluginHost
         return "error: invalid_arguments";
     }
 
+    internal static PluginMicMute ReadMicMute(Endpoint[] mics, Func<string, bool> read)
+    {
+        int muted = mics.Count(d => read(d.Id));
+        return new(mics.Length > 0 && muted == mics.Length, mics.Length, muted);
+    }
+
     private string HandleMicMute(string[] args, bool json)
     {
-        if (args.Length == 0)
+        try
         {
-            var mics = ProductAudio.Microphones();
-            int mutedCount = mics.Count(d => { try { return _audio.Volume(Flow.Capture, d.Id).Muted; } catch { return false; } });
-            bool allMuted = mics.Length > 0 && mutedCount == mics.Length;
-            return json
-                ? JsonSerializer.Serialize(new PluginMicMute(allMuted, mics.Length, mutedCount), PluginJson.Default.PluginMicMute)
-                : (allMuted ? "true" : "false");
+            PluginMicMute state;
+            if (args.Length == 0)
+                state = ReadMicMute(ProductAudio.Microphones(), id => _audio.Volume(Flow.Capture, id).Muted);
+            else
+            {
+                bool? target = args[0] switch { "true" => true, "false" => false, "toggle" => null, _ => throw new ArgumentException() };
+                bool muted = _audio.GlobalMicMute(target, out int count);
+                state = new(muted, count, muted ? count : 0);
+            }
+            return json ? JsonSerializer.Serialize(state, PluginJson.Default.PluginMicMute) : state.Muted ? "true" : "false";
         }
-        bool? target = args[0].ToLowerInvariant() switch { "true" => true, "false" => false, "toggle" => null, _ => throw new ArgumentException() };
-        bool result = _audio.GlobalMicMute(target);
-        var finalMics = ProductAudio.Microphones();
-        int finalMuted = finalMics.Count(d => { try { return _audio.Volume(Flow.Capture, d.Id).Muted; } catch { return false; } });
-        return json
-            ? JsonSerializer.Serialize(new PluginMicMute(result, finalMics.Length, finalMuted), PluginJson.Default.PluginMicMute)
-            : (result ? "true" : "false");
+        catch (Exception ex) when (ex is InvalidOperationException or System.Runtime.InteropServices.COMException)
+        {
+            ExceptionDiagnostics.RecordRateLimited("Plugins.MicMute", ex);
+            return args.Length == 0 ? "error: mic_state_unavailable" : "error: mic_write_unverified";
+        }
     }
 
     private async Task<string> HandleAutoRestoreAsync(string[] args, bool json)

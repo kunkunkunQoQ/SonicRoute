@@ -55,6 +55,17 @@ internal sealed partial class PluginUi
         return map.ToDictionary(p => p.Key, p => p.Value.ToArray(), StringComparer.Ordinal);
     }
 
+    internal static (string Key, string Kind) TapTarget(PluginManifest manifest, string value)
+    {
+        if (value == "default") return (value, "default");
+        var key = PluginCapture.Key(value);
+        PluginManifest.Check(key != "system");
+        var kind = key[..key.IndexOf(':')];
+        PluginManifest.Check(kind == "device" || kind == "capture" && manifest.Grants.Contains("audio.capture") ||
+            kind is "app" or "group" && manifest.Grants.Contains("audio.apps"));
+        return (key, kind);
+    }
+
     private void Tap(PluginFrame f)
     {
         PluginManifest.Check(Has("audio.analysis") && f.Node != null &&
@@ -65,15 +76,16 @@ internal sealed partial class PluginUi
         }
         else
         {
-            var key = PluginCapture.Key(f.Value);
+            var (key, kind) = TapTarget(slot.Manifest, f.Value);
             bool background = f.Ui?.Flag("background") == true;
-            PluginManifest.Check((key.StartsWith("device:", StringComparison.Ordinal) ||
-                key.StartsWith("capture:", StringComparison.Ordinal) && Has("audio.capture")) &&
-                (!background || Has("audio.background")));
-            string kind = key.StartsWith("capture:", StringComparison.Ordinal) ? "capture" : "device";
-            string rawId = key[(kind.Length + 1)..];
-            string label = PluginDisplay.ResolveDevice(rawId, slot.Host.Config, refresh: false);
-            var sink = new PluginSink(slot.Address(slot.Manifest.Nodes.First(n => n.Id == f.Node)), new(key, kind, label), allowInternal: true);
+            PluginManifest.Check(!background || Has("audio.background"));
+            string label = kind is "capture" or "device"
+                ? PluginDisplay.ResolveDevice(key[(kind.Length + 1)..], slot.Host.Config, refresh: false) : key;
+            var sink = new PluginSink(slot.Address(slot.Manifest.Nodes.First(n => n.Id == f.Node)), new(key, kind, label), allowInternal: true)
+            {
+                Raw = f.Ui?.Flag("raw") == true,
+                ReportHealth = f.Ui?.Flag("health") == true
+            };
             if (_taps.Remove(f.Node, out var old)) old.Sink.Dispose();
             _taps[f.Node] = (key, sink, background);
         }
@@ -105,7 +117,6 @@ internal sealed partial class PluginUi
                     visible = true;
                     foreach (var (key, fft) in view.Tree.AudioTargets) Add(key, fft, 60);
                 }
-            foreach (var tap in client._taps.Values) if (visible || tap.Background) Add(new(tap.Key), false, 20);
             var sub = client._sub;
             bool spectrum = sub.Topics.Contains("audio.fft");
             if ((visible || sub.Background) && (spectrum || sub.Topics.Contains("audio.meter")))
@@ -119,13 +130,13 @@ internal sealed partial class PluginUi
                 telemetryHz = Math.Max(telemetryHz, Math.Clamp(sub.Hz, 1, 60));
             }
         }
-        if (demand == null && !telemetryDemand)
+        var taps = SnapshotTaps();
+        if (demand == null && !telemetryDemand && taps.Count == 0)
         {
             _analysis?.Dispose();
             _analysis = null;
             return;
         }
-        var taps = SnapshotTaps();
         var host = _clients!.First(c => c.Online && c.Host != null).Host;
         (_analysis ??= new PluginAnalysis(host)).Update(demand ?? [], taps, telemetryDemand ? telemetryHz : 0);
     }
@@ -384,19 +395,40 @@ internal sealed class PluginAnalysis : IDisposable
     private volatile IReadOnlyDictionary<AnalysisTarget, Track> _trackSnapshot = new Dictionary<AnalysisTarget, Track>();
     private readonly Dictionary<string, PluginCapture> _streams = [];
     private Dictionary<string, PluginSink[]> _taps = [];
+    private readonly Dictionary<string, PluginMix> _mixes = [];
+    private (PluginMix Bus, PluginSink[] Sinks)[] _mixPlan = [];
+    private readonly Func<Action, IDisposable> _watchDevices;
+    private readonly Func<string?> _readDefault;
+    private IDisposable? _deviceWatch;
+    private string? _default;
+    private int _defaultRequest;
+    private bool _following;
     private Complex[] _fft = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly AutoResetEvent _wake = new(false);
-    private readonly Task _worker;
+    private Task? _worker;
+    internal bool WorkerStarted => _worker != null;
     private int _telemetryPeriodMs;
     private long _reconcile;
     private int _uiInvalidatePending;
     private volatile bool _disposed;
 
-    internal PluginAnalysis(ApplicationHost? host)
+    internal PluginAnalysis(ApplicationHost? host, Func<Action, IDisposable>? watchDevices = null,
+        Func<string?>? readDefault = null)
     {
         _host = host;
-        _worker = Task.Factory.StartNew(WorkerLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        _watchDevices = watchDevices ?? ProductAudio.WatchDevices;
+        _readDefault = readDefault ?? (() => ProductAudio.DefaultEndpoint(Native.Audio.Flow.Render)?.Id);
+    }
+
+    private void WatchEndpoints(bool needed)
+    {
+        try
+        {
+            if (needed) _deviceWatch ??= _watchDevices(DeviceChanged);
+            else Interlocked.Exchange(ref _deviceWatch, null)?.Dispose();
+        }
+        catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.EndpointWatch", ex); }
     }
 
     internal Track? GetTrack(AnalysisTarget key) => _trackSnapshot.GetValueOrDefault(key);
@@ -407,6 +439,15 @@ internal sealed class PluginAnalysis : IDisposable
         {
             if (_disposed) return;
             _taps = taps;
+            bool follow = taps.ContainsKey("default");
+            // Switching the default endpoint does not require a WM_DEVICECHANGE.
+            // Subscribe before the first read, sharing the existing Core Audio hub.
+            static bool Endpoint(string key) => key.StartsWith("device:", StringComparison.Ordinal) ||
+                key.StartsWith("capture:", StringComparison.Ordinal);
+            WatchEndpoints(follow || taps.Keys.Any(Endpoint) || demand.Keys.Any(k => Endpoint(k.Key)));
+            if (follow && !_following) ResolveDefault();
+            if (!follow) { ++_defaultRequest; _default = null; }
+            _following = follow;
             _telemetryPeriodMs = telemetryHz > 0 ? Math.Max(16, 1000 / telemetryHz) : 0;
             int size = 0;
             foreach (var old in _tracks.Keys.Except(demand.Keys).ToArray()) _tracks.Remove(old);
@@ -420,8 +461,41 @@ internal sealed class PluginAnalysis : IDisposable
             if (_fft.Length < size) _fft = new Complex[size];
             _trackSnapshot = new Dictionary<AnalysisTarget, Track>(_tracks);
             ReconcileLocked();
+            if (_tracks.Count != 0 || _telemetryPeriodMs > 0 || _mixes.Count != 0)
+                _worker ??= Task.Factory.StartNew(WorkerLoop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
         }
         try { _wake.Set(); } catch (ObjectDisposedException) { }
+    }
+
+    internal void DeviceChanged()
+    {
+        lock (_gate)
+        {
+            if (_disposed) return;
+            foreach (var stream in _streams.Values) stream.DeviceChanged();
+            if (_following) ResolveDefault();
+        }
+    }
+
+    private void ResolveDefault()
+    {
+        int request = ++_defaultRequest;
+        _ = Task.Run(() =>
+        {
+            try
+            {
+                var id = _readDefault();
+                lock (_gate)
+                {
+                    if (_disposed || request != _defaultRequest) return;
+                    var target = id == null ? null : "device:" + id;
+                    if (_default == target) return;
+                    _default = target;
+                    ReconcileLocked();
+                }
+            }
+            catch (Exception ex) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Default", ex); }
+        });
     }
 
     private void ReconcileLocked()
@@ -435,12 +509,45 @@ internal sealed class PluginAnalysis : IDisposable
             foreach (string source in track.Inputs)
                 if (!source.StartsWith("group:", StringComparison.Ordinal)) requested.Add(source);
         }
+        var history = _taps.Count == 0 ? requested : new HashSet<string>(requested);
+        foreach (string key in _mixes.Keys.Except(_taps.Keys).ToArray())
+            if (_mixes.Remove(key, out var removed)) removed.Dispose();
+        HashSet<string>? members = null;
+        foreach (var (key, sinks) in _taps)
+        {
+            if (key == "default")
+            {
+                if (_default != null) requested.Add(_default);
+                else foreach (var sink in sinks) sink.Report("offline", 0);
+            }
+            else if (key.StartsWith("group:", StringComparison.Ordinal))
+            {
+                if (!_mixes.TryGetValue(key, out var bus)) _mixes.Add(key, bus = new(key));
+                bus.Members = _host?.Audio.Groups.AnalysisMembers(key[6..]) ?? bus.Members;
+                (members ??= []).UnionWith(bus.Members);
+                foreach (var sink in sinks) sink.Report(bus.Members.Length == 0 ? "offline" : "ready", 0);
+            }
+            else requested.Add(key);
+        }
+        if (members != null) requested.UnionWith(members);
         foreach (string key in _streams.Keys.Except(requested).ToArray())
             if (_streams.Remove(key, out var stream)) stream.Dispose();
         foreach (string key in requested)
             if (!_streams.ContainsKey(key)) _streams.Add(key, new(key));
         foreach (var (key, stream) in _streams)
-            stream.Taps = _taps.TryGetValue(key, out var list) ? list : [];
+        {
+            stream.KeepHistory = history.Contains(key);
+            if (members?.Contains(key) == true) stream.MixInput ??= new();
+            else stream.MixInput = null;
+            var sinks = _taps.GetValueOrDefault(key) ?? [];
+            if (key == _default && _taps.TryGetValue("default", out var follow))
+                sinks = sinks.Length == 0 ? follow : [.. sinks, .. follow];
+            stream.Taps = sinks;
+            foreach (var sink in sinks) sink.Report(stream.Health, stream.Recoveries);
+        }
+        foreach (var bus in _mixes.Values)
+            bus.Inputs = bus.Members.Select(id => _streams[id].MixInput!).ToArray();
+        _mixPlan = _mixes.Select(pair => (pair.Value, _taps[pair.Key])).ToArray();
         PluginCapture.Attach(_streams);
     }
 
@@ -457,15 +564,18 @@ internal sealed class PluginAnalysis : IDisposable
                 long now = Environment.TickCount64;
                 int waitMs = 100;
                 bool anyChanged = false;
+                (PluginMix Bus, PluginSink[] Sinks)[] plan;
                 lock (_gate)
                 {
                     if (_disposed) break;
+                    if (_tracks.Count == 0 && _telemetryPeriodMs == 0 && _mixes.Count == 0) waitMs = Timeout.Infinite;
                     if (now >= _reconcile)
                     {
                         _reconcile = now + 500;
-                        if (_tracks.Keys.Any(k => k.Key.StartsWith("group:", StringComparison.Ordinal) || k.Key.StartsWith("plugin:", StringComparison.Ordinal)))
+                        if (_mixes.Count != 0 || _tracks.Keys.Any(k => k.Key.StartsWith("group:", StringComparison.Ordinal) || k.Key.StartsWith("plugin:", StringComparison.Ordinal)))
                             ReconcileLocked();
                     }
+                    plan = _mixPlan;
                     if (_telemetryPeriodMs > 0) waitMs = Math.Min(waitMs, _telemetryPeriodMs);
                     foreach (var track in _tracks.Values)
                     {
@@ -486,6 +596,13 @@ internal sealed class PluginAnalysis : IDisposable
                         if (track.Changed) anyChanged = true;
                     }
                 }
+                // Never execute third-party DSP under the analysis/owner lock.
+                foreach (var (bus, sinks) in plan)
+                {
+                    if (bus.Inputs.Length == 0) continue;
+                    bus.Pump(sinks, PluginMixInput.Now);
+                    waitMs = Math.Min(waitMs, 10);
+                }
                 bool needUi = PluginUi.PublishAnalysisBackground(this, now);
                 if (anyChanged && needUi && _host != null && Interlocked.CompareExchange(ref _uiInvalidatePending, 1, 0) == 0)
                 {
@@ -499,7 +616,7 @@ internal sealed class PluginAnalysis : IDisposable
                     }
                 }
                 if (_stop.IsCancellationRequested) break;
-                WaitHandle.WaitAny(handles, Math.Clamp(waitMs, 1, 100));
+                WaitHandle.WaitAny(handles, waitMs);
             }
         }
         finally
@@ -571,11 +688,15 @@ internal sealed class PluginAnalysis : IDisposable
         _disposed = true;
         try { _stop.Cancel(); } catch (ObjectDisposedException) { }
         try { _wake.Set(); } catch (ObjectDisposedException) { }
-        try { _worker.Wait(1000); } catch { }
+        if (_worker == null) { _wake.Dispose(); _stop.Dispose(); }
+        else try { _worker.Wait(1000); } catch { }
         lock (_gate)
         {
+            WatchEndpoints(false);
             foreach (var stream in _streams.Values) stream.Dispose();
             _streams.Clear();
+            foreach (var bus in _mixes.Values) bus.Dispose();
+            _mixes.Clear();
             _tracks.Clear();
             _trackSnapshot = new Dictionary<AnalysisTarget, Track>();
         }

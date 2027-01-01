@@ -12,8 +12,13 @@ internal sealed partial class PluginHost
     internal PluginPreset[] Presets()
     {
         string path = Files.Presets;
-        PluginFiles.Safe(path);
         if (!File.Exists(path)) return [];
+        return ReadPresets(path);
+    }
+
+    private static PluginPreset[] ReadPresets(string path)
+    {
+        PluginFiles.Safe(path);
         PluginManifest.Check(new FileInfo(path).Length <= 8 * 1024 * 1024);
         var presets = JsonSerializer.Deserialize(File.ReadAllBytes(path), PluginJson.Default.PluginPresetArray);
         PluginManifest.Check(presets is { Length: <= 256 } && presets.All(p => p != null &&
@@ -30,6 +35,32 @@ internal sealed partial class PluginHost
                     inst.Parameters is { Count: <= 256 } && inst.Parameters.All(k => PluginManifest.Identifier(k.Key) && k.Value is { Length: <= 128 })) &&
                 kv.Value.Select(inst => inst.Id).Distinct().Count() == kv.Value.Length))));
         return presets;
+    }
+
+    internal void ExportPreset(string name, string path)
+    {
+        PluginManifest.Check(path.EndsWith(".srpreset", StringComparison.OrdinalIgnoreCase));
+        PluginFiles.Safe(path);
+        var preset = Presets().Single(p => p.Name == name);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes([preset], PluginJson.Default.PluginPresetArray);
+        ConfigurationFiles.WriteAtomic(path, s => s.Write(bytes));
+    }
+
+    internal string ImportPreset(string path)
+    {
+        PluginManifest.Check(path.EndsWith(".srpreset", StringComparison.OrdinalIgnoreCase));
+        var incoming = ReadPresets(path);
+        var list = Presets().ToList();
+        PluginManifest.Check(incoming.Length == 1 && list.Count < 256);
+        var preset = incoming[0];
+        // Import stores data only. Applying still requires an explicit Load
+        // against the currently enabled DSPs and their capture permissions.
+        string name = preset.Name;
+        for (int i = 2; list.Any(p => p.Name == name); ++i)
+            name = preset.Name[..Math.Min(86, preset.Name.Length)] + $" ({i})";
+        list.Add(preset with { Name = name });
+        WritePresets(list);
+        return name;
     }
 
     internal void SavePreset(string name, bool remove = false)
@@ -58,6 +89,11 @@ internal sealed partial class PluginHost
             }
             list.Add(new(name, chain, instances));
         }
+        WritePresets(list);
+    }
+
+    private void WritePresets(List<PluginPreset> list)
+    {
         var bytes = JsonSerializer.SerializeToUtf8Bytes(list.ToArray(), PluginJson.Default.PluginPresetArray);
         PluginManifest.Check(bytes.Length <= 8 * 1024 * 1024);
         ConfigurationFiles.WriteAtomic(Files.Presets, s => s.Write(bytes));

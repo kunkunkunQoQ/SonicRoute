@@ -271,7 +271,7 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
         ResolveDynamicOptions(tree);
         return _cachedSegments;
     }
-    internal bool IsInteractive => Type is "button" or "toggle" or "slider" or "range_slider" or "knob" or "segmented" or "select" or
+    internal bool IsInteractive => Type is "timeline" or "equalizer" or "button" or "toggle" or "slider" or "range_slider" or "knob" or "segmented" or "select" or
         "text_input" or "hotkey_recorder" or "color_picker" or "device_picker" or "app_picker" or "file_picker" or
         "accent_button" or "secondary_button" or "icon_button" or "checkbox" or "radio" or "settings_switch" or
         "volume_slider" or "value_slider" or "numeric" or "search" or "folder_picker" or "group_picker" or "menu_button" or "tabs";
@@ -306,7 +306,7 @@ internal sealed class UiElement(JsonElement data, JsonElement style, string type
     internal float Size(string name, float fallback = 0) => Style.Num(name, Data.Num(name, fallback));
     internal float Margin => Size("margin");
     internal float Weight => Size("weight", Type == "spacer" ? 1 : 0);
-    internal float Natural => Type is "canvas" or "spectrum" or "curve" ? 110 : Type is "dock_rail" or "reorder_list" ? 160 : Type == "divider" ? 1 : Type == "collapsible" ? 34 : 32;
+    internal float Natural => Type is "canvas" or "spectrum" or "curve" or "chart" or "equalizer" ? 110 : Type is "dock_rail" or "reorder_list" ? 160 : Type == "divider" ? 1 : Type == "collapsible" ? 34 : 32;
     internal float Height => Size("height", Measured > 0 ? Measured : Natural) + 2 * Margin;
     internal string Value(PluginUiTree tree, string context) => Bind != "" && tree.State.TryGetValue(Bind, out var value)
         ? value : Text.Length > 0 ? UiData.Substitute(Text, context) : Data.Str("value");

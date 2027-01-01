@@ -28,6 +28,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         "ui.modify_existing" => L10n.T("Plugin.ModifyAccess"),
         "ui.visuals" => L10n.T("Plugin.VisualAccess"),
         "events.subscribe" => L10n.T("Plugin.EventsAccess"),
+        "audio.apps" => L10n.T("Plugin.SourceAccess"),
         "audio.capture" => L10n.T("Plugin.CaptureAccess"),
         "audio.background" => L10n.T("Plugin.BackgroundAccess"),
         "plugins.connect" => L10n.T("Plugin.Peers"),
@@ -56,6 +57,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
     public void OnDeactivated()
     {
         _active = false;
+        CloseCatalog();
         _refresh?.Dispose();
         _refresh = null;
         _preview = null;
@@ -79,7 +81,12 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         if (_busy) { actions.ShowNotice(L10n.T("Plugin.ImportBusy")); return; }
         _report = null;
         _scroll.Offset = 0;
-        var batch = host.ImportAsync(paths);
+        CloseCatalog();
+        FinishImport(host, host.ImportAsync(paths));
+    }
+
+    private void FinishImport(PluginHost host, Task<PluginImport> batch)
+    {
         Work(() => batch, completed: () =>
         {
             var result = batch.GetAwaiter().GetResult();
@@ -171,8 +178,14 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             using var launcher = Process.Start(new ProcessStartInfo("https://github.com/kunkunkunQoQ/SonicRoute-Plugins")
                 { UseShellExecute = true });
         })));
+        Button("plugins.catalog", _catalog == null ? "Plugin.Catalog" : "Window.Close", () =>
+        {
+            if (_catalog == null) BrowseCatalog(host);
+            else CloseCatalog();
+        });
+        if (_catalog != null) Button("plugins.catalog.refresh", "Plugin.CatalogCheck", () => BrowseCatalog(host));
         y += 41;
-        if (slots.Length > 0)
+        if (slots.Length > 0 || _catalog != null)
         {
             float filterW = Math.Min(260, width * 0.48f);
             float searchW = Math.Max(100, width - filterW - 8);
@@ -187,16 +200,29 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
                 _scroll.Offset = 0;
                 actions.Invalidate();
             }, maxLength: 64);
-            string[] filterLabels = [L10n.T("Plugin.FilterAll"), L10n.T("Plugin.Enable"), L10n.T("Plugin.Disabled"), "DSP"];
-            float fx = searchBox.Right + 8;
-            float fw = (filterW - 12) / 4f;
-            for (int fi = 0; fi < filterLabels.Length; fi++)
+            if (_catalog != null)
             {
-                int captured = fi;
-                string fid = "plugins.filter." + fi;
-                var fRect = new UiRect(fx + fi * (fw + 4), y, fw, 30);
-                UiPrimitives.DrawSecondaryButton(g, t, hit, fid, fRect, filterLabels[fi], !_busy, 11.5f, active: _filter == fi);
-                _clicks[fid] = () => { _filter = captured; _scroll.Offset = 0; actions.Invalidate(); };
+                var categories = _catalog.Select(c => c.Category).Distinct().Order().ToArray();
+                var category = new UiRect(searchBox.Right + 8, y, filterW, 30);
+                const string categoryKey = "plugins.catalog.category";
+                UiPrimitives.DrawComboBox(g, t, hit, categoryKey, category, _category ?? L10n.T("Plugin.FilterAll"), enabled: !_busy);
+                _clicks[categoryKey] = () => actions.ShowCombo(category,
+                    [new ComboChoice("", L10n.T("Plugin.FilterAll")), .. categories.Select(k => new ComboChoice(k, k))],
+                    _category ?? "", c => { _category = c.Key == "" ? null : c.Key; _scroll.Offset = 0; actions.Invalidate(); });
+            }
+            else
+            {
+                string[] filterLabels = [L10n.T("Plugin.FilterAll"), L10n.T("Plugin.Enable"), L10n.T("Plugin.Disabled"), "DSP"];
+                float fx = searchBox.Right + 8;
+                float fw = (filterW - 12) / 4f;
+                for (int fi = 0; fi < filterLabels.Length; fi++)
+                {
+                    int captured = fi;
+                    string fid = "plugins.filter." + fi;
+                    var fRect = new UiRect(fx + fi * (fw + 4), y, fw, 30);
+                    UiPrimitives.DrawSecondaryButton(g, t, hit, fid, fRect, filterLabels[fi], !_busy, 11.5f, active: _filter == fi);
+                    _clicks[fid] = () => { _filter = captured; _scroll.Offset = 0; actions.Invalidate(); };
+                }
             }
             y += 38;
         }
@@ -243,37 +269,45 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             hit.DescribeText("plugins.error", error, host.Error);
             y = error.Bottom + 10;
         }
-        if (slots.Length == 0)
+        if (_catalog != null)
         {
-            string hint = _busy ? L10n.T("Tray.Loading") : L10n.T("Plugin.Drop") + "\n" + L10n.T("Plugin.Empty");
-            var card = new UiRect(x, y, width, 90 + UiPrimitives.MeasureWrappedTextHeight(hint, 13, width - 40));
-            UiPrimitives.DrawCard(g, t, card);
-            g.DrawIcon(UiIcon.Plugins, new(card.CenterX - 13, y + 22, 26, 26), t.Accent);
-            g.DrawText(hint, card.Deflate(20, 60, 20, 20), t.TextSecondary, 13, 400, UiTextAlign.Center, wrap: true);
-            hit.DescribeText("plugins.empty", card, hint);
-            y = card.Bottom;
-        }
-        else if (_report == null)
-        {
-            string hint = L10n.T(_busy ? "Tray.Loading" : "Plugin.Drop");
-            var row = new UiRect(x, y, width, UiPrimitives.MeasureWrappedTextHeight(hint, 12, width));
-            g.DrawText(hint, row, t.TextSecondary, 12, wrap: true);
-            hit.DescribeText("plugins.drop", row, hint);
-            y = row.Bottom + 10;
-        }
-        y = Chain(g, t, hit, host, x, y, width);
-        var visibleSlots = slots.Where(MatchesFilter).OrderBy(s => s.Manifest.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
-        if (slots.Length > 0 && visibleSlots.Length == 0)
-        {
-            string none = L10n.T("Plugin.NoMatch");
-            var row = new UiRect(x, y, width, 34);
-            g.DrawText(none, row, t.TextSecondary, 13, 400, UiTextAlign.Center);
-            hit.DescribeText("plugins.nomatch", row, none);
-            y = row.Bottom + 10;
+            _reorder.ClearRows();
+            y = DrawCatalog(g, t, hit, host, x, y, width);
         }
         else
         {
-            foreach (var slot in visibleSlots) y = Card(g, t, hit, slot, x, y, width) + 10;
+            if (slots.Length == 0)
+            {
+                string hint = _busy ? L10n.T("Tray.Loading") : L10n.T("Plugin.Drop") + "\n" + L10n.T("Plugin.Empty");
+                var card = new UiRect(x, y, width, 90 + UiPrimitives.MeasureWrappedTextHeight(hint, 13, width - 40));
+                UiPrimitives.DrawCard(g, t, card);
+                g.DrawIcon(UiIcon.Plugins, new(card.CenterX - 13, y + 22, 26, 26), t.Accent);
+                g.DrawText(hint, card.Deflate(20, 60, 20, 20), t.TextSecondary, 13, 400, UiTextAlign.Center, wrap: true);
+                hit.DescribeText("plugins.empty", card, hint);
+                y = card.Bottom;
+            }
+            else if (_report == null)
+            {
+                string hint = L10n.T(_busy ? "Tray.Loading" : "Plugin.Drop");
+                var row = new UiRect(x, y, width, UiPrimitives.MeasureWrappedTextHeight(hint, 12, width));
+                g.DrawText(hint, row, t.TextSecondary, 12, wrap: true);
+                hit.DescribeText("plugins.drop", row, hint);
+                y = row.Bottom + 10;
+            }
+            y = Chain(g, t, hit, host, x, y, width);
+            var visibleSlots = slots.Where(MatchesFilter).OrderBy(s => s.Manifest.Title, StringComparer.CurrentCultureIgnoreCase).ToArray();
+            if (slots.Length > 0 && visibleSlots.Length == 0)
+            {
+                string none = L10n.T("Plugin.NoMatch");
+                var row = new UiRect(x, y, width, 34);
+                g.DrawText(none, row, t.TextSecondary, 13, 400, UiTextAlign.Center);
+                hit.DescribeText("plugins.nomatch", row, none);
+                y = row.Bottom + 10;
+            }
+            else
+            {
+                foreach (var slot in visibleSlots) y = Card(g, t, hit, slot, x, y, width) + 10;
+            }
         }
         hit.PopClip();
         g.PopClip();
@@ -284,7 +318,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
         _scroll.Draw(g, t, hit, "plugins.scroll", _viewport);
 
         // Read only live counters. Hiding the page cancels the pending one-shot.
-        if (_refresh == null && !host.SafeMode && slots.Any(s => s.Enabled && s.Manifest.Ui == null))
+        if (_catalog == null && _refresh == null && !host.SafeMode && slots.Any(s => s.Enabled && s.Manifest.Ui == null))
             _refresh = actions.Host.ScheduleOnce(TimeSpan.FromSeconds(1), () =>
             {
                 _refresh = null;
@@ -378,7 +412,7 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             if (slot.Journal.Tail(4, preview: 320) is { Length: > 0 } log) info += "\n" + log;
             if (slot.State.LastError is { Length: > 0 } error) info += "\n" + L10n.T("Plugin.LastError") + "  " + error;
             details = new(left, bottom, inner, UiPrimitives.MeasureWrappedTextHeight(info, 12, inner));
-            int rows = 1 + (m.SettingsSchema?.Length ?? 0) + (native ? 2 + (slot.State.Instances?.Length ?? 0) : 0) + (!slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
+            int rows = 2 + (m.SettingsSchema?.Length ?? 0) + (native ? 2 + (slot.State.Instances?.Length ?? 0) : 0) + (!slot.Host.SafeMode && m.DriverInstaller != null ? 1 : 0);
             bottom = details.Bottom + 16 + (rows + (dsp?.Fields.Length ?? 0)) * 38 + (preview != null ? 110 : 0);
             if (pages.Length > 0) bottom += 28 + pages.Length * 38;
         }
@@ -457,12 +491,17 @@ internal sealed partial class PluginsPageView(IViewHostActions actions) : IViewP
             float avail = box.X - btnX - 10;
             if (avail >= 36)
                 g.DrawText(label, new(btnX + 4, row.Y, avail, row.Height), t.TextSecondary, 12);
-            Switch(g, t, hit, id + "watch", box, slot.State.WatchSource, label, () =>
+            Switch(g, t, hit, id + "watch", box, slot.State.WatchSource && !slot.State.VersionLocked, label, () =>
             {
                 if (slot.State.WatchSource || NativeDialogs.Confirm(actions.OwnerWindow.Handle, m.Title, L10n.T("Plugin.WatchConfirm") + "\n" + source))
                     Work(() => slot.Host.ManageAsync(() => { slot.ToggleWatch(); return Task.CompletedTask; }), slot);
-            });
+            }, available: !slot.State.VersionLocked);
         }
+        row = row.Offset(0, 38);
+        string pin = L10n.T("Plugin.Pin") + "  ·  " + m.Version;
+        g.DrawText(pin, row.Deflate(0, 0, 56, 0), t.TextSecondary, 12);
+        Switch(g, t, hit, id + "pin", new(row.Right - 42, row.Y, 42, 30), slot.State.VersionLocked, pin,
+            () => Work(() => slot.Host.ManageAsync(() => { slot.ToggleLock(); return Task.CompletedTask; }), slot));
         row = row.Offset(0, 38);
         if (pages.Length > 0) row = NavigationSettings(g, t, hit, pages, row);
         if (m.SettingsSchema is { Length: > 0 } schema)

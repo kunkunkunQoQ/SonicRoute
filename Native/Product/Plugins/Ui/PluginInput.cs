@@ -417,7 +417,7 @@ internal sealed partial class PluginInput(LayeredWindow window)
         if (n.Type == "reorder_list" && (n.Children.Count == 0 || h.Region == "@grip") &&
             n.MotionFor(h.Context).List?.Move(p.Y) == true) window.Invalidate();
         float u = Math.Clamp(p.X / h.Bounds.Width, 0, 1), v = Math.Clamp(1 - p.Y / h.Bounds.Height, 0, 1);
-        if (n.Type is "knob" or "slider" or "volume_slider" or "value_slider")
+        if (n.Type is "knob" or "timeline" or "slider" or "volume_slider" or "value_slider")
         {
             var (min, max, step, log) = SliderRange(n.Data);
             float ratio;
@@ -434,7 +434,8 @@ internal sealed partial class PluginInput(LayeredWindow window)
             {
                 if (n.Type is "volume_slider" or "value_slider" || n.Type == "slider" && n.Style.ValueKind == JsonValueKind.Undefined)
                     u = Math.Clamp((p.X - 14) / Math.Max(1, h.Bounds.Width - 28), 0, 1);
-                ratio = n.Data.Flag("vertical") ? v : u;
+                ratio = n.Type == "timeline" ? Math.Clamp((p.X - 6) / Math.Max(1, h.Bounds.Width - 12), 0, 1) :
+                    n.Data.Flag("vertical") ? v : u;
             }
             h.Change(UiData.F(RatioToValue(ratio, min, max, step, log)));
         }
@@ -457,10 +458,15 @@ internal sealed partial class PluginInput(LayeredWindow window)
                 h.Change($"{UiData.F(lo)},{UiData.F(hi)}");
             }
         }
-        if (n.Type == "curve")
+        if (n.Type is "curve" or "equalizer")
         {
             var points = Curve(n.Value(h.View.Tree, h.Context));
-            if (_point < 0) _point = (int)Math.Round(u * (points.Length - 1));
+            if (n.Type == "equalizer")
+            {
+                if (_point < 0) _point = (int)(Math.Clamp((p.X - 6) / Math.Max(1, h.Bounds.Width - 12), 0, 1) * points.Length);
+                v = Math.Clamp(1 - (p.Y - 3) / Math.Max(1, h.Bounds.Height - 6), 0, 1);
+            }
+            else if (_point < 0) _point = (int)Math.Round(u * (points.Length - 1));
             points[Math.Min(points.Length - 1, _point)] = v;
             h.Change(string.Join(",", points.Select(UiData.F)));
         }

@@ -241,13 +241,27 @@ internal sealed class PluginFiles(string root)
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
+    private string LockPath(string id) => Path.Combine(root, "locks", id);
+    internal void LockVersion(string id, bool enabled)
+    {
+        PluginManifest.Check(PluginManifest.Identifier(id));
+        string path = LockPath(id);
+        Safe(path);
+        if (!enabled) { if (File.Exists(path)) File.Delete(path); return; }
+        Create(Path.GetDirectoryName(path)!);
+        ConfigurationFiles.WriteAtomic(path, static _ => { });
+    }
+
     internal PluginState Load(string id)
     {
         string file = StatePath(id);
         Safe(file);
-        if (!File.Exists(file)) return new();
+        bool locked = File.Exists(LockPath(id));
+        if (!File.Exists(file)) return new() { VersionLocked = locked };
         PluginManifest.Check(new FileInfo(file).Length <= 8 * 1024 * 1024);
-        return JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginState) ?? throw new InvalidDataException();
+        var state = JsonSerializer.Deserialize(File.ReadAllBytes(file), PluginJson.Default.PluginState) ?? throw new InvalidDataException();
+        state.VersionLocked = locked;
+        return state;
     }
 
     internal void Save(string id, PluginState state)
@@ -275,6 +289,7 @@ internal sealed class PluginFiles(string root)
         PluginManifest.Check(PluginManifest.Identifier(id));
         string directory = Resolve(Packages, id);
         Discard(directory);
+        LockVersion(id, false);
     }
 
     internal void ClearPrivateData(string id)

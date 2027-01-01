@@ -91,10 +91,11 @@ internal sealed partial class PluginHost : IDisposable
                 try
                 {
                     if (!PluginManifest.Identifier(id) || Slots.Any(s => s.Manifest.Id == id)) continue;
-                    if (!browse && Files.Load(id).Approval == null) continue;
-                    var slot = new PluginSlot(this, id);
+                    var state = browse ? null : Files.Load(id);
+                    if (!browse && state?.Approval == null) continue;
+                    var slot = new PluginSlot(this, id, state);
                     Slots = [.. Slots, slot];
-                    if (!SafeMode && slot.Enabled) await slot.SetAsync(true).ConfigureAwait(false);
+                    if (!SafeMode && slot.Enabled) await slot.SetAsync(true, restoring: true).ConfigureAwait(false);
                 }
                 catch (Exception e) { Error = id + " " + e.Message; }
             }
@@ -120,43 +121,7 @@ internal sealed partial class PluginHost : IDisposable
         return Task.CompletedTask;
     });
 
-    internal static bool Allowed(PluginManifest manifest, PluginFrame msg)
-    {
-        if (msg.Args is not { Length: <= 256 } args || args.Contains(null)) return false;
-        string? permission = msg.Verb switch
-        {
-            "status" or "devices" or "apps" or "current" or "default" or "outputs-get" => "control.read",
-            "diagnostics" or "hotkeys" when args.Length == 0 => "control.read",
-            "mirror-status" when args.Length == 1 => "control.read",
-            "rules" when args is [] or ["get", _] or ["history"] or ["history", _] => "control.read",
-            "rules" when args is ["enable" or "disable", _] => "control.write",
-            "auto-restore" when args is [] or ["list"] => "control.read",
-            "auto-restore" when args is ["release", _] => "control.write",
-            "mic-mute" when args.Length == 0 => "control.read",
-            "mic-mute" when args is ["true" or "false" or "toggle"] => "control.write",
-            "mirror-gain" when args.Length == 2 => "control.read",
-            "mirror-gain" when args.Length == 4 || args is [_, _, "toggle"] => "control.write",
-            "volume-links" when args is [] or ["list"] => "control.read",
-            "volume-links" when args is ["clear", _] or ["set", _, _, _, ..] => "control.write",
-            "route" or "volume" when args.Length == 2 => "control.read",
-            "group" when args is ["list"] or ["status", _] => "control.read",
-            "group" when args is ["outputs", _, _, ..] or ["level" or "mute" or "rename" or "add" or "remove" or "input", _, _]
-                or ["mirror", _, _, _, _] or ["create" or "delete", _] => "control.write",
-            "default-set" or "mute" or "volume" or "route" or "outputs-set" or "cycle-output" or "run-rule" => "control.write",
-#if SONICROUTE_PHONE
-            "bluetooth" when args is [] or ["status"] => "control.read",
-            "bluetooth" when args is ["enable" or "disable" or "refresh"] or ["connect" or "disconnect", _] or ["auto-reconnect", _, "true" or "false"] => "control.write",
-            "airplay" when args is [] or ["status"] => "control.read",
-            "airplay" when args is ["enable" or "disable" or "disconnect"] => "control.write",
-            "windows-link" when args is [] or ["status"] => "control.read",
-            "windows-link" when args is ["enable" or "disable"] or ["connect" or "disconnect", _] => "control.write",
-            "phone" when args is ["outputs"] => "control.read",
-            "phone" when args is ["stop-all"] => "control.write",
-#endif
-            _ => null
-        };
-        return permission != null && manifest.Grants.Contains(permission);
-    }
+    internal static bool Allowed(PluginManifest manifest, PluginFrame msg) => PluginCommands.Allowed(manifest, msg);
 
     internal async Task<string> ControlAsync(PluginManifest manifest, PluginFrame msg, CancellationToken token = default)
     {

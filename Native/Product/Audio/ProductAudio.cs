@@ -626,7 +626,9 @@ internal sealed partial class ProductAudio : IDisposable
         return CheckedMicrophones(snapshot.Items, snapshot.Current);
     }
 
-    internal bool GlobalMicMute(bool? set)
+    internal bool GlobalMicMute(bool? set) => GlobalMicMute(set, out _);
+
+    internal bool GlobalMicMute(bool? set, out int verifiedCount)
     {
         bool target;
         List<VolumeUpdate> updates = [];
@@ -652,6 +654,7 @@ internal sealed partial class ProductAudio : IDisposable
                 if (final.Length != devices.Length || devices.Any(d => !final.Any(f => Same(f.Id, d.Id))) ||
                     !final.All(d => VolumeCore(Flow.Capture, d.Id, 0, null, null, 0, false, out _).Muted == target))
                     throw new InvalidOperationException("Microphone state changed during operation.");
+                verifiedCount = final.Length;
             }
         }
         finally

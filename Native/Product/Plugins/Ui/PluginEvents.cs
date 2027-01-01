@@ -105,7 +105,11 @@ internal sealed partial class PluginUi
                     return true;
                 }
         if (s.Kind == ShellSignalKind.Foreground) PublishForeground(s.Window);
-        if (s.Kind == ShellSignalKind.Device) Snapshot("device", (long)s.Value);
+        if (s.Kind == ShellSignalKind.Device)
+        {
+            _analysis?.DeviceChanged();
+            Snapshot("device", (long)s.Value);
+        }
         return false;
     }
 

@@ -1,0 +1,24 @@
+{
+  "api": 1,
+  "id": "example.sdk",
+  "name": "SDK monitor",
+  "version": "1.0",
+  "runtime": "process",
+  "entry": "ProbeSdk.exe",
+  "permissions": [
+    "automation_action",
+    "audio_sink"
+  ],
+  "nodes": [
+    {
+      "id": "ping",
+      "kind": "automation_action",
+      "name": "Ping"
+    },
+    {
+      "id": "sink",
+      "kind": "audio_sink",
+      "name": "Monitor"
+    }
+  ]
+}

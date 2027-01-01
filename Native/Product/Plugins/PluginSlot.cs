@@ -18,6 +18,7 @@ internal sealed partial class PluginSlot
     private static long _nextOrder;
     internal long Order { get; private set; }
     internal long NextOsd;
+    internal int Restarts;
     internal volatile PluginSession? Session;
     internal volatile PluginUi? Declaration;
     internal TaskCompletionSource? Registered;
@@ -28,7 +29,7 @@ internal sealed partial class PluginSlot
     internal bool Online => Manifest.HasProcess ? Session?.Online == true : Dsp != null || Declaration?.Online == true;
     internal string Address(PluginNode node) => "plugin:" + Manifest.Id + "/" + node.Id;
 
-    internal PluginSlot(PluginHost host, string id)
+    internal PluginSlot(PluginHost host, string id, PluginState? restored = null)
     {
         Host = host;
         Files = host.Files;
@@ -36,7 +37,7 @@ internal sealed partial class PluginSlot
         _digest = Files.Digest(id);
         Manifest = PluginFiles.Read(DirectoryPath);
         PluginManifest.Check(Manifest.Id == id);
-        State = Files.Load(id);
+        State = restored ?? Files.Load(id);
         PluginManifest.Check(State.Settings != null && State.Sources != null && State.Outputs != null);
         foreach (var node in Manifest.Nodes.Where(n => n.Kind == "audio_sink" && !n.Internal))
             Levels[Address(node)] = new(this, Address(node));
@@ -133,7 +134,7 @@ internal sealed partial class PluginSlot
 
     // Called on the serialized management queue. Never hold a host lock while
     // waiting for a pipe reader, renderer or a native callback to drain.
-    internal async Task SetAsync(bool enable, bool shutdown = false, long order = 0)
+    internal async Task SetAsync(bool enable, bool shutdown = false, long order = 0, bool restoring = false)
     {
         if (enable && Host.SafeMode) throw new InvalidOperationException(L10n.T("Plugin.SafeMode"));
         if (!Manifest.HasProcess && Online) PluginUi.Changed("plugin", "offline", Manifest.Id);
@@ -166,7 +167,9 @@ internal sealed partial class PluginSlot
         State.Approval = null;
         Save();
         if (!enable) return;
-        Verify();
+        // A newly restored process already matched its approval on construction.
+        // SuperviseAsync still hashes immediately before every child launch.
+        if (!restoring || Manifest.Runtime != "process") Verify();
         Manifest.CheckCompatibility();
         var launch = Manifest.HasProcess ? PluginLaunch.For(PluginFiles.Resolve(DirectoryPath, Manifest.Entry), Manifest.Interpreter) : default;
         Files.Prepare(Manifest.Id);
@@ -272,6 +275,7 @@ internal sealed partial class PluginSlot
                 });
                 return;
             }
+            Interlocked.Increment(ref Restarts);
             try { await Task.Delay(failures * 500, token).ConfigureAwait(false); }
             catch (OperationCanceledException) { return; }
         }

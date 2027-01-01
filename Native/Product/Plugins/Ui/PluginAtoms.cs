@@ -83,6 +83,31 @@ internal sealed partial class PluginPainter
                     g.FillRect(new(inner.X + i * width, inner.Bottom - height, Math.Max(width * .75f, width - 2), Math.Max(1, height)), ink);
                 }
                 break;
+            case "chart":
+                DrawCurve(g, inner, PluginInput.Curve(value), ink, handles: false);
+                break;
+            case "timeline":
+                g.FillRoundedRect(new(inner.X, inner.CenterY - 2, inner.Width, 4), 2, t.SliderBg);
+                float elapsed = ratio * inner.Width;
+                if (elapsed > 0) g.FillRoundedRect(new(inner.X, inner.CenterY - 2, elapsed, 4), 2, ink);
+                for (int i = 0; i <= 10; i++)
+                    g.FillRect(new(inner.X + inner.Width * i / 10, inner.CenterY + 4, 1, i % 5 == 0 ? 5 : 3), t.Border);
+                g.FillEllipse(inner.X + elapsed, inner.CenterY, 5, 5, ink);
+                break;
+            case "equalizer":
+            {
+                var bands = PluginInput.Curve(value);
+                float step = inner.Width / bands.Length;
+                for (int i = 0; i < bands.Length; i++)
+                {
+                    float x = inner.X + (i + .5f) * step, y = inner.Bottom - bands[i] * inner.Height;
+                    g.FillRect(new(x - 1, inner.Y, 2, inner.Height), t.SliderBg);
+                    g.FillRect(new(x - 1, y, 2, inner.Bottom - y), ink);
+                    float radius = Math.Min(5, step * .38f);
+                    g.FillEllipse(x, y, radius, radius, ink);
+                }
+                break;
+            }
             case "curve":
                 DrawCurve(g, r, PluginInput.Curve(value), ink, handles: true);
                 break;

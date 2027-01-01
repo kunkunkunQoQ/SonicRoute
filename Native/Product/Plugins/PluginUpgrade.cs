@@ -7,7 +7,9 @@ internal sealed partial class PluginHost
 {
     internal const int MaxImport = 64;
 
-    internal async Task<PluginImport> ImportAsync(params string[] paths)
+    internal Task<PluginImport> ImportAsync(params string[] paths) => ImportCoreAsync(paths, null);
+
+    internal async Task<PluginImport> ImportCoreAsync(string[] paths, PluginAsset? expected)
     {
         if (paths.Length > MaxImport)
             throw new InvalidDataException(string.Format(L10n.T("Plugin.ImportLimit"), MaxImport));
@@ -26,6 +28,7 @@ internal sealed partial class PluginHost
                     try
                     {
                         string id = manifest.Id;
+                        expected?.CheckManifest(manifest);
                         string? source = Directory.Exists(path) ? Path.GetFullPath(path) : null;
                         if (!seen.Add(id)) throw new IOException(L10n.T("Plugin.Duplicate"));
                         if (Directory.Exists(PluginFiles.Resolve(Files.Packages, id)))
@@ -60,7 +63,7 @@ internal sealed partial class PluginHost
     // digest to an unverified file or to a package with broader permissions.
     internal Task ReloadAsync(PluginSlot slot, string path) => ManageAsync(async () =>
     {
-        if (!slot.Enabled || !slot.State.WatchSource || !Slots.Contains(slot) || path != slot.State.SourceDirectory) return;
+        if (slot.State.VersionLocked || !slot.Enabled || !slot.State.WatchSource || !Slots.Contains(slot) || path != slot.State.SourceDirectory) return;
         var manifest = Files.Stage(path, out var stage);
         try
         {
@@ -75,6 +78,7 @@ internal sealed partial class PluginHost
 
     private async Task<PluginSlot> UpgradeAsync(PluginSlot old, string stage, string? source)
     {
+        if (old.State.VersionLocked) throw new InvalidOperationException(L10n.T("Plugin.VersionLock"));
         string id = old.Manifest.Id, path = old.DirectoryPath;
         string digest = PluginFiles.HashPackage(stage), backup = stage + ".old";
         old.Verify();

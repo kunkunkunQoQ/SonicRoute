@@ -15,6 +15,8 @@ internal sealed unsafe class PluginRing : IDisposable
     private int _users = 1, _closed, _paused, _dry;
     private long _drops;
     internal string Node { get; init; } = "";
+    internal volatile string? CaptureState;
+    internal int Retries;
     internal bool AllowDryToggle { get; init; }
     internal bool Dry
     {

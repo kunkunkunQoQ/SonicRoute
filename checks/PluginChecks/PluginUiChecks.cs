@@ -68,7 +68,7 @@ internal static class PluginUiChecks
         string[] handControls = [
             "button", "accent_button", "secondary_button", "icon_button", "menu_button", "toggle", "checkbox",
             "radio", "settings_switch", "segmented", "tabs", "select", "slider", "range_slider", "volume_slider",
-            "value_slider", "knob", "numeric", "color_picker", "device_picker", "app_picker", "file_picker",
+            "timeline", "equalizer", "value_slider", "knob", "numeric", "color_picker", "device_picker", "app_picker", "file_picker",
             "folder_picker", "group_picker", "hotkey_recorder"
         ];
         foreach (string type in handControls)
@@ -237,6 +237,8 @@ internal static class PluginUiChecks
         // Background PluginAnalysis worker starts on demand and shuts down cleanly without hanging
         using (var bgAnalysis = new PluginAnalysis(null))
         {
+            bgAnalysis.Update(new(), new() { ["plugin:bg/a"] = [] }, 0);
+            check(!bgAnalysis.WorkerStarted, "tap-only demand starts no analysis worker");
             var t1 = new AnalysisTarget("plugin:bg/a", 512, 32, false);
             var t2 = new AnalysisTarget("plugin:bg/b", 512, 32, true);
             bgAnalysis.Update(new() { [t1] = (true, 20), [t2] = (true, 60) }, new(), 0);
@@ -500,6 +502,30 @@ internal static class PluginUiChecks
         audioSessionUi.Detach();
         slot.Host.RemoveAsync(audioDeclSlot).GetAwaiter().GetResult();
         Directory.Delete(audioDeclDir, true);
+        foreach (string widget in new[] { "chart", "equalizer", "timeline" })
+        {
+            var widgetTree = new PluginUiTree(Json("""
+                {"state":{"levels":"0.1,0.3,0.9"},"root":{"type":"WIDGET","$bind":"levels","height":64}}
+                """.Replace("WIDGET", widget)), false);
+            using var preview = new PluginView(client, widget, "main.sidebar", widgetTree);
+            var probeInput = window.PluginInput = new PluginInput(window);
+            PluginRenderChecks.WithDib((dc, _, target) =>
+            {
+                target.BeginDraw(dc, 64, 64, 96);
+                probeInput.Begin();
+                PluginPainter.Paint(window, target, new UiThemePalette(), new(0,0,64,64), preview);
+                probeInput.End();
+                check(target.EndDraw(), widget + " D2D paint");
+            });
+            if (widget != "chart")
+            {
+                check(probeInput.Down(new() { Button = UiMouseButton.Left, X = 20, Y = 16 }), widget + " hit test");
+                probeInput.Move(48, 10);
+                probeInput.Up(new() { Button = UiMouseButton.Left, X = 48, Y = 10 });
+                check(widgetTree.State["levels"] != "0.1,0.3,0.9", widget + " drag updates binding");
+            }
+            probeInput.Clear();
+        }
         PluginRenderChecks.Run(view,window,check);
         check(window.Aligned(), "frameless client and native edit origins match at creation");
         var input=new PluginInput(window);

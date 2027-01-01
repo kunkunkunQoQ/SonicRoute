@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "example.sdk.node",
+  "name": "SDK node",
+  "version": "1.0",
+  "runtime": "process",
+  "entry": "main.mjs",
+  "permissions": [
+    "automation_action"
+  ],
+  "nodes": [
+    {
+      "id": "ping",
+      "kind": "automation_action",
+      "name": "Ping"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+{
+  "api": 1,
+  "id": "example.quicktools",
+  "name": "Quick tools",
+  "names": {
+    "zh-CN": "快捷工具"
+  },
+  "version": "1.0",
+  "runtime": "declarative",
+  "permissions": [
+    "ui.page",
+    "ui.modify_existing",
+    "osd.show"
+  ],
+  "ui": {
+    "views": [
+      {
+        "id": "settings",
+        "slot": "main.sidebar",
+        "root": {
+          "type": "column",
+          "gap": 10,
+          "padding": 12,
+          "children": [
+            {
+              "type": "section_header",
+              "text": "Quick tools",
+              "height": 34
+            },
+            {
+              "type": "text",
+              "text": "EQ",
+              "height": 24
+            },
+            {
+              "type": "equalizer",
+              "id": "bands",
+              "$bind": "eq",
+              "height": 96
+            },
+            {
+              "type": "chart",
+              "$bind": "eq",
+              "height": 68
+            },
+            {
+              "type": "timeline",
+              "id": "progress",
+              "$bind": "playhead",
+              "max": 100,
+              "step": 1,
+              "height": 36
+            },
+            {
+              "type": "accent_button",
+              "text": "Show values",
+              "onClick": "report",
+              "height": 32
+            }
+          ]
+        },
+        "state": {
+          "eq": "0.4,0.5,0.6,0.5,0.5,0.7,0.5,0.4",
+          "playhead": "0"
+        },
+        "persist": [
+          "eq",
+          "playhead"
+        ]
+      },
+      {
+        "id": "quick",
+        "slot": "quickpanel.footer",
+        "root": {
+          "type": "button",
+          "text": "Quick tools",
+          "onClick": "settings",
+          "height": 30
+        }
+      }
+    ],
+    "actions": {
+      "report": {
+        "type": "osd.show",
+        "text": "EQ $state.eq  ·  $state.playhead%"
+      },
+      "settings": {
+        "type": "openPage",
+        "value": "settings"
+      }
+    }
+  }
+}

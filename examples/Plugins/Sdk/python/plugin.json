@@ -1,0 +1,18 @@
+{
+  "api": 1,
+  "id": "example.sdk.python",
+  "name": "SDK python",
+  "version": "1.0",
+  "runtime": "process",
+  "entry": "main.py",
+  "permissions": [
+    "automation_action"
+  ],
+  "nodes": [
+    {
+      "id": "ping",
+      "kind": "automation_action",
+      "name": "Ping"
+    }
+  ]
+}

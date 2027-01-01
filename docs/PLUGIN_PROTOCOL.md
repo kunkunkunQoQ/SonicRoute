@@ -303,7 +303,7 @@ __declspec(dllexport) void __cdecl sr_shutdown_v1(void);
 - 宿主预设桥接：`dsp.presets`（需 `control.read`）列出 `dsp-presets.json` 中的预设名，`dsp.preset.save` / `dsp.preset.load` / `dsp.preset.delete`（需 `control.write`，`value` 为预设名）读写宿主预设。
 - 混合包若同时拥有 `events.subscribe`，可订阅 `"dsp.telemetry"` 主题：仅当插件视图可见时按宿主分析节奏推送有变化的遥测快照（不可见时零轮询开销）。
 - `capture:<端点ID>` 是录音目标，另需 `audio.capture`，`device:<端点ID>` 是播放端点。目标可用于 DSP、分析订阅和控件。录音设备只在有采集需求时打开。物理播放设备绑定对宿主送往指定端点的分支和宿主环回采集信号生效。免驱动宿主无法改写其他进程直接发往 Windows 混音器的原声。
-- 进程可发 `audio.tap`，用 `node` 指定本包 audio_sink，`value` 传上述端点目标，复用采集并以标准 open/close 环形缓冲接收处理后的音频。要求 `audio.analysis`，麦克风另需录音授权。默认随视图显隐，`ui.background:true` 另需 `audio.background`。省略 value 撤销该节点的采集。应用、设备和分组的分析目标互相独立。
+- 进程可发 `audio.tap`，用 `node` 指定本包 audio_sink，`value` 传上述端点目标，复用采集并以标准 open/close 环形缓冲接收处理后的音频。要求 `audio.analysis`，麦克风另需录音授权。默认随视图显隐，`ui.background:true` 另需 `audio.background`。省略 value 撤销该节点的采集。应用、设备和分组的分析目标互相独立。其他目标和授权见 [Beta 可选能力](#beta-plugin-extensions)。
 
 ## 原生 UI 扩展
 
@@ -494,6 +494,44 @@ __declspec(dllexport) void __cdecl sr_shutdown_v1(void);
 3. 写完再发 `{"type":"canvas.surface","id":"studio","node":"plot","ui":{"plane":1,"x":12,"y":8,"width":80,"height":32}}`。坐标相对于完整像素面，省略矩形时整页刷新。宿主校验边界、复制脏区并回复 `surface.ack`，value 是可复用的页号。连续版本用 ID2D1Bitmap::CopyFromMemory 局部刷新，跨版本或重建目标时使用完整宿主副本。位图按控件 DIP 范围缩放，和矢量层一起提交给 UpdateLayeredWindow。
 
 插件绘制全部由宿主窗口合成。旧版窗口扩展请求会收到 `ui.error` 和 `unsupported_extension`，不会导致会话重启。宿主渲染插件时遇到异常会报告 `render_failed`，撤销该会话的 UI、主题和热键，恢复原生界面或上一位在线提供方。重启插件可重新注册。
+
+<a id="beta-plugin-extensions"></a>
+
+## Windows Beta 可选能力
+
+协议仍为 `api:1`。旧清单、管道帧和 DSP ABI 可继续使用。先查询 `host.describe` 的 `features`，按可用能力发送请求。纯声明式插件需要在分发前确认目标宿主支持新控件。旧宿主在启动子进程前即校验清单，新增权限需单独提供兼容包。旧包无需补权限。
+
+### 按需音频采集
+
+`audio.tap` 要求同一插件声明 `audio_sink` 节点和权限、`audio.analysis`。每个节点只能保持一项采集，省略 `value` 撤销。下例中的 `monitor` 是节点 ID。
+
+```json
+{"type":"audio.tap","id":"watch","node":"monitor","value":"default","ui":{"health":true}}
+```
+
+| 能力 | 目标和行为 |
+| --- | --- |
+| `audio.tap.default` | `default` 跟随默认播放设备。固定设备继续用 `device:<端点ID>`。录音仍用 `capture:<端点ID>` 并单独授权 `audio.capture`。 |
+| `audio.tap.app` | `app:1234` 按进程树采集，接受 `windows:1234` 别名。额外需要 `audio.apps`。进程结束后由插件重新选择进程，避免误采复用的 PID。 |
+| `audio.tap.group` | `group:<分组ID>` 同样需要 `audio.apps`。按需跟踪成员，按本机时钟对齐，48 kHz 立体声，10 ms 一块，约 30 ms 缓冲。分组就绪表示存在成员，不能证明每个成员正在发声或设备间采样时钟完全同步。 |
+| `audio.tap.raw` | `ui.raw:true` 读取该采集点 DSP 之前的 PCM。保留输出节点电平。缺省仍使用处理后的流。 |
+| `audio.tap.health` | `ui.health:true` 在状态变化时接收 `audio.health`。以 `node` 和 `stream` 关联流，`value` 为 `starting`、`ready`、`offline` 或 `retrying`，`text` 为重试计数。端点连续失败时短暂重试，之后等待设备通知。 |
+
+后台采集必须另外声明 `audio.background` 并指定 `ui.background:true`。只需要电平、频谱时继续使用分析订阅。只有分组混音、可视分析或遥测等有相应需求时才启动分析工作线程。
+
+### 自动化、消息与控件
+
+- `condition.compare` 支持 `{"type":"condition","node":"loud","verb":"compare","payload":{"actual":80,"op":"gte","threshold":65}}`。节点需为 `automation_condition`。支持有限数值和 `gt`、`gte`、`eq`、`lt`、`lte`。旧布尔值继续生效。
+- `peer.typed` 可为 `peer.publish`、`peer.send`、`peer.call` 指定 `format:"typed"` 和 `payload:{"schema":"mix.level","version":1,"data":{"level":80}}`。宿主校验标识符、正整数版本及 data 字段是否存在，双方自行校验内容和支持的版本。原有 `plugins.connect` 授权和节点公开范围保持不变。
+- `chart` 绘制只读曲线，`equalizer` 可拖动各频段，二者绑定逗号分隔的归一化值。`timeline` 按滑块方式绑定单个值。参考 [快捷面板和设置页示例](../examples/Plugins/Sdk/quick-tools/plugin.json)。控件不会自动接入 DSP。
+
+### 插件管理和开发
+
+只有用户打开在线目录或刷新时才请求 GitHub 清单。按版本、架构和版型筛选，下载前展示版本、仓库、摘要与权限变化。下载后校验 SHA-256、包身份、版本、运行时、权限和兼容性，再走原有导入及授权流程。哈希不能代替对发布者的信任。可选择目录列出的适配版本。详情中的版本锁会阻止同 ID 包替换和目录热重载，解锁后才能更换。
+
+`.srpreset` 用于分享单个 DSP 链的参数和实例。导入同名预设自动改名，不会启动 DLL 或切换正在使用的效果。应用时仍检查已启用的插件和录音权限。导出内容可能含设备或路由标识，分享前请检查。
+
+[多语言 SDK](../examples/Plugins/Sdk/README.md) 包含 C#、C/C++、Node.js、Python、Windows PowerShell 示例。可运行 `./checks/PluginChecks/RunSdk.ps1` 做本地验证。独立插件目录需先支持新权限才能登记相应包。
 
 ## 离线检查
 

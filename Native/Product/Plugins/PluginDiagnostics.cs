@@ -101,6 +101,17 @@ internal sealed partial class PluginSlot
 
     private FileSystemWatcher? _watch;
     private int _revision;
+    internal void ToggleLock()
+    {
+        lock (State)
+        {
+            Files.LockVersion(Manifest.Id, !State.VersionLocked);
+            State.VersionLocked = !State.VersionLocked;
+        }
+        StopWatching();
+        if (Enabled) Watch();
+    }
+
     internal void ToggleWatch()
     {
         State.WatchSource = !State.WatchSource;
@@ -117,7 +128,7 @@ internal sealed partial class PluginSlot
 
     private void Watch()
     {
-        if (!State.WatchSource || State.SourceDirectory is not { } path || State.Tripped) return;
+        if (State.VersionLocked || !State.WatchSource || State.SourceDirectory is not { } path || State.Tripped) return;
         try
         {
             PluginFiles.Safe(path);

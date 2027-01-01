@@ -186,8 +186,9 @@ internal sealed record PluginManifest(int Api, string Id, string Name, string Ve
         if (HasProcess || Ui != null)
             foreach (string p in Permissions)
                 if (p is "control" or "audio.capture" or "control.read" or "control.write" or "ui.page" or "ui.modify_existing" or "ui.visuals" or "audio.analysis" or "osd.show" or "events.subscribe" ||
-                    HasProcess && p is "audio.background" or "plugins.connect" or "ui.shell")
+                    HasProcess && p is "audio.apps" or "audio.background" or "plugins.connect" or "ui.shell")
                     expected.Add(p);
+        Check(!expected.Contains("audio.apps") || expected.Contains("audio_sink") && expected.Contains("audio.analysis"));
         Check(!expected.Contains("control") || !expected.Overlaps(["control.read", "control.write"]));
         if (DriverInstaller is { } installer)
         {
@@ -213,6 +214,8 @@ internal sealed record PluginState
     public string? Approval { get; set; }
     public string? SourceDirectory { get; set; }
     public bool WatchSource { get; set; }
+    [JsonIgnore] // A separate marker keeps v1 state readable by older hosts.
+    public bool VersionLocked { get; set; }
     public bool Tripped { get; set; }
     public string? LastError { get; set; }
     public Dictionary<string, string> Settings { get; init; } = [];

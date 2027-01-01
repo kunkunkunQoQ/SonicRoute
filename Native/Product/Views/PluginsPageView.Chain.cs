@@ -18,7 +18,7 @@ internal sealed partial class PluginsPageView
         _reorder.ClearRows();
         var slots = host.OrderedEffects().ToArray();
         if (slots.Length == 0) return y;
-        var card = new UiRect(x, y, w, 56 + slots.Length * 42);
+        var card = new UiRect(x, y, w, 94 + slots.Length * 42);
         UiPrimitives.DrawCard(g, t, card);
         var head = new UiRect(x + 12, y + 8, w - 24, 30);
         var name = new UiRect(head.Right - Math.Min(300, w * .53f), head.Y, Math.Min(300, w * .53f) - 104, 30);
@@ -53,7 +53,24 @@ internal sealed partial class PluginsPageView
                 EditChain(host, () => host.SavePreset(_preset, remove: true));
         }, _preset != "");
 
-        float top = head.Bottom + 6;
+        const string filter = "SonicRoute DSP (*.srpreset)|*.srpreset";
+        var import = new UiRect(head.X, head.Bottom + 6, Math.Min(180, (head.Width - 8) / 2), 30);
+        var export = import.Offset(import.Width + 8, 0);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "plugins.preset.in", import, L10n.T("Plugin.PresetIn"), !_busy, 12);
+        UiPrimitives.DrawSecondaryButton(g, t, hit, "plugins.preset.out", export, L10n.T("Plugin.PresetOut"), !_busy && _preset != "", 12);
+        _clicks["plugins.preset.in"] = () =>
+        {
+            if (NativeDialogs.Open(actions.OwnerWindow.Handle, filter) is not { } file) return;
+            string imported = "";
+            Work(() => host.ManageAsync(() => { imported = host.ImportPreset(file); return Task.CompletedTask; }),
+                completed: () => _preset = imported);
+        };
+        if (_preset != "") _clicks["plugins.preset.out"] = () =>
+        {
+            if (NativeDialogs.Save(actions.OwnerWindow.Handle, filter, "srpreset") is { } file)
+                EditChain(host, () => host.ExportPreset(_preset, file));
+        };
+        float top = import.Bottom + 8;
         foreach (var slot in slots)
         {
             string id = slot.Manifest.Id;

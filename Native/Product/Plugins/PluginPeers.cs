@@ -15,11 +15,27 @@ internal sealed partial class PluginSession
     private int _publishedBytes;
     internal readonly ConcurrentDictionary<string, string[]> Choices = new();
 
+    internal static bool? Compare(PluginFrame msg)
+    {
+        if (msg.Verb != "compare") return msg.Value switch { "true" => true, "false" => false, _ => null };
+        if (msg.Payload is not { ValueKind: JsonValueKind.Object } p ||
+            p.Get("actual") is not { ValueKind: JsonValueKind.Number } actual ||
+            p.Get("threshold") is not { ValueKind: JsonValueKind.Number } threshold ||
+            !actual.TryGetDouble(out double a) || !threshold.TryGetDouble(out double b) ||
+            !double.IsFinite(a) || !double.IsFinite(b)) return null;
+        return p.Str("op") switch { "gt" => a > b, "gte" => a >= b, "lt" => a < b, "lte" => a <= b, "eq" => a == b, _ => null };
+    }
+
+    internal static bool ValidTypedPayload(JsonElement? payload) =>
+        payload is { ValueKind: JsonValueKind.Object } p && PluginManifest.Identifier(p.Str("schema")) &&
+        p.Get("version") is { ValueKind: JsonValueKind.Number } v && v.TryGetInt32(out int version) && version > 0 &&
+        p.Get("data").ValueKind != JsonValueKind.Undefined;
+
     internal void UpdateNode(PluginFrame msg)
     {
         var node = slot.Manifest.Nodes.FirstOrDefault(n => n.Id == msg.Node);
-        if (msg.Type == "condition" && node?.Kind == "automation_condition" && msg.Value is "true" or "false")
-            Conditions[node.Id] = msg.Value == "true";
+        if (msg.Type == "condition" && node?.Kind == "automation_condition" && Compare(msg) is bool result)
+            Conditions[node.Id] = result;
         else if (msg.Type == "choices" && node?.Fields.FirstOrDefault(f => f.Key == msg.Verb && f.Type == "string") is { } field &&
             msg.Args is { Length: <= 512 } items && items.All(s => PluginManifest.Label(s) && field.Accepts(s)))
             Choices[node.Id + "/" + field.Key] = items;
@@ -30,6 +46,8 @@ internal sealed partial class PluginSession
     internal async Task<string> PeerAsync(PluginFrame msg, CancellationToken token)
     {
         if (!slot.Manifest.Grants.Contains("plugins.connect")) return "error: denied";
+        if (msg.Format == "typed" && msg.Type is "peer.publish" or "peer.send" or "peer.call" &&
+            !ValidTypedPayload(msg.Payload)) return "error: invalid_payload";
         if (msg.Type == "peer.list")
         {
             var peers = slot.Host.Slots

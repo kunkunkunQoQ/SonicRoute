@@ -162,22 +162,32 @@ internal sealed class PluginSource : IDisposable
     {
         lock (_gate)
         {
-            _group = group?.Id;
-            _groupGain = group == null ? 1 : group.Muted ? 0 : group.Volume / 100f;
-            _forwards = group?.EffectiveForwards(member!).ToArray();
-            if (group == null && pending != null)
+            var previous = (_group, _groupGain, _forwards);
+            try
             {
-                var forwards = pending.Forwards ?? [];
-                SetDirect([pending.Output, .. forwards.Select(f => f.Id)], forwards.ToDictionary(f => f.Id, f => f.Gain));
+                _group = group?.Id;
+                _groupGain = group == null ? 1 : group.Muted ? 0 : group.Volume / 100f;
+                _forwards = group?.EffectiveForwards(member!).ToArray();
+                if (group == null && pending != null)
+                {
+                    var forwards = pending.Forwards ?? [];
+                    SetDirect([pending.Output, .. forwards.Select(f => f.Id)], forwards.ToDictionary(f => f.Id, f => f.Gain));
+                }
+                else Apply(group == null ? _route.Outputs :
+                    [group.Output ?? AudioService.SystemDefaultDeviceId, .. _forwards!.Select(f => f.Id)]);
             }
-            else Apply(group == null ? _route.Outputs :
-                [group.Output ?? AudioService.SystemDefaultDeviceId, .. _forwards!.Select(f => f.Id)]);
+            catch
+            {
+                (_group, _groupGain, _forwards) = previous;
+                throw;
+            }
         }
     }
 
     internal async Task<ControlReply> SelectAsync(AudioAppInfo app, AudioGroups groups, string[] outputs, string preferred)
     {
-        if (await groups.SelectAppAsync(app, preferred, outputs).ConfigureAwait(false) is { } result) return result;
+        using var turn = await RouteCoordinator.EnterAsync(_key).ConfigureAwait(false);
+        if (await groups.SelectInTurnAsync(app, preferred, outputs).ConfigureAwait(false) is { } result) return result;
         lock (_gate)
         {
             SetDirect([preferred, .. outputs.Where(o => o != preferred)], _route.Gains);
@@ -187,11 +197,12 @@ internal sealed class PluginSource : IDisposable
 
     private void SetDirect(string[] ids, Dictionary<string, MirrorGainState> gains)
     {
-        Apply(ids);
-        Store(_route with { Outputs = ids, Gains = gains });
+        // Prepare the whole fan-out first. A failed write must leave the live
+        // pump on the previous outputs, including their DSP stream leases.
+        Apply(ids, _route with { Outputs = ids, Gains = gains });
     }
 
-    private void Apply(string[] ids)
+    private void Apply(string[] ids, PluginRoute? commit = null)
     {
         if (_closed) throw new ObjectDisposedException(Id);
         PluginManifest.Check(ids.Length is > 0 and <= 32 && !ids.Any(AudioGroup.IsTarget));
@@ -214,6 +225,7 @@ internal sealed class PluginSource : IDisposable
 #endif
                 next.Add(output);
             }
+            if (commit != null) Store(commit, updateLevels: false);
         }
         catch { foreach (var item in next.Except(previous)) item.Dispose(); throw; }
         _outputs = next.ToArray();
@@ -247,16 +259,22 @@ internal sealed class PluginSource : IDisposable
         }
     }
 
-    private void Store(PluginRoute next)
+    private void Store(PluginRoute next, bool updateLevels = true)
     {
         lock (_slot.State)
         {
+            bool existed = _slot.State.Sources.ContainsKey(Id);
             _slot.State.Sources[Id] = next;
             try { _slot.Save(); }
-            catch { _slot.State.Sources[Id] = _route; throw; }
+            catch
+            {
+                if (existed) _slot.State.Sources[Id] = _route;
+                else _slot.State.Sources.Remove(Id);
+                throw;
+            }
         }
         _route = next;
-        ApplyLevels();
+        if (updateLevels) ApplyLevels();
     }
 
     internal VolumeState Volume(int? level, bool? mute, int delta, bool toggle)

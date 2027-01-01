@@ -11,6 +11,18 @@ internal sealed class PluginCapture : IDisposable
     private readonly float[] _stereo = new float[Size * 2];
     private readonly CancellationTokenSource? _stop;
     internal volatile PluginSink[] Taps = [];
+    internal volatile bool KeepHistory = true;
+    internal volatile PluginMixInput? MixInput;
+
+    private void SetHealth(string state)
+    {
+        Health = state;
+        foreach (var sink in Taps) sink.Report(state, Recoveries);
+    }
+    private volatile TaskCompletionSource? _deviceRetry;
+    internal volatile string Health = "ready";
+    internal int Recoveries;
+    internal void DeviceChanged() => _deviceRetry?.TrySetResult();
     private long _last;
     private int _cursor;
     internal static string? Target(AudioAppInfo app)
@@ -41,37 +53,84 @@ internal sealed class PluginCapture : IDisposable
         return value;
     }
 
-    internal PluginCapture(string key)
+    internal PluginCapture(string key, Action<CancellationToken>? capture = null)
     {
         _key = key;
         if (key.StartsWith("plugin:", StringComparison.Ordinal) || key.StartsWith("ext:", StringComparison.Ordinal)) return;
+        Health = "starting";
         _stop = new();
-        var token = _stop.Token;
-        _ = Task.Factory.StartNew(() =>
+        _ = SuperviseAsync(capture ?? Run, _stop.Token);
+
+        void Run(CancellationToken token)
         {
             void Packet(CapturedPcm p)
             {
+                if (Health != "ready") SetHealth("ready");
                 if (p.Silent) return;
+                var taps = Taps;
+                foreach (var sink in taps) if (sink.Raw && sink.Online) sink.Write(p);
+                if (MixInput is { } mix) mix.Push(p.Span, PluginMixInput.Now);
                 if (PluginHost.Current?.Effects is { Length: > 0 } effects)
                     foreach (var dsp in effects)
                         if (dsp.Matches(key, null, null)) dsp.Apply(p.Samples.AsSpan(0, p.SampleCount), (uint)key.GetHashCode());
-                foreach (var sink in Taps) if (sink.Online) sink.Write(p);
-                Write(p.Span);
+                foreach (var sink in taps) if (!sink.Raw && sink.Online) sink.Write(p);
+                if (KeepHistory) WriteHistory(p.Span);
             }
-            try
+            if (key.StartsWith("capture:", StringComparison.Ordinal))
+                ProcessCapture.RunEndpoint(key[8..], token, Packet, Flow.Capture);
+            else if (key.StartsWith("device:", StringComparison.Ordinal))
+                ProcessCapture.RunEndpoint(key[7..], token, Packet);
+            else
+                ProcessCapture.Run(key == "system" ? (uint)Environment.ProcessId : uint.Parse(key.AsSpan(4)),
+                    Guid.NewGuid(), token, Packet, null, excludeProcessTree: key == "system");
+        }
+    }
+
+    // Never restart a process capture against a recycled PID. Endpoints keep
+    // their subscribers and rings while the device disappears and comes back.
+    private async Task SuperviseAsync(Action<CancellationToken> run, CancellationToken token)
+    {
+        bool endpoint = _key.StartsWith("device:", StringComparison.Ordinal) ||
+            _key.StartsWith("capture:", StringComparison.Ordinal);
+        int failures = 0;
+        try
+        {
+            while (!token.IsCancellationRequested)
             {
-                if (key.StartsWith("capture:", StringComparison.Ordinal))
-                    ProcessCapture.RunEndpoint(key[8..], token, Packet, Flow.Capture);
-                else if (key.StartsWith("device:", StringComparison.Ordinal))
-                    ProcessCapture.RunEndpoint(key[7..], token, Packet);
+                long start = Environment.TickCount64;
+                try
+                {
+                    await Task.Factory.StartNew(() => run(token), token, TaskCreationOptions.LongRunning,
+                        TaskScheduler.Default).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                catch (Exception e) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Analysis", e); }
+                if (token.IsCancellationRequested) break;
+                if (!endpoint) { SetHealth("offline"); return; }
+                if (Environment.TickCount64 - start >= 10000) failures = 0;
+                // Arm the wakeup before reporting offline so immediate reconnects are not lost.
+                var retry = ++failures > 2 ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+                _deviceRetry = retry;
+                SetHealth("offline");
+                if (retry == null)
+                    await Task.Delay(failures == 1 ? 350 : 1500, token).ConfigureAwait(false);
                 else
-                    ProcessCapture.Run(key == "system" ? (uint)Environment.ProcessId : uint.Parse(key.AsSpan(4)),
-                        Guid.NewGuid(), token, Packet, null, excludeProcessTree: key == "system");
+                {
+                    await retry.Task.WaitAsync(token).ConfigureAwait(false);
+                    _deviceRetry = null;
+                    failures = 0;
+                }
+                Interlocked.Increment(ref Recoveries);
+                SetHealth("retrying");
             }
-            catch (OperationCanceledException) { }
-            catch (Exception e) { Core.ExceptionDiagnostics.RecordRateLimited("Plugins.Analysis", e); }
-            finally { _stop.Dispose(); }
-        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { }
+        finally
+        {
+            _deviceRetry = null;
+            _stop!.Dispose();
+            PluginHost.ReleaseDspStream((uint)_key.GetHashCode());
+        }
     }
 
     internal static void Attach(Dictionary<string, PluginCapture>? streams)
@@ -84,6 +143,12 @@ internal sealed class PluginCapture : IDisposable
     }
 
     internal void Write(ReadOnlySpan<float> pcm)
+    {
+        if (MixInput is { } mix) mix.Push(pcm, PluginMixInput.Now);
+        if (KeepHistory) WriteHistory(pcm);
+    }
+
+    private void WriteHistory(ReadOnlySpan<float> pcm)
     {
         long now = Environment.TickCount64;
         if (now - _last > 110 && pcm.Length < Size * 2) Array.Clear(_stereo);
@@ -125,7 +190,7 @@ internal sealed class PluginCapture : IDisposable
 
     public void Dispose()
     {
-        PluginHost.ReleaseDspStream((uint)_key.GetHashCode());
+        if (_stop == null) PluginHost.ReleaseDspStream((uint)_key.GetHashCode());
         try { _stop?.Cancel(); } catch (ObjectDisposedException) { }
     }
 }

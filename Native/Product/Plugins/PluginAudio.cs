@@ -47,6 +47,18 @@ internal sealed class PluginSink : IDisposable
     private readonly PluginRing _ring;
     internal volatile float Gain = 1;
     internal bool Dry => _ring.Dry;
+    internal bool Raw { get; init; }
+    internal bool ReportHealth { get; init; }
+    private string? _state;
+    internal void Report(string state, int retries)
+    {
+        if (Interlocked.Exchange(ref _state, state) == state) return;
+        _ring.CaptureState = state;
+        _ring.Retries = retries;
+        if (ReportHealth && Online)
+            _session.Send(new("audio.health", Node: _ring.Node, Stream: _stream, Value: state,
+                Text: retries.ToString(System.Globalization.CultureInfo.InvariantCulture)));
+    }
     internal bool Online => _session.Online;
     private float LevelGain => _level?.Gain ?? 1f;
     internal PluginSink(string id, PluginStreamMeta? meta = null, bool allowInternal = false)

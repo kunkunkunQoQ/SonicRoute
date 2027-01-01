@@ -4,6 +4,8 @@
 
 **先选最简单的形态。** 皮肤、快捷操作用纯 JSON。需要网络、自动化或动态界面用进程。处理捕获或转发的音频用原生 DSP。同时需要自定义界面和实时处理再选混合包。每个包根目录只有一份 `plugin.json`。四个模板分别使用独立目录，改成自己的小写唯一 ID 和名称。
 
+Windows Beta 提供 [多语言 SDK 和示例](../examples/Plugins/Sdk/README.md)。新项目先读 [Beta 可选能力](PLUGIN_PROTOCOL.md#beta-plugin-extensions)，运行时使用 `host.describe` 确认可用特性。旧版不认识新权限或新控件，需面向旧版分发时保留原清单和界面。
+
 ## 1 · 纯 JSON
 
 只保存下面这个 `plugin.json`。启用后侧栏出现快捷页，点击按钮显示原生提示。
