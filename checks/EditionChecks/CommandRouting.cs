@@ -372,7 +372,10 @@ internal static partial class Program
         AutoRuleRestoreManager.ReleaseRuleAsync("ext-rule-1", product: null).GetAwaiter().GetResult();
     }
 
-    private static void CheckCommandRouting(string output)
+    private static void CheckCommandRouting(string output) =>
+        CheckCommandRoutingAsync(output).GetAwaiter().GetResult();
+
+    private static async Task CheckCommandRoutingAsync(string output)
     {
         using var input=typeof(L10n).Assembly.GetManifestResourceStream("SonicRoute.Resources.RuleCommand.ps1")!;
         string script=new StreamReader(input).ReadToEnd();
@@ -383,42 +386,78 @@ internal static partial class Program
         {
             string chosen=option=="--lite"?"Lite":"Full";
             string sid=WindowsIdentity.GetCurrent().User!.Value;
-            using var timeout=new CancellationTokenSource(TimeSpan.FromSeconds(10));
-            // Only randomized fixture endpoints exist here. No product pipe or automation rule is contacted.
-            using var server=new NamedPipeServerStream($"SonicRoute.RuleCommand.{prefix}{chosen}.{Process.GetCurrentProcess().SessionId}.{sid}",
-                PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous);
-            using var alternate=option==null?new NamedPipeServerStream($"SonicRoute.RuleCommand.{prefix}Lite.{Process.GetCurrentProcess().SessionId}.{sid}",
-                PipeDirection.InOut,1,PipeTransmissionMode.Byte,PipeOptions.Asynchronous):null;
-            var alternateWait=alternate?.WaitForConnectionAsync(timeout.Token);
-            var exchange=Task.Run(async()=>
+            // Listen before launching PowerShell. A cold host on a Windows runner can spend
+            // longer starting up than the entire command exchange should take.
+            using var timeout = new CancellationTokenSource();
+            using var session = Process.GetCurrentProcess();
+            string Pipe(string name) => $"SonicRoute.RuleCommand.{prefix}{name}.{session.SessionId}.{sid}";
+            using var server = new NamedPipeServerStream(Pipe(chosen), PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            using var alternate = option == null ? new NamedPipeServerStream(Pipe("Lite"), PipeDirection.InOut, 1,
+                PipeTransmissionMode.Byte, PipeOptions.Asynchronous) : null;
+            var connected = server.WaitForConnectionAsync(timeout.Token);
+            var wrongPipe = alternate?.WaitForConnectionAsync(timeout.Token);
+            var info = new ProcessStartInfo("powershell.exe")
             {
-                await server.WaitForConnectionAsync(timeout.Token);
-                byte[] header=new byte[4]; await server.ReadExactlyAsync(header,timeout.Token);
-                byte[] body=new byte[BitConverter.ToInt32(header)]; await server.ReadExactlyAsync(body,timeout.Token);
-                if(Encoding.UTF8.GetString(body)!="fixture rule") throw new Exception("Wrong command selector");
-                byte[] response=JsonSerializer.SerializeToUtf8Bytes(new{ExitCode=0,RuleName=chosen});
-                await server.WriteAsync(BitConverter.GetBytes(response.Length),timeout.Token);await server.WriteAsync(response,timeout.Token);
-            });
-            var info=new ProcessStartInfo("powershell.exe"){UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
-            foreach(string arg in new[]{"-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File",path})info.ArgumentList.Add(arg);
-            if(option!=null)info.ArgumentList.Add(option); info.ArgumentList.Add("fixture rule");
-            using var process=Process.Start(info)!;
-            var text=process.StandardOutput.ReadToEndAsync(); var error=process.StandardError.ReadToEndAsync();
+                UseShellExecute = false, CreateNoWindow = true,
+                RedirectStandardOutput = true, RedirectStandardError = true
+            };
+            foreach (string arg in new[] { "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", path })
+                info.ArgumentList.Add(arg);
+            if (option != null) info.ArgumentList.Add(option);
+            info.ArgumentList.Add("fixture rule");
+            using var process = Process.Start(info)!;
+            var text = process.StandardOutput.ReadToEndAsync();
+            var error = process.StandardError.ReadToEndAsync();
+            string label = "sr " + (option ?? "default");
+            string phase = "PowerShell startup and pipe connection";
             try
             {
-                process.WaitForExitAsync(timeout.Token).GetAwaiter().GetResult(); exchange.GetAwaiter().GetResult();
-                string stdout=text.GetAwaiter().GetResult();
-                File.WriteAllText(Path.Combine(output,"sr-"+(option??"default")+"-stdout.txt"),stdout);
-                using var response=JsonDocument.Parse(stdout);
-                Check(process.ExitCode==0 && response.RootElement.GetProperty("RuleName").GetString()==chosen && alternate?.IsConnected!=true,
-                    "sr "+(option??"default")+" routes to "+chosen+" using randomized local fixture pipes");
-                if(process.ExitCode!=0)throw new Exception(error.GetAwaiter().GetResult());
+                timeout.CancelAfter(TimeSpan.FromSeconds(45));
+                var exited = process.WaitForExitAsync(timeout.Token);
+                await Task.WhenAny(connected, wrongPipe ?? connected, exited);
+                timeout.Token.ThrowIfCancellationRequested();
+                if (wrongPipe?.IsCompletedSuccessfully == true)
+                    throw new InvalidOperationException($"{label} connected to Lite instead of Full.");
+                if (exited.IsCompleted && !connected.IsCompleted)
+                    throw new InvalidOperationException($"{label} exited before connecting ({process.ExitCode}): {await error}");
+
+                await connected;
+                phase = "fixture request and response";
+                timeout.CancelAfter(TimeSpan.FromSeconds(10));
+                byte[] header = new byte[4];
+                await server.ReadExactlyAsync(header, timeout.Token);
+                byte[] expected = Encoding.UTF8.GetBytes("fixture rule");
+                if (BitConverter.ToInt32(header) != expected.Length) throw new InvalidDataException("Wrong selector length");
+                byte[] body = new byte[expected.Length];
+                await server.ReadExactlyAsync(body, timeout.Token);
+                if (!body.SequenceEqual(expected)) throw new InvalidDataException("Wrong command selector");
+                byte[] reply = JsonSerializer.SerializeToUtf8Bytes(new { ExitCode = 0, RuleName = chosen });
+                await server.WriteAsync(BitConverter.GetBytes(reply.Length), timeout.Token);
+                await server.WriteAsync(reply, timeout.Token);
+
+                phase = "PowerShell exit";
+                await exited;
+                string stdout = await text;
+                File.WriteAllText(Path.Combine(output, "sr-" + (option ?? "default") + "-stdout.txt"), stdout);
+                if (process.ExitCode != 0)
+                    throw new InvalidOperationException($"{label} exited with {process.ExitCode}: {await error}");
+                using var response = JsonDocument.Parse(stdout);
+                Check(response.RootElement.GetProperty("RuleName").GetString() == chosen && wrongPipe?.IsCompletedSuccessfully != true,
+                    label + " routes to " + chosen + " using randomized local fixture pipes");
+            }
+            catch (OperationCanceledException ex) when (timeout.IsCancellationRequested)
+            {
+                throw new TimeoutException($"{label} timed out during {phase}.", ex);
             }
             finally
             {
                 timeout.Cancel();
-                if(!process.HasExited)process.Kill(true); // Only this check's own PowerShell child.
-                if(alternateWait!=null)try{alternateWait.GetAwaiter().GetResult();}catch(OperationCanceledException){}
+                if (!process.HasExited)
+                {
+                    process.Kill(true); // Only this check's own PowerShell child.
+                    await process.WaitForExitAsync();
+                }
             }
         }
     }
