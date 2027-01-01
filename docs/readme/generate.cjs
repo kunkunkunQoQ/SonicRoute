@@ -357,13 +357,13 @@ function renderAI(knowledge, symbols) {
   add('**Check scope first.** A source version is not proof a feature shipped. Check ' + jump('STATUS') +
     ' for Stable vs beta/source vs historical builds, and ' + jump('VERIFICATION') + ' for untested hardware. ' +
     'Use the matching release tag for shipped behavior and the checked-out revision for implementation.');
-  add('**Token-saving read rule.** This generated file is ~156 KB; read ' + jump('L0') +
-    ' (this header + router table) first, then extract only the matching ' + code('### ID') +
-    ' or ' + code('### SRC-ID') + ' section instead of loading the entire file.');
+  add('**Finding evidence.** Start with a known symbol, a module below or a topic in ' + jump('L2') +
+    '. Follow related modules across UI, services and devices as needed. For behavior changes, check the caller, ' +
+    'edition flags and observable result in the target build.');
   section('KNOWLEDGE_RETRIEVAL_ROUTER');
   add('Choose by task: change the primary device → routing; make simultaneous copies → multi-output; measure delay → performance. ' +
     'For sharing, choose the peer: Windows Link = PC; ADB = Android control/files; SRAP = companion; AirPlay = Apple; A2DP = Bluetooth.');
-  add('Read one ' + jump('L1') + ' card for usage, constraints and fixes; follow its evidence link for implementation. ' +
+  add(jump('L1') + ' covers usage, limits and troubleshooting. Evidence links lead to implementation details. ' +
     'In raw Markdown, read from ' + code('### ID') + ' or ' + code('### SRC-ID') + ' to the next level 2 or 3 heading.');
   table(['L1 module', 'Task', 'Search terms / 检索词', 'Earlier IDs'], modules.map(m =>
     [jump(m.id), m.title, m.keywords.join(', '), (m.aliases || []).join(', ')]));
