@@ -15,9 +15,8 @@ internal sealed partial class PhonePreview : IDisposable
     private readonly SemaphoreSlim scans = new(1, 1);
     private readonly SemaphoreSlim refreshGate = new(1, 1);
     private readonly object operationsGate = new();
-    private readonly Dictionary<string, CancellationTokenSource> recovering = new(StringComparer.Ordinal);
+    private readonly WirelessRecovery recovery = new();
     private readonly Dictionary<string, long> probeTimestamps = new(StringComparer.Ordinal);
-    private readonly Dictionary<IVirtualDisplayClient, DisplaySessionWatch> displayWatches = new();
     private readonly Func<AirPlayPreview?>? tryGetAirPlay;
     private readonly Func<BluetoothReceiver?>? tryGetBluetooth;
     private readonly IMainThread owner;
@@ -412,14 +411,10 @@ internal sealed partial class PhonePreview : IDisposable
         long revision = Connections.Revision;
         long discoveryRevision = Discovery.RevisionOf(devices);
         using var attempt = CancellationTokenSource.CreateLinkedTokenSource(token, cancel);
-        lock (recovering)
+        if (!recovery.Begin(key, profile, advertisedAddress, attempt, out bool duplicate))
         {
-            if (pairingClaims.Any(claim => claim.Matches(profile, advertisedAddress))) return false;
-            if (!recovering.TryAdd(key, attempt))
-            {
-                if (advertisedAddress != null) adbDiscovery.OfferWirelessAddress(target, advertisedAddress);
-                return false;
-            }
+            if (duplicate && advertisedAddress != null) adbDiscovery.OfferWirelessAddress(target, advertisedAddress);
+            return false;
         }
         Notify();
         try
@@ -446,17 +441,13 @@ internal sealed partial class PhonePreview : IDisposable
         catch (OperationCanceledException) { return false; }
         catch (IOException ex) when (AndroidError.TryGetCode(ex, out _)) { if (!attempt.IsCancellationRequested) RecordWirelessFailure(profile, revision, ex); return false; }
         catch (Exception ex) { ExceptionDiagnostics.Record("NativePhone.WirelessRecovery", new IOException(ex.GetType().Name)); return false; }
-        finally { lock (recovering) recovering.Remove(key); Notify(); }
+        finally { recovery.Finish(key); Notify(); }
     }
 
     internal void CancelRecovery(AndroidDevice device)
     {
         adbDiscovery.CancelReconnect(device);
-        string key = AndroidDeviceIdentity.Key(device);
-        lock (recovering)
-        {
-            if (recovering.TryGetValue(key, out var active)) active.Cancel();
-        }
+        recovery.Cancel(AndroidDeviceIdentity.Key(device));
     }
 
     internal async Task<AndroidDevice?> ResolveOnlineDeviceAsync(AndroidDevice device, CancellationToken cancel)
@@ -590,22 +581,6 @@ internal sealed partial class PhonePreview : IDisposable
     internal PairingRequest CapturePairing(string? repairId = null) => new(Connections.Revision, Store.SelectionRevision, repairId);
 
     // Only the active handshake and connection claim a phone. An idle QR scan must not block recovery.
-    private sealed class PairingClaim(string host, string? repairId, string? guid)
-    {
-        internal bool Matches(AndroidPhoneProfile profile, string? hint)
-        {
-            if (profile.Id == repairId) return true;
-            if (profile.LastDevice is not { IsApp: false } device) return false;
-            if (guid != null && device.HardwareId is { Length: > 0 } hardware &&
-                AndroidWirelessConnection.MatchesGuid(guid + "." + AndroidWirelessConnection.ConnectType, "adb-" + hardware)) return true;
-            return SameHost(hint) || SameHost(profile.LastWirelessAddress) || SameHost(device.Serial);
-        }
-
-        private bool SameHost(string? value) => value != null && AndroidWirelessConnection.NormalizeEndpoint(value) is { } endpoint
-            && AndroidWirelessConnection.Host(endpoint) == host;
-    }
-    private readonly HashSet<PairingClaim> pairingClaims = [];
-
     internal Task PairAsync(PairingRequest request, string address, string code, IReadOnlySet<string> connects, bool verified,
         Action<AndroidPairingResult?> progress, CancellationToken cancel) =>
         PairAndConnectAsync(request, starting =>
@@ -624,22 +599,13 @@ internal sealed partial class PhonePreview : IDisposable
     private async Task PairAndConnectAsync(PairingRequest request, Func<Action<string>, Task<AndroidPairingResult>> pair,
         Action<AndroidPairingResult?> progress, CancellationToken cancel, string? connectionAddress = null)
     {
-        PairingClaim? claim = null;
+        WirelessRecovery.PairingClaim? claim = null;
         bool Current() => !cancel.IsCancellationRequested && !token.IsCancellationRequested &&
             Store.SelectionRevision == request.Selection && Connections.Revision == request.Management;
         void Claim(string address, string? guid)
         {
             if (!Current()) throw new OperationCanceledException(cancel);
-            var next = new PairingClaim(AndroidWirelessConnection.Host(address), request.RepairId, guid);
-            var profiles = Store.Profiles;
-            lock (recovering)
-            {
-                if (claim != null) pairingClaims.Remove(claim);
-                pairingClaims.Add(claim = next);
-                foreach (var profile in profiles)
-                    if (next.Matches(profile, null) && profile.LastDevice is { } saved &&
-                        recovering.TryGetValue(AndroidDeviceIdentity.Key(saved), out var active)) active.Cancel();
-            }
+            recovery.Claim(ref claim, new(AndroidWirelessConnection.Host(address), request.RepairId, guid), Store.Profiles);
         }
         try
         {
@@ -668,7 +634,7 @@ internal sealed partial class PhonePreview : IDisposable
         }
         finally
         {
-            if (claim != null) lock (recovering) pairingClaims.Remove(claim);
+            if (claim != null) recovery.Release(claim);
         }
     }
 
@@ -685,7 +651,7 @@ internal sealed partial class PhonePreview : IDisposable
     {
         lock (connecting) if (connecting.Contains(profile.Id)) return "Phone.ChannelConnecting";
         if (profile.LastDevice != null)
-            lock (recovering) if (recovering.ContainsKey(AndroidDeviceIdentity.Key(profile.LastDevice))) return "Phone.ChannelRecovering";
+            if (recovery.Contains(AndroidDeviceIdentity.Key(profile.LastDevice))) return "Phone.ChannelRecovering";
         return appTransport.IsDialing(profile.Id) ? "Phone.ChannelRecovering" : null;
     }
 
@@ -990,30 +956,6 @@ internal sealed partial class PhonePreview : IDisposable
         await Settings.FlushAsync().ConfigureAwait(false);
     }
 
-    internal AndroidPhonePcmPlayer CreatePhonePcmPlayer(AndroidPcmSource pcm, string endpoint, CancellationToken cancel)
-    {
-        if (!AndroidOutputIdentity.TryParseDeviceId(endpoint, out string phoneKey, out string sink))
-            throw AndroidError.WithCode(new IOException("Invalid device output."), AndroidErrorCode.InvalidPhoneOutputDevice);
-
-        var device = Connections.ForFeature(Connections.ResolveKey(phoneKey), PhoneFeature.Playback)
-            ?? throw AndroidError.WithCode(new IOException("Device is offline."), AndroidErrorCode.PhoneOffline);
-        var profile = Store.FindProfile(device);
-        if (device.IsApp && profile != null && SystemStream(profile.Id)?.Device.IsApp == true)
-            throw new IOException(L10n.T("Phone.SystemBusy"));
-        var sinks = profile?.OutputSinks is { Count: > 0 } configured
-            ? AndroidOutputSink.NormalizeList(configured)
-            : [AndroidOutputSink.DefaultSpeaker];
-        bool valid = string.Equals(sink, AndroidOutputSink.Current.Key, StringComparison.OrdinalIgnoreCase)
-            || sinks.Any(s => string.Equals(s.Key, sink, StringComparison.OrdinalIgnoreCase));
-        if (!valid)
-            throw AndroidError.WithCode(new IOException("Selected device output is disconnected."), AndroidErrorCode.SelectedPhoneOutputDisconnected);
-
-        cancel.ThrowIfCancellationRequested();
-        return Operations.CreatePlayback(device, pcm, sink, cancel,
-            PublishObservedOutputs,
-            Connections.OperationToken(device));
-    }
-
     internal AndroidDevice? SelectedAdb(AndroidDevice device)
     {
         if (device.IsApp || Store.FindProfile(device)?.LastDevice is not { } saved ||
@@ -1102,270 +1044,6 @@ internal sealed partial class PhonePreview : IDisposable
     internal Task<AndroidApp> ResolveAdbAppAsync(AndroidDevice device, AndroidApp app) =>
         Connections.ResolveDisplayAppAsync(device, app,
             (selected, package, ct) => Operations.AppsAsync(selected, ct, [package]), token);
-
-    internal Task OpenDisplayAsync(AndroidDevice device, AndroidApp app, int x, int y) =>
-        app.IsDeviceAudio ? ShowMirrorAsync(device, x, y, token) : OpenAdbDisplayAsync(device, app, x, y, token);
-
-    private async Task OpenAdbDisplayAsync(AndroidDevice device, AndroidApp app, int x, int y, CancellationToken cancel)
-    {
-        if (device.IsApp) throw new SrapException("unsupported");
-        if (app.IsDeviceAudio)
-            app = app with { Name = Store.GetDisplayName(device) };
-        var resolved = await ResolveOperationDeviceAsync(device, AndroidErrorCode.DisplayPhoneNotConnected, cancel).ConfigureAwait(false);
-        if (!AndroidConnectionManager.IsRequestedAdbDisplayAttachment(device, resolved)) throw new SrapException("stale_session");
-        device = resolved;
-        app = await ResolveAdbAppAsync(device, app).ConfigureAwait(false);
-
-        var (clampedX, clampedY) = ClampWindowOriginToWorkArea(x, y);
-        IVirtualDisplayClient display;
-        lock (operationsGate)
-        {
-            if (!Connections.IsCurrent(device))
-                throw ConnectionError(Connections.Get(device).State, AndroidErrorCode.DisplayPhoneNotConnected);
-        }
-        if (app.IsDeviceAudio && Connections.BoundAppForAudio(device) is { } boundApp && appTransport.Session(boundApp) is { } boundSession)
-        {
-            try { await boundSession.CloseScreenAsync(cancel).ConfigureAwait(false); }
-            catch (Exception error) when (!cancel.IsCancellationRequested)
-            {
-                // CloseScreenAsync reports remote stop errors after the local viewer has released its resources.
-                ExceptionDiagnostics.Record("NativePhone.CloseSharedScreenBeforeAdb", error);
-            }
-        }
-        cancel.ThrowIfCancellationRequested();
-        display = await Displays.OpenAsync(device, app, clampedX, clampedY, Connections.OperationToken(device)).ConfigureAwait(false);
-        display.Activate();
-
-        DisplaySessionWatch watch;
-        bool created = false;
-        lock (displayWatches)
-        {
-            if (!displayWatches.TryGetValue(display, out watch!))
-            {
-                watch = new DisplaySessionWatch(this, display, device, app);
-                displayWatches.Add(display, watch);
-                created = true;
-            }
-        }
-        if (created) _ = WatchDisplayAsync(display, watch);
-    }
-
-    private async Task WatchDisplayAsync(IVirtualDisplayClient display, DisplaySessionWatch watch)
-    {
-        var interactive = display as InProcessVirtualDisplayClient;
-        void InputDenied() => owner.PostContinuation(() =>
-        {
-            if (closed == 0 && interactive?.InputPermissionDenied == true && owner is ApplicationHost host)
-                host.NotifyAndroidInputDenied();
-        });
-        if (interactive != null)
-        {
-            interactive.InputDenied += InputDenied;
-            if (interactive.InputPermissionDenied) InputDenied();
-        }
-        try { await watch.WatchAsync().ConfigureAwait(false); }
-        catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.Display", error); }
-        finally
-        {
-            if (interactive != null) interactive.InputDenied -= InputDenied;
-            lock (displayWatches) displayWatches.Remove(display);
-        }
-    }
-
-    internal async Task ReturnAndroidToPhoneAsync(AndroidDevice device, string package)
-    {
-        DisplaySessionWatch[] matching;
-        lock (displayWatches)
-            matching = displayWatches.Values.Where(w => w.Matches(device, package)).ToArray();
-        await Task.WhenAll(matching.Select(w => w.StopReceivingAsync())).ConfigureAwait(false);
-        await Displays.CloseApplicationAsync(device, package).ConfigureAwait(false);
-        await Sources.RemoveApplicationAsync(device, package).ConfigureAwait(false);
-    }
-
-    private sealed class DisplaySessionWatch(PhonePreview owner, IVirtualDisplayClient client, AndroidDevice device, AndroidApp app)
-    {
-        private readonly object gate = new();
-        private AndroidAudioSource? source;
-        private Views.VirtualDisplayStatusWindow? statusWindow;
-        private bool statusUpdateQueued;
-        private VirtualDisplayState desired = client.State;
-        private bool closed, dirty, running;
-        private Task reconciliation = Task.CompletedTask;
-
-        internal bool Matches(AndroidDevice targetDevice, string package) =>
-            AndroidDeviceIdentity.Matches(device, targetDevice) && app.Package == package;
-        private bool audioRestrictedNotified;
-
-        internal async Task StopReceivingAsync()
-        {
-            Task pending;
-            lock (gate)
-            {
-                closed = true;
-                QueueStatusUpdateLocked();
-                pending = QueueLocked();
-            }
-            await pending.ConfigureAwait(false);
-        }
-
-        internal async Task WatchAsync()
-        {
-            client.StateChanged += OnStateChanged;
-            OnStateChanged(client.State);
-            try { await client.Completion.ConfigureAwait(false); }
-            catch (Exception error) { ExceptionDiagnostics.Record("NativePhone.DisplayClient", error); }
-            finally
-            {
-                client.StateChanged -= OnStateChanged;
-                Task pending;
-                lock (gate)
-                {
-                    closed = true;
-                    QueueStatusUpdateLocked();
-                    pending = QueueLocked();
-                }
-                await pending.ConfigureAwait(false);
-            }
-        }
-
-        private void OnStateChanged(VirtualDisplayState state)
-        {
-            lock (gate)
-            {
-                if (closed) return;
-                desired = state;
-                QueueStatusUpdateLocked();
-                _ = QueueLocked();
-            }
-        }
-
-        private void QueueStatusUpdateLocked()
-        {
-            if (!statusUpdateQueued) statusUpdateQueued = owner.owner.TryPost(UpdateStatusOnUi);
-        }
-
-        private void UpdateStatusOnUi()
-        {
-            VirtualDisplayState state;
-            bool finished;
-            lock (gate)
-            {
-                statusUpdateQueued = false;
-                state = desired;
-                finished = closed || Volatile.Read(ref owner.closed) != 0;
-            }
-            if (finished || state is not (VirtualDisplayState.OnPhone or VirtualDisplayState.Recovering or VirtualDisplayState.Missing))
-            {
-                CloseStatusOnUi();
-                return;
-            }
-            if (client.WindowHandle == 0) return;
-            if (statusWindow == null || statusWindow.IsDisposed)
-                statusWindow = new Views.VirtualDisplayStatusWindow(client, owner.config, owner.owner);
-            statusWindow.UpdateState(state);
-        }
-
-        internal void CloseStatusOnUi()
-        {
-            statusWindow?.Dispose();
-            statusWindow = null;
-        }
-
-        private Task QueueLocked()
-        {
-            dirty = true;
-            if (!running)
-            {
-                running = true;
-                reconciliation = Task.Run(ReconcileAsync);
-            }
-            return reconciliation;
-        }
-
-        private async Task ReconcileAsync()
-        {
-            try
-            {
-                while (true)
-                {
-                    bool receive;
-                    AndroidAudioSource? current;
-                    lock (gate)
-                    {
-                        if (!dirty) { running = false; return; }
-                        dirty = false;
-                        receive = !closed && desired is VirtualDisplayState.Active or VirtualDisplayState.Starting or VirtualDisplayState.Unknown;
-                        current = source;
-                    }
-                    try
-                    {
-                        if (!receive && current != null)
-                        {
-                            lock (gate) { if (ReferenceEquals(source, current)) source = null; }
-                            await owner.Sources.ReleaseDisplayAudioAsync(current, app.Package).ConfigureAwait(false);
-                        }
-                        else if (receive && current == null)
-                        {
-                            var live = await owner.ResolveOperationDeviceAsync(device, AndroidErrorCode.PhoneOffline, owner.token).ConfigureAwait(false);
-                            if (!AndroidConnectionManager.IsRequestedAdbDisplayAttachment(device, live)) throw new SrapException("stale_session");
-                            AndroidAudioSource? added;
-                            try
-                            {
-                                added = owner.Connections.ForFeature(live, PhoneFeature.Capture, app.Package)?.IsApp == true
-                                    ? await owner.TryStartCooperativeAppCaptureAsync(live, app, displayOwned: true, owner.token).ConfigureAwait(false)
-                                    : null;
-                                added ??= await owner.Sources.AddAsync(live, app, keepPhoneAudio: false, displayOwned: true).ConfigureAwait(false);
-                            }
-                            catch (Exception adbError) when (AndroidError.TryGetCode(adbError, out var code) && code == AndroidErrorCode.AudioCapturePermissionDenied)
-                            {
-                                added = await owner.TryStartCooperativeAppCaptureAsync(live, app, displayOwned: true, owner.token).ConfigureAwait(false);
-                                if (added == null)
-                                {
-                                    bool hasBoundApp = owner.Connections.BoundAppForAudio(live) != null;
-                                    AndroidCompatibilityLog.Record(live, "audio", hasBoundApp ? "cooperative_app_suggested" : "adb_audio_restricted");
-                                    if (!audioRestrictedNotified)
-                                    {
-                                        audioRestrictedNotified = true;
-                                        owner.owner.PostContinuation(() =>
-                                        {
-                                            if (Volatile.Read(ref owner.closed) == 0 && owner.owner is ApplicationHost host)
-                                                host.NotifyAndroidAudioRestricted(hasBoundApp);
-                                        });
-                                    }
-                                    continue;
-                                }
-                            }
-                            bool shouldReleaseImmediately;
-                            lock (gate)
-                            {
-                                shouldReleaseImmediately = closed || desired is not (VirtualDisplayState.Active or VirtualDisplayState.Starting or VirtualDisplayState.Unknown);
-                                if (!shouldReleaseImmediately) source = added;
-                            }
-                            if (shouldReleaseImmediately)
-                                await owner.Sources.ReleaseDisplayAudioAsync(added, app.Package).ConfigureAwait(false);
-                        }
-                    }
-                    catch (Exception error) when (AndroidError.TryGetCode(error, out var captureCode)
-                        && captureCode is AndroidErrorCode.AudioCaptureSilenced or AndroidErrorCode.AudioCaptureUnavailable)
-                    {
-                        owner.owner.PostContinuation(() =>
-                        {
-                            if (Volatile.Read(ref owner.closed) == 0 && owner.owner is ApplicationHost host)
-                                host.NotifyAndroidCaptureNotice("Phone.Err." + captureCode);
-                        });
-                    }
-                    catch (Exception error)
-                    {
-                        ExceptionDiagnostics.Record("NativePhone.DisplayAudio", error);
-                    }
-                }
-            }
-            catch
-            {
-                lock (gate) running = false;
-            }
-        }
-    }
 
     private static (int X, int Y) ClampWindowOriginToWorkArea(int screenX, int screenY)
     {

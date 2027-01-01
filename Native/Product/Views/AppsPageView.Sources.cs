@@ -10,15 +10,6 @@ namespace SonicRoute.Native.Product.Views;
 
 internal sealed partial class AppsPageView
 {
-    // All sources use the same app card, port geometry, wire layer and hit map.
-    // Only rows in the currently selected neighborhood are projected.
-    private sealed class CardPorts
-    {
-        internal UiRect Rename, More, AddBounds, MasterZone, ForwardZone, MicZone;
-        internal UiPoint Add, Native, Mic, Inlet, MicOut;
-        internal readonly Dictionary<string, UiPoint> Forwards = new(IdCmp);
-    }
-
     private sealed class SourceCard(string layoutKey)
     {
         internal readonly string Key = layoutKey;

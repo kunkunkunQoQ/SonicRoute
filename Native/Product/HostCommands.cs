@@ -14,6 +14,8 @@ internal sealed partial class ApplicationHost
     }
 
     private readonly ProductAudio _audio = new();
+    private ViewRouteWrites? _viewRoutes;
+    internal ViewRouteWrites ViewRoutes => _viewRoutes ??= new(_audio);
     internal ProductCurrentApp CurrentApp { get; private set; } = null!;
     private ProductAutomation _automation = null!;
     internal ProductAutomation? Automation => _automation;
@@ -151,6 +153,7 @@ internal sealed partial class ApplicationHost
     private void DrainAudioWrites()
     {
         ShutdownStep.Run("DeviceRefresh", () => _deviceRefresh.GetAwaiter().GetResult());
+        ShutdownStep.Run("ViewRoutes", () => _viewRoutes?.Drain());
         ShutdownStep.Run("PanelClicks", () => _panelAudioClicks.GetAwaiter().GetResult());
         ShutdownStep.Run("ForwardVolumes", () => { _forwardWriter?.Dispose(); _forwardWriter?.Completion.GetAwaiter().GetResult(); });
         ShutdownStep.Run("EndpointVolumes", () => { _endpointVolumeWriter?.Dispose(); _endpointVolumeWriter?.Completion.GetAwaiter().GetResult(); });

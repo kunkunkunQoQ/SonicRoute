@@ -70,11 +70,9 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
     private int _stateGen;
     private int _mirrorGainRevision;
     private int _outputEditGen;
-    private Task _inputWrites = Task.CompletedTask;
     private string? _pendingInput;
     private string DisplayedInput => _pendingInput ?? _nativeInput;
     private int _inputEditGen;
-    private Task _externalOutputs = Task.CompletedTask;
 #if SONICROUTE_PHONE
     private bool _phoneSubscribed;
     private string? _externalPeakSourceId;
@@ -394,23 +392,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
     }
 
-    private void SortAppsStably(List<AudioAppInfo> apps)
-    {
-        // Stable sort independent of transient HasActiveSession changes so rows never jump during playback pauses.
-        apps.Sort((a, b) =>
-        {
-            if (a.AudioGroupId != null || b.AudioGroupId != null)
-                return a.AudioGroupId == null ? 1 : b.AudioGroupId == null ? -1 :
-                    Array.FindIndex(Groups.All, g => g.Id == a.AudioGroupId).CompareTo(Array.FindIndex(Groups.All, g => g.Id == b.AudioGroupId));
-            int extCmp = (a.IsExternal ? 1 : 0).CompareTo(b.IsExternal ? 1 : 0);
-            if (extCmp != 0) return extCmp;
-            int nameCmp = StringComparer.CurrentCultureIgnoreCase.Compare(GetAppDisplayLabel(a), GetAppDisplayLabel(b));
-            if (nameCmp != 0) return nameCmp;
-            int procCmp = StringComparer.OrdinalIgnoreCase.Compare(a.ProcessName ?? "", b.ProcessName ?? "");
-            if (procCmp != 0) return procCmp;
-            return StringComparer.OrdinalIgnoreCase.Compare(a.Identity, b.Identity);
-        });
-    }
+    private void SortAppsStably(List<AudioAppInfo> apps) => AppsPageData.Sort(apps, _actions.Config, Groups.All);
 
     private void DrawAppIcon(D2dTarget g, UiThemePalette t, AudioAppInfo app, UiRect rect) =>
         ResolveAppIcon(app, GetAppDisplayLabel(app)).Render(g, t, rect);
@@ -466,113 +448,8 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         {
             try
             {
-                var apps = _actions.Host.Audio.Apps(forceRead, includeOfflineExternal: true);
-                if (firstPage) NativeAppIconService.Prefetch(_actions.Config, apps, panel: false);
-                var winRender = ProductAudio.Devices(Flow.Render);
-                var outs = _actions.Host.Audio.RenderDevicesWithPhone(selectedSnapshot, windows: winRender, includePhoneCurrent: true);
-                var ins = readMic ? ProductAudio.Devices(Flow.Capture) : Array.Empty<Endpoint>();
-                string? defRenderId = winRender.Length > 0 ? TryReadDefaultId(Flow.Render) : null;
-                string? routeDefault = groupsAtRead.Length > 0 && winRender.Length > 0
-                    ? TryReadDefaultId(Flow.Render, Role.Multimedia) : null;
-                string? defCaptureId = readMic && ins.Length > 0 ? TryReadDefaultId(Flow.Capture) : null;
-
-                if (groupsAtRead.Length != 0) foreach (var app in apps) _ = Groups.Key(app);
-                if (groupsAtRead.Length > 0) apps.InsertRange(0, groupsAtRead.Select(AudioGroups.Node));
-                var levels = new Dictionary<string, int>(StringComparer.Ordinal);
-                var micRoutes = new Dictionary<string, string>(StringComparer.Ordinal);
-                var mutedMap = new Dictionary<string, bool>(apps.Count, StringComparer.Ordinal);
-
-                // Read shared device endpoint volumes & mute states
-                var devVols = new Dictionary<string, (int Volume, bool Muted, bool Available)>(IdCmp);
-                foreach (var ep in outs)
-                    if (PluginHost.IsSink(ep.Id)) ReadEndpointVolumeInto(devVols, Flow.Render, ep.Id);
-                if (winRender.Length > 0)
-                {
-                    ReadEndpointVolumeInto(devVols, Flow.Render, AudioService.SystemDefaultDeviceId);
-                    foreach (var ep in winRender)
-                        ReadEndpointVolumeInto(devVols, Flow.Render, ep.Id);
-                }
-                if (readMic && ins.Length > 0)
-                {
-                    ReadEndpointVolumeInto(devVols, Flow.Capture, AudioService.SystemDefaultInputDeviceId);
-                    foreach (var ep in ins)
-                        ReadEndpointVolumeInto(devVols, Flow.Capture, ep.Id);
-                }
-
-                int vol = -1;
-                bool muted = false;
-                string natOut = AudioService.SystemDefaultDeviceId;
-                string natIn = AudioService.SystemDefaultInputDeviceId;
-                string[] selOuts = [AudioService.SystemDefaultDeviceId];
-                var mirrorGains = new Dictionary<string, MirrorGainState>(IdCmp);
-
-                var liveSelected = targetIdentity != null ? apps.FirstOrDefault(a => a.Identity == targetIdentity) : null;
-                if (autoSelectApp && targetIdentity == null && apps.Count > 0)
-                {
-                    // Auto-pick preferred app on first visit (current foreground/last app if present, else first stably sorted)
-                    var preferred = _actions.Host.CurrentApp.Current;
-                    liveSelected = preferred != null ? apps.FirstOrDefault(a => a.Identity == preferred.Identity) : null;
-                    if (liveSelected == null)
-                    {
-                        var sortedPreview = new List<AudioAppInfo>(apps);
-                        SortAppsStably(sortedPreview);
-                        liveSelected = sortedPreview.FirstOrDefault(a => a.AudioGroupId == null) ?? sortedPreview[0];
-                    }
-                    // Re-fetch phone outputs scoped for the auto-selected app if external
-                    if (liveSelected.IsExternal)
-                        outs = _actions.Host.Audio.RenderDevicesWithPhone(liveSelected, windows: winRender, includePhoneCurrent: true);
-                }
-
-                var volumes = _actions.Host.Audio.PrepareViewVolumes(apps);
-                foreach (var app in apps)
-                {
-                    try
-                    {
-                        var volume = volumes.Read(app);
-                        mutedMap[app.Identity] = volume.Muted;
-                        if (groupsAtRead.Length != 0 && volume.Count > 0) levels[app.Identity] = volume.Percent;
-                        if (ReferenceEquals(app, liveSelected))
-                        {
-                            vol = volume.Count > 0 ? volume.Percent : -1;
-                            muted = volume.Muted;
-                        }
-                    }
-                    catch { mutedMap[app.Identity] = false; }
-                    if (readMic && liveSelected?.AudioGroupId is { } selectedGroup &&
-                        !app.IsExternal && app.AudioGroupId == null && Groups.For(app) is { Input: null } parent &&
-                        parent.Id == selectedGroup && Groups.Member(app)?.Input == null)
-                    {
-                        try { micRoutes[app.Identity] = _actions.Host.Audio.ReadDeviceRoute((int)app.ProcessId, Flow.Capture)
-                                ?? AudioService.SystemDefaultInputDeviceId; }
-                        catch { /* A session can disappear during the snapshot. */ }
-                    }
-                }
-
-                if (liveSelected != null)
-                {
-                    try
-                    {
-                        var selection = _actions.Host.Audio.ReadPlaybackSelection(liveSelected);
-                        natOut = selection.DisplayPrimary;
-                        selOuts = selection.Outputs;
-                        if (selOuts.Length == 0) selOuts = [natOut];
-                        foreach (string oid in selOuts)
-                            mirrorGains[oid] = _actions.Host.Audio.GetMirrorGain(liveSelected, oid);
-                    }
-                    catch { }
-
-                    if (readMic && !liveSelected.IsExternal)
-                    {
-                        try
-                        {
-                            string? persistedIn = _actions.Host.Audio.ReadRoute(liveSelected, Flow.Capture);
-                            natIn = string.IsNullOrWhiteSpace(persistedIn) || AudioService.IsSystemDefault(persistedIn)
-                                ? AudioService.SystemDefaultInputDeviceId
-                                : AudioPolicyConfig.UnpackDeviceId(persistedIn);
-                        }
-                        catch { }
-                    }
-                }
+                var data = AppsPageData.Read(_actions.Host.Audio, _actions.Config, _actions.Host.CurrentApp, forceRead,
+                        firstPage, selectedSnapshot, readMic, groupsAtRead, targetIdentity, autoSelectApp);
 
                 _refresh.Complete(_actions.Host, () =>
                 {
@@ -583,35 +460,35 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                         return;
                     }
 
-                    SortAppsStably(apps);
-                    _apps = apps;
+                    SortAppsStably(data.Apps);
+                    _apps = data.Apps;
                     if (appVolAtRead != _actions.Host.AppVolumeRevision)
                     {
-                        foreach (var app in apps)
+                        foreach (var app in data.Apps)
                             if (_actions.Host.HasPendingVolume(app) && _mutedByIdentity.TryGetValue(app.Identity, out bool prevMuted))
-                                mutedMap[app.Identity] = prevMuted;
+                                data.Muted[app.Identity] = prevMuted;
                     }
-                    _mutedByIdentity = mutedMap;
+                    _mutedByIdentity = data.Muted;
                     if (appVolAtRead != _actions.Host.AppVolumeRevision)
                         foreach (var c in _sources)
-                            if (c.Volume >= 0 && !c.App.IsExternalOffline && !c.Bus) levels[c.App.Identity] = c.Volume;
-                    _visibleLevels = levels;
-                    _visibleInputs = micRoutes;
-                    bool renderDefaultChanged = !IdCmp.Equals(_windowsDefaultRenderId, defRenderId);
-                    bool captureDefaultChanged = !IdCmp.Equals(_windowsDefaultCaptureId, defCaptureId);
-                    _windowsDefaultRenderId = defRenderId;
-                    _routingDefaultRenderId = routeDefault;
-                    _windowsDefaultCaptureId = defCaptureId;
+                            if (c.Volume >= 0 && !c.App.IsExternalOffline && !c.Bus) data.Levels[c.App.Identity] = c.Volume;
+                    _visibleLevels = data.Levels;
+                    _visibleInputs = data.MicRoutes;
+                    bool renderDefaultChanged = !IdCmp.Equals(_windowsDefaultRenderId, data.DefaultOutput);
+                    bool captureDefaultChanged = !IdCmp.Equals(_windowsDefaultCaptureId, data.DefaultInput);
+                    _windowsDefaultRenderId = data.DefaultOutput;
+                    _routingDefaultRenderId = data.RouteDefault;
+                    _windowsDefaultCaptureId = data.DefaultInput;
 
                     if (readMic)
-                        _inputs = ins;
+                        _inputs = data.Inputs;
                     else
                         ReleaseMicResources();
 
                     // Merge device volumes while respecting active drags / pending endpoint writes
                     foreach (string key in _deviceVolumes.Keys)
-                        if (!devVols.ContainsKey(key)) _deviceVolumes.Remove(key);
-                    foreach (var pair in devVols)
+                        if (!data.Devices.ContainsKey(key)) _deviceVolumes.Remove(key);
+                    foreach (var pair in data.Devices)
                     {
                         bool draggingThis = _interaction == InteractionMode.DraggingDeviceVolume
                             && IsSameOrEquivalentDeviceNodeKey(_dragDeviceNodeKey, pair.Key);
@@ -624,28 +501,28 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                             _deviceVolumes[pair.Key] = pair.Value;
                     }
 
-                    bool autoSelected = _autoSelectApp && gen == _stateGen && targetIdentity == null && _selectedIdentity == null && liveSelected != null;
+                    bool autoSelected = _autoSelectApp && gen == _stateGen && targetIdentity == null && _selectedIdentity == null && data.Selected != null;
                     if (autoSelected)
                     {
                         _autoSelectApp = false;
-                        _selectedIdentity = liveSelected!.Identity;
-                        _selectionAnchorIdentity = liveSelected.Identity;
+                        _selectedIdentity = data.Selected!.Identity;
+                        _selectionAnchorIdentity = data.Selected.Identity;
                         _multiSelected.Clear();
-                        _multiSelected.Add(liveSelected.Identity);
-                        targetIdentity = liveSelected.Identity;
+                        _multiSelected.Add(data.Selected.Identity);
+                        targetIdentity = data.Selected.Identity;
                     }
 
                     if (targetIdentity == _selectedIdentity)
                     {
-                        _outputs = outs;
-                        _outputChoicesIdentity = liveSelected != null ? targetIdentity : null;
+                        _outputs = data.Outputs;
+                        _outputChoicesIdentity = data.Selected != null ? targetIdentity : null;
                     }
 
                     if (targetIdentity != null && gen == _stateGen)
                     {
-                        if (liveSelected != null)
+                        if (data.Selected != null)
                         {
-                            if (_selectedApp is { IsExternal: true } old && old.ExternalSourceId != liveSelected.ExternalSourceId)
+                            if (_selectedApp is { IsExternal: true } old && old.ExternalSourceId != data.Selected.ExternalSourceId)
                             {
                                 ClosePopups();
                                 CancelCanvasInteraction(commitLayout: false);
@@ -653,29 +530,29 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                                 _pendingPrimary = null;
                                 _outputEditGen++;
                             }
-                            _selectedApp = liveSelected;
+                            _selectedApp = data.Selected;
                             if (_interaction != InteractionMode.DraggingAppVolume
                                 && appVolAtRead == _actions.Host.AppVolumeRevision
-                                && !_actions.Host.HasPendingVolume(liveSelected))
+                                && !_actions.Host.HasPendingVolume(data.Selected))
                             {
-                                _selectedVolume = vol;
-                                _selectedMuted = muted;
+                                _selectedVolume = data.Volume;
+                                _selectedMuted = data.SelectedMuted;
                             }
-                            if (_pendingInput == null) _nativeInput = natIn;
+                            if (_pendingInput == null) _nativeInput = data.NativeInput;
                             if (_pendingOutputs == null)
                             {
-                                _nativeOutput = natOut;
+                                _nativeOutput = data.NativeOutput;
                                 // Readback confirms membership. Keep the display order of surviving connections.
                                 var previousOutputs = _selectedOutputs;
-                                if (previousOutputs.Length != selOuts.Length || !previousOutputs.All(id => selOuts.Contains(id, IdCmp)))
+                                if (previousOutputs.Length != data.SelectedOutputs.Length || !previousOutputs.All(id => data.SelectedOutputs.Contains(id, IdCmp)))
                                 {
-                                    _selectedOutputs = [.. previousOutputs.Where(id => selOuts.Contains(id, IdCmp)),
-                                        .. selOuts.Where(id => !previousOutputs.Contains(id, IdCmp))];
+                                    _selectedOutputs = [.. previousOutputs.Where(id => data.SelectedOutputs.Contains(id, IdCmp)),
+                                        .. data.SelectedOutputs.Where(id => !previousOutputs.Contains(id, IdCmp))];
                                 }
                                 if (mirrorRevision == _mirrorGainRevision)
                                 {
                                     _mirrorGains.Clear();
-                                    foreach (var gain in mirrorGains) _mirrorGains.Add(gain.Key, gain.Value);
+                                    foreach (var gain in data.Gains) _mirrorGains.Add(gain.Key, gain.Value);
                                 }
                             }
                         }
@@ -707,26 +584,6 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
                 });
             }
         });
-    }
-
-    private string? TryReadDefaultId(Flow flow, Role role = Role.Console)
-    {
-        try { return ProductAudio.DefaultId(flow, role); }
-        catch { return null; }
-    }
-
-    private void ReadEndpointVolumeInto(Dictionary<string, (int Volume, bool Muted, bool Available)> map, Flow flow, string endpointId)
-    {
-        string key = DeviceNodeKey(flow, endpointId);
-        try
-        {
-            var st = _actions.Host.Audio.Volume(flow, endpointId, 0);
-            map[key] = (st.Percent, st.Muted, true);
-        }
-        catch
-        {
-            map[key] = (0, false, false);
-        }
     }
 
     private bool IsSameOrEquivalentDeviceNodeKey(string? leftKey, string rightKey)
@@ -1311,17 +1168,10 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         SubmitOutputsChange(app, next, preferred, singleNativeSwitch: false);
     }
 
-    private Task<ControlReply> QueueExternalOutputs(AudioAppInfo app, string[] outputs, string? preferred = null)
+    private async Task<ControlReply> QueueExternalOutputs(AudioAppInfo app, string[] outputs, string? preferred = null)
     {
-        var previous = _externalOutputs;
-        var write = Task.Run(async () =>
-        {
-            await previous.ConfigureAwait(false);
-            try { return await _actions.Host.Audio.SetExternalOutputsAsync(app, outputs, preferred).ConfigureAwait(false); }
-            catch (Exception ex) { return new ControlReply("error: " + ex.Message); }
-        });
-        _externalOutputs = write;
-        return write;
+        try { return await _actions.Host.ViewRoutes.External(app, outputs, preferred).ConfigureAwait(false); }
+        catch (Exception ex) { return new ControlReply("error: " + ex.Message); }
     }
 
     private const string OutputReadbackMismatch = "error: output_readback_mismatch";
@@ -1405,17 +1255,14 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         _ = FinishInputAsync(QueueInputRoute(pid, AudioService.IsSystemDefault(deviceId) ? null : deviceId), identity, generation);
     }
 
-    private Task<string?> QueueInputRoute(int pid, string? deviceId)
+    private async Task<string?> QueueInputRoute(int pid, string? deviceId)
     {
-        Task previous = _inputWrites;
-        var write = Task.Run(async () =>
+        try
         {
-            await previous.ConfigureAwait(false);
-            try { return _actions.Host.Audio.SetRoute(pid, Flow.Capture, deviceId) ? (string?)null : L10n.T("Ov.CurrentUnavailable"); }
-            catch (Exception ex) { return ex.Message; }
-        });
-        _inputWrites = write;
-        return write;
+            var result = await _actions.Host.ViewRoutes.Input(pid, deviceId).ConfigureAwait(false);
+            return result.Text == "ok" ? null : L10n.T("Ov.CurrentUnavailable");
+        }
+        catch (Exception ex) { return ex.Message; }
     }
 
     private async Task FinishInputAsync(Task<string?> write, string identity, int generation)
@@ -1642,8 +1489,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         return "label:" + app.Label;
     }
 
-    private static string DeviceNodeKey(Flow flow, string id) =>
-        (flow == Flow.Capture ? "capture:" : "render:") + id;
+    private static string DeviceNodeKey(Flow flow, string id) => AppsPageData.DeviceNodeKey(flow, id);
 
     private string DeviceLabel(string? id, Flow flow, string? fallback = null)
     {

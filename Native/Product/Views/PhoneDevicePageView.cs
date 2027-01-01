@@ -7,6 +7,7 @@ using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using QRCoder;
+using static SonicRoute.Native.Product.Views.PhoneEncoderLabels;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
 using SonicRoute.Native.Graphics;
@@ -80,7 +81,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
 
     // Connected view state
     private AndroidDevice? _activeDevice;
-    private CancellationTokenSource? _catalogCts;
+    private readonly PhonePageRequest _catalogRequest = new();
     private IReadOnlyList<AndroidApp> _catalogApps = Array.Empty<AndroidApp>();
     private string _appSearch = "";
 
@@ -96,7 +97,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     private bool _choosingPhoneFolder;
     private bool _remoteLoading;
     private string? _remoteError;
-    private CancellationTokenSource? _remoteListCts;
+    private readonly PhonePageRequest _folderRequest = new();
     private UiRect _fileBrowserListRect;
 
     // Streaming codec/fps/bitrate settings state
@@ -1961,15 +1962,7 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _actions.Invalidate();
     }
 
-    private void CancelRemoteList()
-    {
-        var old = _remoteListCts;
-        _remoteListCts = null;
-        if (old != null)
-        {
-            try { old.Cancel(); } catch { }
-        }
-    }
+    private void CancelRemoteList() => _folderRequest.Cancel();
 
     private void ActOnAndroidPicker(AndroidDevice online, string profileId)
     {
@@ -2409,89 +2402,6 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         var labels = FormatEncoderLabels(selected, kind);
         return labels.Compact != null ? (labels.Compact, labels.Full) : (labels.Full, null);
     }
-
-    private static string GetAudioDecoderFullLabel(string? decoder) => decoder switch
-    {
-        AndroidStreamSettings.ConcentusDecoder => string.Format(L10n.T("Phone.StreamDecoderManaged"), "Concentus Opus"),
-        AndroidStreamSettings.RawPcmDecoder => string.Format(L10n.T("Phone.StreamDecoderRawPcm"), "Raw PCM"),
-        _ => L10n.T("Phone.StreamDecoderAutomatic")
-    };
-
-    private static (string Short, string Full) GetAudioDecoderCompactLabel(string? decoder) => decoder switch
-    {
-        AndroidStreamSettings.ConcentusDecoder => ("Opus (Concentus)", GetAudioDecoderFullLabel(decoder)),
-        AndroidStreamSettings.RawPcmDecoder => (L10n.T("Phone.StreamAudioModeRaw"), GetAudioDecoderFullLabel(decoder)),
-        _ => (L10n.T("Phone.StreamAutoShort"), GetAudioDecoderFullLabel(decoder))
-    };
-
-    private static string GetVideoDecoderFullLabel(string? decoder) => decoder switch
-    {
-        AndroidStreamSettings.WindowsVideoDecoder => string.Format(L10n.T("Phone.StreamDecoderAccelerated"), "Microsoft H.264 / D3D11"),
-        AndroidStreamSettings.SoftwareVideoDecoder => string.Format(L10n.T("Phone.StreamDecoderSoftware"), "Microsoft H.264 / CPU"),
-        AndroidStreamSettings.WindowsHevcDecoder => string.Format(L10n.T("Phone.StreamDecoderHevc"), "Microsoft HEVC"),
-        _ => L10n.T("Phone.StreamDecoderAutomatic")
-    };
-
-    private static (string Short, string ModeShort, string Full) GetVideoDecoderCompactLabel(string? decoder) => decoder switch
-    {
-        AndroidStreamSettings.WindowsVideoDecoder => ($"H.264 · {L10n.T("Phone.StreamDecoderHardwareShort")}", L10n.T("Phone.StreamDecoderHardwareShort"), GetVideoDecoderFullLabel(decoder)),
-        AndroidStreamSettings.SoftwareVideoDecoder => ($"H.264 · {L10n.T("Phone.StreamDecoderSoftwareShort")}", L10n.T("Phone.StreamDecoderSoftwareShort"), GetVideoDecoderFullLabel(decoder)),
-        AndroidStreamSettings.WindowsHevcDecoder => ($"H.265 · {L10n.T("Phone.StreamDecoderHardwareShort")}", L10n.T("Phone.StreamDecoderHardwareShort"), GetVideoDecoderFullLabel(decoder)),
-        _ => ($"H.264 · {L10n.T("Phone.StreamAutoShort")}", L10n.T("Phone.StreamAutoShort"), GetVideoDecoderFullLabel(decoder))
-    };
-
-    private static (string? VendorKey, AndroidEncoderKind FallbackKind) ClassifyEncoder(string name)
-    {
-        if (Starts(name, "c2.qti.", "c2.qcom.", "omx.qcom.")) return ("Phone.StreamVendorQualcomm", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.mtk.", "omx.mtk.")) return ("Phone.StreamVendorMediaTek", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.exynos.", "omx.exynos.", "c2.samsung.", "omx.sec.")) return ("Phone.StreamVendorSamsung", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.hisi.", "omx.hisi.", "c2.kirin.")) return ("Phone.StreamVendorHiSilicon", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.unisoc.", "c2.sprd.", "omx.sprd.")) return ("Phone.StreamVendorUnisoc", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.rk.", "omx.rk.")) return ("Phone.StreamVendorRockchip", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.amlogic.", "omx.amlogic.")) return ("Phone.StreamVendorAmlogic", AndroidEncoderKind.Hardware);
-        if (Starts(name, "c2.google.", "omx.google.")) return ("Phone.StreamVendorGoogle", AndroidEncoderKind.Software);
-        if (Starts(name, "c2.android.", "omx.android.")) return ("Phone.StreamVendorAndroid", AndroidEncoderKind.Software);
-        return (null, AndroidEncoderKind.Unknown);
-
-        static bool Starts(string value, params string[] prefixes) =>
-            prefixes.Any(prefix => value.StartsWith(prefix, StringComparison.OrdinalIgnoreCase));
-    }
-
-    private static (string Full, string? Compact) FormatEncoderLabels(string name, AndroidEncoderKind reportedKind)
-    {
-        var (vendorKey, fallbackKind) = ClassifyEncoder(name);
-        var effectiveKind = reportedKind != AndroidEncoderKind.Unknown ? reportedKind : fallbackKind;
-        string kindText = effectiveKind switch
-        {
-            AndroidEncoderKind.Hardware => L10n.T("Phone.StreamEncoderHardware"),
-            AndroidEncoderKind.Software => L10n.T("Phone.StreamEncoderSoftware"),
-            _ => L10n.T("Phone.StreamEncoderCustom")
-        };
-        string? compact = null;
-        bool isHevc = name.Contains(".hevc", StringComparison.OrdinalIgnoreCase) || name.Contains(".h265", StringComparison.OrdinalIgnoreCase);
-        if (isHevc)
-        {
-            compact = name.EndsWith(".cq", StringComparison.OrdinalIgnoreCase) ? "H.265 CQ"
-                : name.EndsWith(".hdr", StringComparison.OrdinalIgnoreCase) ? "H.265 HDR" : "H.265";
-            string format = compact switch
-            {
-                "H.265 CQ" => L10n.T("Phone.StreamEncoderHevcCq"),
-                "H.265 HDR" => L10n.T("Phone.StreamEncoderHevcHdr"),
-                _ => "H.265"
-            };
-            kindText = format + " · " + kindText;
-        }
-        string? vendor = vendorKey != null && effectiveKind != AndroidEncoderKind.Unknown ? L10n.T(vendorKey) : null;
-        string full = vendor != null
-            ? string.Format(L10n.T("Phone.StreamEncoderVendorFormat"), vendor, kindText, name)
-            : string.Format(L10n.T("Phone.StreamEncoderFormat"), kindText, name);
-        string? compactLabel = compact != null
-            ? (vendor != null ? $"{compact} · {vendor}" : compact)
-            : (vendor != null ? $"{vendor} · {kindText}" : null);
-        return (full, compactLabel);
-    }
-
-    private static string? NullIfEmpty(string value) => string.IsNullOrEmpty(value) ? null : value;
 
     private void CancelEncoderRead()
     {
@@ -3315,33 +3225,15 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
     {
         if (!CurrentCatalog(device)) return;
         if (refresh) { _appIcons.Clear(); _actions.Host.Phone.Operations.InvalidateAppCatalog(device); }
-        CancelCts(ref _catalogCts);
         var phone = _actions.Host.Phone;
         var cache = _catalogCache = phone.Catalog;
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(phone.Lifetime, phone.Connections.OperationToken(device));
-        cts.CancelAfter(TimeSpan.FromSeconds(18));
-        var token = cts.Token;
-        _catalogCts = cts;
         _catalogLoading = true;
         SetStatus(L10n.T("Phone.ProcessingStatus"), false);
 
-        _ = Task.Run(async () =>
-        {
-            IReadOnlyList<AndroidApp> apps = [];
-            Exception? failure = null;
-            try
+        _ = _catalogRequest.Run(_actions.Host, phone.Lifetime, phone.Connections.OperationToken(device), 18,
+            token => PhonePageRequest.ReadCatalog(phone, device, cache, refresh, token),
+            (apps, failure) =>
             {
-                apps = device.IsApp ? await phone.Operations.AppsAsync(device, token).ConfigureAwait(false)
-                    : await cache.GetAsync(device, refresh, token).ConfigureAwait(false);
-                token.ThrowIfCancellationRequested();
-                if (phone.IsSelectedAdbAttachment(device)) phone.Store.UpdateMetadata(device, apps);
-            }
-            catch (Exception error) { failure = error; }
-            if (!_actions.Host.TryPost(() =>
-            {
-                if (!ReferenceEquals(_catalogCts, cts)) return;
-                _catalogCts = null;
-                cts.Dispose();
                 _catalogLoading = false;
                 if (!_active || !_showCatalog) return;
                 if (failure != null)
@@ -3354,19 +3246,14 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
                 _catalogApps = apps;
                 FilterCatalog();
                 SetStatus("", false);
-            })) cts.Dispose();
-        });
+            });
     }
 
     private void LoadRemoteFolder(AndroidDevice device, string folder)
     {
         if (!CurrentAdb(device)) return;
-        CancelRemoteList();
         var phone = _actions.Host.Phone;
         var deviceToken = phone.Connections.OperationToken(device);
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(phone.Lifetime, deviceToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(15));
-        _remoteListCts = cts;
         _remoteFolder = folder;
         _remoteFiles = [];
         _remoteLoading = true;
@@ -3375,43 +3262,22 @@ internal sealed partial class PhoneDevicePageView : IViewPage, IViewDockPage, IV
         _fileScroll.Offset = 0f;
         _actions.Invalidate();
 
-        _ = Task.Run(async () =>
-        {
-            try
+        _ = _folderRequest.Run(_actions.Host, phone.Lifetime, deviceToken, 15,
+            token => phone.Operations.OpenFiles(device).ListAsync(folder, token),
+            (list, error) =>
             {
-                var list = await phone.Operations.OpenFiles(device).ListAsync(folder, cts.Token).ConfigureAwait(false);
-                cts.Token.ThrowIfCancellationRequested();
-                _actions.Host.TryPost(() =>
-                {
-                    if (!ReferenceEquals(_remoteListCts, cts) || !Equals(_activeDevice, device)) return;
-                    _remoteFiles = _choosingPhoneFolder ? list.Where(entry => entry.Directory).ToArray() : list;
-                    _remoteError = null;
-                });
-            }
-            catch (Exception error)
-            {
-                _actions.Host.TryPost(() =>
-                {
-                    if (!ReferenceEquals(_remoteListCts, cts)) return;
+                _remoteLoading = false;
+                if (error != null)
                     _remoteError = error is OperationCanceledException
                         ? L10n.T(deviceToken.IsCancellationRequested || phone.Lifetime.IsCancellationRequested ? "Phone.StatusCancelled" : "Phone.LatencyTimeout")
                         : PhonePreview.TranslateError(error);
-                });
-            }
-            finally
-            {
-                if (!_actions.Host.TryPost(() =>
+                else if (Equals(_activeDevice, device))
                 {
-                    if (ReferenceEquals(_remoteListCts, cts))
-                    {
-                        _remoteListCts = null;
-                        _remoteLoading = false;
-                        if (_active) _actions.Invalidate();
-                    }
-                    cts.Dispose();
-                })) cts.Dispose();
-            }
-        });
+                    _remoteFiles = _choosingPhoneFolder ? list.Where(entry => entry.Directory).ToArray() : list;
+                    _remoteError = null;
+                }
+                if (_active) _actions.Invalidate();
+            });
     }
 
     private static void CancelCts(ref CancellationTokenSource? cts)

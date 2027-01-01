@@ -27,50 +27,10 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 {
     private static readonly int[] PresetPercentages = [25, 50, 75, 100];
     private static readonly StringComparer IdCmp = StringComparer.OrdinalIgnoreCase;
-    private const float ExpandedDeviceInset = 10f;
+    private const float ExpandedDeviceInset = PanelLayout.ExpandedDeviceInset;
+    private PanelLayout LayoutInputs => new(_host.Audio, _config, _inputs);
 
-    private sealed class AppRowState
-    {
-        public required AudioAppInfo App;
-        public AppRowState[]? Children;
-        public AudioGroup? MemberOf;
-        public required string Identity;
-        public required string HitKey;
-        public string? Initial;
-        private string? _row, _mute, _expand, _slider;
-        public string RowId => _row ??= "qp.row:" + HitKey;
-        public string MuteId => _mute ??= "qp.appmute:" + HitKey;
-        public string ExpandId => _expand ??= "qp.expand:" + HitKey;
-        public string SliderId => _slider ??= "qp.appslider:" + HitKey;
-        public int Pid;
-        public bool IsExternal;
-        public string DisplayName = "";
-        public int Volume = 100;
-        public bool Muted;
-        public bool Available = true;
-        public bool CanMeasurePeak => Available && !Muted;
-        public float Peak;
-        public float PaintedPeak;
-        public bool PeakVisible;
-#if SONICROUTE_PHONE
-        public bool ExternalPeakTarget;
-        public long PeakFrame;
-        public float FramePeak;
-#endif
-        public bool Expanded;
-        public string NativeOutputId = AudioService.SystemDefaultDeviceId;
-        public Endpoint[] OutputDevices = [];
-        public HashSet<string> SelectedOutputs = new(IdCmp);
-        public string? OutputAnchor;
-        public string NativeInputId = AudioService.SystemDefaultInputDeviceId;
-        public string? CachedOutputLabel;
-#if SONICROUTE_PHONE
-        public byte[]? ExternalIconBgra;
-        public int ExtIconW, ExtIconH, ExtIconVer;
-#endif
-    }
-
-    private static bool SameAppSession(AppRowState a, AppRowState b) =>
+    private static bool SameAppSession(PanelAppRow a, PanelAppRow b) =>
         a.Identity == b.Identity && a.App.ExternalSourceId == b.App.ExternalSourceId;
 
     private static readonly string VersionLabel = "v" + BuildIdentity.ProductVersion;
@@ -126,14 +86,12 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private bool _globalMicMuted;
     private bool _micKnown;
 
-    private List<AppRowState> _rows = new();
+    private List<PanelAppRow> _rows = new();
     private string? _expandedAppId;
     private readonly Dictionary<string, DeviceReveal> _deviceReveals = new(StringComparer.Ordinal);
     private string? _revealScrollId;
     private readonly Dictionary<string, float> _smoothedPeaks = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Identity, Flow Flow), long> _pendingRoutes = new();
-    private Task _inputWrites = Task.CompletedTask;
-    private Task _externalOutputWrites = Task.CompletedTask;
     private long _routeRevision;
     private long _defaultDeviceRequest;
     private string? _deviceError;
@@ -307,134 +265,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         _ = Task.Run(() =>
         {
-            Endpoint[] render = [];
-            Endpoint[] allRenderWithPhone = [];
-            Endpoint[] capture = [];
-            string? defId = null;
-            int masterVol = 100;
-            bool masterMute = false;
-            var nextCaptureMuted = new Dictionary<string, bool>(IdCmp);
-            var newRows = new List<AppRowState>();
-
-            try
-            {
-                var apps = _host.Audio.Apps(refresh: false, includeOfflineExternal: true);
-                if (firstPage) NativeAppIconService.Prefetch(_config, apps, panel: true);
-                render = ProductAudio.Devices(Flow.Render);
-                allRenderWithPhone = _host.Audio.RenderDevicesWithPhone(windows: render, includePhoneCurrent: true);
-                defId = render.Length > 0 ? ProductAudio.DefaultId(Flow.Render) : null;
-                string? validPanelId = panelOutputSnapshot != null && render.Any(d => IdCmp.Equals(d.Id, panelOutputSnapshot))
-                    ? panelOutputSnapshot : defId;
-                string? targetEndpoint = _config.PanelChangeSystemDefault ? defId : validPanelId;
-                try
-                {
-                    var mv = _host.Audio.Volume(Flow.Render, targetEndpoint, 0);
-                    masterVol = mv.Percent;
-                    masterMute = mv.Muted;
-                }
-                catch { }
-
-                // Live capture mute state always synced to match WPF QuickPanelModernWindow
-                try
-                {
-                    capture = ProductAudio.Devices(Flow.Capture);
-                    foreach (var d in capture)
-                        nextCaptureMuted[d.Id] = _host.Audio.Volume(Flow.Capture, d.Id).Muted;
-                }
-                catch { }
-
-                var volumes = _host.Audio.PrepareViewVolumes(apps, _config);
-                foreach (var app in apps)
-                {
-                    if (!app.IsExternal && !ProductAudio.IsLocalQuickPanelApp(app, _config))
-                        continue;
-#if SONICROUTE_PHONE
-                    if (app.IsExternal && !PluginHost.IsSource(app) && _host.Audio.ExternalAudio?.IsQuickPanelSourceVisible(app, _config) != true)
-                        continue;
-#endif
-
-                    int pid = checked((int)app.ProcessId);
-                    string label = ProductAudio.QuickPanelLabel(app, _config);
-
-                    int vol = 0;
-                    bool muted = false;
-                    bool avail = !app.IsExternalOffline;
-                    try
-                    {
-                        var vs = volumes.Read(app);
-                        if (vs.Percent < 0)
-                        {
-                            avail = false;
-                            vol = 0;
-                        }
-                        else
-                        {
-                            vol = vs.Percent;
-                            muted = vs.Muted;
-                        }
-                    }
-                    catch
-                    {
-                        avail = false;
-                        vol = 0;
-                    }
-
-                    bool expanded = string.Equals(expandedId, app.Identity, StringComparison.Ordinal);
-                    string nativeOut = AudioService.SystemDefaultDeviceId;
-                    HashSet<string> selectedOuts = new(IdCmp);
-                    string nativeIn = AudioService.SystemDefaultInputDeviceId;
-
-                    if (expanded || needOutputName)
-                    {
-                        try
-                        {
-                            var selection = _host.Audio.ReadPlaybackSelection(app);
-                            nativeOut = selection.DisplayPrimary;
-                            selectedOuts.UnionWith(selection.Outputs);
-                        }
-                        catch { }
-                    }
-                    if (selectedOuts.Count == 0) selectedOuts.Add(nativeOut);
-
-                    if (expanded && includeInputs && !app.IsExternal)
-                    {
-                        try
-                        {
-                            string? persistedIn = _host.Audio.ReadRoute(app, Flow.Capture);
-                            nativeIn = string.IsNullOrWhiteSpace(persistedIn) || AudioService.IsSystemDefault(persistedIn)
-                                ? AudioService.SystemDefaultInputDeviceId
-                                : AudioPolicyConfig.UnpackDeviceId(persistedIn);
-                        }
-                        catch { }
-                    }
-
-                    var outputDevices = app.IsExternal
-                        ? _host.Audio.RenderDevicesWithPhone(app, render)
-                        : allRenderWithPhone;
-                    string? outLabel = needOutputName ? ResolveDeviceDisplayName(outputDevices, nativeOut) : null;
-
-                    newRows.Add(new AppRowState
-                    {
-                        App = app,
-                        Identity = app.Identity,
-                        HitKey = Uri.EscapeDataString(app.ExternalSourceId ?? app.Identity),
-                        Pid = pid,
-                        IsExternal = app.IsExternal,
-                        DisplayName = label,
-                        Volume = vol,
-                        Muted = muted,
-                        Available = avail,
-                        Expanded = expanded,
-                        NativeOutputId = nativeOut,
-                        OutputDevices = outputDevices,
-                        SelectedOutputs = selectedOuts,
-                        NativeInputId = nativeIn,
-                        CachedOutputLabel = outLabel,
-                    });
-                }
-                ProjectGroups(newRows, allRenderWithPhone);
-            }
-            catch { }
+            var (render, capture, defId, masterVol, masterMute, nextCaptureMuted, newRows) =
+                QuickPanelData.Read(_host.Audio, _config, firstPage, needOutputName, includeInputs, expandedId, panelOutputSnapshot);
 
             _refresh.Complete(_host, () =>
             {
@@ -786,7 +618,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         return changed;
     }
 
-    private static bool UpdateRowPeak(AppRowState row, float peak)
+    private static bool UpdateRowPeak(PanelAppRow row, float peak)
     {
         UiPrimitives.UpdateVolumePeak(ref row.Peak, peak);
         return UiPrimitives.HasVolumePeakChanged(row.PaintedPeak, row.Peak);
@@ -1012,7 +844,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         float collapsedHeight = legacyLayout ? UiMetrics.QuickPanelCompactRowHeight : UiMetrics.QuickPanelFullRowHeight;
         const float deviceTrackGap = 2f;
         float deviceWidth = MathF.Max(60f, listRect.Width - UiMetrics.ScrollBarWidth - deviceTrackGap - ExpandedDeviceInset);
-        var collapsed = new RowLayout(collapsedHeight, [], []);
+        var collapsed = new PanelRowLayout(collapsedHeight, [], []);
         float contentHeight = _rows.Count * collapsedHeight;
         float fullHeight = contentHeight;
         _listViewport=listRect;
@@ -1176,17 +1008,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     }
 #endif
 
-    private sealed class DeviceReveal
-    {
-        internal AppRowState? Source;
-        internal RowLayout Layout;
-        internal UiTransition Amount;
-        internal float CollapsedHeight, DeviceWidth;
-        internal bool ShowInputs;
-        internal string? Language;
-    }
-
-    private DeviceReveal? GetDeviceReveal(AppRowState row, float collapsedHeight, bool showInputs, float deviceWidth)
+    private DeviceReveal? GetDeviceReveal(PanelAppRow row, float collapsedHeight, bool showInputs, float deviceWidth)
     {
         if (!_deviceReveals.TryGetValue(row.Identity, out var reveal))
         {
@@ -1198,7 +1020,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         if (reveal.Source != row || reveal.DeviceWidth != deviceWidth || reveal.CollapsedHeight != collapsedHeight ||
             reveal.ShowInputs != showInputs || reveal.Language != L10n.CurrentLanguage)
         {
-            reveal.Layout = MeasureExpandedRow(row, collapsedHeight, showInputs, deviceWidth);
+            reveal.Layout = LayoutInputs.MeasureExpandedRow(row, collapsedHeight, showInputs, deviceWidth);
             reveal.Source = row;
             reveal.CollapsedHeight = collapsedHeight;
             reveal.DeviceWidth = deviceWidth;
@@ -1244,147 +1066,11 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 #else
         bool holidayFrame = false;
 #endif
-        bool revealChanged = false;
-        foreach (var (id, reveal) in _deviceReveals)
-        {
-            if (reveal.Amount.Running && !PanelAnimationsEnabled)
-            {
-                reveal.Amount.Set(id == _expandedAppId ? 1f : 0f);
-                revealChanged = true;
-            }
-            else revealChanged |= reveal.Amount.Advance(now);
-            if (!reveal.Amount.Running && reveal.Amount.Value == 0f) _deviceReveals.Remove(id);
-        }
+        bool revealChanged = PanelRowAnimation.Advance(_deviceReveals, _expandedAppId, PanelAnimationsEnabled, now);
 #if SONICROUTE_HOLIDAYS
         _holidayOnlyAdvance = holidayFrame && !revealChanged;
 #endif
         return holidayFrame || revealChanged;
-    }
-
-    private readonly record struct RowLayout(float TotalH, IReadOnlyList<(string Id, string Label, UiRect Rect, bool IsExit)> OutPills,
-        IReadOnlyList<(string Id, string Label, UiRect Rect)> InPills);
-
-    private RowLayout MeasureExpandedRow(AppRowState row, float collapsedHeight, bool showInputs, float deviceWidth)
-    {
-        float headerH = collapsedHeight - 2f;
-        var outPills = new List<(string, string, UiRect, bool)>();
-        var inPills = new List<(string, string, UiRect)>();
-        float devX = ExpandedDeviceInset;
-        float y = headerH + 4f;
-
-        // Output group label + wrapped pills
-        y += 20f;
-        var outChoices = BuildOutputChoicesForRow(row);
-        float outH = LayoutWrappedPills(outChoices, hasTrailingExit: row.IsExternal && !PluginHost.IsSource(row.App), devX, y, deviceWidth, outPills);
-        y += outH;
-
-        // Input group when ExperimentalMic && MicInPanel && !IsExternal
-        if (showInputs && !row.IsExternal)
-        {
-            y += 8f;
-            y += 20f;
-            var inChoices = BuildInputChoices();
-            if (row.MemberOf is { Input: not null } shared)
-                inChoices.Add((shared.Target, _host.Audio.Groups.Label(shared)));
-            float inH = LayoutWrappedPills(inChoices, devX, y, deviceWidth, inPills);
-            y += inH;
-        }
-
-        y += 6f;
-        return new RowLayout(y, outPills, inPills);
-    }
-
-    private float LayoutWrappedPills(
-        List<(string Id, string Name)> choices,
-        bool hasTrailingExit,
-        float startX,
-        float startY,
-        float maxW,
-        List<(string Id, string Label, UiRect Rect, bool IsExit)> result)
-    {
-        const float btnH = 26f;
-        const float gapX = 5f;
-        const float gapY = 5f;
-        var ctx = D2dSharedContext.Instance;
-        float curX = startX;
-        float curY = startY;
-
-        foreach (var (id, name) in choices)
-        {
-            string shortLbl = UiPrimitives.ShortDeviceName(name);
-            float textW = ctx.MeasureText(shortLbl, UiMetrics.FontFamily, 11.5f, 600, maxW - 18f, btnH, false).Width;
-            if (_host.Audio.Groups.CustomIcon(id) != null) textW += 18f;
-            float bw = Math.Clamp(MathF.Ceiling(textW + 18f), 48f, maxW);
-            if (curX > startX && curX + bw > startX + maxW)
-            {
-                curX = startX;
-                curY += btnH + gapY;
-            }
-            result.Add((id, shortLbl, new UiRect(curX, curY, bw, btnH), false));
-            curX += bw + gapX;
-        }
-
-        if (hasTrailingExit)
-        {
-            string exitLbl = L10n.T("Tray.Exit");
-            float textW = ctx.MeasureText(exitLbl, UiMetrics.FontFamily, 11.5f, 400, maxW - 18f, btnH, false).Width;
-            float bw = Math.Clamp(MathF.Ceiling(textW + 18f), 48f, maxW);
-            if (curX > startX && curX + bw > startX + maxW)
-            {
-                curX = startX;
-                curY += btnH + gapY;
-            }
-            result.Add(("__EXIT__", exitLbl, new UiRect(curX, curY, bw, btnH), true));
-        }
-
-        return result.Count == 0 ? 0f : (curY + btnH - startY);
-    }
-
-    private float LayoutWrappedPills(
-        List<(string Id, string Name)> choices,
-        float startX,
-        float startY,
-        float maxW,
-        List<(string Id, string Label, UiRect Rect)> result)
-    {
-        var tmp = new List<(string Id, string Label, UiRect Rect, bool IsExit)>(choices.Count);
-        float h = LayoutWrappedPills(choices, hasTrailingExit: false, startX, startY, maxW, tmp);
-        foreach (var item in tmp) result.Add((item.Id, item.Label, item.Rect));
-        return h;
-    }
-
-    private List<(string Id, string Name)> BuildOutputChoicesForRow(AppRowState row)
-    {
-        var choices = new List<(string Id, string Name)>(row.OutputDevices.Length + 1);
-        const string defaultId = AudioService.SystemDefaultDeviceId;
-        if (_config.IsDeviceShown(EDataFlow.eRender, defaultId))
-            choices.Add((defaultId, Label(defaultId, L10n.T("Dev.SystemDefaultOut"))));
-
-        foreach (var d in row.OutputDevices)
-        {
-            if (!_config.IsDeviceShown(EDataFlow.eRender, d.PreferenceId)) continue;
-            choices.Add((d.Id, Label(d.Id, d.Name)));
-        }
-        if (row.MemberOf is { } group)
-            choices.Add((group.Target, _host.Audio.Groups.Label(group)));
-        return choices;
-
-        string Label(string id, string fallback) =>
-            _config.DeviceNames.TryGetValue(id, out var alias) && !string.IsNullOrWhiteSpace(alias) ? alias : fallback;
-    }
-
-    private List<(string Id, string Name)> BuildInputChoices()
-    {
-        var choices = new List<(string Id, string Name)>(_inputs.Length + 1);
-        const string defaultId = AudioService.SystemDefaultInputDeviceId;
-        if (_config.IsDeviceShown(EDataFlow.eCapture, defaultId))
-            choices.Add((defaultId, ProductAudio.SystemDefaultName(_config, Flow.Capture)));
-        foreach (var d in _inputs)
-        {
-            if (!_config.IsDeviceShown(EDataFlow.eCapture, d.PreferenceId)) continue;
-            choices.Add((d.Id, ProductAudio.DeviceName(_config, d.Id, d.Name)));
-        }
-        return choices;
     }
 
     private bool TryGetAppIndex(ReadOnlySpan<char> hitKey, out int index)
@@ -1395,7 +1081,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         return false;
     }
 
-    private void DrawAppSlider(D2dTarget g, UiThemePalette theme, AppRowState row, string id, UiRect rect)
+    private void DrawAppSlider(D2dTarget g, UiThemePalette theme, PanelAppRow row, string id, UiRect rect)
     {
         row.PeakVisible = !_hit.VisiblePart(rect).IsEmpty;
         row.PaintedPeak = row.Peak;
@@ -1410,7 +1096,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private void RenderAppRow(
         D2dTarget g,
         UiThemePalette theme,
-        AppRowState row,
+        PanelAppRow row,
         UiRect rowBounds,
         bool legacyLayout,
         bool isCurrent,
@@ -1595,7 +1281,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         g.PopClip();
     }
 
-    private void RenderDevicePills(D2dTarget g, UiThemePalette theme, AppRowState row, UiRect rowBounds, UiRect headerRect, float deviceWidth,
+    private void RenderDevicePills(D2dTarget g, UiThemePalette theme, PanelAppRow row, UiRect rowBounds, UiRect headerRect, float deviceWidth,
         IReadOnlyList<(string Id, string Label, UiRect Rect, bool IsExit)> outPills,
         IReadOnlyList<(string Id, string Label, UiRect Rect)> inPills)
     {
@@ -2325,7 +2011,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, items, Handle, pt.X, pt.Y));
     }
 
-    private void ShowRowOptionsMenu(AppRowState row, float xDip, float yDip)
+    private void ShowRowOptionsMenu(PanelAppRow row, float xDip, float yDip)
     {
         ClosePresetMenu();
         UiMenuItem option;
@@ -2358,7 +2044,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         AttachPresetMenu(PopupMenuWindow.ShowAtCursor(_theme, [option], Handle, pt.X, pt.Y, schedule: _host.ScheduleOnce));
     }
 
-    private void ShowAppPresetsMenu(AppRowState row, float xDip, float yDip)
+    private void ShowAppPresetsMenu(PanelAppRow row, float xDip, float yDip)
     {
         ClosePresetMenu();
         var items = new List<UiMenuItem>(PresetPercentages.Length);
@@ -2401,7 +2087,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         }
     }
 
-    private void QueueAppVolume(AppRowState row, int value) => _host.QueueAppVolume(row.App, value);
+    private void QueueAppVolume(PanelAppRow row, int value) => _host.QueueAppVolume(row.App, value);
 
     internal void RefreshFromHost()
     {
@@ -2509,15 +2195,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
 
         if (PanelAnimationsEnabled)
         {
-            long now = Stopwatch.GetTimestamp();
-            if (previous != null && previous != _expandedAppId && _deviceReveals.TryGetValue(previous, out var oldReveal))
-                oldReveal.Amount.Retarget(0f, now, 140);
-            if (next)
-            {
-                if (!_deviceReveals.TryGetValue(target.Identity, out var reveal))
-                    _deviceReveals.Add(target.Identity, reveal = new DeviceReveal());
-                reveal.Amount.Retarget(1f, now, 180);
-            }
+            PanelRowAnimation.Retarget(_deviceReveals, previous, _expandedAppId, Stopwatch.GetTimestamp());
             RequestAnimationFrame();
         }
         else _deviceReveals.Clear();
@@ -2569,7 +2247,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         var row = _rows[rowIdx];
         if (!row.Available) return;
 
-        var choices = BuildOutputChoicesForRow(row);
+        var choices = LayoutInputs.BuildOutputChoicesForRow(row);
         string[] order = choices.Select(c => c.Id).ToArray();
         bool isMultiExternal = PlaybackSelection.IsMultiOutputExternal(_host.Audio, row.App);
         if (row.IsExternal && !isMultiExternal)
@@ -2632,22 +2310,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         Task<ControlReply> write;
         if (row.App.AudioGroupId is { } group)
             write = _host.Audio.Groups.Select(group, preferred, ctrl || shift ? nextOutputs : null);
-        else
-        if (row.IsExternal)
-        {
-            var previous = _externalOutputWrites;
-            write = Task.Run(async () =>
-            {
-                try { await previous.ConfigureAwait(false); } catch { /* A failed selection does not cancel the next. */ }
-
-#if SONICROUTE_PHONE
-                if (primarySwitch && !PluginHost.IsSource(row.App) && _host.Audio.ExternalAudio is { } bridge)
-                    return await bridge.SetExternalOutputAsync(row.App, devId).ConfigureAwait(false);
-#endif
-                return await _host.Audio.SetExternalOutputsAsync(row.App, nextOutputs, preferred).ConfigureAwait(false);
-            });
-            _externalOutputWrites = write;
-        }
+        else if (row.IsExternal)
+            write = _host.ViewRoutes.External(row.App, nextOutputs, preferred, primarySwitch ? devId : null);
         else
         {
             write = !ctrl && !shift
@@ -2670,14 +2334,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         row.NativeInputId = devId;
         Invalidate();
 
-        Task previous = _inputWrites;
-        var write = Task.Run(async () =>
-        {
-            try { await previous.ConfigureAwait(false); } catch { }
-            bool applied = _host.Audio.SetRoute(row.Pid, Flow.Capture, AudioService.IsSystemDefault(devId) ? null : devId);
-            return new ControlReply(applied ? "ok" : "error: route");
-        });
-        _inputWrites = write;
+        var write = _host.ViewRoutes.Input(row.Pid, AudioService.IsSystemDefault(devId) ? null : devId);
         ObserveRoute(row.Identity, Flow.Capture, write);
     }
 
@@ -3097,7 +2754,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         Invalidate();
     }
 
-    private bool TryGetPhoneIcon(AppRowState row)
+    private bool TryGetPhoneIcon(PanelAppRow row)
     {
         if (row.App.ProcessName is not { } name || !name.StartsWith("android:", StringComparison.Ordinal)) return false;
         var live = row.App.ExternalSourceId is { } id ? _host.Phone.Sources.FindSource(id) : null;
@@ -3143,16 +2800,8 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
         popup.ShowApp(row.App, row.DisplayName, row.Volume, row.Muted, row.Available, _defaultOutputId, outputs);
     }
 
-    private string ResolveDeviceDisplayName(Endpoint[] devices, string? deviceId)
-    {
-        if (string.IsNullOrEmpty(deviceId) || AudioService.IsSystemDefault(deviceId))
-            return L10n.T("Dev.SystemDefaultOut");
-        if (_host.Audio.Groups.Target(deviceId) is { } group) return _host.Audio.Groups.Label(group);
-        if (_config.DeviceNames.TryGetValue(deviceId, out string? custom) && !string.IsNullOrWhiteSpace(custom))
-            return custom;
-        var found = devices.FirstOrDefault(d => IdCmp.Equals(d.Id, deviceId));
-        return found?.Name ?? L10n.T("Dev.Unknown");
-    }
+    private string ResolveDeviceDisplayName(Endpoint[] devices, string? deviceId) =>
+        QuickPanelData.ResolveDeviceDisplayName(_host.Audio, _config, devices, deviceId);
 
 
 }

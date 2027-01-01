@@ -18,41 +18,6 @@ internal sealed partial class QuickPanelWindow
         Invalidate();
     }
 
-    private void ProjectGroups(List<AppRowState> rows, Endpoint[] devices)
-    {
-        var groups = _host.Audio.Groups;
-        var snapshot = groups.All;
-        if (snapshot.Length == 0) return;
-        var byGroup = new Dictionary<string, List<AppRowState>>();
-        var ungrouped = new List<AppRowState>();
-        foreach (var row in rows)
-        {
-            var group = groups.For(row.App);
-            if (group == null) { ungrouped.Add(row); continue; }
-            if (!byGroup.TryGetValue(group.Id, out var children)) byGroup.Add(group.Id, children = []);
-            children.Add(row);
-            row.MemberOf = group;
-        }
-        rows.Clear();
-        foreach (var group in snapshot)
-        {
-            if (!byGroup.TryGetValue(group.Id, out var children)) continue;
-            var node = AudioGroups.Node(group);
-            var primary = AudioGroups.Runtime(group.Output) ?? group.Output ?? AudioService.SystemDefaultDeviceId;
-            rows.Add(new AppRowState
-            {
-                App = node, Identity = node.Identity, HitKey = Uri.EscapeDataString(node.Identity),
-                DisplayName = group.Name, Volume = group.Volume, Muted = group.Muted,
-                NativeOutputId = primary, OutputDevices = devices, SelectedOutputs = AudioGroups.OutputSet(group).ToHashSet(IdCmp),
-                NativeInputId = group.Input ?? AudioService.SystemDefaultInputDeviceId,
-                CachedOutputLabel = ResolveDeviceDisplayName(devices, primary),
-                Children = children.ToArray()
-            });
-            if (!group.HideMembers) rows.AddRange(children);
-        }
-        rows.AddRange(ungrouped);
-    }
-
     // The existing visible panel meter already owns all needed session meters.
     // Duplicated visible children use the same cached scalar, never a second capture.
     private bool GroupPeaks()

@@ -27,7 +27,6 @@ internal sealed partial class AppsPageView
     }
 
     private enum WireDragOriginKind { NativePort, ForwardPort, AddOutputPort, MicPort, RenderDevicePort, CaptureDevicePort }
-    private enum RenderDeviceDropKind { None, Native, ForwardRow, AddOutput }
 
     private const string ForwardRowPrefix = "canvas.fwd.row:";
     private const string ForwardSliderPrefix = "canvas.fwd.vol:";
@@ -873,12 +872,8 @@ internal sealed partial class AppsPageView
         g.PopClip();
     }
 
-    private float GetOuterPortHitReach() =>
-        Math.Clamp(16f / MathF.Max(0.25f, _zoom), AppsCanvasMetrics.PortHitRadius, 26f);
-
-    private float GetAppPortHitHalfY() =>
-        // Keep vertical hit radius <= 16.5 world units so adjacent Native / Forward / '+' ports (34u apart) never overlap
-        Math.Clamp(13f / MathF.Max(0.25f, _zoom), AppsCanvasMetrics.PortHitRadius, 16.5f);
+    private float GetOuterPortHitReach() => CanvasPortHitTest.GetOuterPortHitReach(_zoom);
+    private float GetAppPortHitHalfY() => CanvasPortHitTest.GetAppPortHitHalfY(_zoom);
 
     private UiRect GetDeviceDropRect(CanvasDeviceNode node)
     {
@@ -893,59 +888,16 @@ internal sealed partial class AppsPageView
         return new UiRect(_appNodeX - 10f, _appNodeY - 10f, AppsCanvasMetrics.AppNodeWidth + 10f + rightPad, _appNodeHeight + 20f);
     }
 
-    private RenderDeviceDropKind ResolveRenderDeviceDropTarget(float wx, float wy, out string? forwardDeviceId, SourceCard? source = null)
-    {
-        var p = source?.Ports ?? _mainPorts;
-        forwardDeviceId = null;
-        if (_selectedApp == null) return RenderDeviceDropKind.None;
-
-        float outerX = GetOuterPortHitReach() + 4f;
-        float snapY = GetAppPortHitHalfY() + 1f;
-        bool HitsAppPort(UiPoint p) =>
-            wx >= p.X - 16f && wx <= p.X + outerX && MathF.Abs(wy - p.Y) <= snapY;
-
-        // 1. Direct hits on specific App Node right-edge ports take highest priority
-        if (p.MicZone.Contains(wx, wy)) return RenderDeviceDropKind.None;
-        if (_wireOriginKind == WireDragOriginKind.RenderDevicePort && AudioGroup.IsTarget(_wireOriginDeviceId))
-            return source is { Bus: false } && (HitsAppPort(p.Native) || p.MasterZone.Contains(wx, wy))
-                ? RenderDeviceDropKind.Native : RenderDeviceDropKind.None;
-        if (HitsAppPort(p.Native))
-            return RenderDeviceDropKind.Native;
-
-        foreach (var pair in p.Forwards)
-        {
-            if (HitsAppPort(pair.Value))
-            {
-                forwardDeviceId = pair.Key;
-                return RenderDeviceDropKind.ForwardRow;
-            }
-        }
-
-        if (HitsAppPort(p.Add))
-            return RenderDeviceDropKind.AddOutput;
-
-        // 2. Fallback to broad drop zones across the App Node card + right-edge port band
-        if (p.MasterZone.Contains(wx, wy))
-            return RenderDeviceDropKind.Native;
-
-        if (p.ForwardZone.Contains(wx, wy) || GetAppDropRect(source).Contains(wx, wy))
-            return RenderDeviceDropKind.AddOutput;
-
-        return RenderDeviceDropKind.None;
-    }
+    private RenderDeviceDropKind ResolveRenderDeviceDropTarget(float wx, float wy, out string? forwardDeviceId, SourceCard? source = null) =>
+        CanvasPortHitTest.Render(source?.Ports ?? _mainPorts, GetAppDropRect(source), _zoom, wx, wy, _selectedApp != null,
+            _wireOriginKind == WireDragOriginKind.RenderDevicePort && AudioGroup.IsTarget(_wireOriginDeviceId),
+            source is { Bus: false }, out forwardDeviceId);
 
     private bool IsCaptureDeviceDropOnApp(float wx, float wy, SourceCard? source = null)
     {
-        var p = source?.Ports ?? _mainPorts;
         if (source != null ? !source.Mic : _selectedApp == null || _selectedApp.IsExternal || !ShowMic) return false;
-        float outerX = GetOuterPortHitReach() + 4f;
-        float snapY = GetAppPortHitHalfY() + 1f;
-        if (AudioGroup.IsTarget(_wireOriginDeviceId) &&
-            (source?.Member == null || !IdCmp.Equals(source.Group?.Target, _wireOriginDeviceId))) return false;
-        if (wx >= p.Mic.X - 16f && wx <= p.Mic.X + outerX && MathF.Abs(wy - p.Mic.Y) <= snapY)
-            return true;
-        return p.MicZone.Contains(wx, wy) || !AudioGroup.IsTarget(_wireOriginDeviceId) &&
-            !p.MasterZone.Contains(wx, wy) && !p.ForwardZone.Contains(wx, wy) && GetAppDropRect(source).Contains(wx, wy);
+        return CanvasPortHitTest.Capture(source?.Ports ?? _mainPorts, GetAppDropRect(source), _zoom, wx, wy,
+            AudioGroup.IsTarget(_wireOriginDeviceId), source?.Member != null && IdCmp.Equals(source.Group?.Target, _wireOriginDeviceId));
     }
 
     private void ComputeAppNodePorts(AudioAppInfo app, List<string> forwardIds, bool showMic, SourceCard? source = null)
@@ -1062,54 +1014,7 @@ internal sealed partial class AppsPageView
         foreach (var device in _orderedRenderNodes) _wireObstacles.Add(device.Bounds);
         foreach (var device in _orderedCaptureNodes) _wireObstacles.Add(device.Bounds);
 
-        int count = _wires.Count;
-        Span<nint> geometries = count <= 64 ? stackalloc nint[count] : new nint[count];
-        _wireCache.UpdateFrame(_wireObstacles, _wires, geometries);
-        for (int i = 0; i < count; i++)
-        {
-            var wire = _wires[i];
-            bool hot = _hoveredWireKey == wire.Key;
-            float alpha = wire.Pending ? 0.48f : wire.Unavailable ? 0.36f : hot ? 1f : 0.88f;
-            float width = (wire.Kind == CanvasWireKind.NativeOutput ? 2.4f : 2.15f) + (hot ? 0.8f : 0f);
-            UiColor col = wire.Color.WithAlphaFraction(alpha);
-
-            g.DrawGeometry(geometries[i], col, width, wire.Dashed);
-            CanvasWireGeometryCache.DrawWireChevron(g, wire, col, strokeWidth: hot ? 2.2f : 1.85f);
-
-            if (PluginUi.Active && PluginUi.Shared("canvas.wire.badge").Any())
-            {
-                var point=CanvasWireGeometryCache.GetWireMidpoint(wire);
-                PluginPainter.Shared(_actions.OwnerWindow,g,t,new(point.X-32,point.Y-28,64,20),"canvas.wire.badge",wire.Key,_canvasRect);
-            }
-            if (wire.Diagnostic != AudioDiagnosticFlags.None)
-            {
-                var mid = CanvasWireGeometryCache.GetWireMidpoint(wire);
-                DrawDiagnosticPill(g, t, hit, "canvas.wire.diag:" + wire.Key, mid, wire.Diagnostic, wire.DiagnosticTooltip);
-            }
-        }
-    }
-
-    private static UiColor DiagnosticTone(UiThemePalette t, AudioDiagnosticFlags flags) =>
-        AudioDiagnostics.IsErrorSeverity(flags)
-            ? t.Fail
-            : (t.IsDark ? UiColor.FromRgb(0xF5, 0xB8, 0x41) : UiColor.FromRgb(0xD9, 0x77, 0x06));
-
-    private static void DrawDiagnosticPill(D2dTarget g, UiThemePalette t, UiHitMap hit, string id, UiPoint center, AudioDiagnosticFlags flags, string? tooltip)
-    {
-        string label = AudioDiagnostics.FormatShortBadge(flags);
-        if (string.IsNullOrEmpty(label)) return;
-        float textW = MathF.Ceiling(D2dSharedContext.Instance.MeasureText(label, UiMetrics.FontFamily, 9.5f, 600, 96f, 16f, false).Width);
-        float pillW = MathF.Min(78f, MathF.Max(34f, textW + 18f));
-        const float pillH = 18f;
-        var rect = new UiRect(center.X - pillW * 0.5f, center.Y - pillH * 0.5f, pillW, pillH);
-        var tone = DiagnosticTone(t, flags);
-        hit.Add(id, rect, UiCursorKind.Arrow, tooltip);
-        g.FillRoundedRect(rect, 9f, t.SurfaceBg);
-        g.FillRoundedRect(rect, 9f, tone.WithAlpha(t.IsDark ? (byte)42 : (byte)28));
-        g.DrawRoundedRect(rect, 9f, tone.WithAlpha(200), 1f);
-        g.FillEllipse(rect.X + 7f, rect.CenterY, 2.6f, 2.6f, tone);
-        g.DrawText(label, new UiRect(rect.X + 12f, rect.Y, rect.Width - 15f, rect.Height), tone, 9.5f, 600,
-            UiTextAlign.Center, UiVertAlign.Center);
+        CanvasWirePainter.Draw(g, t, hit, _wires, _wireObstacles, _wireCache, _hoveredWireKey, _actions.OwnerWindow, _canvasRect);
     }
 
     private void RenderDraggingWirePreview(D2dTarget g, UiThemePalette t)
@@ -1259,7 +1164,7 @@ internal sealed partial class AppsPageView
             string badgeText = AudioDiagnostics.FormatShortBadge(appDiag);
             float bw = MathF.Min(72f, MathF.Max(30f, MathF.Ceiling(D2dSharedContext.Instance.MeasureText(badgeText, UiMetrics.FontFamily, 9.5f, 600, 72f, 15f, false).Width) + 14f));
             var badgeRect = new UiRect(card.Right - pad - bw, metaY, bw, 15f);
-            var tone = DiagnosticTone(t, appDiag);
+            var tone = CanvasWirePainter.DiagnosticTone(t, appDiag);
             g.FillRoundedRect(badgeRect, 7.5f, tone.WithAlpha(t.IsDark ? (byte)42 : (byte)28));
             g.DrawRoundedRect(badgeRect, 7.5f, tone.WithAlpha(185), 0.9f);
             g.DrawText(badgeText, badgeRect.Deflate(4f, 0f), tone, 9.5f, 600, UiTextAlign.Center, UiVertAlign.Center);

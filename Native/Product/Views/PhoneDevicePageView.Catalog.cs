@@ -52,7 +52,7 @@ internal sealed partial class PhoneDevicePageView
         _catalogAnchor = null;
         _catalogApps = [];
         _filteredCatalog = [];
-        CancelCts(ref _catalogCts);
+        _catalogRequest.Cancel();
         _catalogCache?.TrimForIdle();
         _catalogCache = null;
     }

@@ -1,4 +1,5 @@
 #if SONICROUTE_PHONE
+using System.IO;
 using System.Threading.Channels;
 using SonicRoute.AndroidAudio;
 using SonicRoute.Core;
@@ -7,6 +8,30 @@ namespace SonicRoute.Native.Product;
 
 internal sealed partial class PhonePreview
 {
+    internal AndroidPhonePcmPlayer CreatePhonePcmPlayer(AndroidPcmSource pcm, string endpoint, CancellationToken cancel)
+    {
+        if (!AndroidOutputIdentity.TryParseDeviceId(endpoint, out string phoneKey, out string sink))
+            throw AndroidError.WithCode(new IOException("Invalid device output."), AndroidErrorCode.InvalidPhoneOutputDevice);
+
+        var device = Connections.ForFeature(Connections.ResolveKey(phoneKey), PhoneFeature.Playback)
+            ?? throw AndroidError.WithCode(new IOException("Device is offline."), AndroidErrorCode.PhoneOffline);
+        var profile = Store.FindProfile(device);
+        if (device.IsApp && profile != null && SystemStream(profile.Id)?.Device.IsApp == true)
+            throw new IOException(L10n.T("Phone.SystemBusy"));
+        var sinks = profile?.OutputSinks is { Count: > 0 } configured
+            ? AndroidOutputSink.NormalizeList(configured)
+            : [AndroidOutputSink.DefaultSpeaker];
+        bool valid = string.Equals(sink, AndroidOutputSink.Current.Key, StringComparison.OrdinalIgnoreCase)
+            || sinks.Any(s => string.Equals(s.Key, sink, StringComparison.OrdinalIgnoreCase));
+        if (!valid)
+            throw AndroidError.WithCode(new IOException("Selected device output is disconnected."), AndroidErrorCode.SelectedPhoneOutputDisconnected);
+
+        cancel.ThrowIfCancellationRequested();
+        return Operations.CreatePlayback(device, pcm, sink, cancel,
+            PublishObservedOutputs,
+            Connections.OperationToken(device));
+    }
+
     private void PublishObservedOutputs(AndroidDevice device, IReadOnlyList<AndroidOutputSink> outputs)
     {
         // An active playback session can outlive a preference change. Its attachment may continue
