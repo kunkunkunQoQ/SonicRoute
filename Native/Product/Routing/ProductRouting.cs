@@ -76,7 +76,11 @@ internal sealed class ProductRouting : IDisposable
         try
         {
             if (request.Verb == "outputs-clear-saved" && request.Args.Length == 0)
+            {
+                using var reset = RouteCoordinator.TryBeginReset();
+                if (reset == null) return new("error: output_queue_busy");
                 return new(await AppPlaybackRestore.ClearAsync().ConfigureAwait(false) ? "ok" : "error: save_failed");
+            }
             if (request.Args.Length == 0 || !int.TryParse(request.Args[0], NumberStyles.None, CultureInfo.InvariantCulture,
                 out int pid) || pid <= 0) return new("error: invalid_pid");
             switch (request.Verb)
@@ -113,19 +117,7 @@ internal sealed class ProductRouting : IDisposable
 #endif
         if (AudioGroups.PhonePrimaryConflict(preferred, outputs))
             return new("error: " + L10n.T("Group.PhonePrimaryConflict"));
-        var identity = PlaybackAppIdentity.Read(pid);
-        using var turn = identity is { } app ? await RouteCoordinator.EnterAsync(app.Key).ConfigureAwait(false) : null;
-        if (identity != null && PlaybackAppIdentity.Read(pid) != identity) return new("error: stale_process");
-        if (PcRoutingApi.Groups is { } groups &&
-            await groups.SelectAppAsync(new AudioAppInfo { ProcessId = (uint)pid }, preferred,
-                nativeIfUnmanaged ? null : outputs).ConfigureAwait(false) is { } grouped) return grouped;
-        if (AudioGroup.IsTarget(preferred) || outputs.Any(AudioGroup.IsTarget)) return new("error: invalid_group_target");
-        var result = await AppPlaybackOutputs.SetAsync(new AudioAppInfo { ProcessId = (uint)pid },
-            outputs, preferred, nativeIfUnmanaged, identity).ConfigureAwait(false);
-        if (!result.Success && result.HResult == AppPlaybackOutputs.PartialFailure)
-            return new("error: partial_output " + result.Message);
-        if (result.Success && result.HResult == 1) return new(RouteFeedback.NotSaved + result.Message);
-        return new(result.Success ? "ok" : $"error: 0x{result.HResult:X8} {result.Message}");
+        return await RouteCoordinator.SelectAsync(pid, outputs, preferred, nativeIfUnmanaged).ConfigureAwait(false);
     }
 
     public void Dispose()

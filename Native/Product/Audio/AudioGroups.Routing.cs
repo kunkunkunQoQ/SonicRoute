@@ -238,6 +238,16 @@ internal sealed partial class AudioGroups
     internal async Task<ControlReply?> SelectAppAsync(AudioAppInfo app, string preferred, string[]? selected,
         GroupMember? offline = null, string? expectedGroup = null)
     {
+        // Offline removals and plugin/external operations do not pass through ProductRouting.
+        string? key = offline?.Key ?? Key(app);
+        if (key == null) return await SelectInTurnAsync(app, preferred, selected, offline, expectedGroup).ConfigureAwait(false);
+        using var turn = await RouteCoordinator.EnterAsync(key).ConfigureAwait(false);
+        return await SelectInTurnAsync(app, preferred, selected, offline, expectedGroup).ConfigureAwait(false);
+    }
+
+    internal async Task<ControlReply?> SelectInTurnAsync(AudioAppInfo app, string preferred, string[]? selected,
+        GroupMember? offline = null, string? expectedGroup = null)
+    {
         bool logical = AudioGroup.IsTarget(preferred);
         if (app.AudioGroupId != null || selected?.Any(s => AudioGroup.IsTarget(s) && !Ids.Equals(s, preferred)) == true)
             return new("error: invalid_group_target");
@@ -547,10 +557,7 @@ internal sealed partial class AudioGroups
             foreach (var f in direct.Forwards ?? [])
                 CaptureForwardGainPreferences.Save(app.Key, f.Id, f.Gain);
             LocalAppOutputMirrors.RefreshGroupGains(pid);
-            // Publish before releasing the group's pending ownership. A single
-            // native output has no disk entry to supersede an older live route.
-            AppIdentityRouteRegistry.RecordRoute(app.Key, ready, primary);
-            if (!AppPlaybackRestore.Save(pid, app, ready, primary))
+            if (!RouteCoordinator.Commit(pid, app, ready, primary))
                 return RouteFeedback.NotSaved + L10n.T("St.SaveFailed");
         }
         return null;

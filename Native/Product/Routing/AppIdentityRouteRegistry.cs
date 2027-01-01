@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using SonicRoute.Core;
 using SonicRoute.AndroidAudio;
 
 namespace SonicRoute;
@@ -61,32 +62,20 @@ internal static class AppIdentityRouteRegistry
 {
     private static readonly StringComparer Ids = StringComparer.OrdinalIgnoreCase;
 
-    private sealed class RouteRecord
-    {
-        public readonly object Sync = new();
-        public required string[] Outputs { get; set; }
-        public required string PreferredPrimary { get; set; }
-    }
-
+    // Published once, never mutated. Reference identity distinguishes A -> B -> A
+    // for a restore queued before the user's second selection of A.
+    internal sealed record RouteRecord(SavedPlaybackSelection Desired, bool Saved);
     private static readonly ConcurrentDictionary<string, RouteRecord> ByAppKey = new(Ids);
 
     internal static bool HasActiveRoutes => !ByAppKey.IsEmpty;
 
-    internal static void RecordRoute(string? appKey, string[] outputs, string preferredPrimary)
+    internal static void RecordRoute(string? appKey, string[] outputs, string preferredPrimary, bool saved = true)
     {
         if (string.IsNullOrWhiteSpace(appKey) || outputs == null || outputs.Length == 0) return;
-        string normalizedKey = appKey.Trim();
-        var record = ByAppKey.GetOrAdd(normalizedKey, _ => new RouteRecord
-        {
-            Outputs = outputs.ToArray(),
-            PreferredPrimary = preferredPrimary
-        });
-        lock (record.Sync)
-        {
-            record.Outputs = outputs.ToArray();
-            record.PreferredPrimary = preferredPrimary;
-        }
+        ByAppKey[appKey.Trim()] = new(new SavedPlaybackSelection(outputs, preferredPrimary), saved);
     }
+
+    internal static RouteRecord? Read(string key) => ByAppKey.GetValueOrDefault(key);
 
     internal static void ForgetApp(string? appKey)
     {
@@ -102,12 +91,9 @@ internal static class AppIdentityRouteRegistry
         preferredPrimary = "";
         if (string.IsNullOrWhiteSpace(appKey) || !ByAppKey.TryGetValue(appKey.Trim(), out var record))
             return false;
-        lock (record.Sync)
-        {
-            outputs = record.Outputs.ToArray();
-            preferredPrimary = record.PreferredPrimary;
-            return outputs.Length > 0;
-        }
+        outputs = record.Desired.Outputs.ToArray();
+        preferredPrimary = record.Desired.Preferred;
+        return outputs.Length > 0;
     }
 
     internal static int[] FindSiblingPids(string appKey, int excludePid, IEnumerable<int> candidatePids, Func<int, string?> readAppKey)

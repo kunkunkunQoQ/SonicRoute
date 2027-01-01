@@ -18,7 +18,7 @@ internal sealed partial class ProductCurrentApp
     }
 
     private readonly object _routesGate = new();
-    private readonly Dictionary<string, RouteScope> _scopes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, RouteScope> _scopes = new(StringComparer.OrdinalIgnoreCase);
     private Task _planning = Task.CompletedTask;
     private int _outstanding;
     private long _lastRequest;
@@ -100,7 +100,7 @@ internal sealed partial class ProductCurrentApp
                     if (resolvedApp != null) RecordUsedApp(resolvedApp, failureFeedback);
                     string appName = resolvedApp != null ? AppDisplayName.Get(resolvedApp) : (ForegroundAppService.GetProcessNameSafe(targetPid) ?? "");
                     string? old = resolvedApp != null ? audio.ReadRoute(resolvedApp, Flow.Render) : audio.ReadRoute(targetPid, Flow.Render);
-                    string scopeKey = resolvedApp?.Identity ?? "windows:" + (uint)targetPid;
+                    string scopeKey = resolvedApp?.AppIdentityKey ?? resolvedApp?.Identity ?? "windows:" + (uint)targetPid;
                     string target;
                     Task<ControlReply> write;
                     lock (_routesGate)

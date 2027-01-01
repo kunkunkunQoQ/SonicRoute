@@ -439,7 +439,8 @@ internal sealed partial class ProductAudio : IDisposable
     internal bool ResetRoutes()
     {
         using var apartment = new MtaScope();
-        if (!AppPlaybackRestore.ClearAsync().GetAwaiter().GetResult()) return false;
+        using var reset = RouteCoordinator.TryBeginReset();
+        if (reset == null || !AppPlaybackRestore.ClearAsync().GetAwaiter().GetResult()) return false;
 #if SONICROUTE_PHONE
         ExternalAudio?.StopAllPcToPhone(restorePreviousEndpoint: true);
 #endif

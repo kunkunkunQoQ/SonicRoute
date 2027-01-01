@@ -110,7 +110,9 @@ internal static class AppPlaybackRestore
         var saved = SavedPlaybackStore.ReadAll();
         lock (Gate)
         {
-            Unsaved.Remove(pid);
+            if (Unsaved.Count != 0)
+                foreach (var other in Unsaved.Where(pair => Ids.Equals(pair.Value.Key, app.Value.Key)).Select(pair => pair.Key).ToArray())
+                    Unsaved.Remove(other);
             if (saved.TryGetValue(app.Value.Key, out var choice))
             {
                 AppliedRoutes[pid] = new Applied(app.Value, choice, outputs, true);
@@ -259,9 +261,8 @@ internal static class AppPlaybackRestore
                 foreach (int pid in ids)
                 {
                     if (PlaybackAppIdentity.Read(pid) is not { } app) continue;
-                    SavedPlaybackSelection? choice = savedAll.TryGetValue(app.Key, out var persistedChoice) ? persistedChoice : null;
-                    if (choice == null && AppIdentityRouteRegistry.TryGetActiveRoute(app.Key, out var liveOutputs, out var livePreferred))
-                        choice = new SavedPlaybackSelection(liveOutputs, livePreferred);
+                    if (!RouteCoordinator.MayRestore(app.Key)) continue;
+                    var choice = RouteCoordinator.RestoreChoice(app.Key, savedAll.GetValueOrDefault(app.Key), out var version);
                     if (choice == null) continue;
                     if (groups?.OwnsPlayback(app.Key) == true) { lock (Gate) AppliedRoutes.Remove(pid); continue; }
                     lock (Gate)
@@ -280,7 +281,7 @@ internal static class AppPlaybackRestore
                         if (PcRoutingApi.IsPhoneOutputDevice(id) && PcRoutingApi.ResolvePersistentOutputId(id) == null)
                             missingPhones.Add(id);
 #endif
-                    try { await RestoreAsync(pid, app, choice).ConfigureAwait(false); }
+                    try { await RestoreAsync(pid, app, choice, version).ConfigureAwait(false); }
                     catch (Exception ex) { ExceptionDiagnostics.Record("PlaybackRestore.Apply", ex); }
                 }
 #if SONICROUTE_PHONE
@@ -333,7 +334,8 @@ internal static class AppPlaybackRestore
         catch (Exception ex) { ExceptionDiagnostics.Record("PlaybackRestore.Stop", ex); }
     }
 
-    private static async Task RestoreAsync(int pid, PlaybackAppIdentity app, SavedPlaybackSelection choice)
+    private static async Task RestoreAsync(int pid, PlaybackAppIdentity app, SavedPlaybackSelection choice,
+        AppIdentityRouteRegistry.RouteRecord? version)
     {
         string? Available(string id)
         {
@@ -376,14 +378,12 @@ internal static class AppPlaybackRestore
         string preferred = Available(choice.Preferred) ?? available[0];
         bool StillWanted()
         {
-            if (PcRoutingApi.Groups?.OwnsPlayback(app.Key) == true) return false;
+            if (!RouteCoordinator.MayRestore(app.Key) || PcRoutingApi.Groups?.OwnsPlayback(app.Key) == true) return false;
             lock (Gate)
             {
                 if (!_active || (Unsaved.TryGetValue(pid, out var retained) && retained == app)) return false;
-                if (SavedPlaybackStore.ReadAll().TryGetValue(app.Key, out var current) && SameChoice(current, choice)) return true;
-                return AppIdentityRouteRegistry.TryGetActiveRoute(app.Key, out var liveOut, out var livePref)
-                    && Ids.Equals(livePref, choice.Preferred)
-                    && liveOut.SequenceEqual(choice.Outputs, Ids);
+                var current = RouteCoordinator.RestoreChoice(app.Key, SavedPlaybackStore.ReadAll().GetValueOrDefault(app.Key), out var latest);
+                return ReferenceEquals(version, latest) && current != null && SameChoice(current, choice);
             }
         }
         bool applied = false;
