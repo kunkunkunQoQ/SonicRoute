@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.Globalization;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
@@ -2630,10 +2631,12 @@ internal sealed partial class PhoneAudioWindowView : LayeredWindow
         return false;
     }
 
-    private static string FormatMediaTime(double milliseconds)
+    internal static string FormatMediaTime(double milliseconds)
     {
-        var time = TimeSpan.FromMilliseconds(Math.Max(0, milliseconds));
-        return time.TotalHours >= 1 ? time.ToString(@"h\:mm\:ss") : time.ToString(@"mm\:ss");
+        // The media clock uses literal separators, independent of the user's calendar.
+        if (milliseconds < 1000) return "00:00";
+        var time = TimeSpan.FromMilliseconds(milliseconds);
+        return time.ToString(time.TotalHours >= 1 ? @"h\:mm\:ss" : @"mm\:ss", CultureInfo.InvariantCulture);
     }
 
 }

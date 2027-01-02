@@ -74,12 +74,7 @@ internal static class AppsPageData
             // Auto-pick preferred app on first visit (current foreground/last app if present, else first stably sorted)
             var preferred = current.Current;
             liveSelected = preferred != null ? apps.FirstOrDefault(a => a.Identity == preferred.Identity) : null;
-            if (liveSelected == null)
-            {
-                var sortedPreview = new List<AudioAppInfo>(apps);
-                Sort(sortedPreview, config, groupsAtRead);
-                liveSelected = sortedPreview.FirstOrDefault(a => a.AudioGroupId == null) ?? sortedPreview[0];
-            }
+            liveSelected ??= FirstSelectable(apps, config, groupsAtRead);
             // Re-fetch phone outputs scoped for the auto-selected app if external
             if (liveSelected.IsExternal)
                 outs = audio.RenderDevicesWithPhone(liveSelected, windows: winRender, includePhoneCurrent: true);
@@ -88,23 +83,24 @@ internal static class AppsPageData
         var volumes = audio.PrepareViewVolumes(apps);
         foreach (var app in apps)
         {
+            string identity = app.Identity;
             try
             {
                 var volume = volumes.Read(app);
-                mutedMap[app.Identity] = volume.Muted;
-                if (groupsAtRead.Length != 0 && volume.Count > 0) levels[app.Identity] = volume.Percent;
+                mutedMap[identity] = volume.Muted;
+                if (groupsAtRead.Length != 0 && volume.Count > 0) levels[identity] = volume.Percent;
                 if (ReferenceEquals(app, liveSelected))
                 {
                     vol = volume.Count > 0 ? volume.Percent : -1;
                     muted = volume.Muted;
                 }
             }
-            catch { mutedMap[app.Identity] = false; }
+            catch { mutedMap[identity] = false; }
             if (readMic && liveSelected?.AudioGroupId is { } selectedGroup &&
                 !app.IsExternal && app.AudioGroupId == null && audio.Groups.For(app) is { Input: null } parent &&
                 parent.Id == selectedGroup && audio.Groups.Member(app)?.Input == null)
             {
-                try { micRoutes[app.Identity] = audio.ReadDeviceRoute((int)app.ProcessId, Flow.Capture)
+                try { micRoutes[identity] = audio.ReadDeviceRoute((int)app.ProcessId, Flow.Capture)
                         ?? AudioService.SystemDefaultInputDeviceId; }
                 catch { /* A session can disappear during the snapshot. */ }
             }
@@ -140,22 +136,47 @@ internal static class AppsPageData
             vol, muted, natOut, natIn, selOuts, mirrorGains, liveSelected);
     }
 
+    // The owner sorts the published list. A first selection only needs the minimum.
+    internal static AudioAppInfo FirstSelectable(List<AudioAppInfo> apps, AppConfig config, AudioGroup[] groups)
+    {
+        AudioAppInfo? first = null;
+        bool tied = false;
+        foreach (var app in apps)
+        {
+            if (app.AudioGroupId != null) continue;
+            int order = first == null ? -1 : CompareApps(app, first, config);
+            if (order == 0) tied = true;
+            if (order >= 0) continue;
+            first = app;
+            tied = false;
+        }
+        // Group nodes are inserted in configured order. For equivalent app keys
+        // preserve the original List.Sort tie behavior, including external sources.
+        if (!tied) return first ?? apps[0];
+        var preview = new List<AudioAppInfo>(apps);
+        Sort(preview, config, groups);
+        return preview.First(a => a.AudioGroupId == null);
+    }
+
     internal static void Sort(List<AudioAppInfo> apps, AppConfig config, AudioGroup[] groups)
     {
-        // Stable sort independent of transient HasActiveSession changes so rows never jump during playback pauses.
-        apps.Sort((a, b) =>
-        {
-            if (a.AudioGroupId != null || b.AudioGroupId != null)
-                return a.AudioGroupId == null ? 1 : b.AudioGroupId == null ? -1 :
-                    Array.FindIndex(groups, g => g.Id == a.AudioGroupId).CompareTo(Array.FindIndex(groups, g => g.Id == b.AudioGroupId));
-            int extCmp = (a.IsExternal ? 1 : 0).CompareTo(b.IsExternal ? 1 : 0);
-            if (extCmp != 0) return extCmp;
-            int nameCmp = StringComparer.CurrentCultureIgnoreCase.Compare(AppDisplayName.Get(a, config), AppDisplayName.Get(b, config));
-            if (nameCmp != 0) return nameCmp;
-            int procCmp = StringComparer.OrdinalIgnoreCase.Compare(a.ProcessName ?? "", b.ProcessName ?? "");
-            if (procCmp != 0) return procCmp;
-            return StringComparer.OrdinalIgnoreCase.Compare(a.Identity, b.Identity);
-        });
+        if (apps.Count < 2) return;
+        apps.Sort((a, b) => a.AudioGroupId != null || b.AudioGroupId != null
+            ? a.AudioGroupId == null ? 1 : b.AudioGroupId == null ? -1 :
+                Array.FindIndex(groups, g => g.Id == a.AudioGroupId).CompareTo(Array.FindIndex(groups, g => g.Id == b.AudioGroupId))
+            : CompareApps(a, b, config));
+    }
+
+    // Ignore transient session state so rows never jump during playback pauses.
+    private static int CompareApps(AudioAppInfo a, AudioAppInfo b, AppConfig config)
+    {
+        int extCmp = a.IsExternal.CompareTo(b.IsExternal);
+        if (extCmp != 0) return extCmp;
+        int nameCmp = StringComparer.CurrentCultureIgnoreCase.Compare(AppDisplayName.Get(a, config), AppDisplayName.Get(b, config));
+        if (nameCmp != 0) return nameCmp;
+        int procCmp = StringComparer.OrdinalIgnoreCase.Compare(a.ProcessName ?? "", b.ProcessName ?? "");
+        if (procCmp != 0) return procCmp;
+        return StringComparer.OrdinalIgnoreCase.Compare(a.Identity, b.Identity);
     }
 
     private static string? TryReadDefaultId(Flow flow, Role role = Role.Console)

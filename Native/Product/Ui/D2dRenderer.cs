@@ -52,9 +52,9 @@ internal sealed unsafe class D2dSharedContext : IDisposable
 
     public nint D2dFactory { get { EnsureInit(); return _d2d; } }
     public nint WriteFactory { get { EnsureText(); return _write; } }
-    public nint RoundStrokeStyle { get { EnsureInit(); return _roundStroke; } }
-    public nint FlatStrokeStyle { get { EnsureInit(); return _flatStroke; } }
-    public nint DashedStrokeStyle { get { EnsureInit(); return _dashedStroke; } }
+    public nint RoundStrokeStyle => _roundStroke != 0 ? _roundStroke : _roundStroke = CreateStrokeStyle(round: true);
+    public nint FlatStrokeStyle => _flatStroke != 0 ? _flatStroke : _flatStroke = CreateStrokeStyle(round: false);
+    public nint DashedStrokeStyle => _dashedStroke != 0 ? _dashedStroke : _dashedStroke = CreateStrokeStyle(round: true, dashed: true);
 
     internal nint CreateDcRenderTarget()
     {
@@ -97,54 +97,26 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         if (_d2d != 0) return;
         Guid fId = IidFactory;
         Check(D2D1CreateFactory(0, ref fId, 0, out _d2d), "D2D1CreateFactory");
-        try { CreateStrokeStyles(); }
-        catch { ReleaseFactory(); throw; }
     }
 
-    private void CreateStrokeStyles()
+    private nint CreateStrokeStyle(bool round, bool dashed = false)
     {
-        var roundProps = new D2dStrokeStyleProps
+        nint factory = D2dFactory;
+        uint cap = round ? 2u : 0u;
+        var props = new D2dStrokeStyleProps
         {
-            StartCap = 2, // Round
-            EndCap = 2,
-            DashCap = 2,
-            LineJoin = 2, // Round
+            StartCap = cap,
+            EndCap = cap,
+            DashCap = cap,
+            LineJoin = round ? 2u : 0u,
             MiterLimit = 10f,
-            DashStyle = 0, // Solid
-            DashOffset = 0f,
-        };
-        nint rs = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, D2dStrokeStyleProps*, float*, uint, nint*, int>)Slot(_d2d, 11))(_d2d, &roundProps, null, 0, &rs), "CreateStrokeStyle(round)");
-        _roundStroke = rs;
-
-        var flatProps = new D2dStrokeStyleProps
-        {
-            StartCap = 0,
-            EndCap = 0,
-            DashCap = 0,
-            LineJoin = 0,
-            MiterLimit = 10f,
-            DashStyle = 0,
-            DashOffset = 0f,
-        };
-        nint fs = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, D2dStrokeStyleProps*, float*, uint, nint*, int>)Slot(_d2d, 11))(_d2d, &flatProps, null, 0, &fs), "CreateStrokeStyle(flat)");
-        _flatStroke = fs;
-
-        var dashProps = new D2dStrokeStyleProps
-        {
-            StartCap = 2, // Round
-            EndCap = 2,
-            DashCap = 2,
-            LineJoin = 2,
-            MiterLimit = 10f,
-            DashStyle = 5, // Custom
-            DashOffset = 0f,
+            DashStyle = dashed ? 5u : 0u, // Custom or solid
         };
         float* dashes = stackalloc float[2] { 3.2f, 2.4f };
-        nint ds = 0;
-        Check(((delegate* unmanaged[Stdcall]<nint, D2dStrokeStyleProps*, float*, uint, nint*, int>)Slot(_d2d, 11))(_d2d, &dashProps, dashes, 2, &ds), "CreateStrokeStyle(dashed)");
-        _dashedStroke = ds;
+        nint style = 0;
+        Check(((delegate* unmanaged[Stdcall]<nint, D2dStrokeStyleProps*, float*, uint, nint*, int>)Slot(factory, 11))
+            (factory, &props, dashed ? dashes : null, dashed ? 2u : 0u, &style), "CreateStrokeStyle");
+        return style;
     }
 
     public nint GetTextFormat(
@@ -721,8 +693,8 @@ internal sealed unsafe class D2dTarget : IDisposable
     private Dictionary<(uint StartRgba, uint EndRgba), nint>? _linearGradBrushes;
     private int _gradBrushGen;
     private nint _layer;
-    private nint _roundMask;
-    private (UiRect Bounds, float Radius) _roundMaskShape;
+    // Nested plugin/background clips must not evict the outer window mask.
+    private (nint Geometry, UiRect Bounds, float Radius) _roundMask, _nestedMask;
     private readonly Dictionary<object, BitmapEntry> _bitmaps = new();
     private Dictionary<WicBackgroundImage, (nint Bitmap, UiRect Source)>? _backgrounds;
     private UiColor _secondaryInk, _backdropSecondaryInk;
@@ -797,18 +769,24 @@ internal sealed unsafe class D2dTarget : IDisposable
     {
         if (_target != 0) return;
         _target = _shared.CreateDcRenderTarget();
-        CreateBrushAndLayer();
+        CreateBrush();
     }
 
-    private void CreateBrushAndLayer()
+    private void CreateBrush()
     {
-        nint brush = 0, layer = 0;
+        nint brush = 0;
         var color = new D2dColorF(UiColor.White);
         D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, D2dColorF*, nint, nint*, int>)D2dSharedContext.Slot(_target, 8))(_target, &color, 0, &brush), "CreateSolidColorBrush");
         _brush = brush;
         _brushColor = UiColor.White;
+    }
+
+    private nint GetLayer()
+    {
+        if (_layer != 0) return _layer;
+        nint layer = 0;
         D2dSharedContext.Check(((delegate* unmanaged[Stdcall]<nint, nint, nint*, int>)D2dSharedContext.Slot(_target, 13))(_target, 0, &layer), "CreateLayer");
-        _layer = layer;
+        return _layer = layer;
     }
 
     private nint SetBrushColor(UiColor c)
@@ -1317,7 +1295,7 @@ internal sealed unsafe class D2dTarget : IDisposable
             _snapshotBitmap = bitmap;
             _snapshotSize = size;
             _snapshotDipSize = desired;
-            _snapshotTarget.CreateBrushAndLayer();
+            _snapshotTarget.CreateBrush();
         }
 
         var snapshot = _snapshotTarget!;
@@ -1388,7 +1366,7 @@ internal sealed unsafe class D2dTarget : IDisposable
             _uiCacheBitmap = bitmap;
             _uiCacheSize = size;
             _uiCacheDipSize = desired;
-            _uiCacheTarget.CreateBrushAndLayer();
+            _uiCacheTarget.CreateBrush();
         }
 
         var cache = _uiCacheTarget!;
@@ -1457,30 +1435,30 @@ internal sealed unsafe class D2dTarget : IDisposable
 
     public nint PushRoundedLayer(UiRect rect, float radius, float opacity = 1f, bool allocateLayer = false)
     {
-        if (_roundMask == 0 || _roundMaskShape != (rect, radius))
+        ref var mask = ref (allocateLayer ? ref _nestedMask : ref _roundMask);
+        if (mask.Geometry == 0 || mask.Bounds != rect || mask.Radius != radius)
         {
-            D2dSharedContext.Release(ref _roundMask);
             float r = MathF.Min(radius, MathF.Min(rect.Width, rect.Height) * 0.5f);
             var rr = new D2dRoundedRect(new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom), r, r);
             nint geometry = 0;
             ((delegate* unmanaged[Stdcall]<nint, D2dRoundedRect*, nint*, int>)D2dSharedContext.Slot(_shared.D2dFactory, 6))(_shared.D2dFactory, &rr, &geometry);
             if (geometry == 0) return 0;
-            _roundMask = geometry;
-            _roundMaskShape = (rect, radius);
+            D2dSharedContext.Release(ref mask.Geometry);
+            mask = (geometry, rect, radius);
         }
 
         var lp = new D2dLayerParams
         {
             ContentBounds = new D2dRectF(rect.X, rect.Y, rect.Right, rect.Bottom),
-            GeometricMask = _roundMask,
+            GeometricMask = mask.Geometry,
             MaskAntialiasMode = 0,
             MaskTransform = D2dMatrix3x2.Identity,
             Opacity = opacity,
             OpacityBrush = 0,
             LayerOptions = 0,
         };
-        ((delegate* unmanaged[Stdcall]<nint, D2dLayerParams*, nint, void>)D2dSharedContext.Slot(_target, 40))(_target, &lp, allocateLayer ? 0 : _layer);
-        return _roundMask;
+        ((delegate* unmanaged[Stdcall]<nint, D2dLayerParams*, nint, void>)D2dSharedContext.Slot(_target, 40))(_target, &lp, allocateLayer ? 0 : GetLayer());
+        return mask.Geometry;
     }
 
     public void PopRoundedLayer(nint geom)
@@ -1544,7 +1522,8 @@ internal sealed unsafe class D2dTarget : IDisposable
         foreach (var e in _bitmaps.Values) { nint tmp = e.Bitmap; D2dSharedContext.Release(ref tmp); }
         _bitmaps.Clear();
         _bitmapOrder.Clear();
-        D2dSharedContext.Release(ref _roundMask);
+        D2dSharedContext.Release(ref _roundMask.Geometry);
+        D2dSharedContext.Release(ref _nestedMask.Geometry);
         D2dSharedContext.Release(ref _layer);
         D2dSharedContext.Release(ref _textEffectBrush);
         D2dSharedContext.Release(ref _brush);

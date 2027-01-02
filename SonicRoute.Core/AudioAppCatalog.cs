@@ -40,9 +40,12 @@ public sealed class AudioAppCatalog
         return _apps.Values;
     }
 
-    public static List<AudioAppInfo> InDisplayOrder(IEnumerable<AudioAppInfo> entries) =>
-        entries.OrderByDescending(app => app.HasActiveSession)
+    public static List<AudioAppInfo> InDisplayOrder(IEnumerable<AudioAppInfo> entries)
+    {
+        if (entries is IReadOnlyCollection<AudioAppInfo> { Count: < 2 }) return entries.ToList();
+        return entries.OrderByDescending(app => app.HasActiveSession)
             .ThenBy(app => app.Label, StringComparer.CurrentCultureIgnoreCase).ToList();
+    }
 
     private (string? Name, bool Alive) GetProcess(uint pid)
     {

@@ -158,6 +158,16 @@ internal sealed partial class UiHitMap
         _txOffY = 0f;
     }
 
+    internal void ReleaseHiddenLayout()
+    {
+        // The next render rebuilds the hit targets. Keep keyboard focus and
+        // scroll position, but never carry a pointer press across a hide.
+        Clear();
+        ClearHover();
+        ActiveId = null;
+        ResetInteraction();
+    }
+
     public void PushTransform(float scale, float offsetX, float offsetY)
     {
         _hasTransform = true;

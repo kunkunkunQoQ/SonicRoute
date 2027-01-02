@@ -7,6 +7,7 @@ using SonicRoute.Core.Models;
 using SonicRoute.Native.Audio;
 using SonicRoute.Native.Product;
 using SonicRoute.Native.Ui;
+using Views = SonicRoute.Native.Product.Views;
 
 internal static class PluginUiChecks
 {
@@ -90,9 +91,42 @@ internal static class PluginUiChecks
             PluginInput.ParseCursor(null, text, "@collapse") == UiCursorKind.Hand, "region and rail cursor exceptions");
     }
 
+    private static void CheckAppSelection(Action<bool, string> check)
+    {
+        AppConfig config = new();
+        AudioGroup[] groups = [new() { Id = "second" }, new() { Id = "first" }];
+        List<AudioAppInfo> apps = [.. groups.Select(g => new AudioAppInfo { ProcessId = 0, AudioGroupId = g.Id })];
+        check(Views.AppsPageData.FirstSelectable(apps, config, groups) == apps[0], "group-only selection uses configured order");
+        apps.Add(new() { ProcessId = 0, ExternalSourceId = "plugin:test", DisplayName = "A" });
+        apps.Add(new() { ProcessId = 21, DisplayName = "Z", HasActiveSession = true });
+        apps.Add(new() { ProcessId = 22, DisplayName = "A" });
+        bool MatchesDisplayOrder()
+        {
+            var original = apps.ToArray();
+            var sorted = apps.ToList();
+            Views.AppsPageData.Sort(sorted, config, groups);
+            return Views.AppsPageData.FirstSelectable(apps, config, groups) == sorted.First(a => a.AudioGroupId == null)
+                && apps.SequenceEqual(original);
+        }
+        check(MatchesDisplayOrder(), "first app matches display sort without reordering the snapshot");
+        apps.Add(new() { ProcessId = 22, DisplayName = "A" });
+        check(MatchesDisplayOrder(), "equivalent display keys preserve selection behavior");
+        check(AudioAppCatalog.InDisplayOrder([]).Count == 0 && AudioAppCatalog.InDisplayOrder([apps[2]]).Single() == apps[2],
+            "empty and singleton display lists need no locale sorting");
+#if SONICROUTE_PHONE
+        check(Views.PhoneAudioWindowView.FormatMediaTime(-1) == "00:00" &&
+            Views.PhoneAudioWindowView.FormatMediaTime(999) == "00:00" &&
+            Views.PhoneAudioWindowView.FormatMediaTime(59999) == "00:59" &&
+            Views.PhoneAudioWindowView.FormatMediaTime(3600000) == "1:00:00" &&
+            Views.PhoneAudioWindowView.FormatMediaTime(86401000) == "0:00:01",
+            "phone media clock preserves subsecond, hour and day boundaries");
+#endif
+    }
+
     internal static void Run(PluginSlot slot,PluginSession session,Action<bool,string> check,Action<Action,string> reject)
     {
         CheckControlCursors(check);
+        CheckAppSelection(check);
         PluginRenderChecks.CheckReopen(check);
         var tree=new PluginUiTree(Json("""
         {"state":{"count":2,"show":true,"level":0.5},"components":{"cell":{"type":"slider","weight":1,"$bind":"knob$index"}},

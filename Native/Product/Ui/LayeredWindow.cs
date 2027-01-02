@@ -445,6 +445,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         ResetAcrylic();
         if (_panelPresentation) ResetPanelPresentation();
         OnHidden();
+        if (!_visible) InputMap?.ReleaseHiddenLayout();
         VisibilityChanged?.Invoke(this, false);
     }
 

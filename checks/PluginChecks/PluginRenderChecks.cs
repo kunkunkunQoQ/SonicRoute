@@ -6,6 +6,16 @@ internal static class PluginRenderChecks
 {
     internal static void CheckReopen(Action<bool, string> check)
     {
+        var hit = new UiHitMap();
+        hit.Add("row", new(0, 0, 40, 20), tooltip: "old");
+        hit.FocusPointer(4, 4);
+        hit.UpdateHover(4, 4);
+        hit.ActiveId = "row";
+        hit.ReleaseHiddenLayout();
+        check(hit.ItemCount == 0 && hit.Hovered == null && hit.ActiveId == null && hit.FocusId == "row",
+            "hidden layout drops stale hit targets but keeps keyboard focus");
+        hit.Add("row", new(0, 0, 40, 20), tooltip: "new");
+        check(hit.HitTest(4, 4)?.Tooltip == "new", "reopened layout uses fresh hit targets");
         check(ApplicationHost.DrawingGraceSeconds(500) == 2 && ApplicationHost.DrawingGraceSeconds(1999) == 2 &&
             ApplicationHost.DrawingGraceSeconds(2000) == 3 && ApplicationHost.DrawingGraceSeconds(6000) == 7 &&
             ApplicationHost.DrawingGraceSeconds(7500) == 8 && ApplicationHost.DrawingGraceSeconds(8000) == 2 &&
@@ -18,6 +28,20 @@ internal static class PluginRenderChecks
             WithDib((dc, bits, target) =>
             {
                 target.BeginDraw(dc, 64, 64, 96);
+                var outer = target.PushRoundedLayer(new(0, 0, 64, 64), 8);
+                var inner = target.PushRoundedLayer(new(2, 2, 60, 60), 4, allocateLayer: true);
+                target.PopRoundedLayer(inner);
+                target.PopRoundedLayer(outer);
+                var again = target.PushRoundedLayer(new(0, 0, 64, 64), 8);
+                var nested = target.PushRoundedLayer(new(2, 2, 60, 60), 4, allocateLayer: true);
+                check(outer != 0 && inner != 0 && outer != inner && outer == again && inner == nested,
+                    "outer and nested rounded masks survive alternating clips");
+                target.PopRoundedLayer(nested);
+                target.PopRoundedLayer(again);
+                target.DrawLine(0, 1, 8, 1, UiColor.White, roundCaps: false);
+                var dashed = shared.DashedStrokeStyle;
+                check(dashed != 0 && dashed == shared.DashedStrokeStyle,
+                    "lazy dashed stroke can be reused after factory retirement");
                 target.DrawIcon(UiIcon.Home, new(0, 0, 64, 64), UiColor.White, filled: true);
                 check(target.EndDraw() && Marshal.ReadInt32(bits, (24 * 64 + 32) * 4) != 0,
                     "shared geometry draws before and after retiring the last target");

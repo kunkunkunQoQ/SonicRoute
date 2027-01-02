@@ -38,7 +38,7 @@ internal sealed class PanelAppRow
     public bool Expanded;
     public string NativeOutputId = AudioService.SystemDefaultDeviceId;
     public Endpoint[] OutputDevices = [];
-    public HashSet<string> SelectedOutputs = new(StringComparer.OrdinalIgnoreCase);
+    public required HashSet<string> SelectedOutputs;
     public string? OutputAnchor;
     public string NativeInputId = AudioService.SystemDefaultInputDeviceId;
     public string? CachedOutputLabel;
@@ -129,7 +129,8 @@ internal static class QuickPanelData
                     vol = 0;
                 }
 
-                bool expanded = string.Equals(expandedId, app.Identity, StringComparison.Ordinal);
+                string identity = app.Identity;
+                bool expanded = string.Equals(expandedId, identity, StringComparison.Ordinal);
                 string nativeOut = AudioService.SystemDefaultDeviceId;
                 HashSet<string> selectedOuts = new(IdCmp);
                 string nativeIn = AudioService.SystemDefaultInputDeviceId;
@@ -166,8 +167,8 @@ internal static class QuickPanelData
                 newRows.Add(new PanelAppRow
                 {
                     App = app,
-                    Identity = app.Identity,
-                    HitKey = Uri.EscapeDataString(app.ExternalSourceId ?? app.Identity),
+                    Identity = identity,
+                    HitKey = Uri.EscapeDataString(app.ExternalSourceId ?? identity),
                     Pid = pid,
                     IsExternal = app.IsExternal,
                     DisplayName = label,
@@ -209,10 +210,11 @@ internal static class QuickPanelData
         {
             if (!byGroup.TryGetValue(group.Id, out var children)) continue;
             var node = AudioGroups.Node(group);
+            string identity = node.Identity;
             var primary = AudioGroups.Runtime(group.Output) ?? group.Output ?? AudioService.SystemDefaultDeviceId;
             rows.Add(new PanelAppRow
             {
-                App = node, Identity = node.Identity, HitKey = Uri.EscapeDataString(node.Identity),
+                App = node, Identity = identity, HitKey = Uri.EscapeDataString(identity),
                 DisplayName = group.Name, Volume = group.Volume, Muted = group.Muted,
                 NativeOutputId = primary, OutputDevices = devices, SelectedOutputs = AudioGroups.OutputSet(group).ToHashSet(IdCmp),
                 NativeInputId = group.Input ?? AudioService.SystemDefaultInputDeviceId,
