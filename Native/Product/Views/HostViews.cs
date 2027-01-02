@@ -86,7 +86,6 @@ internal sealed partial class ApplicationHost
 
     private OsdWindow? osdView;
     private IDisposable? osdDeadline, graphicsIdleRelease, switchDeadline;
-    private bool osdReleasePending;
     private long switchingSince;
     private bool panelDismissQueued;
     private bool micOsd;
@@ -929,20 +928,19 @@ internal sealed partial class ApplicationHost
 
     private void OnDrawingWindowVisibilityChanged(Ui.LayeredWindow window, bool shown)
     {
-        // A hidden OSD target still needs to retire if another window opens.
-        if (window == osdView) osdReleasePending = !shown;
-        if (shown)
-        {
-            if (osdReleasePending) return;
-            graphicsIdleRelease?.Dispose();
-            graphicsIdleRelease = null;
-            return;
-        }
-        if (window != osdView && Ui.LayeredWindow.HasDrawingWindows()) return;
+        // Recheck visibility on the owner thread. A different window opening
+        // must not prevent an old OSD or a minimized surface from retiring.
+        if (shown || _disposed) return;
+        if (window != osdView && !window.IsMinimized && Ui.LayeredWindow.HasDrawingWindows()) return;
+        ScheduleGraphicsRelease(2, ReleaseDrawingSession);
+    }
+
+    private void ScheduleGraphicsRelease(int seconds, Action release)
+    {
         graphicsIdleRelease?.Dispose();
         try
         {
-            graphicsIdleRelease = _window.ScheduleOnce(TimeSpan.FromSeconds(25), ReleaseIdleGraphics);
+            graphicsIdleRelease = _window.ScheduleOnce(TimeSpan.FromSeconds(seconds), release);
         }
         catch (Exception error) when (error is InvalidOperationException or System.ComponentModel.Win32Exception)
         {
@@ -951,16 +949,22 @@ internal sealed partial class ApplicationHost
         }
     }
 
+    private void ReleaseDrawingSession()
+    {
+        graphicsIdleRelease = null;
+        if (_disposed) return;
+        osdView?.ReleaseIdleResources();
+        Ui.LayeredWindow.ReleaseMinimizedGraphics();
+        if (Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
+        Ui.D2dSharedContext.ReleaseDrawing();
+        // Keep small decoded icons and text layouts for the original 25 s.
+        ScheduleGraphicsRelease(23, ReleaseIdleGraphics);
+    }
+
     private void ReleaseIdleGraphics()
     {
         graphicsIdleRelease = null;
-        if (osdReleasePending)
-        {
-            osdReleasePending = false;
-            osdView?.ReleaseIdleResources();
-        }
-        Ui.LayeredWindow.ReleaseMinimizedGraphics();
-        if (Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
+        if (_disposed || Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
         mainView?.ReleaseIdleResources();
         Ui.NativeAppIconService.ReleaseIdleResources();
         Ui.D2dSharedContext.ReleaseShared();

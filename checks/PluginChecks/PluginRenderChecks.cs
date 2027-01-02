@@ -4,6 +4,26 @@ using SonicRoute.Native.Ui;
 
 internal static class PluginRenderChecks
 {
+    internal static void CheckReopen(Action<bool, string> check)
+    {
+        var shared = D2dSharedContext.Instance;
+        var size = shared.MeasureText("Reopen", UiMetrics.FontFamily, 12, 400, 64, 64, false);
+        for (int i = 0; i < 2; i++)
+        {
+            WithDib((dc, bits, target) =>
+            {
+                target.BeginDraw(dc, 64, 64, 96);
+                target.DrawIcon(UiIcon.Home, new(0, 0, 64, 64), UiColor.White, filled: true);
+                check(target.EndDraw() && Marshal.ReadInt32(bits, (24 * 64 + 32) * 4) != 0,
+                    "shared geometry draws before and after retiring the last target");
+            });
+            D2dSharedContext.ReleaseDrawing();
+        }
+        check(size.Width > 0 && size == shared.MeasureText("Reopen", UiMetrics.FontFamily, 12, 400, 64, 64, false)
+            && shared.MeasureText("Reopened", UiMetrics.FontFamily, 12, 400, 64, 64, false).Width > 0,
+            "text metrics remain usable without a drawing surface");
+    }
+
     // A private DIB exercises the actual D2D DC target and ID2D1Bitmap dirty upload
     // without a visible HWND or a GPU-specific screenshot baseline.
     internal static void WithDib(Action<nint, nint, D2dTarget> draw)

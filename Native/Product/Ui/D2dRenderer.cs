@@ -17,6 +17,10 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     private static D2dSharedContext? _instance;
     public static D2dSharedContext Instance => _instance ??= new();
 
+    // The window owner has retired every target. Text layouts and formats belong
+    // to DirectWrite, so a quick reopen can still reuse them without pinning D2D.
+    internal static void ReleaseDrawing() => _instance?.ReleaseFactory();
+
     internal static void ReleaseShared()
     {
         _instance?.Dispose();
@@ -47,20 +51,20 @@ internal sealed unsafe class D2dSharedContext : IDisposable
     private D2dSharedContext() { }
 
     public nint D2dFactory { get { EnsureInit(); return _d2d; } }
-    public nint WriteFactory { get { EnsureInit(); return _write; } }
+    public nint WriteFactory { get { EnsureText(); return _write; } }
     public nint RoundStrokeStyle { get { EnsureInit(); return _roundStroke; } }
     public nint FlatStrokeStyle { get { EnsureInit(); return _flatStroke; } }
     public nint DashedStrokeStyle { get { EnsureInit(); return _dashedStroke; } }
 
-    internal nint CreateDcRenderTarget(bool preferSoftware)
+    internal nint CreateDcRenderTarget()
     {
-        // Using two backends on one factory incurs a second device startup and
-        // retains both sets of resources. Choose once until ReleaseShared.
+        // All layered windows draw into a CPU DIB. Opening a panel first should
+        // not implicitly initialize a second graphics device for the whole UI.
         const uint defaultType = 0, softwareType = 1; // D2D1_RENDER_TARGET_TYPE
         nint factory = D2dFactory;
         var props = new D2dRenderTargetProps
         {
-            Type = _dcTargetType ?? (preferSoftware ? softwareType : defaultType),
+            Type = _dcTargetType ?? softwareType,
             Format = 87, // DXGI_FORMAT_B8G8R8A8_UNORM
             Alpha = 1,   // D2D1_ALPHA_MODE_PREMULTIPLIED
             DpiX = 96f,
@@ -81,14 +85,24 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         return target;
     }
 
+    private void EnsureText()
+    {
+        if (_write != 0) return;
+        Guid wId = IidWriteFactory;
+        Check(DWriteCreateFactory(0, ref wId, out _write), "DWriteCreateFactory");
+    }
+
     public void EnsureInit()
     {
         if (_d2d != 0) return;
         Guid fId = IidFactory;
         Check(D2D1CreateFactory(0, ref fId, 0, out _d2d), "D2D1CreateFactory");
-        Guid wId = IidWriteFactory;
-        Check(DWriteCreateFactory(0, ref wId, out _write), "DWriteCreateFactory");
+        try { CreateStrokeStyles(); }
+        catch { ReleaseFactory(); throw; }
+    }
 
+    private void CreateStrokeStyles()
+    {
         var roundProps = new D2dStrokeStyleProps
         {
             StartCap = 2, // Round
@@ -143,7 +157,7 @@ internal sealed unsafe class D2dSharedContext : IDisposable
         bool ellipsis,
         bool italic = false)
     {
-        EnsureInit();
+        EnsureText();
         float roundedSize = MathF.Round(fontSize * 4f) * 0.25f;
         string language = L10n.CurrentLanguage;
         // External translation identifiers can be arbitrary file names.
@@ -569,10 +583,8 @@ internal sealed unsafe class D2dSharedContext : IDisposable
             ((delegate* unmanaged[Stdcall]<nint, uint, void>)Slot(sink, 8))(sink, 0 /*OPEN*/);
     }
 
-    public void Dispose()
+    private void ReleaseFactory()
     {
-        _measurements.Clear();
-        _measureOrder.Clear();
         foreach (nint g in _iconGeometries.Values) { nint tmp = g; Release(ref tmp); }
         _iconGeometries.Clear();
         if (_customGeometries != null)
@@ -581,16 +593,24 @@ internal sealed unsafe class D2dSharedContext : IDisposable
             _customGeometries.Clear();
             _customGeometries = null;
         }
+        Release(ref _roundStroke);
+        Release(ref _flatStroke);
+        Release(ref _dashedStroke);
+        Release(ref _d2d);
+        _dcTargetType = null;
+    }
+
+    public void Dispose()
+    {
+        ReleaseFactory();
+        _measurements.Clear();
+        _measureOrder.Clear();
         foreach (nint s in _trimSigns.Values) { nint tmp = s; Release(ref tmp); }
         _trimSigns.Clear();
         foreach (nint f in _formats.Values) { nint tmp = f; Release(ref tmp); }
         _formats.Clear();
         _formatOrder.Clear();
-        Release(ref _roundStroke);
-        Release(ref _flatStroke);
-        Release(ref _dashedStroke);
         Release(ref _write);
-        Release(ref _d2d);
     }
 
     internal static void* Slot(nint com, int index) => (*((void***)com))[index];
@@ -692,7 +712,6 @@ internal sealed unsafe class D2dTarget : IDisposable
     private static byte[]? s_radialGlowAlphaLut;
 
     private readonly D2dSharedContext _shared;
-    private readonly bool _preferSoftware;
     private nint _target;
     private nint _brush;
     private UiColor _brushColor;
@@ -731,11 +750,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     private D2dSizeF _uiCacheDipSize;
     private bool _uiCacheValid;
 
-    public D2dTarget(D2dSharedContext shared, bool preferSoftware = false)
-    {
-        _shared = shared;
-        _preferSoftware = preferSoftware;
-    }
+    public D2dTarget(D2dSharedContext shared) => _shared = shared;
 
     public D2dSharedContext Shared => _shared;
 
@@ -781,7 +796,7 @@ internal sealed unsafe class D2dTarget : IDisposable
     private void EnsureTarget()
     {
         if (_target != 0) return;
-        _target = _shared.CreateDcRenderTarget(_preferSoftware);
+        _target = _shared.CreateDcRenderTarget();
         CreateBrushAndLayer();
     }
 

@@ -93,6 +93,7 @@ internal static class PluginUiChecks
     internal static void Run(PluginSlot slot,PluginSession session,Action<bool,string> check,Action<Action,string> reject)
     {
         CheckControlCursors(check);
+        PluginRenderChecks.CheckReopen(check);
         var tree=new PluginUiTree(Json("""
         {"state":{"count":2,"show":true,"level":0.5},"components":{"cell":{"type":"slider","weight":1,"$bind":"knob$index"}},
         "root":{"type":"row","padding":10,"gap":10,"children":[{"for":"count","template":{"use":"cell"}},

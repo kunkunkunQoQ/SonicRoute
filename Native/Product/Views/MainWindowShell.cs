@@ -405,9 +405,6 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
     }
 
     protected override InlineEditHost ActiveEditor => _inlineEdit;
-    // Avoid rebuilding the graphics device on the UI thread after idle release.
-    // Keep the same target for the entire visible lifetime, including animations.
-    protected override bool PreferSoftwareRendering => true;
     protected override bool ShowOwnedWindowTooltips => _currentTab != MainNavTab.Settings;
 
     protected override string GetWindowTitle() => WindowTitle;

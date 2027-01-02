@@ -756,7 +756,7 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
         else if (reserveHeight || sizing)
             bufferHeight = (hPx + step - 1) / step * step;
         EnsureBackBuffer(bufferWidth, bufferHeight);
-        _target ??= new D2dTarget(D2dSharedContext.Instance, PreferSoftwareRendering);
+        _target ??= new D2dTarget(D2dSharedContext.Instance);
         _target.BeginDraw(_memDc, bufferWidth, bufferHeight, _dpi);
         var editor = ActiveEditor;
         bool editorOpen = editor is { IsOpen: true };
@@ -987,7 +987,6 @@ internal abstract unsafe partial class LayeredWindow : IDisposable
     }
 
     protected virtual string GetWindowTitle() => "SonicRoute";
-    protected virtual bool PreferSoftwareRendering => false;
     protected virtual void OnRender(D2dTarget g, float widthDip, float heightDip) { }
     protected virtual UiRect RenderOverlayBounds => default;
     protected virtual string? RenderOverlayFocusId => null;
