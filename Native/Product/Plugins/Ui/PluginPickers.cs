@@ -10,6 +10,16 @@ namespace SonicRoute.Native.Product;
 
 internal static class PluginDisplay
 {
+    internal readonly record struct Devices(Dictionary<string, string> Names, List<string> Outputs, List<string> Inputs)
+    {
+        internal Devices(AppConfig config) : this(config.DeviceNames, config.HiddenOutputDevices, config.HiddenInputDevices) { }
+
+        internal Devices Snapshot() => new(new(Names, Names.Comparer), new(Outputs), new(Inputs));
+
+        internal bool IsDeviceShown(EDataFlow flow, string id) =>
+            AppConfig.IsDeviceShown(flow, id, flow == EDataFlow.eCapture ? Inputs : Outputs);
+    }
+
     private static readonly object Gate = new();
     private static readonly Dictionary<string, string> _deviceNames = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Dictionary<int, (string? IconKey, string? ProcessName)> _pidMeta = [];
@@ -43,7 +53,12 @@ internal static class PluginDisplay
 
     internal static List<(string Label, string Key)> DeviceOptions(
         AppConfig config, Endpoint[] render, Endpoint[] capture,
-        string flow = "", bool includeHidden = false, bool includeDefault = false)
+        string flow = "", bool includeHidden = false, bool includeDefault = false) =>
+        DeviceOptions(new Devices(config), render, capture, flow, includeHidden, includeDefault);
+
+    internal static List<(string Label, string Key)> DeviceOptions(
+        Devices config, Endpoint[] render, Endpoint[] capture,
+        string flow, bool includeHidden, bool includeDefault)
     {
         var list = new List<(string Label, string Key)>();
         bool wantRender = flow is "" or "all" or "render";
@@ -55,11 +70,11 @@ internal static class PluginDisplay
             {
                 string defaultId = kind == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
                 if (includeHidden || config.IsDeviceShown(dataFlow, defaultId))
-                    list.Add((ProductAudio.SystemDefaultName(config, kind), defaultId));
+                    list.Add((ProductAudio.SystemDefaultName(config.Names, kind), defaultId));
             }
             foreach (var d in devices)
                 if (includeHidden || config.IsDeviceShown(dataFlow, d.PreferenceId))
-                    list.Add((ProductAudio.DeviceName(config, d.Id, d.Name), d.Id));
+                    list.Add((ProductAudio.DeviceName(config.Names, d.Id, d.Name), d.Id));
         }
         if (wantRender) AddFlow(Flow.Render, render);
         if (wantCapture) AddFlow(Flow.Capture, capture);
@@ -230,7 +245,7 @@ internal static class PluginDisplay
             }
             if (resolve)
             {
-                var configSnapshot = config.Snapshot();
+                var icons = new Dictionary<string, string>(config.AppIcons, config.AppIcons.Comparer);
                 _ = Task.Run(() =>
                 {
                     string? key = null, proc = null;
@@ -247,7 +262,7 @@ internal static class PluginDisplay
                         if (_pidMeta.Count >= 64) _pidMeta.Clear();
                         _pidMeta[pid] = (key, proc);
                     }
-                    if (AppIconFiles.GetFileName(configSnapshot, key, proc) != null) onReady();
+                    if (AppIconFiles.GetFileNameFromIcons(icons, key, proc) != null) onReady();
                 });
             }
         }
@@ -335,7 +350,9 @@ internal sealed partial class PluginInput
             case "device_picker":
             case "app_picker":
                 var host = h.View.Client.Host;
-                var configSnapshot = host.Config.Snapshot();
+                bool devicePicker = n.Type == "device_picker";
+                var devices = devicePicker ? new PluginDisplay.Devices(host.Config).Snapshot() : default;
+                var names = devicePicker ? null : new Dictionary<string, string>(host.Config.AppNames, host.Config.AppNames.Comparer);
                 string flow = n.Data.Str("flow");
                 bool includeHidden = n.Data.Flag("includeHidden");
                 bool includeDefault = n.Data.Flag("includeDefault");
@@ -345,7 +362,7 @@ internal sealed partial class PluginInput
                     try
                     {
                         List<UiMenuItem> menu;
-                        if (n.Type == "device_picker")
+                        if (devicePicker)
                         {
                             bool wantRender = flow is "" or "all" or "render";
                             bool wantCapture = flow is "" or "all" or "capture";
@@ -353,8 +370,8 @@ internal sealed partial class PluginInput
                             var render = wantRender ? ProductAudio.Devices(Flow.Render) : [];
                             var capture = wantCapture ? ProductAudio.Devices(Flow.Capture) : [];
                             PluginDisplay.RememberDevices(wantRender ? render : null, wantCapture ? capture : null, devGen);
-                            var renderItems = wantRender ? PluginDisplay.DeviceOptions(configSnapshot, render, [], "render", includeHidden, includeDefault) : [];
-                            var captureItems = wantCapture ? PluginDisplay.DeviceOptions(configSnapshot, [], capture, "capture", includeHidden, includeDefault) : [];
+                            var renderItems = wantRender ? PluginDisplay.DeviceOptions(devices, render, [], "render", includeHidden, includeDefault) : [];
+                            var captureItems = wantCapture ? PluginDisplay.DeviceOptions(devices, [], capture, "capture", includeHidden, includeDefault) : [];
                             menu = new(renderItems.Count + captureItems.Count + 1);
                             foreach (var o in renderItems.Take(1024))
                                 menu.Add(new() { Text = o.Label, Checked = string.Equals(o.Key, value, StringComparison.OrdinalIgnoreCase), Click = () => h.Change(o.Key) });
@@ -370,7 +387,7 @@ internal sealed partial class PluginInput
                                 string key = analysisTarget ? PluginCapture.Target(a) ?? a.Identity : a.Identity;
                                 return new UiMenuItem
                                 {
-                                    Text = AppDisplayName.Get(a, configSnapshot),
+                                    Text = AppDisplayName.GetFromNames(a, names!),
                                     Checked = string.Equals(key, value, StringComparison.OrdinalIgnoreCase),
                                     Click = () => h.Change(key)
                                 };

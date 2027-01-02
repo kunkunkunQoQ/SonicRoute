@@ -134,6 +134,7 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
     internal void EnsureRegistered()
     {
         if (_registered) return;
+        if (_clients == null) Host?.TrackPluginPreferences(true);
         _clients = (_clients ?? []).Append(this).OrderBy(c => c.Order).ToArray();
         _registered = true;
     }
@@ -315,13 +316,17 @@ internal sealed partial class PluginUi(PluginSlot slot, PluginSession? session)
         _draining = false;
         _shared = null;
         _clients = _clients!.Where(c => c != this).ToArray();
-        if (_clients.Length == 0) _clients = null;
+        if (_clients.Length == 0)
+        {
+            _clients = null;
+            Host?.TrackPluginPreferences(false);
+        }
         foreach (var view in _views.Values) view.Dispose();
         _views.Clear();
         UpdateVisibilityFlags();
         foreach (var tap in _taps.Values) tap.Sink.Dispose();
         _taps.Clear();
-        foreach (int key in _keys.Keys) Host.PluginWindow.UnregisterHotkey(key);
+        foreach (int key in _keys.Keys) Host?.PluginWindow.UnregisterHotkey(key);
         Host?.RefreshForegroundInterest();
         RebuildTheme();
         if (_tokens?.Count > 0) ThemeChanged("removed", slot.Host.CurrentAccent, slot.Manifest.Id);

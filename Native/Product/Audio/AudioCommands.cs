@@ -25,12 +25,17 @@ internal partial class AudioJson : JsonSerializerContext { }
 internal sealed partial class ProductAudio
 {
     internal static string DeviceName(AppConfig config, string id, string rawName) =>
-        config.DeviceNames.TryGetValue(id, out var custom) && !string.IsNullOrWhiteSpace(custom) ? custom : rawName;
+        DeviceName(config.DeviceNames, id, rawName);
 
-    internal static string SystemDefaultName(AppConfig config, Flow flow)
+    internal static string DeviceName(Dictionary<string, string> names, string id, string rawName) =>
+        names.TryGetValue(id, out var custom) && !string.IsNullOrWhiteSpace(custom) ? custom : rawName;
+
+    internal static string SystemDefaultName(AppConfig config, Flow flow) => SystemDefaultName(config.DeviceNames, flow);
+
+    internal static string SystemDefaultName(Dictionary<string, string> names, Flow flow)
     {
         string id = flow == Flow.Capture ? AudioService.SystemDefaultInputDeviceId : AudioService.SystemDefaultDeviceId;
-        return DeviceName(config, id, L10n.T(flow == Flow.Capture ? "Dev.SystemDefaultIn" : "Dev.SystemDefaultOut"));
+        return DeviceName(names, id, L10n.T(flow == Flow.Capture ? "Dev.SystemDefaultIn" : "Dev.SystemDefaultOut"));
     }
 
     internal static DeviceEntry DescribeDevice(Endpoint device, Flow flow, AppConfig config) =>

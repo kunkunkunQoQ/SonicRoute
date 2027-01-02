@@ -90,7 +90,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
     private string? _expandedAppId;
     private readonly Dictionary<string, DeviceReveal> _deviceReveals = new(StringComparer.Ordinal);
     private string? _revealScrollId;
-    private readonly Dictionary<string, float> _smoothedPeaks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (PanelAppRow Row, float Peak)> _previousRows = new(StringComparer.Ordinal);
     private readonly Dictionary<(string Identity, Flow Flow), long> _pendingRoutes = new();
     private long _routeRevision;
     private long _defaultDeviceRequest;
@@ -314,14 +314,12 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                 if (!_host.GlobalMicMutePending && (readRevision == _host.EndpointWriteRevision ||
                     !mergedCapture.Keys.Any(id => _host.EndpointVolumePending(Flow.Capture, id))))
                     _globalMicMuted = _micKnown && mergedCapture.Values.All(m => m);
-                _smoothedPeaks.Clear();
-                foreach (var previous in _rows)
-                    if (previous.Peak > 0f) _smoothedPeaks[previous.Identity] = previous.Peak;
+                QuickPanelData.IndexPreviousRows(_rows, _previousRows);
                 foreach (var next in newRows)
                 {
                     next.Expanded = next.Identity == _expandedAppId;
-                    var previous = _rows.Find(r => r.Identity == next.Identity);
-                    if (previous == null) continue;
+                    if (!_previousRows.TryGetValue(next.Identity, out var match)) continue;
+                    var previous = match.Row;
                     if (routesAtRead != _routeRevision || _pendingRoutes.ContainsKey((next.Identity, Flow.Render)))
                     {
                         next.NativeOutputId = previous.NativeOutputId;
@@ -336,17 +334,14 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
                         next.Volume = previous.Volume;
                         next.Muted = previous.Muted;
                     }
+                    if (next.CanMeasurePeak) next.Peak = match.Peak;
                 }
+                _previousRows.Clear();
                 _rows = newRows;
                 if (expandedId == _expandedAppId) SyncOutputContext();
                 foreach (var id in _deviceReveals.Keys)
                     if (!_rows.Exists(row => row.Identity == id)) _deviceReveals.Remove(id);
                 if (_revealScrollId != null && !_deviceReveals.ContainsKey(_revealScrollId)) _revealScrollId = null;
-
-                foreach (var row in _rows)
-                {
-                    row.Peak = row.CanMeasurePeak ? _smoothedPeaks.GetValueOrDefault(row.Identity) : 0f;
-                }
 
                 if (IsVisible) Invalidate();
                 if (_refresh.Pending && IsVisible) RefreshData();
@@ -2406,8 +2401,9 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             {
                 if (IsDisposed || request != _defaultDeviceRequest) return;
                 if (!applied) ShowDeviceError(L10n.T("Tray.AudioActionFailed"));
-                if (_outputVolumesPopup is { IsPanelOpen: true }) _outputVolumesPopup.RefreshData();
-                _host.NotifyAudioVisualChanged();
+                // The host refresh already includes the open output popup.
+                if (!_host.TryNotifyAudioVisualChanged() && _outputVolumesPopup is { IsPanelOpen: true })
+                    _outputVolumesPopup.RefreshData();
             });
         });
     }
@@ -2645,7 +2641,7 @@ internal sealed partial class QuickPanelWindow : LayeredWindow
             _host.NotifyAdjustmentChanged();
         }
         _adjustDragging = false;
-        _host.ViewSettingsChanged();
+        _host.PanelGeometryChanged();
         _host.PublishOsd("📍", L10n.T("Exp.PanelPosSaved"), success: true);
         SyncCompanionsVisibility();
         Invalidate();

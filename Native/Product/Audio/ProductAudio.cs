@@ -22,7 +22,7 @@ internal sealed partial class ProductAudio : IDisposable
     private readonly object _catalogGate = new();
     private readonly VolumeGroupCache _volumeGate = new();
     private IReadOnlyCollection<AudioAppInfo>? _apps;
-    private volatile AudioAppInfo[] _lastApps = [];
+    private AudioAppInfo[] _lastApps = [];
     private bool _appsSorted;
     private long _appsAt, _appsStartedUtc;
     private bool _disposed;
@@ -52,7 +52,7 @@ internal sealed partial class ProductAudio : IDisposable
     }
 #endif
     internal AppConfig Config => _config ?? ConfigService.Load();
-    internal AudioAppInfo[] CachedApps() => _lastApps;
+    internal AudioAppInfo[] CachedApps() => Volatile.Read(ref _lastApps);
     internal AudioGroups Groups { get; private set; } = null!;
     internal void Start(bool resident, AppConfig config, IMainThread owner)
     {
@@ -122,14 +122,33 @@ internal sealed partial class ProductAudio : IDisposable
     internal List<AudioAppInfo> Apps(bool refresh, bool includeOfflineExternal = false, bool includeExternal = true)
     {
         List<AudioAppInfo> list = new(LocalApps(refresh, sorted: true));
+        if (!includeExternal) return list;
 #if SONICROUTE_PHONE
-        if (includeExternal) ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
+        ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
 #endif
-        if (includeExternal && PluginHost.Current is { } host)
+        if (PluginHost.Current is { } host)
             foreach (var source in host.Sources) list.Add(source.App());
-        if (includeExternal && !includeOfflineExternal) _lastApps = list.ToArray();
+        if (!includeOfflineExternal) Volatile.Write(ref _lastApps, list.ToArray());
         return list;
     }
+
+#if SONICROUTE_PHONE
+    // External events also update picker labels, but must not force a Windows
+    // session scan or extend the lifetime of the local catalog.
+    internal List<AudioAppInfo> ExternalEventApps()
+    {
+        var previous = CachedApps();
+        List<AudioAppInfo> list = new(previous.Length);
+        foreach (var app in previous)
+            if (!app.IsExternal) list.Add(app);
+        ExternalAudio?.AppendExternalApps(list, includeOffline: false);
+        foreach (var app in previous)
+            if (PluginHost.IsSource(app)) list.Add(app);
+        // A concurrent full refresh owns its newer Windows and plugin labels.
+        Interlocked.CompareExchange(ref _lastApps, list.ToArray(), previous);
+        return list;
+    }
+#endif
 
     // Explicit Windows routes do not depend on menu order or external cards. Keep the
     // complete local snapshot for the panel, including all flows, labels and icons.
@@ -202,16 +221,20 @@ internal sealed partial class ProductAudio : IDisposable
     internal static string QuickPanelLabel(AudioAppInfo app, AppConfig config) =>
         AppDisplayName.Get(app, config);
 
-    internal Endpoint[] RenderDevicesWithPhone(AudioAppInfo? app = null, Endpoint[]? windows = null, bool includePhoneCurrent = false)
-    {
-        var win = windows ?? Devices(Flow.Render);
-        if (PluginHost.Current is { } host) win = host.Outputs(win);
+    internal Endpoint[] RenderDevicesWithPhone(AudioAppInfo? app = null, Endpoint[]? windows = null, bool includePhoneCurrent = false) =>
+        ViewOutputs(windows ?? Devices(Flow.Render)).For(app, includePhoneCurrent);
+
+    private static Endpoint[] WithPluginOutputs(Endpoint[] windows) => PluginHost.Current?.Outputs(windows) ?? windows;
+
 #if SONICROUTE_PHONE
-        var phone = ExternalAudio?.GetPhoneOutputs(app, includePhoneCurrent) ?? [];
-        if (phone.Length > 0) return [.. win, .. phone];
-#endif
-        return win;
+    internal ExternalAudioBridge.OutputCatalog ViewOutputs(Endpoint[] windows) => new(ExternalAudio, WithPluginOutputs(windows));
+#else
+    internal readonly struct OutputCatalog(Endpoint[] devices)
+    {
+        internal Endpoint[] For(AudioAppInfo? menuTarget, bool includeCurrent = true) => devices;
     }
+    internal OutputCatalog ViewOutputs(Endpoint[] windows) => new(WithPluginOutputs(windows));
+#endif
 
     // Only app playback pickers use this list. Device enumeration, system defaults,
     // input routing and group output pickers stay physical.

@@ -31,7 +31,8 @@ internal static class AppsPageData
         var apps = audio.Apps(forceRead, includeOfflineExternal: true);
         if (firstPage) NativeAppIconService.Prefetch(config, apps, panel: false);
         var winRender = ProductAudio.Devices(Flow.Render);
-        var outs = audio.RenderDevicesWithPhone(selectedSnapshot, windows: winRender, includePhoneCurrent: true);
+        var outputs = audio.ViewOutputs(winRender);
+        var outs = outputs.For(selectedSnapshot);
         var ins = readMic ? ProductAudio.Devices(Flow.Capture) : Array.Empty<Endpoint>();
         string? defRenderId = winRender.Length > 0 ? TryReadDefaultId(Flow.Render) : null;
         string? routeDefault = groupsAtRead.Length > 0 && winRender.Length > 0
@@ -77,7 +78,7 @@ internal static class AppsPageData
             liveSelected ??= FirstSelectable(apps, config, groupsAtRead);
             // Re-fetch phone outputs scoped for the auto-selected app if external
             if (liveSelected.IsExternal)
-                outs = audio.RenderDevicesWithPhone(liveSelected, windows: winRender, includePhoneCurrent: true);
+                outs = outputs.For(liveSelected);
         }
 
         var volumes = audio.PrepareViewVolumes(apps);
@@ -139,20 +140,22 @@ internal static class AppsPageData
     // The owner sorts the published list. A first selection only needs the minimum.
     internal static AudioAppInfo FirstSelectable(List<AudioAppInfo> apps, AppConfig config, AudioGroup[] groups)
     {
-        AudioAppInfo? first = null;
+        if (apps.Count == 1) return apps[0];
+        AppSortKey first = default;
         bool tied = false;
         foreach (var app in apps)
         {
             if (app.AudioGroupId != null) continue;
-            int order = first == null ? -1 : CompareApps(app, first, config);
+            var key = new AppSortKey(app, config, groups);
+            int order = first.App == null ? -1 : CompareApps(key, first);
             if (order == 0) tied = true;
             if (order >= 0) continue;
-            first = app;
+            first = key;
             tied = false;
         }
         // Group nodes are inserted in configured order. For equivalent app keys
         // preserve the original List.Sort tie behavior, including external sources.
-        if (!tied) return first ?? apps[0];
+        if (!tied) return first.App ?? apps[0];
         var preview = new List<AudioAppInfo>(apps);
         Sort(preview, config, groups);
         return preview.First(a => a.AudioGroupId == null);
@@ -161,18 +164,47 @@ internal static class AppsPageData
     internal static void Sort(List<AudioAppInfo> apps, AppConfig config, AudioGroup[] groups)
     {
         if (apps.Count < 2) return;
-        apps.Sort((a, b) => a.AudioGroupId != null || b.AudioGroupId != null
-            ? a.AudioGroupId == null ? 1 : b.AudioGroupId == null ? -1 :
-                Array.FindIndex(groups, g => g.Id == a.AudioGroupId).CompareTo(Array.FindIndex(groups, g => g.Id == b.AudioGroupId))
-            : CompareApps(a, b, config));
+        // Keep keys local to this culture/configuration. Most lists fit on the stack.
+        SmallSortBuffer local = default;
+        Span<AppSortKey> keys = apps.Count <= 16 ? ((Span<AppSortKey>)local)[..apps.Count] : new AppSortKey[apps.Count];
+        for (int i = 0; i < keys.Length; i++) keys[i] = new(apps[i], config, groups);
+        keys.Sort(CompareApps);
+        for (int i = 0; i < keys.Length; i++) apps[i] = keys[i].App;
+    }
+
+    [System.Runtime.CompilerServices.InlineArray(16)]
+    private struct SmallSortBuffer { private AppSortKey _first; }
+
+    private readonly struct AppSortKey
+    {
+        internal readonly AudioAppInfo App;
+        internal readonly int GroupOrder;
+        internal readonly string? Name;
+
+        internal AppSortKey(AudioAppInfo app, AppConfig config, AudioGroup[] groups)
+        {
+            App = app;
+            GroupOrder = int.MaxValue;
+            if (app.AudioGroupId == null)
+                Name = AppDisplayName.Get(app, config);
+            else
+            {
+                GroupOrder = -1;
+                for (int i = 0; i < groups.Length; i++)
+                    if (groups[i].Id == app.AudioGroupId) { GroupOrder = i; break; }
+            }
+        }
     }
 
     // Ignore transient session state so rows never jump during playback pauses.
-    private static int CompareApps(AudioAppInfo a, AudioAppInfo b, AppConfig config)
+    private static int CompareApps(AppSortKey left, AppSortKey right)
     {
+        var a = left.App;
+        var b = right.App;
+        if (a.AudioGroupId != null || b.AudioGroupId != null) return left.GroupOrder.CompareTo(right.GroupOrder);
         int extCmp = a.IsExternal.CompareTo(b.IsExternal);
         if (extCmp != 0) return extCmp;
-        int nameCmp = StringComparer.CurrentCultureIgnoreCase.Compare(AppDisplayName.Get(a, config), AppDisplayName.Get(b, config));
+        int nameCmp = string.Compare(left.Name, right.Name, StringComparison.CurrentCultureIgnoreCase);
         if (nameCmp != 0) return nameCmp;
         int procCmp = StringComparer.OrdinalIgnoreCase.Compare(a.ProcessName ?? "", b.ProcessName ?? "");
         if (procCmp != 0) return procCmp;

@@ -136,10 +136,12 @@ namespace SonicRoute.Core
         /// <summary>快速界面隐藏的录音设备（短 ID 列表）。</summary>
         public List<string> HiddenInputDevices { get; set; } = new();
 
-        public bool IsDeviceShown(EDataFlow flow, string id)
+        public bool IsDeviceShown(EDataFlow flow, string id) => IsDeviceShown(flow, id, HiddenDevices(flow));
+
+        public static bool IsDeviceShown(EDataFlow flow, string id, List<string> hiddenDevices)
         {
             string key = VisibilityId(flow, id);
-            return !HiddenDevices(flow).Exists(hidden => SameVisibilityId(hidden, key));
+            return !hiddenDevices.Exists(hidden => SameVisibilityId(hidden, key));
         }
 
         public void SetDeviceShown(EDataFlow flow, string id, bool shown)

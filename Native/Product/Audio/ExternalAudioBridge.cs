@@ -684,17 +684,47 @@ internal sealed partial class ExternalAudioBridge : IDisposable
 
     private static bool RequiresConfirmedOutput(string? id) => IsWindowsSource(id) || IsSystemStream(id) || ExternalAudioPreference.IsBluetoothKey(id);
 
-    internal Endpoint[] GetPhoneOutputs(AudioAppInfo? menuTarget = null, bool includeCurrent = false)
+    internal Endpoint[] GetPhoneOutputs(AudioAppInfo? menuTarget = null, bool includeCurrent = false) =>
+        new OutputCatalog(this, []).For(menuTarget, includeCurrent);
+
+    // Owned by one view read. Share playback discovery, but never give an
+    // offline source live outputs or route a phone back into its own capture.
+    internal struct OutputCatalog(ExternalAudioBridge? bridge, Endpoint[] windows)
     {
-        var phone = _tryGetPhone();
-        if (phone == null) return [];
-        var source = menuTarget?.ExternalSourceId is { } sourceId ? phone.Sources.FindSource(sourceId) : null;
-        if (menuTarget is { IsExternal: true } && !PluginHost.IsSource(menuTarget) && source == null && FindSession(menuTarget.ExternalSourceId) == null) return [];
-        var devices = phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
-            .OfType<AndroidDevice>().Where(d => source == null || !d.IsApp).ToArray();
+        private readonly PhonePreview? _phone = bridge?.ExistingPhone;
+        private AndroidDevice[]? _devices, _physical;
+        private Endpoint[]? _common;
+        private AndroidDevice? _lastDevice;
+        private Endpoint[]? _lastOutputs;
+
+        internal Endpoint[] For(AudioAppInfo? menuTarget, bool includeCurrent = true)
+        {
+            if (_phone is not { } phone) return windows;
+            var source = menuTarget?.ExternalSourceId is { } id ? phone.Sources.FindSource(id) : null;
+            if (menuTarget is { IsExternal: true } && !PluginHost.IsSource(menuTarget) &&
+                source == null && bridge!.FindSession(menuTarget.ExternalSourceId) == null) return windows;
+
+            bool current = menuTarget != null || includeCurrent;
+            if (source == null && current && _common != null) return _common;
+            if (source != null && ReferenceEquals(_lastDevice, source.Device) && _lastOutputs != null) return _lastOutputs;
+
+            _devices ??= phone.Store.Profiles.Select(p => phone.Connections.ForFeature(p.LastDevice, PhoneFeature.Playback))
+                .OfType<AndroidDevice>().ToArray();
+            var devices = source == null ? _devices : (_physical ??= Array.FindAll(_devices, static d => !d.IsApp));
+            var extra = BuildOutputs(phone, devices, source, current);
+            Endpoint[] result = extra.Length == 0 ? windows : windows.Length == 0 ? extra : [.. windows, .. extra];
+            if (source != null) (_lastDevice, _lastOutputs) = (source.Device, result);
+            else if (current) _common = result;
+            return result;
+        }
+    }
+
+    private static Endpoint[] BuildOutputs(PhonePreview phone, AndroidDevice[] devices, AndroidAudioSource? source, bool currentOutputs)
+    {
+        if (devices.Length == 0) return [];
         var list = new List<Endpoint>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var aliases = menuTarget != null || includeCurrent ? ConfigService.Load().DeviceNames : null;
+        var aliases = currentOutputs ? ConfigService.Load().DeviceNames : null;
         void AddCurrent(string key, bool own, string phoneName)
         {
             string current = AndroidOutputIdentity.FormatDeviceId(key, AndroidOutputSink.Current.Key);

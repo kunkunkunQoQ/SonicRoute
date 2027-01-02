@@ -119,6 +119,7 @@ internal sealed partial class PluginUi
     internal static void Publish(string topic, string? value = null, string? context = null, PluginEvent data = default)
     {
         if (_clients is not { } clients) return;
+        PluginFrame? json = null, text = null;
         foreach (var c in clients)
         {
             var sub = c._sub;
@@ -131,7 +132,8 @@ internal sealed partial class PluginUi
                 client.Host?.PostContinuation(() => client.Invoke(actionKey, value: value, context: context ?? data.Target));
                 continue;
             }
-            c.Send(sub.JsonEvents ? data.Frame(topic) : new("event", Node: topic, Value: value, Text: context));
+            c.Send(sub.JsonEvents ? (json ??= data.Frame(topic)) :
+                (text ??= new("event", Node: topic, Value: value, Text: context)));
         }
     }
 }

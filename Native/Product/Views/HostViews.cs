@@ -467,11 +467,13 @@ internal sealed partial class ApplicationHost
         _endpointWatcher?.SetActive(watch);
     }
 
-    internal void NotifyAudioVisualChanged()
+    internal void NotifyAudioVisualChanged() => TryNotifyAudioVisualChanged();
+
+    internal bool TryNotifyAudioVisualChanged()
     {
         if (PluginUi.Active) PluginUi.Snapshot("route");
-        if (_disposed) return;
-        _window.TryPost(() =>
+        if (_disposed) return false;
+        return _window.TryPost(() =>
         {
             if (_disposed) return;
             mainView?.ExternalRefresh();
@@ -490,7 +492,6 @@ internal sealed partial class ApplicationHost
         _pluginLanguage = L10n.CurrentLanguage;
         _pluginTheme = palette.IsDark ? "dark" : "light";
         _pluginAccent = palette.Accent.ToHexRgb();
-        _pluginPrefs = CapturePluginPreferences();
         _feedback.Changed += ShowFeedback;
         L10n.Instance.PropertyChanged += RefreshLanguage;
         ConfigService.QueuedWriteCompleted += OnQueuedConfigSaved;
@@ -554,8 +555,13 @@ internal sealed partial class ApplicationHost
     private static bool SameList(List<string> current, string[] previous) =>
         current.Count == previous.Length && current.SequenceEqual(previous, StringComparer.OrdinalIgnoreCase);
 
+    // Registration and settings changes both run on the owner thread.
+    internal void TrackPluginPreferences(bool active) =>
+        _pluginPrefs = active ? CapturePluginPreferences() : null;
+
     private void NotifyPluginPreferencesChanged()
     {
+        if (!PluginUi.Active) return;
         var previous = _pluginPrefs;
         bool deviceChanged = previous == null
             || !SameMap(_config.DeviceNames, previous.Value.DeviceNames)
@@ -566,7 +572,6 @@ internal sealed partial class ApplicationHost
             || !SameMap(_config.AppIcons, previous.Value.AppIcons);
         if (!deviceChanged && !appChanged) return;
         _pluginPrefs = CapturePluginPreferences();
-        if (!PluginUi.Active) return;
         if (deviceChanged)
         {
             PluginUi.Snapshot("device", change: "preferences");
@@ -676,6 +681,16 @@ internal sealed partial class ApplicationHost
         NotifyPluginPreferencesChanged();
         mainView?.ApplySettings();
         panelView?.ApplyThemeAndSettings();
+    }
+
+    internal void AppIconsChanged()
+    {
+#if SONICROUTE_PHONE
+        Windows?.Catalog.SettingsChanged();
+#endif
+        NotifyPluginPreferencesChanged();
+        mainView?.AppIconsChanged();
+        if (panelView is { IsVisible: true }) panelView.Invalidate();
     }
 
     internal void PanelGeometryChanged()

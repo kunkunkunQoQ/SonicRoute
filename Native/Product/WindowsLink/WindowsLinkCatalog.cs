@@ -115,9 +115,10 @@ internal sealed class WindowsLinkCatalog(ProductAudio audio, AppConfig config) :
             {
                 using var mta = new MtaScope();
                 var render = RenderProcesses();
+                HashSet<int>? ancestors = null;
                 var next = audio.Apps(refresh: true, includeExternal: false)
                     .Where(app => ProductAudio.IsLocalQuickPanelApp(app, config)).Take(WindowsLinkProtocol.MaxApps - 1)
-                    .Select(app => Describe(app, render, previous)).ToArray();
+                    .Select(app => Describe(app, render, previous, ref ancestors)).ToArray();
                 WindowsLinkApp[] snapshot = [new(SystemAudioId, SystemAudioKey, L10n.T("WindowsLink.DeviceAudio"),
                     CanAttemptSystemCapture, SystemAudioId, DeviceAudio: true), .. next.Select(entry => entry.Wire)];
                 Action<WindowsLinkApp[]>[] subscribers;
@@ -135,7 +136,7 @@ internal sealed class WindowsLinkCatalog(ProductAudio audio, AppConfig config) :
         }
     }
 
-    private Entry Describe(AudioAppInfo app, HashSet<int> render, Entry[] previous)
+    private Entry Describe(AudioAppInfo app, HashSet<int> render, Entry[] previous, ref HashSet<int>? ancestors)
     {
         int pid = checked((int)app.ProcessId);
         var identity = PlaybackAppIdentity.Read(pid);
@@ -146,7 +147,8 @@ internal sealed class WindowsLinkCatalog(ProductAudio audio, AppConfig config) :
         var wire = new WindowsLinkApp(old?.Wire.Instance ?? Guid.NewGuid(),
             old?.Wire.Application ?? Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key))),
             label.Length > 0 ? label : "Windows",
-            CanAttemptCapture && identity != null && render.Contains(pid) && !AudioProcessTree.ContainsProcess(pid, Environment.ProcessId),
+            CanAttemptCapture && identity != null && render.Contains(pid) &&
+                !(ancestors ??= AudioProcessTree.AncestorsAndSelf(Environment.ProcessId)).Contains(pid),
             old?.IconKey == iconKey ? old.Wire.Icon : Guid.NewGuid());
         return new(pid, identity, app, wire, iconKey);
     }

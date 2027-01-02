@@ -52,6 +52,19 @@ internal static class QuickPanelData
 {
     private static readonly StringComparer IdCmp = StringComparer.OrdinalIgnoreCase;
 
+    internal static void IndexPreviousRows(List<PanelAppRow> rows,
+        Dictionary<string, (PanelAppRow Row, float Peak)> index)
+    {
+        index.Clear();
+        // Multiple sources may share a preference identity. Preserve the original
+        // first match for pending edits and last positive peak for smoothing.
+        foreach (var row in rows)
+        {
+            if (!index.TryAdd(row.Identity, (row, row.Peak > 0f ? row.Peak : 0f)) && row.Peak > 0f)
+                index[row.Identity] = (index[row.Identity].Row, row.Peak);
+        }
+    }
+
     internal static (Endpoint[] Render, Endpoint[] Capture, string? DefaultId,
         int Volume, bool Muted, Dictionary<string, bool> CaptureMuted, List<PanelAppRow> Rows)
         Read(ProductAudio audio, AppConfig config, bool firstPage, bool needOutputName, bool includeInputs,
@@ -71,7 +84,8 @@ internal static class QuickPanelData
             var apps = audio.Apps(refresh: false, includeOfflineExternal: true);
             if (firstPage) NativeAppIconService.Prefetch(config, apps, panel: true);
             render = ProductAudio.Devices(Flow.Render);
-            allRenderWithPhone = audio.RenderDevicesWithPhone(windows: render, includePhoneCurrent: true);
+            var outputs = audio.ViewOutputs(render);
+            allRenderWithPhone = outputs.For(null);
             defId = render.Length > 0 ? ProductAudio.DefaultId(Flow.Render) : null;
             string? validPanelId = panelOutputSnapshot != null && render.Any(d => IdCmp.Equals(d.Id, panelOutputSnapshot))
                 ? panelOutputSnapshot : defId;
@@ -159,9 +173,7 @@ internal static class QuickPanelData
                     catch { }
                 }
 
-                var outputDevices = app.IsExternal
-                    ? audio.RenderDevicesWithPhone(app, render)
-                    : allRenderWithPhone;
+                var outputDevices = app.IsExternal ? outputs.For(app) : allRenderWithPhone;
                 string? outLabel = needOutputName ? ResolveDeviceDisplayName(audio, config, outputDevices, nativeOut) : null;
 
                 newRows.Add(new PanelAppRow

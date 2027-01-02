@@ -195,15 +195,12 @@ internal sealed partial class PluginUi
                 c._sent[key] = snap.Version;
                 string? context = key == "system" ? null : key;
                 if (wantMeter) c.Send(sub.JsonEvents
-                    ? new PluginEvent(key, Level: snap.Level,
-                        LevelL: stereo ? snap.LevelL : null,
-                        LevelR: stereo ? snap.LevelR : null,
-                        Rms: stereo ? snap.Rms : null).Frame("audio.meter")
+                    ? track.MeterFrame(stereo)
                     : new("event", Node: "audio.meter", Value: stereo
                         ? $"{UiData.F(snap.Level)},{UiData.F(snap.LevelL)},{UiData.F(snap.LevelR)},{UiData.F(snap.Rms)}"
                         : UiData.F(snap.Level), Text: context));
                 if (wantFft) c.Send(sub.JsonEvents
-                    ? new PluginEvent(key, Bins: snap.Bins).Frame("audio.fft")
+                    ? track.SpectrumFrame()
                     : new("event", Node: "audio.fft", Value: snap.GetSpectrum(), Text: context));
             }
             c.InitialReading = false;
@@ -323,6 +320,22 @@ internal sealed class PluginAnalysis : IDisposable
         internal float[] Bins => Snapshot.Bins;
         internal string Spectrum => Snapshot.GetSpectrum();
 
+        // Only the analysis worker produces frames. Each channel still owns its
+        // send rate and backpressure. Never share stereo fields with mono clients.
+        private PluginFrame? _meterFrame, _stereoFrame, _spectrumFrame;
+
+        internal PluginFrame MeterFrame(bool stereo)
+        {
+            var snap = Snapshot;
+            return stereo
+                ? (_stereoFrame ??= new PluginEvent(Target.Key, Level: snap.Level,
+                    LevelL: snap.LevelL, LevelR: snap.LevelR, Rms: snap.Rms).Frame("audio.meter"))
+                : (_meterFrame ??= new PluginEvent(Target.Key, Level: snap.Level).Frame("audio.meter"));
+        }
+
+        internal PluginFrame SpectrumFrame() =>
+            _spectrumFrame ??= new PluginEvent(Target.Key, Bins: Snapshot.Bins).Frame("audio.fft");
+
         internal Track(AnalysisTarget target)
         {
             Target = target;
@@ -383,6 +396,7 @@ internal sealed class PluginAnalysis : IDisposable
             }
             if (Changed)
             {
+                _meterFrame = _stereoFrame = _spectrumFrame = null;
                 Version++;
                 Snapshot = new(peak, peakL, peakR, rms, _pubBins, Version);
             }

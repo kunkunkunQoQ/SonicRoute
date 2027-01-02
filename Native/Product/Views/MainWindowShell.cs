@@ -201,6 +201,13 @@ internal sealed partial class MainWindowShell : LayeredWindow, IViewHostActions
         }
     }
 
+    internal void AppIconsChanged()
+    {
+        if (!IsVisible) return;
+        if (_activePage is AppsPageView apps) apps.RefreshIconFilter();
+        Invalidate();
+    }
+
     internal void ApplySettings()
     {
         if (IsVisible && _activePage is AppsPageView apps) apps.RefreshSettings();

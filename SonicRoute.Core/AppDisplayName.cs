@@ -13,21 +13,23 @@ namespace SonicRoute.Core
 
         public static string Get(AudioAppInfo app) => Get(app, ConfigService.Load());
 
-        public static string Get(AudioAppInfo app, AppConfig cfg)
+        public static string Get(AudioAppInfo app, AppConfig cfg) =>
+            app == null ? "" : GetFromNames(app, cfg.AppNames);
+
+        public static string GetFromNames(AudioAppInfo app, Dictionary<string, string> names)
         {
-            if (app == null) return "";
             if (!string.IsNullOrWhiteSpace(app.AppIdentityKey) &&
-                cfg.AppNames.TryGetValue(app.AppIdentityKey!, out var idName) && !string.IsNullOrWhiteSpace(idName))
+                names.TryGetValue(app.AppIdentityKey!, out var idName) && !string.IsNullOrWhiteSpace(idName))
                 return idName;
             if (!string.IsNullOrWhiteSpace(app.ExternalPreferenceKey) &&
-                cfg.AppNames.TryGetValue(app.ExternalPreferenceKey!, out var extPrefName) && !string.IsNullOrWhiteSpace(extPrefName))
+                names.TryGetValue(app.ExternalPreferenceKey!, out var extPrefName) && !string.IsNullOrWhiteSpace(extPrefName))
                 return extPrefName;
             if (!string.IsNullOrWhiteSpace(app.ExternalSourceId) &&
-                cfg.AppNames.TryGetValue(app.ExternalSourceId!, out var extSrcName) && !string.IsNullOrWhiteSpace(extSrcName))
+                names.TryGetValue(app.ExternalSourceId!, out var extSrcName) && !string.IsNullOrWhiteSpace(extSrcName))
                 return extSrcName;
             var pn = app.ProcessName;
             if (!string.IsNullOrWhiteSpace(pn) &&
-                cfg.AppNames.TryGetValue(pn!, out var n) && !string.IsNullOrWhiteSpace(n))
+                names.TryGetValue(pn!, out var n) && !string.IsNullOrWhiteSpace(n))
                 return n;
             if (!app.IsExternal && IsAndroidIdentifier(pn)
                 && (string.IsNullOrWhiteSpace(app.DisplayName)

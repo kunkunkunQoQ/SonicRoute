@@ -10,7 +10,18 @@ internal static class AudioProcessTree
     internal static bool ContainsProcess(int root, int candidate) =>
         root == candidate || candidate > 0 && DescendsFrom(candidate, root);
 
-    internal static bool DescendsFrom(int child, int ancestor)
+    internal static bool DescendsFrom(int child, int ancestor) => Walk(child, ancestor, null);
+
+    // One catalog projection can check many roots against the same candidate.
+    // Keep this snapshot local to that read. Live capture checks still walk afresh.
+    internal static HashSet<int> AncestorsAndSelf(int child)
+    {
+        HashSet<int> result = [child];
+        Walk(child, 0, result);
+        return result;
+    }
+
+    private static bool Walk(int child, int ancestor, HashSet<int>? chain)
     {
         long newest = long.MaxValue;
         for (int depth = 0; child > 0 && depth < 64; depth++)
@@ -24,6 +35,7 @@ internal static class AudioProcessTree
             }
             if (!GetProcessTimes(handle, out long born, out _, out _, out _) || born > newest)
                 return false;
+            chain?.Add(child);
             if (child == ancestor) return true;
             if (NtQueryInformationProcess(handle, 0, out var info, Marshal.SizeOf<BasicProcessInfo>(), out _) < 0
                 || info.ParentId <= 0 || info.ParentId > int.MaxValue || info.ParentId == child) return false;

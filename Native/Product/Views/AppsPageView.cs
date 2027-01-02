@@ -367,6 +367,12 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         return false;
     }
 
+    internal void RefreshIconFilter()
+    {
+        // A custom icon is a saved preference, so it can change membership.
+        if (_active && _filterMode == AppFilterMode.Saved) RebuildFilteredApps();
+    }
+
     private void RebuildFilteredApps()
     {
         string q = _searchQuery.Trim();
@@ -1015,7 +1021,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
             if (!string.IsNullOrEmpty(previous)) NativeAppIconService.InvalidateCustomIcon(previous);
             if (changed) NativeAppIconService.InvalidateCustomIcon(savedName);
             AppIconFiles.CleanupUnused(_actions.Config);
-            _actions.Host.ViewSettingsChanged();
+            _actions.Host.AppIconsChanged();
             _actions.ShowNotice(L10n.T("AppIcons.Imported"));
         }
         catch
@@ -1037,7 +1043,7 @@ internal sealed partial class AppsPageView : IViewPage, IViewDockPage
         }
         NativeAppIconService.InvalidateCustomIcon(previous);
         AppIconFiles.CleanupUnused(_actions.Config);
-        _actions.Host.ViewSettingsChanged();
+        _actions.Host.AppIconsChanged();
         if (notify) _actions.ShowNotice(L10n.T("AppIcons.ResetDone"));
         return true;
     }

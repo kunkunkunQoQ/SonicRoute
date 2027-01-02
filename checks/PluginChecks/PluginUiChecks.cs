@@ -111,6 +111,25 @@ internal static class PluginUiChecks
         check(MatchesDisplayOrder(), "first app matches display sort without reordering the snapshot");
         apps.Add(new() { ProcessId = 22, DisplayName = "A" });
         check(MatchesDisplayOrder(), "equivalent display keys preserve selection behavior");
+        var renamed = new AudioAppInfo { ProcessId = 23, ProcessName = "test", DisplayName = "ZZZ" };
+        config.AppNames["test"] = "AAA";
+        var many = Enumerable.Range(0, 20).Select(i => new AudioAppInfo { ProcessId = (uint)(100 + i), DisplayName = $"Mid{i}" }).ToList();
+        many.AddRange([apps[1], apps[2], renamed, apps[0]]);
+        Views.AppsPageData.Sort(many, config, groups);
+        check(many[0] == apps[0] && many[1] == apps[1] && many[2] == renamed && many[^1] == apps[2],
+            "large app list keeps configured group order, local aliases and external sources");
+        config.AppNames["test"] = "ZZZ";
+        Views.AppsPageData.Sort(many, config, groups);
+        check(many[^2] == renamed, "sort keys expire when aliases change");
+
+        Views.PanelAppRow Row(string id, float peak) => new()
+            { App = renamed, Identity = id, HitKey = id, SelectedOutputs = [], Peak = peak };
+        var first = Row("shared", 0.2f);
+        Dictionary<string, (Views.PanelAppRow Row, float Peak)> index = new(StringComparer.Ordinal);
+        Views.QuickPanelData.IndexPreviousRows([first, Row("shared", 0.4f), Row("shared", 0), Row("SHARED", 1)], index);
+        check(index.Count == 2 && index["shared"] == (first, 0.4f), "panel preserves first row and last positive peak per exact identity");
+        Views.QuickPanelData.IndexPreviousRows([], index);
+        check(index.Count == 0, "panel index drops old rows between reads");
         check(AudioAppCatalog.InDisplayOrder([]).Count == 0 && AudioAppCatalog.InDisplayOrder([apps[2]]).Single() == apps[2],
             "empty and singleton display lists need no locale sorting");
 #if SONICROUTE_PHONE
@@ -314,8 +333,20 @@ internal static class PluginUiChecks
         var samples = Enumerable.Range(0,512).Select(i=>(float)Math.Sin(i*16*Math.PI/512)).ToArray();
         track.Read(samples,tone);
         check(track.Level == 1 && track.Bins[1] > .98f && track.Changed, "independent target peak and spectrum");
+        var monoFrame = track.MeterFrame(false);
+        var stereoFrame = track.MeterFrame(true);
+        var spectrumFrame = track.SpectrumFrame();
+        check(monoFrame.Payload!.Value.GetRawText() == new PluginEvent("group:demo", Level: track.Level).Frame("audio.meter").Payload!.Value.GetRawText()
+            && stereoFrame.Payload!.Value.GetProperty("levelL").GetSingle() == track.LevelL,
+            "shared meter frames preserve mono and stereo payloads");
         track.Read(samples,tone);
         check(!track.Changed, "identical analysis skips redraw");
+        check(ReferenceEquals(track.MeterFrame(false), monoFrame) && ReferenceEquals(track.MeterFrame(true), stereoFrame) &&
+            ReferenceEquals(track.SpectrumFrame(), spectrumFrame), "unchanged audio shares serialized frames");
+        track.Read(new float[512], tone);
+        check(track.MeterFrame(false).Payload!.Value.GetProperty("level").GetSingle() == 0 &&
+            !ReferenceEquals(track.MeterFrame(true), stereoFrame) && !ReferenceEquals(track.SpectrumFrame(), spectrumFrame) &&
+            monoFrame.Payload.Value.GetProperty("level").GetSingle() == 1, "new samples replace frames without changing queued payloads");
         var high = new PluginUiTree(Json("""
             {"root":{"type":"spectrum","fftSize":4096,"bands":256}}
             """), true).AudioTargets.Single().Key;
@@ -349,6 +380,12 @@ internal static class PluginUiChecks
             !devArr[0].GetProperty("hidden").GetBoolean() && devArr[1].GetProperty("hidden").GetBoolean() &&
             JsonSerializer.Deserialize(devJson, AudioJson.Default.EndpointArray)![0].Name == "Desk Speakers", "devices JSON custom name, rawName, hidden and CLI compat");
         var defOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps);
+        var display = new PluginDisplay.Devices(prefCfg).Snapshot();
+        display.Names["{dev-out}"] = "Independent";
+        display.Outputs.Clear();
+        check(PluginDisplay.DeviceOptions(display, renderEps, [], "render", false, false).Count == 2 &&
+            prefCfg.HiddenOutputDevices.Count == 1 && prefCfg.DeviceNames["{dev-out}"] == "Desk Speakers",
+            "picker snapshots isolate names and visibility without copying unrelated settings");
         var allOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps, includeHidden: true, includeDefault: true);
         var renderDefOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps, flow: "render", includeDefault: true);
         var captureDefOpts = PluginDisplay.DeviceOptions(prefCfg, renderEps, captureEps, flow: "capture", includeDefault: true);

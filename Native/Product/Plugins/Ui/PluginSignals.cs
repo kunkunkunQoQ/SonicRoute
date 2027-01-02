@@ -86,7 +86,7 @@ internal sealed partial class PluginUi
         {
             try
             {
-                var current = host.Audio.Apps(true)
+                var current = host.Audio.ExternalEventApps()
                     .Where(a => a.IsExternal && !PluginHost.IsSource(a) && !a.IsExternalOffline)
                     .Select(a => a.Identity).ToHashSet();
                 lock (ExternalGate) _external ??= new(current);
@@ -106,16 +106,16 @@ internal sealed partial class PluginUi
 #endif
     }
 
-    private static AppConfig SnapshotConfigForBackground(ApplicationHost host)
+    private static PluginDisplay.Devices SnapshotDevicesForBackground(ApplicationHost host)
     {
-        var tcs = new TaskCompletionSource<AppConfig>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tcs = new TaskCompletionSource<PluginDisplay.Devices>(TaskCreationOptions.RunContinuationsAsynchronously);
         if (host.TryPost(() =>
         {
-            try { tcs.TrySetResult(host.Config.Snapshot()); }
+            try { tcs.TrySetResult(new PluginDisplay.Devices(host.Config).Snapshot()); }
             catch (Exception ex) { tcs.TrySetException(ex); }
         }) && tcs.Task.Wait(500))
             return tcs.Task.GetAwaiter().GetResult();
-        return host.Config;
+        return new PluginDisplay.Devices(host.Config);
     }
 
     // Collapse bursts of endpoint and route notifications. No timer or polling.
@@ -145,12 +145,12 @@ internal sealed partial class PluginUi
                         long code = Interlocked.Read(ref _deviceCode);
                         string? change = Interlocked.Exchange(ref _deviceChange, null);
                         int devGen = PluginDisplay.DeviceGeneration;
-                        var config = SnapshotConfigForBackground(host);
+                        var config = SnapshotDevicesForBackground(host);
                         var render = ProductAudio.Devices(Flow.Render);
                         var capture = ProductAudio.Devices(Flow.Capture);
                         PluginDisplay.RememberDevices(render, capture, devGen);
                         PluginEndpoint Describe(Flow f, Endpoint d) => new(
-                            d.Id, ProductAudio.DeviceName(config, d.Id, d.Name), f.ToString().ToLowerInvariant(),
+                            d.Id, ProductAudio.DeviceName(config.Names, d.Id, d.Name), f.ToString().ToLowerInvariant(),
                             d.Name, !config.IsDeviceShown((EDataFlow)f, d.PreferenceId),
                             d.SampleRate, d.Channels, d.BitsPerSample);
                         var endpoints = render.Select(d => Describe(Flow.Render, d))
@@ -164,14 +164,14 @@ internal sealed partial class PluginUi
                     try
                     {
                         var audio = host.Audio;
-                        var apps = audio.Apps(true);
-                        if ((flags & 2) != 0)
+                        var apps = (flags & 2) != 0 ? audio.Apps(true) : null;
+                        if (apps != null)
                             Publish("route", data: new(Routes: apps.Select(a => new PluginRouteInfo(a.Identity,
                                 [.. audio.GetSelectedOutputs(a)], audio.Groups.For(a)?.Id)).ToArray()));
 #if SONICROUTE_PHONE
                         if ((flags & 4) != 0)
                         {
-                            var current = apps.Where(a => a.IsExternal && !PluginHost.IsSource(a) && !a.IsExternalOffline)
+                            var current = (apps ?? audio.ExternalEventApps()).Where(a => a.IsExternal && !PluginHost.IsSource(a) && !a.IsExternalOffline)
                                 .Select(a => a.Identity).ToHashSet();
                             string[] added, removed;
                             lock (ExternalGate)
