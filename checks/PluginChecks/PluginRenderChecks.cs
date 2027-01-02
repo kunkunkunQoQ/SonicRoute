@@ -6,6 +6,11 @@ internal static class PluginRenderChecks
 {
     internal static void CheckReopen(Action<bool, string> check)
     {
+        check(ApplicationHost.DrawingGraceSeconds(500) == 2 && ApplicationHost.DrawingGraceSeconds(1999) == 2 &&
+            ApplicationHost.DrawingGraceSeconds(2000) == 3 && ApplicationHost.DrawingGraceSeconds(6000) == 7 &&
+            ApplicationHost.DrawingGraceSeconds(7500) == 8 && ApplicationHost.DrawingGraceSeconds(8000) == 2 &&
+            ApplicationHost.DrawingGraceSeconds(long.MaxValue) == 2,
+            "drawing grace protects repeated short sessions and resets for long idle gaps");
         var shared = D2dSharedContext.Instance;
         var size = shared.MeasureText("Reopen", UiMetrics.FontFamily, 12, 400, 64, 64, false);
         for (int i = 0; i < 2; i++)

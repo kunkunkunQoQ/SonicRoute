@@ -86,6 +86,8 @@ internal sealed partial class ApplicationHost
 
     private OsdWindow? osdView;
     private IDisposable? osdDeadline, graphicsIdleRelease, switchDeadline;
+    private long? graphicsHiddenAt;
+    private int drawingGraceSeconds = 2;
     private long switchingSince;
     private bool panelDismissQueued;
     private bool micOsd;
@@ -928,12 +930,32 @@ internal sealed partial class ApplicationHost
 
     private void OnDrawingWindowVisibilityChanged(Ui.LayeredWindow window, bool shown)
     {
+        if (_disposed) return;
+        if (shown)
+        {
+            // Only the first window after a fully hidden interval teaches us
+            // the reopen cadence. Popups within that session must not reset it.
+            if (graphicsHiddenAt is long hidden)
+                drawingGraceSeconds = DrawingGraceSeconds(Environment.TickCount64 - hidden);
+            graphicsHiddenAt = null;
+            return;
+        }
         // Recheck visibility on the owner thread. A different window opening
         // must not prevent an old OSD or a minimized surface from retiring.
-        if (shown || _disposed) return;
-        if (window != osdView && !window.IsMinimized && Ui.LayeredWindow.HasDrawingWindows()) return;
-        ScheduleGraphicsRelease(2, ReleaseDrawingSession);
+        if (Ui.LayeredWindow.HasDrawingWindows())
+        {
+            if (window == osdView || window.IsMinimized)
+                ScheduleGraphicsRelease(2, ReleaseDrawingSession);
+            return;
+        }
+        graphicsHiddenAt = Environment.TickCount64;
+        ScheduleGraphicsRelease(drawingGraceSeconds, ReleaseDrawingSession);
     }
+
+    // Give repeated short sessions one extra second beyond their last gap.
+    // A gap outside this bounded window returns immediately to the idle policy.
+    internal static int DrawingGraceSeconds(long gapMs) =>
+        gapMs is >= 2000 and < 8000 ? Math.Min(8, (int)((gapMs + 999) / 1000) + 1) : 2;
 
     private void ScheduleGraphicsRelease(int seconds, Action release)
     {
@@ -958,7 +980,7 @@ internal sealed partial class ApplicationHost
         if (Ui.LayeredWindow.HasDrawingWindows(includeHiddenTargets: true)) return;
         Ui.D2dSharedContext.ReleaseDrawing();
         // Keep small decoded icons and text layouts for the original 25 s.
-        ScheduleGraphicsRelease(23, ReleaseIdleGraphics);
+        ScheduleGraphicsRelease(25 - drawingGraceSeconds, ReleaseIdleGraphics);
     }
 
     private void ReleaseIdleGraphics()
