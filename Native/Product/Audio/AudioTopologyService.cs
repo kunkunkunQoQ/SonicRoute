@@ -112,9 +112,11 @@ internal static class AudioTopologyService
     }
 
     // Keep controls local to the caller. Report both levels of partial enumeration.
-    internal static bool VisitSessions(Endpoints devices, Flow flow, Action<uint, uint, Com> visit)
+    internal static bool VisitSessions(Endpoints devices, Flow flow, Action<uint, uint, Com> visit) =>
+        VisitSessions(devices, Read(flow, devices), visit);
+
+    internal static bool VisitSessions(Endpoints devices, Snapshot snapshot, Action<uint, uint, Com> visit)
     {
-        var snapshot = Read(flow, devices);
         bool complete = true;
         foreach (var item in snapshot.Items)
         {
@@ -136,10 +138,16 @@ internal static class AudioTopologyService
     private static readonly object SessionGate = new();
     private static Task<Sessions>? _reading;
     private static long _readingRevision;
+    private static long _sessionRevision;
+    internal static long SessionRevision => Interlocked.Read(ref _sessionRevision);
 
     internal static void SessionCreated()
     {
-        lock (SessionGate) _reading = null;
+        lock (SessionGate)
+        {
+            Interlocked.Increment(ref _sessionRevision);
+            _reading = null;
+        }
     }
 
     // Only simultaneous consumers join a walk. A later command always gets a

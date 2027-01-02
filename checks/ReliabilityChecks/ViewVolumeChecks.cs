@@ -32,7 +32,55 @@ internal static partial class Program
         var snapshot = new ProductAudio.ViewVolumes(new ProductAudio(), [1]);
         Check(snapshot.Read(Local(1)) is { Count: 0, Percent: -1, Muted: false },
             "a missing render session is unavailable without a second scan");
+        CheckAppRead();
         CheckVolumeExpiry();
+    }
+
+    private static void CheckAppRead()
+    {
+        var audio = new ProductAudio();
+        List<AudioAppInfo> apps = [new() { ProcessId = 101 }, new() { ProcessId = 102 }];
+        Endpoint[] outputs = [new("output", "Speakers")];
+        Endpoint[] inputs = [new("input", "Mic")];
+        ProductAudio.AppRead Start(AppConfig? panel = null)
+        {
+            var read = new ProductAudio.AppRead(panel);
+            read.Begin(audio);
+            read.RecordDevices(Flow.Render, new(outputs, DeviceNotificationHub.Revision, true));
+            read.RecordDevices(Flow.Capture, new(inputs, DeviceNotificationHub.Revision, true));
+            return read;
+        }
+
+        var first = Start();
+        Check(first.ViewLevels(audio) == null, "an unfinished catalog cannot establish a missing playback session");
+        first.Publish(apps);
+        var joined = new ProductAudio.AppRead();
+        joined.Join(audio, first, apps);
+        Check(first.ViewLevels(audio) is { } levels && ReferenceEquals(levels, joined.ViewLevels(audio)) &&
+            ReferenceEquals(levels, joined.PluginLevels(audio)) && joined.Devices(Flow.Render) == outputs &&
+            joined.Devices(Flow.Capture) == inputs, "overlapping views and JSON plugins share one complete read");
+        var different = new ProductAudio.AppRead();
+        different.Join(audio, first, [.. apps]);
+        Check(different.ViewLevels(audio) == null, "a newer catalog cannot adopt an older walk");
+        var filtered = Start(new() { HiddenPanelApps = ["hidden"] });
+        filtered.Publish(apps);
+        different.Join(audio, filtered, apps);
+        Check(different.ViewLevels(audio) == null, "panel exclusions never become plugin or canvas misses");
+        audio.PublishVolumeUpdate(VolumeUpdate.App("windows:101", new(48, false, 1)));
+        Check(first.ViewLevels(audio) == null && joined.ViewLevels(audio) == null, "a volume confirmation expires both readers");
+        var changed = Start();
+        changed.Publish(apps);
+        AudioTopologyService.SessionCreated();
+        Check(changed.ViewLevels(audio) == null, "a new session invalidates absence without waiting for catalog timeout");
+        var unplugged = Start();
+        DeviceNotificationHub.Invalidate();
+        unplugged.Publish(apps);
+        Check(unplugged.ViewLevels(audio) == null, "a device change during enumeration rejects merged levels");
+        var view = new ProductAudio.ViewVolumes(audio, null,
+            new Dictionary<int, ProductAudio.PlaybackLevel> { [101] = new(42, true, 2) });
+        Check(view.Read(apps[0]) is { Percent: 42, Muted: true, Count: 2 } &&
+            view.Read(apps[1]) is { Percent: -1, Muted: false, Count: 0 },
+            "a playback primary retains its sibling count and capture alone has no playback level");
     }
 
     private static void CheckVolumeExpiry()

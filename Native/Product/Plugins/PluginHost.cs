@@ -140,9 +140,10 @@ internal sealed partial class PluginHost : IDisposable
             int offset = 0;
             if (args.Length != 0 && (!int.TryParse(args[0], System.Globalization.CultureInfo.InvariantCulture, out offset) || offset < 0))
                 return "error: invalid_offset";
-            var apps = _audio.Apps().Skip(offset);
+            var read = json ? new ProductAudio.AppRead() : null;
+            var apps = _audio.Apps(refresh: false, read: read).Skip(offset);
             var config = Config;
-            var volumes = json ? _audio.SnapshotSessionVolumes() : null;
+            var volumes = read?.PluginLevels(_audio);
             var titles = json ? SnapshotWindowTitles() : null;
             return json ? JsonSerializer.Serialize(apps.Select(a => DescribeApp(a, config, volumes, titles)).ToArray(), PluginJson.Default.PluginAppArray) :
                 JsonSerializer.Serialize(apps.Select(a => new AppSession(a.ProcessId, a.ProcessName, AppDisplayName.Get(a, config), a.HasActiveSession)).ToArray(),

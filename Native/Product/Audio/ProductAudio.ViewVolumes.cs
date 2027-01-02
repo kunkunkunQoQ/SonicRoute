@@ -8,15 +8,29 @@ internal sealed partial class ProductAudio
 {
     // Negative results belong to this refresh only. Writes and subsequent reads
     // must be able to discover a session that appeared just after the scan.
-    internal readonly struct ViewVolumes(ProductAudio audio, HashSet<int>? absent)
+    internal readonly struct ViewVolumes(ProductAudio audio, HashSet<int>? absent,
+        IReadOnlyDictionary<int, PlaybackLevel>? levels = null)
     {
-        internal VolumeState Read(AudioAppInfo app) =>
-            absent != null && !app.IsExternal && app.AudioGroupId == null && absent.Contains((int)app.ProcessId)
-                ? new(-1, false, 0) : audio.Volume(app);
+        internal VolumeState Read(AudioAppInfo app)
+        {
+            if (app.IsExternal || app.AudioGroupId != null || app.ProcessId is 0 or > int.MaxValue)
+                return audio.Volume(app);
+            int pid = (int)app.ProcessId;
+            if (levels != null)
+            {
+                // A group's displayed level is logical, not the attenuated session value.
+                if (audio.Groups is { NeedsWatch: true } groups && groups.ControlsPlayback(pid))
+                    return audio.Volume(app);
+                return levels.TryGetValue(pid, out var value)
+                    ? new(value.Percent, value.Muted, value.Count) : new(-1, false, 0);
+            }
+            return absent?.Contains(pid) == true ? new(-1, false, 0) : audio.Volume(app);
+        }
     }
 
-    internal ViewVolumes PrepareViewVolumes(List<AudioAppInfo> apps, AppConfig? panel = null)
+    internal ViewVolumes PrepareViewVolumes(List<AudioAppInfo> apps, AppRead read, AppConfig? panel = null)
     {
+        if (read.ViewLevels(this) is { } levels) return new(this, null, levels);
         if (apps.Count < 2) return new(this, null);
         try
         {

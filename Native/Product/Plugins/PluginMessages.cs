@@ -64,7 +64,7 @@ internal sealed partial class PluginHost
     private static unsafe partial int InternalGetWindowText(nint hWnd, char* lpString, int nMaxCount);
 
     internal PluginApp DescribeApp(Core.Models.AudioAppInfo a, Core.AppConfig config,
-        Dictionary<int, (int Percent, bool Muted)>? volumes = null, Dictionary<uint, string>? titles = null)
+        IReadOnlyDictionary<int, ProductAudio.PlaybackLevel>? volumes = null, Dictionary<uint, string>? titles = null)
     {
         string? path = a.AppIdentityKey?.StartsWith("exe:", StringComparison.OrdinalIgnoreCase) == true ? a.AppIdentityKey[4..] : null;
         string? title = null;

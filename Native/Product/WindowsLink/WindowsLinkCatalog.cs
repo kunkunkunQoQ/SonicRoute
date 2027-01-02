@@ -114,9 +114,9 @@ internal sealed class WindowsLinkCatalog(ProductAudio audio, AppConfig config) :
             try
             {
                 using var mta = new MtaScope();
-                var render = RenderProcesses();
+                var render = new HashSet<int>();
                 HashSet<int>? ancestors = null;
-                var next = audio.Apps(refresh: true, includeExternal: false)
+                var next = audio.Apps(refresh: true, includeExternal: false, read: new ProductAudio.AppRead(render))
                     .Where(app => ProductAudio.IsLocalQuickPanelApp(app, config)).Take(WindowsLinkProtocol.MaxApps - 1)
                     .Select(app => Describe(app, render, previous, ref ancestors)).ToArray();
                 WindowsLinkApp[] snapshot = [new(SystemAudioId, SystemAudioKey, L10n.T("WindowsLink.DeviceAudio"),

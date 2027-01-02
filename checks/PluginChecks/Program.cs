@@ -684,6 +684,13 @@ Check(!string.IsNullOrEmpty(selfApp.Path) && selfApp.Path!.EndsWith(".exe", Stri
 await Until(() => generator.Journal.Tail().Contains("diagnostic-probe"), "stderr redirected to bounded journal");
 Check(await PluginHost.InvokeAsync(step, default) && probe.Log == "Frames 1", "source to sink through two real processes");
 Check(source.Volume(60, true, 0, false) is { Percent: 60, Muted: true }, "source volume and mute");
+var playbackLevels = new Dictionary<int, ProductAudio.PlaybackLevel> { [42] = new(38, false, 2) };
+Check(host.DescribeApp(new AudioAppInfo { ProcessId = 42, AppIdentityKey = "exe:demo.exe" }, new AppConfig(), playbackLevels)
+    is { Volume: 38, Muted: false } &&
+    host.DescribeApp(new AudioAppInfo { ProcessId = 43, AppIdentityKey = "exe:mic.exe" }, new AppConfig(), playbackLevels)
+    is { Volume: null, Muted: null } &&
+    host.DescribeApp(source.App(), new AppConfig(), playbackLevels) is { Volume: 60, Muted: true },
+    "JSON apps preserve playback levels, missing playback and separate plugin sources");
 Check(source.SetGain(sinkId, 71, true, false, 100) is { VolumePercent: 71, Muted: true }, "edge volume and mute");
 Check(PluginHost.ReadMicMute([new("m1", "M1"), new("m2", "M2")], id => id == "m1")
     is { Count: 2, MutedCount: 1, Muted: false }, "mixed microphone snapshot");

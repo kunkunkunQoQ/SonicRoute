@@ -81,9 +81,10 @@ internal static class QuickPanelData
 
         try
         {
-            var apps = audio.Apps(refresh: false, includeOfflineExternal: true);
+            var read = new ProductAudio.AppRead(config);
+            var apps = audio.Apps(refresh: false, includeOfflineExternal: true, read: read);
             if (firstPage) NativeAppIconService.Prefetch(config, apps, panel: true);
-            render = ProductAudio.Devices(Flow.Render);
+            render = read.Devices(Flow.Render);
             var outputs = audio.ViewOutputs(render);
             allRenderWithPhone = outputs.For(null);
             defId = render.Length > 0 ? ProductAudio.DefaultId(Flow.Render) : null;
@@ -101,13 +102,13 @@ internal static class QuickPanelData
             // Live capture mute state always synced to match WPF QuickPanelModernWindow
             try
             {
-                capture = ProductAudio.Devices(Flow.Capture);
+                capture = read.Devices(Flow.Capture);
                 foreach (var d in capture)
                     nextCaptureMuted[d.Id] = audio.Volume(Flow.Capture, d.Id).Muted;
             }
             catch { }
 
-            var volumes = audio.PrepareViewVolumes(apps, config);
+            var volumes = audio.PrepareViewVolumes(apps, read, config);
             foreach (var app in apps)
             {
                 if (!app.IsExternal && !ProductAudio.IsLocalQuickPanelApp(app, config))

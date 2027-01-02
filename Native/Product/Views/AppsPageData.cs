@@ -28,12 +28,14 @@ internal static class AppsPageData
     internal static Snapshot Read(ProductAudio audio, AppConfig config, ProductCurrentApp current, bool forceRead, bool firstPage,
         AudioAppInfo? selectedSnapshot, bool readMic, AudioGroup[] groupsAtRead, string? targetIdentity, bool autoSelectApp)
     {
-        var apps = audio.Apps(forceRead, includeOfflineExternal: true);
+        var read = new ProductAudio.AppRead();
+        var apps = audio.Apps(forceRead, includeOfflineExternal: true, read: read);
         if (firstPage) NativeAppIconService.Prefetch(config, apps, panel: false);
-        var winRender = ProductAudio.Devices(Flow.Render);
+        var winRender = read.Devices(Flow.Render);
         var outputs = audio.ViewOutputs(winRender);
         var outs = outputs.For(selectedSnapshot);
-        var ins = readMic ? ProductAudio.Devices(Flow.Capture) : Array.Empty<Endpoint>();
+        var ins = readMic ? read.Devices(Flow.Capture) : Array.Empty<Endpoint>();
+        long deviceRevision = DeviceNotificationHub.Revision;
         string? defRenderId = winRender.Length > 0 ? TryReadDefaultId(Flow.Render) : null;
         string? routeDefault = groupsAtRead.Length > 0 && winRender.Length > 0
             ? TryReadDefaultId(Flow.Render, Role.Multimedia) : null;
@@ -49,17 +51,20 @@ internal static class AppsPageData
         var devVols = new Dictionary<string, (int Volume, bool Muted, bool Available)>(IdCmp);
         foreach (var ep in outs)
             if (PluginHost.IsSink(ep.Id)) ReadEndpointVolumeInto(audio, devVols, Flow.Render, ep.Id);
-        if (winRender.Length > 0)
+        ReadDeviceVolumes(Flow.Render, winRender, defRenderId, AudioService.SystemDefaultDeviceId);
+        ReadDeviceVolumes(Flow.Capture, ins, defCaptureId, AudioService.SystemDefaultInputDeviceId);
+
+        void ReadDeviceVolumes(Flow flow, Endpoint[] devices, string? defaultId, string alias)
         {
-            ReadEndpointVolumeInto(audio, devVols, Flow.Render, AudioService.SystemDefaultDeviceId);
-            foreach (var ep in winRender)
-                ReadEndpointVolumeInto(audio, devVols, Flow.Render, ep.Id);
-        }
-        if (readMic && ins.Length > 0)
-        {
-            ReadEndpointVolumeInto(audio, devVols, Flow.Capture, AudioService.SystemDefaultInputDeviceId);
-            foreach (var ep in ins)
-                ReadEndpointVolumeInto(audio, devVols, Flow.Capture, ep.Id);
+            if (devices.Length == 0) return;
+            foreach (var ep in devices) ReadEndpointVolumeInto(audio, devVols, flow, ep.Id);
+            // The alias and its Console endpoint represent the same slider. Resolve
+            // the alias directly on an unobserved, changed or incomplete topology.
+            if (defaultId != null && DeviceNotificationHub.Observed && deviceRevision == DeviceNotificationHub.Revision &&
+                devVols.TryGetValue(DeviceNodeKey(flow, defaultId), out var value) && value.Available)
+                devVols[DeviceNodeKey(flow, alias)] = value;
+            else
+                ReadEndpointVolumeInto(audio, devVols, flow, alias);
         }
 
         int vol = -1;
@@ -81,7 +86,7 @@ internal static class AppsPageData
                 outs = outputs.For(liveSelected);
         }
 
-        var volumes = audio.PrepareViewVolumes(apps);
+        var volumes = audio.PrepareViewVolumes(apps, read);
         foreach (var app in apps)
         {
             string identity = app.Identity;

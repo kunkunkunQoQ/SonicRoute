@@ -24,7 +24,7 @@ internal sealed partial class ProductAudio : IDisposable
     private IReadOnlyCollection<AudioAppInfo>? _apps;
     private AudioAppInfo[] _lastApps = [];
     private bool _appsSorted;
-    private long _appsAt, _appsStartedUtc;
+    private long _appsAt, _appsStartedUtc, _appsDevices, _appsSessions;
     private bool _disposed;
     private static readonly Guid Context = new("2CF052AA-46C6-4158-AEF3-C279D17FBC22");
     internal static Guid EventContext => Context;
@@ -32,9 +32,16 @@ internal sealed partial class ProductAudio : IDisposable
     internal void NotifyGroupScalars() => GroupScalarsChanged?.Invoke();
     internal void PublishVolumeUpdates(List<VolumeUpdate> updates)
     {
-        if (updates.Count != 0) VolumeChanged?.Invoke(updates);
+        if (updates.Count == 0) return;
+        if (updates.Exists(static update => update.Kind == VolumeTargetKind.App))
+            Interlocked.Increment(ref _volumeRevision);
+        VolumeChanged?.Invoke(updates);
     }
-    internal void PublishVolumeUpdate(VolumeUpdate update) => VolumeChanged?.Invoke([update]);
+    internal void PublishVolumeUpdate(VolumeUpdate update)
+    {
+        if (update.Kind == VolumeTargetKind.App) Interlocked.Increment(ref _volumeRevision);
+        VolumeChanged?.Invoke([update]);
+    }
     internal void PublishExternalSessionVolume(VolumeUpdate update)
     {
         if (update.Kind == VolumeTargetKind.App && update.Flow == Flow.Render
@@ -62,9 +69,19 @@ internal sealed partial class ProductAudio : IDisposable
         if (resident) _routing.Start();
     }
     internal void NotifyAudioChanged() => AudioChanged?.Invoke();
-    internal void InvalidateAppsCache() { lock (_catalogGate) { _apps = null; _appsAt = 0; } PluginDisplay.AppsChanged(); }
+    internal void InvalidateAppsCache()
+    {
+        lock (_catalogGate)
+        {
+            _apps = null;
+            _appsAt = 0;
+            Interlocked.Increment(ref _volumeRevision);
+        }
+        PluginDisplay.AppsChanged();
+    }
     internal void InvalidateVolumeCache()
     {
+        Interlocked.Increment(ref _volumeRevision);
         using var apartment = new MtaScope();
         lock (_volumeGate) _volumeGate.Clear();
     }
@@ -119,9 +136,10 @@ internal sealed partial class ProductAudio : IDisposable
     internal List<AudioAppInfo> Apps(bool refresh)
         => Apps(refresh, includeOfflineExternal: false);
 
-    internal List<AudioAppInfo> Apps(bool refresh, bool includeOfflineExternal = false, bool includeExternal = true)
+    internal List<AudioAppInfo> Apps(bool refresh, bool includeOfflineExternal = false, bool includeExternal = true,
+        AppRead? read = null)
     {
-        List<AudioAppInfo> list = new(LocalApps(refresh, sorted: true));
+        List<AudioAppInfo> list = new(LocalApps(refresh, sorted: true, read: read));
         if (!includeExternal) return list;
 #if SONICROUTE_PHONE
         ExternalAudio?.AppendExternalApps(list, includeOfflineExternal);
@@ -163,42 +181,33 @@ internal sealed partial class ProductAudio : IDisposable
         return app;
     }
 
-    private IReadOnlyCollection<AudioAppInfo> LocalApps(bool refresh, bool sorted, long created = 0)
+    private IReadOnlyCollection<AudioAppInfo> LocalApps(bool refresh, bool sorted, long created = 0, AppRead? read = null)
     {
+        var concurrent = read != null && !refresh ? Volatile.Read(ref _readingApps) : null;
         lock (_catalogGate)
         {
+            long devices = DeviceNotificationHub.Revision;
+            long sessions = AudioTopologyService.SessionRevision;
             // Do not serve an entry from a previous owner of a recently recycled PID.
-            if (refresh || _apps == null || Environment.TickCount64 - _appsAt >= 1000 || created > _appsStartedUtc)
+            if (refresh || _apps == null || Environment.TickCount64 - _appsAt >= 1000 || created > _appsStartedUtc ||
+                _appsDevices != devices || _appsSessions != sessions)
             {
                 long started = DateTime.UtcNow.ToFileTimeUtc();
-                var catalog = new AudioAppCatalog();
-                using var apartment = new MtaScope();
-                using var devices = new Endpoints();
-                bool complete = true;
-                foreach (var flow in new[] { Flow.Render, Flow.Capture })
-                    complete &= VisitAll(devices, flow, (pid, state, control) =>
-                    {
-                        if (state == 2 || pid == 0) return;
-#if SONICROUTE_PHONE
-                        if (flow == Flow.Render && string.Equals(catalog.ProcessName(pid), "svchost", StringComparison.OrdinalIgnoreCase)
-                            && BluetoothEndpoints.IsWindowsMonitor(control)) return;
-#endif
-                        var app = catalog.Add(pid, state == 1, NativeAppNames.SessionLabel(Endpoints.DisplayName(control)));
-                        if (app != null)
-                        {
-                            if (string.IsNullOrWhiteSpace(app.AppIdentityKey) && pid <= int.MaxValue)
-                                app.AppIdentityKey = PlaybackAppIdentity.Read((int)pid)?.Key;
-                            if (string.IsNullOrWhiteSpace(app.IconPath))
-                            {
-                                string? iconPath = Endpoints.IconPath(control);
-                                if (!string.IsNullOrWhiteSpace(iconPath)) app.IconPath = iconPath;
-                            }
-                        }
-                    });
-                var discovered = sorted ? catalog.Sorted(NativeAppNames.ExecutableLabel) : catalog.Entries(NativeAppNames.ExecutableLabel);
-                if (!complete) return discovered; // Do not publish or prune from a partial walk.
+                IReadOnlyCollection<AudioAppInfo> discovered;
+                bool complete;
+                read?.Begin(this);
+                if (read != null) Volatile.Write(ref _readingApps, read);
+                try { discovered = DiscoverApps(sorted, read, out complete); }
+                finally { if (read != null) Volatile.Write(ref _readingApps, null); }
+                // A device or session may change between the two flows. A view can
+                // show the partial list, but it cannot establish absence or prune.
+                if (!complete || devices != DeviceNotificationHub.Revision || sessions != AudioTopologyService.SessionRevision)
+                    return discovered;
+                read?.Publish(discovered);
                 _apps = discovered;
                 _appsSorted = sorted;
+                _appsDevices = devices;
+                _appsSessions = sessions;
                 _appsStartedUtc = started;
                 _appsAt = Environment.TickCount64;
                 var livePids = new HashSet<int>(_apps.Count);
@@ -206,13 +215,52 @@ internal sealed partial class ProductAudio : IDisposable
                 foreach (int routePid in LocalAppOutputMirrors.ActiveRouteProcessIds()) livePids.Add(routePid);
                 AudioDiagnostics.PruneInactiveProcesses(livePids);
             }
-            else if (sorted && !_appsSorted)
+            else if (concurrent != null)
+                read!.Join(this, concurrent, _apps);
+            if (sorted && !_appsSorted)
             {
                 _apps = AudioAppCatalog.InDisplayOrder(_apps);
                 _appsSorted = true;
             }
             return _apps;
         }
+    }
+
+    private static IReadOnlyCollection<AudioAppInfo> DiscoverApps(bool sorted, AppRead? read, out bool complete)
+    {
+        var catalog = new AudioAppCatalog();
+        using var apartment = new MtaScope();
+        using var devices = new Endpoints();
+        bool Walk(Flow flow)
+        {
+            var snapshot = AudioTopologyService.Read(flow, devices);
+            read?.RecordDevices(flow, snapshot);
+            return AudioTopologyService.VisitSessions(devices, snapshot, (pid, state, control) =>
+            {
+                if (state == 2 || pid == 0) return;
+#if SONICROUTE_PHONE
+                if (flow == Flow.Render && string.Equals(catalog.ProcessName(pid), "svchost", StringComparison.OrdinalIgnoreCase)
+                    && BluetoothEndpoints.IsWindowsMonitor(control))
+                {
+                    // This PID may still have a visible capture session.
+                    if (pid <= int.MaxValue) read?.Playback((int)pid, control, "svchost");
+                    return;
+                }
+#endif
+                var app = catalog.Add(pid, state == 1, NativeAppNames.SessionLabel(Endpoints.DisplayName(control)));
+                if (app == null) return;
+                if (flow == Flow.Render && pid <= int.MaxValue) read?.Playback((int)pid, control, app.ProcessName);
+                if (string.IsNullOrWhiteSpace(app.AppIdentityKey) && pid <= int.MaxValue)
+                    app.AppIdentityKey = PlaybackAppIdentity.Read((int)pid)?.Key;
+                if (string.IsNullOrWhiteSpace(app.IconPath))
+                {
+                    string? iconPath = Endpoints.IconPath(control);
+                    if (!string.IsNullOrWhiteSpace(iconPath)) app.IconPath = iconPath;
+                }
+            });
+        }
+        complete = Walk(Flow.Render) & Walk(Flow.Capture);
+        return sorted ? catalog.Sorted(NativeAppNames.ExecutableLabel) : catalog.Entries(NativeAppNames.ExecutableLabel);
     }
 
     internal static bool IsLocalQuickPanelApp(AudioAppInfo app, AppConfig config) =>
@@ -242,27 +290,6 @@ internal sealed partial class ProductAudio : IDisposable
     {
         var targets = Groups.TargetsFor(app);
         return targets.Length == 0 ? devices : [.. devices, .. targets.Select(g => new Endpoint(g.Target, Groups.Label(g)))];
-    }
-
-    internal Dictionary<int, (int Percent, bool Muted)> SnapshotSessionVolumes()
-    {
-        var result = new Dictionary<int, (int Percent, bool Muted)>();
-        using var apartment = new MtaScope();
-        using var devices = new Endpoints();
-        VisitAll(devices, Flow.Render, (pid, state, control) =>
-        {
-            if (state == 2 || pid == 0 || pid > int.MaxValue) return;
-            int id = (int)pid;
-            if (result.ContainsKey(id)) return;
-            try
-            {
-                using var vol = control.Query(Endpoints.SimpleVolume);
-                var (level, muted) = Endpoints.ReadVolume(vol, false);
-                result[id] = ((int)Math.Round(level * 100), muted);
-            }
-            catch (COMException) { }
-        });
-        return result;
     }
 
     internal static bool VisitAll(Endpoints devices, Flow flow, Action<uint,uint,Com> visit)
