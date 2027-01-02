@@ -404,10 +404,15 @@ internal sealed class PluginAnalysis : IDisposable
     private int _defaultRequest;
     private bool _following;
     private Complex[] _fft = [];
+    private float[] _scratch = [];
     private readonly CancellationTokenSource _stop = new();
     private readonly AutoResetEvent _wake = new(false);
     private Task? _worker;
     internal bool WorkerStarted => _worker != null;
+    internal (int Samples, int Fft) BufferLengths
+    {
+        get { lock (_gate) return (_scratch.Length, _fft.Length); }
+    }
     private int _telemetryPeriodMs;
     private long _reconcile;
     private int _uiInvalidatePending;
@@ -449,16 +454,19 @@ internal sealed class PluginAnalysis : IDisposable
             if (!follow) { ++_defaultRequest; _default = null; }
             _following = follow;
             _telemetryPeriodMs = telemetryHz > 0 ? Math.Max(16, 1000 / telemetryHz) : 0;
-            int size = 0;
+            int size = 0, window = 0;
             foreach (var old in _tracks.Keys.Except(demand.Keys).ToArray()) _tracks.Remove(old);
             foreach (var (key, spec) in demand)
             {
                 if (!_tracks.TryGetValue(key, out var track)) _tracks[key] = track = new(key);
                 track.Fft = spec.Fft;
                 track.PeriodMs = Math.Max(4, 1000 / Math.Clamp(spec.Hz, 1, 240));
+                window = Math.Max(window, key.Size);
                 if (spec.Fft) size = Math.Max(size, key.Size);
             }
-            if (_fft.Length < size) _fft = new Complex[size];
+            // Reconfigure under the worker lock, never on a PCM callback.
+            if (_scratch.Length != 3 * window) _scratch = window == 0 ? [] : new float[3 * window];
+            if (_fft.Length != size) _fft = size == 0 ? [] : new Complex[size];
             _trackSnapshot = new Dictionary<AnalysisTarget, Track>(_tracks);
             ReconcileLocked();
             if (_tracks.Count != 0 || _telemetryPeriodMs > 0 || _mixes.Count != 0)
@@ -533,7 +541,7 @@ internal sealed class PluginAnalysis : IDisposable
         foreach (string key in _streams.Keys.Except(requested).ToArray())
             if (_streams.Remove(key, out var stream)) stream.Dispose();
         foreach (string key in requested)
-            if (!_streams.ContainsKey(key)) _streams.Add(key, new(key));
+            if (!_streams.ContainsKey(key)) _streams.Add(key, new(key, keepHistory: history.Contains(key)));
         foreach (var (key, stream) in _streams)
         {
             stream.KeepHistory = history.Contains(key);
@@ -556,9 +564,6 @@ internal sealed class PluginAnalysis : IDisposable
         try
         {
             WaitHandle[] handles = [_stop.Token.WaitHandle, _wake];
-            float[] monoBuf = new float[MaxSize];
-            float[] leftBuf = new float[MaxSize];
-            float[] rightBuf = new float[MaxSize];
             while (!_stop.IsCancellationRequested)
             {
                 long now = Environment.TickCount64;
@@ -586,9 +591,9 @@ internal sealed class PluginAnalysis : IDisposable
                         }
                         track.NextDueMs = now + track.PeriodMs;
                         waitMs = Math.Min(waitMs, track.PeriodMs);
-                        var mono = monoBuf.AsSpan(0, track.Window);
-                        var left = leftBuf.AsSpan(0, track.Window);
-                        var right = rightBuf.AsSpan(0, track.Window);
+                        var mono = _scratch.AsSpan(0, track.Window);
+                        var left = _scratch.AsSpan(track.Window, track.Window);
+                        var right = _scratch.AsSpan(2 * track.Window, track.Window);
                         mono.Clear(); left.Clear(); right.Clear();
                         foreach (string key in track.Inputs)
                             _streams.GetValueOrDefault(key)?.MixStereo(mono, left, right);
@@ -698,6 +703,8 @@ internal sealed class PluginAnalysis : IDisposable
             foreach (var bus in _mixes.Values) bus.Dispose();
             _mixes.Clear();
             _tracks.Clear();
+            _scratch = [];
+            _fft = [];
             _trackSnapshot = new Dictionary<AnalysisTarget, Track>();
         }
         PluginCapture.Attach(null);

@@ -220,6 +220,26 @@ internal static class PluginUiChecks
             check(stTrack.Level > 0.78f && stTrack.LevelL > 0.78f && stTrack.LevelR > 0.78f &&
                 stTrack.Rms > 0.5f && stTrack.Bins[1] > 0.7f,
                 "out-of-phase stereo preserves L/R peak, RMS and spectrum");
+            stereoCap.KeepHistory = false;
+            stereoCap.Write([1f, 1f]);
+            stereoCap.KeepHistory = true;
+            Array.Clear(lBuf);
+            Array.Clear(rBuf);
+            stereoCap.MixStereo(mBuf, lBuf, rBuf);
+            check(!lBuf.Any(v => v != 0) && !rBuf.Any(v => v != 0),
+                "analysis resubscribe discards old samples and ignores tap-only packets");
+            stereoCap.Write([0.5f, 1f]);
+            stereoCap.KeepHistory = true;
+            Array.Clear(mBuf);
+            stereoCap.Mix(mBuf);
+            check(mBuf[^1] == .75f, "unchanged analysis demand keeps fresh history");
+        }
+        long beforeTap = GC.GetAllocatedBytesForCurrentThread();
+        using (var direct = new PluginCapture("plugin:demo/direct", keepHistory: false))
+        {
+            direct.Write([1f, 1f]);
+            check(!direct.KeepHistory && GC.GetAllocatedBytesForCurrentThread() - beforeTap < 32 * 1024,
+                "tap-only capture and write skip the 32 KiB ring");
         }
         // Logarithmic spectrum separation: 100 Hz vs 8000 Hz at 48 kHz / 4096 pt
         var logTarget = AnalysisTarget.Parse("system", Json("""{"fftSize":4096,"bands":32,"scale":"log"}"""));
@@ -245,6 +265,12 @@ internal static class PluginUiChecks
             bgAnalysis.Update(new() { [t1] = (true, 20), [t2] = (true, 60) }, new(), 0);
             Thread.Sleep(80);
             check(bgAnalysis.GetTrack(t1) != null && bgAnalysis.GetTrack(t2) != null, "background PluginAnalysis tracks active off STA");
+            check(bgAnalysis.BufferLengths == (3 * 512, 512), "analysis scratch follows the largest active window");
+            var large = t1 with { Size = 4096 };
+            bgAnalysis.Update(new() { [large] = (false, 20), [t2] = (true, 60) }, new(), 0);
+            check(bgAnalysis.BufferLengths == (3 * 4096, 512), "level-only track does not enlarge FFT scratch");
+            bgAnalysis.Update(new(), new() { [t1.Key] = [] }, 0);
+            check(bgAnalysis.BufferLengths == (0, 0), "dropping analysis releases scratch while a tap remains");
         }
         Complex[] tone=Enumerable.Range(0,512).Select(i=>new Complex(Math.Sin(i*16*Math.PI/512),0)).ToArray();
         float[] bins=new float[32];
