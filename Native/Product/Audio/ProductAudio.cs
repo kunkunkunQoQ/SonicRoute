@@ -19,13 +19,13 @@ internal sealed partial class ProductAudio : IDisposable
     internal ProductAudio() : this(new ProductRouting()) { }
     internal ProductAudio(ProductRouting routing) => _routing = routing;
 
-    private readonly object _catalogGate = new(), _volumeGate = new();
+    private readonly object _catalogGate = new();
+    private readonly VolumeGroupCache _volumeGate = new();
     private IReadOnlyCollection<AudioAppInfo>? _apps;
     private volatile AudioAppInfo[] _lastApps = [];
     private bool _appsSorted;
     private long _appsAt, _appsStartedUtc;
     private bool _disposed;
-    private readonly Dictionary<(int Pid, Flow Flow), VolumeGroup> _groups = new();
     private static readonly Guid Context = new("2CF052AA-46C6-4158-AEF3-C279D17FBC22");
     internal static Guid EventContext => Context;
     internal event Action? AudioChanged, GroupScalarsChanged;
@@ -66,11 +66,7 @@ internal sealed partial class ProductAudio : IDisposable
     internal void InvalidateVolumeCache()
     {
         using var apartment = new MtaScope();
-        lock (_volumeGate)
-        {
-            foreach (var group in _groups.Values) group.Dispose();
-            _groups.Clear();
-        }
+        lock (_volumeGate) _volumeGate.Clear();
     }
 
     // Callers of this presentation API only read the returned endpoint array.
@@ -535,7 +531,7 @@ internal sealed partial class ProductAudio : IDisposable
             catch (COMException)
             {
                 // Retry discovery/read without repeating an already applied relative change.
-                InvalidateGroup(pid, flow);
+                _volumeGate.Remove(pid, flow);
                 throw;
             }
         }
@@ -565,42 +561,11 @@ internal sealed partial class ProductAudio : IDisposable
         return new((int)Math.Round(actual.Level * 100), actual.Muted, applied);
     }
 
-    private const int MaxCachedVolumeGroups = 64;
-    private const int VolumeCacheMs = 5000;
-
-    private sealed class VolumeGroup(int pid) : IDisposable
-    {
-        internal readonly int Pid = pid;
-        internal readonly long At = Environment.TickCount64;
-        internal readonly MtaLifetime Apartment = new();
-        internal readonly List<Com> Sources = new();
-        internal bool Complete = true;
-        internal bool IsFresh => Complete && Sources.Count != 0 && Environment.TickCount64 - At < VolumeCacheMs;
-        public void Dispose() { foreach (var c in Sources) c.Dispose(); Apartment.Dispose(); }
-    }
-
-    private void InvalidateGroup(int pid, Flow flow)
-    { if (_groups.Remove((pid, flow), out var group)) group.Dispose(); }
-
-    private void ClearStaleGroups()
-    {
-        long now = Environment.TickCount64;
-        List<(int Pid, Flow Flow)>? stale = null;
-        foreach (var pair in _groups)
-        {
-            if (now - pair.Value.At >= VolumeCacheMs || _groups.Count > MaxCachedVolumeGroups)
-                (stale ??= new()).Add(pair.Key);
-        }
-        if (stale == null) return;
-        foreach (var key in stale) InvalidateGroup(key.Pid, key.Flow);
-    }
-
     private VolumeGroup GetGroup(int pid, Flow flow)
     {
-        if (_groups.TryGetValue((pid, flow), out var group) && group.IsFresh) return group;
-        InvalidateGroup(pid, flow);
-        ClearStaleGroups();
-        group = new(pid);
+        if (_volumeGate.Find(pid, flow) is { IsFresh: true } existing) return existing;
+        _volumeGate.Remove(pid, flow);
+        var group = new VolumeGroup(pid);
         try
         {
             using var devices = new Endpoints();
@@ -608,10 +573,10 @@ internal sealed partial class ProductAudio : IDisposable
             {
                 if (p == pid && state != 2) group.Sources.Add(control.Query(Endpoints.SimpleVolume));
             });
-            _groups.Add((pid, flow), group);
-            return group;
         }
         catch { group.Dispose(); throw; }
+        _volumeGate.Add(group, flow);
+        return group;
     }
 
     internal static Endpoint[] CheckedMicrophones(Endpoint[] devices, bool complete)
@@ -688,8 +653,7 @@ internal sealed partial class ProductAudio : IDisposable
         lock (_volumeGate)
         {
             _disposed = true;
-            foreach (var group in _groups.Values) group.Dispose();
-            _groups.Clear();
+            _volumeGate.Clear();
         }
     }
 }

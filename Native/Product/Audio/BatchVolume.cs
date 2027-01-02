@@ -192,7 +192,7 @@ internal sealed partial class ProductAudio
                     if (flow == Flow.Capture && pid.HasValue && target.HasValue)
                     {
                         token.ThrowIfCancellationRequested();
-                        InvalidateGroup(pid.Value, flow);
+                        _volumeGate.Remove(pid.Value, flow);
                         var current = GetGroup(pid.Value, flow).Sources;
                         if (current.Count == 0 || current.Any(v => (v.UInt32(6) != 0) != target.Value))
                         {

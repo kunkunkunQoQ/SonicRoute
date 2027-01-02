@@ -39,11 +39,11 @@ internal sealed partial class ProductAudio
                 // Another view (or a write) may have filled the cache in the meantime.
                 cold.RemoveWhere(HasCachedPlayback);
                 if (cold.Count < 2) return new(this, null);
-                ClearStaleGroups();
-                foreach (int pid in cold) InvalidateGroup(pid, Flow.Render);
-                if (_groups.Count + cold.Count > MaxCachedVolumeGroups) return new(this, null);
+                _volumeGate.RemoveExpired();
+                foreach (int pid in cold) _volumeGate.Remove(pid, Flow.Render);
+                if (_volumeGate.Count + cold.Count > VolumeGroupCache.Capacity) return new(this, null);
                 if (!TryLoadPlaybackGroups(cold)) return new(this, null);
-                cold.RemoveWhere(pid => _groups.ContainsKey((pid, Flow.Render)));
+                cold.RemoveWhere(pid => _volumeGate.Find(pid, Flow.Render) != null);
                 return new(this, cold.Count == 0 ? null : cold);
             }
         }
@@ -67,9 +67,9 @@ internal sealed partial class ProductAudio
             {
                 if (state == 2 || p > int.MaxValue || !cold.Contains((int)p)) return;
                 int pid = (int)p;
-                var key = (pid, Flow.Render);
-                if (!_groups.TryGetValue(key, out var group))
-                    _groups.Add(key, group = new VolumeGroup(pid));
+                var group = _volumeGate.Find(pid, Flow.Render);
+                if (group == null)
+                    _volumeGate.Add(group = new VolumeGroup(pid), Flow.Render);
                 // Keep every instance in enumeration order, just as GetGroup does.
                 group.Sources.Add(control.Query(Endpoints.SimpleVolume));
             };
@@ -88,12 +88,12 @@ internal sealed partial class ProductAudio
         finally
         {
             if (!complete)
-                foreach (int pid in cold) InvalidateGroup(pid, Flow.Render);
+                foreach (int pid in cold) _volumeGate.Remove(pid, Flow.Render);
         }
     }
 
     private bool HasCachedPlayback(int pid) =>
-        _groups.TryGetValue((pid, Flow.Render), out var group) && group.IsFresh;
+        _volumeGate.Find(pid, Flow.Render) is { IsFresh: true };
 
     internal static HashSet<int>? ColdPlaybackPids(List<AudioAppInfo> apps, AppConfig? panel, Func<int, bool> isCached)
     {

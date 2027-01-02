@@ -1,6 +1,7 @@
 using SonicRoute.Core;
 using SonicRoute.Core.Models;
 using SonicRoute.Native.Product;
+using SonicRoute.Native.Audio;
 
 internal static partial class Program
 {
@@ -31,5 +32,35 @@ internal static partial class Program
         var snapshot = new ProductAudio.ViewVolumes(new ProductAudio(), [1]);
         Check(snapshot.Read(Local(1)) is { Count: 0, Percent: -1, Muted: false },
             "a missing render session is unavailable without a second scan");
+        CheckVolumeExpiry();
+    }
+
+    private static void CheckVolumeExpiry()
+    {
+        using var apartment = new MtaScope();
+        int before = MtaLifetime.Active;
+        var cache = new VolumeGroupCache();
+        try
+        {
+            lock (cache)
+            {
+                for (int i = 1; i <= 64; i++) cache.Add(new VolumeGroup(i), Flow.Render);
+                Check(cache.Count == 64 && cache.Find(1, Flow.Render) != null, "64 cached volume groups fit");
+                cache.Add(new VolumeGroup(2), Flow.Capture);
+                Check(cache.Count == 64 && cache.Find(1, Flow.Render) == null &&
+                    cache.Find(2, Flow.Render) != null && cache.Find(2, Flow.Capture) != null &&
+                    MtaLifetime.Active == before + 64, "65th group evicts only the oldest and keeps the two flows distinct");
+                cache.Remove(2, Flow.Capture);
+                Check(cache.Count == 63 && cache.Find(2, Flow.Render) != null, "targeted capture refresh preserves playback");
+                cache.Clear();
+                Check(cache.Count == 0 && MtaLifetime.Active == before, "invalidation releases all apartment cookies");
+                cache.Add(new VolumeGroup(3), Flow.Render);
+                Thread.Sleep(5100);
+                Check(MtaLifetime.Active == before + 1, "expiry waits while a volume transaction holds its group");
+            }
+            Check(SpinWait.SpinUntil(() => { lock (cache) return cache.Count == 0; }, 4000)
+                && MtaLifetime.Active == before, "one-shot expiry after reuse releases an idle group without another lookup");
+        }
+        finally { lock (cache) cache.Clear(); }
     }
 }
