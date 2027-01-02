@@ -336,6 +336,14 @@ internal static class NativeAppIconService
         result = default;
         if (!File.Exists(path)) return false;
 
+        // Ordinary desktop apps already carry their large icon. Reading that one
+        // resource avoids initializing the Shell's process-wide system image lists.
+        // Keep Shell resolution for packaged apps, explicit imports and failures.
+        if (premultiply && path.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)
+            && !path.Contains(@"\WindowsApps\", StringComparison.OrdinalIgnoreCase)
+            && TryReadResourceIcon(path, 0, out result))
+            return true;
+
         // Concurrent first calls to SHGetFileInfo can return no icon until the shell has
         // initialized its image list. Only the first successful lookup needs isolation.
         // Never hold the bitmap cache lock during shell I/O.
@@ -402,23 +410,22 @@ internal static class NativeAppIconService
 
     private static int ReadStockDefaultIconHash()
     {
-        int computed = 0;
         try
         {
             string sys = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            nint[] large = new nint[1];
-            if (ExtractIconExW(Path.Combine(sys, "imageres.dll"), 11, large, null, 1) > 0 && large[0] != 0)
-            {
-                try
-                {
-                    if (TryReadIconPixels(large[0], out var sb))
-                        computed = ComputePixelsHash(sb);
-                }
-                finally { DestroyIcon(large[0]); }
-            }
+            if (TryReadResourceIcon(Path.Combine(sys, "imageres.dll"), 11, out var stock))
+                return ComputePixelsHash(stock);
         }
         catch { }
-        return computed;
+        return 0;
+    }
+
+    private static bool TryReadResourceIcon(string path, int index, out IconBitmap bitmap)
+    {
+        bitmap = default;
+        if (ExtractIconExW(path, index, out nint icon, 0, 1) != 1 || icon == 0) return false;
+        try { return TryReadIconPixels(icon, out bitmap); }
+        finally { DestroyIcon(icon); }
     }
 
     private static int ComputePixelsHash(IconBitmap bmp)
@@ -526,7 +533,7 @@ internal static class NativeAppIconService
     }
 
     [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern nint SHGetFileInfoW(string path, uint attrs, ref ShFileInfo psfi, uint cbSize, uint flags);
-    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconExW(string file, int idx, nint[]? large, nint[]? small, uint count);
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)] private static extern uint ExtractIconExW(string file, int idx, out nint large, nint small, uint count);
     [DllImport("user32.dll")] private static extern bool DestroyIcon(nint hIcon);
     [DllImport("user32.dll")] private static extern bool GetIconInfo(nint hIcon, out IconInfo info);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc proc, nint lParam);
